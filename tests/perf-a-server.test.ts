@@ -48,7 +48,7 @@ describe("A2 studio layout: only the user blocks, site settings are shared", () 
   test("site-wide settings come from one cached read, invalidated by saveConfig", () => {
     const s = src("lib/startup-config.ts");
     expect(s).toContain('sharedSetting("studio", ["site", "updates", "install", "welcome", "platforms"], 60');
-    expect(s).toContain('sharedSetting("status", ["site", "landing"], 60');
+    expect(s).toContain('sharedSetting("status", ["site", "landing", "welcome"], 60'); // R1343: + the app intro switch
     expect(l).toContain("studioSettings()");
     for (const gone of ["liveNow()", "siteStatus()", 'getConfig("updates")', 'getConfig("install")', 'getConfig("welcome")']) expect(l).not.toContain(gone);
   });

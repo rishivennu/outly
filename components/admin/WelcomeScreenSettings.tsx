@@ -63,6 +63,14 @@ export function WelcomeScreenSettings({ initial }: { initial: WelcomeConfig }) {
         <span className="text-[14px] font-medium">Show a welcome each time someone comes into Outlly</span>
         <Switch on={cfg.enabled} disabled={busy} label="Show a welcome each time someone comes into Outlly" onChange={(v) => save({ enabled: v }, v ? "Welcome screen on." : "Welcome screen off for everyone.")} />
       </label>
+      {/* R1343: the Android app's three-card intro before the sign-in form. Read by the app at a cold start, so it lands within a minute. */}
+      <label className="mt-2 flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-2xl bg-secondary/40 px-4 py-3">
+        <span className="grid text-[14px] font-medium">
+          Show the Android app intro on a fresh install
+          <span className="font-normal text-muted-foreground">Three cards before the sign-in form, once per install. Off hides it for new installs within a minute; no app update needed.</span>
+        </span>
+        <Switch on={cfg.appIntro} disabled={busy} label="Show the Android app intro on a fresh install" onChange={(v) => save({ appIntro: v }, v ? "App intro on." : "App intro off for new installs.")} />
+      </label>
       <form
         className="mt-4 grid gap-3"
         onSubmit={(e) => {
@@ -80,7 +88,7 @@ export function WelcomeScreenSettings({ initial }: { initial: WelcomeConfig }) {
           <Button type="submit" variant="lime" disabled={busy || !dirty || blank}>
             Save words
           </Button>
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ ...WELCOME_DEFAULT, enabled: cfg.enabled })}>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ ...WELCOME_DEFAULT, enabled: cfg.enabled, appIntro: cfg.appIntro })}>
             Use the default words
           </Button>
         </div>

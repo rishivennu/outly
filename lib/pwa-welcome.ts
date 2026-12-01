@@ -24,6 +24,12 @@ export interface WelcomeConfig {
   connect: string;
   tour: string;
   skip: string;
+  /**
+   * R1343: the Android app's first-launch intro (three cards before the sign-in form, once per install). Served to the
+   * app on the public status answer (/api/maintenance, `appIntro`), so an admin can switch it off for new installs
+   * without a release. Nothing on the web reads it.
+   */
+  appIntro: boolean;
 }
 
 export const WELCOME_DEFAULT: WelcomeConfig = {
@@ -35,6 +41,7 @@ export const WELCOME_DEFAULT: WelcomeConfig = {
   connect: "Connect an account",
   tour: "Take the 1-minute tour",
   skip: "Skip to my dashboard",
+  appIntro: true,
 };
 
 /** The pre-1101 default headline: a saved copy of it follows the new default instead of pinning the old words. */
@@ -72,6 +79,7 @@ export function normalizeWelcome(c: Partial<WelcomeConfig> | null | undefined): 
     connect: text(c?.connect, WELCOME_LIMITS.connect, d.connect),
     tour: text(c?.tour, WELCOME_LIMITS.tour, d.tour),
     skip: text(c?.skip, WELCOME_LIMITS.skip, d.skip),
+    appIntro: typeof c?.appIntro === "boolean" ? c.appIntro : d.appIntro,
   };
 }
 
