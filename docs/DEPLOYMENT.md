@@ -32,6 +32,14 @@ Vercel already load-balances: each request is routed by its edge network to auto
 
 Caveats when scaling out: the rate limiter (`lib/rate-limit.ts`) and the signed-URL cache are per process, so limits are per instance. Move the limiter to Redis before relying on it under abuse. SQLite is single-machine only, so switch to Supabase Postgres (docs/INTEGRATION_STATUS.md) before running instances on more than one host.
 
+## On Render (R1312, R1345)
+One always-on Docker web service in Singapore, described by `render.yaml` (Blueprint). Same build, same Postgres, same env names as Vercel; the four `vercel.json` crons are replayed in-process by `scripts/cron-scheduler.mjs`, so nothing else needs scheduling.
+
+1. **Pull the Vercel environment.** `bunx vercel login`, `bunx vercel link --project outly`, then `bunx vercel env pull .env.vercel --environment=production`. Variables marked *Sensitive* in Vercel come out as `[SENSITIVE]`: their values cannot leave Vercel. Collect the real ones in a file outside git (same `KEY=value` format), or decide to drop them where the app has a fallback (`VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` together: the server then uses the pair kept encrypted in the `Setting` table, and existing browser push subscriptions have to re-subscribe).
+2. **Copy it to the service.** `RENDER_API_KEY=... node scripts/render-env.mjs <serviceId> .env.vercel --overrides <file> --drop VAPID_PUBLIC_KEY,VAPID_PRIVATE_KEY --dry` prints names only and refuses (exit 3) while any `[SENSITIVE]` placeholder is left; run it without `--dry` to replace the service's whole environment in one PUT, then trigger a deploy. Vercel's own variables and the Marketplace extras (`POSTGRES_URL`, `PRISMA_DATABASE_URL`) are dropped.
+3. **Build-time values.** `next build` inlines `NEXT_PUBLIC_*` into the client bundle, and Render only passes a service variable to a Docker build when the `Dockerfile` declares it as an `ARG`. The public ones (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_MAX_UPLOAD_MB`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`) are declared; never add a secret there, it would land in the image history.
+4. **Verify, then move DNS.** `https://outly.onrender.com/api/health` 200 and `?sweeper=1`, logs show `[cron] /api/cron/sweep 200`, then add the custom domains and point the Cloudflare CNAMEs at `outly.onrender.com` (proxied, Full strict). The host stays `www.outlly.com`, so OAuth redirect URIs do not change.
+
 ## Going to production (checklist)
 
 1. **Push the schema.** `bun scripts/prisma-provider.mjs && npx prisma db push --skip-generate && npx prisma generate`, against the `DIRECT_URL` (port 5432) database. The 10-16 round added `User.tokenVersion` and the `AiUsage` table, so an older database will fail on sign-in and on every AI call until this runs.

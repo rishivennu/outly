@@ -28,8 +28,21 @@ ARG DATABASE_URL
 ARG DIRECT_URL
 ARG DATABASE_PROVIDER=postgresql
 ARG RENDER_GIT_COMMIT
+# R1345: NEXT_PUBLIC_* values are inlined into the client bundle by `next build`, so they must exist at build time.
+# Render only hands a service variable to the build when the Dockerfile declares it as an ARG. All of these are public
+# by design (the Supabase anon key is sent to every browser); secrets stay runtime-only and are never declared here.
+ARG NEXT_PUBLIC_SUPABASE_URL
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
+ARG NEXT_PUBLIC_MAX_UPLOAD_MB
+ARG NEXT_PUBLIC_POSTHOG_KEY
+ARG NEXT_PUBLIC_POSTHOG_HOST
 ENV DATABASE_PROVIDER=${DATABASE_PROVIDER} \
-    NEXT_PUBLIC_BUILD=${RENDER_GIT_COMMIT}
+    NEXT_PUBLIC_BUILD=${RENDER_GIT_COMMIT} \
+    NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL} \
+    NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY} \
+    NEXT_PUBLIC_MAX_UPLOAD_MB=${NEXT_PUBLIC_MAX_UPLOAD_MB} \
+    NEXT_PUBLIC_POSTHOG_KEY=${NEXT_PUBLIC_POSTHOG_KEY} \
+    NEXT_PUBLIC_POSTHOG_HOST=${NEXT_PUBLIC_POSTHOG_HOST}
 
 RUN bun scripts/prisma-provider.mjs \
   && bunx prisma generate \

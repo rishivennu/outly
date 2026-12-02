@@ -19,7 +19,9 @@ const sched = (await import("../scripts/cron-scheduler.mjs")) as typeof import("
 };
 const envmod = (await import("../scripts/render-env.mjs")) as unknown as {
   parseEnv: (t: string) => Record<string, string>;
-  plan: (v: Record<string, string>) => { env: Record<string, string>; dropped: string[] };
+  plan: (v: Record<string, string>, overrides?: Record<string, string>, drop?: string[]) => { env: Record<string, string>; dropped: string[]; missing: string[] };
+  parseArgs: (argv: string[]) => { positional: string[]; overrides: string; drop: string[]; dry: boolean };
+  SENSITIVE_PLACEHOLDER: string;
 };
 
 const utc = (y: number, mo: number, d: number, h: number, mi: number) => new Date(Date.UTC(y, mo - 1, d, h, mi));
@@ -78,6 +80,40 @@ describe("2 the environment moves 1:1", () => {
     expect(env.APP_URL).toBe("https://www.outlly.com");
     expect(env.FFMPEG_PATH).toBe("/usr/bin/ffmpeg");
   });
+  test("R1345: Marketplace extras the app never reads are dropped with Vercel's own variables", () => {
+    const { env, dropped } = envmod.plan(envmod.parseEnv('POSTGRES_URL="postgres://x"\nPRISMA_DATABASE_URL="prisma+postgres://y"\nDIRECT_URL="postgres://z"\n'));
+    expect(dropped.sort()).toEqual(["POSTGRES_URL", "PRISMA_DATABASE_URL"]);
+    expect(env.DIRECT_URL).toBe("postgres://z");
+  });
+  test("R1345: a Sensitive placeholder never reaches Render; overrides fill it, drop leaves it out, missing stops the PUT", () => {
+    expect(envmod.SENSITIVE_PLACEHOLDER).toBe("[SENSITIVE]");
+    const vars = envmod.parseEnv('DATABASE_URL="[SENSITIVE]"\nGROQ_API_KEY="[SENSITIVE]"\nVAPID_PUBLIC_KEY="pub"\nVAPID_PRIVATE_KEY="[SENSITIVE]"\nCRON_SECRET=plain\n');
+    const bare = envmod.plan(vars);
+    expect(bare.missing).toEqual(["DATABASE_URL", "GROQ_API_KEY", "VAPID_PRIVATE_KEY"]);
+    const done = envmod.plan(vars, { DATABASE_URL: "postgres://pooled", GROQ_API_KEY: "gsk_x" }, ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY"]);
+    expect(done.missing).toEqual([]);
+    expect(done.env.DATABASE_URL).toBe("postgres://pooled");
+    expect(done.env.CRON_SECRET).toBe("plain");
+    expect("VAPID_PUBLIC_KEY" in done.env).toBe(false); // both halves go, so the app uses the pair in the Setting table
+    expect("VAPID_PRIVATE_KEY" in done.env).toBe(false);
+    expect(done.dropped.sort()).toEqual(["VAPID_PRIVATE_KEY", "VAPID_PUBLIC_KEY"]);
+    // an override can never be the placeholder itself
+    expect(envmod.plan(vars, { DATABASE_URL: "[SENSITIVE]", GROQ_API_KEY: "k" }, ["VAPID_PRIVATE_KEY"]).missing).toEqual(["DATABASE_URL"]);
+    // PINNED values still win over whatever Vercel had
+    expect(done.env.APP_URL).toBe("https://www.outlly.com");
+    const src = read("scripts/render-env.mjs");
+    expect(src).toContain("if (missing.length) {");
+    expect(src.indexOf("process.exit(3)")).toBeLessThan(src.indexOf("if (DRY) return;")); // refused before the dry-run exit, so --dry reports it too
+    expect(src.indexOf("if (DRY) return;")).toBeLessThan(src.indexOf("method: \"PUT\""));
+  });
+  test("R1345: argv grammar for overrides, drop lists and dry runs", () => {
+    const a = envmod.parseArgs(["srv-1", ".env.vercel", "--overrides", "o.env", "--drop", "VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY", "--drop", "X", "--dry"]);
+    expect(a.positional).toEqual(["srv-1", ".env.vercel"]);
+    expect(a.overrides).toBe("o.env");
+    expect(a.drop).toEqual(["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "X"]);
+    expect(a.dry).toBe(true);
+    expect(envmod.parseArgs(["srv-1", "f"]).dry).toBe(false);
+  });
   test("render.yaml pins the same values and asks for the five secrets the app cannot start without", () => {
     const y = read("render.yaml");
     for (const k of ["AUTH_SECRET", "TOKEN_ENCRYPTION_KEY", "DATABASE_URL", "DIRECT_URL", "CRON_SECRET"]) expect(y).toContain(`- key: ${k}\n        sync: false`);
@@ -118,6 +154,14 @@ describe("4 image and entrypoint", () => {
     expect(d).toContain("bun scripts/prisma-provider.mjs");
     expect(d).toContain("bunx prisma generate");
     expect(d).toContain("bunx next build");
+    // R1345: the client bundle inlines NEXT_PUBLIC_* at build time; Render only passes a declared ARG to the build.
+    for (const k of ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_MAX_UPLOAD_MB", "NEXT_PUBLIC_POSTHOG_KEY", "NEXT_PUBLIC_POSTHOG_HOST"]) {
+      expect(d).toContain(`ARG ${k}\n`);
+      expect(d).toContain(`${k}=\${${k}}`);
+      expect(d.indexOf(`ARG ${k}`)).toBeLessThan(d.indexOf("bunx next build"));
+    }
+    // never a secret as a build ARG (it would land in the image history)
+    for (const k of ["AUTH_SECRET", "TOKEN_ENCRYPTION_KEY", "CRON_SECRET", "SUPABASE_SECRET_KEY", "GEMINI_API_KEY"]) expect(d).not.toContain(`ARG ${k}`);
     expect(d).toContain("EXPOSE 10000");
     expect(d).toContain("/api/health");
     expect(d).toContain('CMD ["sh", "scripts/render-start.sh"]');
