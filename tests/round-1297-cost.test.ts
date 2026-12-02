@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { BLOG_SLOT, HOUSEKEEPING_SLOT, sweepPlan, wantsFull } from "@/lib/queue/plan";
+import { BLOG_SLOT, HOUSEKEEPING_SLOTS, sweepPlan, wantsFull } from "@/lib/queue/plan";
 import { CYCLE_STALE_MS, CYCLE_STALE_SEC } from "@/lib/health/core";
 import { lastSweepAt, recordSweep, SWEEP_DEDUPE_MS } from "@/lib/queue/health";
 
@@ -17,20 +17,21 @@ describe("sweepPlan", () => {
   test("the core runs every minute of the hour", () => {
     for (let m = 0; m < 60; m++) expect(sweepPlan(at(m)).core).toBe(true);
   });
-  test("health on even minutes, metrics on odd: never both, never neither", () => {
+  test("health on even minutes, metrics on odd: never both; R1351: a housekeeping minute carries neither", () => {
     for (let m = 0; m < 60; m++) {
       const p = sweepPlan(at(m));
       expect(p.health).toBe(m % 2 === 0);
-      expect(p.metrics).toBe(m % 2 === 1);
-      expect(p.health !== p.metrics).toBe(true);
+      expect(p.metrics).toBe(m % 2 === 1 && !p.housekeeping);
+      expect(p.health && p.metrics).toBe(false);
+      if (!p.health && !p.metrics) expect(p.housekeeping).toBe(true);
     }
   });
-  test("housekeeping and the blog kick each get one minute in five, on different minutes", () => {
+  test("housekeeping and the blog kick each get twelve minutes an hour, on different minutes", () => {
     const hk = Array.from({ length: 60 }, (_, m) => m).filter((m) => sweepPlan(at(m)).housekeeping);
     const blog = Array.from({ length: 60 }, (_, m) => m).filter((m) => sweepPlan(at(m)).blog);
     expect(hk).toHaveLength(12);
     expect(blog).toHaveLength(12);
-    expect(hk.every((m) => m % 5 === HOUSEKEEPING_SLOT)).toBe(true);
+    expect(hk.every((m) => HOUSEKEEPING_SLOTS.includes(m % 10))).toBe(true); // R1351: :x1 and :x5, both odd
     expect(blog.every((m) => m % 5 === BLOG_SLOT)).toBe(true);
     expect(hk.some((m) => blog.includes(m))).toBe(false);
   });
@@ -56,9 +57,9 @@ describe("sweepPlan", () => {
 describe("the sweep route follows the plan", () => {
   const s = src("app/api/cron/sweep/route.ts");
   test("one plan per call, from the request clock and ?full", () => {
-    expect(s).toContain('import { sweepPlan, wantsFull } from "@/lib/queue/plan";');
+    expect(s).toContain('import { shedPlan, sweepPlan, underPressure, wantsFull } from "@/lib/queue/plan";'); // R1351: + shedding
     expect(s).toContain("const full = wantsFull(req.nextUrl);");
-    expect(s).toContain("const plan = sweepPlan(now, full);");
+    expect(s).toContain("const plan = shed ? shedPlan(sweepPlan(now, full)) : sweepPlan(now, full);"); // R1351
     expect(s).toContain("const now = new Date(startedAt);");
   });
   test("every minute: due posts, stuck targets, heartbeat, reminders, push outbox, the notification events", () => {
@@ -93,7 +94,7 @@ describe("the sweep route follows the plan", () => {
     expect(s).toContain("const subs = await sweepSubscriptions(now);");
   });
   test("the answer reports the plan it ran", () => {
-    expect(s).toContain("NextResponse.json({ ok: true, plan, requeued,");
+    expect(s).toContain("shed, ok: true, plan, requeued,"); // R1351: the heap reading leads, then the plan as before
   });
 });
 

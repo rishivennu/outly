@@ -7,7 +7,8 @@ import { lastSweepAt, recordSweep, SWEEP_DEDUPE_MS } from "@/lib/queue/health";
 import { runCleanups } from "@/lib/account-cleanup";
 import { sweepReminders } from "@/lib/retention/reminders";
 import { cleanupSubs, drainOutbox } from "@/lib/push/webpush";
-import { sweepPlan, wantsFull } from "@/lib/queue/plan";
+import { shedPlan, sweepPlan, underPressure, wantsFull } from "@/lib/queue/plan";
+import { readHeap } from "@/lib/queue/heap";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -33,7 +34,12 @@ async function sweep(req: NextRequest) {
     if (last !== null && startedAt - last < SWEEP_DEDUPE_MS) return NextResponse.json({ ok: true, skipped: "recent", lastAt: last }, { headers: { "cache-control": "no-store" } });
   }
   // The creator-facing steps run every minute; housekeeping runs on its slot (lib/queue/plan.ts).
-  const plan = sweepPlan(now, full);
+  // R1351: on Render this runs inside the web process, so it reads the heap first. Past SHED_AT of the limit only the
+  // core runs and every optional step waits for the next minute (a 12-02 housekeeping + health minute ran it out of heap).
+  const mem = readHeap();
+  const shed = underPressure(mem);
+  if (shed && mem) console.warn(`[sweep] heap ${mem.heap}/${mem.limit} MB, rss ${mem.rss} MB: optional steps wait for the next minute`);
+  const plan = shed ? shedPlan(sweepPlan(now, full)) : sweepPlan(now, full);
   // R1297: under Vercel Cron the request's Host is whatever URL the scheduler used (deployment or domain), so the
   // self-requests below (blog kick, watchdog probes) go to the public origin instead. Elsewhere the request origin is it.
   // R1312: on Render the scheduler calls 127.0.0.1, so the public origin is APP_URL there as well.
@@ -55,9 +61,9 @@ async function sweep(req: NextRequest) {
   // 1142: the one-time waitlist update email. Fixes its cutoff on the first housekeeping sweep after deploy; sends a short batch once launched.
   const campaign = plan.housekeeping ? await import("@/lib/campaigns").then((m) => m.sweepCampaigns()).catch((e) => (console.error("[sweep] campaign", e), null)) : null;
   // R1242: outcomes of posts made from recommendations, every 10 minutes, at most 10 owners a run (never fatal).
-  const outcomes = new Date().getMinutes() % 10 === 4 ? await import("@/lib/intelligence/outcome").then((m) => m.sweepOutcomes({ maxOwners: 10 })).catch((e) => (console.error("[sweep] outcomes", e), null)) : null;
+  const outcomes = !shed && new Date().getMinutes() % 10 === 4 ? await import("@/lib/intelligence/outcome").then((m) => m.sweepOutcomes({ maxOwners: 10 })).catch((e) => (console.error("[sweep] outcomes", e), null)) : null;
   // R1247: Content Memory backfill of the last 180 days, every 10 minutes (slot 7), at most 5 owners and 100 posts each (never fatal).
-  const backfill = new Date().getMinutes() % 10 === 7
+  const backfill = !shed && new Date().getMinutes() % 10 === 7
     ? await import("@/lib/intelligence/memory").then((m) => m.sweepBackfill({ maxOwners: 5, batch: 100 })).then((r) => ({ owners: r.owners, items: r.items })).catch((e) => (console.error("[sweep] backfill", e), null))
     : null;
   if (now.getMinutes() === 7) await cleanupSubs().catch(() => 0);
@@ -68,11 +74,11 @@ async function sweep(req: NextRequest) {
     runJob: <T,>(_job: unknown, _trigger: unknown, fn: () => Promise<T>) => fn(),
     pruneJobRuns: async () => 0,
   };
-  const personal = new Date().getMinutes() % 10 === 2 ? await jobs.runJob("personal", "sweep", () => import("@/lib/intelligence/profile").then((m) => m.sweepPersonal({ maxOwners: 5 }))).catch((e) => (console.error("[sweep] personal", e), null)) : null;
+  const personal = !shed && new Date().getMinutes() % 10 === 2 ? await jobs.runJob("personal", "sweep", () => import("@/lib/intelligence/profile").then((m) => m.sweepPersonal({ maxOwners: 5 }))).catch((e) => (console.error("[sweep] personal", e), null)) : null;
   // R1324 shared learning: the anonymised cohort baselines, rebuilt once the stored document is an hour old (one cheap
   // read on every tick, so the refresh does not depend on the pinger landing on one minute), never fatal.
   // R1337: a tick that rebuilt (or failed) is logged as IntelligenceJobRun `shared`; a tick with nothing due leaves no row.
-  const shared = await jobs.runJob("shared", "sweep", () => import("@/lib/intelligence/shared").then((m) => m.sweepShared(now)), { skip: (r) => r === null }).catch((e) => (console.error("[sweep] shared", e), null));
+  const shared = shed ? null : await jobs.runJob("shared", "sweep", () => import("@/lib/intelligence/shared").then((m) => m.sweepShared(now)), { skip: (r) => r === null }).catch((e) => (console.error("[sweep] shared", e), null));
   if (plan.housekeeping) await jobs.pruneJobRuns(now).catch((e) => console.error("[sweep] job log", e));
   // R1326 clipper housekeeping on the housekeeping slot: abandoned running jobs closed after 7 days, transcripts pruned
   // 90 days and spare candidates 30 days after a job closes, 500 rows per table a run (never fatal).
@@ -101,7 +107,9 @@ async function sweep(req: NextRequest) {
   // (1027). Budget = what is left of maxDuration minus 10 s of headroom; whatever is still running then is
   // held by waitUntil or picked up by the next sweep.
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
-  return NextResponse.json({ ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, rollup, personal, running, shared, clipper, crashes }, { headers: { "cache-control": "no-store" } });
+  // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
+  const after = readHeap();
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, rollup, personal, running, shared, clipper, crashes }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

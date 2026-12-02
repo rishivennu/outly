@@ -109,7 +109,8 @@ export async function runHealthCycle(opts: CycleOpts): Promise<CycleSummary> {
   sum.ms = Date.now() - started;
   // Heartbeat after the work: a cycle that throws every minute still trips the independent monitor.
   if (!opts.only) await recordCycle({ at: now.getTime(), ms: sum.ms, ran: sum.ran.length, threw: sum.threw, source: opts.source ?? "sweep" });
-  if (!opts.only && now.getMinutes() === 11) await prune(now).catch(() => null);
+  // R1351: was minute 11, which the cycle never sees since R1297 put it on even minutes, so nothing was pruned.
+  if (!opts.only && now.getMinutes() === 10) await prune(now).catch(() => null);
   return sum;
 }
 

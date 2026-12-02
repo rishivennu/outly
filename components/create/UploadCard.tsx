@@ -246,16 +246,19 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax, cla
             </p>
           </div>
         )}
-        <p className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            Several videos? Drop up to {batchMax} and{" "}
-            <Link href="/create/bulk" className="font-medium text-foreground underline underline-offset-4">
-              plan them as a batch
-            </Link>
-            .
-          </span>
-        </p>
+        {/* R1351: only where a batch is possible. The Clipper takes one long video (batchMax 1), so it said "Drop up to 1". */}
+        {batchMax > 1 && (
+          <p className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground" data-testid="upload-batch-hint">
+            <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Several videos? Drop up to {batchMax} and{" "}
+              <Link href="/create/bulk" className="font-medium text-foreground underline underline-offset-4">
+                plan them as a batch
+              </Link>
+              .
+            </span>
+          </p>
+        )}
       </div>
       {shownError && (
         <p id={errId} role="alert" className="mt-3 flex items-start gap-2 text-sm leading-snug text-[hsl(0_72%_42%)] dark:text-destructive">
