@@ -309,7 +309,8 @@ export interface Faq {
  * exact text wherever it is shown. An admin who rewrites the help-centre row keeps their own words.
  */
 export const SIZE_FAQ_Q = "Is there a limit on how big my video can be?";
-export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a storage total for everything you upload, and the pricing section shows both for each plan. Paid plans raise them.";
+// R1353: "a storage total" was not true of every plan (Free on the auto policy counts monthly uploads, not storage).
+export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a limit on how much you can upload, and the pricing section shows each plan's limits. Paid plans raise them.";
 
 export const FAQS: Faq[] = [
   {

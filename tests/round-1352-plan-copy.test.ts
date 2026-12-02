@@ -187,7 +187,7 @@ describe("R1352 with the database", () => {
     }
     await ensureFaq();
     const rows = await db.faqItem.findMany({ where: { id: { in: ids } }, orderBy: { sortOrder: "asc" } });
-    expect(rows.map((r) => r.answer)).toEqual([SIZE_FAQ_A, SIZE_FAQ_A, "Up to 100 MB, we promise."]);
+    expect(rows.map((r) => r.answer)).toEqual([...OLD_SIZE_ANSWERS.map(() => SIZE_FAQ_A), "Up to 100 MB, we promise."]);
   });
 
   test("the help centre and Pip read the live numbers; the admin list keeps the stored default", async () => {

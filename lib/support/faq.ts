@@ -73,10 +73,12 @@ async function fixRefundAnswer() {
 /**
  * R1352: the size answer was seeded with the numbers of its day (50 MB) and never followed the plan. Rows that still
  * read a shipped version get the number-free default, which listFaq() fills with the live plan. Admin edits are left alone.
+ * R1353: the R1352 default claimed every plan has a storage total; rows holding it move to the corrected default too.
  */
 export const OLD_SIZE_ANSWERS = [
   "Yes \u2014 50 MB per file on the free beta, which is the cap on our current storage plan. A trimmed vertical clip of a minute or two usually fits; a long 4K export will not. Larger uploads need a paid storage plan, and raising that cap is part of what the future Creator and Studio plans are for.",
   "Yes. The Free plan gives you 50 MB of storage, and one file can use all of it. A trimmed vertical clip of a minute or two usually fits; a long 4K export will not. Creator raises storage to 500 MB and Studio to 50 GB.",
+  "Yes. Every plan has a size limit for one file and a storage total for everything you upload, and the pricing section shows both for each plan. Paid plans raise them.",
 ];
 async function fixSizeAnswer() {
   await db.faqItem.updateMany({ where: { answer: { in: OLD_SIZE_ANSWERS } }, data: { answer: SIZE_FAQ_A } });

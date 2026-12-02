@@ -13,7 +13,8 @@ import { invalidate } from "@/lib/cache";
 import { copyPlans } from "@/lib/billing/plans";
 import { invalidateFaq, listFaq } from "@/lib/support/faq";
 import { productBrief } from "@/lib/support/knowledge";
-import { SIZE_FAQ_Q, STEPS } from "@/lib/marketing/content";
+import { SIZE_FAQ_A, SIZE_FAQ_Q, STEPS } from "@/lib/marketing/content";
+import { OLD_SIZE_ANSWERS } from "@/lib/support/faq";
 import { DEFAULT_MONTHLY_UPLOAD_MB } from "@/lib/storage/quota-core";
 import { freeUploadClause, planLimits, pricingBrief, sizeAnswer, stepsFor, uploadLimits, type CopyPlan } from "@/lib/marketing/plan-copy";
 
@@ -58,7 +59,7 @@ describe("R1353 limits follow the quota policy", () => {
   test("both: the allowance and the storage total are named together", () => {
     const both = [plan({ ...FREE, quotaPolicy: "both" })];
     expect(freeUploadClause(both)).toBe("up to 100 MB a file, 2 GB of uploads a month and 1 GB in total on Free");
-    expect(sizeAnswer(both)).toStartWith("Yes. On the Free plan one file can be up to 100 MB, and you can upload 2 GB a month, and everything you keep shares 1 GB of storage.");
+    expect(sizeAnswer(both)).toStartWith("Yes. On the Free plan one file can be up to 100 MB, and you can upload 2 GB a month and keep up to 1 GB in storage.");
   });
 
   test("an admin's allowance wins over the default, and 0 means no monthly cap", () => {
@@ -99,6 +100,29 @@ describe("R1353 review nits", () => {
     expect(line).toStartWith("- Free (on sale, Free): Limits: ");
     expect(line).not.toContain(". Card: .");
     expect(line).not.toContain("): .");
+  });
+});
+
+describe("R1353 second review", () => {
+  test("the number-free fallback claims no storage total, and the R1352 fallback is migrated away", () => {
+    expect(SIZE_FAQ_A).not.toContain("storage total");
+    expect(OLD_SIZE_ANSWERS[2]).toContain("a storage total for everything you upload");
+    expect(OLD_SIZE_ANSWERS).not.toContain(SIZE_FAQ_A);
+  });
+
+  test("'instead' only when Free counts uploads, not storage; 'hold more' only when Free has a storage total", () => {
+    const paid = sizeAnswer([plan({ ...FREE, quotaPolicy: "both" }), ...PAID]);
+    expect(paid).not.toContain("instead");
+    expect(paid).toContain("On paid plans: 5 GB of storage on Starter");
+    expect(sizeAnswer([plan({ ...FREE, quotaPolicy: "storage", storageMb: 0 }), ...PAID])).not.toContain("instead");
+    expect(sizeAnswer(LIVE)).toContain("Paid plans count the storage you keep instead");
+  });
+
+  test("a monthly plan with no allowance cap does not tell Pip the allowance is what counts", () => {
+    const l = planLimits(plan({ ...FREE, quotaPolicy: "monthly", uploadMonthlyMb: 0 }));
+    expect(l).toContain("no monthly upload cap");
+    expect(l).toContain("the storage kept is not capped on this plan");
+    expect(l.join("; ")).not.toContain("only the monthly upload allowance counts");
   });
 });
 

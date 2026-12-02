@@ -95,7 +95,7 @@ export function sizeAnswer(plans: readonly CopyPlan[]): string {
   else if (!file && !month && !store) return SIZE_FAQ_A;
   else {
     const lead = file ? `Yes. On the ${f.name} plan one file can be up to ${file}` : `Yes. On the ${f.name} plan`;
-    const rest = month && store ? `you can upload ${month} a month, and everything you keep shares ${store} of storage`
+    const rest = month && store ? `you can upload ${month} a month and keep up to ${store} in storage`
       : month ? `you can upload ${month} in total each month; deleting a file does not give that back, and the allowance starts again every month`
       : store ? `everything you upload shares ${store} of storage`
       : usesStorage(l.policy) ? "with no cap on total storage"
@@ -106,13 +106,14 @@ export function sizeAnswer(plans: readonly CopyPlan[]): string {
   const ceiling = Math.min(...[l.fileMb, l.storageMb, l.monthlyMb].filter((x) => x > 0));
   const clip = ceiling <= 500 ? " A trimmed vertical clip usually fits; a long 4K export will not." : "";
   const paid = paidPlans(plans, f);
-  // Every paid plan measured by storage alone: one list of sizes ("no cap" for an uncapped one).
+  // Every paid plan measured by storage alone: one list of sizes ("no cap" for an uncapped one). "Instead" only
+  // when Free counts monthly uploads and not storage; "hold more" only when Free has a storage total of its own.
   const allStorage = paid.length > 0 && paid.every((p) => uploadLimits(p).policy === "storage");
   const stored = (p: CopyPlan) => (p.storageMb > 0 ? `${sizeLabel(p.storageMb)} on ${p.name}` : `no cap on ${p.name}`);
   // "Hold more" compares like with like: only when Free is measured by storage too.
   const more = !paid.length ? ""
     : allStorage && store && !month ? ` Paid plans hold more storage: ${and(paid.map(stored))}.`
-    : allStorage ? ` Paid plans count the storage you keep instead: ${and(paid.map(stored))}.`
+    : allStorage && month && !usesStorage(l.policy) ? ` Paid plans count the storage you keep instead: ${and(paid.map(stored))}.`
     : ` On paid plans: ${and(paid.map((p) => `${paidLimit(p)} on ${p.name}`))}.`;
   const bigger = paid.filter((p) => p.maxUploadMb > (l.fileMb || Infinity));
   const sizes = [...new Set(bigger.map((p) => p.maxUploadMb))];
@@ -142,7 +143,9 @@ export function planLimits(p: CopyPlan): string[] {
     p.replyLimit > 0 ? `${p.replyLimit} inbox replies a week` : "unlimited inbox replies",
     l.fileMb > 0 ? `one file up to ${sizeLabel(l.fileMb)}` : "",
     usesMonthly(l.policy) ? (l.monthlyMb > 0 ? `${sizeLabel(l.monthlyMb)} of uploads a month (deleting a file does not give it back; the allowance starts again each month)` : "no monthly upload cap") : "",
-    usesStorage(l.policy) ? (l.storageMb > 0 ? `${sizeLabel(l.storageMb)} of storage in total` : "no storage cap") : "the storage kept is not capped on this plan; only the monthly upload allowance counts",
+    usesStorage(l.policy) ? (l.storageMb > 0 ? `${sizeLabel(l.storageMb)} of storage in total` : "no storage cap")
+      : l.monthlyMb > 0 ? "the storage kept is not capped on this plan; only the monthly upload allowance counts"
+      : "the storage kept is not capped on this plan",
     `${p.analyticsDays > 0 ? p.analyticsDays : 90} days of analytics history`,
   ].filter(Boolean);
 }
