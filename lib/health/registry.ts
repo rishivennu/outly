@@ -34,6 +34,7 @@ export type CheckKind =
   | "tickets"
   | "analytics"
   | "admin-auth"
+  | "backup"
   | "watchdog";
 
 export type MonitoredService = {
@@ -107,6 +108,7 @@ export const SERVICES: ServiceDef[] = [
   n("calendar", "Calendar & scheduling view", "Creator", "Read-only view of posts; covered by the Database and Job queue checks."),
   // Admin
   m("admin-auth", "Admin sign in", "Admin", "critical", 60, "admin-auth", "At least one active super admin exists, admin sign-in page answers"),
+  m("backup", "Database backup", "Admin", "high", 3600, "backup", "R1349: nightly pg_dump to R2 on Render; age and size of the last backup (warning past 36 h, critical past 72 h)"),
   m("watchdog", "Watchdog itself", "Admin", "critical", 60, "watchdog", "Last successful health cycle, cycle duration, checks that threw, alert deliveries that failed"),
   n("waitlist", "Waitlist & grants", "Admin", "Plain database writes; covered by the Database check."),
 ];

@@ -9,9 +9,15 @@ ENV NODE_ENV=production \
     PORT=10000
 
 # openssl: Prisma engines. ffmpeg/ffprobe: lib/media/probe.ts uses them when present (Vercel had none; same code, more
-# capable). ca-certificates: outbound HTTPS to the social APIs.
+# capable). ca-certificates: outbound HTTPS to the social APIs. postgresql-client-18 (PGDG, not Debian's 15): pg_dump
+# for the nightly backup (R1349, lib/backup/db.ts); a newer pg_dump reads any older server, the reverse refuses.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg \
+  && apt-get install -y --no-install-recommends openssl ca-certificates ffmpeg curl \
+  && install -d /usr/share/postgresql-common/pgdg \
+  && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+  && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends postgresql-client-18 \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g bun@1.3
 

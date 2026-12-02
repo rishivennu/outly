@@ -9,6 +9,7 @@ import { sweepSpikes } from "@/lib/retention/alerts";
 import { backfillCreditNotes } from "@/lib/billing/credit-note";
 import { sendRenewalReminders } from "@/lib/billing/autorenew";
 import { closeUsageCycles } from "@/lib/storage/lifecycle";
+import { supabaseKeepAlive } from "@/lib/supabase/keepalive";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -28,5 +29,7 @@ export async function GET(req: NextRequest) {
   const pruned = await pruneOldData();
   // R1209: write the monthly cycle that just ended into history (idempotent; a new cycle needs no reset step).
   const usageCycles = await closeUsageCycles().catch((e) => (console.error("[retention] usage cycles", e), null));
-  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, pruned, usageCycles });
+  // R1349: one Storage call a day keeps the Free Supabase project from pausing (lib/supabase/keepalive.ts).
+  const supabase = await supabaseKeepAlive().catch((e) => (console.error("[retention] supabase keep-alive", e), null));
+  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, pruned, usageCycles, supabase });
 }

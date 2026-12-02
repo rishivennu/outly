@@ -102,6 +102,21 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     return { level: h.latePosts ? "warning" : "ok", detail: `${h.source} sweep ${Math.round((age ?? 0) / 1000)} s ago${h.latePosts ? `, but ${h.latePosts} scheduled posts are overdue` : ""}`, metrics, affected: h.latePosts };
   },
 
+  async backup(ctx): Promise<CheckResult> {
+    const { backupEnabled, lastDbBackup, BACKUP_STALE_MS } = await import("../backup/db");
+    const off: Record<string, number> = { enabled: 0 };
+    if (!backupEnabled()) return { level: "ok", detail: "Not this deployment's job (the nightly pg_dump runs on Render with R2 configured)", metrics: off };
+    const b = await lastDbBackup();
+    if (b.at === null) return { level: "warning", detail: "No database backup recorded yet (first nightly run pending, 21:30 UTC)", metrics: { enabled: 1, lastBackupAgeHours: -1 }, cause: "New deployment, or /api/cron/backup has never succeeded: check its log line (estimated)" };
+    const age = ctx.now.getTime() - b.at;
+    const hours = Math.round(age / 3_600_000);
+    const mb = Math.round(((b.bytes ?? 0) / 1_048_576) * 10) / 10;
+    const metrics: Record<string, number> = { enabled: 1, lastBackupAgeHours: hours, lastBackupMB: mb };
+    if (age > 2 * BACKUP_STALE_MS) return { level: "critical", detail: `Last database backup ${hours} h ago (${b.key ?? "?"}, ${mb} MB); two nights missed`, metrics, cause: "pg_dump or the R2 upload failing in /api/cron/backup, or the cron scheduler stopped (estimated)" };
+    if (age > BACKUP_STALE_MS) return { level: "warning", detail: `Last database backup ${hours} h ago (${b.key ?? "?"}, ${mb} MB); last night's run is missing`, metrics, cause: "pg_dump or the R2 upload failed once in /api/cron/backup (estimated)" };
+    return { level: "ok", detail: `${b.key ?? "backup"} ${mb} MB, ${hours} h ago`, metrics };
+  },
+
   async queue(ctx) {
     const late = ago(ctx, 5 * 60_000);
     const [overdue, stuck, uploading, retrying] = await Promise.all([
