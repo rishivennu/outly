@@ -161,7 +161,14 @@ describe("4 image and entrypoint", () => {
       expect(d.indexOf(`ARG ${k}`)).toBeLessThan(d.indexOf("bunx next build"));
     }
     // never a secret as a build ARG (it would land in the image history)
-    for (const k of ["AUTH_SECRET", "TOKEN_ENCRYPTION_KEY", "CRON_SECRET", "SUPABASE_SECRET_KEY", "GEMINI_API_KEY"]) expect(d).not.toContain(`ARG ${k}`);
+    for (const k of ["AUTH_SECRET", "TOKEN_ENCRYPTION_KEY", "CRON_SECRET", "SUPABASE_SECRET_KEY", "GEMINI_API_KEY", "DATABASE_URL", "DIRECT_URL"]) expect(d).not.toContain(`ARG ${k}`);
+    // R1346: the build-time secrets come through a BuildKit secret mount of the Render secret file build.env, in the
+    // same RUN instruction as `next build`; CI builds (no file) fall back to stand-ins; the file never enters the image.
+    const run = d.slice(d.indexOf("RUN --mount=type=secret,id=build_env"), d.indexOf("bunx next build"));
+    expect(run).toContain(". /run/secrets/build_env");
+    for (const k of ["AUTH_SECRET", "TOKEN_ENCRYPTION_KEY", "DATABASE_URL"]) expect(run).toContain(`export ${k}="\${${k}:-`);
+    expect(read(".dockerignore").split("\n")).toContain("build.env");
+    expect(read(".github/workflows/docker-image.yml")).not.toContain("DATABASE_URL=");
     expect(d).toContain("EXPOSE 10000");
     expect(d).toContain("/api/health");
     expect(d).toContain('CMD ["sh", "scripts/render-start.sh"]');

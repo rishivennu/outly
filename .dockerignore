@@ -19,3 +19,5 @@ tests
 docs
 outly-*
 *.tsbuildinfo
+# R1346: Render copies the service's secret files into the build context; the build reads build.env through a secret mount only.
+build.env

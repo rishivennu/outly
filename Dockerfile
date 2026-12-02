@@ -22,10 +22,9 @@ RUN bun install --frozen-lockfile
 
 COPY . .
 
-# Render passes the service's environment variables to the build. The blog and workshops pages are ISR (revalidate),
-# so `next build` prerenders them against the live database exactly as the Vercel build did.
-ARG DATABASE_URL
-ARG DIRECT_URL
+# Render passes the service's environment variables to the build as build args. The blog and workshops pages are ISR
+# (revalidate), so `next build` prerenders them against the live database exactly as the Vercel build did; the database
+# URL and the two app secrets arrive through a secret mount below, never as ARGs.
 ARG DATABASE_PROVIDER=postgresql
 ARG RENDER_GIT_COMMIT
 # R1345: NEXT_PUBLIC_* values are inlined into the client bundle by `next build`, so they must exist at build time.
@@ -44,7 +43,18 @@ ENV DATABASE_PROVIDER=${DATABASE_PROVIDER} \
     NEXT_PUBLIC_POSTHOG_KEY=${NEXT_PUBLIC_POSTHOG_KEY} \
     NEXT_PUBLIC_POSTHOG_HOST=${NEXT_PUBLIC_POSTHOG_HOST}
 
-RUN bun scripts/prisma-provider.mjs \
+# R1346: `next build` evaluates lib/env.ts (AUTH_SECRET, TOKEN_ENCRYPTION_KEY, DATABASE_URL) while it collects page
+# data, and prerenders the ISR pages against the database. Those values come from the Render secret file `build.env`
+# (secret ID build_env: DATABASE_URL, DIRECT_URL, AUTH_SECRET, TOKEN_ENCRYPTION_KEY as KEY='value' lines) through a
+# BuildKit secret mount: readable only while this instruction runs, never in a layer or in the image history. Without
+# the file (the CI build against SQLite) harmless build-only stand-ins are used; at runtime the service's real
+# environment always applies, so nothing from this step can leak into a signature or a token.
+RUN --mount=type=secret,id=build_env \
+  if [ -f /run/secrets/build_env ]; then set -a; . /run/secrets/build_env; set +a; fi \
+  && export AUTH_SECRET="${AUTH_SECRET:-build-only-stand-in-not-a-secret-0123456789abcdef}" \
+  && export TOKEN_ENCRYPTION_KEY="${TOKEN_ENCRYPTION_KEY:-$(head -c 32 /dev/zero | base64)}" \
+  && export DATABASE_URL="${DATABASE_URL:-file:./ci.db}" \
+  && bun scripts/prisma-provider.mjs \
   && bunx prisma generate \
   && if [ "$DATABASE_PROVIDER" = "sqlite" ]; then bunx prisma db push --skip-generate; fi \
   && bunx next build
