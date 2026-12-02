@@ -102,6 +102,7 @@ describe("sweeper heartbeat", () => {
   test("expectedSource: Redis -> worker, Vercel -> cron, else in-process", () => {
     expect(health.expectedSource({ REDIS_URL: "redis://x", VERCEL: "1" })).toBe("worker");
     expect(health.expectedSource({ VERCEL: "1" })).toBe("cron");
+    expect(health.expectedSource({ RENDER: "true" })).toBe("cron"); // R1348: the cron scheduler calls the route, in-process is off
     expect(health.expectedSource({})).toBe("inproc");
   });
   test("never ran is stale; a fresh sweep is healthy; quiet for over 3 minutes is stale again", async () => {

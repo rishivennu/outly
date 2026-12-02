@@ -53,6 +53,8 @@ export const REDIRECT_HOSTS: Record<string, Module> = {
   "pricing.outlly.com": { landing: "/#pricing", keep: [] },
 };
 
+/** Liveness probe path (app/api/health); answered as-is on every host, see routeHost. */
+export const HEALTH_PATH = "/api/health";
 export const API_HOST = "api.outlly.com";
 export const WEBHOOK_HOST = "webhooks.outlly.com";
 export const STATIC_HOSTS = ["media.outlly.com", "cdn.outlly.com"];
@@ -107,6 +109,10 @@ function isStaticFile(p: string) {
  * (API routes and files, which the page pipeline never handles on www either).
  */
 export function routeHost(host: string, pathname: string, search: string, env: HostEnv): HostRoute {
+  // R1348: the liveness probe answers on every host as it is. Render sends its HTTP health check with the Host header
+  // of ANY verified custom domain; on cdn/media/webhooks the table below answered 404, and the deploy timed out after
+  // 15 minutes of "unhealthy". The probe body is ok/dbMs only, so there is nothing to keep off the other hosts.
+  if (pathname === HEALTH_PATH) return { kind: "next" };
   const base = canonicalBase(env.APP_URL);
   const q = search && search !== "?" ? search : "";
 

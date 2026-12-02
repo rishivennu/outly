@@ -31,10 +31,14 @@ export async function recordSweep(source: SweepSource, now = Date.now()) {
   await db.setting.upsert({ where: { key: key(source) }, create: { key: key(source), value }, update: { value } }).catch((e) => console.error("[sweeper-health]", e));
 }
 
-/** Which sweep this deployment relies on: the BullMQ worker with Redis, the external pinger on Vercel, else in-process. */
+/**
+ * Which sweep this deployment relies on: the BullMQ worker with Redis, the cron caller on Vercel (Vercel Cron) and on
+ * Render (R1348: scripts/cron-scheduler.mjs replays vercel.json against the process and instrumentation-node.ts keeps the
+ * in-process interval off there, so the "inproc" heartbeat never ticks on Render), else in-process.
+ */
 export function expectedSource(env: Record<string, string | undefined> = process.env): SweepSource {
   if (env.REDIS_URL) return "worker";
-  if (env.VERCEL) return "cron";
+  if (env.VERCEL || env.RENDER) return "cron";
   return "inproc";
 }
 

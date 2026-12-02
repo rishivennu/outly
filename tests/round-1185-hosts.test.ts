@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { config, hostResponse, middleware } from "../middleware";
-import { ADMIN_SUBDOMAIN, ALL_PATH_HOSTS, CANONICAL_ORIGIN, PUBLIC_DIRS, REDIRECT_HOSTS, STUDIO_PATHS, WEBHOOK_ROUTES, adminHost, canonicalBase, hostOf, routeHost } from "../lib/hosts";
+import { ADMIN_SUBDOMAIN, ALL_PATH_HOSTS, CANONICAL_ORIGIN, HEALTH_PATH, PUBLIC_DIRS, REDIRECT_HOSTS, STUDIO_PATHS, WEBHOOK_ROUTES, adminHost, canonicalBase, hostOf, routeHost } from "../lib/hosts";
 import { assertSameOrigin } from "../lib/http";
 
 const W = CANONICAL_ORIGIN;
@@ -280,5 +280,14 @@ describe("1185 middleware", () => {
     const r = await call("https://www.outlly.com/home");
     expect(r.status).toBe(307);
     expect(r.headers.get("location")).toBe("https://www.outlly.com/login?next=%2Fhome");
+  });
+  test("R1348: /api/health is answered as-is on every host (Render probes with any verified custom domain as Host)", () => {
+    const env = { APP_URL: "https://www.outlly.com", ADMIN_HOST: ADMIN_SUBDOMAIN };
+    const hosts = ["cdn.outlly.com", "media.outlly.com", "webhooks.outlly.com", "api.outlly.com", ADMIN_SUBDOMAIN, "www.outlly.com", "outlly.com", ...Object.keys(REDIRECT_HOSTS)];
+    for (const h of hosts) expect(routeHost(h, HEALTH_PATH, "?sweeper=1", env)).toEqual({ kind: "next" });
+    expect(HEALTH_PATH).toBe("/api/health");
+    expect(existsSync(join(import.meta.dir, "..", "app", "api", "health", "route.ts"))).toBe(true);
+    // Only the exact path: a lookalike on a static host is still 404.
+    expect(routeHost("cdn.outlly.com", "/api/healthz", "", env)).toEqual({ kind: "notFound" });
   });
 });
