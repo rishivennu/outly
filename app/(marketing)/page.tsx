@@ -18,7 +18,9 @@ import { Trust } from "@/components/marketing/Trust";
 import { Faq } from "@/components/marketing/Faq";
 import { FinalCta } from "@/components/marketing/FinalCta";
 import { RouteRule } from "@/components/marketing/bits";
-import { FAQS, HERO } from "@/lib/marketing/content";
+import { FAQS, HERO, STEPS, type Faq as FaqEntry } from "@/lib/marketing/content";
+import { faqsFor, stepsFor } from "@/lib/marketing/plan-copy";
+import { copyPlans } from "@/lib/billing/plans";
 import { getConfig } from "@/lib/settings";
 import { isBeta } from "@/lib/beta";
 import { siteStatus, waitlistCounts } from "@/lib/site";
@@ -68,16 +70,16 @@ const metadata: Metadata = {
   },
 };
 
-/** FAQPage structured data, straight from the same copy shown on the page. */
-const faqJsonLd = {
+/** FAQPage structured data, straight from the same copy shown on the page (R1352: with the live plan numbers in it). */
+const faqJsonLd = (faqs: FaqEntry[]) => ({
   "@context": "https://schema.org",
   "@type": "FAQPage",
-  mainEntity: FAQS.map((f) => ({
+  mainEntity: faqs.map((f) => ({
     "@type": "Question",
     name: f.q,
     acceptedAnswer: { "@type": "Answer", text: f.a },
   })),
-};
+});
 
 /**
  * 1181: one sheet of the landing's pinned-panel stack (lib/motion/panels.ts, built by ScrollScenes whenever motion is
@@ -94,7 +96,10 @@ function Panel({ children, flow = false }: { children: React.ReactNode; flow?: b
 
 export default async function LandingPage() {
   // Both reads are cached in-process for 15 s, so this costs nothing on a busy page.
-  const [cfg, site, beta, live] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow()]);
+  const [cfg, site, beta, live, plans] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow(), copyPlans()]);
+  // R1352: the Free limits in How it works and the FAQ come from the plan rows (the same read Pricing makes, cached).
+  const faqs = faqsFor(FAQS, plans);
+  const faqLd = faqJsonLd(faqs);
   const on = (id: Parameters<typeof shown>[1]) => shown(cfg, id);
   // Waitlist mode (1137): the whole page stays, plus the sign-up section before the footer. Members (the readable
   // signed-in hint the middleware keeps in step) already have an account, so they don't get the form.
@@ -102,7 +107,7 @@ export default async function LandingPage() {
   const joined = joinOpen ? (await waitlistCounts()).total : 0;
   return (
     <>
-      {on("faq") && <script type="application/ld+json" nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c") }} />}
+      {on("faq") && <script type="application/ld+json" nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd).replace(/</g, "\\u003c") }} />}
       {/* Only members and admins reach the landing page during maintenance; they get the countdown here. */}
       {site.maintenance && site.endsAt && (
         <div className="mx-auto mt-4 w-fit max-w-[calc(100%-2.5rem)] rounded-[22px] bg-[hsl(var(--lime)/0.16)] px-4 py-2 hairline">
@@ -132,7 +137,7 @@ export default async function LandingPage() {
         </Panel>
       )}
       {!on("hero") && <div className="h-6" aria-hidden="true" />}
-      {on("how") && <Panel><HowItWorks /></Panel>}
+      {on("how") && <Panel><HowItWorks steps={stepsFor(STEPS, plans)} /></Panel>}
       {/* R1341: the Intelligence Engine kiln, its own switch in Admin > Landing page; its second button points at the growth loop when that is shown. */}
       {on("engine") && <Panel><IntelligenceEngine showGrowth={on("features")} /></Panel>}
       {on("features") && <Panel><Features /></Panel>}
@@ -145,7 +150,7 @@ export default async function LandingPage() {
       {on("compare") && <Panel flow><Comparison competitors={cfg.competitors} groups={cfg.groups} beta={beta} /></Panel>}
       {on("trust") && <Panel><Trust /></Panel>}
       {on("pricing") && <Panel><Pricing /></Panel>}
-      {on("faq") && <Panel><Faq /></Panel>}
+      {on("faq") && <Panel><Faq items={faqs} /></Panel>}
       {(on("cta") || joinOpen) && (
         <Panel>
           {on("cta") && <FinalCta beta={beta} />}

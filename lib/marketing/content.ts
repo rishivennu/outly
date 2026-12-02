@@ -25,7 +25,8 @@ export const STEPS: Step[] = [
   {
     n: "01",
     title: "Drop your video",
-    body: "Drag in a file (the Free plan holds 50 MB in total) and it lands in your library straight away. We read duration, aspect ratio and resolution so nothing surprises you later.",
+    // R1352: no plan numbers here. The landing page adds the live Free limits (stepsFor in lib/marketing/plan-copy.ts).
+    body: "Drag in a file and it lands in your library straight away. We read duration, aspect ratio and resolution so nothing surprises you later.",
     icon: "upload",
   },
   {
@@ -302,6 +303,14 @@ export interface Faq {
   a: string;
 }
 
+/**
+ * R1352: the size answer names no numbers, so the shipped text (and the help-centre row seeded from it) can never go
+ * stale. Every reader gets the live plan's numbers instead: sizeAnswer() in lib/marketing/plan-copy.ts replaces this
+ * exact text wherever it is shown. An admin who rewrites the help-centre row keeps their own words.
+ */
+export const SIZE_FAQ_Q = "Is there a limit on how big my video can be?";
+export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a storage total for everything you upload, and the pricing section shows both for each plan. Paid plans raise them.";
+
 export const FAQS: Faq[] = [
   {
     q: "Can Outlly really publish for me, or does it just remind me to post?",
@@ -319,10 +328,7 @@ export const FAQS: Faq[] = [
     q: "Where do my uploads live?",
     a: "In private object storage tied to your account. Files are served through signed, expiring links, are never listed publicly, and are deleted when you delete the media. We do not use your footage to train anything.",
   },
-  {
-    q: "Is there a limit on how big my video can be?",
-    a: "Yes. The Free plan gives you 50 MB of storage, and one file can use all of it. A trimmed vertical clip of a minute or two usually fits; a long 4K export will not. Creator raises storage to 500 MB and Studio to 50 GB.",
-  },
+  { q: SIZE_FAQ_Q, a: SIZE_FAQ_A },
   {
     q: "What happens when one platform fails?",
     a: "Each destination is its own job. The ones that succeeded stay published, the failed one keeps its real error (expired token, rejected media, rate limit) and you can retry only that destination once the cause is fixed.",
@@ -337,39 +343,13 @@ export const FAQS: Faq[] = [
   },
 ];
 
-export interface Plan {
-  name: string;
-  price: string;
-  note: string;
-  bullets: string[];
-  state: "available" | "soon";
-}
-
-export const PLANS: Plan[] = [
-  {
-    name: "Free",
-    price: "Free",
-    note: "Try the whole flow",
-    state: "available",
-    bullets: ["One workspace", "3 posts a week (resets every Monday)", "50 MB of storage", "10 inbox replies a week", "AI captions on 2 videos a month; burning captions into the video is on paid plans", "Instagram Reels, YouTube Shorts and X", "Scheduling, statuses and retries"],
-  },
-  {
-    name: "Creator",
-    price: "See the pricing page",
-    note: "For one creator going faster",
-    state: "soon",
-    bullets: ["More posts and larger uploads", "Burned-in captions and higher AI limits", "More inbox replies", "Longer analytics history"],
-  },
-  {
-    name: "Studio",
-    price: "See the pricing page",
-    note: "For a creator plus the people who help",
-    state: "soon",
-    bullets: ["Multiple workspaces", "Shared media library", "Review before publish"],
-  },
-];
-
+/**
+ * What each plan holds (R1352): no static plan list any more. The pricing cards read the plan rows, and Pip reads them
+ * through pricingBrief() in lib/marketing/plan-copy.ts, so neither can disagree with what Admin > Pricing set.
+ */
 export const PRICING_NOTE = "Outlly is free to use right now. Paid plans are not on sale yet and we have not set their prices. When we do, you will see them here before anything changes for you.";
+/** The pricing section's line once a paid plan is on sale (components/marketing/Pricing.tsx), and Pip's too. */
+export const PRICING_PAID_NOTE = "Start on Free and upgrade when you need more. Your first payment comes with a 30-day money-back guarantee you claim yourself from Billing, and nothing renews on its own. Invoices land in your inbox the moment you pay.";
 
 export const FINAL_CTA = {
   title: "One video. Three destinations. One afternoon back.",

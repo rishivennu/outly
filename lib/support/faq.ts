@@ -1,7 +1,9 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS } from "../marketing/content";
+import { FAQS, SIZE_FAQ_A } from "../marketing/content";
+import { sizeAnswer } from "../marketing/plan-copy";
+import { copyPlans } from "../billing/plans";
 
 export const FAQ_CATEGORIES = ["Payments", "Account", "Publishing", "Technical"] as const;
 
@@ -68,6 +70,18 @@ async function fixRefundAnswer() {
   if (answer) await db.faqItem.updateMany({ where: { answer: OLD_REFUND }, data: { answer } });
 }
 
+/**
+ * R1352: the size answer was seeded with the numbers of its day (50 MB) and never followed the plan. Rows that still
+ * read a shipped version get the number-free default, which listFaq() fills with the live plan. Admin edits are left alone.
+ */
+export const OLD_SIZE_ANSWERS = [
+  "Yes \u2014 50 MB per file on the free beta, which is the cap on our current storage plan. A trimmed vertical clip of a minute or two usually fits; a long 4K export will not. Larger uploads need a paid storage plan, and raising that cap is part of what the future Creator and Studio plans are for.",
+  "Yes. The Free plan gives you 50 MB of storage, and one file can use all of it. A trimmed vertical clip of a minute or two usually fits; a long 4K export will not. Creator raises storage to 500 MB and Studio to 50 GB.",
+];
+async function fixSizeAnswer() {
+  await db.faqItem.updateMany({ where: { answer: { in: OLD_SIZE_ANSWERS } }, data: { answer: SIZE_FAQ_A } });
+}
+
 /** P4: tables seeded before the music entry existed get it once. If an admin deletes it later, it stays deleted. */
 async function addMusicFaq() {
   if (await db.setting.findUnique({ where: { key: "migrate:faq-music-p4" }, select: { key: true } })) return;
@@ -82,6 +96,7 @@ export async function ensureFaq() {
     await renameBrandInFaq();
     await fixDeleteAnswer();
     await fixRefundAnswer();
+    await fixSizeAnswer();
     await addMusicFaq();
     return fixDeleteAnswer1016();
   }
@@ -99,7 +114,11 @@ export async function listFaq(opts: { all?: boolean } = {}) {
   // The chatbot reads the FAQ on every message; cache it so chat stays fast under load.
   return cached(opts.all ? "faq:all" : "faq:published", 30_000, async () => {
     await ensureFaq();
-    return db.faqItem.findMany({ where: opts.all ? {} : { published: true }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }] });
+    const rows = await db.faqItem.findMany({ where: opts.all ? {} : { published: true }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }] });
+    // R1352: readers (the help centre, Pip) get the size answer with the live plan's numbers; the admin list keeps the stored text.
+    if (opts.all || !rows.some((r) => r.answer === SIZE_FAQ_A)) return rows;
+    const answer = sizeAnswer(await copyPlans());
+    return rows.map((r) => (r.answer === SIZE_FAQ_A ? { ...r, answer } : r));
   });
 }
 

@@ -5,6 +5,7 @@ import { cached, invalidate } from "../cache";
 import { priceLabel, type Currency, type PublicPlan } from "./money";
 import { localPrice, parsePrices } from "./currency";
 import { parsePerks } from "./plan-rules";
+import { env } from "../env";
 
 const FREE_FEATURES = ["One workspace", "3 posts a week", "50 MB of storage", "Instagram Reels, YouTube Shorts and X", "AI captions on 2 videos a month", "10 inbox replies a week", "Scheduling, statuses and retries"];
 
@@ -208,8 +209,20 @@ export async function listPlans(opts: { includeHidden?: boolean } = {}): Promise
   return all.filter((p) => opts.includeHidden || p.state !== "hidden");
 }
 
+/**
+ * R1352: the plans as the copy describes them (How it works, the FAQ, the help centre, Pip): visible plans, each file
+ * limit as an upload meets it (the plan's own, 0 meaning the server maximum, never above it; uploadLimitBytes()).
+ * Never throws: on a database error the copy falls back to its number-free text rather than failing the page.
+ */
+export async function copyPlans(): Promise<PublicPlan[]> {
+  const plans = await listPlans().catch(() => [] as PublicPlan[]);
+  return plans.map((p) => ({ ...p, maxUploadMb: Math.min(p.maxUploadMb || env.MAX_UPLOAD_MB, env.MAX_UPLOAD_MB) }));
+}
+
 /** Every surface that shows a price. Called after any plan edit so the change is live on the next request. */
 export function revalidatePricing() {
   invalidate("plans:");
+  // R1352: the help centre's size answer is built from the plans (listFaq), so it follows an edit at once too.
+  invalidate("faq:");
   for (const p of ["/", "/billing", "/help", "/admin/pricing"]) revalidatePath(p);
 }

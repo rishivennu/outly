@@ -1,9 +1,10 @@
 import { Icon3D } from "@/components/brand/Icon3D";
 import { Reveal } from "./Reveal";
 import { Shell, SectionHead } from "./bits";
-import { STEPS } from "@/lib/marketing/content";
+import { STEPS, type Step } from "@/lib/marketing/content";
 
-export function HowItWorks() {
+/** `steps`: the landing page passes them with the live Free limits filled in (R1352, stepsFor); the static copy otherwise. */
+export function HowItWorks({ steps = STEPS }: { steps?: Step[] } = {}) {
   return (
     <section id="how" className="scroll-mt-24 pb-16 pt-14 sm:pb-20 sm:pt-20" aria-labelledby="how-title">
       <Shell>
@@ -17,12 +18,12 @@ export function HowItWorks() {
         {/* On wide screens the section pins and the rail fills as each step lights up in turn (ScrollScenes.tsx). Decorative. */}
         <div aria-hidden="true" className="how-rail mt-14 hidden lg:block">
           <span className="how-fill" />
-          {STEPS.map((s, i) => (
-            <span key={s.n} className="how-node" style={{ left: `${(i + 0.5) * (100 / STEPS.length)}%` }} />
+          {steps.map((s, i) => (
+            <span key={s.n} className="how-node" style={{ left: `${(i + 0.5) * (100 / steps.length)}%` }} />
           ))}
         </div>
         <ol className="mt-14 grid gap-px overflow-hidden rounded-[1.75rem] border border-border bg-border sm:grid-cols-3 lg:mt-5">
-          {STEPS.map((s, i) => (
+          {steps.map((s, i) => (
             <li key={s.n} data-flick="" data-spot="" className="how-step relative bg-background p-7 sm:p-8">
               {/* Below lg: this step's share of the progress line, filled as it scrolls up (ScrollScenes.tsx). */}
               <span aria-hidden="true" className="how-bar" />

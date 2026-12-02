@@ -113,7 +113,8 @@ describe("R1288 FAQ and help search", () => {
   test("home FAQ and the help centre list render the EasyUI FAQ, single open, deep-link ids kept", () => {
     const faq = read("components/marketing/Faq.tsx");
     expect(faq).toContain('import { FAQ } from "@/components/ui/easy/FAQ";');
-    expect(faq).toContain('<FAQ reveal items={FAQS.map((f, i) => ({ id: `m${i}`, question: f.q, answer: f.a }))} defaultOpen={["m0"]} />');
+    // R1352: the landing page passes the FAQ in (live plan numbers); FAQS stays the default.
+    expect(faq).toContain('<FAQ reveal items={items.map((f, i) => ({ id: `m${i}`, question: f.q, answer: f.a }))} defaultOpen={["m0"]} />');
     expect(faq).not.toContain("\"use client\"");
     const hc = read("components/support/HelpCenter.tsx");
     expect(hc).toContain('<FAQ key={`${cat}|${openId}`} defaultOpen={openId ? [openId] : []}');

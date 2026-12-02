@@ -1,7 +1,7 @@
 import { PricingCards, type CardPlan } from "./PricingCards";
 import { Shell, SectionHead } from "./bits";
 import { Reveal } from "./Reveal";
-import { PRICING_NOTE } from "@/lib/marketing/content";
+import { PRICING_NOTE, PRICING_PAID_NOTE } from "@/lib/marketing/content";
 import { isBeta } from "@/lib/beta";
 import { inCurrency, listPlans } from "@/lib/billing/plans";
 import { getConfig } from "@/lib/settings";
@@ -59,7 +59,7 @@ export async function Pricing() {
           align="center"
           eyebrow="Pricing"
           title={paid ? "Simple pricing. Start free." : beta ? "Free while we are in beta." : "Start free."}
-          body={paid ? "Start on Free and upgrade when you need more. Your first payment comes with a 30-day money-back guarantee you claim yourself from Billing, and nothing renews on its own. Invoices land in your inbox the moment you pay." : PRICING_NOTE}
+          body={paid ? PRICING_PAID_NOTE : PRICING_NOTE}
         />
 
         {paid && (
