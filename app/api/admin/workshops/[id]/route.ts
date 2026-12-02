@@ -21,7 +21,7 @@ const Patch = z.object({
 export const PATCH = adminRoute<Ctx>("workshops", async (req, { params, admin }) => {
   const raw: unknown = await req.json();
   const body = Patch.parse(raw);
-  // R1354: only the fields sent. WorkshopPatch.partial() still fills summary "", capacity 0, timezone and the rest.
+  // R1354: only the fields sent. WorkshopPatch (a .partial()) still fills summary "", capacity 0, timezone and the rest.
   const fields = body.workshop ? sentOnly(body.workshop, (raw as { workshop?: unknown }).workshop) : null;
   let w = fields && Object.keys(fields).length ? await updateWorkshop(params.id, fields, admin) : null;
   if (body.status) w = await setWorkshopStatus(params.id, body.status, admin);

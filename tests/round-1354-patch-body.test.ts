@@ -31,6 +31,7 @@ describe("R1354 parsePatch", () => {
     expect(parsePatch(PlanInput, { postLimit: 0, note: "  Try it  " })).toEqual({ postLimit: 0, note: "Try it" });
     expect(() => parsePatch(PlanInput, { maxUploadMb: -1 })).toThrow();
     expect(() => parsePatch(PlanInput, { quotaPolicy: "nope" })).toThrow();
+    expect(parsePatch(PlanInput, { perks: null, uploadMonthlyMb: null })).toEqual({ perks: null, uploadMonthlyMb: null });
   });
 
   test("odd bodies give nothing back instead of defaults", () => {
@@ -61,5 +62,6 @@ describe("R1354 Pip knows where usage is", () => {
     expect(brief).toContain("Upload and storage usage is on Home, in Billing and in Settings > Storage; Content lists posts, not usage.");
     expect(brief).toContain("Storage: your files, what they take up, Trash and the upload meter");
     expect(brief).toContain("Billing (plan, invoices, cancel, and what you have used this period");
+    expect(brief).toContain("Security: two-step sign-in and sign out everywhere, Data & Privacy: download my data, delete account");
   });
 });
