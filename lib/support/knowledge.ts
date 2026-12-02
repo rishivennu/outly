@@ -5,6 +5,7 @@ import { liveNow } from "../social/registry";
 import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, MIN_SOURCE_SEC } from "../clipper/settings-core";
 import { BROWSER_MAX_SEC } from "../clipper/executor-core";
 import { UPGRADE_COPY } from "../intelligence/entitlements-core";
+import { MIN_SAMPLE } from "../intelligence/core";
 
 /**
  * R1351: the Clipper and Intelligence, which the brief never mentioned, so Pip told a creator asking "how does the
@@ -17,12 +18,12 @@ export const CLIPPER_BRIEF = [
   `It runs in the browser tab, so for now a video can be up to ${BROWSER_MAX_SEC / 60} minutes long, and the tab must stay open while it works; a stopped job can be resumed from the Clipper page.`,
   `Steps: upload, the Clipper transcribes the video, finds up to ${CANDIDATES_MAX} moments worth their own clip (${CLIP_MIN_SEC} to ${CLIP_MAX_SEC} seconds each) and gives each one a reason; you approve or reject each moment, trim it, reframe it to 9:16 by sliding the window (there is no automatic speaker tracking in this version), choose subtitles, and render it.`,
   `Then Post this clip opens it in Create with the caption and hook filled in, where you publish or schedule it like any post. Nothing is posted until you say so. You can also download the rendered clip.`,
-  `Moments are ranked by AI when your plan includes AI features (within a daily Clipper allowance); otherwise Outlly's built-in rules rank them and the page says which ran. Up to ${ACTIVE_JOBS_MAX} videos can be in progress at once. The upload counts toward your plan's monthly upload allowance and per-file size limit.`,
+  `Moments are ranked by AI when your plan includes AI features (within a daily Clipper allowance); otherwise Outlly's built-in rules rank them. When the daily AI allowance is used up, the page says the rule detector found the moments that time. Up to ${ACTIVE_JOBS_MAX} videos can be in progress at once. The upload counts toward your plan's monthly upload allowance and per-file size limit.`,
 ].join(" ");
 
 export const INTELLIGENCE_BRIEF = [
   `Intelligence (sidebar): Content Intelligence shows what your published posts actually did, compared like with like (each platform and format only against itself), over 7, 28 or 90 days, judged on the objective you pick (Awareness, Engagement, Community, or the Traffic, Leads and Sales proxies). Every claim shows its numbers, sample size and confidence, and a number a platform does not report is named, never counted as zero.`,
-  `It needs at least 3 published posts with numbers in the period (Instagram, YouTube and Facebook give per-post numbers). It includes a growth overview, topic and category insights, and a weekly intelligence report, the same one Monday's email sends.`,
+  `It needs at least ${MIN_SAMPLE} published posts with numbers in the period (Instagram, YouTube and Facebook give per-post numbers). It includes a growth overview, topic and category insights, and a weekly intelligence report, the same one Monday's email sends.`,
   `${UPGRADE_COPY.title} is part of the paid plans (Billing shows which): ${UPGRADE_COPY.points.join(" ")}`,
 ].join(" ");
 

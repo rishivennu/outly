@@ -16,6 +16,7 @@ import { CLIPPER_BRIEF, INTELLIGENCE_BRIEF, productBrief } from "@/lib/support/k
 import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC } from "@/lib/clipper/settings-core";
 import { BROWSER_MAX_SEC } from "@/lib/clipper/executor-core";
 import { UPGRADE_COPY } from "@/lib/intelligence/entitlements-core";
+import { MIN_SAMPLE } from "@/lib/intelligence/core";
 
 const src = (p: string) => readFileSync(p, "utf8");
 const at = (min: number) => new Date(2026, 11, 2, 14, min, 0);
@@ -148,12 +149,16 @@ describe("R1351 Pip knows the Clipper and Intelligence", () => {
     expect(CLIPPER_BRIEF).toContain("Post this clip opens it in Create");
     expect(CLIPPER_BRIEF).toContain("Nothing is posted until you say so.");
     expect(CLIPPER_BRIEF).toContain("no automatic speaker tracking");
+    // verifier: the page names the rule detector only when the AI allowance refused (ClipperStudio onDetect), not always
+    expect(CLIPPER_BRIEF).toContain("When the daily AI allowance is used up, the page says the rule detector found the moments that time.");
+    expect(CLIPPER_BRIEF).not.toContain("the page says which ran");
+    expect(src("components/clipper/ClipperStudio.tsx")).toContain('o.detector === "rules" && o.budget && !o.budget.allowed');
     // no roadmap promises: the worker and the 2 hour source limit are not live
     expect(CLIPPER_BRIEF).not.toMatch(/worker|2 hours|coming soon/i);
   });
   test("the Intelligence facts name the free part, the paid part, and never a plan", () => {
     expect(INTELLIGENCE_BRIEF).toContain("7, 28 or 90 days");
-    expect(INTELLIGENCE_BRIEF).toContain("at least 3 published posts");
+    expect(INTELLIGENCE_BRIEF).toContain(`at least ${MIN_SAMPLE} published posts`); // from the constant the page uses
     expect(INTELLIGENCE_BRIEF).toContain("part of the paid plans (Billing shows which)");
     for (const p of UPGRADE_COPY.points) expect(INTELLIGENCE_BRIEF).toContain(p);
     expect(INTELLIGENCE_BRIEF).not.toMatch(/\b(Creator|Agency|Studio) plan\b/);
