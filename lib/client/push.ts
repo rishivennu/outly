@@ -13,6 +13,27 @@ export type PushState = "on" | "off" | "denied" | "ios-needs-install" | "unsuppo
 
 const DISMISS_KEY = "outlly:push-dismissed";
 const DEVICES = "/api/settings/notifications/devices";
+/** PushBridge's "saved today" stamp. Cleared by whoever replaces the subscription, so the user row is re-saved on the next load. */
+export const SEEN_KEY = "outlly:push-seen";
+
+/*
+ * R1350: one browser has ONE PushSubscription per service-worker registration, shared by the user devices
+ * (WebPushSub) and the admin alert devices (AdminPushSub). Replacing it from two places at once (PushBridge's
+ * timer and syncAdminPush on an admin page) could unsubscribe what the other just made, so replacements queue
+ * here and each re-reads the current subscription before touching it.
+ */
+let pushChain: Promise<unknown> = Promise.resolve();
+export function withPushLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = pushChain.then(fn, fn);
+  pushChain = next.catch(() => undefined);
+  return next;
+}
+
+export const forgetDailySeen = () => {
+  try {
+    localStorage.removeItem(SEEN_KEY);
+  } catch {}
+};
 
 const ios = () => isIOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
 const touchMac = () => navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
@@ -112,18 +133,47 @@ export async function disablePushHere(): Promise<Device[] | null> {
   return r?.devices ?? null;
 }
 
+/** The server names a different key than the one this subscription was made with. */
+export const vapidChangedKey = (e: unknown): string | undefined =>
+  e instanceof ApiError && e.code === "vapid_changed" && typeof e.data?.publicKey === "string" ? e.data.publicKey : undefined;
+
+/**
+ * R1350: the server's VAPID key changed under a device that is already on (the Render move lost the Vercel
+ * pair, so every subscription made before 2 Dec 2026 is signed for a key the server no longer has). Permission
+ * is still granted, so the browser can subscribe again with the new key without asking anyone: the device the
+ * user turned on stays on. Only ever called with permission granted and an existing subscription.
+ */
+export async function resubscribe(publicKey: string): Promise<Device[] | null> {
+  if (permission() !== "granted") return null;
+  return withPushLock(async () => {
+    const reg = await registration();
+    let sub = await reg.pushManager.getSubscription();
+    // Someone else (the admin sync) replaced it meanwhile with the right key: only the saving is left to do.
+    if (sub && !sameKey(sub, publicKey)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(publicKey) });
+    return (await register(sub, publicKey).catch(() => null))?.devices ?? null;
+  });
+}
+
 /**
  * On opening the page: a subscription the browser still holds is saved again (refreshes "last active", and
- * comes back if it was removed from another device by mistake only when permission is still granted).
+ * comes back if it was removed from another device by mistake only when permission is still granted). Made
+ * with a key the server no longer uses: subscribed again with the current one (R1350), never just dropped.
  */
 export async function syncHere(publicKey: string): Promise<Device[] | null> {
   const sub = await currentSub();
   if (!sub || permission() !== "granted") return null;
-  if (!sameKey(sub, publicKey)) {
-    await sub.unsubscribe().catch(() => {});
-    return null;
+  if (!sameKey(sub, publicKey)) return resubscribe(publicKey);
+  try {
+    return (await register(sub, publicKey)).devices;
+  } catch (e) {
+    // The key changed since the page was rendered (a deploy in between): the answer names the current one.
+    const fresh = vapidChangedKey(e);
+    return fresh ? resubscribe(fresh) : null;
   }
-  return (await register(sub, publicKey).catch(() => null))?.devices ?? null;
 }
 
 export function dismissed() {

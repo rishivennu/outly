@@ -1,10 +1,9 @@
 "use client";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { currentSub, installedNow, permission } from "@/lib/client/push";
+import { SEEN_KEY, currentSub, installedNow, permission, resubscribe } from "@/lib/client/push";
 
 export const NOTICES_EVENT = "outlly:notices";
-const SEEN_KEY = "outlly:push-seen";
 
 const b64u = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -37,9 +36,14 @@ export function PushBridge({ owner }: { owner: boolean }) {
       if (!sub || !key) return;
       // Plain fetch, not api(): a background refresh must not drop the tabs' remembered answers.
       const body = { sub: sub.toJSON(), installed: installedNow(), touchMac: navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1, key: b64u(key) };
-      const ok = await fetch("/api/settings/notifications/devices", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
-        .then((r) => r.ok)
-        .catch(() => false);
+      const r = await fetch("/api/settings/notifications/devices", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      let ok = !!r?.ok;
+      // R1350: 409 vapid_changed = this subscription was made for a key the server no longer has. Permission is
+      // granted, so subscribe again with the key the answer names; the device stays on without a visit to Settings.
+      if (r?.status === 409) {
+        const j = (await r.json().catch(() => null)) as { code?: string; publicKey?: string } | null;
+        if (j?.code === "vapid_changed" && typeof j.publicKey === "string") ok = !!(await resubscribe(j.publicKey).catch(() => null));
+      }
       if (ok) try { localStorage.setItem(SEEN_KEY, String(Date.now())); } catch {}
     }, 4000);
     return () => clearTimeout(t);

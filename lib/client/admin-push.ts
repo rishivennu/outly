@@ -1,5 +1,5 @@
 "use client";
-import { installedNow, permission, pushSupport, urlB64ToBytes } from "./push";
+import { forgetDailySeen, installedNow, permission, pushSupport, urlB64ToBytes, withPushLock } from "./push";
 
 /**
  * R1207: turning Web Push on for an admin's own device, shared by System Health (Watchdog alerts) and the Live
@@ -37,10 +37,17 @@ async function registration() {
   return navigator.serviceWorker.ready;
 }
 
+/** R1350: the route's error body, kept so a 409 vapid_changed can name the server's current key. */
+export class AdminPushError extends Error {
+  constructor(public status: number, message: string, public code?: string, public publicKey?: string) {
+    super(message);
+  }
+}
+
 async function post(body: unknown, method = "POST") {
   const r = await fetch(ADMIN_DEVICES_URL, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
-  const j = await r.json().catch(() => null);
-  if (!r.ok) throw new Error((j as { error?: string } | null)?.error || "That didn't work.");
+  const j = (await r.json().catch(() => null)) as { error?: string; code?: string; publicKey?: string; id?: string; devices?: AdminDevice[] } | null;
+  if (!r.ok) throw new AdminPushError(r.status, j?.error || "That didn't work.", j?.code, typeof j?.publicKey === "string" ? j.publicKey : undefined);
   return j as { id?: string; devices: AdminDevice[] };
 }
 
@@ -76,12 +83,46 @@ export async function disableAdminPush(): Promise<AdminDevice[] | null> {
   return (await post({ endpoint: sub.endpoint }, "DELETE")).devices;
 }
 
-/** Re-save a still-valid subscription on load, when this browser opted in before. Never asks for permission. */
+const differentKey = (sub: PushSubscription, publicKey: string) => {
+  const key = sub.options?.applicationServerKey;
+  if (!key) return false;
+  const a = new Uint8Array(key);
+  const b = urlB64ToBytes(publicKey);
+  return a.length !== b.length || a.some((x, i) => x !== b[i]);
+};
+
+/**
+ * Re-save a still-valid subscription on load, when this browser opted in before. Never asks for permission.
+ * R1350: made for a key the server no longer has (the browser's key differs, or the server answers 409
+ * vapid_changed naming its current key): subscribe again with that key, permission being granted already.
+ */
 export async function syncAdminPush(publicKey: string | null | undefined): Promise<boolean> {
   if (!publicKey || !adminPushFlag() || permission() !== "granted") return false;
   const reg = await navigator.serviceWorker.getRegistration("/");
   const sub = await reg?.pushManager.getSubscription();
-  if (!sub) return false;
-  await post({ sub: sub.toJSON(), installed: installedNow(), touchMac: false, key: publicKey }).catch(() => null);
+  if (!sub || !reg) return false;
+  // Under the shared lock (push.ts withPushLock), re-reading the subscription: PushBridge may have replaced it already.
+  const again = (key: string) =>
+    withPushLock(async () => {
+      let cur = await reg.pushManager.getSubscription();
+      if (cur && differentKey(cur, key)) {
+        await cur.unsubscribe().catch(() => {});
+        cur = null;
+      }
+      cur ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(key) });
+      await post({ sub: cur.toJSON(), installed: installedNow(), touchMac: false, key }).catch(() => null);
+      // The user-side row still names the old endpoint: have PushBridge save it again on the next load.
+      forgetDailySeen();
+    });
+  if (differentKey(sub, publicKey)) {
+    await again(publicKey).catch(() => null);
+    return true;
+  }
+  try {
+    await post({ sub: sub.toJSON(), installed: installedNow(), touchMac: false, key: publicKey });
+  } catch (e) {
+    const fresh = e instanceof AdminPushError && e.code === "vapid_changed" ? e.publicKey : undefined;
+    if (fresh) await again(fresh).catch(() => null);
+  }
   return true;
 }
