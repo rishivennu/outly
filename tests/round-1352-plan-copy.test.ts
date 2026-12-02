@@ -4,6 +4,8 @@
  * on the free beta", and Pip quoted a static plan list ("50 MB of storage", "AI captions on 2 videos"). The copy now
  * reads the plan rows: lib/marketing/plan-copy.ts builds every limit sentence, copyPlans() feeds it, the help-centre row
  * is moved to a number-free default that listFaq() fills in, and an admin's own wording is never touched.
+ * R1353: limits now follow the quota policy, so these fixtures pin the "storage" policy (a storage total, no monthly
+ * allowance) and keep testing what they were written for; the live "auto" Free row is in round-1353-quota-copy.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -22,9 +24,9 @@ const GB = 1024;
 const plan = (o: Partial<CopyPlan>): CopyPlan => ({
   slug: "x", name: "X", note: "A plan.", features: [], state: "available", priceMinor: 0, currency: "INR", interval: "month", accountLimit: 0,
   storageMb: 0, maxUploadMb: 0, postLimit: 0, postPeriod: "month", replyLimit: 0, aiCaptions: true, captionVideos: 0, burnCaptions: true,
-  aiMonthly: 0, xPostLimit: 0, platformLimit: 0, analyticsDays: 0, ...o,
+  aiMonthly: 0, xPostLimit: 0, platformLimit: 0, analyticsDays: 0, quotaPolicy: "storage", uploadMonthlyMb: null, ...o,
 });
-/** What production held on 12-02 (GET /api/plan/limits and the pricing cards). */
+/** The numbers production held on 12-02 (GET /api/plan/limits and the pricing cards), measured by storage. */
 const LIVE: CopyPlan[] = [
   plan({ slug: "free", name: "Free", note: "Try it on 3 platforms", storageMb: GB, maxUploadMb: 100, postLimit: 3, postPeriod: "week", replyLimit: 10, captionVideos: 3, burnCaptions: false, aiMonthly: 15, xPostLimit: -1, platformLimit: 3, analyticsDays: 30, features: ["Any 3 platforms (X is on paid plans)", "3 posts a week"] }),
   plan({ slug: "starter", name: "Starter", priceMinor: 37900, storageMb: 5 * GB, maxUploadMb: 500 }),
@@ -56,7 +58,7 @@ describe("R1352 plan copy (pure)", () => {
 
   test("the FAQ size answer states the live Free limits and what each paid plan holds", () => {
     expect(sizeAnswer(LIVE)).toBe(
-      "Yes. On the Free plan one file can be up to 100 MB, and everything you upload shares 1 GB of storage. A trimmed vertical clip usually fits; a long 4K export will not. Paid plans hold more: 5 GB on Starter, 25 GB on Creator, 50 GB on Studio and 100 GB on Agency. One file can be up to 500 MB on any paid plan.",
+      "Yes. On the Free plan one file can be up to 100 MB, and everything you upload shares 1 GB of storage. A trimmed vertical clip usually fits; a long 4K export will not. Paid plans hold more storage: 5 GB on Starter, 25 GB on Creator, 50 GB on Studio and 100 GB on Agency. One file can be up to 500 MB on any paid plan.",
     );
   });
 
@@ -69,7 +71,7 @@ describe("R1352 plan copy (pure)", () => {
 
   test("paid plans with different file limits are named one by one; coming-soon and hidden plans are left out", () => {
     const a = sizeAnswer([LIVE[0], plan({ name: "Starter", priceMinor: 1, storageMb: 5 * GB, maxUploadMb: 200 }), plan({ name: "Pro", priceMinor: 2, storageMb: 0, maxUploadMb: 1000 }), plan({ name: "Soon", priceMinor: 3, state: "soon", storageMb: 9 * GB })]);
-    expect(a).toContain("Paid plans hold more: 5 GB on Starter and no storage cap on Pro.");
+    expect(a).toContain("Paid plans hold more storage: 5 GB on Starter and no cap on Pro.");
     expect(a).toContain("One file can be up to 200 MB on Starter and 1000 MB on Pro.");
     expect(a).not.toContain("Soon");
   });
@@ -102,7 +104,7 @@ describe("R1352 plan copy (pure)", () => {
   test("Pip's pricing lists each plan with the limits the server enforces", () => {
     expect(planLimits(LIVE[0])).toEqual([
       "3 posts a week", "X is not on this plan", "any 3 platforms connected at once", "AI captions on 3 videos a month",
-      "burning captions into the video is on paid plans", "15 AI requests a month", "10 inbox replies a week",
+      "captions cannot be burned into the video on this plan", "15 AI requests a month", "10 inbox replies a week",
       "one file up to 100 MB", "1 GB of storage in total", "30 days of analytics history",
     ]);
     const b = pricingBrief(LIVE);
@@ -152,13 +154,13 @@ describe("R1352 wiring", () => {
 });
 
 describe("R1352 with the database", () => {
-  let before: { storageMb: number; maxUploadMb: number } | null = null;
+  let before: { storageMb: number; maxUploadMb: number; quotaPolicy: string } | null = null;
   const ids: string[] = [];
   beforeAll(async () => {
     await ensureFaq(); // seed first, so the rows below do not stand in for a seeded table
     await copyPlans(); // and the plans
-    before = await db.plan.findUnique({ where: { slug: "free" }, select: { storageMb: true, maxUploadMb: true } });
-    await db.plan.update({ where: { slug: "free" }, data: { storageMb: GB, maxUploadMb: 100 } });
+    before = await db.plan.findUnique({ where: { slug: "free" }, select: { storageMb: true, maxUploadMb: true, quotaPolicy: true } });
+    await db.plan.update({ where: { slug: "free" }, data: { storageMb: GB, maxUploadMb: 100, quotaPolicy: "storage" } });
     invalidate("plans:");
     invalidateFaq();
   });

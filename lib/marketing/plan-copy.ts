@@ -6,16 +6,22 @@
  * Every sentence here is built from the numbers the server enforces, so an admin's edit reaches the copy on the next
  * request. Pure and client-safe (no DB, no "use client"): server code passes the plans in through copyPlans() in
  * lib/billing/plans.ts, which already caps each file limit at the server maximum, exactly as an upload meets it.
+ *
+ * R1353: what is enforced depends on the plan's quota policy (lib/storage/quota-core.ts, reserveUpload): "auto" on a
+ * free plan means the MONTHLY upload allowance and no storage total at all, so "1 GB in total" was not true while the
+ * live Free row ran on auto. uploadLimits() resolves the policy the same way entitlements() does, and every sentence
+ * names only the limits it turns on.
  */
 import { PRICING_NOTE, PRICING_PAID_NOTE, SIZE_FAQ_A, type Faq, type Step } from "./content";
 import { planFeatures, priceLabel, type PublicPlan } from "../billing/money";
 import { fmtBytes, MB } from "../billing/access-core";
+import { monthlyAllowanceMb, resolvePolicy, usesMonthly, usesStorage, type QuotaPolicy } from "../storage/quota-core";
 
 export type CopyPlan = Pick<
   PublicPlan,
   | "slug" | "name" | "note" | "features" | "state" | "priceMinor" | "currency" | "interval" | "accountLimit"
   | "storageMb" | "maxUploadMb" | "postLimit" | "postPeriod" | "replyLimit" | "aiCaptions" | "captionVideos"
-  | "burnCaptions" | "aiMonthly" | "xPostLimit" | "platformLimit" | "analyticsDays"
+  | "burnCaptions" | "aiMonthly" | "xPostLimit" | "platformLimit" | "analyticsDays" | "uploadMonthlyMb" | "quotaPolicy"
 >;
 
 /** "1 GB", "1.5 GB", "100 MB": binary megabytes, the same label the storage meter shows (fmtBytes). */
@@ -23,6 +29,21 @@ export const sizeLabel = (mb: number) => fmtBytes(Math.max(0, mb) * MB);
 
 /** "a, b and c". */
 const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * The upload limits a plan really enforces (R1353), in MB, 0 = not capped: the per-file cap, the storage total (only
+ * when the policy counts storage) and the monthly upload allowance (only when it counts uploads; an empty allowance
+ * is the server default). Same resolution as entitlements(): "auto" is monthly on a free plan, storage on a paid one.
+ */
+export function uploadLimits(p: CopyPlan): { policy: QuotaPolicy; fileMb: number; storageMb: number; monthlyMb: number } {
+  const policy = resolvePolicy(p.quotaPolicy, p.priceMinor > 0);
+  return {
+    policy,
+    fileMb: Math.max(0, p.maxUploadMb),
+    storageMb: usesStorage(policy) ? Math.max(0, p.storageMb) : 0,
+    monthlyMb: usesMonthly(policy) ? monthlyAllowanceMb(p.uploadMonthlyMb) : 0,
+  };
+}
 
 /** The free plan the copy describes: the "free" row, else the first plan on sale at no price. Hidden or coming-soon plans never count. */
 export function freePlan<T extends CopyPlan>(plans: readonly T[]): T | null {
@@ -33,15 +54,19 @@ export function freePlan<T extends CopyPlan>(plans: readonly T[]): T | null {
 /** Paid plans on sale, in card order. */
 const paidPlans = <T extends CopyPlan>(plans: readonly T[], free: T | null) => plans.filter((p) => p !== free && p.state === "available" && p.priceMinor > 0);
 
-/** The Free plan's upload limits as a short clause ("up to 100 MB a file, 1 GB in total on Free"), or "" when it sets none. */
+/** The totals a plan enforces, as clauses: "2 GB of uploads a month", "1 GB in total". */
+function totals(l: ReturnType<typeof uploadLimits>, words: { month: string; store: string }) {
+  return [l.monthlyMb > 0 ? `${sizeLabel(l.monthlyMb)} ${words.month}` : "", l.storageMb > 0 ? `${sizeLabel(l.storageMb)} ${words.store}` : ""].filter(Boolean);
+}
+
+/** The Free plan's upload limits as a short clause ("up to 100 MB a file, 2 GB of uploads a month on Free"), or "" when it sets none. */
 export function freeUploadClause(plans: readonly CopyPlan[]): string {
   const f = freePlan(plans);
   if (!f) return "";
-  const store = f.storageMb > 0 ? sizeLabel(f.storageMb) : "";
-  const file = f.maxUploadMb > 0 ? sizeLabel(f.maxUploadMb) : "";
-  if (store && (!file || f.maxUploadMb >= f.storageMb)) return `the ${f.name} plan holds ${store} in total`;
-  if (store) return `up to ${file} a file, ${store} in total on ${f.name}`;
-  return file ? `up to ${file} a file on ${f.name}` : "";
+  const l = uploadLimits(f);
+  if (l.storageMb > 0 && !l.monthlyMb && (!l.fileMb || l.fileMb >= l.storageMb)) return `the ${f.name} plan holds ${sizeLabel(l.storageMb)} in total`;
+  const parts = [l.fileMb > 0 ? `up to ${sizeLabel(l.fileMb)} a file` : "", and(totals(l, { month: "of uploads a month", store: "in total" }))].filter(Boolean);
+  return parts.length ? `${parts.join(", ")} on ${f.name}` : "";
 }
 
 /** How it works with the live Free limits in step 01. The static copy is returned as it is when there is nothing to add. */
@@ -50,29 +75,51 @@ export function stepsFor(steps: readonly Step[], plans: readonly CopyPlan[]): St
   return steps.map((s) => (clause && s.n === "01" && s.body.startsWith("Drag in a file ") ? { ...s, body: s.body.replace("Drag in a file ", `Drag in a file (${clause}) `) } : s));
 }
 
+/** What a paid plan enforces, for the FAQ's paid sentence. */
+function paidLimit(p: CopyPlan) {
+  const l = uploadLimits(p);
+  const t = totals(l, { month: "of uploads a month", store: "of storage" });
+  return t.length ? and(t) : l.policy === "storage" ? "no storage cap" : l.policy === "monthly" ? "no monthly upload cap" : "no upload or storage cap";
+}
+
 /** The FAQ's size answer from the live plans; SIZE_FAQ_A (no numbers, always true) when there is no free plan to read. */
 export function sizeAnswer(plans: readonly CopyPlan[]): string {
   const f = freePlan(plans);
   if (!f) return SIZE_FAQ_A;
-  const store = f.storageMb > 0 ? sizeLabel(f.storageMb) : "";
-  const file = f.maxUploadMb > 0 ? sizeLabel(f.maxUploadMb) : "";
-  const head =
-    store && (!file || f.maxUploadMb >= f.storageMb) ? `Yes. The ${f.name} plan gives you ${store} of storage, and one file can use all of it.`
-    : store ? `Yes. On the ${f.name} plan one file can be up to ${file}, and everything you upload shares ${store} of storage.`
-    : file ? `Yes. On the ${f.name} plan one file can be up to ${file}, with no cap on total storage.`
-    : "";
-  if (!head) return SIZE_FAQ_A;
-  // Only true while a free file is small: a long 4K export runs to gigabytes.
-  const fileMb = file ? f.maxUploadMb : f.storageMb;
-  const clip = fileMb <= 500 ? " A trimmed vertical clip usually fits; a long 4K export will not." : "";
+  const l = uploadLimits(f);
+  const file = l.fileMb > 0 ? sizeLabel(l.fileMb) : "";
+  const month = l.monthlyMb > 0 ? sizeLabel(l.monthlyMb) : "";
+  const store = l.storageMb > 0 ? sizeLabel(l.storageMb) : "";
+  let head: string;
+  if (store && !month && (!file || l.fileMb >= l.storageMb)) head = `Yes. The ${f.name} plan gives you ${store} of storage, and one file can use all of it.`;
+  else if (!file && !month && !store) return SIZE_FAQ_A;
+  else {
+    const lead = file ? `Yes. On the ${f.name} plan one file can be up to ${file}` : `Yes. On the ${f.name} plan`;
+    const rest = month && store ? `you can upload ${month} a month, and everything you keep shares ${store} of storage`
+      : month ? `you can upload ${month} in total each month; deleting a file does not give that back, and the allowance starts again every month`
+      : store ? `everything you upload shares ${store} of storage`
+      : usesStorage(l.policy) ? "with no cap on total storage"
+      : "with no monthly upload cap";
+    head = `${lead}${!file ? " " : rest.startsWith("with ") ? ", " : ", and "}${rest}.`;
+  }
+  // Only true while the largest file that can fit is small: a long 4K export runs to gigabytes.
+  const ceiling = Math.min(...[l.fileMb, l.storageMb, l.monthlyMb].filter((x) => x > 0));
+  const clip = ceiling <= 500 ? " A trimmed vertical clip usually fits; a long 4K export will not." : "";
   const paid = paidPlans(plans, f);
-  const more = paid.map((p) => (p.storageMb > 0 ? `${sizeLabel(p.storageMb)} on ${p.name}` : `no storage cap on ${p.name}`));
-  const bigger = paid.filter((p) => p.maxUploadMb > (f.maxUploadMb || Infinity));
+  // Every paid plan measured by storage alone: one list of sizes ("no cap" for an uncapped one).
+  const allStorage = paid.length > 0 && paid.every((p) => uploadLimits(p).policy === "storage");
+  const stored = (p: CopyPlan) => (p.storageMb > 0 ? `${sizeLabel(p.storageMb)} on ${p.name}` : `no cap on ${p.name}`);
+  // "Hold more" compares like with like: only when Free is measured by storage too.
+  const more = !paid.length ? ""
+    : allStorage && store && !month ? ` Paid plans hold more storage: ${and(paid.map(stored))}.`
+    : allStorage ? ` Paid plans count the storage you keep instead: ${and(paid.map(stored))}.`
+    : ` On paid plans: ${and(paid.map((p) => `${paidLimit(p)} on ${p.name}`))}.`;
+  const bigger = paid.filter((p) => p.maxUploadMb > (l.fileMb || Infinity));
   const sizes = [...new Set(bigger.map((p) => p.maxUploadMb))];
   const files = !bigger.length ? ""
     : sizes.length === 1 && bigger.length === paid.length ? ` One file can be up to ${sizeLabel(sizes[0])} on any paid plan.`
     : ` One file can be up to ${and(bigger.map((p) => `${sizeLabel(p.maxUploadMb)} on ${p.name}`))}.`;
-  return `${head}${clip}${more.length ? ` Paid plans hold more: ${and(more)}.` : ""}${files}`;
+  return `${head}${clip}${more}${files}`;
 }
 
 /** The FAQ with the size answer filled in from the live plans. Any other answer, and an edited size answer, is left as it is. */
@@ -84,18 +131,27 @@ export function faqsFor<T extends Faq>(faqs: readonly T[], plans: readonly CopyP
 
 /** Every limit a plan enforces, in words: what Pip may quote. The card text alone can be out of date or leave a number out. */
 export function planLimits(p: CopyPlan): string[] {
+  const l = uploadLimits(p);
   return [
     p.postLimit > 0 ? `${p.postLimit} posts a ${p.postPeriod}` : "unlimited posts",
     p.xPostLimit === -1 ? "X is not on this plan" : p.xPostLimit > 0 ? `${p.xPostLimit} posts to X a month` : "",
     p.platformLimit > 0 ? `any ${p.platformLimit} platforms connected at once` : "",
     !p.aiCaptions ? "no AI captions" : p.captionVideos > 0 ? `AI captions on ${p.captionVideos} videos a month` : "AI captions on every video",
-    p.aiCaptions && !p.burnCaptions ? "burning captions into the video is on paid plans" : "",
+    p.aiCaptions && !p.burnCaptions ? "captions cannot be burned into the video on this plan" : "",
     p.aiMonthly > 0 ? `${p.aiMonthly} AI requests a month` : "",
     p.replyLimit > 0 ? `${p.replyLimit} inbox replies a week` : "unlimited inbox replies",
-    p.maxUploadMb > 0 ? `one file up to ${sizeLabel(p.maxUploadMb)}` : "",
-    p.storageMb > 0 ? `${sizeLabel(p.storageMb)} of storage in total` : "no storage cap",
+    l.fileMb > 0 ? `one file up to ${sizeLabel(l.fileMb)}` : "",
+    usesMonthly(l.policy) ? (l.monthlyMb > 0 ? `${sizeLabel(l.monthlyMb)} of uploads a month (deleting a file does not give it back; the allowance starts again each month)` : "no monthly upload cap") : "",
+    usesStorage(l.policy) ? (l.storageMb > 0 ? `${sizeLabel(l.storageMb)} of storage in total` : "no storage cap") : "the storage kept is not capped on this plan; only the monthly upload allowance counts",
     `${p.analyticsDays > 0 ? p.analyticsDays : 90} days of analytics history`,
   ].filter(Boolean);
+}
+
+/** One plan's line in Pip's brief. Empty parts are left out rather than shown as ". Card: .". */
+function planLine(p: CopyPlan) {
+  const note = p.note.trim().replace(/[.\s]+$/, "");
+  const card = planFeatures(p).filter((x) => x.trim());
+  return `- ${p.name} (${p.state === "soon" ? "coming soon" : "on sale"}, ${priceLabel(p)}):${note ? ` ${note}.` : ""}${card.length ? ` Card: ${card.join("; ")}.` : ""} Limits: ${planLimits(p).join("; ")}.`;
 }
 
 /** Pip's pricing section: the pricing section's own note, then each visible plan with its card text and its enforced limits. */
@@ -109,6 +165,6 @@ export function pricingBrief(plans: readonly CopyPlan[]): string {
     currency ? `Prices below are the regular monthly price in ${currency}. The pricing section shows the visitor's own currency, yearly prices and any first-time offer, so for those point the person there.` : "",
     // A card is the admin's marketing text and can lag an edit; the limits are the numbers uploads and posts meet.
     "Card is what the plan's card says; Limits are what the product enforces. When a card line and a limit disagree, the limit is what Outlly enforces: quote the limit.",
-    ...shown.map((p) => `- ${p.name} (${p.state === "soon" ? "coming soon" : "on sale"}, ${priceLabel(p)}): ${p.note.replace(/[.\s]+$/, "")}. Card: ${planFeatures(p).join("; ")}. Limits: ${planLimits(p).join("; ")}.`),
+    ...shown.map(planLine),
   ].filter(Boolean).join("\n");
 }
