@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { json, HttpError } from "@/lib/http";
 import { adminRoute, adminEvent } from "@/lib/admin/route";
 import { PlanInput } from "@/lib/admin/schemas";
+import { parsePatch } from "@/lib/patch-body";
 import { revalidatePricing } from "@/lib/billing/plans";
 import { formatMoney } from "@/lib/billing/money";
 import { serializePerks } from "@/lib/billing/plan-rules";
@@ -9,7 +10,7 @@ import { serializePerks } from "@/lib/billing/plan-rules";
 export const PATCH = adminRoute<{ params: { id: string } }>("pricing", async (req, { params, admin }) => {
   const before = await db.plan.findUnique({ where: { id: params.id } });
   if (!before) throw new HttpError(404, "That plan no longer exists.", "NOT_FOUND");
-  const d = PlanInput.partial().parse(await req.json());
+  const d = parsePatch(PlanInput, await req.json()); // R1354: only the fields sent, never the schema defaults
   if (d.slug && d.slug !== before.slug) {
     if (await db.payment.count({ where: { planId: before.id } })) throw new HttpError(409, "This plan has payments, so its slug is locked. Links and records depend on it.", "SLUG_LOCKED");
     if (await db.plan.findUnique({ where: { slug: d.slug } })) throw new HttpError(409, `Slug "${d.slug}" is taken.`, "DUPLICATE");

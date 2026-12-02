@@ -2,6 +2,7 @@ import { z } from "zod";
 import { json } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
 import { WorkshopPatch } from "@/lib/workshops/core";
+import { sentOnly } from "@/lib/patch-body";
 import { adminWorkshop, deleteWorkshop, setWorkshopStatus, syncWorkshopCalendar, toView, updateWorkshop } from "@/lib/workshops/server";
 
 type Ctx = { params: { id: string } };
@@ -18,8 +19,11 @@ const Patch = z.object({
 });
 
 export const PATCH = adminRoute<Ctx>("workshops", async (req, { params, admin }) => {
-  const body = Patch.parse(await req.json());
-  let w = body.workshop && Object.keys(body.workshop).length ? await updateWorkshop(params.id, body.workshop, admin) : null;
+  const raw: unknown = await req.json();
+  const body = Patch.parse(raw);
+  // R1354: only the fields sent. WorkshopPatch.partial() still fills summary "", capacity 0, timezone and the rest.
+  const fields = body.workshop ? sentOnly(body.workshop, (raw as { workshop?: unknown }).workshop) : null;
+  let w = fields && Object.keys(fields).length ? await updateWorkshop(params.id, fields, admin) : null;
   if (body.status) w = await setWorkshopStatus(params.id, body.status, admin);
   if (body.resync) await syncWorkshopCalendar(params.id);
   const out = await adminWorkshop(params.id);

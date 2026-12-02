@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { db } from "../db";
 import { HttpError } from "../http";
+import { parsePatch } from "../patch-body";
 import { adminEvent } from "../admin/route";
 import { COST_CATEGORIES, CURRENCIES, PROVIDER_IDS, dayKey, parseThresholds, toInrMinor } from "./core";
 import { fxToInr, recordCostEvent } from "./ledger";
@@ -49,7 +50,7 @@ export async function createBill(input: unknown, by: Actor) {
 }
 
 export async function updateBill(id: string, input: unknown, by: Actor) {
-  const b = BillBody.partial().parse(input);
+  const b = parsePatch(BillBody, input); // R1354: a note-only edit must not reset status to "paid"
   const cur = await db.billingRecord.findUnique({ where: { id } });
   if (!cur) throw new HttpError(404, "That bill is gone.", "NOT_FOUND");
   // Only status and note can change: money, provider, period and category are what the ledger row was booked with. Delete and re-enter to correct those.
@@ -82,7 +83,7 @@ export async function createRecurring(input: unknown, by: Actor) {
 }
 
 export async function updateRecurring(id: string, input: unknown, by: Actor) {
-  const r = RecurringBody.partial().parse(input);
+  const r = parsePatch(RecurringBody, input);
   const cur = await db.recurringExpense.findUnique({ where: { id } });
   if (!cur) throw new HttpError(404, "That expense is gone.", "NOT_FOUND");
   const row = await db.recurringExpense.update({ where: { id }, data: { ...r, endsAt: r.endsAt === undefined ? undefined : r.endsAt } });
@@ -108,7 +109,7 @@ export async function createBudget(input: unknown, by: Actor) {
 }
 
 export async function updateBudget(id: string, input: unknown, by: Actor) {
-  const b = BudgetBody.partial().parse(input);
+  const b = parsePatch(BudgetBody, input);
   const cur = await db.costBudget.findUnique({ where: { id } });
   if (!cur) throw new HttpError(404, "That budget is gone.", "NOT_FOUND");
   const { scope: _s, key: _k, ...rest } = b; // scope is identity; make a new budget for a new scope
