@@ -127,6 +127,7 @@ Rules:
 - If the question is unclear, ask ONE short clarifying question (answered=false).
 - Tone: warm, calm, plain words, short paragraphs, under 120 words. No headings, no emoji, no em dashes. **bold** for button names is fine.
 - Reply in {LANG}.
+Never write entry ids or section names like [PRODUCT BRIEF] in the answer; put the ids you used in faqIds.
 Return JSON {"answer": string, "answered": boolean, "needsHuman": boolean, "faqIds": string[] (ids of help entries you used, most relevant first, may be empty)}.`;
 
 async function aiAnswer(q: string, history: { role: "user" | "bot"; text: string }[], langName: string, use: Lang, ctx: ChatCtx): Promise<BotReply | null> {
@@ -150,12 +151,24 @@ async function aiAnswer(q: string, history: { role: "user" | "bot"; text: string
   const sources = used.slice(0, 4).map((id) => ({ id, question: byId.get(id)!.question }));
   const answered = !!ai.answered;
   return {
-    answer: ai.answer.trim().replace(/\s*\u2014\s*/g, ", "),
+    answer: cleanAnswer(ai.answer, byId),
     confident: answered,
     sources,
     wantsHuman: !!ai.needsHuman,
     lang: use,
   };
+}
+
+/**
+ * R1354: the model's answer as shown. Em dashes become commas, and source tags it echoed from the prompt go:
+ * help-centre ids ("[cmv5gx...]") and section labels ("[PRODUCT BRIEF: Free plan limits]"). Markdown links stay.
+ */
+export function cleanAnswer(text: string, faqIds: ReadonlyMap<string, unknown> | ReadonlySet<string> = new Set<string>()) {
+  return text
+    .replace(/\s*\[(?:PRODUCT BRIEF|HELP CENTRE)\b[^\]\n]*\](?!\()/gi, "")
+    .replace(/\s*\[([A-Za-z0-9_-]{6,40})\](?!\()/g, (m, id: string) => (faqIds.has(id) || /^c[a-z0-9]{20,30}$/.test(id) ? "" : m))
+    .trim()
+    .replace(/\s*\u2014\s*/g, ", ");
 }
 
 /** FAQ retrieval (keyword + synonyms, BM25-ish), phrased by Gemini when a key is set. */

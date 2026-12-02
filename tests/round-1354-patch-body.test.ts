@@ -12,6 +12,7 @@ import { PlanInput, FaqInput } from "@/lib/admin/schemas";
 import { WorkshopPatch } from "@/lib/workshops/core";
 import { parsePatch, sentOnly } from "@/lib/patch-body";
 import { productBrief } from "@/lib/support/knowledge";
+import { cleanAnswer } from "@/lib/support/bot";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -57,6 +58,14 @@ describe("R1354 parsePatch", () => {
 });
 
 describe("R1354 Pip knows where usage is", () => {
+  test("source tags the model echoes are taken out of the answer, links and plain brackets stay", () => {
+    const live = "You can see your current usage on Home, in Billing, or in Settings > Storage. [cmv5gxnz000043slrijbjiogh] [cmv5gxnzg00073slru45dv5gm] [PRODUCT BRIEF: Free plan limits]";
+    expect(cleanAnswer(live)).toBe("You can see your current usage on Home, in Billing, or in Settings > Storage.");
+    expect(cleanAnswer("Open Billing [faq-pay-1] to see it.", new Set(["faq-pay-1"]))).toBe("Open Billing to see it.");
+    expect(cleanAnswer("Read [the guide](https://outlly.com/help) or press [Upload].")).toBe("Read [the guide](https://outlly.com/help) or press [Upload].");
+    expect(cleanAnswer("Plans differ \u2014 see Billing [HELP CENTRE]")).toBe("Plans differ, see Billing");
+  });
+
   test("the studio map names Home, Billing and Settings > Storage, and says Content is not it", async () => {
     const brief = await productBrief();
     expect(brief).toContain("Upload and storage usage is on Home, in Billing and in Settings > Storage; Content lists posts, not usage.");
