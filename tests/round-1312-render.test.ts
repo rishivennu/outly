@@ -183,6 +183,13 @@ describe("4 image and entrypoint", () => {
     expect(s).toContain('-H 0.0.0.0');
     expect(readFileSync(resolve(root, "scripts/render-start.sh"), "utf8")).not.toContain("\r"); // sh on Linux
   });
+  test("R1347: node_modules/.bin is on PATH before db-sync (it spawns a bare `prisma`; the Docker CMD has no npm PATH)", () => {
+    const s = read("scripts/render-start.sh");
+    const i = (t: string) => s.indexOf(t);
+    expect(i('export PATH="/app/node_modules/.bin:$PATH"')).toBeGreaterThan(i("cd /app"));
+    expect(i('export PATH="/app/node_modules/.bin:$PATH"')).toBeLessThan(i("bun scripts/db-sync.mjs"));
+    expect(read("scripts/db-sync.mjs")).toContain('spawnSync("prisma"'); // the reason the PATH line exists
+  });
   test(".dockerignore keeps secrets, databases and build output out of the image", () => {
     const d = read(".dockerignore");
     for (const x of [".env", "node_modules", ".next", "*.db", "storage/*"]) expect(d.split("\n")).toContain(x);
