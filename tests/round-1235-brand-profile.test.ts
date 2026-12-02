@@ -3,7 +3,7 @@
  * route is exercised against the test database as the signed-in owner, and the UI is pinned on the honesty rule that
  * traffic, leads and sales are only ever measured by a proxy.
  */
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import * as realAuth from "../lib/auth";
@@ -24,6 +24,12 @@ beforeAll(async () => {
   ({ db } = await import("../lib/db"));
   brandRoute = await import("../app/api/settings/brand/route");
 }, 60_000);
+
+// bun shares one process across test files and mock.module("../lib/auth") stays installed: a fake owner left on the
+// global would sign every later file in (R1294, R1311, R1329 and audit-pip saw 200s where they expected 401/404).
+afterAll(() => {
+  delete g.__brandUser;
+});
 
 const asOwner = (u: { id: string }) => {
   g.__brandUser = { ...u, actor: null, role: "owner", joinedAt: new Date(), scope: null };

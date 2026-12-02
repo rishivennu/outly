@@ -141,6 +141,9 @@ describe("R1249 routes", () => {
   test("Pip keeps the workspace scope", () => {
     const s = readFileSync("lib/pip/tools-intelligence.ts", "utf8");
     expect(s).toContain("readOnly: true");
-    expect(s).not.toContain("scopeKey");
+    // R1325: Pip narrows the pulse to the accounts the person asked about (a `pip:` key built from ctx.scope) and never
+    // to an agency client's scope: no client scopeKey is read from a request or a brand profile here.
+    expect(s).toContain("const scopeKey = ctx.scope ? `pip:${ctx.scope.slice().sort().join(\",\")}` : \"\";");
+    expect(s).not.toMatch(/searchParams|scope=|clientScope|brandProfile/);
   });
 });

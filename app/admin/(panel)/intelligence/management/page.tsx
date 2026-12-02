@@ -65,17 +65,17 @@ export default async function Management() {
       <PageHead
         eyebrow="Insights"
         title="AI Intelligence Management"
-        body="Plan-based access, consent, shared-model training, the personal engine and the privacy ledger: live counts from the database, read when this page loads."
+        body="Access, consent, shared training, the personal engine and the privacy ledger, as live counts."
         actions={
           <>
             <RefreshButton total={a.users} noun="accounts" loadedAt={new Date().toISOString()} />
-            <Link href="/admin/intelligence" className="inline-flex min-h-11 items-center rounded-full border border-border px-5 text-sm font-medium hover:bg-secondary">Model governance</Link>
+            <Link href="/admin/intelligence" className="inline-flex min-h-11 items-center rounded-full border border-border/60 px-5 text-sm font-medium hover:bg-secondary">Model governance</Link>
           </>
         }
       />
       <nav aria-label="Sections of this page" className="mb-6 flex flex-wrap gap-2">
         {SECTIONS.map((x) => (
-          <a key={x.id} href={`#${x.id}`} className="inline-flex min-h-10 items-center rounded-full border border-border px-3.5 text-[13px] font-medium hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <a key={x.id} href={`#${x.id}`} className="inline-flex min-h-10 items-center rounded-full border border-border/60 px-3.5 text-[13px] font-medium hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {x.title}
           </a>
         ))}

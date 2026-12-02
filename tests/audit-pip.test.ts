@@ -66,7 +66,8 @@ describe("audit: Pip reads only the signed-in person's records", () => {
     expect(mine).not.toBe(id);
     const rows = await db.pipMessage.findMany({ where: { conversationId: id }, select: { text: true } });
     expect(rows.map((r) => r.text).join(" ")).not.toContain("B question");
-    await expect(conv.resolveAndSend(B, id)).rejects.toThrow(/couldn't find that conversation/i);
+    // R1311 renamed resolveAndSend to closeConversation; R1344 re-pinned.
+    await expect(conv.closeConversation(B, id)).rejects.toThrow(/couldn't find that conversation/i);
     await expect(conv.reopen(B, id)).rejects.toThrow(/couldn't find that conversation/i);
   });
 

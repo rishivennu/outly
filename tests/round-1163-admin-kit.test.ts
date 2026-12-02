@@ -33,8 +33,8 @@ describe("1163 sidebar", () => {
     for (const r of ROUTES) expect(hrefs).toContain(r);
     expect(new Set(hrefs).size).toBe(hrefs.length);
     // 30 from 1163, the six Content Studio pages (1175), Live Assist (R1184), System Health (R1195), Creator Partnerships (R1282),
-    // App Analytics (R1308), Workshops (R1309), Costs (R1314) and Intelligence (R1324).
-    expect(hrefs.length).toBe(43);
+    // App Analytics (R1308), Workshops (R1309), Costs (R1314), Intelligence (R1324) and AI Management (R1337).
+    expect(hrefs.length).toBe(44);
     expect(hrefs).toContain("/admin/intelligence");
     for (const r of ["/admin/blog", "/admin/blog/generate", "/admin/blog/library", "/admin/blog/calendar", "/admin/blog/seo", "/admin/blog/settings"]) expect(hrefs).toContain(r);
   });

@@ -206,7 +206,7 @@ export function ImportBillsCard() {
       <CardTitle hint={`A header row then one invoice per line, columns ${"provider, invoiceId, periodStart, periodEnd, amount (12.50, major units), currency, status, note"}. Lines already on file (same provider and invoice id) are skipped, never overwritten.`}>Import invoices from CSV</CardTitle>
       <div className="grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex h-9 cursor-pointer items-center rounded-full px-3.5 text-[13px] hairline hover:bg-secondary">Choose file<input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} /></label>
+          <label className="inline-flex h-9 cursor-pointer items-center rounded-full px-3.5 text-[13px] border border-border/60 hover:bg-secondary">Choose file<input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} /></label>
           {fileName && <span className="text-[12.5px] text-muted-foreground">{fileName}</span>}
           <Button type="button" variant="ghost" size="sm" onClick={() => { setCsv(IMPORT_SAMPLE); setPreview(null); }}>Paste a sample</Button>
         </div>

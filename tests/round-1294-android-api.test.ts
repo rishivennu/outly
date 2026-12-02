@@ -103,7 +103,7 @@ describe("1. GET /api/app/bootstrap", () => {
     const r = await call(R.boot.GET, req("/api/app/bootstrap", { headers: APP }));
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("no-store");
-    expect(Object.keys(r.body)).toEqual(["user", "workspace", "role", "features", "plan", "storage", "team", "profiles", "activeProfileId", "nav", "dashboard", "serverTime"]);
+    expect(Object.keys(r.body)).toEqual(["user", "workspace", "role", "features", "plan", "storage", "team", "profiles", "activeProfileId", "nav", "dashboard", "updates", "welcome", "serverTime"]); // R-APP6 added updates + welcome
     const me = await call(R.me.GET, req("/api/me", { headers: APP }));
     expect(r.body.user).toEqual(me.body.user);
     expect(r.body.features).toEqual(me.body.features);

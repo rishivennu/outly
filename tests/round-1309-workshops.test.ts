@@ -116,7 +116,9 @@ describe("Google Calendar client", () => {
     expect(u.searchParams.get("access_type")).toBe("offline");
     expect(u.searchParams.get("prompt")).toBe("consent");
     expect(u.searchParams.get("scope")).toContain("https://www.googleapis.com/auth/calendar.events");
-    expect(u.searchParams.get("redirect_uri")).toBe(`${process.env.APP_URL}/api/admin/integrations/google/callback`);
+    // Read through the same lib/env snapshot the client uses: other test files set process.env.APP_URL and bun shares the process.
+    expect(u.searchParams.get("redirect_uri")).toBe(gcal.calendarCallbackUrl());
+    expect(u.searchParams.get("redirect_uri")).toEndWith("/api/admin/integrations/google/callback");
     expect(u.searchParams.get("state")).toBe("st4te");
   });
   test("finishCalendarConnect stores the refresh token (encrypted) and the organiser email", async () => {

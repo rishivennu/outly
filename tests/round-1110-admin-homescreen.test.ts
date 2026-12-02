@@ -21,6 +21,12 @@ describe("1110 admin console in the iPhone Home Screen app", () => {
     expect(src("lib/admin/route.ts")).toContain("assertSameOrigin(req);");
     for (const f of files("app/api/admin")) {
       const s = src(f);
+      // R1309: Google sends the admin back to this GET with a code; it stores the refresh token. CSRF is covered by the
+      // signed state cookie it compares first, so it is the one GET allowed to write.
+      if (f.replace(/\\/g, "/").endsWith("app/api/admin/integrations/google/callback/route.ts")) {
+        expect(s).toContain("safeEqual(expected, state)");
+        continue;
+      }
       const i = s.search(/export (const|async function) GET/);
       if (i < 0) continue;
       const j = s.indexOf("\nexport ", i + 1);
