@@ -25,6 +25,17 @@ const STRONG =
 const STRONG_NOUN = /\b(clipper|clip jobs?|shorts? (clipper|jobs?|queue)|clips? ((are|that are|which are) )?(ready|rendered|waiting|in review|to post|to approve)|baselines?|expect(ed)? views)\b/i;
 /** "Can the clipper do 16:9?" / "how does the clipper work?" ask what the product does, not for the queue ("how is the clipper doing?" does). */
 const CAPABILITY = /^\s*(can|could|does|do|will|would|should|how (does|do|can|could|would|should)) (the|a|an|it|this|outlly)\b/i;
+/**
+ * R1351: "how long can a video be in the clipper?", "max file size for the clipper", "does the clipper take MOV": the
+ * product's limits, which the help bot has (lib/support/knowledge.ts CLIPPER_BRIEF) and the queue tool does not. A
+ * message that names the clipper with a limit word goes to help, unless it also asks about the queue or a job's state
+ * ("how long has my clipper job been running?" is still the queue).
+ */
+const CLIPPER_LIMIT = /\b(how (long|big|large)|max(imum)?|min(imum)?|limits?|longest|shortest|biggest|file sizes?|sizes?|lengths?|formats?|mp4|mov|resolution|aspect|16:9|9:16|supported|accepts?|takes?)\b/i;
+const CLIPPER_NAMED = /\b(clipper|shorts? clipper)\b/i;
+const CLIP_STATE = /\b(jobs?|running|ready|rendered|waiting|in review|queued?|doing|status|progress|stuck|done|finished)\b/i;
+/** True for a question about what the clipper accepts or produces (help), never for one about the creator's queue. */
+export const clipperLimitQuestion = (t: string) => CLIPPER_NAMED.test(t) && CLIPPER_LIMIT.test(t) && !CLIP_STATE.test(t);
 /** "Instagram vs YouTube this month": a comparison with no "my". A how-to ("how do I post to Instagram and YouTube?") still isn't. */
 const PAIR = /\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter)\b.*\b(vs\.?|versus|and|or|with)\b.*\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter)\b/i;
 /** "Why did my post fail?" / "why was I charged twice?" are help questions, not performance analysis. */
@@ -139,6 +150,7 @@ function statusOf(tool: PipTool, t: string): string | null {
 /** Is this a "show me my stuff" message rather than a how-to or a change request? */
 export function wantsData(text: string) {
   if (ACTION.test(text.replace(CHANGE_Q, " "))) return false;
+  if (clipperLimitQuestion(text)) return false; // R1351: limits are help-bot facts, not the queue
   return ((PERSONAL.test(text) || RETRIEVE.test(text)) && !HOW_TO.test(text)) || (STRONG.test(text) && !(HOW_TO.test(text) && TROUBLE.test(text))) || (PAIR.test(text) && !HOW_TO.test(text)) || (STRONG_NOUN.test(text) && !HOW_TO.test(text) && !CAPABILITY.test(text));
 }
 

@@ -17,6 +17,7 @@ import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC } from "@/l
 import { BROWSER_MAX_SEC } from "@/lib/clipper/executor-core";
 import { UPGRADE_COPY } from "@/lib/intelligence/entitlements-core";
 import { MIN_SAMPLE } from "@/lib/intelligence/core";
+import { clipperLimitQuestion, keywordPlan, wantsData } from "@/lib/pip/plan";
 
 const src = (p: string) => readFileSync(p, "utf8");
 const at = (min: number) => new Date(2026, 11, 2, 14, min, 0);
@@ -187,5 +188,46 @@ describe("R1351 the batch hint only where a batch is possible", () => {
     expect(card.match(/Several videos\?/g)).toHaveLength(1);
     expect(src("components/clipper/ClipperStudio.tsx")).toContain("batchMax={1}");
     expect(src("components/create/CreateWorkspace.tsx")).toContain("batchMax={BULK_MAX}");
+  });
+});
+
+describe("R1351 live check: a Clipper limits question goes to the help bot, not the queue tool", () => {
+  // Live 12-02 09:23 UTC: "how long can a video be in the clipper?" was answered by clipper_status ("no specific maximum
+  // length is mentioned"), because only how-does/how-do/can openings counted as product questions.
+  const help = [
+    "how long can a video be in the clipper?",
+    "how long can my video be in the clipper",
+    "what's the max file size for the clipper?",
+    "does the clipper take MOV files",
+    "what formats does the clipper accept",
+    "is there a length limit on the clipper",
+    "how big can a clipper upload be",
+  ];
+  const queue = [
+    "how is the clipper doing?",
+    "any clips ready to post?",
+    "shorts queue",
+    "how many clips are waiting for review",
+    "show my shorts jobs",
+    "how long has my clipper job been running?",
+    "clipper status",
+  ];
+  test("limits and capabilities are help questions", () => {
+    for (const q of help) {
+      expect(clipperLimitQuestion(q)).toBe(true);
+      expect(wantsData(q)).toBe(false);
+      expect(keywordPlan(q)).toBeNull();
+    }
+  });
+  test("queue and state questions still reach clipper_status", () => {
+    for (const q of queue) {
+      expect(clipperLimitQuestion(q)).toBe(false);
+      expect(keywordPlan(q)?.tool).toBe("clipper_status");
+    }
+  });
+  test("the help bot has the answer those questions now reach", () => {
+    expect(CLIPPER_BRIEF).toMatch(/up to \d+ minutes long/);
+    expect(CLIPPER_BRIEF).toContain("MP4 or MOV");
+    expect(CLIPPER_BRIEF).toContain("per-file size limit");
   });
 });
