@@ -140,10 +140,11 @@ describe("IndexNow", () => {
   test("key route is 404 when unset and the bare key as text/plain when set", async () => {
     // R1358: the route answers only when asked for the key by name (/<key>.txt rewrites here with ?key=).
     const ask = () => keyGET(new Request("https://www.outlly.com/api/indexnow-key?key=abc12345def"));
-    expect(keyGET().status).toBe(404);
+    const bare = () => keyGET(new Request("https://www.outlly.com/api/indexnow-key"));
+    expect(bare().status).toBe(404);
     expect(ask().status).toBe(404);
     setKey("abc12345def");
-    expect(keyGET().status).toBe(404);
+    expect(bare().status).toBe(404);
     const res = ask();
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/plain");

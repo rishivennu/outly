@@ -6,9 +6,9 @@ import { env } from "@/lib/env";
  * and any other name is a plain 404, so this never answers for a file that is not ours. The bare route
  * (/api/indexnow-key with no ?key=) is a 404 too: the key is only ever handed to someone who already has it.
  */
-export function GET(req?: Request) {
+export function GET(req: Request) {
   const key = env.INDEXNOW_KEY.trim();
-  const asked = req ? new URL(req.url).searchParams.get("key") : null;
+  const asked = new URL(req.url).searchParams.get("key");
   if (!key || asked !== key) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   return new Response(key, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }

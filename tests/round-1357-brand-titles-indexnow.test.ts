@@ -212,6 +212,13 @@ describe("R1357 IndexNow key at the site root", () => {
     const bare = keyGET(new Request("https://www.outlly.com/api/indexnow-key"));
     expect(bare.status).toBe(404);
     expect(await bare.text()).not.toContain("abc12345def");
-    expect(keyGET().status).toBe(404);
+  });
+
+  test("the handler takes the request as a required argument", () => {
+    // `next build` rejects a route whose first argument may be undefined ("Request | undefined"); plain tsc does not
+    // see that rule, so the first R1357 deploy failed on it. Next always passes the request.
+    const route = read("app/api/indexnow-key/route.ts");
+    expect(route).toContain("export function GET(req: Request) {");
+    expect(route).not.toContain("req?:");
   });
 });
