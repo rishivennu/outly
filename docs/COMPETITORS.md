@@ -20,8 +20,18 @@ No row is marked exclusive to Outlly. Where we could not verify a competitor's b
 notably per-destination publish status and single-destination retry — the cell is `unknown`
 for all four, not `no`.
 
-Rows where Outlly is honestly behind are included on purpose: unified inbox (`no`), team
-approval workflows (`no`), networks beyond Reels / Shorts / X (`no`), analytics (`partial`).
+Rows where Outlly is honestly behind are included on purpose: networks beyond Reels / Shorts / X
+(`no`), analytics (`partial`), unified inbox (`partial`: comments only, no DMs), team approval
+workflows (`partial`), and, since 2026-12-03, all three in one plan (`partial`).
+
+Outlly's own column is read against the live plans, not from memory. On 2026-12-03 the free plan
+read "Any 3 platforms (X is on paid plans)" (`xPostLimit: -1` in `lib/billing/pricing-preset.ts`),
+every paid plan carried a monthly limit on X posts, every plan carried a monthly AI allowance, and
+team seats were listed on the two higher plans. The rule in the table above is applied to Outlly
+exactly as to the others: kept to a higher tier, or metered, is `partial`. So "Publishes to X" and
+"All three in one plan" are `partial`, "AI caption and copy drafting" is `partial` (metered, like
+Later's credits), and the free plan note says Reels and Shorts. Plans are edited in the admin;
+re-read these when they change.
 
 ---
 
@@ -96,6 +106,12 @@ Evidence used:
 - **Collaboration:** submit-and-approve plus external reviewer links on Growth and Scale → `partial`.
 - **Per-platform text variants:** the page documents scheduling one post to multiple profiles and
   saving captions, but not per-profile text variants → `unknown`.
+- **Link in Bio (re-read 2026-12-03):** the pricing page lists a Link in Bio page on all three plans
+  ("Add unlimited buttons to your Link in Bio page that link to anywhere on the web", plus linked
+  posts, email forms and page analytics). It is not a row in the table; the /compare page for Later
+  names it as a reason to choose Later, and Outlly has no such page.
+- **Conversations (re-read 2026-12-03):** "Manage and reply to your Instagram DMs, comments, and
+  post mentions", Facebook DMs and comments, and TikTok comments, on Growth and Scale.
 
 ## Hootsuite
 
@@ -141,3 +157,34 @@ Evidence used:
 When updating, change `lastVerified` per competitor in `lib/marketing/comparison.ts` and update
 this file in the same commit. The landing page prints the date from that file, so a stale table
 advertises its own staleness.
+
+## Re-check 2026-12-03 (R1358, before the /compare pages)
+
+Every competitor cell in `lib/marketing/comparison.ts` was re-read against the company's own pages on 2026-12-03
+(pricing pages for all four, plus buffer.com/publish, buffer.com/ai-assistant, metricool.com/analyze-youtube-with-metricool/,
+metricool.com/social-media-planner/, hootsuite.com/platform/publish, hootsuite.com/platform/integrations and
+help.hootsuite.com/articles/en_US/Knowledge/publish-yt). Quotes are verbatim from those pages on that day.
+
+Cells that changed:
+
+| Competitor | Row | Was | Now | Quote | Page |
+|---|---|---|---|---|---|
+| Buffer | Analytics included | yes, "unlimited on paid" | yes, 2-year history on paid | "Free 30-day history / Essentials 2-year history / Team 2-year history" | buffer.com/pricing |
+| Buffer | Unified inbox | yes, "AI replies on every plan" | yes, AI replies capped on Free | "AI replies: Free 5 suggestions per week, Essentials Unlimited" | buffer.com/pricing |
+| Metricool | Reusable media library | unknown | yes | "Post library", "Image and Video Bank" | metricool.com/pricing/ |
+| Metricool | Team approval workflows | unknown | partial | Advanced plan: "Team and client management, Role management, Post approval system" | metricool.com/pricing/ |
+| Hootsuite | Per-platform variants | unknown | yes | "Schedule a post to multiple networks or customize your post for each network." | hootsuite.com/plans |
+| Hootsuite | Reusable media library | unknown | yes | "Asset and content library: ... storing approved post templates and images within Hootsuite" | hootsuite.com/plans |
+
+Notes reworded because the old wording is no longer on the page (value unchanged):
+
+- Buffer, YouTube Shorts and X: the "supported-channel table" and "free and premium profiles" wording is gone. The page says "Buffer publishes to 12 channels: ... YouTube Shorts ..." and "You can schedule X (Twitter) threads directly in Buffer" (buffer.com/publish).
+- Buffer, per-platform variants: "editable per channel" is not on the page; "tailored to each social media platform" is (buffer.com/ai-assistant).
+- Metricool, X: the free plan line reads "Manage all your brands' social networks (except LinkedIn and Twitter)"; Starter has "Access to the X add-on".
+- Metricool, free plan: the pricing page says "Schedule up to 20 posts per month" and the planner page says "up to 50 pieces of content per month for free". The two disagree, so the note quotes no number.
+- Metricool, inbox: only the product name "Inbox" could be read; the note says so.
+- Hootsuite, YouTube Shorts: not named on the plans, publishing or integrations pages. Confirmed in the help centre: "You can publish or schedule videos, shorts, and posts to your YouTube channels from Hootsuite" (article updated 2026-11-26).
+- Hootsuite, analytics: "Select report templates" and "Post performance reports" are included on every plan; "Customizable reports and templates" is not on Standard.
+- Hootsuite, free plan: the page says "Free 14-day trial"; "without a credit card" is not on it, so the clause is gone.
+
+Outlly's own column, corrected the same day: X is connected through Outlly's own app, so the note no longer says "the X developer app you connect"; AI captions are a monthly allowance, so the free plan note no longer says every limit is weekly.

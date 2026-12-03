@@ -73,6 +73,9 @@ const nextConfig = {
   rewrites: async () => [
     { source: "/ingest/static/:path*", destination: `${posthogAssets}/static/:path*` },
     { source: "/ingest/:path*", destination: `${posthogHost}/:path*` },
+    // R1357: the IndexNow key file must be at the site root (/<key>.txt). Real files in public/ and robots.txt are
+    // matched first; anything else ending in .txt reaches the key route, which answers 404 unless the name is the key.
+    { source: "/:key([A-Za-z0-9-]{8,128}).txt", destination: "/api/indexnow-key?key=:key" },
   ],
   headers: async () => [
     // Brand art and sample posters: cached by browsers for a day and by a CDN for a week,

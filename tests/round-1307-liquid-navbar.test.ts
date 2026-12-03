@@ -49,7 +49,7 @@ describe("R1307 the Nimbus component is in components/ui, whole", () => {
 describe("R1307 LiquidNav wiring", () => {
   test("the marketing layout mounts it in place of the old bar, which stays in the tree", () => {
     expect(layout).toContain('import { LiquidNav } from "@/components/marketing/LiquidNav";');
-    expect(layout).toContain("<LiquidNav />");
+    expect(layout).toContain("<LiquidNav hide={hide} />"); // R1357: the server passes the switched-off links
     expect(layout).not.toContain("MarketingNav");
     expect(read("components/marketing/Nav.tsx")).toContain("export function MarketingNav()");
   });
@@ -78,7 +78,7 @@ describe("R1307 LiquidNav wiring", () => {
     expect(nav).toContain('href="/login"');
     expect(nav).toContain("useSignedIn(");
     expect(nav).toContain('<Link href="/home" data-mag=""');
-    expect(nav).toContain("useHiddenSections(pathname)");
+    expect(nav).toContain("useHiddenSections(pathname, hide)"); // R1357: server-known list first, cookie hint otherwise
     expect(nav).toContain("NAV.filter((n) => (!n.sec || !hidden.has(n.sec)) && (!n.gate || !hidden.has(n.gate)))"); // R1310: admin page switches gate Workshops / Resources
     expect(nav).not.toContain("hairline");
     expect(nav).not.toMatch(/[\u2013\u2014]/);

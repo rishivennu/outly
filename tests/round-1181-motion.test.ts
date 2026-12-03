@@ -33,7 +33,7 @@ describe("one smooth scroll for the whole app (1181, Lenis only since R1262)", (
 
   test("public pages render main and the footer straight in the layout, no scroll wrapper", () => {
     expect(layout).not.toContain("Smoother");
-    expect(layout).toMatch(/<main id="main" tabIndex=\{-1\} className="outline-none">\{children\}<\/main>\s*<MarketingFooter \/>/);
+    expect(layout).toMatch(/<main id="main" tabIndex=\{-1\} className="outline-none">\{children\}<\/main>\s*<MarketingFooter hide=\{hide\} \/>/); // R1358: the footer gets the server-read hidden list too
   });
 
   test("the glide keeps the one curve", () => {

@@ -19,8 +19,12 @@ import { StoreBadges } from "./StoreBadges";
 /**
  * R1303: four short groups instead of two long columns, so the lists sit side by side at about the same height and
  * each heading names what is under it. "Legal" also carries the cookie settings button (rendered after its links).
+ *
+ * R1358: a link with a `page` goes to that page while the admin has it on (`gate`, a page id in lib/landing.ts),
+ * and falls back to its landing section otherwise. "Compare" is the one such link: /compare when the comparison
+ * pages are up, the table on the landing page when only that is shown, gone when both are off.
  */
-const COLUMNS: { title: string; links: { href: string; label: string }[] }[] = [
+const COLUMNS: { title: string; links: { href: string; label: string; page?: string; gate?: string }[] }[] = [
   {
     title: "Product",
     links: [
@@ -28,7 +32,7 @@ const COLUMNS: { title: string; links: { href: string; label: string }[] }[] = [
       { href: "/#how", label: "How it works" },
       { href: "/#features", label: "Features" },
       { href: "/#platforms", label: "Platforms" },
-      { href: "/#compare", label: "Compare" },
+      { href: "/#compare", label: "Compare", page: "/compare", gate: "versus" },
       { href: "/#pricing", label: "Pricing" },
     ],
   },
@@ -71,8 +75,12 @@ const PLATFORMS = [
  * Footer as one rounded card: a short pitch with the right next step (Dashboard when signed
  * in), four short link groups side by side, the three destinations, and the wordmark set huge as a sign-off.
  * Every item is a real link; nothing points at "#".
+ *
+ * `hide` (R1358): the sections and pages the admin switched off, read on the server by the marketing layout, the
+ * same list the nav gets. With it the first HTML already carries the right links, so a crawler never follows a
+ * footer link to a page that is switched off.
  */
-export function MarketingFooter() {
+export function MarketingFooter({ hide }: { hide?: readonly string[] } = {}) {
   const beta = useBeta();
   // The wordmark's signature loop only runs while it is on screen (no repaint work when scrolled away).
   const wordRef = useRef<HTMLDivElement>(null);
@@ -85,7 +93,7 @@ export function MarketingFooter() {
   }, []);
   const signedIn = useSignedIn();
   const pathname = usePathname();
-  const hidden = useHiddenSections(pathname);
+  const hidden = useHiddenSections(pathname, hide);
   const waitlist = useWaitlist();
   return (
     <footer className="px-3 pb-3 pt-6 sm:px-6 sm:pb-6">
@@ -130,7 +138,7 @@ export function MarketingFooter() {
               <nav key={col.title} aria-label={col.title}>
                 <h2 className="ft-head mb-4 font-sans text-xs font-semibold text-foreground/70">{col.title}</h2>
                 <ul className="flex flex-col">
-                  {col.links.filter((l) => !(l.href.startsWith("/#") && hidden.has(l.href.slice(2)))).map((l) => (
+                  {col.links.map((l) => (l.page && l.gate && !hidden.has(l.gate) ? { ...l, href: l.page } : l)).filter((l) => !(l.href.startsWith("/#") && hidden.has(l.href.slice(2)))).map((l) => (
                     <li key={l.href} data-sec={l.href.startsWith("/#") ? l.href.slice(2) : undefined}>
                       <AnimatedLink href={l.href} className="footer-link min-h-11 min-w-11 text-[15px] font-medium text-foreground/80 hover:text-foreground">
                         {l.label}

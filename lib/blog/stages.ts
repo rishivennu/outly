@@ -2,6 +2,7 @@ import "server-only";
 import type { BlogConfig } from "./config";
 import { blogJson, blogWebJson, BlogLlmError } from "./llm";
 import { countWords, slugify, SLUG_RE, type DraftStageOut, type OutlineStageOut, type QualityCheck, type QualityReport, type ResearchStageOut, type SeoStageOut, type TopicCandidate, type TopicStageOut } from "./types";
+import { fitTitle } from "./seo-title";
 
 /**
  * R1175: the seven stages of one article, each a single model call that fits one serverless request.
@@ -243,7 +244,7 @@ export function normaliseSeo(cfg: BlogConfig, t: TopicCandidate, o: OutlineStage
   const cat = cfg.categories.find((c) => c.toLowerCase() === String(d?.category ?? "").toLowerCase()) ?? cfg.categories.find((c) => c.toLowerCase() === t.category.toLowerCase()) ?? cfg.categories[0] ?? "";
   const meta = String(d?.metaDescription ?? "").trim().slice(0, 160);
   return {
-    seoTitle: String(d?.seoTitle ?? o.workingTitle).trim().slice(0, 70) || o.workingTitle,
+    seoTitle: fitTitle(String(d?.seoTitle ?? o.workingTitle)) || o.workingTitle, // R1357: fitted at a word, not cut at 70 mid-word
     metaDescription: meta,
     slug: unique,
     // R1180: the draft was written around the topic's keyword, so that stays primary; a different SEO suggestion

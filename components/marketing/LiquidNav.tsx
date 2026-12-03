@@ -91,12 +91,13 @@ function useDesktop() {
 
 const MOD = (e: React.MouseEvent) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
 
-export function LiquidNav() {
+/** `hide`: the admin-hidden sections and pages, read on the server (R1357), so the first HTML has no link to them. */
+export function LiquidNav({ hide }: { hide?: readonly string[] } = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const signedIn = useSignedIn();
   const waitlist = useWaitlist();
-  const hidden = useHiddenSections(pathname);
+  const hidden = useHiddenSections(pathname, hide);
   const dark = useIsDark();
   const desktop = useDesktop();
   const items = useMemo(() => NAV.filter((n) => (!n.sec || !hidden.has(n.sec)) && (!n.gate || !hidden.has(n.gate))), [hidden]); // gate: R1310 admin page switches

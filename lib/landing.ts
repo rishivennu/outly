@@ -35,10 +35,16 @@ export const LANDING_GROUPS = ["Publishing", "Creating", "Planning and tracking"
  * R1310: public pages and menu entries the admin can switch off. `workshops` takes /workshops and every session page
  * down (404) and drops the menu link; `resources` only drops the Resources menu link (help, blog and changelog stay
  * reachable by URL, the help centre is where support links point).
+ *
+ * R1358: `versus` is the /compare pages (Outlly vs Buffer and so on). It is separate from the `compare` SECTION
+ * above, which is the table on the landing page: the admin can keep one and hide the other. The id is not
+ * "compare" because hiddenAnchors() puts section anchors and page ids in one list, and it is lower-case letters
+ * only because the middleware keeps nothing else in the hint cookie.
  */
 export const PUBLIC_PAGES = [
   { id: "workshops", label: "Workshops page", path: "/workshops", shows: "The Creator Hub: /workshops, every session page and the Workshops link in the menu" },
   { id: "resources", label: "Resources link", path: "/help", shows: "The Resources link in the menu (help centre, blog, changelog). The pages themselves stay up" },
+  { id: "versus", label: "Comparison pages", path: "/compare", shows: "The Outlly vs Buffer, Metricool, Later and Hootsuite pages at /compare, and the footer link to them. The table on the landing page has its own switch" },
 ] as const;
 export type PublicPage = (typeof PUBLIC_PAGES)[number]["id"];
 

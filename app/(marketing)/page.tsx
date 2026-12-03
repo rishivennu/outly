@@ -30,6 +30,9 @@ import { Countdown } from "@/components/maintenance/Countdown";
 import { ScrollScenes } from "@/components/marketing/ScrollScenes";
 import { LandingFx } from "@/components/marketing/LandingFx";
 import { liveNow } from "@/lib/social/registry";
+import { JsonLd } from "@/components/blog/JsonLd";
+import { siteJsonLd } from "@/lib/marketing/site-jsonld";
+import { siteUrl } from "@/lib/site-url";
 
 // Rendered per request: prices follow the visitor's country, and the platform list follows the admin's keys.
 export const dynamic = "force-dynamic";
@@ -38,13 +41,18 @@ const DESCRIPTION =
   "Upload one video. Outlly's AI writes the caption, hook and hashtags for Reels, Shorts and X, then publishes it and tracks every post.";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const beta = await isBeta();
-  return { ...metadata, description: `${DESCRIPTION} ${beta ? "Free during beta." : "Start free."}` };
+  const [beta, site] = await Promise.all([isBeta(), siteStatus().catch(() => null)]);
+  // R1357: in waitlist mode sign-up is closed, so the search snippet must not promise "Start free". When the site
+  // state cannot be read (a database hiccup) the description goes out without a tail rather than guess.
+  const tail = !site ? "" : site.waitlist ? "Join the waitlist." : beta ? "Free during beta." : "Start free.";
+  return { ...metadata, description: tail ? `${DESCRIPTION} ${tail}` : DESCRIPTION };
 }
 
 const metadata: Metadata = {
   // The root layout appends " · Outlly" to every title, so the home title sets itself absolutely.
-  title: { absolute: "Outlly · Your content deserves to be everywhere" },
+  // R1357: the name plus what the product does, in the words people search (59 characters). The brand line stays
+  // as the h1 and as the share title below.
+  title: { absolute: "Outlly: Schedule Reels, Shorts and X posts with AI captions" },
   description: DESCRIPTION,
   alternates: { canonical: "/" },
   keywords: [
@@ -113,6 +121,8 @@ export default async function LandingPage() {
   const joined = joinOpen ? (await waitlistCounts()).total : 0;
   return (
     <>
+      {/* R1357: the brand itself (Organization + WebSite), always there, whatever sections the admin shows. */}
+      <JsonLd data={siteJsonLd(siteUrl())} />
       {on("faq") && <script type="application/ld+json" nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd).replace(/</g, "\\u003c") }} />}
       {/* Only members and admins reach the landing page during maintenance; they get the countdown here. */}
       {site.maintenance && site.endsAt && (

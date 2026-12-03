@@ -12,6 +12,7 @@ import { Toc, tocWorthy } from "@/components/blog/Toc";
 import { renderMarkdown } from "@/lib/blog/markdown";
 import { articleJsonLd, blogDate, breadcrumbJsonLd, categorySlug, getPublished, relatedPosts, showUpdated } from "@/lib/blog/public";
 import { env } from "@/lib/env";
+import { fitTitle, pageTitle } from "@/lib/blog/seo-title";
 
 export const revalidate = 300;
 
@@ -22,10 +23,12 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const { slug } = await props.params;
   const p = await load(slug);
   if (!p) return { title: "Article not found", robots: { index: false } };
-  const title = p.seoTitle || p.title;
+  // R1357: older rows hold an SEO title cut mid-word at 70; fitTitle gives the main clause, whole, and pageTitle
+  // drops the " · Outlly" suffix when the two together would be cut by Google.
+  const title = fitTitle(p.seoTitle || p.title) || "Blog"; // an article saved with no title still gets a <title>
   const description = p.metaDescription || p.excerpt;
   return {
-    title,
+    title: pageTitle(title),
     description,
     keywords: [p.primaryKeyword, ...p.tags].filter(Boolean),
     authors: [{ name: p.author }],

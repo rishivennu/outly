@@ -6,6 +6,8 @@ import { TextFx } from "@/components/shared/TextFx";
 import { StarField } from "@/components/marketing/StarField";
 import { BetaProvider } from "@/components/marketing/BetaContext";
 import { isBeta } from "@/lib/beta";
+import { getConfig } from "@/lib/settings";
+import { hiddenAnchors } from "@/lib/landing";
 import { cookies } from "next/headers";
 import type { Viewport } from "next";
 import { THEME_COOKIE, themeColorFor } from "@/lib/theme/colors";
@@ -25,6 +27,9 @@ export default async function MarketingLayout({ children }: { children: React.Re
   // request. The nav and footer read the signed-in hint in the browser instead (useSignedIn).
   // The beta switch is a DB setting, not a cookie, so pages stay cacheable; the admin toggle revalidates them.
   const beta = await isBeta();
+  // R1357: the links the admin switched off (Admin > Landing page), so the menu's first HTML leaves them out for
+  // crawlers too (R1358: the footer gets the same list). Same 15 s in-process cache as the landing page; a database hiccup shows every link, as before.
+  const hide = await getConfig("landing").then(hiddenAnchors).catch(() => [] as string[]);
   return (
     <BetaProvider value={beta}>
     <div className="sky-host min-h-dvh">
@@ -35,10 +40,10 @@ export default async function MarketingLayout({ children }: { children: React.Re
       >
         Skip to content
       </a>
-      <LiquidNav />
+      <LiquidNav hide={hide} />
       {/* R1262: no scroll wrapper; the one Lenis in the root layout scrolls the window, so the sticky nav and sticky bars stick natively. */}
       <main id="main" tabIndex={-1} className="outline-none">{children}</main>
-      <MarketingFooter />
+      <MarketingFooter hide={hide} />
       <MotionFx />
       <TextFx />
       <CursorFx />

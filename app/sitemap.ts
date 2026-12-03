@@ -4,6 +4,7 @@ import { categorySlug } from "@/lib/blog/public";
 import { pageOn } from "@/lib/landing";
 import { getConfig } from "@/lib/settings";
 import { GUIDES } from "@/lib/marketing/guides";
+import { COMPARE_PAGES, compareUpdated } from "@/lib/marketing/compare";
 import { siteUrl } from "@/lib/site-url";
 
 // R1355: siteUrl(), so a build without APP_URL still writes https://www.outlly.com, never localhost.
@@ -49,6 +50,17 @@ async function workshopEntries(now: Date): Promise<MetadataRoute.Sitemap> {
   }
 }
 
+/** R1358: the /compare pages, unless the admin switched them off (they 404 then). Static text, so a database hiccup still lists them. */
+async function compareEntries(): Promise<MetadataRoute.Sitemap> {
+  const on = await getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);
+  if (!on) return [];
+  const at = new Date(compareUpdated());
+  return [
+    { url: `${BASE}/compare`, lastModified: at, changeFrequency: "monthly", priority: 0.7 },
+    ...COMPARE_PAGES.map((p) => ({ url: `${BASE}/compare/${p.slug}`, lastModified: at, changeFrequency: "monthly" as const, priority: 0.6 })),
+  ];
+}
+
 /** Public pages only. Everything behind the login is noindex by virtue of the redirect. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
@@ -66,6 +78,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // R1355: the how-to guides are static text, so they are always listed; the guide's own "updated" date is its lastModified.
     { url: `${BASE}/guides`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
     ...GUIDES.map((g) => ({ url: `${BASE}/guides/${g.slug}`, lastModified: new Date(g.updated), changeFrequency: "monthly" as const, priority: 0.6 })),
+    ...(await compareEntries()),
     ...(await blogEntries()),
     ...(await workshopEntries(now)),
   ];

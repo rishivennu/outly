@@ -90,8 +90,8 @@ describe("rail, strips, cards", () => {
 describe("admin page switches (R1310)", () => {
   test("pages default on; hiddenAnchors carries the off switches as menu gate tokens the middleware regex accepts", async () => {
     const { LANDING_DEFAULT, PUBLIC_PAGES, hiddenAnchors, pageOn } = await import("../lib/landing");
-    expect(PUBLIC_PAGES.map((p) => p.id)).toEqual(["workshops", "resources"]);
-    expect(LANDING_DEFAULT.pages).toEqual({ workshops: true, resources: true });
+    expect(PUBLIC_PAGES.map((p) => p.id)).toEqual(["workshops", "resources", "versus"]); // R1358: the /compare pages
+    expect(LANDING_DEFAULT.pages).toEqual({ workshops: true, resources: true, versus: true });
     expect(pageOn(LANDING_DEFAULT, "workshops")).toBe(true);
     expect(pageOn({ pages: {} } as any, "workshops")).toBe(true);
     expect(pageOn({ ...LANDING_DEFAULT, pages: { ...LANDING_DEFAULT.pages, workshops: false } }, "workshops")).toBe(false);

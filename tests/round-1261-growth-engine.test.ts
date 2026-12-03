@@ -78,7 +78,8 @@ describe("R1261 page wiring", () => {
   test("keywords added, title and description untouched", () => {
     expect(page).toContain('"content intelligence",');
     expect(page).toContain('"content growth engine",');
-    expect(page).toContain('title: { absolute: "Outlly · Your content deserves to be everywhere" }');
+    // R1357 replaced the brand line in the title tag with what the product does; the line itself stays as the h1.
+    expect(page).toContain('title: { absolute: "Outlly: Schedule Reels, Shorts and X posts with AI captions" }');
   });
   test("one hero only, no new nav item", () => {
     expect((page.match(/<Hero /g) ?? []).length).toBe(1);

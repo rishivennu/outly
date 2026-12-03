@@ -26,6 +26,8 @@ export type Guide = {
   steps: GuideStep[];
   faq: GuideFaq[];
   related: string[];
+  /** Set on guides that post to X: X is on paid plans, so the closing line must not say the free plan is enough. */
+  needsX?: true;
   /** ISO date (YYYY-MM-DD): the sitemap's lastModified; guideUpdated() formats it for the page. */
   updated: string;
 };
@@ -68,7 +70,7 @@ export const GUIDES: Guide[] = [
       "Uploading the same clip three times, into three apps, with three captions typed by hand is the part of posting that eats the evening. Outlly takes the upload once and makes one post per destination out of it.",
       "Each destination gets text that fits it: a caption with hashtags for Instagram, a title and description for YouTube, a shorter post for X. They publish together or on their own schedules, and each reports its own result.",
     ],
-    needs: ["Connected accounts: an Instagram Business or Creator account, a YouTube channel, an X account (what X allows depends on the API tier behind the connection).", "One vertical video.", "Five minutes."],
+    needs: ["Connected accounts: an Instagram Business or Creator account, a YouTube channel, an X account (what X allows depends on the API tier behind the connection).", "One vertical video.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
     steps: [
       { name: "Upload once", text: "Open Create and drop in the video. Outlly keeps the source file in your media library and links every post made from it back to that file." },
       { name: "Tick every destination", text: "Select Instagram, YouTube and X. Each becomes its own post that you can still edit separately." },
@@ -83,6 +85,7 @@ export const GUIDES: Guide[] = [
       { q: "Which platforms are live?", a: "Instagram Reels, YouTube Shorts and X today. The Platforms section on the home page lists what is coming next." },
     ],
     related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
+    needsX: true,
     updated: UPDATED,
   },
   {
@@ -145,7 +148,7 @@ export const GUIDES: Guide[] = [
       "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel and the Short made from the same video, so one upload covers all three.",
       "Posting to X goes through X's API, which is tiered. What can be posted, and how often, depends on the access tier of the X app behind the connection, which is X's rule rather than Outlly's.",
     ],
-    needs: ["An X account. X's API is tiered: video upload and posting sit on paid tiers, so what works depends on the access level of the X app behind the connection.", "The text, or a video Outlly can write the post from.", "A free Outlly account."],
+    needs: ["An X account. X's API is tiered: video upload and posting sit on paid tiers, so what works depends on the access level of the X app behind the connection.", "The text, or a video Outlly can write the post from.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
     steps: [
       { name: "Connect X", text: "Open Connected accounts (Workspace, in the sidebar), choose X, sign in on X and approve the connection. X has no account picker: it connects whichever account is signed in on X in this browser, so sign out of X first if you need a different one." },
       { name: "Create the post", text: "Open Create. Upload a video and let Outlly draft a short post, or write the text yourself." },
@@ -157,8 +160,10 @@ export const GUIDES: Guide[] = [
       { q: "Why does X sometimes refuse a post?", a: "X only allows posting through its API, and the API is tiered. If the access tier behind the connection does not permit video upload or posting, X refuses and Outlly shows the reason in plain words." },
       { q: "Can Outlly read replies on X?", a: "Only when the X API tier behind the connection allows it. Reading comments sits on paid X tiers, and X's rate limits apply to Outlly as they do to any other client." },
       { q: "Can I post the same video to Reels and Shorts too?", a: "Yes. One upload, three destinations, each with its own text." },
+      { q: "Is X on the free plan?", a: "No. The free plan covers Reels and Shorts. Posting to X is on the paid plans, each with a monthly limit on X posts." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "reply-to-comments-one-inbox", "plan-a-week-of-content"],
+    needsX: true,
     updated: UPDATED,
   },
   {
@@ -246,7 +251,7 @@ export const GUIDES: Guide[] = [
       "Repurposing usually means exporting the same clip three times and rewriting the text three times. The video rarely needs to change; the words around it do.",
       "Outlly keeps one source file and makes one post per platform from it, each with text drafted for where it is going. The video is uploaded once and linked to every post made from it.",
     ],
-    needs: ["One vertical video.", "Connected Instagram, YouTube and X accounts.", "A free Outlly account."],
+    needs: ["One vertical video.", "Connected Instagram, YouTube and X accounts.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
     steps: [
       { name: "Upload the source once", text: "Open Create and add the video. It lives in your media library from now on." },
       { name: "Select every platform", text: "Tick Instagram, YouTube and X. Three posts are made from the one file." },
@@ -261,6 +266,7 @@ export const GUIDES: Guide[] = [
       { q: "Does the AI know the platform it is writing for?", a: "Yes. Each draft is written to that platform's length and habits, not copied from one box." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "ai-captions-hooks-hashtags", "plan-a-week-of-content"],
+    needsX: true,
     updated: UPDATED,
   },
   {
