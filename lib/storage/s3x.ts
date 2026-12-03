@@ -1,4 +1,7 @@
 import { AwsClient, AwsV4Signer } from "aws4fetch";
+import { createReadStream } from "node:fs";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 
 /**
  * S3-compatible object storage (Cloudflare R2, AWS S3, MinIO) over plain fetch + SigV4.
@@ -124,6 +127,30 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
         await new Promise((ok) => setTimeout(ok, 100 * 2 ** attempt));
       }
     },
+    /**
+     * R1361 cycle 5: PUT a file from disk as a stream with its exact Content-Length, never whole in memory. The
+     * payload is UNSIGNED-PAYLOAD (aws4fetch's default for s3 header signing), so the bytes need no hash first. Not
+     * through fetch: a stream body there can go out chunked with no length, which R2 refuses (411, see put above).
+     */
+    async putFile(key: string, path: string, size: number, contentType: string) {
+      for (let attempt = 0; ; attempt++) {
+        const s = await new AwsV4Signer({
+          url: url(key),
+          method: "PUT",
+          headers: { "content-type": contentType },
+          accessKeyId: cfg.accessKeyId,
+          secretAccessKey: cfg.secretAccessKey,
+          region: cfg.region || "auto",
+          service: "s3",
+        }).sign();
+        const headers: Record<string, string> = Object.fromEntries(s.headers.entries());
+        headers["content-length"] = String(size);
+        const r = await sendFile(s.url, headers, path);
+        if (r.status >= 200 && r.status < 300) return;
+        if (attempt >= 2 || (r.status < 500 && r.status !== 429)) await fail(new Response(r.text, { status: r.status }), "put");
+        await new Promise((ok) => setTimeout(ok, 100 * 2 ** attempt));
+      }
+    },
     presignGet: (key: string, ttlSec: number) => presign("GET", url(key), ttlSec),
     /** One-shot browser PUT for a whole small file, pinned to exactly `size` bytes. */
     presignPut: (key: string, size: number, ttlSec = 3600) => presign("PUT", url(key), ttlSec, size),
@@ -186,4 +213,25 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
     },
   };
 }
+/** One PUT of a file, piped from disk. Resolves with the answer (any status); rejects on a network or file error. */
+function sendFile(target: URL, headers: Record<string, string>, path: string): Promise<{ status: number; text: string }> {
+  const send = target.protocol === "http:" ? httpRequest : httpsRequest;
+  return new Promise((ok, no) => {
+    const req = send(target, { method: "PUT", headers, timeout: 120_000 }, (res: IncomingMessage) => {
+      const chunks: Buffer[] = [];
+      let kept = 0;
+      res.on("data", (c: Buffer) => {
+        if (kept < 64 * 1024) (chunks.push(c), (kept += c.length));
+      });
+      res.on("end", () => ok({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", no);
+    });
+    req.on("timeout", () => req.destroy(new Error("put timed out")));
+    req.on("error", no);
+    const file = createReadStream(path);
+    file.on("error", (e) => req.destroy(e));
+    file.pipe(req);
+  });
+}
+
 export type S3 = ReturnType<typeof makeS3>;

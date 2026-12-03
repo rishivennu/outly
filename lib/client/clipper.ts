@@ -283,3 +283,29 @@ export async function exportClip(src: string, clip: ClipView, sourceName: string
     throw e;
   }
 }
+
+/* ------------------------------------------------------------------ R1363: server renders */
+
+/** The calls the review screen makes against the R1361 routes. Each resolves when the server took the change. */
+export const clipActions = {
+  keep: (clipId: string, kept: boolean) => api(`/api/clipper/clips/${clipId}/keep`, { method: "POST", json: { kept } }),
+  rejectCandidate: (candidateId: string) => api(`/api/clipper/candidates/${candidateId}`, { method: "POST", json: { action: "reject" } }),
+  discard: (clipId: string) => api(`/api/clipper/clips/${clipId}`, { method: "DELETE" }),
+  /** A suggestion becomes a clip and is rendered, without being kept. */
+  renderCandidate: (candidateId: string) => api(`/api/clipper/candidates/${candidateId}`, { method: "POST", json: { action: "render" } }),
+  approveCandidate: (candidateId: string) => api(`/api/clipper/candidates/${candidateId}`, { method: "POST", json: { action: "approve" } }),
+  render: (clipId: string) => api(`/api/clipper/clips/${clipId}/render`, { method: "POST", json: { action: "start" } }),
+  regenerate: (clipId: string, what: "copy" | "moment") => api(`/api/clipper/clips/${clipId}/regenerate`, { method: "POST", json: { what } }),
+  retryFailed: (jobId: string) => api(`/api/clipper/jobs/${jobId}/render`, { method: "POST", json: { action: "retry_failed" } }),
+  patch: (clipId: string, body: Record<string, unknown>) => api<{ clip: ClipView }>(`/api/clipper/clips/${clipId}`, { method: "PATCH", json: body }),
+};
+
+/** A poll read: no transcript, never from a cache. */
+export const readJob = (jobId: string, signal?: AbortSignal) => api<JobDetail>(`/api/clipper/jobs/${jobId}`, { cache: "no-store", signal });
+
+/** Only one clip plays at a time: a video that starts pauses every other clip video on the page. */
+export function pauseOthers(el: HTMLVideoElement) {
+  document.querySelectorAll<HTMLVideoElement>("video[data-clip-video]").forEach((v) => {
+    if (v !== el && !v.paused) v.pause();
+  });
+}

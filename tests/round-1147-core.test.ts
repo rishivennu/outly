@@ -53,20 +53,20 @@ async function buy(userId: string, plan = "creator", opts: { deviceId?: string }
 const status = (p: Promise<unknown>) => p.then(() => ({ status: 0, code: "" }), (e) => ({ status: e.status, code: e.code }));
 
 describe("economics (pure)", () => {
-  test("60% floor: INR creator ~767.93, starter ~259.42; yearly is 12x; ceil to a whole unit", () => {
-    expect(floorMinor({ plan: "creator", currency: "INR", interval: "month", econ: E })).toBe(76800);
-    expect(floorMinor({ plan: "starter", currency: "INR", interval: "month", econ: E })).toBe(26000);
-    expect(floorMinor({ plan: "creator", currency: "INR", interval: "year", econ: E })).toBeGreaterThanOrEqual(76793 * 12);
+  test("60% floor: INR creator ~842, starter ~284 (R1366 clip cost); yearly is 12x; ceil to a whole unit", () => {
+    expect(floorMinor({ plan: "creator", currency: "INR", interval: "month", econ: E })).toBe(84200);
+    expect(floorMinor({ plan: "starter", currency: "INR", interval: "month", econ: E })).toBe(28400);
+    expect(floorMinor({ plan: "creator", currency: "INR", interval: "year", econ: E })).toBeGreaterThanOrEqual(84125 * 12);
     expect(floorMinor({ plan: "creator", currency: "USD", interval: "month", econ: E }) % 100).toBe(0);
   });
   test("margins match the SPEC table", () => {
     const m = (plan: string, priceMinor: number, currency = "INR") => marginFor({ priceMinor, currency, interval: "month", costMinorInr: typicalCostInrMinor(plan, E), econ: E }).margin;
-    expect(m("creator", 97900)).toBeCloseTo(0.68, 2);
-    expect(m("creator", 79900)).toBeCloseTo(0.61, 2);
-    expect(m("starter", 27900)).toBeCloseTo(0.624, 3); // the SPEC table rounds this up to 63%; still over 60%
-    expect(m("pro-manager", 279900)).toBeCloseTo(0.61, 2);
-    expect(m("creator", 1700, "USD")).toBeCloseTo(0.78, 2);
-    expect(m("pro-manager", 2700, "USD")).toBeCloseTo(0.61, 2);
+    expect(m("creator", 102900)).toBeCloseTo(0.66, 2);
+    expect(m("creator", 84900)).toBeCloseTo(0.60, 2);
+    expect(m("starter", 29900)).toBeCloseTo(0.618, 3);
+    expect(m("pro-manager", 299900)).toBeCloseTo(0.61, 2);
+    expect(m("creator", 1900, "USD")).toBeCloseTo(0.78, 2);
+    expect(m("pro-manager", 2900, "USD")).toBeCloseTo(0.60, 2);
   });
   test("net revenue strips GST only for INR; fees 4.41% / 7.9%; budget ~289 INR for creator 979", () => {
     expect(netRevenueInrMinor({ priceMinor: 118000, currency: "INR", econ: E })).toBe(100000);
@@ -121,18 +121,18 @@ describe("policy on", () => {
     await setPolicy({ enabled: true });
     const u = await user();
     const q = await elig.quote({ userId: u.id, planSlug: "creator", currency: "INR" });
-    expect(q).toMatchObject({ tier: "intro", reason: "first_time", priceMinor: 79900, standardMinor: 97900, label: "First-time subscriber offer" });
+    expect(q).toMatchObject({ tier: "intro", reason: "first_time", priceMinor: 84900, standardMinor: 97900, label: "First-time subscriber offer" });
     expect(q.marginTypical).toBeGreaterThanOrEqual(0.6);
     const p = await buy(u.id, "creator", { deviceId: "dev-intro-1" });
-    expect(p).toMatchObject({ amountMinor: 79900, priceTier: "intro" });
+    expect(p).toMatchObject({ amountMinor: 84900, priceTier: "intro" });
     expect(JSON.parse(p.meta!)).toMatchObject({ subs: { tier: "intro" }, ledger: { device: keys.hashKey("device", "dev-intro-1") }, price: { listMinor: 97900 } });
-    expect(p.subscription).toMatchObject({ priceTier: "intro", priceMinor: 79900 });
+    expect(p.subscription).toMatchObject({ priceTier: "intro", priceMinor: 84900 });
     expect(p.subscription!.policyVersion).toBeTruthy();
     const up = await elig.quote({ userId: u.id, planSlug: "pro-manager", currency: "INR" });
-    expect(up).toMatchObject({ tier: "intro", priceMinor: 279900 });
+    expect(up).toMatchObject({ tier: "intro", priceMinor: 299900 });
     // Editing the policy later never re-prices the live subscription.
     await setPolicy({ intro: { ...(await policy.getPolicy()).intro, creator: { INR: 89900, USD: 1000, EUR: 1000, GBP: 800 } } });
-    expect((await db.subscription.findUniqueOrThrow({ where: { id: p.subscriptionId! } })).priceMinor).toBe(79900);
+    expect((await db.subscription.findUniqueOrThrow({ where: { id: p.subscriptionId! } })).priceMinor).toBe(84900);
     await setPolicy({ intro: policy.DEFAULT_POLICY.intro });
   });
 
@@ -219,7 +219,7 @@ describe("policy on", () => {
     await buy(u.id);
     const s0 = await costs.budgetState(u.id);
     expect(s0).toMatchObject({ applies: true, mode: "enforce", blocked: false });
-    expect(s0.budgetMinor).toBe(budgetMinor({ priceMinor: 79900, currency: "INR", econ: await policy.getEconomics() }));
+    expect(s0.budgetMinor).toBe(budgetMinor({ priceMinor: 84900, currency: "INR", econ: await policy.getEconomics() }));
     expect(await status(costs.assertBudget(u.id, "ai"))).toMatchObject({ status: 0 });
     const perAi = costMinor("ai", 1, await policy.getEconomics());
     expect(perAi).toBeGreaterThan(0);

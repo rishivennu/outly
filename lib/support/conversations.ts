@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "../db";
 import { HttpError } from "../http";
 import { firstName } from "./live-core";
+import { attachPhotos, withPhotos } from "./attachments";
 
 /**
  * Pip conversations (1126). A signed-in person's chat is written down as it happens, so what is saved is what was
@@ -74,7 +75,8 @@ export async function getConversation(userId: string, id: string) {
     mode: c.mode,
     live: !!c.liveId,
     seq: c.seq,
-    messages: rows.map((m) => ({ id: m.id, seq: m.seq, role: wireRole(m.role), text: m.text, author: m.role === "agent" ? firstName(m.authorName) : null })),
+    // R1365: photos come back with fresh signed links every time the chat is reopened.
+    messages: await withPhotos(rows.map((m) => ({ id: m.id, seq: m.seq, role: wireRole(m.role), text: m.text, author: m.role === "agent" ? firstName(m.authorName) : null }))),
   };
 }
 
@@ -111,7 +113,8 @@ export async function openConversation(userId: string, id?: string | null): Prom
 }
 
 /** Writes one question and Pip's answer. Creates the conversation on its first message. */
-export async function recordTurn(o: { userId: string; conversation: { id: string } | null; question: string; answer: string; askedAt: Date; answeredAt?: Date }) {
+/** R1365: `photos` are ids already checked with claimable(); they join the question row in the same transaction. */
+export async function recordTurn(o: { userId: string; conversation: { id: string } | null; question: string; answer: string; askedAt: Date; answeredAt?: Date; photos?: string[] }) {
   const at = o.answeredAt ?? new Date();
   // Same instant on both rows would make the order depend on ids: keep the answer at least 1 ms after.
   const answeredAt = at.getTime() > o.askedAt.getTime() ? at : new Date(o.askedAt.getTime() + 1);
@@ -119,6 +122,7 @@ export async function recordTurn(o: { userId: string; conversation: { id: string
     { role: "user", text: o.question.slice(0, MAX_TEXT), createdAt: o.askedAt, seq: 1 },
     { role: "pip", text: o.answer.slice(0, MAX_TEXT), createdAt: answeredAt, seq: 2 },
   ];
+  const photos = o.photos ?? [];
   if (o.conversation) {
     const id = o.conversation.id;
     await db.$transaction(async (tx) => {
@@ -127,17 +131,35 @@ export async function recordTurn(o: { userId: string; conversation: { id: string
       const now = await tx.pipConversation.findUnique({ where: { id }, select: { mode: true } });
       if (now && (now.mode === "waiting" || now.mode === "human")) {
         const [a] = await nextSeqs(tx, id, 1, { updatedAt: new Date() });
-        await tx.pipMessage.create({ data: { ...messages[0], seq: a, conversationId: id } });
+        const q = await tx.pipMessage.create({ data: { ...messages[0], seq: a, conversationId: id }, select: { id: true } });
+        await attachPhotos(tx, o.userId, photos, id, q.id);
         return;
       }
       const [a, b] = await nextSeqs(tx, id, 2, { updatedAt: new Date() });
+      if (photos.length) {
+        const q = await tx.pipMessage.create({ data: { ...messages[0], seq: a, conversationId: id }, select: { id: true } });
+        await tx.pipMessage.create({ data: { ...messages[1], seq: b, conversationId: id } });
+        await attachPhotos(tx, o.userId, photos, id, q.id);
+        return;
+      }
       await tx.pipMessage.createMany({ data: [{ ...messages[0], seq: a, conversationId: id }, { ...messages[1], seq: b, conversationId: id }] });
     });
     return id;
   }
   for (let i = 0; i < 5; i++) {
     try {
-      const c = await db.pipConversation.create({ data: { ref: newRef(), userId: o.userId, subject: subjectOf(o.question), seq: 2, messages: { create: messages } }, select: { id: true } });
+      const subject = subjectOf(o.question || (photos.length ? "Photo" : ""));
+      if (photos.length) {
+        const id = await db.$transaction(async (tx) => {
+          const c = await tx.pipConversation.create({ data: { ref: newRef(), userId: o.userId, subject, seq: 2 }, select: { id: true } });
+          const q = await tx.pipMessage.create({ data: { ...messages[0], conversationId: c.id }, select: { id: true } });
+          await tx.pipMessage.create({ data: { ...messages[1], conversationId: c.id } });
+          await attachPhotos(tx, o.userId, photos, c.id, q.id);
+          return c.id;
+        });
+        return id;
+      }
+      const c = await db.pipConversation.create({ data: { ref: newRef(), userId: o.userId, subject, seq: 2, messages: { create: messages } }, select: { id: true } });
       return c.id;
     } catch (e: any) {
       if (e?.code !== "P2002") throw e;

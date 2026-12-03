@@ -59,7 +59,8 @@ describe("1212 Step 1 screen", () => {
   const card = src("components/create/UploadCard.tsx");
   test("the heading and the subtitle are the agreed words", () => {
     expect(ws).toContain('Let&apos;s start with <span className="accent-serif energy-text">your video.</span>');
-    expect(ws).toContain("Upload your content. Outlly will prepare it for Reels, Shorts, and other supported platforms. You&apos;ll review everything before publishing.");
+    // R1364: the owner's shorter subtitle.
+    expect(ws).toMatch(/Upload your content\. Outlly will prepare it for Reels, Shorts, and other supported platforms\.\r?\n/);
   });
   test("the tips fold into one panel, closed by default, with the server's own size limit", () => {
     expect(ws).toContain("<UploadTips limits={limits} limitsFailed={limitsFailed}");

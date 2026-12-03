@@ -144,11 +144,14 @@ async function inLane<T>(userId: string, fn: () => Promise<T>): Promise<T> {
  * still in progress at its declared size, and runs `create` (which makes the "uploading" row that holds the space)
  * inside the same locked transaction. Two uploads started together can't both take the last room.
  */
-export async function reserveUpload<T>(userId: string, bytes: number, create: (tx: Prisma.TransactionClient) => Promise<T>, now = new Date()): Promise<T> {
+export async function reserveUpload<T>(userId: string, bytes: number, create: (tx: Prisma.TransactionClient) => Promise<T>, now = new Date(), opts: { upload?: boolean } = {}): Promise<T> {
+  // upload false (R1361 cycle 3): a file the server made (a rendered clip) is no upload, so neither the per-file
+  // upload cap nor the monthly upload allowance applies; it still needs storage room while it exists.
+  const upload = opts.upload !== false;
   const e = await entitlements(userId);
   const lim = await uploadLimitBytes(userId);
   const w = await cycleFor(userId, e, now);
-  if (bytes > lim.bytes) {
+  if (upload && bytes > lim.bytes) {
     const u = await storageUsageFor(userId, now);
     throw new QuotaError(413, lim.planLimited ? `${lim.planName} uploads are limited to ${lim.mb} MB per file. Upgrade to upload bigger videos, or compress this one.` : `That file is larger than ${lim.mb} MB.`, "file_too_big", u);
   }
@@ -158,7 +161,7 @@ export async function reserveUpload<T>(userId: string, bytes: number, create: (t
       async (tx) => {
         if (isPostgres()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
         const f = await figures(tx, userId, e, w);
-        if (f.monthly && !f.monthly.unlimited && bytes > f.monthly.remainingBytes) refused = { code: "quota_monthly", message: refusal("quota_monthly", bytes, f.monthly, f.storage, e.planName) };
+        if (upload && f.monthly && !f.monthly.unlimited && bytes > f.monthly.remainingBytes) refused = { code: "quota_monthly", message: refusal("quota_monthly", bytes, f.monthly, f.storage, e.planName) };
         else if (f.storage && !f.storage.unlimited && bytes > f.storage.availableBytes) refused = { code: "quota_storage", message: refusal("quota_storage", bytes, f.monthly, f.storage, e.planName) };
         if (refused) return null;
         return { value: await create(tx) };

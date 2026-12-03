@@ -2,7 +2,8 @@ import "server-only";
 import { db } from "../db";
 import { CURRENCIES, type Currency } from "../billing/money";
 import { localPrice, parsePrices } from "../billing/currency";
-import { DEFAULT_ECONOMICS, floorMinor, normalizeEconomics, TARGET_MARGIN, type Economics } from "./economics";
+import { DEFAULT_ECONOMICS, floorMinor, normalizeEconomics, TARGET_MARGIN, withoutClipCost, type Economics } from "./economics";
+import { clipsSold } from "../billing/clips-sold";
 
 /**
  * 1147 subscription policy (Setting "subs.policy") and the cost model (Setting "subs.economics").
@@ -55,9 +56,9 @@ export const DEFAULT_POLICY: SubsPolicy = {
   updatedAt: null,
   updatedBy: null,
   intro: {
-    starter: { INR: 27900, USD: 500, EUR: 500, GBP: 400 },
-    creator: { INR: 79900, USD: 1000, EUR: 1000, GBP: 800 },
-    "pro-manager": { INR: 279900, USD: 2700, EUR: 2700, GBP: 2200 },
+    starter: { INR: 29900, USD: 500, EUR: 500, GBP: 400 },
+    creator: { INR: 84900, USD: 1000, EUR: 1000, GBP: 800 },
+    "pro-manager": { INR: 299900, USD: 2900, EUR: 2900, GBP: 2400 },
   },
   graceDays: 7,
   trialDays: 7,
@@ -133,7 +134,8 @@ const writeSetting = async (key: string, value: unknown) => {
 export const clearPolicyCache = () => cache.clear();
 
 export const getPolicy = () => readSetting(POLICY_KEY, normalizePolicy);
-export const getEconomics = () => readSetting(ECONOMICS_KEY, normalizeEconomics);
+// R1366: while the server renderer is off nothing sells clips, so floors and margins leave the clip cost out.
+export const getEconomics = () => readSetting(ECONOMICS_KEY, normalizeEconomics).then((e) => (clipsSold() ? e : withoutClipCost(e)));
 
 /** Every intro price checked against its plan's floor (at the target margin) and its returning price. */
 export async function validatePolicy(p: SubsPolicy, econ: Economics): Promise<FieldError[]> {

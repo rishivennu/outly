@@ -1,10 +1,11 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Scissors } from "lucide-react";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
-import { failJob, probeVideo, runJob } from "@/lib/client/clipper";
+import { failJob, probeVideo, readJob, runJob } from "@/lib/client/clipper";
 import { uploadVideo, useUploadLimits, limitsProblem, upgradeFor } from "@/lib/client/upload";
-import { SCREEN_TICK_MS, browserProblem, mmss, screenOf, stalledWords, workingWords, type Screen } from "@/lib/clipper/executor-core";
+import { SCREEN_TICK_MS, browserProblem, mmss, stalledWords, workingWords, type Screen } from "@/lib/clipper/executor-core";
 import { overallProgress, stageWords } from "@/lib/clipper/settings-core";
 import type { JobDetail, JobView } from "@/lib/clipper/jobs";
 import type { MediaView } from "@/lib/services";
@@ -13,11 +14,14 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/intelligence/bits";
 import { ReviewScreen } from "./ReviewScreen";
+import { POLL_MS, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, screenFor } from "./view-core";
+import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } from "./plan-core";
 
 /**
- * R1322: the Clipper studio. One screen per job state (upload, processing, review, done), the recent jobs on the
- * side, the browser executor running in this tab. A job that lost its tab shows as stalled with a Resume button;
- * nothing is promised that the tab cannot do (speaker tracking, two-hour sources).
+ * R1322, R1363: the Clipper studio. One screen per job state (upload, processing, review, done), the recent jobs on
+ * the side, transcription running in this tab. While the server works (a job or any clip render) the job is re-read
+ * every few seconds, paused while the tab is hidden, so the cards fill in with real clips without a reload. A job
+ * that lost its tab shows as stalled with a Resume button; nothing is promised that this server cannot do.
  */
 
 type Run = { kind: "idle" } | { kind: "uploading"; p: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string } | { kind: "error"; message: string };
@@ -31,6 +35,9 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
   // R1326: when the daily AI budget made the rule detector run, the creator is told so, once, over the candidates.
   const [detectNote, setDetectNote] = useState<string | null>(null);
   const limits = useUploadLimits();
+  // R1366: the account's clip minutes, for the meter on the upload screen; unknown (an older server) shows nothing.
+  const [allowance, setAllowance] = useState<ServerClipsView | null>(null);
+  const [pickedSec, setPickedSec] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
   const localSrc = useRef<{ id: string; file: File } | null>(null);
 
@@ -42,7 +49,18 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     return () => clearInterval(t);
   }, []);
   const active = run.kind === "working" || run.kind === "uploading";
-  const screen: Screen = active ? "processing" : screenOf(job, now);
+  const screen: Screen = active ? "processing" : screenFor(job, now);
+  useEffect(() => {
+    if (screen !== "upload") return;
+    let off = false;
+    setPickedSec(null);
+    api<{ serverClips: unknown }>("/api/clipper/allowance")
+      .then((r) => !off && setAllowance(liveServerClips(r.serverClips)))
+      .catch(() => !off && setAllowance(null));
+    return () => {
+      off = true;
+    };
+  }, [screen]);
 
   // Leaving the page stops the run (it would keep paying for chunks otherwise), and a tab close asks first (R1322 review #6).
   useEffect(() => () => abort.current?.abort(), []);
@@ -58,14 +76,24 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
 
   const putJob = useCallback((j: JobView) => setJobs((all) => (all.some((x) => x.id === j.id) ? all.map((x) => (x.id === j.id ? j : x)) : [j, ...all])), []);
 
+  /** Every read lands through here; a poll that started before a newer read never overwrites it. */
+  const seq = useRef(0);
+  const apply = useCallback(
+    (d: JobDetail) => {
+      seq.current++;
+      setDetail((p) => mergePoll(p, d));
+      putJob(d.job);
+    },
+    [putJob],
+  );
+
   const load = useCallback(
     async (id: string, withTranscript = true) => {
       const d = await api<JobDetail>(`/api/clipper/jobs/${id}${withTranscript ? "?transcript=1" : ""}`);
-      setDetail(d);
-      putJob(d.job);
+      apply(d);
       return d;
     },
-    [putJob],
+    [apply],
   );
 
   useEffect(() => {
@@ -75,14 +103,64 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     api<JobDetail>(`/api/clipper/jobs/${current}?transcript=1`)
       .then((d) => {
         if (stale) return;
-        setDetail(d);
-        putJob(d.job);
+        apply(d);
       })
       .catch((e) => !stale && setRun({ kind: "error", message: e instanceof ApiError ? e.message : "Couldn't load that job." }));
     return () => {
       stale = true;
     };
-  }, [current, putJob]);
+  }, [current, apply]);
+
+  // Live updates: re-read while the job runs or a clip is still being rendered; stop once all have settled.
+  const [tick, setTick] = useState(0);
+  const [pollOff, setPollOff] = useState(false);
+  useEffect(() => setPollOff(false), [current]);
+  const polling = !active && !pollOff && !!current && detail?.job.id === current && needsPoll({ job: detail.job, clips: detail.clips.map((c) => liveClip(c)) }, liveJob(detail.job).renderer);
+  useEffect(() => {
+    if (!polling || !current) return;
+    let off = false;
+    const id = current;
+    const t = setTimeout(async () => {
+      // A hidden tab stops here; coming back to it starts the next read.
+      if (document.hidden) return;
+      const mine = seq.current;
+      try {
+        const d = await readJob(id);
+        if (!off && seq.current === mine) apply(d);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 402 || e.status === 403 || e.status === 404)) return setPollOff(true);
+      }
+      if (!off) setTick((n) => n + 1);
+    }, POLL_MS);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [polling, current, tick, apply]);
+  useEffect(() => {
+    const back = () => !document.hidden && setTick((n) => n + 1);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, []);
+
+  // Signed clip URLs are re-read shortly before they expire, so a card opened later still plays.
+  useEffect(() => {
+    if (!detail) return;
+    const at = refreshAt(detail.clips.map((c) => liveClip(c)));
+    if (at === null) return;
+    const id = detail.job.id;
+    const t = setTimeout(() => void readJob(id).then(apply, () => {}), Math.max(5_000, at - Date.now()));
+    return () => clearTimeout(t);
+  }, [detail, apply]);
+
+  /** A card whose video or thumbnail failed asks for one fresh read. */
+  const reread = useCallback(async () => {
+    if (current) apply(await readJob(current));
+  }, [current, apply]);
 
   /** Transcribe + detect in this tab; `src` is the local file right after an upload, the signed URL on a resume. */
   const work = useCallback(
@@ -101,8 +179,7 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
           },
           onProgress: (p, parts) => setRun((r) => (r.kind === "working" ? { ...r, p, parts } : r)),
         });
-        setDetail(d);
-        putJob(d.job);
+        apply(d);
         setRun({ kind: "idle" });
       } catch (e) {
         if (ctrl.signal.aborted) return setRun({ kind: "idle" });
@@ -116,7 +193,7 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
         if (abort.current === ctrl) abort.current = null;
       }
     },
-    [load, putJob],
+    [apply, load, putJob],
   );
 
   const onFiles = useCallback(
@@ -139,6 +216,7 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
       }
       const bp = browserProblem({ duration: meta.duration, mimeType: file.type, size: file.size });
       if (bp) return setPickError(bp);
+      setPickedSec(meta.duration || null);
       const ctrl = new AbortController();
       abort.current = ctrl;
       setRun({ kind: "uploading", p: 0 });
@@ -189,20 +267,32 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     setRun({ kind: "idle" });
   }, [job, putJob]);
 
+  const lj = job ? liveJob(job) : null;
+  const serverWorks = !active && lj?.executor === "worker";
+  const knownRenderer = jobs.some((j) => "renderer" in j) ? liveJob(jobs.find((j) => "renderer" in j)!).renderer : null;
+  const accountNote = uploadNote(allowance);
+  // The plan line already says what happens without server clips; the render line would say it twice.
+  const renderLine = accountNote.kind === "plan" ? "" : renderNote(allowance ? (allowance.state === "off" ? "none" : "server") : knownRenderer);
+  const pickedNote = active && pickedSec ? uploadNote(allowance, pickedSec) : null;
+  const phaseLine = run.kind === "uploading" ? "Uploading" : lj ? phaseWord(lj.phase) : "";
+
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-5">
         {screen === "upload" && (
-          <Card id="clipper-upload" title="Turn a long video into shorts" desc="Upload a talk, a podcast or a vlog. The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You approve, trim and reframe to 9:16; nothing is posted until you say so.">
+          <Card id="clipper-upload" title="Turn a long video into shorts" desc="Upload a talk, a podcast or a vlog. The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.">
             <UploadCard limits={limits} onFiles={onFiles} error={pickError} batchMax={1} className="mt-4" />
-            <p className="mt-3 text-[13px] text-muted-foreground">Runs in this tab: videos up to 40 minutes for now. Keep the tab open while it works. Speaker tracking is not part of this version; you slide the 9:16 window yourself.</p>
+            <p className="mt-3 text-[13px] text-muted-foreground">Listening runs in this tab: videos up to 40 minutes for now. Keep the tab open while it listens. {renderLine}</p>
+            <AllowanceNote note={accountNote} />
           </Card>
         )}
 
         {screen === "processing" && (
-          <Card id="clipper-processing" title={run.kind === "uploading" ? "Uploading your video" : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)} desc={active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}>
-            <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, run.p, run.parts) : ""}</div>
-            <ProgressBar value={run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : 0} label={run.kind === "uploading" ? "Uploading" : "Working on the video"} />
+          <Card id="clipper-processing" title={run.kind === "uploading" ? "Uploading your video" : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)} desc={active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}>
+            {phaseLine && <p className="text-[13px] font-medium">Step: {phaseLine}</p>}
+            {pickedNote?.kind === "meter" && <AllowanceNote note={pickedNote} picked />}
+            <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, run.p, run.parts) : phaseLine}</div>
+            <ProgressBar value={run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0} label={run.kind === "uploading" ? "Uploading" : "Working on the video"} />
             <div className="mt-4 flex gap-2">
               <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
             </div>
@@ -230,7 +320,7 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
           <p role="status" className="rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground">{detectNote}</p>
         )}
         {(screen === "review" || screen === "done" || screen === "cancelled") && detail && detail.job.id === job?.id && (
-          <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={(d) => { setDetail(d); putJob(d.job); }} onNew={() => setCurrent(null)} />
+          <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={apply} onNew={() => setCurrent(null)} onReread={reread} />
         )}
 
         {run.kind === "error" && screen !== "stalled" && screen !== "failed" && (
@@ -269,12 +359,36 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
   );
 }
 
+/** The clip minutes meter, the plan line, or (for a picked video) what it will use; never colour alone. */
+function AllowanceNote({ note, picked = false }: { note: UploadNote; picked?: boolean }) {
+  if (note.kind === "hidden") return null;
+  const link = (u: { label: string; href: string }) => (
+    <Link href={u.href} className="inline-flex min-h-[44px] items-center rounded-md text-[13px] font-semibold text-foreground underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{u.label}</Link>
+  );
+  if (note.kind === "plan") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 rounded-2xl bg-secondary/50 px-4 py-2 hairline">
+        <p className="min-w-0 flex-1 text-[13px]">{note.line}</p>
+        {link(note.upgrade)}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-2xl bg-secondary/50 px-4 py-2 text-[13px] hairline">
+      {!picked && <p aria-live="polite">{note.meter}</p>}
+      {note.video && <p aria-live="polite" className="font-medium">{note.video}</p>}
+      {note.over && <p className="mt-1 font-medium">{note.over}</p>}
+      {note.upgrade && link(note.upgrade)}
+    </div>
+  );
+}
+
 export function ProgressBar({ value, label }: { value: number; label?: string }) {
   const pct = Math.round(Math.min(1, Math.max(0, value)) * 100);
   return (
     <div className="mt-4" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={label ?? "Progress"}>
       <div className="h-2 overflow-hidden rounded-full bg-secondary">
-        <div className="h-full rounded-full lime-bg transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        <div className="h-full rounded-full lime-bg transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${pct}%` }} />
       </div>
       <div className="mt-1.5 text-[12px] text-muted-foreground">{pct}%</div>
     </div>

@@ -169,7 +169,9 @@ export async function deleteAccount(user: Pick<SessionUser, "id" | "actor">, con
   const biz = legacy.length ? (await getConfig("payments")).business : null;
   // 1053: every uploaded object gets a durable cleanup row, written in the SAME transaction that deletes the
   // account, so a crash can never leave files nobody will remove. The person keeps a status link (the token).
-  const keys = cleanupKeys([...media, ...covers.map((c) => ({ storageKey: c.coverKey, thumbnailKey: null }))]);
+  // R1365: photos sent in the support chat live under their own table and key prefix; they go with the account too.
+  const supportPhotos = await import("./support/attachments").then((m) => m.supportPhotoKeys(me.id));
+  const keys = cleanupKeys([...media, ...covers.map((c) => ({ storageKey: c.coverKey, thumbnailKey: null })), ...supportPhotos]);
   const token = newDeletionToken();
   const deletionId = `del_${randomBytes(12).toString("base64url")}`; // never derived from the token
   // Tickets outlive the account (the schema only clears their userId), so the name and address on them are
@@ -215,12 +217,15 @@ export async function deleteAccount(user: Pick<SessionUser, "id" | "actor">, con
     // R1321: clipper jobs cascade to their transcript, candidates and clips; events have no relation to the owner.
     db.clipEvent.deleteMany({ where: { ownerId: me.id } }),
     db.clipJob.deleteMany({ where: { ownerId: me.id } }),
+    // Only the rows whose files are queued above; one uploaded since that read is dropped right after the transaction.
+    db.supportAttachment.deleteMany({ where: { userId: me.id, storageKey: { in: supportPhotos.map((p) => p.storageKey) } } }),
     db.signupSignal.deleteMany({ where: { userId: me.id } }),
     db.trial.deleteMany({ where: { userId: me.id } }),
     db.offerLedger.updateMany({ where: { userId: me.id }, data: { userId: null } }),
     db.riskFlag.updateMany({ where: { userId: me.id }, data: { userId: null } }),
     db.user.delete({ where: { id: me.id } }), // the schema sets the invoices' userId and paymentId to null
   ]);
+  await import("./support/attachments").then((m) => m.dropUserPhotos(me.id)).catch((e) => console.error("[account:delete] support photos", e));
   // Files last, and only as a head start: whatever doesn't finish in a few seconds, or fails, is retried
   // with backoff by the minute sweeper until the bucket confirms it's gone.
   if (keys.length) await runCleanups({ deletionId, budgetMs: 3_000, limit: 200 }).catch((e) => console.error("[account:delete] cleanup", e));

@@ -61,6 +61,8 @@ export const PlanInput = z.object({
   quotaPolicy: z.enum(QUOTA_POLICIES).optional(),
   /** When the monthly allowance starts again. */
   cycleAnchor: z.enum(CYCLE_ANCHORS).optional(),
+  /** R1366. Source minutes a month the server Clipper renders; 0 = not in this plan. */
+  clipMinutes: z.number().int().min(0, "Clip minutes can't be negative").max(100_000).optional(),
 });
 
 export const FaqInput = z.object({

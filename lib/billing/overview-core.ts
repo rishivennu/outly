@@ -3,6 +3,7 @@
  * Pure and client-safe, so the page, the API and the tests all read the same rules.
  */
 import { isMultiAccount, platformName } from "./plan-rules";
+import { resetDay, type ClipAllowance } from "../clipper/allowance-core";
 
 export type SubView = {
   planSlug: string;
@@ -151,6 +152,17 @@ export function showUninvoiced(p: { status: string; provider: string; failureRea
 /** One usage tile. limit 0 = unlimited (no bar); `locked` = not on this plan at all. */
 export type MeterView = { key: string; label: string; used: number; limit: number; extra?: number; unit: string; display?: string; note?: string | null; locked?: boolean; href?: string };
 export type MeterTone = "ok" | "warn" | "bad" | "none";
+
+/**
+ * R1366: the "Clips" row. Hidden (null) while no visible plan sells ready-to-post clips; on a plan without them it
+ * points at the plans instead of showing a bar.
+ */
+export function clipsMeter(a: ClipAllowance | null, plans: readonly { clipMinutes?: number; state?: string }[]): MeterView | null {
+  if (!a || !plans.some((p) => p.state !== "hidden" && (p.clipMinutes ?? 0) > 0)) return null;
+  if (a.limit <= 0)
+    return { key: "clips", label: "Clips", used: 0, limit: 0, unit: "", display: "Ready-to-post clips are on paid plans", note: a.upgrade ? `From ${a.upgrade.name}, ${a.upgrade.clipMinutes} minutes of video a month` : null, href: "#plans" };
+  return { key: "clips", label: "Clips", used: a.used, limit: a.limit, unit: "minutes", display: `${a.used} of ${a.limit} minutes used this month`, note: `Resets on ${resetDay(a.resetsAt)}` };
+}
 
 export const meterPct = (used: number, limit: number, extra = 0) => (limit > 0 ? Math.min(100, Math.round((used / (limit + extra)) * 100)) : 0);
 /** Lime under 80%, amber from 80%, red when the allowance (plus any top-up) is used up. */

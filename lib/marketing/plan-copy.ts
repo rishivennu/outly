@@ -22,6 +22,7 @@ export type CopyPlan = Pick<
   | "slug" | "name" | "note" | "features" | "state" | "priceMinor" | "currency" | "interval" | "accountLimit"
   | "storageMb" | "maxUploadMb" | "postLimit" | "postPeriod" | "replyLimit" | "aiCaptions" | "captionVideos"
   | "burnCaptions" | "aiMonthly" | "xPostLimit" | "platformLimit" | "analyticsDays" | "uploadMonthlyMb" | "quotaPolicy"
+  | "clipMinutes"
 >;
 
 /** "1 GB", "1.5 GB", "100 MB": binary megabytes, the same label the storage meter shows (fmtBytes). */
@@ -123,15 +124,37 @@ export function sizeAnswer(plans: readonly CopyPlan[]): string {
   return `${head}${clip}${more}${files}`;
 }
 
-/** The FAQ with the size answer filled in from the live plans. Any other answer, and an edited size answer, is left as it is. */
+export const CLIP_FAQ_Q = "What is a clip minute?";
+/** The same fact without numbers, for pages that quote no limits (/compare, /llms.txt). */
+export const CLIPS_PLAN_LINE = "Ready-to-post clips, cut from a long video, framed on the speaker and captioned on Outlly's servers, are on paid plans with a monthly allowance of video minutes. The free plan still finds the best moments and exports clips from the browser tab.";
+
+/** R1366: server clips are sold only while a visible plan has clip minutes (the renderer is on for this deployment). */
+export const clipsOn = (plans: readonly CopyPlan[]) => plans.some((p) => p.state !== "hidden" && (p.clipMinutes ?? 0) > 0);
+
+/** The clip-minute answer from the live plans, or "" while no visible plan sells ready-to-post clips. */
+export function clipAnswer(plans: readonly CopyPlan[]): string {
+  if (!clipsOn(plans)) return "";
+  const shown = plans.filter((p) => p.state !== "hidden");
+  const withClips = shown.filter((p) => (p.clipMinutes ?? 0) > 0);
+  const each = and(withClips.map((p, i) => `${p.clipMinutes}${i === 0 ? " minutes" : ""} on ${p.name}`));
+  const f = freePlan(shown);
+  const free = f && !(f.clipMinutes > 0) ? ` On ${f.name}, Outlly still finds the best moments and you export the clips from your browser tab.` : "";
+  return "Ready-to-post clips are made on Outlly's servers: cut from your long video, framed on the speaker, captions burned in, even while the tab is closed. "
+    + "A clip minute is one minute of the long video you upload. Each video counts once, the first time it is made into clips, and edits and re-renders of those clips are free. "
+    + `Each month you get ${each}.${free}`;
+}
+
+/** The FAQ with the size answer filled in from the live plans, and the clip-minute answer while clips are sold. Any other answer, and an edited size answer, is left as it is. */
 export function faqsFor<T extends Faq>(faqs: readonly T[], plans: readonly CopyPlan[]): T[] {
-  if (!faqs.some((f) => f.a === SIZE_FAQ_A)) return [...faqs];
+  const clip = clipAnswer(plans);
+  const extra = clip && !faqs.some((f) => f.q === CLIP_FAQ_Q) ? [{ q: CLIP_FAQ_Q, a: clip } as T] : [];
+  if (!faqs.some((f) => f.a === SIZE_FAQ_A)) return [...faqs, ...extra];
   const a = sizeAnswer(plans);
-  return faqs.map((f) => (f.a === SIZE_FAQ_A ? { ...f, a } : f));
+  return [...faqs.map((f) => (f.a === SIZE_FAQ_A ? { ...f, a } : f)), ...extra];
 }
 
 /** Every limit a plan enforces, in words: what Pip may quote. The card text alone can be out of date or leave a number out. */
-export function planLimits(p: CopyPlan): string[] {
+export function planLimits(p: CopyPlan, clips = false): string[] {
   const l = uploadLimits(p);
   return [
     p.postLimit > 0 ? `${p.postLimit} posts a ${p.postPeriod}` : "unlimited posts",
@@ -147,14 +170,17 @@ export function planLimits(p: CopyPlan): string[] {
       : l.monthlyMb > 0 ? "the storage kept is not capped on this plan; only the monthly upload allowance counts"
       : "the storage kept is not capped on this plan",
     `${p.analyticsDays > 0 ? p.analyticsDays : 90} days of analytics history`,
+    !clips ? "" : (p.clipMinutes ?? 0) > 0
+      ? `ready-to-post clips from ${p.clipMinutes} minutes of video a month (each video counts once; edits and re-renders are free)`
+      : "no ready-to-post clips on the server; Outlly still finds the moments and the clips export from the browser tab",
   ].filter(Boolean);
 }
 
 /** One plan's line in Pip's brief. Empty parts are left out rather than shown as ". Card: .". */
-function planLine(p: CopyPlan) {
+function planLine(p: CopyPlan, clips: boolean) {
   const note = p.note.trim().replace(/[.\s]+$/, "");
   const card = planFeatures(p).filter((x) => x.trim());
-  return `- ${p.name} (${p.state === "soon" ? "coming soon" : "on sale"}, ${priceLabel(p)}):${note ? ` ${note}.` : ""}${card.length ? ` Card: ${card.join("; ")}.` : ""} Limits: ${planLimits(p).join("; ")}.`;
+  return `- ${p.name} (${p.state === "soon" ? "coming soon" : "on sale"}, ${priceLabel(p)}):${note ? ` ${note}.` : ""}${card.length ? ` Card: ${card.join("; ")}.` : ""} Limits: ${planLimits(p, clips).join("; ")}.`;
 }
 
 /** Pip's pricing section: the pricing section's own note, then each visible plan with its card text and its enforced limits. */
@@ -168,6 +194,6 @@ export function pricingBrief(plans: readonly CopyPlan[]): string {
     currency ? `Prices below are the regular monthly price in ${currency}. The pricing section shows the visitor's own currency, yearly prices and any first-time offer, so for those point the person there.` : "",
     // A card is the admin's marketing text and can lag an edit; the limits are the numbers uploads and posts meet.
     "Card is what the plan's card says; Limits are what the product enforces. When a card line and a limit disagree, the limit is what Outlly enforces: quote the limit.",
-    ...shown.map(planLine),
+    ...shown.map((p) => planLine(p, clipsOn(shown))),
   ].filter(Boolean).join("\n");
 }

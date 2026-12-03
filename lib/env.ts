@@ -43,6 +43,21 @@ const schema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().positive().max(4096).default(500),
   FFMPEG_PATH: z.string().optional().default(""),
   FFPROBE_PATH: z.string().optional().default(""),
+  /** R1361: long side of a server-rendered clip (1280 -> 720x1280; 1920 -> 1080x1920). See lib/clipper/README.md. */
+  CLIPPER_OUT_LONG: z.coerce.number().int().min(640).max(1920).default(1280),
+  /** Where clip renders run: "off" (none; production default, the web box has no memory to spare), "inline" (in this process) or "job" (a Render one-off job, lib/clipper/worker.ts). Unset = by NODE_ENV. */
+  CLIPPER_RENDER_MODE: z.enum(["off", "inline", "job"]).optional(),
+  /** R1366 job mode: a Render API key and the web service id (Render sets RENDER_SERVICE_ID itself on the service and its jobs). */
+  RENDER_API_KEY: z.string().optional().default(""),
+  RENDER_SERVICE_ID: z.string().optional().default(""),
+  /** Instance type of the clip worker job (plan-srv-008 = 1 CPU / 2 GB). */
+  CLIPPER_JOB_PLAN: z.string().optional().transform((v) => v || "plan-srv-008"),
+  /** "1" only inside the clip worker job (scripts/clip-worker.sh sets it). */
+  CLIPPER_WORKER: z.string().optional().default(""),
+  /** Long side of clips the worker renders (scripts/clip-worker.sh passes it on as CLIPPER_OUT_LONG). */
+  CLIPPER_WORKER_OUT_LONG: z.coerce.number().int().min(640).max(1920).default(1920),
+  /** Free memory (MB, cgroup limit minus working set) a clip render needs before it starts. */
+  CLIPPER_MEM_NEED_MB: z.coerce.number().int().min(64).max(8192).default(300),
   MOCK_SOCIAL_PUBLISHING: z
     .string()
     .optional()

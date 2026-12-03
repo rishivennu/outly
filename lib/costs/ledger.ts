@@ -84,6 +84,7 @@ export const ECON_MAP: Record<CostCategory, { provider: string; category: CostCa
   x_read: { provider: "x", category: "x", feature: "x-read", unit: "read" },
   storage: { provider: "supabase", category: "storage", feature: "storage", unit: "gb-month" },
   egress: { provider: "supabase", category: "egress", feature: "egress", unit: "gb" },
+  clip_render: { provider: "render", category: "hosting", feature: "clips", unit: "second" },
 };
 
 /** Books a 1147 metered use at the economics rate (INR) as an estimate. Runs whether or not the 1147 policy is on. */

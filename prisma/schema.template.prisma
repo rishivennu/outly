@@ -537,6 +537,7 @@ model Plan {
   fairUsePosts Int    @default(0) // 1096: soft monthly ceiling on unlimited posts (admin alert, never a block), 0 = none
   perks      String   @default("") // 1096: JSON string[] of gated features; "" = every perk (plans made before 1096 keep everything)
   aiMonthly  Int      @default(0) // 1112: AI requests (hooks, ideas, rewrites, replies, reviews) per calendar month (UTC), 0 = no monthly cap
+  clipMinutes Int     @default(0) // R1366: minutes of source video the Clipper server clips per month; 0 = server clips are not part of this plan
   aiDaily    Int      @default(0) // 1112: AI requests per UTC day, 0 = the server default (AI_DAILY_LIMIT)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -727,6 +728,34 @@ model PipMessage {
   @@unique([conversationId, clientId])
   @@index([conversationId, createdAt])
   @@index([conversationId, seq])
+}
+
+/// R1365: a photo sent in the support chat. Uploaded first (status "uploaded", no message yet), then attached to the
+/// customer's message in the same write as the message ("attached"). Deliberately no relations: when a conversation
+/// or a user goes (retention, account deletion) these rows stay behind on purpose, so the support sweep can see the
+/// files and queue their removal (StorageCleanup) before dropping the rows. Files live in private storage under
+/// support/<userId>/; nothing here is a public URL, and photos never count toward the Content library or quota.
+model SupportAttachment {
+  id             String    @id @default(cuid())
+  userId         String
+  conversationId String?
+  messageId      String?
+  storageKey     String
+  thumbKey       String
+  mime           String    @default("image/jpeg")
+  width          Int
+  height         Int
+  bytes          Int
+  position       Int       @default(0)
+  status         String    @default("uploaded") // uploaded | attached
+  checkedAt      DateTime  @default(now()) // last time the sweep confirmed the conversation still exists
+  createdAt      DateTime  @default(now())
+  attachedAt     DateTime?
+
+  @@index([messageId])
+  @@index([conversationId])
+  @@index([userId, status, createdAt])
+  @@index([status, checkedAt])
 }
 
 /// R1184 Live Assist: one request for a person, from "Connect to a human" until it is resolved, cancelled or
@@ -2888,7 +2917,7 @@ model ClipJob {
   /// Idempotent create: the same (ownerId, clientKey) returns the same job.
   clientKey   String?
   status      String    @default("queued") // queued | running | ready | failed | cancelled
-  stage       String    @default("transcribe") // transcribe | detect | review | done
+  stage       String    @default("transcribe") // transcribe | detect | render | review | done
   progress    Float     @default(0) // 0..1 within the current stage
   executor    String    @default("browser") // browser | worker
   settings    String    @default("{}") // JSON ClipSettings (lib/clipper/settings-core.ts)
@@ -2906,8 +2935,11 @@ model ClipJob {
   clips      GeneratedClip[]
   events     ClipEvent[]
 
+  clipMinutes Int       @default(0) // R1366: minutes this job took from the owner's monthly clip allowance (0 = none taken)
+  clipPeriod  String?   // R1366: the allowance period those minutes belong to (UTC month key, 2026-12)
   @@unique([ownerId, clientKey])
   @@index([ownerId, createdAt])
+  @@index([ownerId, clipPeriod])
   @@index([status, heartbeatAt])
 }
 
@@ -2975,6 +3007,16 @@ model GeneratedClip {
   postId       String?   @unique
   features     String? // JSON, the clip's own features once rendered
   status       String    @default("draft") // draft | approved | published | discarded
+  /// R1361: server render. aspect 9:16 | 1:1 | 16:9; renderPhase queued | analysing | rendering | uploading.
+  aspect            String    @default("9:16")
+  renderProgress    Float     @default(0)
+  renderPhase       String?
+  renderAttempts    Int       @default(0)
+  renderHeartbeatAt DateTime?
+  /// R1361: made by the pipeline (top ranked moments), not by an Approve click.
+  auto              Boolean   @default(false)
+  /// R1361: what auto-reframe did, one plain sentence.
+  reframeNote       String?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -2986,6 +3028,7 @@ model GeneratedClip {
 
   @@index([ownerId, createdAt])
   @@index([jobId])
+  @@index([renderStatus, renderHeartbeatAt])
 }
 
 /// R1321: the audit trail of a job and its clips (stages, edits, approvals, renders, publishes).

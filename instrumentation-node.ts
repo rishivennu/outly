@@ -24,7 +24,8 @@ if (!tagged.__outllyErrHooks) {
 // external pinger (/api/cron/sweep, every minute) and the vercel.json crons already do this work.
 // R1312: on Render the same crons run through scripts/cron-scheduler.mjs (the sidecar started by
 // scripts/render-start.sh), so the timer stays off there too and nothing runs twice.
-if (!process.env.REDIS_URL && !process.env.VERCEL && !process.env.RENDER) {
+// R1366: the clip worker job (CLIPPER_WORKER=1, scripts/clip-worker.sh) renders clips and nothing else.
+if (!process.env.REDIS_URL && !process.env.VERCEL && !process.env.RENDER && process.env.CLIPPER_WORKER !== "1") {
   startSweeper();
   console.log("[studio] in-process queue + scheduler running (set REDIS_URL to use BullMQ workers)");
 }

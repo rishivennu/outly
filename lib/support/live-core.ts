@@ -1,3 +1,4 @@
+import type { WirePhoto } from "./attachments-core";
 /**
  * R1184 Live Assist: the pure rules both sides share (no database, no server-only imports), so the widget,
  * the admin console and the tests all read the same states, codes and limits.
@@ -205,7 +206,8 @@ export const isTyping = (at: Date | string | null | undefined, now = Date.now())
 export const isOnline = (at: Date | string | null | undefined, windowMs: number, now = Date.now()) => !!at && now - new Date(at).getTime() < windowMs;
 
 /** One message on the wire. */
-export type WireMsg = { id: string; seq: number | null; role: WireRole; text: string; cid: string | null; author: string | null; at: string };
+/** R1365: `photos` only on a customer message that carries any (signed links, short-lived). */
+export type WireMsg = { id: string; seq: number | null; role: WireRole; text: string; cid: string | null; author: string | null; at: string; photos?: WirePhoto[] };
 
 /**
  * Folds server messages into a local list without duplicates and in seq order.
@@ -221,7 +223,7 @@ export function mergeLive<T extends LocalLive>(list: T[], incoming: WireMsg[], m
     if (out.some((x) => x.sid === m.id)) continue;
     const mine = m.cid ? out.findIndex((x) => x.cid === m.cid) : -1;
     if (mine >= 0) {
-      out[mine] = { ...out[mine], sid: m.id, seq: m.seq ?? undefined, pending: false, failed: false } as T;
+      out[mine] = { ...out[mine], sid: m.id, seq: m.seq ?? undefined, pending: false, failed: false, ...(m.photos?.length ? { photos: m.photos } : {}) } as T;
       continue;
     }
     const at = out.findIndex((x) => (x.seq != null ? m.seq != null && x.seq > m.seq : !!x.pending));

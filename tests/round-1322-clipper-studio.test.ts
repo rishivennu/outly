@@ -144,13 +144,13 @@ describe("R1322 wiring", () => {
   test("the screens say what this version does and does not do", () => {
     const studio = read("components/clipper/ClipperStudio.tsx");
     expect(studio).toContain("videos up to 40 minutes for now");
-    expect(studio).toContain("Speaker tracking is not part of this version");
+    expect(studio).toContain("Listening runs in this tab"); // R1361: speaker tracking ships, the old disclaimer is gone
     expect(studio).toContain("nothing is posted until you say so");
     const review = read("components/clipper/ReviewScreen.tsx");
     expect(review).toContain("{c.reason}"); // every moment shows its reason
     expect(review).toContain("score {c.score.toFixed(2)}");
     const editor = read("components/clipper/ClipEditor.tsx");
-    expect(editor).toContain("will need a new export");
+    expect(editor).toContain("Out of date: these changes are not rendered yet."); // R1361: renders happen on the server
     expect(editor).toContain("The words were drafted from what is said in the clip");
     expect(editor).toContain("keptShare(");
     // A hidden tab renders slowly: the copy says in front, not merely open (review #15).

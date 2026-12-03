@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Download, Pencil, Search, Send, X } from "lucide-react";
+import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, X } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
+import { clipActions } from "@/lib/client/clipper";
 import { mmss } from "@/lib/clipper/executor-core";
 import { performanceLine, type ClipPlatformPerformance } from "@/lib/clipper/publish-core";
 import type { CandidateView, ClipView, JobDetail } from "@/lib/clipper/jobs";
@@ -11,14 +12,24 @@ import { Input } from "@/components/ui/field";
 import { Card } from "@/components/intelligence/bits";
 import { cn } from "@/lib/utils";
 import { ClipEditor } from "./ClipEditor";
+import { ClipPlayer } from "./ClipPlayer";
+import { ProgressBar } from "./ClipperStudio";
+import { cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, stateWords, timesLine, type LiveClip } from "./view-core";
+import { actionProblem, planBanner, type RenderHostView, type ServerClipsView, type Upgrade } from "./plan-core";
+
+type Clip = ClipView & LiveClip;
+/** What an action left next to its control, in the server's words: a refusal, or a plain note that nothing changed. */
+type Note = { key: string; message: string; upgrade: Upgrade | null; tone: "error" | "note" };
+type Act = (key: string, fn: () => Promise<unknown>) => Promise<void>;
 
 /**
- * R1322: review. The ranked moments with their reasons (approve, reject), cut by text, a hand-picked range, and the
- * approved clips with edit, export and download. Every number shown was computed in a core file on the server.
+ * R1322, R1363: review. The clips as real, playable renders in a grid (each card says what the server is doing with
+ * it while it is not ready), the moments not rendered yet below them, cut by text and a hand-picked range. Every
+ * count and state comes from the job read; nothing here says ready before the file is.
  */
-export function ReviewScreen({ detail, sourceFile, onChange, onNew }: { detail: JobDetail; sourceFile: File | null; onChange: (d: JobDetail) => void; onNew: () => void }) {
+export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: { detail: JobDetail; sourceFile: File | null; onChange: (d: JobDetail) => void; onNew: () => void; onReread: () => Promise<unknown> }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
   const [query, setQuery] = useState("");
   const [manual, setManual] = useState<{ start: string; end: string }>({ start: "", end: "" });
   const [editing, setEditing] = useState<string | null>(null);
@@ -39,38 +50,86 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew }: { detail: 
 
   const refresh = useCallback(async () => onChange(await api<JobDetail>(`/api/clipper/jobs/${detail.job.id}?transcript=1`)), [detail.job.id, onChange]);
 
-  const act = useCallback(
-    async (key: string, fn: () => Promise<unknown>) => {
+  const { renderer, serverClips, host } = liveJob(detail.job);
+  // A refused action shows once, next to its control; nothing retries it and the screen stays usable (R1366).
+  const act = useCallback<Act>(
+    async (key, fn) => {
       setBusy(key);
-      setError(null);
+      setNote(null);
       try {
         await fn();
         await refresh();
       } catch (e) {
-        setError(e instanceof ApiError ? e.message : "Something got in the way. Try again.");
+        const p = e instanceof ApiError ? actionProblem(e, serverClips) : null;
+        setNote({ key, message: p?.message ?? (e instanceof ApiError ? e.message : "Something got in the way. Try again."), upgrade: p?.upgrade ?? null, tone: e instanceof ApiError && e.code === "NO_OTHER_MOMENT" ? "note" : "error" });
       } finally {
         setBusy(null);
       }
     },
-    [refresh],
+    [refresh, serverClips],
   );
-
-  const suggested = useMemo(() => detail.candidates.filter((c) => c.status === "suggested"), [detail.candidates]);
-  const clips = detail.clips;
+  const noteFor = (key: string | ((k: string) => boolean)) => (note && (typeof key === "string" ? note.key === key : key(note.key)) ? note : null);
+  const banner = planBanner(serverClips);
+  const clips = useMemo(() => detail.clips.map((c) => liveClip(c)), [detail.clips]);
+  const suggested = useMemo(() => detail.candidates.filter((c) => c.status === "suggested" && !c.clipId), [detail.candidates]);
+  const counts = renderCounts(clips, renderer);
   const duration = detail.job.durationSec ?? detail.media?.duration ?? 0;
   const editingClip = clips.find((c) => c.id === editing) ?? null;
+  const transcriptCues = detail.transcript?.cues ?? [];
 
   return (
     <div className="space-y-5">
+      {banner && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-secondary/60 px-4 py-3 hairline" role="status">
+          <p className="min-w-0 flex-1 text-[13px]">{banner.line}</p>
+          <Button asChild variant="lime" size="sm" className="min-h-[44px]"><Link href={banner.upgrade.href}>{banner.upgrade.label}</Link></Button>
+        </div>
+      )}
       {editingClip && src ? (
-        <ClipEditor clip={editingClip} src={src} cues={detail.transcript?.cues ?? []} duration={duration} sourceName={detail.media?.filename ?? "video"} onClose={() => setEditing(null)} onSaved={refresh} />
+        <ClipEditor clip={editingClip} src={src} cues={transcriptCues} duration={duration} sourceName={detail.media?.filename ?? "video"} renderer={renderer} host={host} serverClips={serverClips} onClose={() => setEditing(null)} onSaved={refresh} onSourceError={onReread} />
       ) : null}
 
-      <Card id="clipper-moments" title={suggested.length ? `${suggested.length} moment${suggested.length === 1 ? "" : "s"} worth a look` : "No more moments to review"} desc={suggested.length ? "Each one says why it ranked where it did. Approve the ones you want as clips; reject the rest." : clips.length ? "Add your own below, or finish the review." : "Cut by text or pick a range below."}>
-        {error && <p className="mt-2 text-[13px] text-destructive" role="alert">{error}</p>}
+      <Card id="clipper-clips" title={clips.length ? countsLine(counts, renderer) : "Your clips"} desc={clips.length ? clipsDesc(renderer) : "Clips show up here as soon as a moment is made into one."}>
+        <p className="sr-only" aria-live="polite">{clips.length ? countsLine(counts, renderer) : ""}</p>
+        {renderer === "none" && !banner && (
+          <p className="mt-1 rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground" role="status">
+            Rendering is unavailable on this server right now. Open a clip with Edit and use Export in this tab instead.
+          </p>
+        )}
+        {counts.failed > 0 && renderer === "server" && (
+          <Button type="button" variant="outline" size="sm" className="mt-3" disabled={busy === "retry"} onClick={() => act("retry", () => clipActions.retryFailed(detail.job.id))}>
+            <RotateCw className="h-4 w-4" aria-hidden /> Retry failed
+          </Button>
+        )}
+        <ActionNote note={noteFor("retry")} className="mt-2" />
+        <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
+          {clips.map((c) => (
+            <ClipCard key={c.id} c={c} renderer={renderer} host={host} busy={busy} act={act} note={noteFor((k) => k.startsWith(`${c.id}:`))} onEdit={() => setEditing(c.id)} onExpired={onReread} />
+          ))}
+        </ul>
+        <div className="mt-5 flex flex-wrap gap-2">
+          {detail.job.status === "ready" && detail.job.stage === "review" && (
+            <Button type="button" variant="lime" disabled={busy === "reviewed"} onClick={() => act("reviewed", () => api(`/api/clipper/jobs/${detail.job.id}/stage`, { method: "POST", json: { event: "reviewed" } }))}>
+              Finish review
+            </Button>
+          )}
+          <Button type="button" variant="outline" onClick={onNew}>New upload</Button>
+        </div>
+        <ActionNote note={noteFor("reviewed")} className="mt-2" />
+      </Card>
+
+      <Card id="clipper-moments" title={suggested.length ? `${suggested.length} more moment${suggested.length === 1 ? "" : "s"}, not rendered yet` : "More moments"} desc={suggested.length ? "Found in the video but not made into clips. Each one says why it ranked where it did." : "Cut by text or pick a range to make your own."}>
         <ol className="mt-4 space-y-2">
           {suggested.map((c) => (
-            <CandidateRow key={c.id} c={c} busy={busy === c.id} onApprove={() => act(c.id, () => api(`/api/clipper/candidates/${c.id}`, { method: "POST", json: { action: "approve" } }))} onReject={() => act(c.id, () => api(`/api/clipper/candidates/${c.id}`, { method: "POST", json: { action: "reject" } }))} />
+            <CandidateRow
+              key={c.id}
+              c={c}
+              busy={busy === c.id}
+              note={noteFor(c.id)}
+              canRender={renderer === "server"}
+              onMake={() => act(c.id, () => (renderer === "server" ? clipActions.renderCandidate(c.id) : clipActions.approveCandidate(c.id)))}
+              onReject={() => act(c.id, () => clipActions.rejectCandidate(c.id))}
+            />
           ))}
         </ol>
 
@@ -89,6 +148,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew }: { detail: 
               <Input id="clip-text" value={query} onChange={(e) => setQuery(e.target.value)} maxLength={300} className="h-11 min-w-0 flex-1 rounded-xl text-[14px]" placeholder="e.g. the biggest mistake" />
               <Button type="submit" variant="outline" disabled={busy === "text" || query.trim().length < 2}><Search className="h-4 w-4" aria-hidden /> Find</Button>
             </div>
+            <ActionNote note={noteFor("text")} className="mt-2" />
           </form>
           <form
             className="rounded-2xl bg-secondary/40 p-3 hairline"
@@ -101,91 +161,145 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew }: { detail: 
             }}
           >
             <span className="text-[13px] font-medium">Pick a range</span>
-            <p className="text-[12px] text-muted-foreground">Seconds into the video; 8 to 90 s long. {duration ? `The video is ${mmss(duration)}.` : ""}</p>
+            <p className="text-[12px] text-muted-foreground">Seconds into the video; 8 to 90 s long. {duration ? `The video is ${mmss(duration)}.` : ""}{renderer === "server" ? " The server renders it like the others." : ""}</p>
             <div className="mt-2 flex gap-2">
-              <Input aria-label="Start, seconds" inputMode="decimal" value={manual.start} onChange={(e) => setManual((m) => ({ ...m, start: e.target.value }))} className="h-11 w-24 rounded-xl text-[14px]" placeholder="Start" />
-              <Input aria-label="End, seconds" inputMode="decimal" value={manual.end} onChange={(e) => setManual((m) => ({ ...m, end: e.target.value }))} className="h-11 w-24 rounded-xl text-[14px]" placeholder="End" />
+              <Input aria-label="Start, seconds" inputMode="decimal" value={manual.start} onChange={(e) => setManual((m) => ({ ...m, start: e.target.value }))} className="h-11 w-24 min-w-0 rounded-xl text-[14px]" placeholder="Start" />
+              <Input aria-label="End, seconds" inputMode="decimal" value={manual.end} onChange={(e) => setManual((m) => ({ ...m, end: e.target.value }))} className="h-11 w-24 min-w-0 rounded-xl text-[14px]" placeholder="End" />
               <Button type="submit" variant="outline" disabled={busy === "manual" || !manual.start || !manual.end}>Add</Button>
             </div>
+            <ActionNote note={noteFor("manual")} className="mt-2" />
           </form>
-        </div>
-      </Card>
-
-      <Card id="clipper-clips" title={clips.length ? `${clips.length} clip${clips.length === 1 ? "" : "s"}` : "Your clips"} desc={clips.length ? "Edit the words and the 9:16 framing, then export. Exports render in this tab and land in your Content library." : "Approved moments show up here."}>
-        <ul className="mt-4 space-y-2">
-          {clips.map((c) => (
-            <ClipRow key={c.id} c={c} busy={busy === c.id} onEdit={() => setEditing(c.id)} onDiscard={() => act(c.id, () => api(`/api/clipper/clips/${c.id}`, { method: "DELETE" }))} />
-          ))}
-        </ul>
-        <div className="mt-5 flex flex-wrap gap-2">
-          {detail.job.status === "ready" && detail.job.stage === "review" && (
-            <Button type="button" variant="lime" disabled={busy === "reviewed"} onClick={() => act("reviewed", () => api(`/api/clipper/jobs/${detail.job.id}/stage`, { method: "POST", json: { event: "reviewed" } }))}>
-              Finish review
-            </Button>
-          )}
-          <Button type="button" variant="outline" onClick={onNew}>New upload</Button>
         </div>
       </Card>
     </div>
   );
 }
 
-const KIND_WORD: Record<string, string> = { hook: "Hook", insight: "Insight", story: "Story", punchline: "Punchline", takeaway: "Takeaway", text: "From your words", manual: "Picked by hand" };
+const clipsDesc = (renderer: "server" | "none") =>
+  renderer === "server" ? "Play each one, keep the ones you want, edit or reject the rest. Rendered files land in your Content library." : "Edit the words and the framing, then export each clip in this tab.";
 
-function CandidateRow({ c, busy, onApprove, onReject }: { c: CandidateView; busy: boolean; onApprove: () => void; onReject: () => void }) {
+export function ActionNote({ note, className }: { note: Pick<Note, "message" | "upgrade" | "tone"> | null; className?: string }) {
+  if (!note) return null;
+  return (
+    <div className={cn("flex flex-wrap items-center gap-x-2 text-[12px]", className)} role={note.tone === "error" ? "alert" : "status"}>
+      <p className={note.tone === "error" ? "font-medium text-destructive" : "text-muted-foreground"}>{note.message}</p>
+      {note.upgrade && (
+        <Link href={note.upgrade.href} className="inline-flex min-h-[44px] items-center rounded-md font-semibold underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{note.upgrade.label}</Link>
+      )}
+    </div>
+  );
+}
+
+function CandidateRow({ c, busy, note, canRender, onMake, onReject }: { c: CandidateView; busy: boolean; note: Note | null; canRender: boolean; onMake: () => void; onReject: () => void }) {
   return (
     <li className="rounded-2xl bg-secondary/40 p-4 hairline">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
             <span className="rounded-full bg-background/70 px-2 py-0.5 font-semibold hairline">#{c.rank}</span>
-            <span>{KIND_WORD[c.kind] ?? c.kind}</span>
+            <span>{kindLabel(c.kind)}</span>
             <span aria-hidden>·</span>
             <span>{mmss(c.start)} to {mmss(c.end)} ({Math.round(c.end - c.start)} s)</span>
             <span aria-hidden>·</span>
             <span title="Score, 0 to 1, from the clip's own words and your history">score {c.score.toFixed(2)}</span>
+            <span aria-hidden>·</span>
+            <span>Not rendered yet</span>
           </div>
           <h3 className="mt-1 text-[15px] font-semibold leading-snug">{c.title}</h3>
           <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{c.reason}</p>
+          {personalLine(c.scores?.personal) && <p className="mt-1 text-[12px] text-muted-foreground">{personalLine(c.scores?.personal)}</p>}
         </div>
         <div className="flex shrink-0 gap-2">
-          <Button type="button" variant="lime" size="sm" disabled={busy} onClick={onApprove}><Check className="h-4 w-4" aria-hidden /> Approve</Button>
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onReject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /></Button>
+          <Button type="button" variant="lime" size="sm" disabled={busy} onClick={onMake}><Sparkles className="h-4 w-4" aria-hidden /> {canRender ? "Make this clip" : "Add as a clip"}</Button>
+          <Button type="button" variant="ghost" size="icon-sm" disabled={busy} onClick={onReject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /></Button>
         </div>
       </div>
+      <ActionNote note={note} className="mt-2" />
     </li>
   );
 }
 
-const RENDER_WORD: Record<string, string> = { pending: "Not exported yet", rendering: "Exporting", rendered: "Exported", failed: "Export failed" };
-
-function ClipRow({ c, busy, onEdit, onDiscard }: { c: ClipView; busy: boolean; onEdit: () => void; onDiscard: () => void }) {
+function ClipCard({ c, renderer, host, busy, act, note, onEdit, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onExpired: () => Promise<unknown> }) {
+  const [more, setMore] = useState(false);
+  const state = cardState(c, renderer, host);
+  const words = stateWords(state, renderer);
+  const playable = !!c.media?.url;
+  const moment = !playable && renderer === "none";
+  const box = frameBox(c.aspect, c.media);
+  const personal = personalLine(c.candidate?.personal);
+  const kind = kindLabel(c.candidate?.kind ?? (c.candidateId ? null : "manual"));
+  const long = c.transcript.length > 180;
+  const isBusy = busy?.startsWith(`${c.id}:`) ?? false;
+  const reject = () => act(`${c.id}:reject`, () => (c.candidateId ? clipActions.rejectCandidate(c.candidateId) : clipActions.discard(c.id)));
   return (
-    <li className="rounded-2xl bg-secondary/40 p-4 hairline">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-            <span>{mmss(c.start)} to {mmss(c.end)} ({Math.round(c.end - c.start)} s)</span>
-            <span aria-hidden>·</span>
-            <span className={cn(c.renderStatus === "failed" && "text-destructive")}>{RENDER_WORD[c.renderStatus] ?? c.renderStatus}</span>
-            {c.status === "published" && <span className="rounded-full bg-background/70 px-2 py-0.5 font-semibold hairline">Published</span>}
+    <li data-clip-id={c.id} data-state={state.kind} className="flex min-w-0 flex-col rounded-2xl bg-secondary/40 p-3 hairline">
+      {playable && c.media ? (
+        <ClipPlayer media={c.media} aspect={c.aspect} title={c.title} outOfDate={state.kind !== "ready"} onExpired={onExpired} />
+      ) : moment ? null : (
+        <div className="relative mx-auto flex w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl bg-background/60 p-4 text-center hairline" style={{ aspectRatio: box.ratio, maxWidth: box.maxWidth }}>
+          <p className={cn("text-[13px] font-medium", state.kind === "failed" && "text-destructive")}>{words}</p>
+          {state.kind === "rendering" && <div className="w-full max-w-[200px]"><ProgressBar value={state.pct / 100} label={`Rendering ${c.title}`} /></div>}
+          {state.kind === "failed" && renderer === "server" && (
+            <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={() => act(`${c.id}:render`, () => clipActions.render(c.id))}><RotateCw className="h-4 w-4" aria-hidden /> Retry</Button>
+          )}
+          {(state.kind === "not_rendered" || state.kind === "missing") && renderer === "server" && (
+            <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={() => act(`${c.id}:render`, () => clipActions.render(c.id))}>Render</Button>
+          )}
+        </div>
+      )}
+
+      <div className="mt-3 min-w-0 flex-1 space-y-1.5">
+        {(moment || (playable && state.kind !== "ready")) && (
+          <div className="text-[12px]">
+            <p className={cn("font-medium", state.kind === "failed" ? "text-destructive" : "text-muted-foreground")}>{words}</p>
+            {state.kind === "rendering" && <ProgressBar value={state.pct / 100} label={`Rendering ${c.title}`} />}
           </div>
-          <h3 className="mt-1 text-[15px] font-semibold leading-snug">{c.title}</h3>
-          {c.hook && <p className="mt-1 text-[13px] text-muted-foreground">{c.hook}</p>}
-          {c.post && <PerformanceLine clip={c} />}
+        )}
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+          {kind && <span className="rounded-full bg-background/70 px-2 py-0.5 font-medium hairline">{kind}</span>}
+          {c.kept && <span className="inline-flex items-center gap-1 rounded-full bg-background/70 px-2 py-0.5 font-semibold text-foreground hairline"><Check className="h-3 w-3" aria-hidden /> Kept</span>}
+          {c.status === "published" && <span className="rounded-full bg-background/70 px-2 py-0.5 font-semibold hairline">Published</span>}
+          <span>{timesLine(c)}</span>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onEdit}><Pencil className="h-4 w-4" aria-hidden /> {c.renderStatus === "rendered" ? "Edit" : "Edit & export"}</Button>
-          {c.renderStatus === "rendered" && <DownloadButton clip={c} />}
-          {c.renderStatus === "rendered" && !c.post && (
-            <Button asChild variant="lime" size="sm"><Link href={`/create?clip=${encodeURIComponent(c.id)}`}><Send className="h-4 w-4" aria-hidden /> Post this clip</Link></Button>
-          )}
-          {c.post && (
-            <Button asChild variant="outline" size="sm"><Link href={`/create?post=${encodeURIComponent(c.post.id)}`}>Open post</Link></Button>
-          )}
-          {c.status !== "published" && !c.post && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onDiscard} aria-label={`Discard ${c.title}`}><X className="h-4 w-4" aria-hidden /></Button>}
-        </div>
+        <h3 className="text-[15px] font-semibold leading-snug">{c.title}</h3>
+        {c.transcript && (
+          <div>
+            <p className={cn("text-[13px] leading-relaxed", !more && "line-clamp-3")}>&ldquo;{c.transcript}&rdquo;</p>
+            {long && (
+              <button type="button" className="mt-0.5 min-h-[44px] rounded-md text-[12px] font-medium underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+                {more ? "Show less" : "Show more"}
+              </button>
+            )}
+          </div>
+        )}
+        {c.candidate?.reason && <p className="text-[12px] leading-relaxed text-muted-foreground">{c.candidate.reason}</p>}
+        {personal && <p className="text-[12px] text-muted-foreground">{personal}</p>}
+        {c.reframeNote && <p className="text-[12px] text-muted-foreground">{c.reframeNote}</p>}
+        {c.post && <PerformanceLine clip={c} />}
       </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {c.status !== "published" && (
+          <Button type="button" size="sm" variant={c.kept ? "lime" : "outline"} aria-pressed={c.kept} disabled={isBusy} onClick={() => act(`${c.id}:keep`, () => clipActions.keep(c.id, !c.kept))}>
+            <Check className="h-4 w-4" aria-hidden /> {c.kept ? "Kept" : "Keep"}
+          </Button>
+        )}
+        <Button type="button" variant="outline" size="sm" onClick={onEdit} aria-label={`Edit ${c.title}`}><Pencil className="h-4 w-4" aria-hidden /> Edit</Button>
+        {renderer === "server" && c.status !== "published" && (
+          <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={() => act(`${c.id}:regen`, () => clipActions.regenerate(c.id, "moment"))} aria-label={`Regenerate ${c.title}: pick another moment and render it`}>
+            <RefreshCw className="h-4 w-4" aria-hidden /> Regenerate
+          </Button>
+        )}
+        {c.renderStatus === "rendered" && <DownloadButton clip={c} />}
+        {c.renderStatus === "rendered" && !c.post && (
+          <Button asChild variant="lime" size="sm"><Link href={`/create?clip=${encodeURIComponent(c.id)}`}><Send className="h-4 w-4" aria-hidden /> Post this clip</Link></Button>
+        )}
+        {c.post && (
+          <Button asChild variant="outline" size="sm"><Link href={`/create?post=${encodeURIComponent(c.post.id)}`}>Open post</Link></Button>
+        )}
+        {c.status !== "published" && !c.post && <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={reject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /> Reject</Button>}
+      </div>
+      <ActionNote note={note} className="mt-2" />
     </li>
   );
 }
@@ -208,11 +322,11 @@ function PerformanceLine({ clip }: { clip: ClipView }) {
     return () => {
       alive = false;
     };
-  }, [clip.id, clip.post?.status, clip.updatedAt, live]);
+  }, [clip.id, clip.post?.status, live]);
   const line = perf?.line ?? (live ? (failed ? "Published. The numbers didn't load; they'll show on the next refresh." : "Published. Reading the numbers…") : performanceLine(clip.post, []));
   const given = perf?.platforms.flatMap((p) => p.metrics.filter((m) => m.value !== null).map((m) => `${p.platform}: ${m.value!.toLocaleString()} ${m.key}`)) ?? [];
   return (
-    <p className="mt-1 text-[12px] text-muted-foreground" title={given.length ? given.join(" · ") : undefined}>
+    <p className="text-[12px] text-muted-foreground" title={given.length ? given.join(" · ") : undefined}>
       {line}
     </p>
   );
@@ -228,6 +342,7 @@ export function DownloadButton({ clip }: { clip: ClipView }) {
         variant="outline"
         size="sm"
         disabled={busy}
+        aria-label={`Download ${clip.title}`}
         onClick={async () => {
           setBusy(true);
           setError(null);

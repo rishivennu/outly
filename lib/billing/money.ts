@@ -79,6 +79,8 @@ export interface PublicPlan {
   quotaPolicy?: string;
   /** R1209. billing | signup | calendar: when the monthly allowance starts again. */
   cycleAnchor?: string;
+  /** R1366. Minutes of source video the server Clipper renders a month; 0 = not in this plan. */
+  clipMinutes: number;
 }
 
 /**

@@ -34,7 +34,7 @@ function Switch({ label, hint, checked, onChange, disabled }: { label: string; h
 
 // ------------------------------------------------------------------ preset (shown inside the plan editor)
 
-type PresetState = { preset: string; plans: string[]; applied: boolean; appliedAt: string | null; appliedBy: string | null; stale?: { plans: string[]; packs: number }; revision?: { name: string; applied: boolean; appliedAt: string | null; appliedBy: string | null }; revision3?: { name: string; applied: boolean; appliedAt: string | null; appliedBy: string | null } };
+type PresetState = { locked?: string | null; preset: string; plans: string[]; applied: boolean; appliedAt: string | null; appliedBy: string | null; stale?: { plans: string[]; packs: number }; revision?: { name: string; applied: boolean; appliedAt: string | null; appliedBy: string | null }; revision3?: { name: string; applied: boolean; appliedAt: string | null; appliedBy: string | null } };
 
 /**
  * The November 2026 pricing, applied only when an admin presses the button. A backup of every touched row
@@ -77,6 +77,7 @@ export function PresetPanel({ onChanged }: { onChanged: () => Promise<void> | vo
               ? `Applied ${fmtDate(s.appliedAt, true)} by ${s.appliedBy}. Edit any plan below as usual, or undo to put the old rows back.`
               : "Free, Starter ₹299, Creator ₹799, Agency ₹2,499, with brands, X caps, history and perks. Studio is hidden, not deleted. Nothing changes until you press Apply."}
           </p>
+          {s.locked && <p className="mt-1 text-[12.5px] font-medium">{s.locked}</p>}
           {s.stale && (s.stale.plans.length > 0 || s.stale.packs > 0) && (
             <p className="mt-1 text-[12.5px] font-medium">
               {s.stale.plans.join(", ")}{s.stale.plans.length && s.stale.packs ? " and " : ""}{s.stale.packs ? `${s.stale.packs} top-up pack${s.stale.packs === 1 ? "" : "s"}` : ""} still say "AI videos" (Outlly captions videos, it doesn't make them) or promise brand add-ons that aren't on sale. Fix plan wording swaps only those lines.
@@ -87,9 +88,9 @@ export function PresetPanel({ onChanged }: { onChanged: () => Promise<void> | vo
           <Button type="button" variant="subtle" className="rounded-full" disabled={busy} onClick={() => run("copy")}>Fix plan wording</Button>
         )}
         {s.applied ? (
-          <Button type="button" variant="ghost" className="rounded-full" disabled={busy || !!s.revision?.applied} title={s.revision?.applied ? "Undo the revised pricing first" : undefined} onClick={() => setAsk("undo")}>Undo preset</Button>
+          <Button type="button" variant="ghost" className="rounded-full" disabled={busy || !!s.locked || !!s.revision?.applied} title={s.locked ?? (s.revision?.applied ? "Undo the revised pricing first" : undefined)} onClick={() => setAsk("undo")}>Undo preset</Button>
         ) : (
-          <Button type="button" variant="lime" className="rounded-full" disabled={busy} onClick={() => setAsk("apply")}>Apply Nov 2026 pricing</Button>
+          <Button type="button" variant="lime" className="rounded-full" disabled={busy || !!s.locked} title={s.locked ?? undefined} onClick={() => setAsk("apply")}>Apply Nov 2026 pricing</Button>
         )}
       </div>
       {s.applied && s.revision && (
@@ -103,9 +104,9 @@ export function PresetPanel({ onChanged }: { onChanged: () => Promise<void> | vo
             </p>
           </div>
           {s.revision.applied ? (
-            <Button type="button" variant="ghost" className="rounded-full" disabled={busy || !!s.revision3?.applied} title={s.revision3?.applied ? "Undo the international pricing first" : undefined} onClick={() => setAsk("rev-undo")}>Undo revision</Button>
+            <Button type="button" variant="ghost" className="rounded-full" disabled={busy || !!s.locked || !!s.revision3?.applied} title={s.locked ?? (s.revision3?.applied ? "Undo the international pricing first" : undefined)} onClick={() => setAsk("rev-undo")}>Undo revision</Button>
           ) : (
-            <Button type="button" variant="lime" className="rounded-full" disabled={busy} onClick={() => setAsk("rev")}>Apply revised pricing</Button>
+            <Button type="button" variant="lime" className="rounded-full" disabled={busy || !!s.locked} title={s.locked ?? undefined} onClick={() => setAsk("rev")}>Apply revised pricing</Button>
           )}
         </div>
       )}
@@ -120,9 +121,9 @@ export function PresetPanel({ onChanged }: { onChanged: () => Promise<void> | vo
             </p>
           </div>
           {s.revision3.applied ? (
-            <Button type="button" variant="ghost" className="rounded-full" disabled={busy} onClick={() => setAsk("r3-undo")}>Undo international pricing</Button>
+            <Button type="button" variant="ghost" className="rounded-full" disabled={busy || !!s.locked} title={s.locked ?? undefined} onClick={() => setAsk("r3-undo")}>Undo international pricing</Button>
           ) : (
-            <Button type="button" variant="lime" className="rounded-full" disabled={busy} onClick={() => setAsk("r3")}>Apply international pricing</Button>
+            <Button type="button" variant="lime" className="rounded-full" disabled={busy || !!s.locked} title={s.locked ?? undefined} onClick={() => setAsk("r3")}>Apply international pricing</Button>
           )}
         </div>
       )}

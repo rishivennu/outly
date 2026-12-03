@@ -28,13 +28,15 @@ export const GET = route(async (req, { user }) => {
 }, { limit: [150, 60_000] });
 
 const Id = z.string().min(1).max(40);
+/** R1365: ids of photos uploaded through /api/support/attachments; ownership is checked again on the server. */
+const Photos = z.array(z.string().max(40)).max(8).optional();
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("request"), conversationId: Id.nullish(), message: z.string().max(4000).optional(), cid: z.string().max(40).optional(), source: z.enum(["button"]).optional() }),
-  z.object({ action: z.literal("send"), conversationId: Id, text: z.string().max(4000), cid: z.string().max(40).optional() }),
+  z.object({ action: z.literal("request"), conversationId: Id.nullish(), message: z.string().max(4000).optional(), cid: z.string().max(40).optional(), source: z.enum(["button"]).optional(), photos: Photos }),
+  z.object({ action: z.literal("send"), conversationId: Id, text: z.string().max(4000).default(""), cid: z.string().max(40).optional(), photos: Photos }),
   z.object({ action: z.literal("typing"), conversationId: Id }),
   z.object({ action: z.literal("read"), conversationId: Id, read: z.number().int().min(0).max(1e9) }),
   z.object({ action: z.literal("cancel"), conversationId: Id }),
-  z.object({ action: z.literal("leave"), conversationId: Id, text: z.string().max(4000).optional(), cid: z.string().max(40).optional() }),
+  z.object({ action: z.literal("leave"), conversationId: Id, text: z.string().max(4000).optional(), cid: z.string().max(40).optional(), photos: Photos }),
   z.object({ action: z.literal("csat"), conversationId: Id, helpful: z.boolean() }),
 ]);
 
@@ -45,9 +47,9 @@ export const POST = route(async (req, { user }) => {
   const h = { headers: NO_STORE };
   switch (b.action) {
     case "request":
-      return json(await requestHuman(who, { conversationId: b.conversationId, message: b.message, cid: b.cid, source: b.source ?? "button" }), h);
+      return json(await requestHuman(who, { conversationId: b.conversationId, message: b.message, cid: b.cid, source: b.source ?? "button", photos: b.photos }), h);
     case "send": {
-      const sent = await customerSend(who, { conversationId: b.conversationId, text: b.text, cid: b.cid });
+      const sent = await customerSend(who, { conversationId: b.conversationId, text: b.text, cid: b.cid, photos: b.photos });
       // R1194: "connect me to support" typed while already waiting (or talking) arrives here too, since the widget
       // sends live messages through this route. Counted the same way as through Pip's route; the widget says
       // "You're already in the support queue" once, and nothing while a specialist is in the chat.
@@ -64,7 +66,7 @@ export const POST = route(async (req, { user }) => {
     case "cancel":
       return json(await cancelRequest(who, b.conversationId), h);
     case "leave":
-      return json(await leaveMessage(who, { conversationId: b.conversationId, text: b.text, cid: b.cid }), h);
+      return json(await leaveMessage(who, { conversationId: b.conversationId, text: b.text, cid: b.cid, photos: b.photos }), h);
     case "csat":
       return json(await rate(who, { conversationId: b.conversationId, helpful: b.helpful }), h);
   }

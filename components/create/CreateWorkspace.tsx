@@ -25,6 +25,7 @@ import { Assistant } from "./Assistant";
 import { askProposal, captionFinal, captionSource, NO_SUGGESTIONS, PANEL_OPEN, panelReducer, PIP_PANEL_KEY, pipOpensOn, pipTarget, routeCopy, suggest, type PipFooterId, type SuggestAction, type Suggestions } from "./assistant-state";
 import { StepProgress, stepIndex } from "./StepProgress";
 import { UploadCard, UploadFileCard, UploadTips, uniqueFiles } from "./UploadCard";
+import { cardLayout, zoneMode } from "./step1/upload-view";
 import { SavedDrafts } from "./SavedDrafts";
 import { createFont } from "./font";
 import { LaunchPanel, ScheduledView, scheduleCheckLine, type ScheduleCheck } from "./LaunchPanel";
@@ -1660,7 +1661,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const stage = step === "story" && hasMedia;
   const pipShown = wide ? panel.open : drawer;
   const railStatus = (
-    <div className="flex items-center gap-x-1">
+    <div className="flex flex-wrap items-center justify-end gap-x-1">
       {hasMedia && syncLine}
       <div className="flex items-center gap-x-1">
         {hasMedia && savedAt && (
@@ -1697,7 +1698,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             1170: one column for every step, about 900 to 1100px beside Pip and wider when Pip folds; the four steps
             sit at its top, aligned with the heading, the card and the action bar. */}
         <div className={cn("mx-auto flex w-full flex-col px-4 pb-4 pt-3 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:px-6 lg:px-8 lg:pb-16 lg:pt-5", pipShown ? "max-w-[1100px]" : "max-w-[1240px]")}>
-          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={railStatus} className="mb-5 lg:mb-7" />
+          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} className="mb-4 lg:mb-5" />
           {recOffer && (
             <section aria-label="Recommendation" className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-card/70 px-4 py-2 text-sm hairline">
               <p className="min-w-0 flex-1 py-2">
@@ -1730,43 +1731,49 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
           {/* Steps animate in on mount. No exit choreography: a nested exit that never settles must not strand the next step. */}
             {stepOne && (
               <motion.section key="drop" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={T.page} aria-labelledby="drop-title" data-testid="step-one" className={`${createFont.variable} font-create`}>
-                {/* 1170: a compact heading, the kind switch under it, then the card. Nothing competes with the upload. */}
+                {/* 1170: a compact heading, the kind switch under it, then the card. Nothing competes with the upload.
+                    R1364: on Step 1 the draft controls sit quietly above the heading at every width, never squeezed into the stepper. */}
+                <div className="-mt-1 mb-1 flex justify-end">{railStatus}</div>
                 <h1 id="drop-title" className="text-balance text-[clamp(1.6rem,1.25rem+1.1vw,2.25rem)] font-semibold leading-[1.1] tracking-[-0.03em]">
                   Let&apos;s start with <span className="accent-serif energy-text">your video.</span>
                 </h1>
-                <p className="mt-2 max-w-[62ch] text-pretty text-[15px] leading-relaxed text-muted-foreground">
-                  Upload your content. Outlly will prepare it for Reels, Shorts, and other supported platforms. You&apos;ll review everything before publishing.
+                <p className="mt-1.5 max-w-[62ch] text-pretty text-[15px] leading-relaxed text-muted-foreground">
+                  Upload your content. Outlly will prepare it for Reels, Shorts, and other supported platforms.
                 </p>
-                {!initialPost && <PostKindSwitch inline value="video" className="mt-4" />}
+                {!initialPost && <PostKindSwitch inline value="video" className="mt-3" />}
                 {!accountList.some((a) => a.status === "connected") && (
-                  <p className="mt-3 text-[13px] text-muted-foreground">
+                  <p className="mt-2 text-[13px] text-muted-foreground">
                     No accounts connected yet. You can still upload and save a draft.{" "}
                     <Link href="/accounts" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">Connect an account</Link>
                   </p>
                 )}
-                <div className="mt-4 sm:mt-5">
-                  {hasMedia ? (
-                    <UploadFileCard
-                      name={media?.filename ?? fileRef.current?.name ?? "Your video"}
-                      size={meta.size}
-                      poster={poster}
-                      duration={meta.duration}
-                      width={meta.width}
-                      height={meta.height}
-                      mimeType={meta.mimeType}
-                      upload={upload}
-                      online={online}
-                      onPause={upload.kind === "uploading" ? pauseUpload : undefined}
-                      onResume={upload.kind === "paused" && fileRef.current ? resumeUpload : undefined}
-                      onRetry={upload.kind === "failed" && fileRef.current ? retryUpload : undefined}
-                      onCancel={upload.kind === "uploading" || upload.kind === "paused" ? () => setStopAsk(true) : undefined}
-                      onRemove={() => setStopAsk(true)}
-                      onReplace={(f) => setReplacing(f)}
-                      limits={limits}
-                    />
-                  ) : (
-                    <UploadCard limits={limits} limitsFailed={limitsFailed} onFiles={takeFiles} error={pickError} batchMax={BULK_MAX} />
-                  )}
+                {/* R1364: one card. Empty, the drop zone is all of it; with a video, the drop zone (to replace it) and the
+                    file sit side by side from 768px, the file first on phones. Nothing here is fixed in height. */}
+                <div data-testid="upload-step" data-layout={cardLayout(hasMedia)} className="mt-4 rounded-[26px] bg-card/70 p-2 shadow-[0_18px_40px_-30px_hsl(var(--foreground)/0.35)] hairline sm:p-2.5">
+                  <div className={cn("grid gap-2 sm:gap-2.5", hasMedia && "md:grid-cols-2")}>
+                    <UploadCard limits={limits} limitsFailed={limitsFailed} onFiles={takeFiles} error={pickError} batchMax={BULK_MAX} mode={zoneMode(hasMedia, upload.kind)} onReplace={setReplacing} />
+                    {hasMedia && (
+                      <UploadFileCard
+                        name={media?.filename ?? fileRef.current?.name ?? "Your video"}
+                        size={meta.size}
+                        poster={poster}
+                        duration={meta.duration}
+                        width={meta.width}
+                        height={meta.height}
+                        mimeType={meta.mimeType}
+                        upload={upload}
+                        online={online}
+                        onPause={upload.kind === "uploading" ? pauseUpload : undefined}
+                        onResume={upload.kind === "paused" && fileRef.current ? resumeUpload : undefined}
+                        onRetry={upload.kind === "failed" && fileRef.current ? retryUpload : undefined}
+                        onCancel={upload.kind === "uploading" || upload.kind === "paused" ? () => setStopAsk(true) : undefined}
+                        onRemove={() => setStopAsk(true)}
+                        onReplace={(f) => setReplacing(f)}
+                        limits={limits}
+                        className="max-md:order-first"
+                      />
+                    )}
+                  </div>
                 </div>
                 {/* 1212: the tips fold into one compact panel, closed by default; the size limit comes from the server, never a typed number. */}
                 <UploadTips limits={limits} limitsFailed={limitsFailed} className="mt-3" />
@@ -1964,7 +1971,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 />
               </motion.section>
             )}
-          {hasMedia && !stage && <SaveDraft className="mt-6 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />}
+          {hasMedia && !stage && !stepOne && <SaveDraft className="mt-6 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />}
           <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} mode={mode} onAction={onBar} fill={stepOne} pip={pipFabButton} />
         </div>
         <ConflictDialog

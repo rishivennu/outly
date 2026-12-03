@@ -44,7 +44,8 @@ type Draft = { name: string; slug: string; price: string; currency: string; inte
   // 1096
   yearlyPrices: Record<string, string>; platformLimit: number; brandLimit: number; xPostLimit: number; analyticsDays: number; fairUsePosts: number; perks: Perk[] | null; aiMonthly: number; aiDaily: number;
   // R1209: "" = the server default allowance
-  uploadMonthly: string; quotaPolicy: QuotaPolicySetting; cycleAnchor: CycleAnchor };
+  uploadMonthly: string; quotaPolicy: QuotaPolicySetting; cycleAnchor: CycleAnchor;
+  clipMinutes: number };
 
 const toDraft = (p: Plan): Draft => ({
   name: p.name, slug: p.slug, price: String(p.priceMinor / 100), currency: p.currency, interval: p.interval, note: p.note, features: p.features.join("\n"), state: p.state, highlight: p.highlight, sortOrder: p.sortOrder,
@@ -55,8 +56,9 @@ const toDraft = (p: Plan): Draft => ({
   yearlyPrices: Object.fromEntries(Object.entries(p.yearlyPrices ?? {}).map(([k, v]) => [k, String((v as number) / 100)])),
   platformLimit: p.platformLimit ?? 0, brandLimit: p.brandLimit ?? 0, xPostLimit: p.xPostLimit ?? 0, analyticsDays: p.analyticsDays ?? 0, fairUsePosts: p.fairUsePosts ?? 0, perks: p.perks ?? null, aiMonthly: p.aiMonthly ?? 0, aiDaily: p.aiDaily ?? 0,
   uploadMonthly: p.uploadMonthlyMb == null ? "" : String(p.uploadMonthlyMb), quotaPolicy: (QUOTA_POLICIES as readonly string[]).includes(p.quotaPolicy ?? "") ? (p.quotaPolicy as QuotaPolicySetting) : "auto", cycleAnchor: (CYCLE_ANCHORS as readonly string[]).includes(p.cycleAnchor ?? "") ? (p.cycleAnchor as CycleAnchor) : "billing",
+  clipMinutes: p.clipMinutes ?? 0,
 });
-const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing" };
+const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing", clipMinutes: 0 };
 
 const toMinor = (s: string) => {
   const n = Number(s.replace(/,/g, ""));
@@ -104,6 +106,7 @@ function parse(d: Draft) {
     uploadMonthlyMb: d.uploadMonthly.trim() === "" ? null : Math.max(0, Math.floor(Number(d.uploadMonthly) || 0)),
     quotaPolicy: d.quotaPolicy,
     cycleAnchor: d.cycleAnchor,
+    clipMinutes: d.clipMinutes,
   };
 }
 
@@ -493,7 +496,7 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         {/* form */}
-        <form onSubmit={(e) => { e.preventDefault(); save(); }} className="la-card la-themed relative rounded-[2rem] p-3 sm:p-4 [&_label]:text-foreground/80" aria-label={current ? `Edit ${current.name}` : "New plan"}>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); save(); }} className="la-card la-themed relative rounded-[2rem] p-3 sm:p-4 [&_label]:text-foreground/80" aria-label={current ? `Edit ${current.name}` : "New plan"}>
           <span className="la-grid rounded-[inherit]" aria-hidden="true" />
           <div className="relative flex flex-wrap items-center gap-3 px-2 pb-4 pt-2 sm:px-3">
             <DotText text={draft.name || (current ? current.name : "NEW")} className="h-8 max-w-[70%]" />
@@ -617,6 +620,11 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
                 <Label htmlFor="pl-capvids">AI-captioned videos per month</Label>
                 <Input id="pl-capvids" type="number" min={0} max={10000} value={draft.captionVideos} onChange={(e) => set("captionVideos", Math.max(0, Math.min(10000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-capvids-hint" />
                 <p id="pl-capvids-hint" className="mt-1 text-[12px] text-muted-foreground">0 = unlimited (when AI captions are on)</p>
+              </div>
+              <div>
+                <Label htmlFor="pl-clipmin">Clip minutes a month</Label>
+                <Input id="pl-clipmin" type="number" min={0} max={100000} value={draft.clipMinutes} onChange={(e) => set("clipMinutes", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-clipmin-hint" />
+                <p id="pl-clipmin-hint" className="mt-1 text-[12px] text-muted-foreground">Minutes of source video turned into ready-to-post clips on the server. 0 = not in this plan.</p>
               </div>
               <div>
                 <Label htmlFor="pl-seats">Team seats</Label>

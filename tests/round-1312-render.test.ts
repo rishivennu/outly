@@ -131,7 +131,8 @@ describe("2 the environment moves 1:1", () => {
 
 describe("3 RENDER next to every VERCEL branch", () => {
   test("the 15 s in-process sweeper stays off on Render (the scheduler replays the crons)", () => {
-    expect(read("instrumentation-node.ts")).toContain("if (!process.env.REDIS_URL && !process.env.VERCEL && !process.env.RENDER)");
+    // R1366 added one more "off" case to the same line: the clip worker job renders clips and nothing else.
+    expect(read("instrumentation-node.ts")).toContain('if (!process.env.REDIS_URL && !process.env.VERCEL && !process.env.RENDER && process.env.CLIPPER_WORKER !== "1") {');
   });
   test("client IP: Cloudflare's header on Render, Vercel's on Vercel, last hop elsewhere", () => {
     const s = read("lib/http.ts");

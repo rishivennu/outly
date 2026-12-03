@@ -24,7 +24,8 @@ export const ACTIVE_JOBS_MAX = 2;
 
 export const JOB_STATUSES = ["queued", "running", "ready", "failed", "cancelled"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
-export const STAGES = ["transcribe", "detect", "review", "done"] as const;
+/** R1361: `render` sits between detect and review while the server renders the top moments. */
+export const STAGES = ["transcribe", "detect", "render", "review", "done"] as const;
 export type Stage = (typeof STAGES)[number];
 export const EXECUTORS = ["browser", "worker"] as const;
 export type Executor = (typeof EXECUTORS)[number];
@@ -33,9 +34,28 @@ export const CLIP_STATUSES = ["draft", "approved", "published", "discarded"] as 
 export type ClipStatus = (typeof CLIP_STATUSES)[number];
 export const RENDER_STATUSES = ["pending", "rendering", "rendered", "failed"] as const;
 export type RenderStatus = (typeof RENDER_STATUSES)[number];
+export const RENDER_PHASES = ["queued", "analysing", "rendering", "uploading"] as const;
+export type RenderPhase = (typeof RENDER_PHASES)[number];
+/** R1361: what the job screen calls the step a job is in (JobView.phase). */
+export const JOB_PHASES = ["uploading", "analysing", "transcribing", "detecting", "ranking", "rendering", "uploading_clips", "ready", "failed", "cancelled"] as const;
+export type JobPhase = (typeof JOB_PHASES)[number];
+/** R1361: a server-rendering clip with no heartbeat this long is presumed dead (deploy, crash) and is re-queued. */
+export const RENDER_STALL_MS = 3 * 60_000;
+/** R1361: server render attempts per clip before it is failed for good (a retry by the creator starts again at 0). */
+export const RENDER_ATTEMPTS_MAX = 3;
 
-export const ASPECTS = ["9:16"] as const;
+export const ASPECTS = ["9:16", "1:1", "16:9"] as const;
 export type Aspect = (typeof ASPECTS)[number];
+export const DEFAULT_ASPECT: Aspect = "9:16";
+export const isAspect = (v: unknown): v is Aspect => typeof v === "string" && (ASPECTS as readonly string[]).includes(v);
+export const aspectOf = (v: unknown): Aspect => (isAspect(v) ? v : DEFAULT_ASPECT);
+/** R1361: output size for an aspect; `long` is the long side (1920 -> 1080x1920, 1080x1080, 1920x1080). Always even. */
+export const outSize = (a: Aspect, long = 1920): { w: number; h: number } => {
+  const L = Math.max(2, Math.round(long / 2) * 2);
+  const S = Math.max(2, Math.round((L * 9) / 16 / 2) * 2);
+  return a === "9:16" ? { w: S, h: L } : a === "16:9" ? { w: L, h: S } : { w: S, h: S };
+};
+/** The in-tab executor's canvas (9:16 at 1920). */
 export const OUT_W = 1080;
 export const OUT_H = 1920;
 
@@ -81,7 +101,7 @@ export function settingsOf(input: unknown): ClipSettings {
     minSec,
     maxSec: Math.min(CLIP_MAX_SEC, maxSec),
     platforms: platforms.length ? [...new Set(platforms)] : DEFAULT_SETTINGS.platforms,
-    aspect: "9:16",
+    aspect: aspectOf(o.aspect),
     subtitle: {
       style: STYLES.includes(sub.style as CaptionStyle) ? (sub.style as CaptionStyle) : DEFAULT_SETTINGS.subtitle.style,
       pos: POSITIONS.includes(sub.pos as CaptionPos) ? (sub.pos as CaptionPos) : DEFAULT_SETTINGS.subtitle.pos,
@@ -89,6 +109,40 @@ export function settingsOf(input: unknown): ClipSettings {
     },
     language: typeof o.language === "string" ? o.language.trim().slice(0, 12) : "",
   };
+}
+
+/** R1361: a clip's subtitle plan. `cues` (seconds from the clip start) only once the creator edited the lines by hand. */
+export interface SubtitlePlan {
+  style: CaptionStyle;
+  pos: CaptionPos;
+  burn: boolean;
+  cues?: { start: number; end: number; text: string }[];
+}
+export const SUBTITLE_CUES_MAX = 400;
+
+/**
+ * Stored or posted subtitle JSON -> a plan; hand-edited cues are cleaned, ordered and kept inside [0, length].
+ * No line left (all removed, or all cut away by a trim) means no own lines: the plan has no `cues` and the transcript's
+ * lines are used again. The clip view cannot tell an empty own list from none, so the editor showed the transcript's
+ * lines for a clip that then rendered with no subtitles (R1366). No subtitles at all is `burn: false`.
+ */
+export function subtitleOf(input: unknown, length = CLIP_MAX_SEC): SubtitlePlan {
+  const base = settingsOf({ subtitle: input }).subtitle;
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  if (!Array.isArray(o.cues)) return base;
+  const L = Math.max(0, length);
+  const cues = o.cues
+    .slice(0, SUBTITLE_CUES_MAX)
+    .map((c) => {
+      const r = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+      const start = Math.max(0, Math.min(L, Number(r.start)));
+      const end = Math.max(0, Math.min(L, Number(r.end)));
+      const text = String(r.text ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+      return { start: Math.round(start * 1000) / 1000, end: Math.round(end * 1000) / 1000, text };
+    })
+    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && c.text)
+    .sort((x, y) => x.start - y.start);
+  return cues.length ? { ...base, cues } : base;
 }
 
 export function parseSettings(raw: string | null | undefined): ClipSettings {
@@ -103,7 +157,9 @@ export function parseSettings(raw: string | null | undefined): ClipSettings {
 /** Why a source cannot be clipped, or null. The same words the upload step shows before any work starts. */
 export function sourceProblem(m: { duration?: number | null; sizeBytes?: number | bigint | null; size?: number | null; mimeType?: string | null; status?: string | null }): string | null {
   if (m.mimeType && !m.mimeType.startsWith("video/")) return "The Clipper needs a video. Pick a video file.";
-  if (m.status && m.status !== "ready" && m.status !== "uploaded") return "That video is still uploading or failed. Wait for it to finish, or pick another.";
+  // R1366: "processing" is a file that is fully stored while the server probe runs. The probe can also put a ready row back to
+  // "processing" for a moment, right when the screen creates the job after an upload, so only uploading and failed are refused.
+  if (m.status && m.status !== "ready" && m.status !== "uploaded" && m.status !== "processing") return "That video is still uploading or failed. Wait for it to finish, or pick another.";
   const bytes = Number(m.sizeBytes ?? m.size ?? 0);
   if (bytes > MAX_SOURCE_BYTES) return `That file is over ${MAX_SOURCE_BYTES / 1024 ** 3} GB. The Clipper takes up to ${MAX_SOURCE_BYTES / 1024 ** 3} GB for now.`;
   const d = m.duration;
@@ -114,7 +170,7 @@ export function sourceProblem(m: { duration?: number | null; sizeBytes?: number 
 
 /* ------------------------------------------------------------------ state machine */
 
-export type JobEvent = "start" | "transcribed" | "detected" | "reviewed" | "fail" | "cancel" | "retry";
+export type JobEvent = "start" | "transcribed" | "detected" | "render" | "rendered" | "reviewed" | "fail" | "cancel" | "retry";
 
 /** The job's next (status, stage) for an event, or null when the event is not allowed from where the job is. */
 export function nextState(cur: { status: string; stage: string }, event: JobEvent): { status: JobStatus; stage: Stage } | null {
@@ -129,6 +185,11 @@ export function nextState(cur: { status: string; stage: string }, event: JobEven
       return status === "running" && stage === "transcribe" ? { status: "running", stage: "detect" } : null;
     case "detected":
       return status === "running" && stage === "detect" ? { status: "ready", stage: "review" } : null;
+    case "render":
+      // R1361: detection done and a server renderer is here: the top moments render before review.
+      return status === "running" && stage === "detect" ? { status: "running", stage: "render" } : null;
+    case "rendered":
+      return status === "running" && stage === "render" ? { status: "ready", stage: "review" } : null;
     case "reviewed":
       return status === "ready" && stage === "review" ? { status: "ready", stage: "done" } : null;
     case "fail":
@@ -150,7 +211,7 @@ export const isStalled = (j: { status: string; heartbeatAt: Date | string | null
 /** Overall progress 0..1 across the stages, for one bar. */
 export function overallProgress(stage: string, progress: number): number {
   const i = Math.max(0, STAGES.indexOf(stage as Stage));
-  const weights = [0.7, 0.25, 0.05, 0];
+  const weights = [0.7, 0.1, 0.15, 0.05, 0];
   const before = weights.slice(0, i).reduce((a, b) => a + b, 0);
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
   return Math.min(1, Math.round((before + weights[i] * p) * 1000) / 1000);
@@ -162,5 +223,27 @@ export function stageWords(j: { status: string; stage: string; error?: string | 
   if (j.status === "failed") return j.error ? `Stopped: ${j.error}` : "Stopped";
   if (j.status === "queued") return "Waiting to start";
   if (j.status === "ready") return j.stage === "done" ? "Clips reviewed" : "Moments found, ready to review";
-  return j.stage === "transcribe" ? "Listening to the video" : j.stage === "detect" ? "Finding the moments" : "Working";
+  return j.stage === "transcribe" ? "Listening to the video" : j.stage === "detect" ? "Finding the moments" : j.stage === "render" ? "Making the clips" : "Working";
+}
+
+export interface ClipCounts {
+  candidates: number;
+  clips: number;
+  rendered: number;
+  rendering: number;
+  failed: number;
+  pending: number;
+}
+
+/** R1361: the job's phase from its row, its source upload and its clips' real render states. */
+export function phaseOf(j: { status: string; stage: string; progress?: number }, c: Pick<ClipCounts, "rendering" | "pending"> & { uploading?: number }, sourceUploading = false): JobPhase {
+  if (j.status === "cancelled") return "cancelled";
+  if (j.status === "failed") return "failed";
+  if (j.status === "ready") return "ready";
+  if (sourceUploading) return "uploading";
+  if (j.status === "queued") return "analysing";
+  if (j.stage === "transcribe") return "transcribing";
+  if (j.stage === "detect") return (j.progress ?? 0) >= 0.5 ? "ranking" : "detecting";
+  if (j.stage === "render") return c.uploading && c.uploading >= c.rendering + c.pending ? "uploading_clips" : "rendering";
+  return "ready";
 }

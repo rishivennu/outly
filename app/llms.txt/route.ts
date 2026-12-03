@@ -1,5 +1,7 @@
 import { pageOn } from "@/lib/landing";
+import { copyPlans } from "@/lib/billing/plans";
 import { llmsText } from "@/lib/marketing/llms";
+import { clipsOn } from "@/lib/marketing/plan-copy";
 import { getConfig } from "@/lib/settings";
 import { siteUrl } from "@/lib/site-url";
 
@@ -11,6 +13,6 @@ import { siteUrl } from "@/lib/site-url";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const compare = await getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);
-  return new Response(llmsText(siteUrl(), { compare }), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
+  const [compare, plans] = await Promise.all([getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true), copyPlans()]);
+  return new Response(llmsText(siteUrl(), { compare, clips: clipsOn(plans) }), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
 }

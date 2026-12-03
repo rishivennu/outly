@@ -11,26 +11,83 @@ export function readVideo(url: string): Promise<{ duration: number; width: numbe
     const timer = setTimeout(fail, 15_000);
     v.onerror = () => {
       clearTimeout(timer);
+      clearTimeout(giveUp);
+      clearTimeout(look);
       fail();
     };
     v.onloadedmetadata = () => {
       v.currentTime = Math.min(1.2, (v.duration || 3) / 3);
     };
+    // R1366: `seeked` can come before the browser has a frame it can paint (seen with a 1080p file: a solid black
+    // poster of a frame that was not black). A black grab is looked at again a few times, then once more from a later
+    // moment (a video that opens on black), and only then kept as it is.
+    let tries = 0;
+    let moved = false;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    let look: ReturnType<typeof setTimeout> | undefined;
+    // One look at a time: "seeking" waits for a seek to land, "looking" is grabbing, "done" has its poster.
+    let phase: "seeking" | "looking" | "done" = "seeking";
     v.onseeked = () => {
+      // Some browsers send a second `seeked` for one seek; it must not start a second run of looks.
+      if (phase !== "seeking") return;
+      phase = "looking";
       clearTimeout(timer);
+      clearTimeout(giveUp);
       const meta = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
       try {
         const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
         const c = document.createElement("canvas");
         c.width = Math.round(v.videoWidth * scale);
         c.height = Math.round(v.videoHeight * scale);
-        c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-        c.toBlob((b) => resolve({ ...meta, poster: b }), "image/jpeg", 0.82);
+        const ctx = c.getContext("2d")!;
+        const keep = () => {
+          if (phase === "done") return;
+          phase = "done";
+          clearTimeout(giveUp);
+          clearTimeout(look);
+          c.toBlob((b) => resolve({ ...meta, poster: b }), "image/jpeg", 0.82);
+        };
+        const grab = () => {
+          if (phase !== "looking") return;
+          try {
+            ctx.drawImage(v, 0, 0, c.width, c.height);
+            if (!blankFrame(ctx.getImageData(0, 0, c.width, c.height).data)) return keep();
+            if (tries++ < POSTER_LOOKS) return void (look = setTimeout(grab, 120));
+            const later = laterPosterTime(v.duration, v.currentTime);
+            if (moved || later === null) return keep();
+            moved = true;
+            tries = 0;
+            phase = "seeking";
+            giveUp = setTimeout(keep, 4000);
+            v.currentTime = later;
+          } catch {
+            phase = "done";
+            resolve({ ...meta, poster: null });
+          }
+        };
+        grab();
       } catch {
         resolve({ ...meta, poster: null });
       }
     };
   });
+}
+
+/** How many times a black grab is looked at again, 120 ms apart, before moving on. */
+export const POSTER_LOOKS = 5;
+
+/** True when the picture (RGBA bytes) is black everywhere: nothing was painted, or the frame itself is black. */
+export function blankFrame(rgba: ArrayLike<number>): boolean {
+  // Every 13th pixel: enough to meet thin text on a dark slide, and never in step with the rows.
+  for (let i = 0; i + 2 < rgba.length; i += 52) if (rgba[i] > 16 || rgba[i + 1] > 16 || rgba[i + 2] > 16) return false;
+  return true;
+}
+
+/** A later moment to take the poster from when the first one is black; null when the video has no later moment worth trying. */
+export function laterPosterTime(duration: number, now: number): number | null {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const t = Math.min(duration / 2, 8);
+  return t > now + 0.5 ? Math.round(t * 100) / 100 : null;
 }
 
 /**

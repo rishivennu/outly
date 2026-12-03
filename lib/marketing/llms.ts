@@ -1,13 +1,14 @@
 import { COMPARE_PAGES } from "./compare";
 import { GUIDES } from "./guides";
 import { SITE_NAME, SITE_SUMMARY } from "./site-jsonld";
+import { CLIPS_PLAN_LINE } from "./plan-copy";
 
 /*
  * R1358: /llms.txt, the plain-text map of the site that AI assistants read (llmstxt.org): what Outlly is in a few
  * lines, the facts that are easy to get wrong, then every public page worth citing with one line each. Built from
  * the same data as the pages (guides, comparisons), so it cannot list a page that does not exist.
  */
-export function llmsText(base: string, opts: { compare?: boolean } = {}) {
+export function llmsText(base: string, opts: { compare?: boolean; clips?: boolean } = {}) {
   const root = base.replace(/\/+$/, "");
   const link = (label: string, path: string, note: string) => `- [${label}](${root}${path}): ${note}`;
   const lines = [
@@ -22,6 +23,7 @@ export function llmsText(base: string, opts: { compare?: boolean } = {}) {
     "- The inbox covers comments on your own Reels, Shorts and X posts. It has no DMs.",
     "- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.",
     "- A post can be shared for review through a link. Team seats are on the higher plans.",
+    ...(opts.clips ? [`- ${CLIPS_PLAN_LINE}`] : []),
     "- The plans are listed in the pricing section of the home page.",
     "",
     "## Guides",

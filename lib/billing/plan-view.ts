@@ -2,6 +2,7 @@ import "server-only";
 import { captionUsage, postUsage, replyUsage, storageUsage, uploadLimitBytes, xPostUsage } from "./entitlements";
 import { transcriptionAvailable } from "../captions/availability";
 import { legacyMeter, storageUsageFor } from "../storage/quota";
+import { clipAllowance } from "../clipper/allowance";
 
 const fin = (n: number) => (Number.isFinite(n) ? n : null); // Infinity (unlimited) -> null in JSON
 
@@ -21,7 +22,7 @@ export async function planLimits(userId: string) {
 
 /** 1096 usage meter (GET /api/billing/usage; R1294 bootstrap): this period's posts, X posts, AI captions, replies, storage. */
 export async function billingUsage(userId: string) {
-  const [posts, x, ai, replies, storage] = await Promise.all([postUsage(userId), xPostUsage(userId), captionUsage(userId), replyUsage(userId), storageUsageFor(userId)]);
+  const [posts, x, ai, replies, storage, clips] = await Promise.all([postUsage(userId), xPostUsage(userId), captionUsage(userId), replyUsage(userId), storageUsageFor(userId), clipAllowance(userId).catch(() => null)]);
   const meter = legacyMeter(storage);
   return {
     plan: { slug: posts.planSlug, name: posts.planName },
@@ -32,5 +33,6 @@ export async function billingUsage(userId: string) {
     storage: { usedBytes: meter.usedBytes, limitBytes: meter.limitBytes, limitMb: Math.round(meter.limitBytes / 1048576), kind: meter.kind },
     quota: storage, // R1209: GET /api/storage/usage
     analyticsDays: posts.analyticsDays,
+    clips: clips ? { used: clips.used, limit: clips.limit, left: clips.left, resetsAt: clips.resetsAt, upgrade: clips.upgrade } : null, // R1366
   };
 }

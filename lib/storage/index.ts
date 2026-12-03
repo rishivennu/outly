@@ -14,6 +14,8 @@ import { sbStorage } from "../supabase/server";
  */
 export interface StorageDriver {
   put(key: string, body: ReadableStream<Uint8Array> | Buffer, contentType: string, maxBytes?: number): Promise<{ size: number }>;
+  /** A file on this server's disk, streamed with its exact length (bucket drivers; the others take put). */
+  putFile?(key: string, path: string, contentType: string, maxBytes?: number): Promise<{ size: number }>;
   /** Short-lived URL the browser (or a platform like Instagram) can fetch. */
   signedUrl(key: string, ttlSec?: number): Promise<string>;
   read(key: string, range?: { start: number; end: number }): Promise<{ stream: Readable; size: number }>;
@@ -127,6 +129,12 @@ export function s3Driver(cfg: S3Config, name: "s3" | "r2", partSize = env.UPLOAD
       if (maxBytes && buf.length > maxBytes) throw new UploadTooLargeError();
       await c.put(key, buf, contentType);
       return { size: buf.length };
+    },
+    async putFile(key, path, contentType, maxBytes) {
+      const size = statSync(path).size;
+      if (maxBytes && size > maxBytes) throw new UploadTooLargeError();
+      await c.putFile(key, path, size, contentType);
+      return { size };
     },
     signedUrl: (key, ttlSec = 3600) => c.presignGet(key, Math.min(ttlSec, 7 * 86400)),
     async read(key, range) {

@@ -14,6 +14,9 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
 | R1323 | Publish through Create: `GET clips/:id/publish` hands the composer the rendered Media and the words (`publish-core.ts clipPrefill`), `/create?clip=<id>` sets it as the video and fills the caption/hook when the boxes are empty; the first save carries `clipId` (savePostSchema), `/api/posts` links `GeneratedClip.postId` (`attachClipToPost`, idempotent, quiet) and files the post in Content Memory with origin `clipper`. Reading clips (`clipsWithPosts`) is when a clip learns its post went out: status `published`, ClipEvent `published`, LearningEvent `clip_published` (deduped, dated at publish). `GET clips/:id/performance` reads the post's destinations from the latest TargetMetric rows (`platformPerformance`: unavailable is null, never 0; `performanceLine` is the one row sentence). Clip rows: Post this clip / Open post + the line. |
 | R1323 review | Numbers are the **sum** of a destination's TargetMetric deltas (`groupBy`, like the feature store), destinations taken down through Outlly are left out, and a summed 0 for a metric the platform reports late (`LAGGING`: YouTube shares) is unavailable, not zero. A `partial` post promotes the clip too and `performanceLine` names the failed destinations. A clip with a post keeps its cut (`updateClip` 409 `HAS_POST` for range/reframe/subtitle; words still editable) and cannot be discarded (`HAS_POST`; Discard hidden). `attachClipToPost` also refuses discarded/unrendered clips and a post whose video is not the clip's render (`media_mismatch`); `/api/posts` runs the attach first and files origin `clipper` only on a real link; Create drops `clipId` when a new file is chosen, keeps a `?rec=` origin alongside, and a clip that already has a post (409 `ALREADY_POSTED` + postId) opens that post; a clip whose post was deleted is unlinked and can be posted again. PerformanceLine has an error state and refetches on `updatedAt`. |
 | R1326 | Hardening: `retention-core.ts` + `retention.ts` (`sweepClipper` on the housekeeping slot: running jobs with no report for 7 days are cancelled as `abandoned`, transcripts go 90 days and suggested/rejected candidates 30 days after a job closes, 500 rows per table a run); `budget-core.ts` + `budget.ts` (per-user daily AI cap from the cost ledger, 30 calls / ₹40 by default, `CLIPPER_DAILY_CALLS` / `CLIPPER_DAILY_INR`; over it `POST jobs/:id/detect` runs the rule detector and answers `budget`); the review notes and sweep bounds below. |
+| R1361 | **Real clips.** Server-side render pipeline: `render-core.ts` (pure: the ffmpeg argument list, the filter graph for crop / moving crop / blur / split shots, the burned-in ASS subtitles, the checks on the finished file), `ffmpeg-run.ts` (one spawn with `-progress pipe:1`, a hard timeout, `nice` on Linux, a 4 KB stderr tail), `render.ts` (`renderClipNow`: claim, read the source through storage as a local path or a signed URL with HTTP ranges, ffprobe, auto framing, render in `os.tmpdir()`, judge the output, thumbnail from the rendered file, upload + Media row inside the storage quota, write `rendered` only while the clip still says what was rendered), `render-sweep.ts` (renders that lost their process go back in the queue, 3 attempts). `CLIP_RENDER` queue job, one render at a time per process. After detection the job moves to stage `render` and the top `settings.target` moments become clips (`auto`) that render on their own; the job reaches review when every one has settled. Schema: `GeneratedClip.aspect`, `renderProgress`, `renderPhase`, `renderAttempts`, `renderHeartbeatAt`, `auto`, `reframeNote`. Candidate ranges are fitted to whole sentences (`fitSentences`) and near-duplicates dropped (`nearSame`). `CLIPPER_OUT_LONG` (640..1920, default 1280) is the output's long side. |
+| R1361 cycle 3 | **Production safety.** `CLIPPER_RENDER_MODE` (`off` / `inline`) decides whether this process renders; `jobs.dispatchRender` is the one place a queued clip is sent. A memory guard for inline renders (below), one ffmpeg at a time per process across clip renders, probes and thumbnails (`lib/media/ffmpeg-gate.ts`), the render streamed to storage (`MAX_CLIP_BYTES` 150 MB), `-protocol_whitelist file,http,https,tcp,tls,crypto`, signed source URL for timeout + 300 s, URLs and paths stripped from stored stderr, a superseded or rejected render deleted at once, round-robin render line per creator (24 queued each). Cuts land only on sentence ends (a moment with no sentence end inside `maxSec` is dropped), and the no-AI detector (`momentWindows`) follows sentences, pauses and topic turns instead of fixed slices. |
+| R1362 | **Auto framing.** `auto-reframe-core.ts` (pure: faces -> shots, shot cuts, the window per stretch) + `auto-reframe.ts` (`autoShots`: samples frames through ffmpeg and finds faces) + `face/` (a port of pico, MIT; the cascade is read from disk once per process). Framing follows the faces it finds in each shot: it does not know who is speaking, so a two-up shot is framed as a split or a wide window, not switched on the voice. `reframe.mode = "auto"` asks for it; a failure falls back to the whole picture over a blurred copy (or a plain scale when the source is already the right shape) and says so in `reframeNote`. Analysis and the render run one after the other on the same half CPU, so the clip's render timeout includes the analysis budget (45 s). |
 | R1328 | Review fixes: a FAILED job keeps its transcript (it can be retried at its stage; nothing re-transcribes), queued jobs nobody started for 7 days are abandoned like quiet running ones (both hold a slot), every delete repeats its condition next to the ids (an approve or a retry between read and write is kept), abandon events are one `createMany` after the loop and the step takes `ABANDON_BATCH` (100) jobs; the budget counts AI detection **runs** (`detected` events, detector `ai`) instead of ledger rows, and a budget that cannot be read fails closed to the rules (`reason: unavailable`); Pip's queue cards show queued and failed, routing sends "the clipper is broken" to help; the scoped pulse (teammate, `?client=`) carries no workspace clipper counts and `GET /api/intelligence/pulse` narrows a scoped teammate; the Monday email's baseline links are absolute; the pulse-style Home renders the card once. |
 
 ## Files
@@ -22,9 +25,12 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
   `settingsOf` (clamps anything posted), `sourceProblem`, and the job **state machine** `nextState(cur, event)`:
   `queued -start-> running/transcribe -transcribed-> running/detect -detected-> ready/review -reviewed-> ready/done`,
   with `fail`, `retry`, `cancel`. A transition that is not in the table is a 409, never a silent overwrite.
-- `reframe-core.ts`: 9:16 maths. `drawFor(w, h, plan)` gives integer source and destination rectangles for a
-  1080x1920 canvas; `crop` slides a vertical window by `x`, `pillarbox` fits the whole picture over a blurred copy.
-  Speaker tracking is a v2 worker feature; nothing here claims it.
+- `reframe-core.ts`: framing maths for every aspect (`ASPECTS`, `outSize`). A `ReframePlan` is `auto` (faces, R1362),
+  `crop` (a window slid by `x`/`y`), `pillarbox` (the whole picture over a blurred copy) or `split` (two windows,
+  stacked for 9:16 and 1:1, side by side for 16:9; `SPLIT_ZOOM` 0.85, `SPLIT_Y` 0.35, `splitStacked(W, H)`, which the
+  preview and the renderer both read). `drawFor(w, h, plan, aspect)` gives integer source and destination rectangles
+  for the in-tab preview; `normalizeShots` makes a shot list cover the clip. Framing follows faces per shot: nothing
+  here knows who is speaking.
 - `candidates-core.ts`: deterministic scoring. `hook .3, selfContained .25, length .2, density .1, personal .15`.
   The personal part comes from the creator's own lifts (`lib/intelligence`, `hintsFor`) and is neutral (0.5) when
   there is no history. `rankCandidates` fits ranges to the settings, drops the lower of two that overlap > 30 %,
@@ -35,6 +41,10 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
 - `executor-core.ts`: the pure side of the tab executor. `BROWSER_MAX_SEC` (40 min: the browser decodes the whole
   soundtrack in memory), `browserProblem`, `screenOf(job)` (upload / processing / stalled / failed / review / done),
   `workingWords`, `stalledWords`, `clampRange`, `cuesWithin`, `clipFileName`.
+- `render-core.ts` / `render.ts` / `ffmpeg-run.ts` / `render-sweep.ts`: the render pipeline (R1361; see the round row).
+  Measured on the test video (30 s clip, blur + subtitles, the heaviest graph): 720x1280 at one thread peaks at
+  241 MiB and 0.62-0.95 CPU-s per clip second; 1080x1920 peaks at 335 MiB, too much beside a 320 MB Node heap in a
+  512 MB container. Defaults: `CLIPPER_OUT_LONG` 1280, `veryfast`, CRF 22, one thread.
 - `jobs.ts` (server-only): the service. Owner-scoped reads, idempotent `createJob` by `clientKey`, `moveJob` through
   the state machine with a conditional update, `saveTranscript` (words in either `{w,s,e}` or `{text,start,end}`
   shape), `detect` (Gemini through `AskJson` when allowed, else `ruleWindows`, said plainly in `detector`),
@@ -52,21 +62,80 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
 | `POST jobs/:id/candidates` | Cut by text `{ query }`. |
 | `GET/POST jobs/:id/clips` | Clips of a job; manual clip `{ start, end, title }`. |
 | `POST jobs/:id/cancel` | Cancel. |
-| `POST candidates/:id` | `{ action: approve | reject }`. |
+| `POST candidates/:id` | `{ action: approve | reject | render }`. Keep an approved clip, drop the moment, or render a preview clip of it. |
 | `GET/PATCH/DELETE clips/:id` | Read, edit, discard. |
-| `POST clips/:id/render` | `rendering`, `rendered { mediaId }` (owned video Media), `failed { error }`. |
-| `POST clips/:id/regenerate` | Redraft copy from the clip's words. |
-| `GET clips/:id/download` | The rendered Media view (409 until rendered). |
+| `POST clips/:id/render` | R1361 `{ action: "start" }`: queue a server render (202; 503 `NO_RENDERER` when this server has no ffmpeg). The in-tab executor's reports stay: `rendering`, `rendered { mediaId }` (owned video Media), `failed { error }`. |
+| `POST clips/:id/keep` | R1361 `{ kept }`: Keep (status `approved`) or un-keep a drafted clip; the same as `PATCH { status }`. |
+| `POST jobs/:id/render` | R1361 `{ action: "retry_failed" }`: every failed clip of the job goes back in the queue (202). |
+| `POST clips/:id/regenerate` | `{ what: "copy" | "moment" }` (default `copy`): redraft the words, or re-fit the range to whole sentences around the same point and render it again. |
+| `GET clips/:id/download` | The rendered Media view (409 until rendered); `?file=1` streams the file as an attachment. |
 | `GET clips/:id/events` | Audit trail. |
 | `GET clips/:id/publish` | R1323: `{ clip, media, prefill }` for Create (409 `NOT_RENDERED`, 409 `ALREADY_POSTED` + `postId`, 404 `NO_MEDIA`). |
 | `GET clips/:id/performance` | R1323: `{ clip, post, platforms[], line }`; summed deltas per destination; a metric the platform never gave is `null`. |
 
 ## Executor model
 
-The job table knows an `executor` (`browser` in v1, `worker` later). Hosting has no ffmpeg and 60 s functions, so
-v1 transcribes (`lib/client/captions.ts`) and renders (canvas + MediaRecorder) in the creator's tab and reports
-through `/stage` and `/render`. A job whose executor has not reported for 5 minutes is **stalled** and the screen
-offers to resume. Nothing in the data model changes when a worker takes over.
+The job table knows an `executor`: `browser` (the tab transcribes with `lib/client/captions.ts`, up to 40 minutes of
+video) or `worker`. **Rendering is always the server's** since R1361: the host runs ffmpeg, so clips are cut, framed,
+subtitled, encoded, uploaded and stored by `lib/clipper/render.ts` through the `CLIP_RENDER` queue job, one at a time
+per process. `JobView.renderer` is `server` or `none`; a server without ffmpeg promises nothing (no auto clips, and a
+render request answers 503 `NO_RENDERER`). A job whose executor has not reported for 5 minutes is **stalled** and the
+screen offers to resume; a render that lost its process is picked up by the sweep (`sweepRenders`, every tick: no
+heartbeat for 3 minutes -> back in the queue, 3 attempts, then `failed` with a plain reason).
+
+## Server render: mode, memory, quota (R1361 cycle 3)
+
+- **Mode.** `CLIPPER_RENDER_MODE=off|inline`. Unset means `off` when `NODE_ENV=production`, `inline` elsewhere.
+  `renderer()` is `none` when the mode is off or ffmpeg/ffprobe are missing, else `server`. With `none` nothing
+  queues or runs a render: detection ends at review (no auto clips), render routes answer 503 `NO_RENDERER`, and the
+  sweep fails any clip still waiting with a plain reason so none stays pending. `dispatchRender` in `jobs.ts` is
+  the only `enqueue("CLIP_RENDER")`, so a later `job` mode (a separate worker process) is one branch there.
+- **Why off in production.** Render metrics (last 24 h, 12-03): the web service idles at 370-440 MB of its 512 MB;
+  one render needs about 240 MB. Rendering inside the web process would take the site down, so production stays
+  `off` until renders run in their own process or the plan has the memory.
+- **Memory guard (inline, Linux only; a no-op where the files do not exist).** The working set is read from cgroup v2
+  (`memory.max`, `memory.current` less `inactive_file` from `memory.stat`), falling back to v1 (`limit_in_bytes`,
+  `usage_in_bytes`, `total_inactive_file`). Before ffmpeg starts: when limit - working set is below
+  `CLIPPER_MEM_NEED_MB` (default 300) the clip stays queued with "Waiting for server capacity" in `renderError`, no
+  attempt used, and after 15 minutes it fails ("This server does not have enough free memory to render clips.").
+  While ffmpeg runs, every 500 ms: over limit - 24 MB kills ffmpeg, the attempt fails "ran short of memory" and the
+  next attempt is one size smaller (long side 1280 -> 960 -> 854). ffmpeg gets `oom_score_adj` 1000 so the kernel
+  picks it, never node. The render ClipEvent stores the peak working set and ffmpeg's VmHWM (`mem`).
+- **One ffmpeg at a time.** `withFfmpeg` (a process-wide FIFO gate) wraps `probe()`, `thumbnail()` and every clip
+  render (including auto-framing), so a clip render never overlaps a video thumbnail or probe in the same process.
+  The gate is not re-entrant: never call `probe()` from inside a render.
+- **Quota.** A server render counts against storage bytes while the file exists, but not against the monthly upload
+  allowance (`UploadLedger` is bytes the creator uploaded per billing cycle; `reserveUpload(..., { upload: false })`
+  and no ledger row). A render that an edit supersedes, or the render of a rejected or discarded clip, is deleted
+  at once (file and row, `purgeMedia`) unless a post uses it.
+
+## Render worker (R1366)
+
+- **Mode `job`.** `CLIPPER_RENDER_MODE=job`: the web process never runs ffmpeg for a clip. `renderer()` is `server` when
+  `RENDER_API_KEY` and `RENDER_SERVICE_ID` are set (else `none`, with one warning naming the missing variable).
+  `dispatchRender` (and the `CLIP_RENDER` handler, as a second guard) only calls `requestWorker`; the clip is already
+  pending + queued in the database. Upload probes and thumbnails still run in the web process (they are small).
+- **Starting a worker** (`worker.ts requestWorker`, decisions in `worker-core.ts decide`). State is the Setting row
+  `clipper.worker` (`renderJobId`, `requestedAt`, `heartbeatAt`, `starts`). Heartbeat under 90 s: alive. A start
+  asked for under 4 minutes ago and no newer heartbeat: starting. A job requested under 46 minutes ago with no
+  heartbeat: the Render API is asked whether it still runs (unreadable counts as running). Caps: one live worker,
+  12 starts per rolling hour, 60 per UTC day (the money guard: Render bills per second). Otherwise the row is claimed
+  with a compare-and-set on its value, then `POST /v1/services/{RENDER_SERVICE_ID}/jobs`
+  `{startCommand: "sh scripts/clip-worker.sh", planId: CLIPPER_JOB_PLAN}` (15 s timeout); a failed call undoes the
+  claim. Errors are scrubbed (no URLs, paths, key or bearer).
+- **The worker** (`scripts/clip-worker.sh`, same image and env, 1 CPU / 2 GB): sets `CLIPPER_WORKER=1`,
+  `CLIPPER_RENDER_MODE=inline`, its own port (10001) and heap (768 MB; the job inherits the web's 320 MB and port
+  10000), `CLIPPER_OUT_LONG` from `CLIPPER_WORKER_OUT_LONG` (default 1920), database `connection_limit=3`; starts
+  `next start` on 127.0.0.1 (no db-sync, no cron scheduler; instrumentation starts no sweeper with `CLIPPER_WORKER=1`),
+  then POSTs `/api/internal/clipper/worker` (CRON_SECRET bearer) until it answers idle twice 20 s apart or 40 minutes
+  pass, clears its heartbeat (`?bye=1`) and exits. `timeout` caps the whole job at 45 minutes.
+- **The route** (404 outside the worker process, 401 without the bearer) calls `drainQueue`: heartbeat every 15 s;
+  queued clips of every owner (up to 24 each per round) go through `queueRender`, so the claim, memory guard, three
+  attempts, `settleClipJob` and events are the inline path's; each render's wall seconds are booked with
+  `recordCost` category `clip_render` for the clip's owner. `idle: true` = there was nothing to render.
+- **The sweep** (web, every tick): stalled renders go back to queued as before; queued clips and no worker on its way
+  -> `requestWorker("sweep")`.
+- A job runs the service's last successful build: deploy the code before switching the mode on.
 
 ## Hardening (R1326)
 
@@ -136,3 +205,4 @@ the abandon step is the only per-row loop and takes `ABANDON_BATCH` jobs a run.
 
 Candidates are never shown without a reason; the detector is named (`ai` or `rules`); the personal weight only
 moves a score when the creator's own history has a measured lift; copy is drafted from the transcript, not invented.
+- Test fixture `tests/fixtures/clip-e2e-transcript.json` (the real end-to-end transcript, a third-party podcast) is local-only and never pushed: without it round-1361-moments skips whole and round-1361-render skips only its 3 real-transcript tests.

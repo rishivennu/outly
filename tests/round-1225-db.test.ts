@@ -36,7 +36,7 @@ describe("R1225 ensurePlans settles", () => {
     expect(s).toContain("let settledAt = 0;");
     expect(s).toContain("const SETTLED_MS = 10 * 60_000;");
     expect(s).toContain('if (process.env.NODE_ENV === "production" && Date.now() - settledAt < SETTLED_MS) return Promise.resolve();');
-    expect(s).toContain("if (count > 0 && done === MIGRATION_KEYS.length) {\n    settledAt = Date.now();\n    return;\n  }");
+    expect(s).toContain("if (count > 0 && done === keys.length) {\n    settledAt = Date.now();\n    return;\n  }");
   });
 });
 

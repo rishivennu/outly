@@ -1,5 +1,5 @@
 import type { Cue } from "../captions/cues";
-import { joinWords, type Highlight, type Range, type Word } from "../captions/subtitle-engine";
+import { DEFAULT_SUBTITLE_RULES, joinWords, parseHighlights, type Highlight, type Range, type SubtitleRules, type Word } from "../captions/subtitle-engine";
 import { CANDIDATES_MAX, type ClipSettings } from "./settings-core";
 
 /**
@@ -58,7 +58,8 @@ const STORY_WORDS = /\b(when i|one day|years? ago|i remember|story|happened|back
 const TAKEAWAY_WORDS = /\b(so remember|the lesson|takeaway|in short|bottom line|that's why|which means|the point is)\b/i;
 const INSIGHT_WORDS = /\b(step|because|means|the reason|here's how|the way|works|rule|tip)\b|\d/i;
 
-export const wordsIn = (words: Word[], r: Range): Word[] => words.filter((w) => w.s >= r.start - 0.05 && w.e <= r.end + 0.05);
+// A word belongs to the range its middle falls in: the pads at both ends never pull in the word before or after.
+export const wordsIn = (words: Word[], r: Range): Word[] => words.filter((w) => (w.s + w.e) / 2 >= r.start && (w.s + w.e) / 2 <= r.end);
 export const textOf = (words: Word[], r: Range): string => joinWords(wordsIn(words, r));
 
 /** Score 0..1 for how the first seconds grab: a question, a number, "you", a hook word, each counts. */
@@ -123,6 +124,8 @@ export interface ScoreContext {
   words: Word[];
   settings: ClipSettings;
   hints?: PersonalHints;
+  /** Source length in seconds: a fitted range never runs past it. */
+  duration?: number;
 }
 
 /** Plain words for why a candidate ranks where it does, from its own scores. */
@@ -146,13 +149,101 @@ export function scoreCandidate(r: Range & { title?: string; why?: string }, sour
   const hook = hookScore(opening || text);
   const scores = scoreOf({ hook, selfContained: selfContainedScore(r, ctx.cues), length: lengthScore(dur, sweet), density: densityScore(ws.length, dur), personal: personalScore(ctx.hints ?? NO_HINTS, hook, dur) });
   const fallbackTitle = (text.split(/[.!?]/)[0] || "Moment").trim().split(/\s+/).slice(0, 8).join(" ");
-  const title = (r.title?.trim() || fallbackTitle || "Moment").slice(0, 80);
+  const title = (plainCopy(r.title ?? "") || fallbackTitle || "Moment").slice(0, 80);
   const own = reasonOf(scores, dur, sweet);
-  const reason = (r.why?.trim() ? `${r.why.trim().replace(/[.\s]+$/, "")}. ${own}` : own).slice(0, 300);
+  const why = plainCopy(r.why ?? "").replace(/[.\s]+$/, "");
+  const reason = (why ? `${why}. ${own.charAt(0).toUpperCase()}${own.slice(1)}` : own).slice(0, 300);
   return { start: r.start, end: r.end, kind: kindOf(text, source), title, reason, scores, score: scores.total, source };
 }
 
 const overlap = (a: Range, b: Range) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+
+/** Copy the creator reads carries no em or en dash: a range of numbers reads "to", any other dash becomes a comma. */
+export function plainCopy(t: string): string {
+  return t
+    .replace(/(\d)\s*[\u2013\u2014]\s*(\d)/g, "$1 to $2")
+    .replace(/\s*[\u2013\u2014]+\s*/g, ", ")
+    .replace(/,\s*([,.!?;:])/g, "$1")
+    .replace(/^[,\s]+/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+const stem = (w: string) => w.slice(0, 5);
+/** The words of a title or reason that say what the moment is about (no filler, no short words), as stems. */
+export function copyWords(t: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of t.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w.length >= 4 && !STOP.has(w) && !COPY_STOP.has(w)) out.add(stem(w));
+  return out;
+}
+/** Words a model uses about any moment; they say nothing about which one. */
+const COPY_STOP = new Set("moment clip clips video viewers viewer audience gives shows explains shares makes turns opens offers reason reasons immediate strong clear simple real vivid specific powerful framing frames reframes proves proving".split(" "));
+
+/**
+ * A model's title and reason describe words it read somewhere in the transcript; they belong on a range only when
+ * those words are spoken inside it: half of the reason's telling words in the range's own text, or half of the
+ * title's and a third of the reason's. A title is often a summary in words nobody said, the reason rarely is.
+ */
+export function copyFits(copy: { title?: string; why?: string }, text: string): boolean {
+  const own = copyWords(text);
+  const share = (set: Set<string>) => {
+    if (!set.size) return null;
+    let n = 0;
+    for (const w of set) if (own.has(w)) n++;
+    return n / set.size;
+  };
+  const t = share(copyWords(copy.title ?? ""));
+  const w = share(copyWords(copy.why ?? ""));
+  if (t === null && w === null) return true;
+  if (w === null) return t !== null && t >= 0.5;
+  return w >= 0.5 || (t !== null && t >= 0.5 && w >= 0.34);
+}
+
+/** "right", "and", "so", "but", "because", "or": the first word of a clip must not carry on the clause before it. */
+const CONNECTIVE = /^(right|and|so|but|because|or)[,.!?]*$/i;
+const TAG = /^right[,.!?]*$/i;
+/** A gap between two words this long is a real pause: a clip may open after it. */
+/** Two moments share less than this many seconds and still count as different moments. */
+export const TAKEN_OVERLAP_SEC = 0.5;
+
+/** The first moment of `pool` (best first) that still fits once re-fitted and overlaps none of `taken`. */
+export function nextMoment<T extends Range>(pool: readonly T[], taken: readonly Range[], fit: (r: Range) => Range | null): { from: T; range: Range } | null {
+  for (const p of pool) {
+    const range = fit(p);
+    if (range && !taken.some((t) => overlap(t, range) > TAKEN_OVERLAP_SEC)) return { from: p, range };
+  }
+  return null;
+}
+
+export const START_PAUSE = 0.35;
+const endsWord = (w: Word) => SENTENCE_END.test(w.w.trim());
+
+/**
+ * R1361 cycle 4: a clip opens after a sentence end or a real pause in the word timings (START_PAUSE), never on a
+ * connective that carries on the clause before: "right" needs a sentence end before it, "and", "so", "but", "because"
+ * and "or" a sentence end or a pause as long as one (SENTENCE_GAP). When the fitted start is not clean the
+ * start moves back to the nearest clean word if the clip stays within maxSec; otherwise the moment is dropped (null).
+ * Without word timings the range is left as it is.
+ */
+export function cleanStart(r: Range, words: Word[], maxSec: number): Range | null {
+  const ws = words.filter((w) => w.e > w.s).slice().sort((a, b) => a.s - b.s);
+  // The first word the clip plays: the pad before it is a few hundredths, so a word that ends there is not it.
+  let i = ws.findIndex((w) => (w.s + w.e) / 2 >= r.start);
+  if (i < 0 || !ws.length) return r;
+  const clean = (k: number) => {
+    if (k === 0) return true;
+    const prev = ws[k - 1];
+    if (endsWord(prev)) return true;
+    if (TAG.test(ws[k].w)) return false;
+    return ws[k].s - prev.e >= (CONNECTIVE.test(ws[k].w) ? SENTENCE_GAP : START_PAUSE);
+  };
+  if (clean(i)) return r;
+  while (i > 0 && !clean(i)) i--;
+  const prevEnd = i > 0 ? ws[i - 1].e : 0;
+  const start = Math.round(Math.max(0, ws[i].s - Math.min(HEAD_ROOM, Math.max(0, ws[i].s - prevEnd))) * 100) / 100;
+  if (r.end - start > maxSec) return null;
+  return { start, end: r.end };
+}
 
 /**
  * Fit the ranges to the settings (too short dropped, too long trimmed at the last line end that fits), score them,
@@ -163,23 +254,209 @@ export function rankCandidates(ranges: (Range & { title?: string; why?: string; 
   const fitted: (Range & { title?: string; why?: string; source: "ai" | "text" | "manual" })[] = [];
   for (const r of ranges) {
     if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue;
-    let end = r.end;
-    if (end - r.start > maxSec) {
-      const limit = r.start + maxSec;
-      const edge = ctx.cues.filter((c) => c.end <= limit && c.end - r.start >= minSec).map((c) => c.end);
+    // R1361: a moment the detector picked opens on a sentence start and closes on a sentence end (with a breath of
+    // room for the last word); a hand-set range is the creator's and stays as set, only trimmed to the longest clip.
+    const fit = r.source === "manual" ? { start: r.start, end: r.end } : fitSentences(r, ctx.cues, minSec, maxSec, ctx.duration);
+    const f = fit && r.source !== "manual" && ctx.words.length ? cleanStart(fit, ctx.words, maxSec) : fit;
+    if (!f) continue;
+    let end = f.end;
+    if (end - f.start > maxSec) {
+      const limit = f.start + maxSec;
+      const edge = ctx.cues.filter((c) => c.end <= limit && c.end - f.start >= minSec).map((c) => c.end);
       end = edge.length ? Math.max(...edge) : limit;
     }
-    if (end - r.start < minSec) continue;
-    fitted.push({ start: Math.round(r.start * 100) / 100, end: Math.round(end * 100) / 100, title: r.title, why: r.why, source: r.source ?? "ai" });
+    if (end - f.start < minSec) continue;
+    const range = { start: Math.round(f.start * 100) / 100, end: Math.round(end * 100) / 100 };
+    // The detector's words travel with its range. When fitting moved the range off more than half of what the detector
+    // picked, or the words describe talk that is not inside it, they are not this range's words: its own text titles it.
+    const kept = r.source === "manual" || (overlap(range, r) >= 0.5 * Math.max(0.01, r.end - r.start) && (!ctx.words.length || copyFits(r, textOf(ctx.words, range))));
+    fitted.push({ ...range, title: kept ? r.title : undefined, why: kept ? r.why : undefined, source: r.source ?? "ai" });
   }
   const scored = fitted.map((r) => scoreCandidate(r, r.source, ctx)).sort((a, b) => b.score - a.score || a.start - b.start);
   const kept: Omit<ScoredCandidate, "rank">[] = [];
+  const bags = new Map<object, Set<string>>();
+  const bag = (c: Range) => {
+    let b = bags.get(c);
+    if (!b) bags.set(c, (b = new Set(textOf(ctx.words, c).toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((w) => w.length > 2))));
+    return b;
+  };
   for (const c of scored) {
-    const clash = kept.some((k) => overlap(k, c) / Math.min(k.end - k.start, c.end - c.start) > 0.3);
+    const clash = kept.some((k) => overlap(k, c) / Math.min(k.end - k.start, c.end - c.start) > 0.3 || nearSame(bag(k), bag(c)));
     if (!clash) kept.push(c);
     if (kept.length >= CANDIDATES_MAX) break;
   }
   return kept.map((c, i) => ({ ...c, rank: i + 1 }));
+}
+
+/** Two moments that say nearly the same words (a point the speaker makes twice): only the better one stays. */
+export function nearSame(a: Set<string>, b: Set<string>, limit = 0.8): boolean {
+  if (a.size < 8 || b.size < 8) return false;
+  let both = 0;
+  for (const w of a) if (b.has(w)) both++;
+  return both / (a.size + b.size - both) >= limit;
+}
+
+const SENTENCE_END = /[.!?\u2026\u0964\u0965]["')\]]*$/;
+/** A pause this long between two lines ends a sentence too (transcripts without punctuation). */
+export const SENTENCE_GAP = 0.8;
+/** Room after the last word so it is not clipped, and before the first one. */
+export const TAIL_ROOM = 0.4;
+export const HEAD_ROOM = 0.1;
+
+/**
+ * R1361: snap a range to whole sentences, or drop it. The start moves back to the start of the sentence it falls in
+ * (at most 8 s back; a sentence that began earlier than that is skipped and the clip opens on the next one), the end
+ * moves forward to the end of the sentence it falls in, then on to later sentence ends while the clip is shorter than
+ * minSec. When no sentence end fits inside maxSec the answer is null: the moment is dropped, never cut mid-sentence.
+ * Without any sentence signal (no punctuation, no pauses) every line edge counts. A short pad is added at both ends
+ * inside the silence around the lines (never into the next line); when the pads would pass maxSec they shrink, the
+ * words never do.
+ */
+export function fitSentences(r: Range, cues: Cue[], minSec: number, maxSec: number, duration = Infinity): Range | null {
+  const list = cues.filter((c) => c.end > c.start).slice().sort((a, b) => a.start - b.start);
+  if (!list.length) return { start: r.start, end: r.end };
+  const marked = (i: number) => SENTENCE_END.test(list[i].text.trim()) || i === list.length - 1 || list[i + 1].start - list[i].end >= SENTENCE_GAP;
+  // A transcript with no punctuation and no pauses says nothing about sentences: its line edges are the best there is.
+  const known = list.some((_, i) => i < list.length - 1 && marked(i));
+  const endsSentence = (i: number) => !known || marked(i);
+  // the first line that overlaps the start, else the next one
+  const origin = list.findIndex((c) => c.end > r.start + 0.05);
+  if (origin < 0) return null;
+  let a = origin;
+  while (a > 0 && !endsSentence(a - 1) && list[origin].start - list[a - 1].start <= 8) a--;
+  if (a > 0 && !endsSentence(a - 1)) {
+    let k = origin + 1;
+    while (k < list.length && !endsSentence(k - 1)) k++;
+    if (k >= list.length) return null;
+    a = k;
+  }
+  const start = list[a].start;
+  const fits = (i: number) => list[i].end - start <= maxSec;
+  // the last line that overlaps the end, then on to the end of its sentence
+  let e = list.length - 1;
+  while (e > a && list[e].start >= r.end - 0.05) e--;
+  while (!endsSentence(e) && e + 1 < list.length && fits(e + 1)) e++;
+  if (!endsSentence(e) || !fits(e)) {
+    let k = e;
+    while (k > a && (!fits(k) || !endsSentence(k))) k--;
+    if (!endsSentence(k) || !fits(k)) return null;
+    e = k;
+  }
+  while (list[e].end - start < minSec) {
+    let k = e + 1;
+    while (k < list.length && fits(k) && !endsSentence(k)) k++;
+    if (k >= list.length || !fits(k)) break;
+    e = k;
+  }
+  const prevEnd = a > 0 ? list[a - 1].end : 0;
+  const nextStart = e + 1 < list.length ? list[e + 1].start : Number.isFinite(duration) ? duration : list[e].end + TAIL_ROOM;
+  let s0 = Math.max(0, start - Math.min(HEAD_ROOM, Math.max(0, start - prevEnd)));
+  let e0 = Math.min(Number.isFinite(duration) ? duration : Infinity, list[e].end + Math.min(TAIL_ROOM, Math.max(0, nextStart - list[e].end - 0.05)));
+  if (e0 - s0 > maxSec) {
+    s0 = Math.min(start, Math.max(s0, e0 - maxSec));
+    e0 = Math.min(e0, s0 + maxSec);
+  }
+  return { start: Math.round(s0 * 100) / 100, end: Math.round(e0 * 100) / 100 };
+}
+
+const STOP = new Set(
+  "the a an and or but so of to in on at for with is are was were be been being it its it's this that these those i i'm you you're we they he she my your our their me us them not no do does did have has had just very really like what when where how why who which there here then than also can will would could should about into from up down out over more most some any all if because as by get got go going know think thing things one way well yeah okay ok right now".split(" "),
+);
+/** A pause this long between sentences is a change of topic. */
+export const TOPIC_GAP = 1.5;
+
+export interface Sentence {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** The transcript as sentences (lines joined up to each sentence end), or null when it carries no sentence signal at all. */
+export function sentencesOf(cues: Cue[]): Sentence[] | null {
+  const list = cues.filter((c) => c.end > c.start).slice().sort((a, b) => a.start - b.start);
+  const marked = (i: number) => SENTENCE_END.test(list[i].text.trim()) || i === list.length - 1 || list[i + 1].start - list[i].end >= SENTENCE_GAP;
+  if (!list.some((_, i) => i < list.length - 1 && marked(i))) return list.length === 1 ? [{ start: list[0].start, end: list[0].end, text: list[0].text.trim() }] : null;
+  const out: Sentence[] = [];
+  let from = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (!marked(i)) continue;
+    out.push({ start: list[from].start, end: list[i].end, text: list.slice(from, i + 1).map((c) => c.text.trim()).join(" ") });
+    from = i + 1;
+  }
+  return out;
+}
+
+function bagOf(text: string): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const w of text.toLowerCase().split(/[^\p{L}\p{N}']+/u)) if (w.length > 2 && !STOP.has(w)) m.set(w, (m.get(w) ?? 0) + 1);
+  return m;
+}
+
+function cosine(a: Map<string, number>, b: Map<string, number>): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (const [k, v] of a) {
+    na += v * v;
+    const o = b.get(k);
+    if (o) dot += v * o;
+  }
+  for (const v of b.values()) nb += v * v;
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+function merged(bags: Map<string, number>[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const b of bags) for (const [k, v] of b) m.set(k, (m.get(k) ?? 0) + v);
+  return m;
+}
+
+/**
+ * R1361 cycle 3: the no-AI detector. Moments are runs of whole sentences that end where the talk itself turns: at a
+ * pause, or where the words before and after stop overlapping (lexical cohesion, three sentences either side). A
+ * moment never runs across a change of topic, so its length follows the content; a stretch that has no sentence
+ * end inside [minSec, maxSec] gives no moment (fewer moments, never slices). No sentence signal at all = none.
+ */
+export function momentWindows(cues: Cue[], s: Pick<ClipSettings, "minSec" | "maxSec" | "platforms">, cap = 60): Highlight[] {
+  const sents = sentencesOf(cues);
+  if (!sents?.length) return [];
+  const bags = sents.map((x) => bagOf(x.text));
+  const K = 3;
+  const coh = sents.map((_, i) => (i === sents.length - 1 ? 0 : cosine(merged(bags.slice(Math.max(0, i - K + 1), i + 1)), merged(bags.slice(i + 1, i + 1 + K)))));
+  const words = (from: number, to: number) => merged(bags.slice(from, to)).size;
+  const gapAfter = (i: number) => (i + 1 < sents.length ? sents[i + 1].start - sents[i].end : Infinity);
+  // A topic turns after sentence i: a long pause, or nothing in common between the sentences around it.
+  const turns = (i: number) => i + 1 >= sents.length || gapAfter(i) >= TOPIC_GAP || (coh[i] < 0.05 && words(Math.max(0, i - K + 1), i + 1) >= 4 && words(i + 1, i + 1 + K) >= 4);
+  const sweet = sweetSpot(s);
+  const all: Highlight[] = [];
+  let a = 0;
+  while (a < sents.length) {
+    let best = -1;
+    let bestScore = Infinity;
+    let stop = -1;
+    for (let b = a; b < sents.length; b++) {
+      const len = sents[b].end - sents[a].start;
+      if (len > s.maxSec) break;
+      if (len >= s.minSec) {
+        // Lower is better: a turn of topic, then a pause, then low overlap with what follows; length only breaks ties.
+        const score = (turns(b) ? -1 : 0) + (gapAfter(b) >= SENTENCE_GAP ? -0.2 : 0) + coh[b] + (0.05 * Math.abs(len - sweet)) / sweet;
+        if (score < bestScore) (bestScore = score), (best = b);
+      }
+      if (turns(b)) {
+        stop = b;
+        break;
+      }
+    }
+    if (best < 0) {
+      a = stop >= 0 ? stop + 1 : a + 1;
+      continue;
+    }
+    all.push({ start: sents[a].start, end: sents[best].end, title: sents[a].text.split(/\s+/).slice(0, 8).join(" "), why: "" });
+    a = best + 1;
+  }
+  if (all.length <= cap) return all;
+  const step = all.length / cap;
+  return Array.from({ length: cap }, (_, k) => all[Math.min(all.length - 1, Math.floor(k * step))]);
 }
 
 /**
@@ -215,3 +492,59 @@ export function widen(r: Range, cues: Cue[], minSec: number, maxSec: number, dur
 
 /** The AI's picks as ranges (titles and reasons kept). */
 export const fromHighlights = (hs: Highlight[]) => hs.map((h) => ({ start: h.start, end: h.end, title: h.title, why: h.why, source: "ai" as const }));
+
+const sec2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+
+/**
+ * R1361 cycle 4: the clipper's moment prompt. The lines are numbered and timed in plain seconds, and the model answers
+ * with line NUMBERS plus the opening words it read: copying a number is something a model does reliably, turning
+ * "00:04:32,700" into seconds over two hundred lines is not (the real run put every title 30 to 100 s before its talk).
+ */
+export function momentPrompt(cues: Cue[], h: SubtitleRules["highlights"]) {
+  const lines = cues.map((c, i) => `${i + 1} | ${sec2(c.start)}-${sec2(c.end)} | ${c.text.replace(/\s+/g, " ").trim()}`).join("\n");
+  return {
+    system: "You are a short-form video editor. You read a numbered transcript and pick the moments worth cutting into their own clip: a strong hook, a surprising fact, a punchline, a clear takeaway. Each moment must make sense on its own without what came before.",
+    prompt: `Pick up to ${h.count} moments from this video. Each must be ${h.minSec} to ${h.maxSec} seconds long (line times are in seconds), run from the start of one line to the end of a later line, and not overlap another pick.
+Return JSON {"clips":[{"from": first line number, "to": last line number, "quote": "the first 6 words of line 'from', copied exactly", "title": "4 to 8 word label for what is said in these lines", "why": "one plain sentence on why it works"}]}, best first. Title and why describe only what is said between line 'from' and line 'to'. No dashes.
+
+Lines (number | start-end seconds | words):
+${lines}`,
+  };
+}
+
+const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * The model's answer to momentPrompt as ranges, its words kept on each. Line numbers are read first (the quote picks
+ * the right line when the number is off by a few); an answer in seconds still works and goes through the same checks
+ * as before (parseHighlights: clamp, snap, length, no overlap, count).
+ */
+export function parseMoments(raw: unknown, cues: Cue[], duration: number, h: SubtitleRules["highlights"]): Highlight[] {
+  const list: unknown[] = Array.isArray((raw as { clips?: unknown })?.clips) ? ((raw as { clips: unknown[] }).clips) : Array.isArray(raw) ? raw : [];
+  const n = cues.length;
+  const texts = cues.map((c) => norm(c.text));
+  const lineOf = (num: unknown, quote: string) => {
+    const k = typeof num === "number" ? num : typeof num === "string" && /^\s*\d+\s*$/.test(num) ? Number(num) : NaN;
+    const q = norm(quote).split(" ").slice(0, 4).join(" ");
+    const has = (i: number) => !!q && (texts[i].startsWith(q) || (texts[i] + " " + (texts[i + 1] ?? "")).includes(q));
+    if (Number.isInteger(k) && k >= 1 && k <= n && (!q || has(k - 1))) return k - 1;
+    if (q) {
+      let best = -1;
+      for (let i = 0; i < n; i++) if (has(i) && (best < 0 || Math.abs(i - (k - 1)) < Math.abs(best - (k - 1)))) best = i;
+      if (best >= 0) return best;
+    }
+    return Number.isInteger(k) && k >= 1 && k <= n ? k - 1 : -1;
+  };
+  const asTimes = list.map((x) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    if (n && o.from !== undefined && o.to !== undefined) {
+      const a = lineOf(o.from, String(o.quote ?? ""));
+      const span = Number(o.to) - Number(o.from);
+      const b = a >= 0 && Number.isFinite(span) ? Math.min(n - 1, a + Math.max(0, Math.round(span))) : -1;
+      if (a >= 0 && b >= a) return { start: cues[a].start, end: cues[b].end, title: o.title, why: o.why };
+      return { start: NaN, end: NaN };
+    }
+    return { start: o.start, end: o.end, title: o.title, why: o.why };
+  });
+  return parseHighlights({ clips: asTimes }, cues, duration, { ...DEFAULT_SUBTITLE_RULES, highlights: h });
+}

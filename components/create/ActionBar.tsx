@@ -120,7 +120,8 @@ export function barState(i: BarInput): BarState {
       ...flat,
       note: goBlock ?? activity ?? ready,
       buttons: [
-        ...(i.hasDraft ? [{ id: "save" as const, label: "Save draft", primary: false, ...save }] : []),
+        // R1364: Save draft sits beside Continue as soon as there is a video to save (the save waits for the upload).
+        ...(i.hasDraft || i.hasMedia ? [{ id: "save" as const, label: "Save draft", primary: false, ...save }] : []),
         { id: "continue", label: i.moving ? "Opening your story" : "Continue to Your Story", primary: true, disabled: !!goBlock || !!i.moving, hint: goBlock, loading: !!i.moving },
       ],
     };
@@ -198,26 +199,29 @@ const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: C
  * two never stack and never leave a gap. The assistant drawer opens over both.
  */
 export function ActionBar({ state, saveLabel, mode, onAction, className, fill, pip }: Props) {
-  const btn = "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm";
+  // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
+  const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm";
   return (
     <div role="region" aria-label="Post actions" className={cn("sticky bottom-[var(--sa-float)] z-30 mt-6 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)] lg:bottom-4", pip && "max-xl:mt-[70px]", className)}>
       {/* 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it. */}
       {pip && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
-      <div className={cn("glass-strong mx-auto w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "max-w-none sm:flex sm:items-center sm:gap-3 sm:pl-4" : "max-w-3xl")}>
+      <div className={cn("glass-strong mx-auto w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "max-w-none sm:flex sm:items-center sm:gap-3 sm:rounded-[28px] sm:pl-5" : "max-w-3xl")}>
         {state.note && (
           <p id="bar-note" className={cn("px-2.5 pb-1.5 pt-1 text-xs leading-snug text-muted-foreground", fill && "sm:min-w-0 sm:flex-1 sm:p-0 sm:text-[13px]")} aria-live="polite">
             {state.note}
           </p>
         )}
-        <div className={cn("grid gap-1.5", GRID[state.buttons.length] ?? GRID[3], fill && "sm:ml-auto sm:flex sm:shrink-0")}>
+        <div className={cn("grid gap-1.5", fill && state.buttons.length === 2 ? "grid-cols-[auto_minmax(0,1fr)]" : (GRID[state.buttons.length] ?? GRID[3]), fill && "sm:ml-auto sm:flex sm:shrink-0 sm:gap-2")}>
           {state.buttons.map((b) => {
             const on = b.primary;
             const Icon = b.loading ? Loader2 : b.id === "mode" && mode === "schedule" ? Send : b.id === "save" && saveLabel === "Saving" ? Loader2 : ICON[b.id];
             const text = b.id === "save" ? saveLabel : b.label;
             return (
-              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, fill && "sm:px-5")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} aria-describedby={b.hint && on ? "bar-note" : undefined}>
-                <Icon className={cn("h-4 w-4", Icon === Loader2 && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, fill && !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} aria-describedby={b.hint && on ? "bar-note" : undefined}>
+                {/* The forward arrow reads after its words; every other icon leads. */}
+                {!(b.id === "continue" && Icon === ArrowRight) && <Icon className={cn("h-4 w-4 shrink-0", Icon === Loader2 && "animate-spin motion-reduce:animate-none", fill && !on && Icon !== Loader2 && "max-[379px]:hidden")} aria-hidden="true" />}
                 <span className="max-w-full truncate">{text}</span>
+                {b.id === "continue" && Icon === ArrowRight && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
               </Button>
             );
           })}

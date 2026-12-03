@@ -18,6 +18,8 @@ import type { AdminRole } from "@/lib/admin/perms";
 import { CATEGORY_LABEL, HISTORY_WORD, LIVE_CATEGORIES, LIVE_MAX_TEXT, LIVE_PRIORITIES, NOTE_MAX, STATUS_WORD, fmtDuration, mergeLive, receipt, staffSysLine, type LiveCategory, type Receipt, type SessionStatus, type WireMsg } from "@/lib/support/live-core";
 import type { analytics, detail, queue, QueueFilter, QueueRow, QueueSort } from "@/lib/support/live";
 import { cn } from "@/lib/utils";
+import { refreshPhotos, type WirePhoto } from "@/lib/support/attachments-core";
+import { PhotoGrid, PhotoViewer, photoLinks } from "@/components/support/ChatPhotos";
 
 /**
  * R1184 Live Assist console: the queue, one chat, and who the customer is, side by side on a desk and one at a
@@ -37,7 +39,7 @@ import { cn } from "@/lib/utils";
 
 type QueueData = Awaited<ReturnType<typeof queue>> & { away: boolean; analytics: Awaited<ReturnType<typeof analytics>> | null; vapidPublicKey: string | null; pushDevices: number };
 type Detail = Awaited<ReturnType<typeof detail>>;
-type Msg = { key: string; sid?: string; seq?: number; cid?: string; pending?: boolean; failed?: boolean; role: WireMsg["role"]; text: string; author: string | null; at: string };
+type Msg = { key: string; sid?: string; seq?: number; cid?: string; pending?: boolean; failed?: boolean; role: WireMsg["role"]; text: string; author: string | null; at: string; photos?: WirePhoto[] };
 
 const IDLE_STOP = 30 * 60_000;
 const Q_FAST = 6_000;
@@ -112,7 +114,7 @@ const newCid = () => {
     return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
   }
 };
-const toMsg = (m: WireMsg): Msg => ({ key: m.id, sid: m.id, seq: m.seq ?? undefined, cid: m.cid ?? undefined, role: m.role, text: m.text, author: m.author, at: m.at });
+const toMsg = (m: WireMsg): Msg => ({ key: m.id, sid: m.id, seq: m.seq ?? undefined, cid: m.cid ?? undefined, role: m.role, text: m.text, author: m.author, at: m.at, ...(m.photos?.length ? { photos: m.photos } : {}) });
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const initials = (name: string) =>
   name
@@ -330,7 +332,10 @@ function dayWord(iso: string) {
 }
 
 /** One message. Text is always rendered as text (React escapes it), never as HTML. */
-function Line({ m, r, customer, onRetry }: { m: Msg; r: Receipt | null; customer: string; onRetry: (m: Msg) => void }) {
+const PHOTO_LABELS = { close: "Close photo", prev: "Previous photo", next: "Next photo", broken: "This photo could not be loaded" };
+const photoAlt = (who: string) => (i: number, n: number) => `Photo from ${who}, ${i} of ${n}`;
+
+function Line({ m, r, customer, onRetry, onPhoto, onRefresh }: { m: Msg; r: Receipt | null; customer: string; onRetry: (m: Msg) => void; onPhoto: (i: number) => void; onRefresh: (ids: string[]) => Promise<void> }) {
   // Automated lines (joined, handed back, transferred) are the console talking, so they read as a quiet
   // centred note with a dashed edge, never as anybody's message.
   if (m.role === "system")
@@ -357,6 +362,7 @@ function Line({ m, r, customer, onRetry }: { m: Msg; r: Receipt | null; customer
           (m.pending || m.failed) && "opacity-70",
         )}
       >
+        {m.photos?.length ? <div className={cn(m.text && "mb-1.5")}><PhotoGrid photos={m.photos} alt={photoAlt(who)} broken={PHOTO_LABELS.broken} onOpen={onPhoto} onRefresh={onRefresh} /></div> : null}
         {m.text}
       </div>
       {R &&
@@ -642,6 +648,12 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   const [d, setD] = useState<Detail | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [photoView, setPhotoView] = useState<{ key: string; index: number } | null>(null);
+  // R1365: photo links last 15 minutes; one that fails to load asks for fresh ones once.
+  const refreshLinks = useCallback(async (key: string, ids: string[]) => {
+    const fresh = await photoLinks({ ids, admin: true });
+    if (fresh.length) setMsgs((x) => x.map((m) => (m.key === key && m.photos ? { ...m, photos: refreshPhotos(m.photos, fresh) } : m)));
+  }, []);
   const [dErr, setDErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -820,6 +832,7 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     setD(null);
     setInfo(null);
     setMsgs([]);
+    setPhotoView(null);
     setDErr(null);
     setDrawer(false);
     setConfirm(false);
@@ -1378,10 +1391,16 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
                             <span className="h-px flex-1 bg-border" aria-hidden />
                           </li>
                         )}
-                        <Line m={m} customer={name} onRetry={(x) => void send(x)} r={m.role === "agent" && (m.pending || m.failed || i === lastAgent) ? receipt(m, d.receipts) : null} />
+                        <Line m={m} customer={name} onRetry={(x) => void send(x)} onPhoto={(k) => setPhotoView({ key: m.key, index: k })} onRefresh={(ids) => refreshLinks(m.key, ids)} r={m.role === "agent" && (m.pending || m.failed || i === lastAgent) ? receipt(m, d.receipts) : null} />
                       </Fragment>
                     ))}
                   </ol>
+                  {(() => {
+                    const pm = photoView ? msgs.find((x) => x.key === photoView.key) : undefined;
+                    if (!pm?.photos?.length || !photoView) return null;
+                    const who = pm.role === "user" ? name : pm.author || "Specialist";
+                    return <PhotoViewer photos={pm.photos} index={photoView.index} alt={photoAlt(who)} labels={PHOTO_LABELS} onClose={() => setPhotoView(null)} onRefresh={(ids) => refreshLinks(pm.key, ids)} />;
+                  })()}
                   {d.typing && (
                     <p className="mt-3 flex items-center gap-2 px-1 text-[12px] text-muted-foreground" role="status">
                       <span className="flex items-center gap-1" aria-hidden>

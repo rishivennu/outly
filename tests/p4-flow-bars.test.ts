@@ -23,7 +23,9 @@ describe("item 2: one action bar on Steps 1 and 2", () => {
     expect(s.buttons.map((b) => b.label)).toEqual(["Save draft", "Continue to Your Story"]);
     expect(s.buttons.every((b) => !b.disabled)).toBe(true);
     expect(s.note).toBeNull();
-    expect(ids(barState({ ...base, step: "video", hasDraft: false }))).toEqual(["continue"]);
+    // R1364: Save draft shows once there is a video, draft or not; an empty Step 1 has only Continue.
+    expect(ids(barState({ ...base, step: "video", hasDraft: false }))).toEqual(["save", "continue"]);
+    expect(ids(barState({ ...base, step: "video", hasDraft: false, hasMedia: false }))).toEqual(["continue"]);
   });
   test("Step 2 before a caption: Continue is the only disabled button and the note asks for the caption", () => {
     const s = barState({ ...base, step: "story", hasCaption: false });

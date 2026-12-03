@@ -66,7 +66,8 @@ describe("B4 one action bar", () => {
     expect(barState({ ...base, step: "launch", mode: "schedule", launching: true, targets: ["youtube"] }).buttons[2].label).toBe("Scheduling");
   });
   test("Phase 4: Steps 1 and 2 use the same one-Continue bar", () => {
-    expect(barState(base).buttons.map((b) => b.id)).toEqual(["continue"]);
+    // R1364: Step 1 also offers Save draft once there is a video; Continue is still the one lit button.
+    expect(barState(base).buttons.filter((b) => b.primary).map((b) => b.id)).toEqual(["continue"]);
     expect(barState({ ...base, step: "story" }).buttons.filter((b) => b.primary).map((b) => b.id)).toEqual(["continue"]);
   });
   test("publishLabel and the schedule time rule", () => {
@@ -219,7 +220,7 @@ describe("B1 layout and B2G rail", () => {
   const rail = src("components/create/JourneyRail.tsx");
   const lp = src("components/create/LaunchPanel.tsx");
   test("1170: one horizontal step progress on top replaces the side rail", () => {
-    expect(ws).toContain("<StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={railStatus}");
+    expect(ws).toContain("<StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus}");
     expect(ws).not.toContain("<JourneyRail");
     expect(rail).not.toContain("<img");
   });

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { env } from "../env";
+import { withFfmpeg } from "./ffmpeg-gate";
 
 const run = promisify(execFile);
 
@@ -42,11 +43,11 @@ export interface ProbeResult {
 export async function probe(path: string): Promise<ProbeResult | null> {
   const { ffprobe } = await ffmpegTools();
   if (!ffprobe) return null;
-  const { stdout } = await run(
+  const { stdout } = await withFfmpeg(() => run(
     ffprobe,
     ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name:format=duration", "-of", "json", path],
     { timeout: 30_000, windowsHide: true },
-  );
+  ));
   const j = JSON.parse(stdout);
   const s = j.streams?.[0] ?? {};
   return { duration: Number(j.format?.duration) || undefined, width: s.width, height: s.height, codec: s.codec_name };
@@ -55,9 +56,9 @@ export async function probe(path: string): Promise<ProbeResult | null> {
 export async function thumbnail(input: string, output: string, atSec = 1): Promise<boolean> {
   const { ffmpeg } = await ffmpegTools();
   if (!ffmpeg) return false;
-  await run(ffmpeg, ["-y", "-ss", String(atSec), "-i", input, "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", output], {
+  await withFfmpeg(() => run(ffmpeg, ["-y", "-ss", String(atSec), "-i", input, "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", output], {
     timeout: 60_000,
     windowsHide: true,
-  });
+  }));
   return true;
 }

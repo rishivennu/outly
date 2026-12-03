@@ -10,6 +10,9 @@ export function startSweeper(intervalMs = 15_000) {
       await sweepDuePosts();
       // Lost work and parked retries come back here too (claims are conditional, so parallel sweepers act once).
       await requeueStuckTargets();
+      // R1361 cycle 4: a clip left "rendering" by a process that died is re-queued on the first tick after a restart,
+      // not only when the outside cron calls /api/cron/sweep (local dev has no cron).
+      await import("../clipper/render-sweep").then((m) => m.sweepRenders()).catch((e) => console.error("[sweeper] clip renders", e));
       const { recordSweep } = await import("./health");
       await recordSweep("inproc");
       const { maybeSendWeeklyReports } = await import("../reports/weekly");

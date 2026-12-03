@@ -46,6 +46,8 @@ describe("1142 Home budgets and motion", () => {
   test("ensurePlans: one round trip in the common case, shared by callers at the same moment", () => {
     const s = readFileSync("lib/billing/plans.ts", "utf8");
     expect(s).toContain("ensuring ??= ensurePlansNow()");
-    expect(s).toContain("db.setting.count({ where: { key: { in: MIGRATION_KEYS } } })");
+    // R1366: the key list is read once per call (the clip-plans marker only counts where that migration may run).
+    expect(s).toContain("const [count, done] = await Promise.all([db.plan.count(), db.setting.count({ where: { key: { in: keys } } })]);");
+    expect(s).toContain("if (count > 0 && done === keys.length) {");
   });
 });

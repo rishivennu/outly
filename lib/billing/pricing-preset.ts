@@ -3,7 +3,7 @@ import { db } from "../db";
 import { HttpError } from "../http";
 import { getConfig, saveConfig } from "../settings";
 import { audit, type Actor } from "./access";
-import { revalidatePricing, ensurePlans } from "./plans";
+import { revalidatePricing, ensurePlans, CLIP_PLANS_KEY, CLIP_STARTED_KEY } from "./plans";
 import { PERKS, serializePerks, type Perk } from "./plan-rules";
 import { normalizeTopups, type TopUpPack } from "./topups-core";
 
@@ -92,6 +92,7 @@ type Backup = { at: string; by: string; rows: { slug: string; existed: boolean; 
  * both are the admin's choice in the confirm dialog and both stay editable on their own panels afterwards.
  */
 export async function applyPricingPreset(actor: Actor, opts: { endBeta?: boolean; enableFounding?: boolean } = {}) {
+  await assertNoClipPricing();
   // Applying twice would save the preset's own rows as the backup, and Undo could never reach the originals.
   if (await presetBackup()) throw new HttpError(409, "The November 2026 pricing is already applied. Undo it first to apply it again.", "PRESET_APPLIED");
   await ensurePlans();
@@ -199,6 +200,22 @@ export async function fixPresetCopy(actor: Actor) {
   return { fixed, packs };
 }
 
+/**
+ * R1366: the clip pricing (migrate:clip-plans-1366 in plans.ts) moved prices and feature lines on top of these
+ * presets. Every apply and undo here writes whole rows from before it, so once it has run they are switched off.
+ */
+export const CLIP_PRICING_LOCK = "The clip pricing of December 2026 was applied on top of this. Applying or undoing an older preset would bring back the old prices, so it is switched off. Edit each plan in the list below instead.";
+
+/** The reason the preset buttons are off, or null while they work. A started run counts: it may have moved some prices. */
+export async function clipPricingLock(): Promise<string | null> {
+  return (await db.setting.count({ where: { key: { in: [CLIP_PLANS_KEY, CLIP_STARTED_KEY] } } })) ? CLIP_PRICING_LOCK : null;
+}
+
+async function assertNoClipPricing() {
+  const reason = await clipPricingLock();
+  if (reason) throw new HttpError(409, reason, "CLIP_PRICING_APPLIED");
+}
+
 /** Is there something to undo? */
 export async function presetBackup() {
   const row = await db.setting.findUnique({ where: { key: BACKUP_KEY } });
@@ -215,6 +232,7 @@ export async function presetBackup() {
  * when nobody has paid for it, else hidden, so no record ever points at a missing plan.
  */
 export async function undoPricingPreset(actor: Actor) {
+  await assertNoClipPricing();
   if (await revision3Backup()) throw new HttpError(409, "Undo the international pricing first, then this one.", "REVISION3_APPLIED");
   if (await revisionBackup()) throw new HttpError(409, "Undo the revised pricing first, then this one.", "REVISION_APPLIED");
   const b = await presetBackup();
@@ -320,6 +338,7 @@ export async function revisionBackup() {
 const pickFields = (r: Record<string, unknown>) => Object.fromEntries(FIELDS.map((f) => [f, r[f]]));
 
 export async function applyPricingRevision(actor: Actor) {
+  await assertNoClipPricing();
   if (!(await presetBackup())) throw new HttpError(409, "Apply the November 2026 pricing first; this revision updates those plans.", "PRESET_MISSING");
   if (await revision3Backup()) throw new HttpError(409, "The international pricing is applied on top; undo it first.", "REVISION3_APPLIED");
   if (await revisionBackup()) throw new HttpError(409, "The revised pricing is already applied. Undo it first to apply it again.", "PRESET_APPLIED");
@@ -343,6 +362,7 @@ export async function applyPricingRevision(actor: Actor) {
 }
 
 export async function undoPricingRevision(actor: Actor) {
+  await assertNoClipPricing();
   if (await revision3Backup()) throw new HttpError(409, "Undo the international pricing first, then this one.", "REVISION3_APPLIED");
   const b = await revisionBackup();
   if (!b) return { restored: [] as string[] };
@@ -407,6 +427,7 @@ export async function revision3Backup() {
 }
 
 export async function applyPricingRevision3(actor: Actor) {
+  await assertNoClipPricing();
   if (!(await presetBackup())) throw new HttpError(409, "Apply the November 2026 pricing first; the international pricing updates those plans.", "PRESET_MISSING");
   if (await revision3Backup()) throw new HttpError(409, "The international pricing is already applied. Undo it first to apply it again.", "PRESET_APPLIED");
   const slugs = PRICING_2026_11_R3.map((p) => p.slug);
@@ -429,6 +450,7 @@ export async function applyPricingRevision3(actor: Actor) {
 }
 
 export async function undoPricingRevision3(actor: Actor) {
+  await assertNoClipPricing();
   const b = await revision3Backup();
   if (!b) return { restored: [] as string[] };
   const restored: string[] = [];

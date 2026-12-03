@@ -221,7 +221,10 @@ describe("R1323 publish service", () => {
     // A discarded clip never links.
     const d = await seed();
     await jobs.discardClip(d.user.id, d.clip.id, { id: d.user.id, role: "owner" });
-    const dPost = await db.post.create({ data: { userId: d.user.id, mediaId: d.rendered!.id, status: "draft" } });
+    // Its render had no post, so discarding deleted it for good (R1361 cycle 3); a post on another file still cannot link it.
+    expect(await db.media.findUnique({ where: { id: d.rendered!.id } })).toBeNull();
+    const dOther = await db.media.create({ data: { userId: d.user.id, originalFilename: "o.mp4", storageKey: `r1323/other-${d.clip.id}.mp4`, mimeType: "video/mp4", size: 10, status: "ready" } });
+    const dPost = await db.post.create({ data: { userId: d.user.id, mediaId: dOther.id, status: "draft" } });
     expect(await publish.attachClipToPost(d.user.id, d.clip.id, dPost.id)).toEqual({ ok: false, reason: "discarded" });
   });
 });

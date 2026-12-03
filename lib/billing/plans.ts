@@ -6,6 +6,9 @@ import { priceLabel, type Currency, type PublicPlan } from "./money";
 import { localPrice, parsePrices } from "./currency";
 import { parsePerks } from "./plan-rules";
 import { env } from "../env";
+import { clipMigrationHere } from "./clips-sold";
+import { clearPolicyCache, ECONOMICS_KEY, POLICY_KEY } from "../subscriptions/policy";
+import { DEFAULT_ECONOMICS, PRE_CLIP_COST } from "../subscriptions/economics";
 
 const FREE_FEATURES = ["One workspace", "3 posts a week", "50 MB of storage", "Instagram Reels, YouTube Shorts and X", "AI captions on 2 videos a month", "10 inbox replies a week", "Scheduling, statuses and retries"];
 
@@ -26,11 +29,11 @@ const STORAGE_LINES: Record<string, { from?: string; to: string; after?: string;
 
 const SEED = [
   { slug: "free", name: "Free", priceMinor: 0, note: "What you get today", highlight: false, sortOrder: 0,
-    postLimit: 3, postPeriod: "week", maxUploadMb: 50, replyLimit: 10, captionVideos: 2, burnCaptions: false, storageMb: STORAGE_MB.free,
+    postLimit: 3, postPeriod: "week", maxUploadMb: 50, replyLimit: 10, captionVideos: 2, burnCaptions: false, storageMb: STORAGE_MB.free, clipMinutes: 0,
     features: FREE_FEATURES },
-  { slug: "creator", name: "Creator", priceMinor: 49900, note: "For one creator going faster", highlight: true, sortOrder: 1, storageMb: STORAGE_MB.creator,
+  { slug: "creator", name: "Creator", priceMinor: 49900, note: "For one creator going faster", highlight: true, sortOrder: 1, storageMb: STORAGE_MB.creator, clipMinutes: 180,
     features: ["Everything in Free", "500 MB of storage", "Higher AI generation limits", "Longer analytics history", "Priority support"] },
-  { slug: "studio", name: "Studio", priceMinor: 149900, note: "For a creator plus the people who help", highlight: false, sortOrder: 2, storageMb: STORAGE_MB.studio,
+  { slug: "studio", name: "Studio", priceMinor: 149900, note: "For a creator plus the people who help", highlight: false, sortOrder: 2, storageMb: STORAGE_MB.studio, clipMinutes: 240,
     features: ["Everything in Creator", "50 GB of storage", "Multiple workspaces", "Shared media library", "Team roles and review links"] },
 ];
 
@@ -40,7 +43,7 @@ const SEED = [
  */
 export const PRO_MANAGER = {
   slug: "pro-manager", name: "Pro", priceMinor: 249900, note: "For agencies and managers", highlight: false, sortOrder: 3,
-  seats: 5, accountLimit: 10, prices: { USD: 2900 }, storageMb: STORAGE_MB["pro-manager"],
+  seats: 5, accountLimit: 10, prices: { USD: 2900 }, storageMb: STORAGE_MB["pro-manager"], clipMinutes: 600,
   features: ["Everything in Studio", "100 GB of storage", "10 accounts, 5 team seats", "Bulk schedule across accounts", "Client reports and spike alerts"],
 };
 const PRO_MIGRATION_KEY = "migrate:pro-manager-1037";
@@ -55,7 +58,10 @@ const proRow = () => ({ ...PRO_MANAGER, currency: "INR", interval: "month", feat
 
 const FREE_MIGRATION_KEY = "migrate:free-limits-1026";
 
-const MIGRATION_KEYS = [FREE_MIGRATION_KEY, PRO_MIGRATION_KEY, PRO_RENAME_KEY, STORAGE_MIGRATION_KEY];
+const BASE_MIGRATION_KEYS = [FREE_MIGRATION_KEY, PRO_MIGRATION_KEY, PRO_RENAME_KEY, STORAGE_MIGRATION_KEY];
+export const CLIP_PLANS_KEY = "migrate:clip-plans-1366";
+/** R1366: the clip-plans migration is only expected where it may run (clipMigrationHere); otherwise the settled check would never settle. */
+export const migrationKeys = () => (clipMigrationHere() ? [...BASE_MIGRATION_KEYS, CLIP_PLANS_KEY] : BASE_MIGRATION_KEYS);
 let ensuring: Promise<void> | null = null;
 /**
  * R1225: once an instance has seen the plans seeded and every migration marked, that cannot un-happen on its own, so
@@ -75,8 +81,9 @@ export function ensurePlans(): Promise<void> {
 }
 
 async function ensurePlansNow() {
-  const [count, done] = await Promise.all([db.plan.count(), db.setting.count({ where: { key: { in: MIGRATION_KEYS } } })]);
-  if (count > 0 && done === MIGRATION_KEYS.length) {
+  const keys = migrationKeys();
+  const [count, done] = await Promise.all([db.plan.count(), db.setting.count({ where: { key: { in: keys } } })]);
+  if (count > 0 && done === keys.length) {
     settledAt = Date.now();
     return;
   }
@@ -84,7 +91,9 @@ async function ensurePlansNow() {
     await migrateFreeLimits();
     await migrateProManager();
     await migrateProRename();
-    return migrateStorage();
+    await migrateStorage();
+    if (clipMigrationHere()) await migrateClipPlans();
+    return;
   }
   // upsert so two processes seeding at once can't collide on the unique slug
   for (const p of SEED) await db.plan.upsert({ where: { slug: p.slug }, update: {}, create: { ...p, currency: "INR", interval: "month", features: JSON.stringify(p.features) } }).catch(() => {});
@@ -95,6 +104,146 @@ async function ensurePlansNow() {
   // Otherwise the first ensurePlans() after seeding ran it and overwrote any Free limits an admin had set (1027).
   await db.setting.create({ data: { key: FREE_MIGRATION_KEY, value: new Date().toISOString() } }).catch(() => {});
   await db.setting.create({ data: { key: STORAGE_MIGRATION_KEY, value: new Date().toISOString() } }).catch(() => {});
+  // CLIP_PLANS_KEY is not marked here: SEED carries the clip minutes but not the R1366 prices (the preset writes
+  // those), so the migration still has to look at a fresh database once clips are sold.
+}
+
+/**
+ * R1366 (CONTRACT-1366): server clips join the paid plans and prices move with the cost. Each value moves only
+ * while it still reads exactly what was live on 12-03 ([from, to]); clipMinutes only while it is 0.
+ */
+export const FEATURES_1366: Record<string, [string[], string[]]> = {
+  starter: [
+    ["Every platform, 1 brand", "45 posts a month, 15 to X", "AI captions on 25 videos a month", "60 AI requests a month, 5 GB of storage", "90 days of analytics and a weekly digest"],
+    ["Every platform, 1 brand", "45 posts a month, 15 to X", "Ready-to-post clips from 60 min of video a month", "AI captions on 25 videos, 60 AI requests", "5 GB of storage, 90 days of analytics, weekly digest"],
+  ],
+  creator: [
+    ["2 brands on every platform", "150 posts a month, 40 to X", "AI captions on 60 videos, in your voice", "200 AI requests a month, 25 GB of storage", "1 year of analytics, CSV export, 1 helper"],
+    ["2 brands on every platform", "150 posts a month, 40 to X", "Ready-to-post clips from 180 min of video a month", "AI captions on 60 videos, in your voice", "200 AI requests, 25 GB, 1 year of analytics, 1 helper"],
+  ],
+  studio: [
+    ["Everything in Creator", "50 GB of storage", "Multiple workspaces", "Shared media library", "Team roles and review links"],
+    ["Everything in Creator", "Ready-to-post clips from 240 min of video a month", "50 GB of storage, multiple workspaces", "Shared media library", "Team roles and review links"],
+  ],
+  "pro-manager": [
+    ["5 brands on every platform", "5 team seats with approvals", "600 posts a month, 150 to X", "AI captions on 200 videos, 600 AI requests", "2 years of analytics, client PDF reports, 100 GB"],
+    ["5 brands, 5 team seats with approvals", "600 posts a month, 150 to X", "Ready-to-post clips from 600 min of video a month", "AI captions on 200 videos, 600 AI requests", "2 years of analytics, client PDF reports, 100 GB"],
+  ],
+};
+export const PLANS_1366: Record<string, { clipMinutes: number; priceMinor?: [number, number]; yearlyMinor?: [number, number] }> = {
+  starter: { clipMinutes: 60, priceMinor: [37900, 39900], yearlyMinor: [379000, 399000] },
+  creator: { clipMinutes: 180, priceMinor: [97900, 102900], yearlyMinor: [979000, 1029000] },
+  studio: { clipMinutes: 240, priceMinor: [149900, 159900] },
+  "pro-manager": { clipMinutes: 600, priceMinor: [347900, 367900], yearlyMinor: [3479000, 3679000] },
+};
+export const INTRO_1366: Record<string, Record<string, [number, number]>> = {
+  starter: { INR: [27900, 29900] },
+  creator: { INR: [79900, 84900] },
+  "pro-manager": { INR: [279900, 299900], USD: [2700, 2900], EUR: [2700, 2900], GBP: [2200, 2400] },
+};
+const sameList = (a: unknown, b: string[]) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+const readJson = (s: string | null | undefined): unknown => {
+  try { return s ? JSON.parse(s) : null; } catch { return null; }
+};
+
+export const CLIP_STARTED_KEY = `${CLIP_PLANS_KEY}:started`;
+export const CLIP_BACKUP_KEY = `${CLIP_PLANS_KEY}:before`;
+/** A run that has not finished by then is taken to have died with its process, and the next boot may take it over. */
+const CLIP_TAKEOVER_MS = 2 * 60_000;
+
+/** One runner at a time: a fresh `:started` row, or one left behind by a run that died. */
+async function claimClipRun(): Promise<boolean> {
+  const now = new Date().toISOString();
+  if (await db.setting.create({ data: { key: CLIP_STARTED_KEY, value: now } }).then(() => true, () => false)) return true;
+  const s = await db.setting.findUnique({ where: { key: CLIP_STARTED_KEY } });
+  if (!s) return false;
+  const at = Date.parse(s.value);
+  if (Number.isFinite(at) && Date.now() - at < CLIP_TAKEOVER_MS) return false;
+  return (await db.setting.updateMany({ where: { key: CLIP_STARTED_KEY, value: s.value }, data: { value: now } })).count === 1;
+}
+
+type ClipBefore = { plans: Record<string, Record<string, unknown>>; policy: Record<string, Record<string, number>>; economics: Record<string, Record<string, number>> };
+type ClipPlanStep = { slug: string; id: string; field: "clipMinutes" | "priceMinor" | "yearlyMinor" | "features"; from: number | string; to: number | string; was: unknown };
+type ClipSettingStep = { key: string; from: string; to: string };
+
+/** What is still at its 12-03 value, read fresh each run, so a resumed run only finds what the dead one left. */
+async function clipSteps() {
+  const before: ClipBefore = { plans: {}, policy: {}, economics: {} };
+  const plan: ClipPlanStep[] = [];
+  const settings: ClipSettingStep[] = [];
+  for (const [slug, c] of Object.entries(PLANS_1366)) {
+    const row = await db.plan.findUnique({ where: { slug }, select: { id: true, priceMinor: true, yearlyMinor: true, features: true, clipMinutes: true } });
+    if (!row) continue;
+    const add = (field: ClipPlanStep["field"], from: number | string, to: number | string, was: unknown = from) => {
+      plan.push({ slug, id: row.id, field, from, to, was });
+      (before.plans[slug] ??= {})[field] = was;
+    };
+    // An admin's 0 is safe: this only runs before the final marker, and the column is new, so 0 here means never set.
+    if (row.clipMinutes === 0) add("clipMinutes", 0, c.clipMinutes);
+    if (c.priceMinor && row.priceMinor === c.priceMinor[0]) add("priceMinor", c.priceMinor[0], c.priceMinor[1]);
+    if (c.yearlyMinor && row.yearlyMinor === c.yearlyMinor[0]) add("yearlyMinor", c.yearlyMinor[0], c.yearlyMinor[1]);
+    const f = FEATURES_1366[slug];
+    if (f && sameList(readJson(row.features), f[0])) add("features", row.features, JSON.stringify(f[1]), f[0]);
+  }
+
+  // subs.policy: only intro prices still at their 12-03 value. No row = DEFAULT_POLICY.intro, which already has the new ones.
+  const pol = await db.setting.findUnique({ where: { key: POLICY_KEY } });
+  const p = readJson(pol?.value) as { intro?: Record<string, Record<string, number>>; version?: string } | null;
+  if (pol && p && p.intro && typeof p.intro === "object") {
+    let moved = false;
+    for (const [slug, curs] of Object.entries(INTRO_1366))
+      for (const [cur, [from, to]] of Object.entries(curs))
+        if (p.intro[slug]?.[cur] === from) {
+          p.intro[slug][cur] = to;
+          (before.policy[slug] ??= {})[cur] = from;
+          moved = true;
+        }
+    if (moved) settings.push({ key: POLICY_KEY, from: pol.value, to: JSON.stringify({ ...p, version: String((Number(p.version) || 0) + 1), updatedAt: new Date().toISOString(), updatedBy: CLIP_PLANS_KEY }) });
+  }
+
+  // subs.economics: cost seeds still at their pre-R1366 value move to the new ones.
+  const eco = await db.setting.findUnique({ where: { key: ECONOMICS_KEY } });
+  const e = readJson(eco?.value) as Record<string, unknown> | null;
+  if (eco && e) {
+    let moved = false;
+    for (const group of ["typicalCost", "fullCost"] as const) {
+      const g = e[group] as Record<string, number> | undefined;
+      if (!g || typeof g !== "object") continue;
+      for (const [slug, old] of Object.entries(PRE_CLIP_COST[group]))
+        if (g[slug] === old) {
+          g[slug] = DEFAULT_ECONOMICS[group][slug];
+          (before.economics[group] ??= {})[slug] = old;
+          moved = true;
+        }
+    }
+    if (moved) settings.push({ key: ECONOMICS_KEY, from: eco.value, to: JSON.stringify(e) });
+  }
+  return { before, plan, settings };
+}
+
+/**
+ * Crash-safe order: `:started` (one runner), the backup if there is none yet (a resumed run keeps the first one, which
+ * holds the true pre-migration values), the steps (each a compare-and-set on its old value), the final marker last.
+ * `:started` without the marker is a run that died; the next boot finishes it. `stop` lets the tests crash it.
+ */
+export async function migrateClipPlans(stop?: (stage: string) => void) {
+  if (await db.setting.findUnique({ where: { key: CLIP_PLANS_KEY }, select: { key: true } })) return;
+  if (!(await claimClipRun())) return;
+  const { before, plan, settings } = await clipSteps();
+  await db.setting.create({ data: { key: CLIP_BACKUP_KEY, value: JSON.stringify({ at: new Date().toISOString(), ...before }) } }).catch(() => {});
+  stop?.("backup");
+  for (const s of plan) {
+    await db.plan.updateMany({ where: { id: s.id, [s.field]: s.from }, data: { [s.field]: s.to } });
+    stop?.(`${s.slug}.${s.field}`);
+  }
+  for (const s of settings) {
+    await db.setting.updateMany({ where: { key: s.key, value: s.from }, data: { value: s.to } });
+    stop?.(s.key);
+  }
+  await db.setting.create({ data: { key: CLIP_PLANS_KEY, value: new Date().toISOString() } }).catch(() => {});
+  clearPolicyCache();
+  invalidate("plans:");
+  invalidate("faq:");
 }
 
 /** The storage line a feature list should have (pure, tested). Leaves a list an admin rewrote alone. */
@@ -168,7 +317,7 @@ async function migrateProRename() {
   invalidate("plans:");
 }
 
-type PlanRow = { id: string; slug: string; name: string; priceMinor: number; currency: string; interval: string; note: string; features: string; state: string; highlight: boolean; sortOrder: number; prices: string; yearlyMinor: number; postLimit: number; aiCaptions: boolean; seats: number; postPeriod: string; maxUploadMb: number; replyLimit: number; captionVideos: number; burnCaptions: boolean; accountLimit?: number; storageMb?: number; yearlyPrices?: string; platformLimit?: number; brandLimit?: number; xPostLimit?: number; analyticsDays?: number; fairUsePosts?: number; perks?: string; aiMonthly?: number; aiDaily?: number; uploadMonthlyMb?: number | null; quotaPolicy?: string; cycleAnchor?: string };
+type PlanRow = { id: string; slug: string; name: string; priceMinor: number; currency: string; interval: string; note: string; features: string; state: string; highlight: boolean; sortOrder: number; prices: string; yearlyMinor: number; postLimit: number; aiCaptions: boolean; seats: number; postPeriod: string; maxUploadMb: number; replyLimit: number; captionVideos: number; burnCaptions: boolean; accountLimit?: number; storageMb?: number; yearlyPrices?: string; platformLimit?: number; brandLimit?: number; xPostLimit?: number; analyticsDays?: number; fairUsePosts?: number; perks?: string; aiMonthly?: number; aiDaily?: number; uploadMonthlyMb?: number | null; quotaPolicy?: string; cycleAnchor?: string; clipMinutes?: number };
 
 export function toPublic(p: PlanRow): PublicPlan {
   let features: string[] = [];
@@ -187,6 +336,7 @@ export function toPublic(p: PlanRow): PublicPlan {
     perks: parsePerks(p.perks ?? ""),
     aiMonthly: p.aiMonthly ?? 0, aiDaily: p.aiDaily ?? 0,
     uploadMonthlyMb: p.uploadMonthlyMb ?? null, quotaPolicy: p.quotaPolicy ?? "auto", cycleAnchor: p.cycleAnchor ?? "billing",
+    clipMinutes: p.clipMinutes ?? 0,
     state: (["available", "soon", "hidden"].includes(p.state) ? p.state : "available") as PublicPlan["state"],
   };
 }

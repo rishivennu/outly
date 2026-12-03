@@ -25,6 +25,9 @@ beforeAll(async () => {
   plans = await import("../lib/billing/plans");
   preset = await import("../lib/billing/pricing-preset");
   settings = await import("../lib/settings");
+  // R1366: these tests are about the presets before the clip pricing, which locks them once it has run.
+  (await import("../lib/env")).env.CLIPPER_WORKER = "1";
+  await db.setting.deleteMany({ where: { key: { in: [plans.CLIP_PLANS_KEY, plans.CLIP_STARTED_KEY] } } });
   await plans.ensurePlans();
   // a clean slate whatever an earlier run left behind
   await preset.undoPricingRevision3(actor);
@@ -37,6 +40,7 @@ afterAll(async () => {
   await preset.undoPricingRevision(actor);
   await preset.undoPricingPreset(actor);
   await settings.saveConfig("topups", { enabled: false });
+  (await import("../lib/env")).env.CLIPPER_WORKER = "";
 });
 
 describe("1313 international pricing table", () => {

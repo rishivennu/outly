@@ -26,6 +26,8 @@ import { experimentPrice } from "@/lib/billing/experiments";
 import { aiQuota } from "@/lib/ai-quota";
 import { AI_FEATURE_LABEL, type AiFeature } from "@/lib/ai/features";
 import { featureUsageMonth } from "@/lib/ai/entitlements";
+import { clipAllowance } from "@/lib/clipper/allowance";
+import { clipsMeter } from "@/lib/billing/overview-core";
 import { campaignWho, quoteOffer } from "@/lib/campaign";
 import { offerLabel, savingLabel } from "@/lib/campaign-core";
 import { budgetState, getPolicy, quote, trialState, type Quote } from "@/lib/subscriptions";
@@ -121,6 +123,7 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   const now = new Date();
   const aiqP = aiQuota(user.id).catch(() => null); // 1112: runs alongside the batch below
   const quotaP = storageUsageFor(user.id, now).catch((e) => (console.error("[billing] quota", e), null)); // R1209
+  const clipsP = clipAllowance(user.id, now).catch((e) => (console.error("[billing] clips", e), null)); // R1366
   const [plans, subs, invoices, gw, usage, display, replies, captions, upload, beta, betaCfg, founding, badges, storage, access, refund, ent, x, accounts, scheduled, seatsTaken, loose, lastEnded] = await Promise.all([
     listPlans(),
     db.subscription.findMany({ where: { userId: user.id, status: "active" }, include: { plan: true }, orderBy: { createdAt: "desc" } }),
@@ -284,6 +287,7 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   const quota = await quotaP;
   const qm = quota ? legacyMeter(quota) : null;
   // With no monthly cap aiQuota skips counting, so the unlimited meter reads every AI call made this month.
+  const clipM = clipsMeter(await clipsP, plans);
   const aiCalls = aiq?.unlimited ? (await featureUsageMonth(user.id, now).catch(() => [])).reduce((s, r) => s + r.count, 0) : 0;
   const meters: MeterView[] = [
     { key: "posts", label: usage.postPeriod === "week" ? "Posts this week" : "Posts this month", used: usage.used, limit: usage.postLimit, unit: "posts", href: "/content" },
@@ -306,6 +310,7 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
     ...(aiq?.unlimited ? [{ key: "ai-requests", label: "AI requests", used: aiCalls, limit: 0, unit: "requests", note: unlimitedNote(aiq.expiresAt) }] : []),
     ...(aiq && !aiq.unlimited && aiq.monthLimit > 0 ? [{ key: "ai-requests", label: "AI requests", used: aiq.monthUsed, limit: aiq.monthLimit, unit: "requests", note: aiq.grant ? `This month. Unlimited AI Access for ${grantText(aiq.grant.features)}` : aiq.limit ? `This month, up to ${aiq.limit} a day` : "This month" }] : []),
     ...(replies.replyLimit > 0 ? [{ key: "replies", label: "Replies this week", used: replies.used, limit: replies.replyLimit, unit: "replies", href: "/inbox" }] : []),
+    ...(clipM ? [clipM] : []),
   ];
   const history = historyRows(
     invoices.map((i) => ({ number: i.number, description: i.description, amountMinor: i.amountMinor, currency: i.currency, issuedAt: i.issuedAt, creditNote: i.creditNote?.number ?? null, payment: i.payment })),

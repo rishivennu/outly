@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
 import { FAQS, SIZE_FAQ_A } from "../marketing/content";
-import { sizeAnswer } from "../marketing/plan-copy";
+import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 
 export const FAQ_CATEGORIES = ["Payments", "Account", "Publishing", "Technical"] as const;
@@ -118,9 +118,15 @@ export async function listFaq(opts: { all?: boolean } = {}) {
     await ensureFaq();
     const rows = await db.faqItem.findMany({ where: opts.all ? {} : { published: true }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }] });
     // R1352: readers (the help centre, Pip) get the size answer with the live plan's numbers; the admin list keeps the stored text.
-    if (opts.all || !rows.some((r) => r.answer === SIZE_FAQ_A)) return rows;
-    const answer = sizeAnswer(await copyPlans());
-    return rows.map((r) => (r.answer === SIZE_FAQ_A ? { ...r, answer } : r));
+    if (opts.all) return rows;
+    const plans = await copyPlans();
+    // R1366: the clip-minute answer is built from the plans too, and only exists while a visible plan sells clips.
+    const clip = rows.some((r) => r.question === CLIP_FAQ_Q) ? "" : clipAnswer(plans);
+    const at = new Date(0);
+    const extra = clip ? [{ id: "plan-clip-minutes", category: "Technical", question: CLIP_FAQ_Q, answer: clip, sortOrder: 999, published: true, createdAt: at, updatedAt: at }] : [];
+    if (!rows.some((r) => r.answer === SIZE_FAQ_A)) return [...rows, ...extra];
+    const answer = sizeAnswer(plans);
+    return [...rows.map((r) => (r.answer === SIZE_FAQ_A ? { ...r, answer } : r)), ...extra];
   });
 }
 

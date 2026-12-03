@@ -8,6 +8,8 @@ import { adminEvent } from "../admin/route";
 import type { AdminSession } from "../admin/auth";
 import { ADMIN_ROLES, can, type AdminRole } from "../admin/perms";
 import { nextSeqs, startConversation } from "./conversations";
+import { attachPhotos, claimable, withPhotos } from "./attachments";
+import { photoPreview } from "./attachments-core";
 import { webPushToAdmins } from "../health/admin-push";
 import type { WebPushMessage } from "../push/webpush";
 import {
@@ -92,13 +94,18 @@ function wire(m: Row, side: "customer" | "agent"): WireMsg {
 }
 
 /** One message with the next number. `conv` is written in the same update that hands out the number. */
-async function post(tx: Tx, conversationId: string, m: { role: "user" | "agent" | "system"; text: string; clientId?: string | null; authorId?: string | null; authorName?: string | null }, conv: Record<string, unknown> = {}) {
+async function post(tx: Tx, conversationId: string, m: { role: "user" | "agent" | "system"; text: string; clientId?: string | null; authorId?: string | null; authorName?: string | null; photos?: { userId: string; ids: string[] } }, conv: Record<string, unknown> = {}) {
   const [seq] = await nextSeqs(tx, conversationId, 1, conv);
-  return tx.pipMessage.create({
+  const row = await tx.pipMessage.create({
     data: { conversationId, role: m.role, text: m.text, seq, clientId: m.clientId ?? null, authorId: m.authorId ?? null, authorName: m.authorName ?? null },
     select: MSG_SELECT,
   });
+  // R1365: the photos join the message in the same transaction: both are saved, or neither.
+  if (m.photos?.ids.length) await attachPhotos(tx, m.photos.userId, m.photos.ids, conversationId, row.id);
+  return row;
 }
+/** R1365: what the queue and the push say about a message: its words, else "Photo" / "2 photos". */
+const previewOf = (text: string, photos: number) => (text || photoPreview(photos)).replace(/\s+/g, " ").slice(0, 200);
 
 async function log(tx: Tx, sessionId: string, action: string, by: AdminSession | null, o: { fromId?: string | null; toId?: string | null; note?: string } = {}) {
   await tx.supportAssignment.create({
@@ -345,7 +352,7 @@ export async function customerPoll(userId: string, o: { conversationId: string; 
     eta: queueEta({ state, agentsOnline: online, position, waitedMs }),
     waitedMs,
     readUpTo: s ? Math.max(s.custReadSeq, o.read == null || !Number.isFinite(o.read) ? 0 : Math.min(Math.floor(o.read), conv.seq)) : 0,
-    messages: rows.map((m) => wire(m, "customer")),
+    messages: await withPhotos(rows.map((m) => wire(m, "customer"))),
     cursor,
     more: rows.length === TAKE,
     typing: s?.status === "active" && isTyping(s.agentTypingAt, now) ? firstName(s.agentName) : null,
@@ -374,9 +381,11 @@ class Already extends Error {}
 export type HandoffSource = "chat" | "button";
 export async function requestHuman(
   userId: string,
-  o: { conversationId?: string | null; message?: unknown; cid?: unknown; source?: HandoffSource; intent?: unknown; repeat?: boolean },
+  o: { conversationId?: string | null; message?: unknown; cid?: unknown; source?: HandoffSource; intent?: unknown; repeat?: boolean; photos?: unknown },
 ): Promise<CustomerSnapshot & { created: boolean }> {
   const message = cleanText(o.message);
+  const photoIds = await claimable(userId, o.photos);
+  const hasWords = !!message || photoIds.length > 0;
   const cid = isClientId(o.cid) ? o.cid : null;
   const source: HandoffSource = o.source ?? "button";
   const intent = cleanText(o.intent, 200) || message.slice(0, 200);
@@ -391,7 +400,7 @@ export async function requestHuman(
     // Asked again while already in the queue (or already talking). The words still reach the specialist (saved in
     // the conversation that holds the request), the ask is counted and written down, and there is never a second
     // request or a second ticket. The widget shows "You're already in the support queue" once.
-    if (message) await customerSend(userId, { conversationId: open.conversationId, text: message, cid }).catch(() => {});
+    if (hasWords) await customerSend(userId, { conversationId: open.conversationId, text: message, cid, photos: photoIds }).catch(() => {});
     await Promise.all([
       db.supportSession.update({ where: { id: open.id }, data: { duplicates: { increment: 1 }, lastDuplicateAt: new Date() } }),
       log(db, open.id, "duplicate", null, { note: intent || `again via ${source}` }),
@@ -407,7 +416,7 @@ export async function requestHuman(
   const recent = await db.pipMessage.findMany({ where: { conversationId: convId, role: "user" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 12, select: { text: true } });
   const words = [message, ...recent.map((r) => r.text)].filter(Boolean);
   const { category, priority } = classify(words);
-  const preview = (message || recent[0]?.text || "").replace(/\s+/g, " ").slice(0, 200);
+  const preview = previewOf(message || (photoIds.length ? "" : recent[0]?.text || ""), photoIds.length);
 
   // R1194: "create or reuse the existing support ticket". A ticket this customer already has open (last 14 days)
   // is linked, so the specialist sees it. No new ticket is opened here: the request itself is the record (one
@@ -416,14 +425,14 @@ export async function requestHuman(
   const created = await db
     .$transaction(async (tx) => {
       const s = await tx.supportSession.create({
-        data: { conversationId: convId, userId, category, priority, preview, customerSeenAt: new Date(), unreadAgent: message ? 1 : 0, source, intentText: intent, ticketId: openTicket?.id ?? null },
+        data: { conversationId: convId, userId, category, priority, preview, customerSeenAt: new Date(), unreadAgent: hasWords ? 1 : 0, source, intentText: intent, ticketId: openTicket?.id ?? null },
         select: { id: true },
       });
       // The claim: only a conversation with no open request takes a new one. A racing second tap loses here.
       const took = await tx.pipConversation.updateMany({ where: { id: convId, userId, liveId: null }, data: { liveId: s.id, mode: "waiting" } });
       if (!took.count) throw new Already();
       // The customer's words first, then Pip's one confirmation line (the stored live.requested status).
-      if (message) await post(tx, convId, { role: "user", text: message, clientId: cid });
+      if (hasWords) await post(tx, convId, { role: "user", text: message, clientId: cid, photos: { userId, ids: photoIds } });
       await post(tx, convId, { role: "system", text: sysText(SYS.requested) });
       await log(tx, s.id, "request", null, { note: `${CATEGORY_LABEL[category]} via ${source}${openTicket ? ` · ticket ${openTicket.ref}` : ""}` });
       return s;
@@ -434,7 +443,7 @@ export async function requestHuman(
     });
   if (!created) {
     // Lost the race to a second tap a moment earlier: the request is in the queue, and these words still go with it.
-    if (message) await customerSend(userId, { conversationId: convId, text: message, cid }).catch(() => {});
+    if (hasWords) await customerSend(userId, { conversationId: convId, text: message, cid, photos: photoIds }).catch(() => {});
     handoffLog("duplicate", { userId, conversationId: convId, source, race: true });
     return { ...(await customerPoll(userId, { conversationId: convId })), created: false };
   }
@@ -459,18 +468,20 @@ export async function requestHuman(
 }
 
 /** A customer message while waiting or connected. Returns the saved row (the same one again for a resend). */
-export async function customerSend(userId: string, o: { conversationId: string; text: unknown; cid?: unknown }): Promise<{ message: WireMsg; duplicate: boolean }> {
+export async function customerSend(userId: string, o: { conversationId: string; text: unknown; cid?: unknown; photos?: unknown }): Promise<{ message: WireMsg; duplicate: boolean }> {
   const text = cleanText(o.text);
-  if (!text) throw new HttpError(400, "Write a message first.", "EMPTY");
+  // R1365: photos alone are a message; nothing at all is not.
+  if (!text && !(Array.isArray(o.photos) && o.photos.length)) throw new HttpError(400, "Write a message first.", "EMPTY");
   const cid = isClientId(o.cid) ? o.cid : null;
   const conv = await ownConversation(userId, o.conversationId);
   const again = async () => {
     if (!cid) return null;
     const dup = await db.pipMessage.findUnique({ where: { conversationId_clientId: { conversationId: conv.id, clientId: cid } }, select: MSG_SELECT });
-    return dup ? { message: wire(dup, "customer"), duplicate: true } : null;
+    return dup ? { message: (await withPhotos([wire(dup, "customer")]))[0]!, duplicate: true } : null;
   };
   const dup = await again();
   if (dup) return dup;
+  const photoIds = await claimable(userId, o.photos);
   if (!conv.liveId || (conv.mode !== "waiting" && conv.mode !== "human")) throw NOT_LIVE();
   if (!(await limitShared(`live-send:${userId}`, 40, 60_000)).ok) throw new HttpError(429, "That's a lot of messages at once. Give it a few seconds.", "RATE_LIMITED");
   const liveId = conv.liveId;
@@ -479,18 +490,18 @@ export async function customerSend(userId: string, o: { conversationId: string; 
       const now = new Date();
       const s = await tx.supportSession.updateMany({
         where: { id: liveId, userId, status: { in: OPEN } },
-        data: { lastMessageAt: now, unreadAgent: { increment: 1 }, customerTypingAt: null, customerSeenAt: now, preview: text.replace(/\s+/g, " ").slice(0, 200) },
+        data: { lastMessageAt: now, unreadAgent: { increment: 1 }, customerTypingAt: null, customerSeenAt: now, preview: previewOf(text, photoIds.length) },
       });
       if (!s.count) throw NOT_LIVE();
-      return post(tx, conv.id, { role: "user", text, clientId: cid });
+      return post(tx, conv.id, { role: "user", text, clientId: cid, photos: { userId, ids: photoIds } });
     });
     changed();
     // R1205, R1207: words written while waiting are a message left for the team, same as Leave a message: the chat
     // says once that the message is saved and a specialist will reply here. The same line whether or not anyone is
     // online, so the customer can never read the team's availability from it.
     if (conv.mode === "waiting") await noteLeft(userId, conv.id, liveId).catch(() => {});
-    await followup(userId, liveId, text).catch(() => {});
-    return { message: wire(m, "customer"), duplicate: false };
+    await followup(userId, liveId, text || photoPreview(photoIds.length)).catch(() => {});
+    return { message: (await withPhotos([wire(m, "customer")]))[0]!, duplicate: false };
   } catch (e: any) {
     if (e?.code === "P2002") {
       const d = await again();
@@ -559,12 +570,12 @@ async function noteLeft(userId: string, conversationId: string, liveId: string) 
  * the request stays in the queue even after the customer closes the tab, and a specialist answers right here.
  * One "Your message is saved in this chat" line per request. Needs a request that is still waiting.
  */
-export async function leaveMessage(userId: string, o: { conversationId: string; text?: unknown; cid?: unknown }) {
+export async function leaveMessage(userId: string, o: { conversationId: string; text?: unknown; cid?: unknown; photos?: unknown }) {
   const conv = await ownConversation(userId, o.conversationId);
   if (!conv.liveId || conv.mode !== "waiting") throw NOT_LIVE();
   if (!(await limitShared(`live-leave:${userId}`, 10, 3600_000)).ok) throw new HttpError(429, "That's a lot of messages at once. A specialist will read the ones already in this chat.", "RATE_LIMITED");
   const liveId = conv.liveId;
-  if (cleanText(o.text)) await customerSend(userId, { conversationId: conv.id, text: o.text, cid: o.cid });
+  if (cleanText(o.text) || (Array.isArray(o.photos) && o.photos.length)) await customerSend(userId, { conversationId: conv.id, text: o.text, cid: o.cid, photos: o.photos });
   await noteLeft(userId, conv.id, liveId);
   return customerPoll(userId, { conversationId: conv.id });
 }
@@ -1013,7 +1024,7 @@ export async function detail(admin: AdminSession, id: string, o: { after?: numbe
       },
     },
     conversation: { id: conv.id, ref: conv.ref, subject: conv.subject, mode: conv.mode, current: conv.liveId === s.id, openSessionId: conv.liveId },
-    messages: rows.map((m) => wire(m, "agent")),
+    messages: await withPhotos(rows.map((m) => wire(m, "agent"))),
     cursor,
     full,
     mine,

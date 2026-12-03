@@ -6,6 +6,7 @@ import { sweeperHealth, SWEEP_STALE_MS } from "../queue/health";
 import { modelStats } from "../ai/llm";
 import { whisperBenched } from "../ai/transcribe";
 import { transcriptionAvailable } from "../captions/availability";
+import { renderModeOf } from "../clipper/render-core";
 import { redact, type CheckResult } from "./core";
 import { PLATFORM_NAME, PLATFORM_PROBE, PLATFORMS, type CheckKind, type PlatformId } from "./registry";
 
@@ -210,15 +211,25 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
 
   async processing(ctx) {
     const hour = ago(ctx, HOUR);
-    const [ready, failed, stuck] = await Promise.all([
+    const [ready, failed, stuck, tools, clipsDone, clipsFailed] = await Promise.all([
       db.media.count({ where: { status: "ready", createdAt: { gte: hour } } }),
       db.media.count({ where: { status: "failed", createdAt: { gte: hour } } }),
       db.media.count({ where: { status: "processing", createdAt: { lt: ago(ctx, 30 * 60_000) } } }),
+      import("../media/probe").then((m) => m.ffmpegTools()).catch(() => ({ ffmpeg: null, ffprobe: null })),
+      db.generatedClip.count({ where: { renderStatus: "rendered", renderedAt: { gte: hour } } }),
+      db.generatedClip.count({ where: { renderStatus: "failed", updatedAt: { gte: hour } } }),
     ]);
-    const metrics = { readyLastHour: ready, failedLastHour: failed, failRatePct: pct(failed, ready + failed), stuckProcessing: stuck };
+    const missing = [!tools.ffmpeg && "ffmpeg", !tools.ffprobe && "ffprobe"].filter(Boolean) as string[];
+    const metrics = { readyLastHour: ready, failedLastHour: failed, failRatePct: pct(failed, ready + failed), stuckProcessing: stuck, ffmpeg: tools.ffmpeg ? 1 : 0, ffprobe: tools.ffprobe ? 1 : 0, clipsRenderedLastHour: clipsDone, clipRendersFailedLastHour: clipsFailed };
+    // R1361: with CLIPPER_RENDER_MODE "inline" the Shorts Clipper renders on this server and needs both tools; with
+    // rendering off a missing ffmpeg only costs video thumbnails.
+    const inline = renderModeOf(env.CLIPPER_RENDER_MODE, env.NODE_ENV) === "inline";
+    Object.assign(metrics, { clipRenderInline: inline ? 1 : 0 });
+    if (missing.length) return { level: prod() && inline ? "critical" : "warning", detail: inline ? `${missing.join(" and ")} not found: the Shorts Clipper cannot render clips and video thumbnails are skipped` : `${missing.join(" and ")} not found: video thumbnails are skipped (clip rendering is off here)`, metrics, cause: "ffmpeg package missing from the image, or FFMPEG_PATH / FFPROBE_PATH point nowhere" };
     if (failed >= 3 && failed >= ready) return { level: "critical", detail: `${failed} videos failed processing, ${ready} ready in the last hour`, metrics, affected: failed, cause: "ffmpeg / thumbnail step failing, or storage reads failing (estimated)" };
+    if (clipsFailed >= 3 && clipsFailed >= clipsDone) return { level: "warning", detail: `${clipsFailed} clip renders failed, ${clipsDone} rendered in the last hour`, metrics, affected: clipsFailed, cause: "Source reads over signed URLs failing, disk or memory pressure during ffmpeg (estimated)" };
     if (failed || stuck) return { level: "warning", detail: `${failed} failed, ${stuck} stuck in processing over 30 min`, metrics, affected: failed + stuck };
-    return { level: "ok", detail: `${ready} processed, none failed in the last hour`, metrics };
+    return { level: "ok", detail: `${ready} processed, none failed in the last hour; ${clipsDone} clips rendered`, metrics };
   },
 
   async captions(ctx) {

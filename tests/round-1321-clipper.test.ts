@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, mock, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { ACTIVE_JOBS_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, DEFAULT_SETTINGS, MAX_SOURCE_SEC, MIN_SOURCE_SEC, isStalled, nextState, overallProgress, settingsOf, sourceProblem, stageWords, type JobEvent } from "../lib/clipper/settings-core";
 import { DEFAULT_REFRAME, drawFor, keptShare, reframeOf } from "../lib/clipper/reframe-core";
-import { NO_HINTS, hookScore, personalScore, rankCandidates, scoreCandidate, sweetSpot, widen } from "../lib/clipper/candidates-core";
+import { HEAD_ROOM, NO_HINTS, TAIL_ROOM, hookScore, personalScore, rankCandidates, scoreCandidate, sweetSpot, widen } from "../lib/clipper/candidates-core";
 import { draftCopy, hashtagsOf } from "../lib/clipper/copy-core";
 import type { Cue } from "../lib/captions/cues";
 import type { Word } from "../lib/captions/subtitle-engine";
@@ -68,7 +68,9 @@ function talk(): { words: Word[]; cues: Cue[] } {
   ];
   const words: Word[] = [];
   const cues: Cue[] = [];
-  lines.forEach((line, i) => {
+  // Real transcripts carry punctuation; the detector cuts only at sentence ends (R1361).
+  lines.forEach((bare, i) => {
+    const line = `${bare}.`;
     const ws = line.split(" ");
     const start = i * 4;
     const step = 3.6 / ws.length;
@@ -182,7 +184,7 @@ describe("R1321 reframe-core", () => {
   test("reframeOf clamps to the unit range and falls back to centre crop", () => {
     expect(reframeOf(null)).toEqual(DEFAULT_REFRAME);
     expect(reframeOf({ mode: "pillarbox", x: 7, y: -1 })).toEqual({ mode: "pillarbox", x: 1, y: 0 });
-    expect(reframeOf({ mode: "zoom", x: "0.25" })).toEqual({ mode: "crop", x: 0.25, y: 0.5 });
+    expect(reframeOf({ mode: "zoom", x: "0.25" })).toEqual({ mode: "auto", x: 0.25, y: 0.5 }); // R1361: an unknown mode reads as auto (was crop)
   });
 });
 
@@ -222,8 +224,8 @@ describe("R1321 candidates-core", () => {
     const opening = ranked.find((c) => c.start === 0);
     expect(opening).toBeDefined();
     expect(opening!.end - opening!.start).toBeLessThanOrEqual(45);
-    expect(cues.some((c) => c.end === opening!.end)).toBe(true);
-    const mistakes = ranked.filter((c) => c.start >= 40 && c.start <= 42);
+    expect(cues.some((c) => opening!.end >= c.end && opening!.end - c.end <= TAIL_ROOM + 0.01)).toBe(true); // R1361: a line end plus room for the last word
+    const mistakes = ranked.filter((c) => c.start >= 40 - HEAD_ROOM - 0.01 && c.start <= 42); // R1361: a breath of room before the first word
     expect(mistakes).toHaveLength(1);
     expect(mistakes[0].reason.startsWith("Names the mistake. ")).toBe(true);
     for (let i = 1; i < ranked.length; i++) expect(ranked[i - 1].score >= ranked[i].score).toBe(true);
@@ -243,7 +245,11 @@ describe("R1321 candidates-core", () => {
 
 describe("R1321 rule detector", () => {
   test("ruleWindows covers the whole video and samples down to the cap", () => {
-    const cues: Cue[] = Array.from({ length: 1800 }, (_, i) => ({ start: i * 4, end: i * 4 + 3.8, text: `line ${i} of a two hour talk about planning` }));
+    // R1361 cycle 3: moments are whole sentences, so this two-hour talk ends each line on a full stop; the same
+    // lines with no sentence signal at all give no moments rather than slices.
+    const bare: Cue[] = Array.from({ length: 1800 }, (_, i) => ({ start: i * 4, end: i * 4 + 3.8, text: `line ${i} of a two hour talk about planning` }));
+    expect(jobs.ruleWindows(bare, settingsOf({ minSec: 10, maxSec: 45 }))).toEqual([]);
+    const cues: Cue[] = bare.map((c) => ({ ...c, text: `${c.text}.` }));
     const settings = settingsOf({ minSec: 10, maxSec: 45 });
     const w = jobs.ruleWindows(cues, settings);
     expect(w.length).toBe(jobs.RULE_WINDOWS_MAX);
@@ -381,7 +387,10 @@ describe("R1321 clipper service", () => {
     expect(moved.reframe).toEqual({ mode: "crop", x: 0.2, y: 0.5 });
     await expect(jobs.clipDownload(user.id, ap.clip.id)).rejects.toMatchObject({ status: 409, code: "NOT_RENDERED" });
     // A "rendered" report for a render that started before the edit is stale: refused, the clip stays pending.
-    await expect(jobs.reportRender(user.id, ap.clip.id, { status: "rendered", mediaId: rendered.id }, actor)).rejects.toMatchObject({ status: 409, code: "STALE_RENDER" });
+    // The superseded render is deleted at once (no post uses it), so it does not hold storage (R1361 cycle 3).
+    expect(await db.media.findUnique({ where: { id: rendered.id } })).toBeNull();
+    const late = await db.media.create({ data: { userId: user.id, originalFilename: "late.webm", storageKey: `r1321/late-${ap.clip.id}.webm`, mimeType: "video/webm", size: 5_000, duration: 30, width: 1080, height: 1920, status: "ready" } });
+    await expect(jobs.reportRender(user.id, ap.clip.id, { status: "rendered", mediaId: late.id }, actor)).rejects.toMatchObject({ status: 409, code: "STALE_RENDER" });
     expect((await jobs.ownedClip(user.id, ap.clip.id)).renderStatus).toBe("pending");
     await jobs.reportRender(user.id, ap.clip.id, { status: "rendering" }, actor);
     // The source video and a trashed file are not renders.

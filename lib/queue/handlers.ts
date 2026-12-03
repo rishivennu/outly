@@ -73,6 +73,8 @@ async function dispatch<N extends JobName>(name: N, data: JobPayloads[N]) {
       return firstComment(data as JobPayloads["FIRST_COMMENT"]);
     case "SET_COVER":
       return setCover(data as JobPayloads["SET_COVER"]);
+    case "CLIP_RENDER":
+      return clipRender(data as JobPayloads["CLIP_RENDER"]);
   }
 }
 
@@ -109,6 +111,16 @@ async function videoThumbnail({ mediaId }: { mediaId: string }) {
   const key = `thumbs/${m.userId}/${m.id}.jpg`;
   const ok = await thumbnail(input, storage.localPath!(key), Math.min(1, (m.duration ?? 2) / 2)).catch(() => false);
   if (ok) await db.media.update({ where: { id: m.id }, data: { thumbnailKey: key } });
+}
+
+/** R1361: hands the clip to this process's render line (one ffmpeg at a time) and returns; the sweep re-queues lost work. */
+async function clipRender({ clipId }: { clipId: string }) {
+  // R1366: in job mode the web process never runs ffmpeg for a clip, whatever queued it; the worker job does.
+  const worker = await import("../clipper/worker");
+  if (worker.hostMode() === "job" && !worker.isWorkerProcess()) return void (await worker.requestWorker("queue"));
+  const { queueRender } = await import("../clipper/render");
+  const { settleClipJob } = await import("../clipper/jobs");
+  await queueRender(clipId, settleClipJob);
 }
 
 /* ---------------- social ---------------- */

@@ -5,14 +5,14 @@
  * other currencies are export (no GST). Fees are a share of the sticker price.
  * Seed values: Outlly-Unit-Economics-Model-2026-11.xlsx (RATES, UNITECONOMICS "Live price, after fixes", USAGE PTYP).
  */
-export type CostCategory = "ai" | "ai_reply" | "ai_assist" | "transcription" | "x_post" | "x_read" | "storage" | "egress";
-export type CostBucket = "ai" | "transcription" | "x" | "storage" | "egress" | "fixed";
+export type CostCategory = "ai" | "ai_reply" | "ai_assist" | "transcription" | "x_post" | "x_read" | "storage" | "egress" | "clip_render";
+export type CostBucket = "ai" | "transcription" | "x" | "storage" | "egress" | "clip" | "fixed";
 export type Interval = "month" | "year";
 
-export const COST_CATEGORIES: readonly CostCategory[] = ["ai", "ai_reply", "ai_assist", "transcription", "x_post", "x_read", "storage", "egress"];
-export const COST_BUCKETS: readonly CostBucket[] = ["ai", "transcription", "x", "storage", "egress", "fixed"];
+export const COST_CATEGORIES: readonly CostCategory[] = ["ai", "ai_reply", "ai_assist", "transcription", "x_post", "x_read", "storage", "egress", "clip_render"];
+export const COST_BUCKETS: readonly CostBucket[] = ["ai", "transcription", "x", "storage", "egress", "clip", "fixed"];
 export const bucketOf = (c: CostCategory): CostBucket =>
-  c === "ai" || c === "ai_reply" || c === "ai_assist" ? "ai" : c === "transcription" ? "transcription" : c === "x_post" || c === "x_read" ? "x" : c;
+  c === "ai" || c === "ai_reply" || c === "ai_assist" ? "ai" : c === "transcription" ? "transcription" : c === "x_post" || c === "x_read" ? "x" : c === "clip_render" ? "clip" : c;
 
 export interface PlanUsage {
   posts: number;
@@ -23,6 +23,8 @@ export interface PlanUsage {
   replies: number;
   assists: number;
   storageGb: number;
+  /** Source minutes the server Clipper renders a month (R1366). */
+  clipMinutes: number;
 }
 
 export interface Economics {
@@ -31,7 +33,7 @@ export interface Economics {
   gstRate: number;
   /** Share of the sticker price lost to gateway fees + reserve. */
   feeShare: { domestic: number; international: number };
-  /** INR per unit: ai = one AI request (writing session, hedged), transcription = audio minute, x_post = post, storage = GB-month, egress = GB. */
+  /** INR per unit: ai = one AI request (writing session, hedged), transcription = audio minute, x_post = post, storage = GB-month, egress = GB, clip_render = one worker second. */
   rates: Record<CostCategory, number>;
   /** INR per subscriber per month by plan slug: hosting, database, email and support allocation. */
   fixedMonthly: Record<string, number>;
@@ -46,16 +48,29 @@ export const DEFAULT_ECONOMICS: Economics = {
   fx: { INR: 1, USD: 94.71, EUR: 94.71, GBP: 115, CAD: 69.13, AUD: 62.31, SGD: 70.16, AED: 25.81 },
   gstRate: 0.18,
   feeShare: { domestic: 0.0441, international: 0.079 },
-  rates: { ai: 0.6135, ai_reply: 0.1184, ai_assist: 0.2983, transcription: 1.2374, x_post: 2.2967, x_read: 0.4735, storage: 1.4206, egress: 0 },
+  rates: { ai: 0.6135, ai_reply: 0.1184, ai_assist: 0.2983, transcription: 1.2374, x_post: 2.2967, x_read: 0.4735, storage: 1.4206, egress: 0, clip_render: 0.0009 },
   fixedMonthly: { free: 0, starter: 18.92, creator: 31.18, "pro-manager": 84.53 },
-  typicalCost: { starter: 76.5, creator: 226.45, "pro-manager": 798.58 },
-  fullCost: { starter: 217.29, creator: 573.34, "pro-manager": 1748.17 },
+  typicalCost: { starter: 83.7, creator: 248.05, "pro-manager": 870.58 },
+  fullCost: { starter: 235.29, creator: 627.34, "pro-manager": 1928.17 },
   typicalUsage: {
-    starter: { posts: 20, xPosts: 6, videos: 10, audioMinPerVideo: 1.3, writes: 30, replies: 0, assists: 5, storageGb: 1.5 },
-    creator: { posts: 50, xPosts: 20, videos: 35, audioMinPerVideo: 1.3, writes: 75, replies: 60, assists: 10, storageGb: 6 },
-    "pro-manager": { posts: 180, xPosts: 80, videos: 110, audioMinPerVideo: 1.3, writes: 270, replies: 250, assists: 30, storageGb: 25 },
+    starter: { posts: 20, xPosts: 6, videos: 10, audioMinPerVideo: 1.3, writes: 30, replies: 0, assists: 5, storageGb: 1.5, clipMinutes: 24 },
+    creator: { posts: 50, xPosts: 20, videos: 35, audioMinPerVideo: 1.3, writes: 75, replies: 60, assists: 10, storageGb: 6, clipMinutes: 72 },
+    "pro-manager": { posts: 180, xPosts: 80, videos: 110, audioMinPerVideo: 1.3, writes: 270, replies: 250, assists: 30, storageGb: 25, clipMinutes: 240 },
   },
 };
+
+/** R1366: the cost seeds before server clips were priced in. A deployment that does not sell clips plans with these. */
+export const PRE_CLIP_COST = {
+  typicalCost: { starter: 76.5, creator: 226.45, "pro-manager": 798.58 } as Record<string, number>,
+  fullCost: { starter: 217.29, creator: 573.34, "pro-manager": 1748.17 } as Record<string, number>,
+};
+
+/** The model without the clip cost: every seed still at its R1366 value goes back to the earlier one; an admin's own figure stays. */
+export function withoutClipCost(e: Economics): Economics {
+  const back = (cur: Record<string, number>, now: Record<string, number>, old: Record<string, number>) =>
+    Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, old[k] !== undefined && v === now[k] ? old[k] : v]));
+  return { ...e, typicalCost: back(e.typicalCost, DEFAULT_ECONOMICS.typicalCost, PRE_CLIP_COST.typicalCost), fullCost: back(e.fullCost, DEFAULT_ECONOMICS.fullCost, PRE_CLIP_COST.fullCost) };
+}
 
 export const TARGET_MARGIN = 0.6;
 
@@ -139,7 +154,7 @@ export function normalizeEconomics(raw: unknown): Economics {
   if (r.typicalUsage && typeof r.typicalUsage === "object")
     for (const [k, u] of Object.entries(r.typicalUsage)) {
       if (!/^[\w-]{1,40}$/.test(k) || !u || typeof u !== "object") continue;
-      const base = d.typicalUsage[k] ?? { posts: 0, xPosts: 0, videos: 0, audioMinPerVideo: 0, writes: 0, replies: 0, assists: 0, storageGb: 0 };
+      const base = d.typicalUsage[k] ?? { posts: 0, xPosts: 0, videos: 0, audioMinPerVideo: 0, writes: 0, replies: 0, assists: 0, storageGb: 0, clipMinutes: 0 };
       usage[k] = Object.fromEntries(Object.keys(base).map((f) => [f, num((u as unknown as Record<string, unknown>)[f], base[f as keyof PlanUsage])])) as unknown as PlanUsage;
     }
   const fx = map(r.fx, d.fx);

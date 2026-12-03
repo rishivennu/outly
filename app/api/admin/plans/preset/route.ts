@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { json } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
-import { applyPricingPreset, applyPricingRevision, applyPricingRevision3, fixPresetCopy, presetBackup, revisionBackup, revision3Backup, staleCopy, undoPricingPreset, undoPricingRevision, undoPricingRevision3, PRESET_NAME, PRICING_2026_11, REVISION_NAME, REVISION3_NAME } from "@/lib/billing/pricing-preset";
+import { applyPricingPreset, applyPricingRevision, applyPricingRevision3, clipPricingLock, fixPresetCopy, presetBackup, revisionBackup, revision3Backup, staleCopy, undoPricingPreset, undoPricingRevision, undoPricingRevision3, PRESET_NAME, PRICING_2026_11, REVISION_NAME, REVISION3_NAME } from "@/lib/billing/pricing-preset";
 
 export const dynamic = "force-dynamic";
 
 const state = async () => {
-  const [b, r, r3] = await Promise.all([presetBackup(), revisionBackup(), revision3Backup()]);
+  const [b, r, r3, locked] = await Promise.all([presetBackup(), revisionBackup(), revision3Backup(), clipPricingLock()]);
   return {
-    preset: PRESET_NAME, plans: PRICING_2026_11.map((p) => p.slug), applied: !!b, appliedAt: b?.at ?? null, appliedBy: b?.by ?? null, stale: await staleCopy(),
+    locked, preset: PRESET_NAME, plans: PRICING_2026_11.map((p) => p.slug), applied: !!b, appliedAt: b?.at ?? null, appliedBy: b?.by ?? null, stale: await staleCopy(),
     revision: { name: REVISION_NAME, applied: !!r, appliedAt: r?.at ?? null, appliedBy: r?.by ?? null },
     revision3: { name: REVISION3_NAME, applied: !!r3, appliedAt: r3?.at ?? null, appliedBy: r3?.by ?? null },
   };

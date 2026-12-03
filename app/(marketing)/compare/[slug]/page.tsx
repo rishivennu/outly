@@ -8,8 +8,10 @@ import { JsonLd } from "@/components/blog/JsonLd";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 import { SignupCta } from "@/components/marketing/SignupCta";
 import { Verdict } from "@/components/marketing/Verdict";
+import { clipsSold } from "@/lib/billing/clips-sold";
 import { pageOn } from "@/lib/landing";
 import { CELL_LABEL } from "@/lib/marketing/comparison";
+import { CLIPS_PLAN_LINE } from "@/lib/marketing/plan-copy";
 import { COMPARE_PAGES, COMPARE_SLUGS, EARLY_ACCESS, compareBySlug, compareFaq, compareGroups, competitorOf, longDate, tallySentence } from "@/lib/marketing/compare";
 import { getConfig } from "@/lib/settings";
 import { siteUrl } from "@/lib/site-url";
@@ -65,6 +67,8 @@ export default async function ComparePage(props: Props) {
   const faqs = compareFaq(p);
   const others = COMPARE_PAGES.filter((o) => o.slug !== p.slug);
   const waitlist = await waitlistOn();
+  // R1366: the deployment switch, not a plan read: this page can be prerendered, and a plan read there would run ensurePlans in the build.
+  const clips = clipsSold();
 
   const faq = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
   const crumbs = {
@@ -107,6 +111,7 @@ export default async function ComparePage(props: Props) {
             ))}
           </ul>
           {/* Sign-up is closed in waitlist mode: say so beside the "free plan" lines, not only in the closing box. */}
+          {clips && <p>{CLIPS_PLAN_LINE}</p>}
           {waitlist && <p>{EARLY_ACCESS}</p>}
         </Prose>
 

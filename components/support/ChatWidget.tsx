@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CreditCard, Globe, Headset, Loader2, Maximize2, Minimize2, RotateCw, SquarePen, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CreditCard, Globe, Headset, ImagePlus, Loader2, Maximize2, Minimize2, RotateCw, SquarePen, X } from "lucide-react";
 import { Pip, type PipMood } from "@/components/brand/Pip";
 import { useMaybeUser } from "@/components/shell/UserContext";
 import { hasSignedInHint } from "@/components/marketing/useSignedIn";
@@ -12,12 +12,14 @@ import { PipDataCard } from "./PipDataCard";
 import { pipFont } from "./font";
 import type { PipResult } from "@/lib/pip/types";
 import type { Insight } from "@/lib/pip/analytics-core";
-import { CX, LANGS, PIP_DATA, T, langDir, pipHome, readLang, resolveT, writeLang, type Lang, type PipTopicId } from "@/lib/i18n/support";
+import { CX, LANGS, PIP_DATA, T, langDir, photoT, pipHome, readLang, resolveT, writeLang, type Lang, type PipTopicId } from "@/lib/i18n/support";
 import { HUMAN_RE } from "@/lib/support/smalltalk";
 import { liveSysLine, liveT, type LiveT } from "@/lib/i18n/live";
 import { mergeLive, receipt, type CustomerState, type WireMsg, type WidgetState } from "@/lib/support/live-core";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { PHOTO_MAX, PHOTO_PICKER, canSend, doneIds, refreshPhotos, uploading, type WirePhoto } from "@/lib/support/attachments-core";
+import { PhotoGrid, PhotoStrip, PhotoViewer, photoFiles, photoLinks, usePhotoDrafts } from "./ChatPhotos";
 
 const TOPIC_ICON: Record<PipTopicId, typeof Headset> = { analytics: BarChart3, publishing: CalendarClock, billing: CreditCard, human: Headset };
 const STUDIO = ["/home", "/create", "/calendar", "/content", "/analytics", "/inbox", "/approvals", "/accounts", "/billing", "/settings", "/support"];
@@ -27,6 +29,8 @@ type Msg = {
   // status line. agent is the specialist's first name; sid/seq are the server's id and order; cid is our own id
   // for a message on its way (a resend carries it again, so it is never doubled).
   agent?: string; sid?: string; seq?: number; cid?: string; pending?: boolean; failed?: boolean;
+  // R1365: the photos on the person's own message (signed links), and their ids so a resend carries them again.
+  photos?: WirePhoto[]; photoIds?: string[];
 };
 type Snap = {
   conversationId: string; mode: string; state: CustomerState; conversationState?: string; position: number | null; messages: WireMsg[]; cursor: number; more: boolean; typing: string | null;
@@ -46,7 +50,7 @@ const newCid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toStrin
 function liveMsg(m: WireMsg, l: LiveT, id: number): Msg {
   const base = { id, sid: m.id, seq: m.seq ?? undefined, cid: m.cid ?? undefined };
   if (m.role === "system") return { ...base, role: "bot", text: liveSysLine(l, m.text) ?? "", kind: "sys" };
-  return { ...base, role: m.role === "user" ? "user" : "bot", text: m.text, kind: "live", agent: m.role === "agent" ? m.author || "Outlly" : undefined };
+  return { ...base, role: m.role === "user" ? "user" : "bot", text: m.text, kind: "live", agent: m.role === "agent" ? m.author || "Outlly" : undefined, ...(m.photos?.length ? { photos: m.photos } : {}) };
 }
 type Card =
   | { kind: "failed"; id: string; platform: Platform; title: string; targetId: string; reconnect: boolean }
@@ -208,6 +212,15 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   const cx = CX[lang];
   const rt = resolveT(lang);
   const lt = liveT(lang);
+  // R1365: photos in the composer (signed in only), the one open in the viewer, and a drag over the sheet.
+  const pt = photoT(lang);
+  const pics = usePhotoDrafts(pt, signedIn);
+  // Read through a ref so send() isn't rebuilt on every upload progress tick.
+  const picsRef = useRef(pics);
+  picsRef.current = pics;
+  const [viewer, setViewer] = useState<{ msg: number; index: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   // restore + language
   useEffect(() => {
@@ -316,33 +329,42 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
 
   const send = useCallback(async (text: string, faqId?: string) => {
     const q = text.trim().slice(0, MAX);
-    if (!q || busy || resolved || live === "resolved") return;
+    const pics = picsRef.current;
+    // R1365: the composer's photos go with typed messages only (never with a tapped help question).
+    const draft = faqId ? [] : pics.drafts;
+    if (draft.length && !canSend(q, draft)) { pics.setNotice(uploading(draft) ? photoT(lang).wait : photoT(lang).failed); return; }
+    const photoIds = doneIds(draft);
+    const photos = draft.flatMap((d) => (d.photo ? [d.photo] : []));
+    if ((!q && !photoIds.length) || busy || resolved || live === "resolved") return;
     // R1184: waiting for, or talking with, a support specialist: the words go to them and Pip stays out of it.
     // While the request itself is on its way nothing is sent (the words stay in the composer).
-    if (inLive(live)) return conv && live !== "connecting" ? sendLive(q) : undefined;
+    if (inLive(live)) return conv && live !== "connecting" ? sendLive(q, undefined, photos) : undefined;
     setInput("");
     setNudge(false);
-    const history = msgs.filter((m) => !m.kind).map((m) => ({ role: m.role, text: m.text })).slice(-8);
+    const history = msgs.filter((m) => !m.kind && m.text).map((m) => ({ role: m.role, text: m.text })).slice(-8);
     // The last records card, so "and in August?" or "download them" means the same records (1049).
     const lastData = [...msgs].reverse().find((m) => m.data)?.data;
     // R1208: signedIn, not inStudio, so a handoff asked for on a marketing page is matched to its line too.
     const cid = signedIn || me ? newCid() : undefined;
-    push({ role: "user", text: q, ...(cid ? { cid } : {}) });
-    if (!navigator.onLine) return push({ role: "bot", text: T[lang].offline, kind: "error" });
+    push({ role: "user", text: q, ...(cid ? { cid } : {}), ...(photos.length ? { photos, photoIds } : {}) });
+    // Photos leave the composer with the message; if it doesn't go through they come back (below).
+    const unsent = () => setMsgs((x) => x.flatMap((m) => (cid && m.cid === cid && m.photos ? (m.text ? [{ ...m, photos: undefined, photoIds: undefined }] : []) : [m])));
+    if (!navigator.onLine) { if (photos.length) unsent(); return push({ role: "bot", text: T[lang].offline, kind: "error" }); }
     setBusy(true);
     try {
-      const r = await fetch("/api/support/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: q, history, lang, page: path.slice(0, 120), ...(faqId ? { faqId } : {}), ...(conv ? { conversationId: conv } : {}), ...(cid ? { cid } : {}), ...(lastData ? { data: { tool: lastData.ask.tool, period: lastData.ask.period, focus: lastData.ask.focus ?? null } } : {}) }) });
+      const r = await fetch("/api/support/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: q, history, lang, page: path.slice(0, 120), ...(faqId ? { faqId } : {}), ...(conv ? { conversationId: conv } : {}), ...(cid ? { cid } : {}), ...(photoIds.length ? { photos: photoIds } : {}), ...(lastData ? { data: { tool: lastData.ask.tool, period: lastData.ask.period, focus: lastData.ask.focus ?? null } } : {}) }) });
       const j = await r.json();
       // Resolved in another tab: lock this one too, and keep what was typed out of the log (it was never sent).
       if (r.status === 409 && j.code === "RESOLVED") { setMsgs((x) => x.slice(0, -1)); setResolved({ to: "" }); return; }
-      if (!r.ok) throw Object.assign(new Error(typeof j.error === "string" ? j.error : ""), { fromServer: true });
+      if (!r.ok) { if (photos.length) unsent(); throw Object.assign(new Error(typeof j.error === "string" ? j.error : ""), { fromServer: true }); }
+      if (photoIds.length) pics.clear(false);
       if (typeof j.conversationId === "string") setConv(j.conversationId);
       // R1184: the support team has this chat (picked up in another tab, or reopened): the words went to them.
       // R1194: or the words were an ask for a person, and the server put the request in the queue itself
       // (handoff "started", with the stored confirmation line in the snapshot), or found one there already.
       if (j.live) {
         const w = j.message as WireMsg | undefined;
-        setMsgs((x) => x.map((m) => (cid && m.cid === cid ? { ...m, kind: "live" as const, sid: w?.id, seq: w?.seq ?? undefined } : m)));
+        setMsgs((x) => x.map((m) => (cid && m.cid === cid ? { ...m, kind: "live" as const, sid: w?.id, seq: w?.seq ?? undefined, ...(w?.photos?.length ? { photos: w.photos } : {}) } : m)));
         setHasLive(true);
         setFails(0);
         if (j.snapshot && typeof j.snapshot === "object") {
@@ -354,6 +376,12 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
           push({ role: "bot", text: liveT(lang).already, kind: "sys" });
         }
         return;
+      }
+      // R1365: photos with no words. Pip says plainly it can't look at them and offers the two paths: describe the
+      // problem (Keep chatting with Pip) or a person (Connect), with the photos kept on the message for the specialist.
+      if (j.photoAck) {
+        setMsgs((x) => x.map((m) => (m.kind === "connect" && m.offer ? { ...m, offer: false } : m)));
+        return push({ role: "bot", text: j.answer, kind: "connect", offer: true });
       }
       // "My issue is resolved": a compact offer to close the conversation. Nothing closes until they confirm.
       if (j.resolve && typeof j.conversationId === "string") {
@@ -528,16 +556,18 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   useEffect(() => { if (open) setUnread(0); }, [open]);
 
   /** One message to the support team: on screen at once, saved before the server answers, resent with the same id. */
-  async function sendLive(q: string, again?: Msg) {
+  async function sendLive(q: string, again?: Msg, photos: WirePhoto[] = []) {
     const id = convRef.current;
     if (!id) return;
     const cid = again?.cid ?? newCid();
+    // R1365: a resend carries the same photo ids (the server dedupes on cid, so they are never attached twice).
+    const photoIds = again?.photoIds ?? photos.map((x) => x.id);
     if (again) setMsgs((x) => x.map((m) => (m.cid === cid ? { ...m, pending: true, failed: false } : m)));
-    else { setInput(""); push({ role: "user", text: q, kind: "live", cid, pending: true }); }
+    else { setInput(""); push({ role: "user", text: q, kind: "live", cid, pending: true, ...(photos.length ? { photos, photoIds } : {}) }); if (photos.length) pics.clear(false); }
     setLiveErr("");
     typedAt.current = 0;
     try {
-      const r = await fetch("/api/support/live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "send", conversationId: id, text: q, cid }) });
+      const r = await fetch("/api/support/live", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "send", conversationId: id, text: q, cid, ...(photoIds.length ? { photos: photoIds } : {}) }) });
       const j = await r.json().catch(() => ({}));
       // Back with Pip a moment ago: nothing reached the team. The words go back in the composer, and we say so.
       if (r.status === 409 && j.code === "NOT_LIVE") {
@@ -549,7 +579,7 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
       }
       if (!r.ok || !j.message) throw new Error(typeof j.error === "string" ? j.error : "");
       const w = j.message as WireMsg;
-      setMsgs((x) => x.map((m) => (m.cid === cid ? { ...m, sid: w.id, seq: w.seq ?? undefined, pending: false, failed: false } : m)));
+      setMsgs((x) => x.map((m) => (m.cid === cid ? { ...m, sid: w.id, seq: w.seq ?? undefined, pending: false, failed: false, ...(w.photos?.length ? { photos: w.photos } : {}) } : m)));
       // Asked for a person again while waiting: one "You're already in the support queue", never a second request.
       if (j.handoff === "already" && !alreadyRef.current && liveRef.current !== "connected") {
         alreadyRef.current = true;
@@ -642,7 +672,7 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
         setAnnounce(liveT(lang).thanks);
         return;
       }
-      if (action === "leave") { setInput(""); setLeaveHint(false); }
+      if (action === "leave") { setInput(""); setLeaveHint(false); pics.clear(false); }
       applyLive(j as Snap);
       requestAnimationFrame(() => inputRef.current?.focus());
     } catch (e) {
@@ -655,8 +685,10 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   // R1205: Leave a message never leaves the chat. With nothing typed yet it points at the composer; with words it sends them.
   function leaveHere() {
     const text = input.trim();
-    if (!text) { setLeaveHint(true); requestAnimationFrame(() => inputRef.current?.focus()); return; }
-    liveAction("leave", { text, cid: newCid() });
+    if (pics.drafts.length && !canSend(text, pics.drafts)) { pics.setNotice(uploading(pics.drafts) ? pt.wait : pt.failed); return; }
+    const photoIds = doneIds(pics.drafts);
+    if (!text && !photoIds.length) { setLeaveHint(true); requestAnimationFrame(() => inputRef.current?.focus()); return; }
+    liveAction("leave", { text, cid: newCid(), ...(photoIds.length ? { photos: photoIds } : {}) });
   }
 
   // open from anywhere: window.dispatchEvent(new CustomEvent("outly:chat-open", { detail: "optional question" }))
@@ -889,12 +921,12 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
         // R1184: the support team's words and status lines come back as they were shown. Server ids and numbers
         // keep a live chat that is still going from showing them twice.
         const l = liveT(lang);
-        type Row = { id?: string; seq?: number | null; role: string; text: string; author?: string | null };
+        type Row = { id?: string; seq?: number | null; role: string; text: string; author?: string | null; photos?: WirePhoto[] };
         const list: Msg[] = (Array.isArray(j.messages) ? (j.messages as Row[]) : []).flatMap((m, i): Msg[] => {
           const base = { id: i + 1, sid: typeof m.id === "string" ? m.id : undefined, seq: typeof m.seq === "number" ? m.seq : undefined };
           if (m.role === "system") { const s = liveSysLine(l, m.text); return s ? [{ ...base, role: "bot", text: s, kind: "sys" }] : []; }
           if (m.role === "agent") return [{ ...base, role: "bot", text: m.text, kind: "live", agent: m.author || "Outlly" }];
-          return [{ ...base, role: m.role === "user" ? "user" : "bot", text: m.text }];
+          return [{ ...base, role: m.role === "user" ? "user" : "bot", text: m.text, ...(Array.isArray(m.photos) && m.photos.length ? { photos: m.photos } : {}) }];
         });
         idRef.current = list.length + 1;
         setMsgs(list); setFails(0); setInput(""); setClosing({ busy: false, error: "" });
@@ -958,6 +990,7 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
     setMsgs([]); setFails(0); setTicket({ busy: false, error: "", ref: "" }); setInput("");
     setConv(null); setResolved(null); setClosing({ busy: false, error: "" });
     setTopic(null); setAllQs(false);
+    pics.clear(true); setViewer(null);
     try { sessionStorage.removeItem(STORE); } catch {}
     setAnnounce(cx.newChatDone);
     inputRef.current?.focus();
@@ -982,6 +1015,16 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   const pd = PIP_DATA[lang];
   const pdx = PIP_DATA.en!;
   const home = pipHome(lang);
+  // R1365: signed links last 15 minutes; a photo that fails to load asks for fresh ones once.
+  async function refreshMsgPhotos(id: number, ids: string[]) {
+    const fresh = await photoLinks({ ids });
+    if (fresh.length) setMsgs((x) => x.map((m) => (m.id === id && m.photos ? { ...m, photos: refreshPhotos(m.photos, fresh) } : m)));
+  }
+  const dragOn = (e: React.DragEvent) => { if (!signedIn || resolved || !e.dataTransfer.types.includes("Files")) return; e.preventDefault(); if (!dragging) setDragging(true); };
+  const dragOff = (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); };
+  const dropIn = (e: React.DragEvent) => { if (!dragging) return; e.preventDefault(); setDragging(false); const f = photoFiles(e.dataTransfer); if (f.length) pics.add(f); };
+  const viewMsg = viewer ? msgs.find((x) => x.id === viewer.msg) : undefined;
+
   const tp = topic ? home.topics.find((x) => x.id === topic) ?? null : null;
   const left = MAX - input.length;
   // Receipts sit under the person's latest message to the support team (and under any that failed).
@@ -1007,7 +1050,14 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
           lang={lang}
           data-size={big ? "lg" : "md"}
           className="pc-sheet pc-in fixed inset-0 flex flex-col overflow-hidden sm:absolute sm:inset-auto sm:bottom-[80px] sm:right-0"
+          onDragOver={dragOn}
+          onDragLeave={dragOff}
+          onDrop={dropIn}
         >
+          {dragging && <div className="pointer-events-none absolute inset-2 z-[9] grid place-items-center rounded-2xl border-2 border-dashed text-[15px] font-semibold" style={{ background: "color-mix(in srgb, var(--pc-sheet) 90%, transparent)", borderColor: "var(--pc-ring)" }} aria-hidden>{pt.drop}</div>}
+          {viewMsg?.photos?.length ? (
+            <PhotoViewer contained photos={viewMsg.photos} index={viewer!.index} alt={pt.alt} labels={pt} onClose={() => setViewer(null)} onRefresh={(ids) => refreshMsgPhotos(viewMsg.id, ids)} />
+          ) : null}
           <header className="pc-head flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 sm:px-4">
             <span className={cn("pc-pip", hello && "pc-pip-hello", cheer && "pc-pip-cheer", pageHidden && "pc-pip-paused")} aria-hidden><Pip size={40} mood={mood} /></span>
             <div className="min-w-0 flex-1">
@@ -1166,7 +1216,8 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
                   <div key={m.id} className={cn("pc-in", m.role === "user" ? "pc-from-me" : "pc-from-pip")}>
                     {m.agent && msgs[i - 1]?.agent !== m.agent && <p className="pc-agent-name" aria-hidden><Headset className="h-3.5 w-3.5" />{lt.agentLabel(m.agent)}</p>}
                     <Bubble role={m.role} agent={!!m.agent} failed={m.failed} label={m.role === "user" ? cx.saidYou : m.agent ? lt.agentLabel(m.agent) : cx.saidPip} error={m.kind === "error"}>
-                      {m.role === "bot" && !m.agent ? <Answer text={m.text} emphasis={!!m.data} /> : <p className="whitespace-pre-wrap">{m.text}</p>}
+                      {m.photos?.length ? <PhotoGrid photos={m.photos} alt={pt.alt} broken={pt.broken} onOpen={(k) => setViewer({ msg: m.id, index: k })} onRefresh={(ids) => refreshMsgPhotos(m.id, ids)} /> : null}
+                      {m.role === "bot" && !m.agent ? <Answer text={m.text} emphasis={!!m.data} /> : m.text || !m.photos?.length ? <p className="whitespace-pre-wrap">{m.text}</p> : null}
                     </Bubble>
                     {m.role === "user" && m.kind === "live" && (m.failed || m.pending || i === lastMine) && (
                       <p className={cn("pc-receipt", m.failed && "pc-error")}>
@@ -1341,7 +1392,11 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
             {!liveOn && !waitingEmail && fails > 0 && !ticket.ref && (
               <button type="button" onClick={() => escalate()} className="pc-link mb-1.5 min-h-11 text-[14px] font-medium">{t.human}</button>
             )}
+            {pics.drafts.length > 0 && <PhotoStrip drafts={pics.drafts} p={pt} onRemove={pics.remove} onRetry={pics.retry} />}
+            {pics.notice && <p role="alert" className="pc-error mb-1.5 px-2 text-[13px]">{pics.notice}</p>}
             <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="pc-composer flex items-end gap-2 p-1.5">
+              <input ref={fileRef} type="file" accept={PHOTO_PICKER} multiple hidden tabIndex={-1} aria-hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; if (f.length) pics.add(f); }} />
+              <button type="button" onClick={() => fileRef.current?.click()} disabled={!signedIn || !!resolved || pics.drafts.length >= PHOTO_MAX} aria-label={signedIn ? pt.attach : pt.signedOut} title={signedIn ? pt.attach : pt.signedOut} className="pc-icon grid h-11 w-11 shrink-0 place-items-center rounded-full"><ImagePlus className="h-5 w-5" aria-hidden /></button>
               <label htmlFor="pc-in" className="sr-only">{liveOn ? lt.placeholder : t.placeholder}</label>
               <textarea
                 id="pc-in"
@@ -1353,10 +1408,11 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
                 aria-describedby="pc-hint"
                 onChange={(e) => { setInput(e.target.value); sayTyping(); }}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(input); } }}
+                onPaste={(e) => { if (!signedIn) return; const f = photoFiles(e.clipboardData); if (!f.length) return; if (!e.clipboardData.getData("text")) e.preventDefault(); pics.add(f); }}
                 placeholder={liveOn ? lt.placeholder : t.placeholder}
                 className="min-h-11 flex-1 resize-none bg-transparent px-3 py-[11px] text-[16px] leading-[22px] outline-none sm:text-[15px]"
               />
-              <button type="submit" disabled={!input.trim() || (busy && !liveOn) || !!resolved || live === "connecting"} aria-label={t.send} title={t.send} className="gbtn gbtn-lime gbtn-icon pc-send grid h-11 w-11 shrink-0 place-items-center rounded-full"><ArrowUp className="h-5 w-5" aria-hidden /></button>
+              <button type="submit" disabled={!canSend(input, pics.drafts) || (busy && !liveOn) || !!resolved || live === "connecting"} aria-label={t.send} title={t.send} className="gbtn gbtn-lime gbtn-icon pc-send grid h-11 w-11 shrink-0 place-items-center rounded-full"><ArrowUp className="h-5 w-5" aria-hidden /></button>
             </form>
             <p id="pc-hint" className={cn("pc-muted mt-1.5 truncate px-2 text-[12px]", left > 100 && "sr-only")}>
               {left <= 100 ? <span aria-live="polite" className={cn(left <= 20 && "pc-error font-medium")}>{cx.charsLeft(left)}</span> : cx.hint}

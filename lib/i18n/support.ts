@@ -495,3 +495,138 @@ export const PIP_RESOLVE: Partial<Record<Lang, ResolveT>> & { en: ResolveT } = {
   },
 };
 export const resolveT = (l: Lang): ResolveT => PIP_RESOLVE[l] ?? PIP_RESOLVE.en;
+
+/**
+ * R1365 photos in the chat: the composer's attach button, the preview strip, the viewer and Pip's reply to a
+ * message that is only photos. Every language is filled in; photoT() falls back to English key by key, so a key
+ * added later in English only still shows words.
+ */
+export type PhotoT = {
+  attach: string; signedOut: string; strip: string; remove: (i: number) => string; uploading: (pct: number) => string;
+  failed: string; retry: string; tooMany: (max: number) => string; type: string; size: string; heic: string; network: string;
+  wait: string; drop: string; added: (n: number) => string; alt: (i: number, n: number) => string; pending: (i: number, n: number) => string;
+  close: string; prev: string; next: string; broken: string; ack: (n: number) => string;
+};
+export const PHOTO_T: Partial<Record<Lang, Partial<PhotoT>>> & { en: PhotoT } = {
+  en: {
+    attach: "Add photos", signedOut: "Sign in to send photos.", strip: "Photos to send", remove: (i) => `Remove photo ${i}`,
+    uploading: (p) => `Uploading, ${p}%`, failed: "Upload failed", retry: "Try again", tooMany: (m) => `You can send up to ${m} photos in one message.`,
+    type: "That file isn't a photo we can take. Send a JPEG, PNG or WebP.", size: "That photo is over 8 MB. Pick a smaller one.",
+    heic: "This browser can't open that photo. Save it as a JPEG or PNG and try again.", network: "The upload stopped. Check your connection and try again.",
+    wait: "Wait for the photos to finish uploading.", drop: "Drop photos here to add them", added: (n) => (n === 1 ? "1 photo added" : `${n} photos added`),
+    alt: (i, n) => `Photo you sent, ${i} of ${n}`, pending: (i, n) => `Photo ${i} of ${n}`,
+    close: "Close photo", prev: "Previous photo", next: "Next photo", broken: "This photo couldn't load.",
+    ack: (n) => `Thanks, I've got your ${n === 1 ? "photo" : "photos"}. I can't look at photos myself, so tell me in a few words what's wrong, or talk to a person. A support specialist will see ${n === 1 ? "it" : "them"} in this chat.`,
+  },
+  hi: {
+    attach: "फ़ोटो जोड़ें", signedOut: "फ़ोटो भेजने के लिए साइन इन करें।", strip: "भेजी जाने वाली फ़ोटो", remove: (i) => `फ़ोटो ${i} हटाएं`,
+    uploading: (p) => `अपलोड हो रहा है, ${p}%`, failed: "अपलोड नहीं हुआ", retry: "फिर कोशिश करें", tooMany: (m) => `एक संदेश में ज़्यादा से ज़्यादा ${m} फ़ोटो भेज सकते हैं।`,
+    type: "यह फ़ाइल ऐसी फ़ोटो नहीं है जिसे हम ले सकें। JPEG, PNG या WebP भेजें।", size: "यह फ़ोटो 8 MB से बड़ी है। कोई छोटी फ़ोटो चुनें।",
+    heic: "यह ब्राउज़र इस फ़ोटो को नहीं खोल सकता। इसे JPEG या PNG में सेव करके फिर कोशिश करें।", network: "अपलोड रुक गया। अपना कनेक्शन देखें और फिर कोशिश करें।",
+    wait: "फ़ोटो अपलोड होने तक रुकें।", drop: "फ़ोटो जोड़ने के लिए यहां छोड़ें", added: (n) => `${n} फ़ोटो जोड़ी गई`,
+    alt: (i, n) => `आपकी भेजी फ़ोटो, ${n} में से ${i}`, pending: (i, n) => `फ़ोटो ${i}, कुल ${n}`,
+    close: "फ़ोटो बंद करें", prev: "पिछली फ़ोटो", next: "अगली फ़ोटो", broken: "यह फ़ोटो लोड नहीं हो पाई।",
+    ack: () => "धन्यवाद, आपकी फ़ोटो मिल गई। मैं खुद फ़ोटो नहीं देख सकता, इसलिए कुछ शब्दों में बताएं कि क्या गड़बड़ है, या किसी व्यक्ति से बात करें। सपोर्ट टीम इस चैट में फ़ोटो देख पाएगी।",
+  },
+  es: {
+    attach: "Añadir fotos", signedOut: "Inicia sesión para enviar fotos.", strip: "Fotos para enviar", remove: (i) => `Quitar la foto ${i}`,
+    uploading: (p) => `Subiendo, ${p}%`, failed: "No se pudo subir", retry: "Reintentar", tooMany: (m) => `Puedes enviar hasta ${m} fotos en un mensaje.`,
+    type: "Ese archivo no es una foto que podamos aceptar. Envía un JPEG, PNG o WebP.", size: "Esa foto pesa más de 8 MB. Elige una más pequeña.",
+    heic: "Este navegador no puede abrir esa foto. Guárdala como JPEG o PNG e inténtalo de nuevo.", network: "La subida se detuvo. Revisa tu conexión e inténtalo de nuevo.",
+    wait: "Espera a que terminen de subirse las fotos.", drop: "Suelta las fotos aquí para añadirlas", added: (n) => (n === 1 ? "1 foto añadida" : `${n} fotos añadidas`),
+    alt: (i, n) => `Foto que enviaste, ${i} de ${n}`, pending: (i, n) => `Foto ${i} de ${n}`,
+    close: "Cerrar la foto", prev: "Foto anterior", next: "Foto siguiente", broken: "Esta foto no se pudo cargar.",
+    ack: (n) => `Gracias, recibí tu${n === 1 ? " foto" : "s fotos"}. Yo no puedo ver fotos, así que cuéntame en pocas palabras qué pasa, o habla con una persona. Un especialista de soporte ${n === 1 ? "la" : "las"} verá en este chat.`,
+  },
+  fr: {
+    attach: "Ajouter des photos", signedOut: "Connecte-toi pour envoyer des photos.", strip: "Photos à envoyer", remove: (i) => `Retirer la photo ${i}`,
+    uploading: (p) => `Envoi, ${p} %`, failed: "Échec de l'envoi", retry: "Réessayer", tooMany: (m) => `Tu peux envoyer jusqu'à ${m} photos par message.`,
+    type: "Ce fichier n'est pas une photo que nous acceptons. Envoie un JPEG, PNG ou WebP.", size: "Cette photo dépasse 8 Mo. Choisis-en une plus légère.",
+    heic: "Ce navigateur ne peut pas ouvrir cette photo. Enregistre-la en JPEG ou PNG et réessaie.", network: "L'envoi s'est arrêté. Vérifie ta connexion et réessaie.",
+    wait: "Attends que les photos aient fini de s'envoyer.", drop: "Dépose les photos ici pour les ajouter", added: (n) => (n === 1 ? "1 photo ajoutée" : `${n} photos ajoutées`),
+    alt: (i, n) => `Photo que tu as envoyée, ${i} sur ${n}`, pending: (i, n) => `Photo ${i} sur ${n}`,
+    close: "Fermer la photo", prev: "Photo précédente", next: "Photo suivante", broken: "Cette photo n'a pas pu se charger.",
+    ack: (n) => `Merci, j'ai bien reçu ta${n === 1 ? " photo" : "s photos"}. Je ne peux pas regarder les photos moi-même : dis-moi en quelques mots ce qui ne va pas, ou parle à une personne. Un spécialiste du support ${n === 1 ? "la" : "les"} verra dans ce chat.`,
+  },
+  de: {
+    attach: "Fotos hinzufügen", signedOut: "Melde dich an, um Fotos zu senden.", strip: "Fotos zum Senden", remove: (i) => `Foto ${i} entfernen`,
+    uploading: (p) => `Wird hochgeladen, ${p} %`, failed: "Hochladen fehlgeschlagen", retry: "Erneut versuchen", tooMany: (m) => `Du kannst bis zu ${m} Fotos in einer Nachricht senden.`,
+    type: "Diese Datei ist kein Foto, das wir annehmen. Sende ein JPEG, PNG oder WebP.", size: "Dieses Foto ist größer als 8 MB. Wähle ein kleineres.",
+    heic: "Dieser Browser kann das Foto nicht öffnen. Speichere es als JPEG oder PNG und versuch es noch einmal.", network: "Das Hochladen wurde unterbrochen. Prüfe deine Verbindung und versuch es noch einmal.",
+    wait: "Warte, bis die Fotos hochgeladen sind.", drop: "Fotos hier ablegen, um sie hinzuzufügen", added: (n) => (n === 1 ? "1 Foto hinzugefügt" : `${n} Fotos hinzugefügt`),
+    alt: (i, n) => `Von dir gesendetes Foto, ${i} von ${n}`, pending: (i, n) => `Foto ${i} von ${n}`,
+    close: "Foto schließen", prev: "Vorheriges Foto", next: "Nächstes Foto", broken: "Dieses Foto konnte nicht geladen werden.",
+    ack: (n) => `Danke, ${n === 1 ? "dein Foto ist" : "deine Fotos sind"} angekommen. Ich kann mir Fotos selbst nicht ansehen. Beschreib mir kurz, was nicht stimmt, oder sprich mit einer Person. Ein Support-Mitarbeiter sieht ${n === 1 ? "es" : "sie"} in diesem Chat.`,
+  },
+  pt: {
+    attach: "Adicionar fotos", signedOut: "Entre na sua conta para enviar fotos.", strip: "Fotos para enviar", remove: (i) => `Remover a foto ${i}`,
+    uploading: (p) => `Enviando, ${p}%`, failed: "O envio falhou", retry: "Tentar de novo", tooMany: (m) => `Você pode enviar até ${m} fotos em uma mensagem.`,
+    type: "Esse arquivo não é uma foto que aceitamos. Envie um JPEG, PNG ou WebP.", size: "Essa foto tem mais de 8 MB. Escolha uma menor.",
+    heic: "Este navegador não consegue abrir essa foto. Salve como JPEG ou PNG e tente de novo.", network: "O envio parou. Confira sua conexão e tente de novo.",
+    wait: "Espere as fotos terminarem de enviar.", drop: "Solte as fotos aqui para adicionar", added: (n) => (n === 1 ? "1 foto adicionada" : `${n} fotos adicionadas`),
+    alt: (i, n) => `Foto que você enviou, ${i} de ${n}`, pending: (i, n) => `Foto ${i} de ${n}`,
+    close: "Fechar a foto", prev: "Foto anterior", next: "Próxima foto", broken: "Esta foto não carregou.",
+    ack: (n) => `Obrigado, recebi sua${n === 1 ? " foto" : "s fotos"}. Eu não consigo ver fotos, então me conte em poucas palavras o que está errado, ou fale com uma pessoa. Um especialista do suporte vai ${n === 1 ? "vê-la" : "vê-las"} neste chat.`,
+  },
+  ar: {
+    attach: "إضافة صور", signedOut: "سجّل الدخول لإرسال الصور.", strip: "صور للإرسال", remove: (i) => `إزالة الصورة ${i}`,
+    uploading: (p) => `جارٍ الرفع، ${p}%`, failed: "تعذّر الرفع", retry: "إعادة المحاولة", tooMany: (m) => `يمكنك إرسال ${m} صور كحد أقصى في الرسالة الواحدة.`,
+    type: "هذا الملف ليس صورة يمكننا قبولها. أرسل صورة JPEG أو PNG أو WebP.", size: "حجم هذه الصورة أكبر من 8 ميغابايت. اختر صورة أصغر.",
+    heic: "لا يستطيع هذا المتصفح فتح هذه الصورة. احفظها بصيغة JPEG أو PNG وحاول مرة أخرى.", network: "توقّف الرفع. تحقّق من اتصالك وحاول مرة أخرى.",
+    wait: "انتظر حتى يكتمل رفع الصور.", drop: "أفلت الصور هنا لإضافتها", added: (n) => `أُضيفت ${n} صورة`,
+    alt: (i, n) => `صورة أرسلتها، ${i} من ${n}`, pending: (i, n) => `الصورة ${i} من ${n}`,
+    close: "إغلاق الصورة", prev: "الصورة السابقة", next: "الصورة التالية", broken: "تعذّر تحميل هذه الصورة.",
+    ack: () => "شكرًا، وصلتني الصورة. لا أستطيع رؤية الصور بنفسي، لذا أخبرني ببضع كلمات ما المشكلة، أو تحدّث إلى شخص. سيرى أحد مختصي الدعم الصورة في هذه المحادثة.",
+  },
+  zh: {
+    attach: "添加照片", signedOut: "登录后才能发送照片。", strip: "待发送的照片", remove: (i) => `移除第 ${i} 张照片`,
+    uploading: (p) => `正在上传，${p}%`, failed: "上传失败", retry: "重试", tooMany: (m) => `每条消息最多发送 ${m} 张照片。`,
+    type: "这个文件不是我们能接收的照片。请发送 JPEG、PNG 或 WebP。", size: "这张照片超过 8 MB，请选一张小一些的。",
+    heic: "这个浏览器打不开这张照片。请另存为 JPEG 或 PNG 后再试。", network: "上传中断了。请检查网络后再试。",
+    wait: "请等照片上传完成。", drop: "把照片拖到这里即可添加", added: (n) => `已添加 ${n} 张照片`,
+    alt: (i, n) => `你发送的照片，第 ${i} 张，共 ${n} 张`, pending: (i, n) => `第 ${i} 张照片，共 ${n} 张`,
+    close: "关闭照片", prev: "上一张", next: "下一张", broken: "这张照片加载失败。",
+    ack: () => "谢谢，照片已收到。我自己看不了照片，请用几句话说说出了什么问题，或者转人工。支持专员会在这个对话里看到照片。",
+  },
+  ja: {
+    attach: "写真を追加", signedOut: "写真を送るにはログインしてください。", strip: "送信する写真", remove: (i) => `写真 ${i} を削除`,
+    uploading: (p) => `アップロード中、${p}%`, failed: "アップロードできませんでした", retry: "再試行", tooMany: (m) => `1 つのメッセージで送れる写真は ${m} 枚までです。`,
+    type: "このファイルは受け付けられる写真ではありません。JPEG、PNG、WebP を送ってください。", size: "この写真は 8 MB を超えています。小さい写真を選んでください。",
+    heic: "このブラウザではこの写真を開けません。JPEG か PNG で保存してから、もう一度お試しください。", network: "アップロードが止まりました。接続を確認して、もう一度お試しください。",
+    wait: "写真のアップロードが終わるまでお待ちください。", drop: "ここに写真をドロップして追加", added: (n) => `写真を ${n} 枚追加しました`,
+    alt: (i, n) => `あなたが送った写真、${n} 枚中 ${i} 枚目`, pending: (i, n) => `写真、${n} 枚中 ${i} 枚目`,
+    close: "写真を閉じる", prev: "前の写真", next: "次の写真", broken: "この写真を読み込めませんでした。",
+    ack: () => "ありがとうございます。写真を受け取りました。私は写真を見ることができないので、何が問題か短く教えてください。担当者と話すこともできます。サポート担当者はこのチャットで写真を確認できます。",
+  },
+  ru: {
+    attach: "Добавить фото", signedOut: "Войдите, чтобы отправлять фото.", strip: "Фото к отправке", remove: (i) => `Убрать фото ${i}`,
+    uploading: (p) => `Загрузка, ${p}%`, failed: "Не удалось загрузить", retry: "Повторить", tooMany: (m) => `В одном сообщении можно отправить до ${m} фото.`,
+    type: "Этот файл не подходит. Отправьте фото в формате JPEG, PNG или WebP.", size: "Это фото больше 8 МБ. Выберите поменьше.",
+    heic: "Этот браузер не может открыть фото. Сохраните его в JPEG или PNG и попробуйте снова.", network: "Загрузка прервалась. Проверьте подключение и попробуйте снова.",
+    wait: "Дождитесь, пока фото загрузятся.", drop: "Перетащите фото сюда, чтобы добавить", added: (n) => `Добавлено фото: ${n}`,
+    alt: (i, n) => `Ваше фото, ${i} из ${n}`, pending: (i, n) => `Фото ${i} из ${n}`,
+    close: "Закрыть фото", prev: "Предыдущее фото", next: "Следующее фото", broken: "Не удалось загрузить это фото.",
+    ack: () => "Спасибо, фото получено. Сам я фото посмотреть не могу, поэтому опишите в двух словах, что не так, или поговорите с человеком. Специалист поддержки увидит фото в этом чате.",
+  },
+  id: {
+    attach: "Tambah foto", signedOut: "Masuk untuk mengirim foto.", strip: "Foto yang akan dikirim", remove: (i) => `Hapus foto ${i}`,
+    uploading: (p) => `Mengunggah, ${p}%`, failed: "Gagal mengunggah", retry: "Coba lagi", tooMany: (m) => `Kamu bisa mengirim sampai ${m} foto dalam satu pesan.`,
+    type: "File itu bukan foto yang bisa kami terima. Kirim JPEG, PNG, atau WebP.", size: "Foto itu lebih dari 8 MB. Pilih yang lebih kecil.",
+    heic: "Browser ini tidak bisa membuka foto itu. Simpan sebagai JPEG atau PNG, lalu coba lagi.", network: "Unggahan terhenti. Cek koneksimu, lalu coba lagi.",
+    wait: "Tunggu sampai foto selesai diunggah.", drop: "Lepas foto di sini untuk menambahkannya", added: (n) => `${n} foto ditambahkan`,
+    alt: (i, n) => `Foto yang kamu kirim, ${i} dari ${n}`, pending: (i, n) => `Foto ${i} dari ${n}`,
+    close: "Tutup foto", prev: "Foto sebelumnya", next: "Foto berikutnya", broken: "Foto ini gagal dimuat.",
+    ack: () => "Terima kasih, fotonya sudah aku terima. Aku tidak bisa melihat foto, jadi ceritakan singkat apa masalahnya, atau bicara dengan orang. Spesialis dukungan akan melihat fotonya di chat ini.",
+  },
+  bn: {
+    attach: "ছবি যোগ করুন", signedOut: "ছবি পাঠাতে সাইন ইন করুন।", strip: "পাঠানোর ছবি", remove: (i) => `ছবি ${i} সরান`,
+    uploading: (p) => `আপলোড হচ্ছে, ${p}%`, failed: "আপলোড হয়নি", retry: "আবার চেষ্টা করুন", tooMany: (m) => `একটি বার্তায় সর্বোচ্চ ${m}টি ছবি পাঠাতে পারবেন।`,
+    type: "এই ফাইলটি এমন ছবি নয় যা আমরা নিতে পারি। JPEG, PNG বা WebP পাঠান।", size: "এই ছবিটি 8 MB-এর বেশি। ছোট একটি বেছে নিন।",
+    heic: "এই ব্রাউজার ছবিটি খুলতে পারছে না। JPEG বা PNG হিসেবে সেভ করে আবার চেষ্টা করুন।", network: "আপলোড থেমে গেছে। সংযোগ দেখে আবার চেষ্টা করুন।",
+    wait: "ছবিগুলো আপলোড শেষ হওয়া পর্যন্ত অপেক্ষা করুন।", drop: "যোগ করতে ছবি এখানে ছাড়ুন", added: (n) => `${n}টি ছবি যোগ হয়েছে`,
+    alt: (i, n) => `আপনার পাঠানো ছবি, ${n}টির মধ্যে ${i}`, pending: (i, n) => `ছবি ${i}, মোট ${n}`,
+    close: "ছবি বন্ধ করুন", prev: "আগের ছবি", next: "পরের ছবি", broken: "এই ছবিটি লোড হয়নি।",
+    ack: () => "ধন্যবাদ, ছবি পেয়েছি। আমি নিজে ছবি দেখতে পারি না, তাই কয়েকটি কথায় বলুন কী সমস্যা, অথবা একজন মানুষের সাথে কথা বলুন। সাপোর্ট বিশেষজ্ঞ এই চ্যাটে ছবিটি দেখতে পাবেন।",
+  },
+};
+export const photoT = (l: Lang): PhotoT => ({ ...PHOTO_T.en, ...(PHOTO_T[l] ?? {}) }) as PhotoT;

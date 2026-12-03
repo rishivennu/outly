@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Send } from "lucide-react";
@@ -11,6 +11,10 @@ import { useToast } from "@/components/shared/Toast";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
 import { Card } from "./ui";
+import { refreshPhotos, type WirePhoto } from "@/lib/support/attachments-core";
+import { PhotoGrid, PhotoViewer, photoLinks } from "@/components/support/ChatPhotos";
+
+const PHOTO_LABELS = { close: "Close photo", prev: "Previous photo", next: "Next photo", broken: "This photo could not be loaded" };
 
 type T = { avatar?: string | null; id: string; ref: string; subject: string; status: string; priority: string; email: string; name: string | null; source: string; createdAt: string };
 type M = { id: string; author: string; authorName: string | null; body: string; createdAt: string };
@@ -55,6 +59,16 @@ export function TicketThread({ ticket, messages: initial }: { ticket: T; message
     }
   }
 
+  // R1365: photos the customer sent in the live chat linked to this ticket. Links are short-lived; a failed one is fetched again once.
+  const [photos, setPhotos] = useState<WirePhoto[]>([]);
+  const [photoAt, setPhotoAt] = useState<number | null>(null);
+  const loadPhotos = useCallback(async (merge: boolean) => {
+    const items = await photoLinks({ ticketId: t.id });
+    if (items.length || !merge) setPhotos((x) => (merge ? refreshPhotos(x, items) ?? items : items));
+  }, [t.id]);
+  useEffect(() => { void loadPhotos(false); }, [loadPhotos]);
+  const photoAlt = (i: number, n: number) => `Photo from ${t.name || t.email}, ${i} of ${n}`;
+
   return (
     <Card className="flex flex-col">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
@@ -73,6 +87,14 @@ export function TicketThread({ ticket, messages: initial }: { ticket: T; message
           </select>
         </div>
       </div>
+
+      {photos.length > 0 && (
+        <section aria-labelledby="tk-photos" className="mb-5">
+          <h2 id="tk-photos" className="mb-2 text-[13px] font-semibold text-muted-foreground">Photos from the live chat ({photos.length})</h2>
+          <PhotoGrid photos={photos} alt={photoAlt} broken={PHOTO_LABELS.broken} onOpen={setPhotoAt} onRefresh={() => loadPhotos(true)} />
+          {photoAt != null && <PhotoViewer photos={photos} index={photoAt} alt={photoAlt} labels={PHOTO_LABELS} onClose={() => setPhotoAt(null)} onRefresh={() => loadPhotos(true)} />}
+        </section>
+      )}
 
       <ol className="flex flex-col gap-3" aria-label="Conversation">
         <AnimatePresence initial={false}>

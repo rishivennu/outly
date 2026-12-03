@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { clientIp, HttpError, json, route } from "@/lib/http";
 import { answer, answerFaq } from "@/lib/support/bot";
-import { LANG_IDS, resolveT } from "@/lib/i18n/support";
+import { LANG_IDS, photoT, resolveT } from "@/lib/i18n/support";
 import { chargeAi } from "@/lib/ai-quota";
 import { getCurrentUser, realUserId } from "@/lib/auth";
 import { limitShared } from "@/lib/rate-limit";
@@ -14,9 +14,13 @@ import { openConversation, PAST_CHATS_TEXT, PAST_CHATS_VISITOR, recordTurn, TRAN
 import { customerSend, handoffLog, requestHuman } from "@/lib/support/live";
 import { routeIntent } from "@/lib/support/intent";
 import { conversationState } from "@/lib/support/live-core";
+import { claimable, PHOTO_TEXT } from "@/lib/support/attachments";
 
 const Body = z.object({
-  message: z.string().trim().min(1).max(800),
+  // R1365: may be empty when the message is photos only (checked below).
+  message: z.string().trim().max(800).default(""),
+  /** R1365: ids from /api/support/attachments. Signed in only; each must be this person's own unsent upload. */
+  photos: z.array(z.string().max(40)).max(8).optional(),
   /** Set when the person tapped a help question in the chat: answer that exact entry. */
   faqId: z.string().max(64).optional(),
   /** The page Pip was opened on, so answers can say "on this page". */
@@ -61,14 +65,18 @@ export const POST = route(async (req) => {
   // 1126: a signed-in person's chat is written down, keyed to the person really signed in (a teammate's chat
   // is theirs). A resolved conversation refuses new messages here too, not only in the browser.
   const who = me ? realUserId(me) : null;
+  if (b.photos?.length && !who) throw new HttpError(401, PHOTO_TEXT.signedOut, "UNAUTHENTICATED");
   const conv = who ? await openConversation(who, b.conversationId) : null;
+  // R1365: checked before anything is answered, so a stranger's or a spent id never costs a model call.
+  const photos = who ? await claimable(who, b.photos) : [];
+  if (!b.message && !photos.length) throw new HttpError(400, "Write a message first.", "EMPTY");
   // R1194: what these words ask for, read before any answer is written. The conversation's stored mode wins:
   // a specialist in the chat > a waiting request > an explicit ask for a person > everything Pip answers.
   const { intent, repeat } = b.faqId ? { intent: "GENERAL" as const, repeat: false } : routeIntent(b.message, { mode: conv?.mode });
   // R1184 Live Assist: while the person waits for, or talks with, a support specialist, Pip stays silent.
   // The words go to the support team through the same conversation (and the same idempotent write), never the model.
   if (who && conv && (conv.mode === "waiting" || conv.mode === "human")) {
-    const sent = await customerSend(who, { conversationId: conv.id, text: b.message, cid: b.cid });
+    const sent = await customerSend(who, { conversationId: conv.id, text: b.message, cid: b.cid, photos });
     // Asked for a person again while already in the queue: counted (requestHuman writes the duplicate down and
     // returns the request already there), and the widget says "You're already in the support queue" once.
     const again = repeat && !sent.duplicate ? await requestHuman(who, { conversationId: conv.id, source: "chat", intent: b.message, repeat: true }) : null;
@@ -84,7 +92,7 @@ export const POST = route(async (req) => {
   // the email route instead (bot.ts COPY.human) and the widget shows the form.
   if (who && intent === "HUMAN_SUPPORT_REQUEST") {
     handoffLog("intent", { userId: who, conversationId: conv?.id ?? null, from: conv ? "AI_ASSISTED" : "NEW", to: "HUMAN_SUPPORT_REQUESTED" });
-    const r = await requestHuman(who, { conversationId: conv?.id, message: b.message, cid: b.cid, source: "chat", intent: b.message, repeat: !!conv });
+    const r = await requestHuman(who, { conversationId: conv?.id, message: b.message, cid: b.cid, source: "chat", intent: b.message, repeat: !!conv, photos });
     const own = r.messages.find((m) => m.role === "user" && b.cid && m.cid === b.cid) ?? null;
     return json({
       live: true, answer: "", confident: true, sources: [], wantsHuman: false, conversationId: r.conversationId, conversationState: r.conversationState,
@@ -98,13 +106,19 @@ export const POST = route(async (req) => {
   const reply = async <T extends { answer: string }>(out: T, shown?: string) => {
     if (!who) return json(out);
     try {
-      const conversationId = await recordTurn({ userId: who, conversation: conv, question: b.message, answer: shown ?? out.answer, askedAt });
+      const conversationId = await recordTurn({ userId: who, conversation: conv, question: b.message, answer: shown ?? out.answer, askedAt, photos });
       return json({ ...out, conversationId, conversationState: conversationState(conv?.mode ?? "ai", null) });
     } catch (e) {
+      // Photos that didn't make it onto the message must say so: the person would otherwise think they were sent.
+      if (photos.length) throw e;
       console.error("[pip:record]", e);
       return json(out);
     }
   };
+  // R1365: photos with no words. Pip can't look at them (no photo ever goes to a model), so it says so plainly and
+  // offers the two real paths; the photos stay on the message for a specialist.
+  if (photos.length && !b.message)
+    return reply({ answer: photoT(b.lang).ack(photos.length), confident: true, sources: [], wantsHuman: false, smalltalk: true, photoAck: true });
   // "I got the answer", "that's all, thanks": offer to resolve. Only an offer: nothing closes until they confirm.
   // Plain "thanks" isn't enough (lib/support/resolve.ts); visitors have no inbox on file, so they get the warm reply only.
   // 1151: "where are my old chats?" gets the real place in the studio, never a made-up "Chat History".

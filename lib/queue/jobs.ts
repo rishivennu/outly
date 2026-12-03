@@ -11,6 +11,7 @@ export const JOBS = {
   TOKEN_REFRESH: "TOKEN_REFRESH",
   FIRST_COMMENT: "FIRST_COMMENT",
   SET_COVER: "SET_COVER",
+  CLIP_RENDER: "CLIP_RENDER",
 } as const;
 export type JobName = keyof typeof JOBS;
 
@@ -24,12 +25,14 @@ export interface JobPayloads {
   TOKEN_REFRESH: { accountId: string };
   FIRST_COMMENT: { targetId: string; platform: Platform; attempt?: number };
   SET_COVER: { targetId: string; platform: Platform; attempt?: number };
+  /** R1361: render one Shorts Clipper clip with ffmpeg on the server. */
+  CLIP_RENDER: { clipId: string };
 }
 
 /** Queue topology: one queue per platform so a slow YouTube upload never blocks an X post. */
 export function queueFor(name: JobName, data: JobPayloads[JobName]): string {
   if ("platform" in data && data.platform) return `social-${data.platform}`;
-  if (name === "VIDEO_PROCESS" || name === "VIDEO_THUMBNAIL") return "media";
+  if (name === "VIDEO_PROCESS" || name === "VIDEO_THUMBNAIL" || name === "CLIP_RENDER") return "media";
   return "system";
 }
 export const QUEUE_NAMES = ["media", "system", "social-instagram", "social-youtube", "social-x", "social-tiktok", "social-threads", "social-facebook", "social-linkedin"] as const;

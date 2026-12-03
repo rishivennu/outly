@@ -93,7 +93,8 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
                   title={s.canGo ? `Go to ${s.label}` : !on && !complete ? (blocked?.[s.id] ?? undefined) : undefined}
                   className={cn(
                     "group flex min-h-11 min-w-0 shrink items-center gap-2 rounded-full py-1 pl-1 pr-2.5 text-left outline-none transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-                    s.canGo ? "cursor-pointer [@media(hover:hover)]:hover:bg-secondary/70" : on ? "cursor-default" : "cursor-not-allowed",
+                    // R1364: the step you are on sits on a faint lime wash, so it reads at a glance without a second colour.
+                    s.canGo ? "cursor-pointer [@media(hover:hover)]:hover:bg-secondary/70" : on ? "cursor-default bg-[hsl(var(--lime)/0.12)]" : "cursor-not-allowed",
                   )}
                 >
                   <span
@@ -127,7 +128,7 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
           })}
         </ol>
         {step === "story" && <CaptionRunPill className="mt-0 hidden shrink-0 lg:inline-flex" />}
-        {trailing && <div className="hidden shrink-0 items-center gap-1 xl:flex">{trailing}</div>}
+        {trailing && <div className="hidden shrink-0 items-center gap-1 border-l border-border/70 pl-3 xl:flex">{trailing}</div>}
       </div>
       <p id={whyId} role="status" aria-live="polite" className={cn("text-xs text-muted-foreground", why ? "mt-1" : "sr-only")}>
         {why ?? ""}

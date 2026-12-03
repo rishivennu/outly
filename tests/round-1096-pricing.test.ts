@@ -262,6 +262,9 @@ beforeAll(async () => {
   lab = await import("../lib/billing/pricing-lab");
   voice = await import("../lib/ai/voice");
   settings = await import("../lib/settings");
+  // R1366: these tests are about the presets before the clip pricing, which locks them once it has run.
+  (await import("../lib/env")).env.CLIPPER_WORKER = "1";
+  await db.setting.deleteMany({ where: { key: { in: [plans.CLIP_PLANS_KEY, plans.CLIP_STARTED_KEY] } } });
   await plans.ensurePlans();
   xPlan = await db.plan.create({ data: { slug: `t1096-x-${tag()}`, name: "Test X", priceMinor: 100, state: "hidden", xPostLimit: 2, brandLimit: 1, perks: '["weekly-digest"]' } });
   openPlan = await db.plan.create({ data: { slug: `t1096-open-${tag()}`, name: "Test Open", priceMinor: 100, state: "hidden" } });
@@ -269,6 +272,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await settings.saveConfig("topups", { enabled: false });
+  (await import("../lib/env")).env.CLIPPER_WORKER = "";
 });
 
 describe("X posts and top-up credit", () => {

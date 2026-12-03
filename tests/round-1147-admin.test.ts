@@ -180,11 +180,11 @@ describe("policy editor routes", () => {
     expect(s.plans.map((p: any) => p.slug)).toEqual(["starter", "creator", "pro-manager"]);
     const row = (plan: string, cur: string, interval: string, tier: string) => s.grid.find((g: any) => g.plan === plan && g.currency === cur && g.interval === interval && g.tier === tier);
     const ci = row("creator", "INR", "month", "intro");
-    expect(ci).toMatchObject({ priceMinor: 79900, ok: true });
+    expect(ci).toMatchObject({ priceMinor: 84900, ok: true });
     expect(ci.margin).toBeGreaterThanOrEqual(0.6);
-    expect(Math.round(ci.margin * 100)).toBe(61);
+    expect(Math.round(ci.margin * 100)).toBe(60);
     expect(row("creator", "INR", "month", "standard").priceMinor).toBe(97900);
-    expect(Math.round(row("creator", "USD", "month", "standard").margin * 100)).toBe(78);
+    expect(Math.round(row("creator", "USD", "month", "standard").margin * 100)).toBe(77);
     for (const g of s.grid.filter((x: any) => x.interval === "year" && x.priceMinor != null)) expect(g.priceMinor).toBeGreaterThanOrEqual(g.floorMinor);
     expect(s.form.risk.find((r: any) => r.path === "device").value).toBe(60);
   });
@@ -199,7 +199,7 @@ describe("policy editor routes", () => {
     expect(res.status).toBe(400);
     expect((await body(res)).errors[0].field).toBe("intro.creator.INR");
     core.clearPolicyCache();
-    expect((await core.getPolicy()).intro.creator.INR).toBe(79900);
+    expect((await core.getPolicy()).intro.creator.INR).toBe(84900);
   });
 
   test("save, preview, enable and undo are audited; support role is refused", async () => {
@@ -254,7 +254,7 @@ describe("cost rate editor route", () => {
     expect(floor.status).toBe(400);
     expect(((await floor.json()) as any).error).toContain("creator");
     core.clearPolicyCache();
-    expect((await core.getEconomics()).typicalCost.creator).toBe(226.45);
+    expect((await core.getEconomics()).typicalCost.creator).toBe(248.05);
     expect(await db.auditLog.count({ where: { action: "subs.economics.save" } })).toBe(1);
 
     const rep = (await (await GET(req(`${E}?month=2026-10`), ctx())).json()) as any;
