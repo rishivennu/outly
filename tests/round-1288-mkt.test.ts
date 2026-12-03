@@ -8,7 +8,8 @@ const PORTS = ["Stepper", "MorphingButton", "OtpInput", "UndoToast", "FAQ", "Exp
 describe("R1288 ports", () => {
   test("each port carries the MIT credit, is a client file, and keeps reduced motion", () => {
     for (const f of PORTS) {
-      const s = read(f);
+      // R1356: the FAQ's moving parts (and so its reduced-motion read) live in FAQMotion.tsx, loaded when the FAQ is near.
+      const s = read(f) + (f.endsWith("/FAQ.tsx") ? read("components/ui/easy/FAQMotion.tsx") : "");
       expect(s.startsWith('"use client";\n/* Ported from EasyUI (https://easyui.site), MIT License, Copyright (c) 2026 Suraj Maurya.')).toBe(true);
       expect(s).toContain("useReducedMotion");
     }
@@ -122,7 +123,7 @@ describe("R1288 FAQ and help search", () => {
     const easy = read("components/ui/easy/FAQ.tsx");
     expect(easy).toContain("allowMultiple ? [...o, id] : [id]");
     expect(easy).toContain('id={`faq-${item.id}`}');
-    expect(easy).toContain('animate={{ height: on ? "auto" : 0, opacity: on ? 1 : 0 }}');
+    expect(read("components/ui/easy/FAQMotion.tsx")).toContain('animate={{ height: on ? "auto" : 0, opacity: on ? 1 : 0 }}');
     expect(easy).toContain("inert={!on}");
     expect(read("app/(marketing)/page.tsx")).toContain('"@type": "FAQPage"');
   });

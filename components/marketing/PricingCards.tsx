@@ -1,7 +1,7 @@
 "use client";
 import { useBeta } from "./BetaContext";
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import type { PriceSwap as PriceSwapView } from "./PriceSwap";
 import { PlanCardView } from "@/components/billing/PlanCardView";
 import { RocketCta } from "@/components/billing/RocketCta";
 import { CycleSwitch } from "@/components/billing/CycleSwitch";
@@ -29,6 +29,17 @@ export type CardPlan = {
 };
 export type IntroPrice = { label: string; minor: number; then: string };
 
+// R1356: framer-motion only arrives with the price swap (PriceSwap.tsx), fetched once per page view, never at first load.
+type SwapView = typeof PriceSwapView;
+let swapping: Promise<SwapView> | null = null;
+const loadSwap = () =>
+  (swapping ??= import("./PriceSwap")
+    .then((m) => m.PriceSwap)
+    .catch((err) => {
+      swapping = null;
+      throw err;
+    }));
+
 /**
  * The landing pricing cards: Monthly / Yearly switch, the admin's card style, and rocket CTAs.
  * R1194: one sideways row instead of a grid; cards keep one readable width on every screen.
@@ -41,7 +52,27 @@ export type IntroPrice = { label: string; minor: number; then: string };
 export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; variant: CardStyle; top: string }) {
   const beta = useBeta();
   const [cycle, setCycle] = useState<Cycle>("month");
-  const reduce = useReducedMotion();
+  // R1356: the animated price swap, loaded a screen and a half before the cards come into view (or as soon as the visitor
+  // reaches for the switch). A switch flipped before it lands waits for it, so the first swap animates like every other.
+  const [Swap, setSwap] = useState<SwapView | null>(null);
+  const waiting = useRef<Cycle | null>(null);
+  const want = () => {
+    loadSwap().then((C) => setSwap(() => C), () => {
+      // Offline or a failed chunk: the price still changes, just without the swap motion.
+      if (waiting.current) setCycle(waiting.current);
+      waiting.current = null;
+    });
+  };
+  const pick = (c: Cycle) => {
+    if (Swap) return setCycle(c);
+    waiting.current = c;
+    want();
+  };
+  useEffect(() => {
+    if (!Swap || !waiting.current) return;
+    setCycle(waiting.current); // PriceSwap is mounted with the old price now, so this change plays its exit and entrance
+    waiting.current = null;
+  }, [Swap]);
   const save = Math.max(0, ...plans.map((p) => p.year?.save ?? 0));
   const anyYear = plans.some((p) => p.year && p.state === "available");
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -62,19 +93,33 @@ export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; varia
     if (el.firstElementChild) ro?.observe(el.firstElementChild);
     return () => { el.removeEventListener("scroll", read); ro?.disconnect(); };
   }, [plans.length]);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || !anyYear || Swap) return;
+    if (typeof IntersectionObserver === "undefined") return want();
+    const io = new IntersectionObserver((e) => {
+      if (!e.some((x) => x.isIntersecting)) return;
+      io.disconnect();
+      want();
+    }, { rootMargin: "150% 0px 150% 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anyYear, Swap]);
   // One card (plus the gap) per tap, in the row's own scroll, so snap settles it on a card edge.
   const step = (dir: 1 | -1) => {
     const el = box();
     if (!el) return;
     const card = el.querySelector<HTMLElement>("li");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollBy({ left: dir * ((card?.offsetWidth ?? 320) + 20), behavior: reduce ? "auto" : "smooth" });
   };
   const arrow = "inline-flex h-11 w-11 items-center justify-center rounded-full border border-border bg-background text-foreground shadow-sm transition-colors hover:bg-muted disabled:opacity-35 disabled:hover:bg-background";
   return (
     <>
       {anyYear && (
-        <div className="mt-6 flex justify-center">
-          <CycleSwitch value={cycle} onChange={setCycle} save={save} />
+        <div className="mt-6 flex justify-center" onPointerEnter={Swap ? undefined : want} onTouchStart={Swap ? undefined : want} onFocus={Swap ? undefined : want}>
+          <CycleSwitch value={cycle} onChange={pick} save={save} />
         </div>
       )}
       <div ref={wrapRef} className={cn("relative", top)}>
@@ -98,18 +143,16 @@ export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; varia
                 features={p.features}
                 featured={p.featured}
                 price={
-                  <AnimatePresence mode="popLayout" initial={false}>
-                    <motion.span
-                      key={label}
-                      className="block"
-                      initial={reduce ? false : { opacity: 0, y: 10, filter: "blur(4px)" }}
-                      animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                      exit={reduce ? { opacity: 0 } : { opacity: 0, y: -10, filter: "blur(4px)" }}
-                      transition={{ duration: 0.3 }}
-                    >
+                  Swap ? (
+                    <Swap label={label}>
                       <PriceLabel label={label} />
-                    </motion.span>
-                  </AnimatePresence>
+                    </Swap>
+                  ) : (
+                    // framer's resting style for this span, as it rendered before R1356 (server HTML unchanged)
+                    <span className="block" style={{ opacity: 1, filter: "blur(0px)", transform: "none" }}>
+                      <PriceLabel label={label} />
+                    </span>
+                  )
                 }
                 cta={
                   live && p.free ? (
