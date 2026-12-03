@@ -198,6 +198,32 @@ describe("R1357 IndexNow key at the site root", () => {
     expect(cfg).toContain('{ source: "/:key([A-Za-z0-9-]{8,128}).txt", destination: "/api/indexnow-key?key=:key" },');
   });
 
+  const at = (path: string) => keyGET(new Request(`https://www.outlly.com${path}`));
+
+  test("the key file answers at /<key>.txt, the address the handler really sees", async () => {
+    // R1357c: a rewritten route handler gets the URL the visitor asked for, so the ?key= of the rewrite never arrives.
+    // The first live version read only ?key= and answered 404 for the real key file (found on the live site, then
+    // reproduced on a local server: /<key>.txt 404, /other.txt?key=<key> 200).
+    set("");
+    expect(at("/abc12345def.txt").status).toBe(404);
+    set("abc12345def");
+    const ok = at("/abc12345def.txt");
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("abc12345def");
+    expect(ok.headers.get("content-type")).toContain("text/plain");
+    // the name in the path decides; a query on a .txt address changes nothing either way
+    expect(at("/abc12345def.txt?key=somethingelse").status).toBe(200);
+    expect(at("/security.txt").status).toBe(404);
+    expect(at("/security.txt?key=abc12345def").status).toBe(404);
+    expect(at("/abc12345de.txt").status).toBe(404);
+    expect(at("/abc12345def.txt.txt").status).toBe(404);
+    // only a file at the root counts as a key file
+    expect(at("/files/abc12345def.txt").status).toBe(404);
+    const route = read("app/api/indexnow-key/route.ts");
+    expect(route).toContain("const file = url.pathname.match(/^\\/([^/]+)\\.txt$/);");
+    expect(route).toContain('const asked = file ? file[1] : url.searchParams.get("key");');
+  });
+
   test("the route answers only for the real key name", async () => {
     set("");
     expect(keyGET(new Request("https://www.outlly.com/api/indexnow-key?key=abc12345def")).status).toBe(404);

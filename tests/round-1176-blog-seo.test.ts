@@ -138,8 +138,9 @@ describe("IndexNow", () => {
   });
 
   test("key route is 404 when unset and the bare key as text/plain when set", async () => {
-    // R1358: the route answers only when asked for the key by name (/<key>.txt rewrites here with ?key=).
-    const ask = () => keyGET(new Request("https://www.outlly.com/api/indexnow-key?key=abc12345def"));
+    // R1358: the route answers only when asked for the key by name. R1357c: the request it gets is the address the
+    // engine fetched, /<key>.txt (a rewritten route handler still sees the original URL), so that is what is asked here.
+    const ask = () => keyGET(new Request("https://www.outlly.com/abc12345def.txt"));
     const bare = () => keyGET(new Request("https://www.outlly.com/api/indexnow-key"));
     expect(bare().status).toBe(404);
     expect(ask().status).toBe(404);
