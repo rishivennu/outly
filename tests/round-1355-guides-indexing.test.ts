@@ -181,6 +181,9 @@ describe("R1355 guides: pages, sitemap and footer", () => {
 
   test("the index page: title, canonical, keywords from the searches, structured data, a waitlist-aware call to action and no cookies or database", () => {
     expect(index).toContain('alternates: { canonical: "/guides" }');
+    const desc = index.match(/^\s*description: "([^"]+)",/m)![1];
+    expect(desc.length).toBeGreaterThanOrEqual(50);
+    expect(desc.length).toBeLessThanOrEqual(160); // audit.py flagged 178 on the first deploy
     expect(index).toContain("keywords: GUIDES.flatMap((g) => g.searches.slice(0, 2))");
     expect(index).toContain('"@type": "CollectionPage"');
     expect(index).toContain("<SignupCta className=");

@@ -19,7 +19,7 @@ const LEAD = "Short, step-by-step answers to the things creators search for: sch
 
 export const metadata: Metadata = {
   title: TITLE,
-  description: "Step-by-step guides for creators: how to schedule Instagram Reels and YouTube Shorts, post to Instagram, YouTube and X at once, write captions with AI and plan a week of content.",
+  description: "Step-by-step guides for creators: schedule Reels and Shorts, post to Instagram, YouTube and X at once, write AI captions and plan a week of content.", // 50-160 characters (tests/round-1355)
   keywords: GUIDES.flatMap((g) => g.searches.slice(0, 2)),
   alternates: { canonical: "/guides" },
   openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/guides", type: "website" },
