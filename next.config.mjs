@@ -61,6 +61,11 @@ const nextConfig = {
     // Changes still show at once: they call router.refresh(), which empties this cache, and PageFresh tops a page up
     // in the background once it is older than its maxAge.
     staleTimes: { dynamic: 30 },
+    // R1359: at most 3 worker processes while `next build` collects page data and generates the static pages (the
+    // default is one per CPU of the build machine, minus one). They prerender against the live database, one
+    // connection each (lib/db-pool.ts), so this is what keeps a build under the pooler's client limit next to the
+    // running site. Build only: it changes nothing in the running server.
+    cpus: 3,
   },
   images: { formats: ["image/avif", "image/webp"] },
   // R1294: the bare domain answers /.well-known/* itself (Android App Links verification never follows a redirect)

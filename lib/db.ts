@@ -1,6 +1,7 @@
 import "server-only";
 import "./env-clean";
 import { PrismaClient } from "@prisma/client";
+import { BUILD_PHASE, buildPoolUrl } from "./db-pool";
 
 const g = globalThis as unknown as { __prisma?: PrismaClient };
 /**
@@ -8,7 +9,10 @@ const g = globalThis as unknown as { __prisma?: PrismaClient };
  * behind one connection and a slow one made the rest give up after Prisma's 10 s wait. On Vercel, allow 3
  * (Supabase's pooler takes hundreds of clients) and wait up to 20 s. Only raises values, never lowers them.
  */
-function poolUrl(raw = process.env.DATABASE_URL ?? "") {
+export function poolUrl(raw = process.env.DATABASE_URL ?? "") {
+  // R1359: `next build` runs several worker processes against the live database; one connection each (lib/db-pool.ts).
+  // This is the one place a value is lowered, and only while building: the running site never has this phase.
+  if (process.env.NEXT_PHASE === BUILD_PHASE) return buildPoolUrl(raw);
   // R1312: the same floor on Render (one always-on process shares one client; Supabase's pooler is still in front).
   if (!(process.env.VERCEL || process.env.RENDER) || !/^postgres(ql)?:/.test(raw)) return undefined;
   try {
