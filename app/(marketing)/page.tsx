@@ -55,6 +55,12 @@ const metadata: Metadata = {
     "creator publishing workspace",
     "content intelligence",
     "content growth engine",
+    // R1355: the searches people actually type (the /guides pages answer each one in full).
+    "how to schedule instagram reels",
+    "how to schedule youtube shorts",
+    "how to post to instagram youtube and x at once",
+    "how to write instagram captions with ai",
+    "how to plan a week of content",
   ],
   openGraph: {
     type: "website",

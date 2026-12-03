@@ -1,10 +1,11 @@
 import "server-only";
 import "./env-clean";
 import { z } from "zod";
+import { siteUrl } from "./site-url";
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
-  APP_URL: z.string().url().default("http://localhost:3040"),
+  APP_URL: z.string().url().default(siteUrl()), // R1355: production without APP_URL means the real site, not localhost
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
   TOKEN_ENCRYPTION_KEY: z.string().min(40, "TOKEN_ENCRYPTION_KEY must be a base64 32-byte key"),
   DATABASE_URL: z.string().min(1),

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { siteUrl } from "@/lib/site-url";
 import { cookies, headers } from "next/headers";
 import { Archivo, Bricolage_Grotesque, DM_Sans, Fraunces, Inter, Instrument_Serif, Manrope, Plus_Jakarta_Sans, Rubik, Space_Mono, Tinos } from "next/font/google";
 import localFont from "next/font/local";
@@ -68,7 +69,7 @@ import { themeCss } from "@/lib/theme-css";
 export async function generateMetadata(): Promise<Metadata> {
   const theme = (await cookies()).get(THEME_COOKIE)?.value;
   return {
-  metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3040"),
+  metadataBase: new URL(siteUrl()), // R1355: the real site when APP_URL is missing at build time, never localhost
   title: { default: "Outlly · Create once. Publish everywhere.", template: "%s · Outlly" },
   description: "Upload one video, let AI tailor it for Instagram Reels, YouTube Shorts and X, then publish and track every destination from one creative workspace.",
   openGraph: { title: "Outlly", description: "Your content deserves to be everywhere.", type: "website" },

@@ -7,5 +7,7 @@
 for (const [k, v] of Object.entries(process.env)) {
   if (typeof v === "string" && v !== v.trim()) process.env[k] = v.trim();
 }
+// R1355: an empty APP_URL (a Docker build without the ARG) means unset, so the schema default (lib/site-url.ts) applies.
+if (process.env.APP_URL === "") delete process.env.APP_URL;
 if (process.env.APP_URL) process.env.APP_URL = process.env.APP_URL.replace(/\/+$/, "");
 export {};

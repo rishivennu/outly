@@ -3,8 +3,11 @@ import { db } from "@/lib/db";
 import { categorySlug } from "@/lib/blog/public";
 import { pageOn } from "@/lib/landing";
 import { getConfig } from "@/lib/settings";
+import { GUIDES } from "@/lib/marketing/guides";
+import { siteUrl } from "@/lib/site-url";
 
-const BASE = process.env.APP_URL ?? "http://localhost:3040";
+// R1355: siteUrl(), so a build without APP_URL still writes https://www.outlly.com, never localhost.
+const BASE = siteUrl();
 
 export const revalidate = 300;
 
@@ -60,6 +63,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE}/delete-account`, lastModified: now, changeFrequency: "yearly", priority: 0.3 },
     { url: `${BASE}/status`, lastModified: now, changeFrequency: "daily", priority: 0.3 },
     { url: `${BASE}/changelog`, lastModified: now, changeFrequency: "weekly", priority: 0.4 },
+    // R1355: the how-to guides are static text, so they are always listed; the guide's own "updated" date is its lastModified.
+    { url: `${BASE}/guides`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
+    ...GUIDES.map((g) => ({ url: `${BASE}/guides/${g.slug}`, lastModified: new Date(g.updated), changeFrequency: "monthly" as const, priority: 0.6 })),
     ...(await blogEntries()),
     ...(await workshopEntries(now)),
   ];

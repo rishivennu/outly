@@ -41,7 +41,11 @@ ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
 ARG NEXT_PUBLIC_MAX_UPLOAD_MB
 ARG NEXT_PUBLIC_POSTHOG_KEY
 ARG NEXT_PUBLIC_POSTHOG_HOST
-ENV DATABASE_PROVIDER=${DATABASE_PROVIDER} \
+# R1355: the public origin. robots.txt, the sitemap and metadataBase are prerendered by `next build`; without APP_URL
+# here the static robots.txt said "Host: http://localhost:3040" (Search Console: sitemap "Couldn't fetch"). Public value.
+ARG APP_URL
+ENV APP_URL=${APP_URL} \
+    DATABASE_PROVIDER=${DATABASE_PROVIDER} \
     NEXT_PUBLIC_BUILD=${RENDER_GIT_COMMIT} \
     NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL} \
     NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY} \
