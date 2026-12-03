@@ -5,6 +5,24 @@ every search that found the site was a misspelling of the name. Google has no ou
 product. The pages on the site are fixed; this file is the part only the owner can do, because every listing needs
 a sign-in.
 
+## Status (3 December 2026, R1360)
+
+| Where | State | Link or what is left |
+|---|---|---|
+| LinkedIn company page | Done. The page already existed; tagline, About and industry now use the copy below. | https://www.linkedin.com/company/outlly |
+| YouTube channel | Done. New channel with the logo, description and website link. | https://www.youtube.com/@outlly |
+| X | Not created. x.com/outlly showed no account on 3 December. | Sign up (needs an email code, a password and a date of birth), then use the block below. |
+| Instagram | Not created. instagram.com/outlly showed no account on 3 December. | Same as X. Make it a Business account. |
+| Bing Webmaster Tools | Done. Site imported from Search Console, sitemap read (35 URLs). | Sign in with the Google account at bing.com/webmasters. |
+| AlternativeTo | Account made with Google sign-in; the listing form opens after the email is confirmed. | Click the link AlternativeTo emailed, then add the application with the block below. |
+| BetaList | Draft made. BetaList now charges to be featured. | Open the claim link, add one screenshot, pick a plan. |
+| SaaSHub | Not submitted. It refuses products that only have a waitlist and asks that a person submits. | Submit when sign-up opens. |
+| Crunchbase | Not submitted. | Needs the legal name, headquarters and founding date. |
+| Product Hunt | Not submitted. | When sign-up opens. |
+
+The two profiles that exist are in `SOCIAL_PROFILES` (`lib/marketing/site-jsonld.ts`). Add X and Instagram there
+when they exist.
+
 Everything below matches the product as it is today. Keep it that way when you edit:
 
 - Outlly publishes to Instagram Reels (Business or Creator accounts), YouTube Shorts and X. Nothing else.
@@ -19,16 +37,20 @@ Everything below matches the product as it is today. Keep it that way when you e
 1. **Brand profiles first** (LinkedIn company page, X, Instagram, YouTube). They are free, they rank for the name
    within days, and Google uses them to tie the name to the site. Use the same name, logo and one-line description
    on all four. Logo: `public/brand/avatar-512.png`.
-2. **Tell the site about them.** Send the four profile URLs and they go into `SOCIAL_PROFILES` in
-   `lib/marketing/site-jsonld.ts`, which adds them to the home page's structured data (`sameAs`).
-3. **Directories that list alternatives** (AlternativeTo, SaaSHub). People search "Buffer alternative"; these sites
-   rank for it, and each listing links back.
+2. **Tell the site about them.** Each profile that exists goes into `SOCIAL_PROFILES` in
+   `lib/marketing/site-jsonld.ts`, which adds it to the home page's structured data (`sameAs`). LinkedIn and
+   YouTube are in; send the X and Instagram URLs when those accounts exist.
+3. **Directories that list alternatives.** AlternativeTo now; SaaSHub when sign-up opens (it refuses products
+   that only have a waitlist). People search "Buffer alternative"; these sites rank for it, and each listing
+   links back.
 4. **Crunchbase.** One more place that confirms the company exists.
-5. **BetaList now, Product Hunt later.** BetaList is for products with a waitlist, which is where Outlly is. Save
-   Product Hunt for the day sign-up opens: a launch that ends on a waitlist form wastes the one good day you get.
-6. **Bing Webmaster Tools** (not a listing, but the same sitting): sign in at bing.com/webmasters with a Microsoft
-   account, choose "Import from Google Search Console", pick www.outlly.com. Two minutes. Bing's index also feeds
-   DuckDuckGo and, in part, ChatGPT search.
+5. **BetaList now, Product Hunt later.** BetaList is for products with a waitlist, which is where Outlly is, and
+   it charges to be featured: decide whether the plan price is worth one newsletter mention. Save Product Hunt for
+   the day sign-up opens: a launch that ends on a waitlist form wastes the one good day you get.
+6. **Bing Webmaster Tools** (not a listing, but the same sitting): sign in at bing.com/webmasters (a Google
+   account works), choose "Import from Google Search Console", pick outlly.com. Bing lists the site as
+   `https://outlly.com/` and still reads the www sitemap. Bing's index also feeds DuckDuckGo and, in part, ChatGPT
+   search.
 
 Skip paid directory bundles and "submit to 500 sites" services. They add links Google ignores or counts against you.
 
@@ -125,7 +147,9 @@ its description instead: `Made with Outlly: https://www.outlly.com`.
 - **Alternative to:** Buffer, Later, Metricool, Hootsuite.
 - **Tags:** social-media-scheduling, instagram-reels, youtube-shorts, ai-captions, content-calendar.
 
-### SaaSHub (saashub.com, "Submit a product")
+### SaaSHub (saashub.com, "Submit a product"): when sign-up opens
+SaaSHub's rules refuse "landing pages with an email form for a waiting list" and products that are not released,
+and ask that a person, not an automated tool, sends the form. Use this block the day sign-up opens.
 - **Tagline:** the tagline above.
 - **Description:** the short description above.
 - **Categories:** Social Media Tools, Social Media Marketing, Content Marketing.
@@ -140,9 +164,12 @@ its description instead: `Made with Outlly: https://www.outlly.com`.
 - **Founder:** Tejeswara Naidu Vennu, linked to the LinkedIn profile.
 
 ### BetaList (betalist.com, "Submit your startup")
-- **Tagline:** the tagline above.
-- **Pitch:** the short description above.
-- **Stage:** waitlist / pre-launch. **Link:** https://www.outlly.com
+- **Pitch (75 characters at most, no product name):** the tagline above.
+- **Description (700 characters at most):** the short description above, then the second paragraph of the long one.
+- **Topics:** social-media-management, content-scheduling, short-form-video, creator-tool, ai-copywriting.
+- **Link:** https://www.outlly.com. **Icon:** the logo. **Screenshot:** one is required before paying.
+- BetaList charges to be featured (Lite, Standard or Premium; the price shows when you pick). Declined
+  submissions are refunded.
 
 ### Product Hunt (when sign-up opens)
 - **Name:** Outlly
@@ -161,5 +188,6 @@ its description instead: `Made with Outlly: https://www.outlly.com`.
 ## After each listing goes live
 
 - Open the listing signed out and check the link goes to https://www.outlly.com (with www, with https).
-- Send me the profile URLs (LinkedIn, X, Instagram, YouTube) so they go into the site's structured data.
+- Send me the X and Instagram profile URLs once those accounts exist, so they join LinkedIn and YouTube in the
+  site's structured data.
 - In about two weeks, Search Console > Links should show more than the two Pinterest links.

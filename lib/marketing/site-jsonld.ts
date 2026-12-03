@@ -16,10 +16,15 @@ export const SITE_SUMMARY =
 export const SITE_LOGO = { path: "/brand/avatar-512.png", size: 512 } as const;
 
 /**
- * Outlly's own public profiles (full https URLs), for `sameAs`. Empty until the brand accounts exist:
- * never list a profile we do not own, and never a personal one.
+ * Outlly's own public profiles (full https URLs), for `sameAs`. Only accounts that exist and that Outlly owns:
+ * never a profile we do not own, and never a personal one (the founder's channels are not Outlly's).
+ * R1360 (12-03): the LinkedIn company page and the YouTube channel exist. Add X and Instagram here the day
+ * those brand accounts are created, and update the pin in tests/round-1360-brand-profiles.test.ts.
  */
-export const SOCIAL_PROFILES: readonly string[] = [];
+export const SOCIAL_PROFILES: readonly string[] = [
+  "https://www.linkedin.com/company/outlly",
+  "https://www.youtube.com/@outlly",
+];
 
 export function siteJsonLd(base: string, profiles: readonly string[] = SOCIAL_PROFILES) {
   const root = base.replace(/\/+$/, "");

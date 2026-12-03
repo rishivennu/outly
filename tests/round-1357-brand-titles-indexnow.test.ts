@@ -47,9 +47,11 @@ describe("R1357 brand structured data", () => {
 
   test("nothing we cannot stand behind: no ratings, no reviews, no app node, no invented profiles", () => {
     const text = JSON.stringify(ld);
-    for (const bad of ["aggregateRating", "review", "ratingValue", "SoftwareApplication", "sameAs"]) expect(text).not.toContain(bad);
-    expect(SOCIAL_PROFILES).toEqual([]);
-    // once the brand accounts exist they go out as sameAs, as given
+    for (const bad of ["aggregateRating", "review", "ratingValue", "SoftwareApplication"]) expect(text).not.toContain(bad);
+    // with no profiles there is no sameAs at all (R1360 pins the real list)
+    expect(JSON.stringify(siteJsonLd("https://www.outlly.com", []))).not.toContain("sameAs");
+    expect((org as { sameAs?: string[] }).sameAs).toEqual([...SOCIAL_PROFILES]);
+    // profiles go out as sameAs, as given
     const withProfiles = siteJsonLd("https://www.outlly.com", ["https://www.instagram.com/example"]);
     expect((withProfiles["@graph"][0] as { sameAs?: string[] }).sameAs).toEqual(["https://www.instagram.com/example"]);
   });
