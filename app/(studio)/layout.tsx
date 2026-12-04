@@ -20,6 +20,8 @@ import { loadKeys } from "@/lib/social/keys";
 import { timingContent } from "@/lib/server-timing";
 import { LivePlatformsProvider } from "@/components/shell/LivePlatforms";
 import { WorkspaceBar } from "@/components/shell/WorkspaceBar";
+import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
+import { studioWorkspaces } from "@/lib/workspaces";
 import { joinedBeforeMaintenance } from "@/lib/maintenance";
 import { Countdown } from "@/components/maintenance/Countdown";
 import { WhatsNew } from "@/components/shell/WhatsNew";
@@ -48,6 +50,9 @@ export default async function StudioLayout({ children }: { children: React.React
   if (!user) redirect(`/api/auth/expired?next=${encodeURIComponent((await headers()).get("x-path") ?? "/home")}`);
   // Site-wide admin settings (live platforms, maintenance, the notice, install and welcome cards) come from the shared
   // cache (lib/startup-config.ts), expired the moment an admin saves one, so a cold instance does not wait on them.
+  // R1373: the workspaces this person can switch into (one small query, started here so it runs alongside the
+  // reads below; the bar is not rendered for none).
+  const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
   const [{ live, site, notice, install, welcome }, h, jar, sid, nav] = await Promise.all([
     studioSettings(),
     headers(),
@@ -60,6 +65,7 @@ export default async function StudioLayout({ children }: { children: React.React
     // creds() as before; a shared-cache hit above would otherwise skip it. 15 s cached, runs alongside the others.
     loadKeys().catch(() => null),
   ]);
+  const spaces = await spacesP;
   const tCfg = performance.now();
   const welcomeCfg = normalizeWelcome(welcome);
   // Maintenance: members who joined before it started carry on; anyone newer waits on the maintenance page.
@@ -70,7 +76,7 @@ export default async function StudioLayout({ children }: { children: React.React
   const seen = new Headers(h);
   after(() => touchAll({ userId: user.id, actorId, sid, header: (n) => seen.get(n) }));
   return (
-    <UserProvider user={{ id: user.id, name: user.name, email: user.email, avatar: user.avatar, timezone: user.timezone, workspace: user.actor ? { ownerName: user.name, role: user.role === "manager" ? "manager" : "editor", me: { name: user.actor.name, email: user.actor.email } } : null, view: jar.get(ACCT_COOKIE)?.value ?? null }}>
+    <UserProvider user={{ id: user.id, name: user.name, email: user.email, avatar: user.avatar, timezone: user.timezone, workspace: user.actor ? { ownerName: user.name, role: user.role === "manager" ? "manager" : "editor", me: { name: user.actor.name, email: user.actor.email } } : null, view: jar.get(ACCT_COOKIE)?.value ?? null, ws: user.ws }}>
       {/* Perf: how long this layout waited on the account and on the settings, read by the perf collector. No personal data. */}
       <meta name="x-timing" content={timingContent({ user: tUser - t0, cfg: tCfg - tUser })} />
       <LivePlatformsProvider value={live}>
@@ -84,6 +90,7 @@ export default async function StudioLayout({ children }: { children: React.React
         {/* A column that is exactly the screen when the page is short: no empty scroll below the content (1053). */}
         <div className="flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip">
           <WorkspaceBar />
+          <WorkspaceSwitcher list={spaces.list} canSwitch={spaces.canSwitch} />
           {site.maintenance && site.endsAt && (
             <div className="mtop-pre border-b border-border/60 bg-[hsl(var(--lime)/0.14)] px-4 py-2">
               <Countdown endsAt={site.endsAt} since={site.since} variant="bar" />

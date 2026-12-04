@@ -9,6 +9,7 @@ import { env } from "./env";
 import { SESSION_COOKIE } from "./session-cookie";
 import { TEAM_ROLES, WS_COOKIE, type WorkspaceRole } from "./team/roles";
 import { parseScope, type Scope } from "./profiles-core";
+import { WSP_COOKIE, narrowScope } from "./workspaces-core";
 import { deviceLabel, ipPlace, placeLabel } from "./geo";
 import { NATIVE_CLIENT_HEADER, parseNativeClient } from "./native-client";
 export { SESSION_COOKIE };
@@ -182,16 +183,40 @@ export const getCurrentUser = cache(async () => {
   // Or signed out from Active sessions on another device (1080): its row is gone.
   if (!found || found.tokenVersion !== claims.v || !sessionAlive(found, claims.sid)) return null;
   const { tokenVersion: _v, sessions: _s, ...me } = found as typeof found & { sessions?: unknown };
-  const ws = (await cookies()).get(WS_COOKIE)?.value;
+  const jar = await cookies();
+  const ws = jar.get(WS_COOKIE)?.value;
+  const picked = jar.get(WSP_COOKIE)?.value;
   if (ws && ws !== id) {
     const seat = await db.teamMember.findFirst({ where: { ownerId: ws, userId: id, status: "active" }, select: { role: true, accountIds: true, owner: { select: USER_SELECT } } });
     if (seat && (TEAM_ROLES as readonly string[]).includes(seat.role))
       // uiPrefs stay the real person's (R1291): the dock is their pick, not the workspace owner's.
-      return { ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds) };
+      return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds) }, picked);
   }
   // scope (1037): the accounts this person may work on in this workspace; null = all of them (always for the owner)
-  return { ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope };
+  return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope }, picked);
 });
+
+/**
+ * R1373: the workspace picked in the studio's top bar (cookie ol_wsp, one client or brand of this owner). Inside one,
+ * `scope` is that workspace's accounts (cut down to a limited member's own), so every page that already honours
+ * `scope` shows only that workspace. `baseScope` is what the person may work on with no workspace picked, and `ws`
+ * names the one they are in. No cookie costs nothing; a pick that is gone, forged or no longer on the plan is ignored.
+ */
+async function inWorkspace<U extends { id: string; scope: Scope }>(u: U, picked: string | undefined) {
+  let w: { key: string; name: string; accountIds: string[] } | null = null;
+  if (picked) {
+    try {
+      // Loaded on demand: the plan check behind it imports this module (through lib/http), and most requests never need it.
+      w = await (await import("./workspaces")).resolveWorkspace(u.id, picked);
+    } catch (e) {
+      console.error("[workspaces] couldn't read the picked workspace", (e as Error).message);
+    }
+  }
+  // A member limited to some accounts only enters a workspace that holds one of them (the list they pick from says
+  // the same). A cookie naming any other is ignored, so it can't be used to browse another client's files.
+  if (w && u.scope !== null && !w.accountIds.some((id) => u.scope!.includes(id))) w = null;
+  return { ...u, baseScope: u.scope, scope: (w ? narrowScope(u.scope, w.accountIds) : u.scope) as Scope, ws: w ? { key: w.key, name: w.name } : null };
+}
 
 export type Actor = { id: string; name: string; email: string };
 /** The person actually signed in, whichever workspace they're in. */

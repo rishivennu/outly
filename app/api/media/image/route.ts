@@ -8,6 +8,7 @@ import { recordUpload, reserveUpload, sizeColumns } from "@/lib/storage/quota";
 import { MAX_IMAGE_BYTES } from "@/lib/formats";
 import { track } from "@/lib/analytics/activity";
 import { realUserId } from "@/lib/auth";
+import { fileOrigin } from "@/lib/workspaces-core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export const POST = route(
     const key = `images/${user.id}/${randomUUID()}.jpg`;
     // R1209: checked against the monthly allowance and storage, and held, in one locked step.
     const held = await reserveUpload(user.id, bytes.length, (tx) =>
-      tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: "image/jpeg", ...sizeColumns(bytes.length), width: size.width, height: size.height, status: "uploading" } }),
+      tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: "image/jpeg", ...sizeColumns(bytes.length), width: size.width, height: size.height, status: "uploading", ...fileOrigin(user) } }),
     );
     try {
       await storage.put(key, Buffer.from(bytes), "image/jpeg", MAX_BODY);

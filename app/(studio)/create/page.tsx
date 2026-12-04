@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { accountView, ownedPost, postView, type PostView } from "@/lib/services";
+import { accountView, mediaView, ownedPost, postView, type MediaView, type PostView } from "@/lib/services";
 import { composerAccounts, composerChoices, platformAccounts } from "@/lib/profiles";
+import { inLibraryView } from "@/lib/media/reach";
 import { CreateWorkspace } from "@/components/create/CreateWorkspace";
 import { FormatComposer } from "@/components/create/FormatComposer";
 import { isSlideFormat, type SlideFormat } from "@/lib/formats";
@@ -26,12 +27,23 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
     }
   }
   const [accounts, choices] = await Promise.all([composerAccounts(user, pinned), composerChoices(user)]);
+  // R1373: /create?media=<id> starts a new post from a file already in the media library, so nothing is uploaded
+  // twice. Only a finished file of this studio that is not in Trash and that this person's library lists right
+  // now (not another workspace's file, not one a limited member can't see); anything else opens Create as usual.
+  let fromLibrary: MediaView | null = null;
+  if (!post && !searchParams.post && !searchParams.local && searchParams.media) {
+    const m = await db.media.findFirst({ where: { id: searchParams.media.slice(0, 40), userId: user.id, deletedAt: null, status: { notIn: ["failed", "uploading"] } } });
+    if (m && (await inLibraryView(user, m))) fromLibrary = await mediaView(m);
+  }
   // 1131: Instagram Stories, photos and carousels have their own composer (no story, hooks or per-platform copy).
-  const asked = isSlideFormat(searchParams.format) ? searchParams.format : null;
+  // A photo from the library can only be a photo post, so it opens that composer even without ?format=.
+  const asked = isSlideFormat(searchParams.format) ? searchParams.format : fromLibrary?.kind === "image" ? "photo" : null;
   const slideFormat = post ? (post.format !== "video" ? (post.format as SlideFormat) : null) : asked;
   if (slideFormat) {
     const choices = (await platformAccounts(user, "instagram")).map(accountView);
-    return <FormatComposer key={post?.id ?? `new-${slideFormat}`} accounts={accounts.map(accountView)} choices={choices} initialPost={post} initialFormat={slideFormat} tz={user.timezone} connected={searchParams.connected ?? null} />;
+    // A single photo post takes a photo; a story or carousel takes either.
+    const first = fromLibrary && (fromLibrary.kind === "image" || slideFormat !== "photo") ? fromLibrary : null;
+    return <FormatComposer key={post?.id ?? `new-${slideFormat}`} accounts={accounts.map(accountView)} choices={choices} initialPost={post} initialFormat={slideFormat} tz={user.timezone} connected={searchParams.connected ?? null} initialMedia={first} />;
   }
   // A story to start from: text shared from another app, or an idea picked from the idea bank on Home.
   let initialStory: string | null = null;
@@ -54,6 +66,7 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
       missingPostId={!post && searchParams.post ? searchParams.post : null}
       recId={post || searchParams.post || searchParams.local ? null : searchParams.clip ? null : (searchParams.rec?.slice(0, 40) ?? null)}
       clipId={post || searchParams.post || searchParams.local ? null : (searchParams.clip?.slice(0, 40) ?? null)}
+      libraryMedia={fromLibrary?.kind === "video" && !searchParams.clip ? fromLibrary : null}
     />
   );
 }

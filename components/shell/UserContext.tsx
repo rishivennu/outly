@@ -15,6 +15,8 @@ export interface ClientUser {
   workspace?: { ownerName: string; role: "editor" | "manager"; me: { name: string; email: string } } | null;
   /** 1114: the profile picked on Home (its cookie value), null for all profiles. It scopes what every page shows. */
   view?: string | null;
+  /** R1373: the workspace (one client or brand) the studio is switched into, null for all of them. */
+  ws?: { key: string; name: string } | null;
 }
 const Ctx = createContext<ClientUser | null>(null);
 export function UserProvider({ user, children }: { user: ClientUser; children: React.ReactNode }) {
@@ -50,7 +52,7 @@ export function hashKey(s: string) {
  * keeps per account (lib/client/tab-state, the background preload), so one account never sees another's. Null outside
  * the studio.
  */
-export const userKey = (u: Pick<ClientUser, "id" | "workspace" | "view">) => hashKey(`${u.id}|${u.workspace?.me.email ?? ""}|${u.view ?? ""}`);
+export const userKey = (u: Pick<ClientUser, "id" | "workspace" | "view" | "ws">) => hashKey(`${u.id}|${u.workspace?.me.email ?? ""}|${u.view ?? ""}${u.ws ? `|${u.ws.key}` : ""}`);
 export function useUserKey() {
   const u = useContext(Ctx);
   return u ? userKey(u) : null;

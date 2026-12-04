@@ -80,6 +80,8 @@ interface Props {
   recId?: string | null;
   /** R1323: `?clip=` : a rendered Shorts Clipper clip to post (its 9:16 file is already in the library). */
   clipId?: string | null;
+  /** R1373: `?media=` : a video picked from the media library, already uploaded, so Step 1 is done on arrival. */
+  libraryMedia?: MediaView | null;
 }
 
 type Meta = { duration: number; width: number; height: number };
@@ -88,7 +90,7 @@ const LIVE = ["publishing", "published", "partial", "failed"];
 /** The older version's drafts are offered once per tab, not on every visit to Create. */
 let legacyOffered = false;
 
-export function CreateWorkspace({ accounts: accountList, choices: choiceList, initialPost, tz, connected, connectError, initialStory, shared, restoreLocal, missingPostId, recId, clipId }: Props) {
+export function CreateWorkspace({ accounts: accountList, choices: choiceList, initialPost, tz, connected, connectError, initialStory, shared, restoreLocal, missingPostId, recId, clipId, libraryMedia }: Props) {
   const toast = useToast();
   // R1209 B: what Start over did (saved or deleted), said on the fresh Create it opened.
   useEffect(() => {
@@ -804,6 +806,24 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* ---------------- R1373: a video picked from the media library (/create?media=<id>) ---------------- */
+  // The file is already an owned Media, so nothing uploads: it becomes this post's video and the creator starts on
+  // the caption. A video already here is never swapped out from under them.
+  useEffect(() => {
+    if (!libraryMedia || initialPost) return;
+    window.history.replaceState(null, "", "/create");
+    if (fileRef.current || mediaRef.current) {
+      toast("You already have a video here, so the file from your library was not swapped in.", "info");
+      return;
+    }
+    uploadAbort.current?.abort();
+    synced.current = libraryMedia.id;
+    setMedia(libraryMedia);
+    setUpload({ kind: "done" });
+    setStep("story");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /* ---------------- R1323: posting a Shorts Clipper clip (/create?clip=<id>) ---------------- */
   // The rendered 9:16 file is already an owned Media, so Step 1 is done on arrival; the clip's words fill the caption
   // and hook when the boxes are empty (words already here are kept, the creator is told). The first save carries the
@@ -1475,6 +1495,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     flashNext(up ? "Your work has been saved as a draft." : "Your work has been saved as a draft on this device. It goes up to Outlly when you're back online.");
     another();
   };
+  // R1373: this post's video came from the media library in this visit (nothing was uploaded for it).
+  const keepsFile = !!libraryMedia && media?.id === libraryMedia.id;
   const deleteAndStartOver = async () => {
     if (!navigator.onLine) return setOverError("You're offline. Deleting needs a connection, so nothing was deleted.");
     setOverBusy("delete");
@@ -1484,6 +1506,13 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       // An upload still going is stopped for good first; its parts are dropped on the server.
       if (upload.kind === "uploading" || upload.kind === "paused") cancelUpload();
       const id = postIdRef.current ?? postId;
+      // R1373: a file picked from the media library was there before this post. Only the draft goes; the file stays.
+      if (keepsFile) {
+        if (id) await api(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (deviceId.current) await store.remove(deviceId.current).catch(() => undefined);
+        flashNext("Deleted. The file is still in your media library.");
+        return another();
+      }
       const r = id
         ? await api<{ freedBytes?: number; pendingBytes?: number; refunded?: boolean }>(`/api/posts/${encodeURIComponent(id)}?media=delete`, { method: "DELETE" })
         : media?.id
@@ -1777,6 +1806,15 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 </div>
                 {/* 1212: the tips fold into one compact panel, closed by default; the size limit comes from the server, never a typed number. */}
                 <UploadTips limits={limits} limitsFailed={limitsFailed} className="mt-3" />
+                {/* R1373: a file already uploaded can be picked from the media library instead of uploading it again. */}
+                {!hasMedia && !initialPost && (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    Already uploaded it?{" "}
+                    <Link href="/content/library" data-library-pick className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+                      Choose from your media library
+                    </Link>
+                  </p>
+                )}
                 {!hasMedia && !initialPost && !restoreLocal && deviceReady && <SavedDrafts key={adopted} className="mt-8 border-t pt-8" />}
               </motion.section>
             )}
@@ -2011,6 +2049,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
           error={overError}
           uploading={upload.kind === "uploading"}
           quota={{ monthly: limits?.quota ? !!limits.quota.monthly && !limits.quota.monthly.unlimited : limits?.storage?.kind === "monthly", storage: !!limits?.quota?.storage && !limits.quota.storage.unlimited }}
+          keepsMedia={keepsFile}
           onSave={() => void startOver()}
           onDelete={() => void deleteAndStartOver()}
         />

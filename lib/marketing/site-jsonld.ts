@@ -32,6 +32,13 @@ export const SOCIAL_PROFILES: readonly string[] = [
   "https://www.youtube.com/@outlly",
 ];
 
+/**
+ * R1373: the company facts search engines and directories ask for. Both are on a public record already: the year is
+ * on Outlly's company page, and the city is in the postal address printed on every email Outlly sends. The street
+ * address, the exact day and the founder's name stay off the site until the owner says how they should read.
+ */
+export const COMPANY = { founded: "2026", city: "Vizianagaram", region: "Andhra Pradesh", country: "India", countryCode: "IN" } as const;
+
 export function siteJsonLd(base: string, profiles: readonly string[] = SOCIAL_PROFILES) {
   const root = base.replace(/\/+$/, "");
   const orgId = `${root}/#organization`;
@@ -46,6 +53,8 @@ export function siteJsonLd(base: string, profiles: readonly string[] = SOCIAL_PR
         url: `${root}/`,
         logo: { "@type": "ImageObject", url: `${root}${SITE_LOGO.path}`, width: SITE_LOGO.size, height: SITE_LOGO.size },
         description: SITE_SUMMARY,
+        foundingDate: COMPANY.founded,
+        address: { "@type": "PostalAddress", addressLocality: COMPANY.city, addressRegion: COMPANY.region, addressCountry: COMPANY.countryCode },
         ...(profiles.length ? { sameAs: [...profiles] } : {}),
       },
       {

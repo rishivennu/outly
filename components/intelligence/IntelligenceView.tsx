@@ -31,14 +31,15 @@ const pill =
 type Listed = { recommendations: { id: string; outcome?: StoredOutcome | null }[] };
 
 /** `personal` (R1334): the server-checked Personal Intelligence access; the client never decides it. */
-export function IntelligenceView({ initial, account, initialOutcomes, personal }: { initial: Overview | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string } }) {
+export function IntelligenceView({ initial, account, initialOutcomes, personal, workspaceClient = "" }: { initial: Overview | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string }) {
   const [data, setData] = useState<Overview | null>(initial);
   const [days, setDays] = useState<number>(initial?.period.days ?? 28);
   const [objective, setObjective] = useState<Objective | null>(initial?.objective ?? null);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   // R1243: the agency client whose brand profile judges this view ("" is your own brand).
-  const [client, setClient] = useState("");
+  // R1373: inside a workspace it is that workspace, and the choice is made in the bar at the top, not here.
+  const [client, setClient] = useState(workspaceClient);
   // The first paint already matches the server's read, so it is not fetched again.
   const first = useRef(!!initial);
   // R1243: set when a read picked the objective itself (a client's), so adopting it does not fetch the same read twice.
@@ -146,7 +147,7 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal }
             })}
           </div>
           <p className="text-[13px] text-muted-foreground">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
-          <ClientSwitcher value={client} onChange={switchClient} />
+          <ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} />
         </div>
       </header>
 

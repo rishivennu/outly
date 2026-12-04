@@ -245,13 +245,27 @@ testing tool, which needs the pages to be live first.
    Instagram, YouTube and X live and TikTok, Threads, Facebook and LinkedIn "switching on once approved", because
    the Threads and Facebook reviews were still in progress on 4 December 2026 and TikTok's and LinkedIn's were not
    confirmed. To mark one as live everywhere, add it to `CONFIRMED_EXTRA` in `lib/marketing/product.ts`.
+   Checked again on 4 December 2026 (R1373): Facebook and Threads are still in review. TikTok's developer portal
+   needs the owner's login, so its result is not known. LinkedIn's app has "Share on LinkedIn" and "Sign In with
+   LinkedIn" added, which need no review, so posting to a member's own profile is open; posting to a company Page
+   needs the Community Management API, which is not on the app. `CONFIRMED_EXTRA` stays empty until the owner says
+   LinkedIn should be called live (after one real post) and the other three approvals are seen.
 2. **Direct messages.** The copy now says the inbox has direct messages for Instagram only, because Meta approved
    Instagram messaging for the Outlly app in November 2026 and the switch is on. If they should not be advertised,
    turn the switch off in Admin, Social platforms, and say so; the copy then goes back to comments only.
-3. **"Multiple workspaces" and "Shared media library"** are named on the Studio plan card, and no code implements
-   either. The card text is stored in the plan rows, so only an admin can change it.
+   Answered on 4 December 2026: the wording stands.
+3. **"Multiple workspaces" and "Shared media library"** were named on the Studio plan card with no code behind them.
+   Answered on 4 December 2026: build them. Both shipped in R1373 as the plan perks `workspaces` and
+   `shared-library` (see `docs/feature-inventory.md`). Studio includes every perk, so it has both. A plan with its own
+   perk list, such as Agency, gets them only when they are ticked in Admin, Pricing.
 4. **Company facts** for the About page, the Organization data and Crunchbase: legal name, city, founding date.
-5. **Search Console service account**, to connect the admin's search numbers.
+   Done in R1373 for what is already on a public record: founded in 2026, based in Vizianagaram, Andhra Pradesh,
+   India (`COMPANY` in `lib/marketing/site-jsonld.ts`, shown on /about and in the Organization data). Still open:
+   the name the founder wants shown, the exact founding day, and whether the street address may be public.
+5. **Search Console service account**, to connect the admin's search numbers. Still open: it needs the owner's
+   Google Cloud login to create the account and its key. The site reads `GSC_SERVICE_ACCOUNT_JSON` and
+   `GSC_SITE_URL` (`sc-domain:outlly.com`) once they are set on the server; the account needs read access to the
+   property in Search Console.
 6. **Two statements about what Outlly does not do** were checked against the code and found true, and are worth a
    yes from the owner: it adds no white-label branding to reports or review pages (agencies page), and it does not
    run ads or boost posts (small-business page).

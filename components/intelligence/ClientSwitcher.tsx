@@ -8,14 +8,14 @@ import { clientAccountCount, clientNote, clientOptions, pickClient, type ClientO
  * R1243: agency client views. Owner only (members never see the owner's client list, and the profiles route is
  * owner-only too). Hidden when the owner has no client profiles, so a creator never sees an empty control.
  */
-export function ClientSwitcher({ value, onChange }: { value: string; onChange: (key: string) => void }) {
-  const { workspace } = useUser();
+export function ClientSwitcher({ value, onChange, locked = false }: { value: string; onChange: (key: string) => void; locked?: boolean }) {
+  const { workspace, ws } = useUser();
   const owner = !workspace;
   const [options, setOptions] = useState<ClientOption[] | null>(null);
   const [profiles, setProfiles] = useState<ClientProfile[] | null>(null);
 
   useEffect(() => {
-    if (!owner) return;
+    if (!owner || locked) return;
     let live = true;
     api<{ profiles: ClientProfile[] }>("/api/settings/brand/profiles")
       .then((r) => {
@@ -27,8 +27,16 @@ export function ClientSwitcher({ value, onChange }: { value: string; onChange: (
     return () => {
       live = false;
     };
-  }, [owner]);
+  }, [owner, locked]);
 
+  // R1373: the studio is switched into a workspace, so this view follows it. Two pickers that could disagree would
+  // leave nobody sure whose numbers are on screen.
+  if (locked)
+    return (
+      <p data-intel-workspace className="max-w-2xl text-[13px] text-muted-foreground">
+        Judged the way {ws?.name ?? "this workspace"} asks, from its accounts only. To see another, switch workspace in the bar at the top.
+      </p>
+    );
   if (!owner || !options) return null;
   const picked = pickClient(options, value);
   return (

@@ -12,6 +12,7 @@ import type { SimulationMode } from "./social/types";
 import { isPracticeAccount } from "./social/registry";
 import { assertApproved, reviewView } from "./review";
 import { assertPostScope, requestScope } from "./profiles";
+import { canReachMedia } from "./media/reach";
 import { pickAccount, type Scope } from "./profiles-core";
 import { approvalCurrent } from "./collab-core";
 import { lifecycleOf, type VerifyState } from "./posts/lifecycle";
@@ -167,7 +168,8 @@ export function accountAuth(a: Pick<SocialAccount, "status" | "tokenExpiresAt" |
 
 export async function ownedMedia(userId: string, id: string) {
   const m = await db.media.findFirst({ where: { id, userId } });
-  if (!m) throw new HttpError(404, "We couldn't find that video.");
+  // R1373: a file filed under a workspace is out of reach of a team member who may not enter that workspace.
+  if (!m || !(await canReachMedia(userId, m))) throw new HttpError(404, "We couldn't find that video.");
   return m;
 }
 

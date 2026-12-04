@@ -88,6 +88,8 @@ interface Props {
   initialFormat: SlideFormat;
   tz: string;
   connected: string | null;
+  /** R1373: a file picked from the media library to start a new post from (already uploaded). */
+  initialMedia?: MediaView | null;
 }
 
 const LIVE = ["publishing", "published", "partial", "failed"];
@@ -108,7 +110,7 @@ function fromMedia(m: MediaView, altText?: string | null): Slide {
   };
 }
 
-export function FormatComposer({ accounts, choices, initialPost, initialFormat, tz, connected }: Props) {
+export function FormatComposer({ accounts, choices, initialPost, initialFormat, tz, connected, initialMedia }: Props) {
   const toast = useToast();
   // The page hands over the account this post goes out on (pinned, else the picked profile). With two or more
   // Instagram accounts connected, the creator picks one here and the post is pinned to it when saved.
@@ -122,7 +124,12 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const target = initialPost?.targets.find((t) => t.platform === "instagram");
 
   const [format, setFormat] = useState<SlideFormat>(() => (initialPost && initialPost.format !== "video" ? (initialPost.format as SlideFormat) : initialFormat));
-  const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost ? [fromMedia(initialPost.media)] : []));
+  const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost ? [fromMedia(initialPost.media)] : initialMedia ? [fromMedia(initialMedia)] : []));
+  // R1373: the library's ?media= is used once; a reload should not add the file to a post that has moved on.
+  useEffect(() => {
+    if (initialMedia && !initialPost) window.history.replaceState(null, "", `/create?format=${encodeURIComponent(initialFormat)}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [picked, setPicked] = useState(0);
   const [caption, setCaption] = useState(target?.caption ?? "");
   const [hashtags, setHashtags] = useState(target?.hashtags ?? "");

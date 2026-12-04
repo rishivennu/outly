@@ -46,7 +46,8 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 | Voice memory | gated (`voice-memory`) | Instagram, YouTube, X | A style note from up to eight past captions; no model is trained | `lib/ai/voice.ts`, `lib/ai/voice-core.ts` |
 | A version for each platform | live | Instagram, YouTube, X | Instagram 2,200 characters and 30 hashtags; X 280 characters, video up to 140 seconds; no text-only posts | `components/create/format-gate.ts`, `lib/social/x.ts` |
 | Videos, photos, carousels, Stories | live | Video: Reels, Shorts, X. Images: Instagram | MP4 or MOV; carousel 2 to 20 slides; JPEG, PNG or WebP | `lib/formats.ts`, `lib/social/instagram.ts` |
-| Media library | live | All | Private storage, signed links that expire | `lib/storage/index.ts` |
+| Media library | live | All | Private storage, signed links that expire; a page that lists every upload (search, kind filter, "Use in a post"); owner on every plan, team members with the shared library | `lib/storage/index.ts`, `lib/media/library.ts`, `app/(studio)/content/library` |
+| Shared media library | gated (`shared-library`) | All | Team members open the library, files show who uploaded them, "Only my uploads", a file can be filed under one workspace; names start with files added from R1373. A member limited to some accounts cannot open, change or delete a file filed under a workspace they are not in, by any route, and is not shown it in Settings, Storage, the assistant's uploads list or a clipper job | `lib/media/library.ts`, `lib/media/library-core.ts`, `lib/media/reach.ts`, `app/api/library` |
 | Direct publishing | live | Instagram Reels, YouTube Shorts, X | Instagram needs a professional account; X is on paid plans with a monthly number of X posts | `lib/social/*.ts`, `lib/billing/entitlements.ts` |
 | Scheduling and calendar | live | Instagram, YouTube, X | Day, Week, Month and Upcoming views; drafts tray | `lib/calendar/range.ts`, `lib/queue` |
 | Best time to post | limited | Instagram, YouTube, X | Needs six of the creator's own published posts, otherwise no suggestion | `lib/schedule/best-time.ts` |
@@ -55,7 +56,8 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 | AI Shorts Clipper | limited | Clips publish to Reels, Shorts, X | Upload only (20 seconds to 2 hours, up to 2 GB), clips of 8 to 90 seconds, up to 12 moments; server-made clips on paid plans with monthly minutes; browser export up to 40 minutes | `lib/clipper/settings-core.ts`, `lib/clipper/allowance-core.ts` |
 | Comment inbox | limited | Instagram, YouTube, X | Comments, and direct messages for Instagram only; the free plan has a weekly number of replies | `lib/social/instagram.ts`, `lib/social/x.ts` |
 | AI reply suggestions | gated (`ai-replies`) | Instagram, YouTube, X | Nothing is sent automatically | `app/api/ai/replies` |
-| Team seats and roles | limited | All | Editor and manager roles; seats depend on the plan | `lib/team/roles.ts` |
+| Team seats and roles | limited | All | Editor and manager roles; seats depend on the plan; a member can be limited to one workspace's accounts | `lib/team/roles.ts`, `lib/team/service.ts` |
+| Workspaces | gated (`workspaces`) | All | One client or brand with its accounts; switching narrows the whole studio to it; inside one Outlly account (owner keeps billing, accounts, team); no white-label | `lib/workspaces.ts`, `lib/workspaces-core.ts`, `lib/auth.ts` |
 | Approvals | gated (`approvals`) | All | One approval step | `lib/collab.ts` |
 | Review links | gated (`review-links`) | All | Seven days, one decision, no account needed | `lib/review.ts` |
 | Analytics | limited | Instagram, YouTube | Only posts published through Outlly; X reports no numbers; history depth depends on the plan | `lib/analytics/core.ts`, `lib/insights/post.ts` |
@@ -92,7 +94,6 @@ These are deliberate. Each was checked against the code and found missing, unapp
 | "Unlimited" anything | Every plan has stated limits |
 | Certifications, awards, ratings, testimonials | There are none to show |
 | A Play Store app | Not released; the installable web app is what exists |
-| Multiple workspaces, shared media library | Named on a plan card, but no code implements either (owner to decide) |
 | Link import for the Clipper | The Clipper takes an uploaded file only |
 
 ## 6. Open points for the owner
@@ -100,5 +101,7 @@ These are deliberate. Each was checked against the code and found missing, unapp
 1. Which of TikTok, Threads, Facebook and LinkedIn are approved and open to the public. The home page's Platforms
    section counts every platform the admin has switched on, while the feature pages call only three supported.
 2. Instagram direct messages are described as available, because Meta approved the messaging permission in November 2026. If they should not be advertised, turn the DM switch off in Admin, Social platforms, and the copy goes back to comments only.
-3. "Multiple workspaces" and "Shared media library" on the Studio plan card.
-4. Company facts for the About page and the Organization data: legal name, registered city, founding date.
+3. "Multiple workspaces" and "Shared media library" on the Studio plan card: built in R1373 (4 December 2026), so the
+   card is true. A plan with its own perk list (Agency) gets them only when they are ticked in Admin, Pricing.
+4. Company facts for the About page and the Organization data: the founding year and the city are in since R1373;
+   the name the founder wants shown, the exact day and the street address are still the owner's to give.

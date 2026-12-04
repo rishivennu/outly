@@ -11,14 +11,15 @@ import { cn } from "@/lib/utils";
 type Role = "editor" | "manager";
 type Member = { id: string; email: string; name: string | null; role: Role; status: "invited" | "active"; expired: boolean; accountIds: string[] | null };
 type Acct = { id: string; platform: string; username: string };
-type Team = { seats: { used: number; total: number; plan: string }; members: Member[]; accounts: Acct[] };
+type Space = { key: string; name: string; accountIds: string[] };
+type Team = { seats: { used: number; total: number; plan: string }; members: Member[]; accounts: Acct[]; spaces?: Space[] };
 const PNAME: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", facebook: "Facebook", tiktok: "TikTok", threads: "Threads", linkedin: "LinkedIn" };
 
 /**
  * Which accounts one member may work on (1037). "All accounts" is the default and also covers accounts
  * connected later; ticking specific ones limits them to exactly those, everywhere in the studio.
  */
-function AccountAccess({ m, accounts, busy, onSave }: { m: Member; accounts: Acct[]; busy: boolean; onSave: (ids: string[] | null) => void }) {
+function AccountAccess({ m, accounts, spaces, busy, onSave }: { m: Member; accounts: Acct[]; spaces: Space[]; busy: boolean; onSave: (ids: string[] | null) => void }) {
   const [open, setOpen] = useState(false);
   const all = m.accountIds === null;
   const picked = new Set(m.accountIds ?? []);
@@ -27,6 +28,8 @@ function AccountAccess({ m, accounts, busy, onSave }: { m: Member; accounts: Acc
     const next = all ? accounts.map((a) => a.id).filter((x) => x !== id) : picked.has(id) ? [...picked].filter((x) => x !== id) : [...picked, id];
     onSave(next.length === accounts.length ? null : next);
   };
+  // R1373: a workspace is a ready-made set of accounts. Picking one ticks exactly its accounts, nothing else.
+  const sameAs = (ids: string[]) => !all && ids.length === picked.size && ids.every((id) => picked.has(id));
   return (
     <div className={cn("sm:w-auto", open && "w-full")}>
       <button type="button" aria-expanded={open} aria-controls={`acc-${m.id}`} onClick={() => setOpen((o) => !o)} className="h-11 whitespace-nowrap rounded-2xl px-3 text-sm hairline hover:bg-secondary/60 focus-visible:outline-2">
@@ -49,6 +52,20 @@ function AccountAccess({ m, accounts, busy, onSave }: { m: Member; accounts: Acc
             ))}
           </ul>
           {!all && picked.size === 0 && <p className="mt-2 text-xs text-warning-ink">No accounts ticked: they can open the studio but can&apos;t see or post to any account.</p>}
+          {spaces.length > 0 && (
+            <div className="mt-3 border-t border-border/60 pt-3">
+              <p className="text-[13px] text-muted-foreground">Or limit them to one workspace:</p>
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {spaces.map((w) => (
+                  <li key={w.key}>
+                    <button type="button" aria-pressed={sameAs(w.accountIds)} onClick={() => onSave(w.accountIds)} className={cn("min-h-11 rounded-full px-4 text-sm hairline hover:bg-secondary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2", sameAs(w.accountIds) && "bg-secondary font-medium")}>
+                      Only {w.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </fieldset>
       )}
     </div>
@@ -253,7 +270,7 @@ export function TeamCard() {
                     <option value="editor">Editor</option>
                     <option value="manager">Manager</option>
                   </select>
-                  {team.accounts.length > 1 && <AccountAccess m={m} accounts={team.accounts} busy={busy === m.id} onSave={(ids) => setAccess(m, ids)} />}
+                  {team.accounts.length > 1 && <AccountAccess m={m} accounts={team.accounts} spaces={team.spaces ?? []} busy={busy === m.id} onSave={(ids) => setAccess(m, ids)} />}
                   <button type="button" onClick={() => remove(m)} disabled={busy === m.id} aria-label={m.status === "invited" ? `Cancel invite for ${m.email}` : `Remove ${m.name ?? m.email}`} className="ml-auto grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-destructive/10 sm:ml-0 hover:text-destructive focus-visible:outline-2 disabled:opacity-50">
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

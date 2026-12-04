@@ -7,6 +7,7 @@ import { SignupCta } from "@/components/marketing/SignupCta";
 import { breadcrumbJsonLd, faqJsonLd, webPageJsonLd } from "@/lib/marketing/jsonld";
 import { pageMeta } from "@/lib/marketing/meta";
 import { AUDIENCES, CORE_DESTINATIONS, ENTITY_DEFINITION, LIMITATIONS, PILLARS, PRODUCT_QA, TAGLINE, VALUE_PROP, WORKFLOW } from "@/lib/marketing/product";
+import { COMPANY } from "@/lib/marketing/site-jsonld";
 import { siteUrl } from "@/lib/site-url";
 
 /*
@@ -96,6 +97,9 @@ export default function AboutPage() {
           ))}
 
           <h2>The team and how to reach it</h2>
+          <p>
+            Outlly was founded in {COMPANY.founded} and is based in {COMPANY.city}, {COMPANY.region}, {COMPANY.country}.
+          </p>
           <p>
             Outlly is run by a small team, and every message lands in one support queue that is answered by email. The quickest route for each kind of message is on the <Link href="/contact">contact page</Link>. Signed-in accounts also have a support panel in Settings. Copyright notices go to <a href="mailto:support@outlly.com">support@outlly.com</a>.
           </p>

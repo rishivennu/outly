@@ -11,6 +11,7 @@ import { assertUploadSize, uploadLimitBytes } from "@/lib/billing/entitlements";
 import { recordUpload, reserveUpload, sizeColumns } from "@/lib/storage/quota";
 import { track } from "@/lib/analytics/activity";
 import { realUserId } from "@/lib/auth";
+import { fileOrigin } from "@/lib/workspaces-core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +61,7 @@ export const POST = route(
     // sweepDirectUploads clears.
     let held: Awaited<ReturnType<typeof db.media.create>>;
     try {
-      held = await reserveUpload(user.id, hold, (tx) => tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: mime, ...sizeColumns(hold), status: "uploading" } }));
+      held = await reserveUpload(user.id, hold, (tx) => tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: mime, ...sizeColumns(hold), status: "uploading", ...fileOrigin(user) } }));
     } catch (e) {
       await reader.cancel().catch(() => {});
       throw e;

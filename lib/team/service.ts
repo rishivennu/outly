@@ -9,20 +9,26 @@ import { sendEmail, templates } from "../email";
 import { checkSeats, entitlements } from "../billing/entitlements";
 import { ROLE_INFO, WS_COOKIE, type TeamRole } from "./roles";
 import { track } from "../analytics/activity";
+import { listWorkspaces } from "../workspaces";
 
 const INVITE_DAYS = 14;
 export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
 export async function teamFor(ownerId: string) {
-  const [members, e, accounts] = await Promise.all([
+  const [members, e, accounts, spaces] = await Promise.all([
     db.teamMember.findMany({ where: { ownerId }, orderBy: { createdAt: "asc" }, include: { user: { select: { name: true, avatar: true } } } }),
     entitlements(ownerId),
     db.socialAccount.findMany({ where: { userId: ownerId, status: { not: "disconnected" } }, orderBy: { createdAt: "asc" }, select: { id: true, platform: true, username: true } }),
+    // R1373: the owner's workspaces, so a member can be limited to one client or brand in one tap. Never fails the card.
+    listWorkspaces(ownerId).catch(() => []),
   ]);
+  const live = new Set(accounts.map((a) => a.id));
   return {
     seats: { used: members.length, total: e.seats, plan: e.planName },
     // 1037: which accounts each member may work on (null = all), and the owner's accounts to pick from.
     accounts,
+    // Only the accounts still connected, and only workspaces that have one: an empty pick would lock the member out.
+    spaces: spaces.map((w) => ({ key: w.key, name: w.name, accountIds: w.accountIds.filter((id) => live.has(id)) })).filter((w) => w.accountIds.length > 0),
     members: members.map((m) => ({ id: m.id, email: m.email, name: m.user?.name ?? null, role: m.role as TeamRole, status: m.status as "invited" | "active", createdAt: m.createdAt.toISOString(), expired: m.status === "invited" && Date.now() - m.createdAt.getTime() > INVITE_DAYS * 864e5, accountIds: parseScope(m.accountIds) })),
   };
 }

@@ -5,6 +5,7 @@ import { platformDashboard } from "../live";
 import type { LivePost, PlatformDashboard } from "../live/types";
 import { isPracticeAccount } from "../social/registry";
 import { storage } from "../storage";
+import { reachableFor } from "../media/reach";
 import type { DateRange } from "./range";
 import { base, day, fetchAll, pageArgs, pct, plural, at, relinkNote, settle, within, type PipArgs, type PipCtx } from "./tools-core";
 import type { PipResult } from "./types";
@@ -273,17 +274,21 @@ export async function uploads(ctx: PipCtx, a: PipArgs, range: DateRange | null, 
   );
   const status = a.status && ["uploading", "uploaded", "processing", "ready", "failed"].includes(a.status) ? a.status : null;
   const where = { userId: ctx.ownerId, createdAt: within(range), ...(status ? { status } : {}) };
-  const [found, got] = await Promise.all([
+  const [found, all] = await Promise.all([
     db.media.count({ where }).catch(() => -1),
     fetchAll((c, take) =>
       db.media.findMany({
         where,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         ...pageArgs(c, take),
-        select: { id: true, originalFilename: true, mimeType: true, size: true, status: true, createdAt: true, storageKey: true },
+        select: { id: true, originalFilename: true, mimeType: true, size: true, status: true, createdAt: true, storageKey: true, workspaceKey: true, uploadedById: true },
       }),
     ),
   ]);
+  // R1373: a teammate limited to some accounts is not told about a file in a workspace they may not enter, and gets
+  // no download link for it (lib/media/reach.ts). Inside a workspace the list is that workspace's files and the shared ones.
+  const got = { rows: await reachableFor(ctx.ownerId, { scope: ctx.scope, me: ctx.actorId }, all.rows), failed: all.failed };
+  const hidden = all.rows.length - got.rows.length;
   let linkFails = 0;
   for (const [i, m] of got.rows.entries()) {
     let links;
@@ -299,7 +304,7 @@ export async function uploads(ctx: PipCtx, a: PipArgs, range: DateRange | null, 
       links,
     });
   }
-  settle(r, found < 0 ? got.rows.length : found, got.failed || found < 0, "uploads");
+  settle(r, found < 0 ? got.rows.length : found - hidden, got.failed || found < 0, "uploads");
   if (got.rows.length > 50) r.notes.push({ level: "info", text: "Download links are on the newest 50 and work for 10 minutes." });
   else if (got.rows.length) r.notes.push({ level: "info", text: "Download links work for 10 minutes." });
   if (linkFails) r.notes.push({ level: "warn", text: `${plural(linkFails, "file")} couldn't get a download link (the file may have been removed).` });

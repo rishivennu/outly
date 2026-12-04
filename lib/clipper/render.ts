@@ -265,10 +265,12 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     let media: { id: string; userId: string };
     try {
       // Not an upload: the monthly upload allowance and the per-file upload cap do not apply; storage room does.
+      // R1373: a clip is filed where its source video is (same uploader, same workspace).
+      const filed = { uploadedById: src.uploadedById, workspaceKey: src.workspaceKey };
       media = await reserveUpload(
         c.ownerId,
         size,
-        (tx) => tx.media.create({ data: { userId: c.ownerId, originalFilename: `${slug(c.title)}.mp4`, storageKey: key, mimeType: "video/mp4", ...sizeColumns(size), duration: r.duration, width: r.width, height: r.height, status: "uploading" } }),
+        (tx) => tx.media.create({ data: { userId: c.ownerId, originalFilename: `${slug(c.title)}.mp4`, storageKey: key, mimeType: "video/mp4", ...sizeColumns(size), duration: r.duration, width: r.width, height: r.height, status: "uploading", ...filed } }),
         new Date(),
         { upload: false },
       );

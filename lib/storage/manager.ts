@@ -3,6 +3,9 @@ import { db } from "../db";
 import { mediaBytes, storageUsageFor } from "./quota";
 import { purgeAt } from "./lifecycle";
 import { usesStorage } from "./quota-core";
+import { reachableMedia } from "../media/reach";
+import { requestScope } from "../profiles";
+import { postInScope } from "../profiles-core";
 
 /** R1209: what Settings, Storage lists. Every figure comes from the rows; nothing is estimated. */
 export const STORAGE_SORTS = ["largest", "oldest", "recent", "drafts"] as const;
@@ -38,12 +41,12 @@ const titleOf = (t: string | null | undefined) => (t?.trim() ? t.trim().slice(0,
 const resume = (p: { id: string; status: string }) => (p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`);
 
 export async function storageFiles(userId: string, sort: StorageSort = "largest", now = new Date()) {
-  const [usage, media, drafts] = await Promise.all([
+  const [usage, every, saved] = await Promise.all([
     storageUsageFor(userId, now),
     db.media.findMany({
       where: { userId, status: { notIn: ["failed", "uploading"] } },
       select: {
-        id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true,
+        id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true, workspaceKey: true, uploadedById: true,
         posts: { select: { id: true, title: true, status: true } },
         postItems: { select: { post: { select: { id: true, title: true, status: true } } } },
       },
@@ -51,11 +54,16 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
     }),
     db.post.findMany({
       where: { userId, status: "draft" },
-      select: { id: true, title: true, createdAt: true, updatedAt: true, mediaId: true, items: { select: { mediaId: true } } },
+      select: { id: true, title: true, createdAt: true, updatedAt: true, mediaId: true, items: { select: { mediaId: true } }, targets: { select: { socialAccountId: true } } },
       orderBy: { updatedAt: "desc" },
       take: 500,
     }),
   ]);
+  // R1373: a team member limited to some accounts gets the list they could open one by one: no name, size or id of
+  // a file in a workspace they may not enter (lib/media/reach.ts), and no draft for an account that is not theirs.
+  // The owner, a member with every account and a job get everything, as before.
+  const [media, scope] = await Promise.all([reachableMedia(userId, every), requestScope(userId)]);
+  const drafts = saved.filter((d) => postInScope(d.targets, scope));
   const paid = usesStorage(usage.policy);
   const byId = new Map(media.map((m) => [m.id, m]));
   const files: StorageFileRow[] = media.map((m) => {

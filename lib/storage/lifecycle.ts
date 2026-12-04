@@ -56,7 +56,11 @@ async function paidStorage(userId: string) {
 }
 
 async function owned(userId: string, mediaId: string) {
-  return db.media.findFirst({ where: { id: mediaId, userId } });
+  const m = await db.media.findFirst({ where: { id: mediaId, userId } });
+  // R1373: a file filed under a workspace is out of reach of a team member who may not enter that workspace. To
+  // them it reads as a file that is not there: Trash and Restore answer 404, a permanent delete frees nothing.
+  if (m?.workspaceKey && !(await (await import("../media/reach")).canReachMedia(userId, m))) return null;
+  return m;
 }
 
 const inUse = (posts: { status: string }[]) =>
@@ -132,7 +136,9 @@ export async function deleteDraftWithMedia(user: { id: string; role?: string | n
       ...(await db.postMedia.findMany({ where: { mediaId: { in: ids }, postId: { not: post.id } }, select: { mediaId: true } })).map((p) => p.mediaId),
     ],
   );
-  const doomed = media.filter((m) => !elsewhere.has(m.id) && m.status !== "uploading");
+  // R1373: a file in a workspace this person may not enter is kept (counted in `kept`), like one another post uses.
+  const reach = new Set((await (await import("../media/reach")).reachableMedia(user.id, media)).map((m) => m.id));
+  const doomed = media.filter((m) => reach.has(m.id) && !elsewhere.has(m.id) && m.status !== "uploading");
   const waiting = new Set<string>();
   for (const m of doomed) {
     await db.media.updateMany({ where: { id: m.id, deletedAt: null }, data: { deletedAt: now } });

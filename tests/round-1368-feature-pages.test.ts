@@ -184,7 +184,8 @@ describe("R1368 truth rules in the copy", () => {
   test("no forbidden claim or word", () => {
     const forbidden = [
       /\bbest\b/i, /cheapest/i, /#1/, /unlimited/i, /\bDMs?\b/, /direct message/i, /AI video editor/i, /trained on your voice/i,
-      /watches your whole video/i, /Play Store|Google Play/i, /multiple workspaces/i, /shared media library/i, /\bratings?\b/i,
+      // "multiple workspaces" and "shared media library" left this list in R1373, when both were built.
+      /watches your whole video/i, /Play Store|Google Play/i, /\bratings?\b/i,
       /testimonial/i, /certifi/i, /everywhere/i, /all platforms/i, /guaranteed/i, /(?<!not )predicts? virality/i,
     ];
     for (const r of forbidden) {

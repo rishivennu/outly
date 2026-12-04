@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Plus, Target, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Counter, Input, Label, Textarea } from "@/components/ui/field";
@@ -83,6 +85,8 @@ const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outli
 /**
  * R1246: agency clients. Each client is a brand profile with its own objective and the owner's accounts it covers, so
  * Content Intelligence can show that client's numbers on their own. Owner only: the routes under /api/settings are too.
+ * R1373: the same rows are the studio's workspaces (lib/workspaces.ts), so the section is named for that. Saving or
+ * removing one refreshes the layout, which is where the workspace bar reads its list.
  */
 function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOption[]; accounts: Account[]; max: number }) {
   const [rows, setRows] = useState<ClientRow[] | null>(null);
@@ -91,6 +95,9 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  // Whether the plan lets the studio switch into a workspace. Unknown (null) says nothing rather than guess.
+  const [plan, setPlan] = useState<{ canSwitch: boolean; planName: string } | null>(null);
+  const router = useRouter();
 
   const load = () =>
     api<{ profiles: ClientRow[] }>("/api/settings/brand/profiles").then(
@@ -99,6 +106,7 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
     );
   useEffect(() => {
     void load();
+    api<{ canSwitch: boolean; planName: string }>("/api/workspaces").then(setPlan, () => setPlan(null));
   }, []);
 
   const objectiveLabel = (id: string) => objectives.find((o) => o.id === id)?.label ?? id;
@@ -121,6 +129,7 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
       setNote({ kind: "ok", text: `Saved ${draft.name.trim()}.` });
       setDraft(null);
       await load();
+      router.refresh();
     } catch (err) {
       fail(err);
     } finally {
@@ -134,8 +143,9 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
     try {
       await api(`/api/settings/brand?scope=${encodeURIComponent(key)}`, { method: "DELETE" });
       setConfirm(null);
-      setNote({ kind: "ok", text: "Client removed." });
+      setNote({ kind: "ok", text: "Workspace removed." });
       await load();
+      router.refresh();
     } catch (err) {
       fail(err);
     } finally {
@@ -149,12 +159,26 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
   return (
     <section className="grid gap-4 border-t border-border/60 pt-6" aria-labelledby="bp-clients-h">
       <div>
-        <h3 id="bp-clients-h" className="text-lg font-semibold tracking-tight">Clients</h3>
-        <p className="mt-1 text-[13px] text-muted-foreground">For agencies. Give each client its accounts, and Content Intelligence shows that client&apos;s numbers on their own.</p>
+        <h3 id="bp-clients-h" className="text-lg font-semibold tracking-tight">Workspaces</h3>
+        <p className="mt-1 text-[13px] text-muted-foreground">One workspace for each client or brand you run. Give it its accounts, and Content Intelligence shows its numbers on their own.</p>
+        {plan && rows && rows.length > 0 && (
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            {plan.canSwitch ? (
+              "Use the Workspace bar at the top of the studio to switch every page to one workspace: its accounts, posts, inbox, numbers and files."
+            ) : (
+              <>
+                Switching the whole studio into one workspace is not on the {plan.planName} plan.{" "}
+                <Link href="/billing" className={cn("font-medium text-foreground underline underline-offset-4", FOCUS)}>
+                  See plans
+                </Link>
+              </>
+            )}
+          </p>
+        )}
       </div>
 
-      {failed && <p className="text-sm text-destructive">Your clients didn&apos;t load. Refresh the page and try again.</p>}
-      {rows && rows.length === 0 && !draft && <p className="text-sm text-muted-foreground">No clients yet. Add one to see its numbers on their own.</p>}
+      {failed && <p className="text-sm text-destructive">Your workspaces didn&apos;t load. Refresh the page and try again.</p>}
+      {rows && rows.length === 0 && !draft && <p className="text-sm text-muted-foreground">No workspaces yet. Add one to see its numbers on their own.</p>}
 
       {rows && rows.length > 0 && (
         <ul className="grid gap-2">
@@ -178,7 +202,7 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
                 </div>
                 {confirm === c.scopeKey && (
                   <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-                    <span>Remove {label}? Its posts and accounts stay; only the client profile goes.</span>
+                    <span>Remove {label}? Its posts and accounts stay, and its files stay in the library for everyone; only the workspace goes.</span>
                     <Button variant="danger" size="sm" disabled={busy} className={FOCUS} onClick={() => remove(c.scopeKey)}>
                       {busy ? "Removing..." : "Yes, remove"}
                     </Button>
@@ -195,16 +219,16 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
 
       {draft ? (
         <fieldset disabled={busy} className="grid gap-4 rounded-2xl p-4 hairline">
-          <legend className="px-1 text-[15px] font-medium">{draft.scopeKey ? "Edit client" : "Add a client"}</legend>
+          <legend className="px-1 text-[15px] font-medium">{draft.scopeKey ? "Edit workspace" : "Add a workspace"}</legend>
           <div>
             <Label htmlFor="bp-client-name">
-              Client name
+              Workspace name
               <Counter value={draft.name.length} max={BRAND_LIMITS.name} />
             </Label>
             <Input id="bp-client-name" value={draft.name} maxLength={BRAND_LIMITS.name} placeholder="Zeta Foods" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           </div>
           <div className="grid gap-1.5">
-            <label htmlFor="bp-client-objective" className="text-sm font-medium">What this client is growing</label>
+            <label htmlFor="bp-client-objective" className="text-sm font-medium">What this workspace is growing</label>
             <select id="bp-client-objective" value={draft.objective} onChange={(e) => setDraft({ ...draft, objective: e.target.value as Objective })} className={cn("h-11 w-full max-w-xs rounded-2xl bg-secondary/50 px-3 text-[14px] hairline", FOCUS)}>
               {objectives.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -216,7 +240,7 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
           <fieldset>
             <legend className="text-sm font-medium">Its accounts</legend>
             {accounts.length === 0 ? (
-              <p className="mt-1 text-[13px] text-muted-foreground">You have no connected accounts yet. Connect one under Accounts, then give it to this client.</p>
+              <p className="mt-1 text-[13px] text-muted-foreground">You have no connected accounts yet. Connect one under Accounts, then give it to this workspace.</p>
             ) : (
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {accounts.map((a) => (
@@ -232,7 +256,7 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
           </fieldset>
           <div className="flex flex-wrap gap-3">
             <Button variant="lime" disabled={busy || !draft.name.trim()} onClick={save}>
-              {busy ? "Saving..." : draft.scopeKey ? "Save client" : "Add client"}
+              {busy ? "Saving..." : draft.scopeKey ? "Save workspace" : "Add workspace"}
             </Button>
             <Button variant="ghost" disabled={busy} className={FOCUS} onClick={() => setDraft(null)}>
               Cancel
@@ -243,9 +267,9 @@ function ClientsSection({ objectives, accounts, max }: { objectives: ObjectiveOp
         rows && (
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" disabled={busy || full} className={FOCUS} onClick={() => { setConfirm(null); setNote(null); setDraft({ scopeKey: null, name: "", objective: "engagement", accountIds: [] }); }}>
-              <Plus className="h-4 w-4" aria-hidden="true" /> Add client
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add workspace
             </Button>
-            {full && <p className="text-[13px] text-muted-foreground">That is all {max} clients. Remove one to add another.</p>}
+            {full && <p className="text-[13px] text-muted-foreground">That is all {max} workspaces. Remove one to add another.</p>}
           </div>
         )
       )}

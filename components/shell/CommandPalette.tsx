@@ -92,6 +92,7 @@ export function CommandPalette() {
       { id: "batch", group: "Do", label: "Plan a batch", keywords: "schedule bulk several many week", href: "/create/bulk", shortcut: "S" },
       { id: "home", group: "Go to", label: "Home", keywords: "dashboard week", href: "/home" },
       { id: "content", group: "Go to", label: "Content", keywords: "library posts drafts", href: "/content" },
+      { id: "media-library", group: "Go to", label: "Media library", keywords: "files uploads videos photos reuse shared", href: "/content/library" },
       { id: "calendar", group: "Go to", label: "Calendar", keywords: "schedule plan week", href: "/calendar" },
       { id: "analytics", group: "Go to", label: "Analytics", keywords: "views stats numbers", href: "/analytics" },
       { id: "profile-review", group: "Go to", label: "Profile Review", keywords: "score review pip growth strengths", href: "/profile-review" },

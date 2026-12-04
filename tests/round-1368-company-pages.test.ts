@@ -230,7 +230,8 @@ describe("R1368 copy rules", () => {
     // The cards' own text is the admin's (Admin > Pricing), so the pricing check reads everything around them.
     const pricingHtml = (await render(pricing)).replace(/<section id="pricing"[\s\S]*?<\/section>/, " ");
     const bodies = [text(pricingHtml), text(await render(integrations)), text(await render(about))];
-    const banned = [/cheapest/i, /#1\b/, /\bunlimited\b/i, /\u2014|\u2013/, /AI video editor/i, /trained on your voice/i, /watches your whole video/i, /multiple workspaces/i, /shared media library/i, /Play Store/i, /testimonial/i, /\bbest (tool|platform|app|choice|scheduler)\b/i];
+    // "multiple workspaces" and "shared media library" left this list in R1373, when both were built.
+    const banned = [/cheapest/i, /#1\b/, /\bunlimited\b/i, /\u2014|\u2013/, /AI video editor/i, /trained on your voice/i, /watches your whole video/i, /Play Store/i, /testimonial/i, /\bbest (tool|platform|app|choice|scheduler)\b/i];
     for (const b of bodies) for (const re of banned) expect(b).not.toMatch(re);
     const code = (f: string) => read(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     for (const f of FILES) expect(code(f)).not.toMatch(/\bbest\b|\bDMs?\b/i);

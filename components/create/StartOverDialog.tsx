@@ -59,16 +59,18 @@ interface Props {
   uploading: boolean;
   /** What the account's plan counts, for the note before a delete. */
   quota: { monthly: boolean; storage: boolean };
+  /** R1373: the video was picked from the media library, so a delete removes the draft and leaves the file there. */
+  keepsMedia?: boolean;
   onSave: () => void;
   onDelete: () => void;
 }
 
-export function StartOverDialog({ open, onOpenChange, busy, error, uploading, quota, onSave, onDelete }: Props) {
+export function StartOverDialog({ open, onOpenChange, busy, error, uploading, quota, keepsMedia, onSave, onDelete }: Props) {
   const [stage, setStage] = useState<"ask" | "confirm">("ask");
   useEffect(() => {
     if (!open) setStage("ask");
   }, [open]);
-  const note = deleteNote(quota);
+  const note = keepsMedia ? null : deleteNote(quota);
   const confirm = stage === "confirm";
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
@@ -92,7 +94,9 @@ export function StartOverDialog({ open, onOpenChange, busy, error, uploading, qu
                   <Dialog.Title className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{confirm ? "Delete this creation permanently?" : "Start a new creation?"}</Dialog.Title>
                   <Dialog.Description className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">
                     {confirm
-                      ? "This will delete the selected draft and its associated uploaded media. The action cannot be undone."
+                      ? keepsMedia
+                        ? "This will delete the selected draft. The file you picked stays in your media library. The action cannot be undone."
+                        : "This will delete the selected draft and its associated uploaded media. The action cannot be undone."
                       : `You have an existing video and work in progress. What would you like to do with it?${uploading ? " A saved draft waits for the video to finish uploading." : ""}`}
                   </Dialog.Description>
                   {confirm && note && <p className="mt-3 rounded-2xl bg-secondary/60 px-3.5 py-2.5 text-[13px] leading-snug">{note}</p>}

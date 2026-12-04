@@ -4,6 +4,7 @@ import { db } from "../db";
 import { hasIntelligence } from "../intelligence/entitlements";
 import { HttpError } from "../http";
 import { mediaView, ownedMedia } from "../services";
+import { canReachMedia, reachableMedia } from "../media/reach";
 import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, DEFAULT_SUBTITLE_RULES, findText, type Highlight, type Word } from "../captions/subtitle-engine";
 import { logLearning } from "../intelligence/learning";
@@ -282,7 +283,8 @@ async function clipExtras(ownerId: string, clips: GeneratedClip[], jobCues?: Map
   const candIds = [...new Set(clips.map((c) => c.candidateId).filter((id): id is string => !!id))];
   const needCues = [...new Set(clips.map((c) => c.jobId))].filter((id) => !jobCues?.has(id));
   const [media, cands, transcripts] = await Promise.all([
-    mediaIds.length ? db.media.findMany({ where: { id: { in: mediaIds }, userId: ownerId, deletedAt: null } }) : [],
+    // R1373: a render made from a file in a workspace this person may not enter carries no file for them.
+    mediaIds.length ? db.media.findMany({ where: { id: { in: mediaIds }, userId: ownerId, deletedAt: null } }).then((rows) => reachableMedia(ownerId, rows)) : [],
     candIds.length ? db.clipCandidate.findMany({ where: { id: { in: candIds }, ownerId }, select: { id: true, kind: true, reason: true, score: true, rank: true, scores: true } }) : [],
     needCues.length ? db.clipTranscript.findMany({ where: { jobId: { in: needCues }, ownerId }, select: { jobId: true, cues: true } }) : [],
   ]);
@@ -393,7 +395,7 @@ export interface JobDetail {
 export async function jobDetail(ownerId: string, id: string, opts: { transcript?: boolean } = {}): Promise<JobDetail> {
   const j = await ownedJob(ownerId, id);
   const [media, transcript, candidates, clips] = await Promise.all([
-    j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then((m) => (m ? mediaView(m) : null)) : null,
+    j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m) : null)) : null,
     db.clipTranscript.findUnique({ where: { jobId: j.id }, select: { engine: true, language: true, wordCount: true, cues: true } }),
     db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50, include: { clip: { select: { id: true } } } }),
     db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" } }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 50 }),
@@ -924,7 +926,7 @@ async function renderedMedia(ownerId: string, clipId: string) {
   const c = await ownedClip(ownerId, clipId);
   if (c.renderStatus !== "rendered" || !c.mediaId) throw new HttpError(409, "This clip is not rendered yet.", "NOT_RENDERED");
   const m = await db.media.findFirst({ where: { id: c.mediaId, userId: ownerId } });
-  if (!m || m.deletedAt) throw new HttpError(404, "The rendered file is gone. Render the clip again.", "NO_MEDIA");
+  if (!m || m.deletedAt || !(await canReachMedia(ownerId, m))) throw new HttpError(404, "The rendered file is gone. Render the clip again.", "NO_MEDIA");
   return { c, m };
 }
 

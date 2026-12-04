@@ -356,6 +356,12 @@ export function ContentLibrary({
             </Link>
           </Button>
         </div>
+        {/* R1373: every uploaded file, to reuse without a second upload. */}
+        <p className="relative mt-4 text-sm">
+          <Link href="/content/library" data-library-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            Open the media library
+          </Link>
+        </p>
       </header>
 
       <div role="tablist" aria-label="Filter by status" className="scrollbar-none -mx-1 mt-8 flex gap-2 overflow-x-auto px-1 pb-1">

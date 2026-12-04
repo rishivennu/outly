@@ -8,6 +8,7 @@ import { WS_COOKIE } from "./team/roles";
 import { isPlatform, type Platform } from "./domain";
 import { isPracticeAccount } from "./social/registry";
 import { inScope, pickAccount, postAccountWhere, postInScope, profileOnline, type Scope } from "./profiles-core";
+import { baseScopeOf } from "./workspaces-core";
 
 /**
  * Pro Multi-Account Manager (1037). A "profile" is one connected account. The one picked on Home lives in
@@ -86,7 +87,9 @@ export async function requestScope(ownerId: string): Promise<Scope> {
   }
   if (!ws || ws !== ownerId) return null;
   const u = await getCurrentUser();
-  return u && u.id === ownerId ? u.scope : null;
+  // R1373: the member's own scope, not the workspace they are looking at. A link to a post in another workspace
+  // (a notification, an email) still opens for anyone who may work on its accounts; only the lists are narrowed.
+  return u && u.id === ownerId ? baseScopeOf(u) : null;
 }
 
 /** Throws the same 404 as a missing post, so a member can't probe for posts outside their accounts. */
@@ -104,8 +107,11 @@ const ownAccounts = (ownerId: string) => db.socialAccount.findMany({ where: { us
  * platform; a member limited to some accounts always gets one of theirs (or a 403 when they have none there).
  * Owners with nothing picked stay untied, and launch uses the platform default, exactly as before 1037.
  */
-export async function pinTargets(user: Pick<SessionUser, "id" | "scope">, wants: { platform: string; accountId?: string | null }[], existing: Record<string, string | null>) {
+export async function pinTargets(user: Pick<SessionUser, "id" | "scope"> & { baseScope?: Scope; ws?: { name: string } | null }, wants: { platform: string; accountId?: string | null }[], existing: Record<string, string | null>) {
   const active = await activeProfile(user);
+  // R1373: an account named outright is checked against what the person may work on at all, so a post from another
+  // workspace keeps saving; an account picked for them comes from the workspace they are in (user.scope).
+  const base = baseScopeOf(user);
   const need = wants.some((w) => w.accountId || (!existing[w.platform] && (user.scope || active?.platform === w.platform)));
   if (!need) return {} as Record<string, string>;
   const all = await ownAccounts(user.id);
@@ -113,7 +119,7 @@ export async function pinTargets(user: Pick<SessionUser, "id" | "scope">, wants:
   for (const w of wants) {
     if (w.accountId) {
       const a = all.find((x) => x.id === w.accountId && x.platform === w.platform);
-      if (!a || !inScope(user.scope, a.id)) throw new HttpError(403, "That account isn't one you can post to here.", "ROLE");
+      if (!a || !inScope(base, a.id)) throw new HttpError(403, "That account isn't one you can post to here.", "ROLE");
       out[w.platform] = a.id;
       continue;
     }
@@ -124,6 +130,8 @@ export async function pinTargets(user: Pick<SessionUser, "id" | "scope">, wants:
     }
     if (user.scope) {
       const a = pickAccount(w.platform, null, all, user.scope);
+      // In a workspace with no account on that platform, the fix is the workspace, not the owner's sharing.
+      if (!a && user.ws && pickAccount(w.platform, null, all, base)) throw new HttpError(403, `${user.ws.name} has no account on that platform. Switch to All workspaces, or add the account to this workspace in Settings.`, "WORKSPACE");
       if (!a) throw new HttpError(403, "You don't have access to an account on that platform here. Ask the owner to share one with you.", "ROLE");
       out[w.platform] = a.id;
     }
@@ -145,11 +153,16 @@ export async function composerChoices(user: Pick<SessionUser, "id" | "scope">) {
   return (await ownAccounts(user.id)).filter((a) => inScope(user.scope, a.id));
 }
 
-export async function composerAccounts(user: Pick<SessionUser, "id" | "scope">, pinned: Record<string, string | null> = {}) {
+export async function composerAccounts(user: Pick<SessionUser, "id" | "scope"> & { baseScope?: Scope }, pinned: Record<string, string | null> = {}) {
   const [all, active] = await Promise.all([ownAccounts(user.id), activeProfile(user)]);
+  const base = baseScopeOf(user);
   const out = [];
   for (const platform of new Set(all.map((a) => a.platform))) {
-    const a = pickAccount(platform, pinned[platform] ?? null, all, user.scope, active?.id ?? null);
+    const pin = pinned[platform] ?? null;
+    // R1373: a post opened from another workspace keeps the account it is tied to, as long as this person may work
+    // on that account at all. Everything not tied yet comes from the workspace they are in.
+    const kept = pin ? all.find((x) => x.id === pin && x.platform === platform && inScope(base, x.id)) : undefined;
+    const a = kept ?? pickAccount(platform, pin, all, user.scope, active?.id ?? null);
     if (a) out.push(a);
   }
   return out;

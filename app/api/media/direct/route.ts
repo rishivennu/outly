@@ -9,6 +9,7 @@ import { ALLOWED_EXT, ALLOWED_VIDEO_MIME } from "@/lib/media/probe";
 import { uploadLimitBytes } from "@/lib/billing/entitlements";
 import { legacyMeter, reserveUpload, sizeColumns, storageUsageFor } from "@/lib/storage/quota";
 import { SESSION_TTL_MS } from "@/lib/media/upload-session";
+import { fileOrigin } from "@/lib/workspaces-core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,7 +65,7 @@ export const POST = route(
     // is made in one locked step, so two uploads started together can't both take the last room. The row holds the
     // space until the upload lands, is cancelled or is swept.
     const media = await reserveUpload(user.id, b.size, (tx) =>
-      tx.media.create({ data: { userId: user.id, originalFilename: b.name, storageKey: key, mimeType: mime, ...sizeColumns(b.size), status: "uploading" } }),
+      tx.media.create({ data: { userId: user.id, originalFilename: b.name, storageKey: key, mimeType: mime, ...sizeColumns(b.size), status: "uploading", ...fileOrigin(user) } }),
     );
     let up: Awaited<ReturnType<NonNullable<typeof storage.createDirectUpload>>>;
     try {

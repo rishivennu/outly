@@ -238,7 +238,8 @@ describe("R1246 overview per client", () => {
 describe("R1246 the Clients section", () => {
   const card = read("components/settings/BrandProfileCard.tsx");
   test("honest empty states, a confirm step, and the house rules", () => {
-    expect(card).toContain("No clients yet. Add one to see its numbers on their own.");
+    // R1373: the section is named Workspaces (the same rows are what the studio switches into).
+    expect(card).toContain("No workspaces yet. Add one to see its numbers on their own.");
     expect(card).toContain("You have no connected accounts yet.");
     expect(card).toContain("Yes, remove");
     expect(card).toContain('type="checkbox"');

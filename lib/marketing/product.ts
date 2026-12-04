@@ -137,9 +137,9 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "media-library", name: "Media library", pillar: "workflow", status: "live", plans: EVERY_PLAN, platforms: "All",
-    summary: "Every upload is kept once in private storage and can be reused for another post without uploading again. Your source files stay downloadable.",
-    limits: ["Files are served through signed links that expire and are never listed publicly."],
-    source: "lib/storage/index.ts",
+    summary: "Every finished upload is kept once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file and start a new post from it without uploading again. Your source files stay downloadable.",
+    limits: ["Files are served through signed links that expire and are never listed publicly.", "The library opens for the account owner on every plan. Team members open it on plans with the shared media library.", "A file that a post uses cannot be moved to Trash."],
+    source: "lib/storage/index.ts, lib/media/library.ts, app/(studio)/content/library",
   },
   {
     id: "publishing", name: "Direct publishing", pillar: "publish", status: "live", plans: "Instagram, YouTube, Threads, Facebook and LinkedIn on every plan (the free plan connects any three platforms at a time); X on paid plans with a monthly number of X posts", platforms: CORE_DESTINATIONS,
@@ -191,9 +191,21 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "team", name: "Team seats and roles", pillar: "workflow", status: "limited", plans: "Plans with team seats", platforms: "All",
-    summary: "Invite people into your workspace as an editor (uploads and drafts) or a manager (can also publish and schedule). The owner keeps billing, connected accounts and the team.",
+    summary: "Invite people into your Outlly account as an editor (uploads and drafts) or a manager (can also publish and schedule). A member can be given every account, or only the accounts of one workspace. The owner keeps billing, connected accounts and the team.",
     limits: ["The number of seats depends on the plan."],
     source: "lib/team/roles.ts, lib/team/service.ts",
+  },
+  {
+    id: "workspaces", name: "Workspaces", pillar: "workflow", status: "gated", perk: "workspaces", plans: HIGHER, platforms: "All",
+    summary: "A workspace is one client or brand with its connected accounts. Switch the studio into a workspace and the calendar, the posts, the inbox and the analytics show that workspace's accounts only. Switch back to see all of them.",
+    limits: ["Workspaces sit inside one Outlly account: billing, the connected accounts and the team stay with the owner.", "A team member limited to certain accounts can only open a workspace that holds one of them.", "There is no white-label branding."],
+    source: "lib/workspaces.ts, lib/workspaces-core.ts, lib/auth.ts, components/shell/WorkspaceSwitcher.tsx",
+  },
+  {
+    id: "shared-library", name: "Shared media library", pillar: "workflow", status: "gated", perk: "shared-library", plans: HIGHER, platforms: "All",
+    summary: "The whole team works from one media library. Each file shows who uploaded it, anyone can narrow the list to their own uploads, and a file can be filed under one workspace or left shared with all of them.",
+    limits: ["Uploader names start with files added after the feature shipped; older files show no name.", "When a workspace is removed its files stay in the library, shared with every workspace."],
+    source: "lib/media/library.ts, lib/media/library-core.ts, app/api/library",
   },
   {
     id: "approvals", name: "Approvals", pillar: "workflow", status: "gated", perk: "approvals", plans: HIGHER, platforms: "All",
@@ -283,7 +295,7 @@ export const PRODUCT_QA: readonly { q: string; a: string }[] = [
   { q: "Can Outlly turn long videos into short clips?", a: "Yes. The AI Shorts Clipper takes a video of 20 seconds to 2 hours that you upload, transcribes it and proposes up to 12 moments with the reason for each. You approve, trim and reframe each clip, edit the subtitles, preview it, and download it or send it to publishing. Finding moments and exporting from your browser tab is on every plan; clips rendered on Outlly's servers are on paid plans with a monthly allowance of video minutes." },
   { q: "Can Outlly publish to multiple social media platforms?", a: `Yes. One upload can go to ${CORE_DESTINATIONS}, each with its own caption, and each destination reports its own result. Instagram needs a Business or Creator account, Facebook needs a Page you manage, and X is on paid plans. ${TIKTOK_PENDING} The integrations page lists what is open today.` },
   { q: "Does Outlly provide AI-powered content insights?", a: "Yes. Content Intelligence shows what is working across your own posts: best performers, formats, platforms, topics and what to make next. The numbers are calculated from your results and AI only rewrites the explanation. Outlly Personal Intelligence, on higher paid plans, adds your own baselines, an estimate for a draft and recommendations made for you. They are estimates, not guarantees." },
-  { q: "Is Outlly suitable for agencies?", a: "Yes, for small agencies and social media managers. The higher plans include team seats with editor and manager roles, an approval step before a post can publish, review links a client can open without an account, and client PDF reports. The pricing page shows which plan includes each and how many accounts it covers." },
+  { q: "Is Outlly suitable for agencies?", a: "Yes, for small agencies and social media managers. The higher plans include team seats with editor and manager roles, an approval step before a post can publish, review links a client can open without an account, and client PDF reports. Plans with workspaces let the team switch into one client at a time. The pricing page shows which plan includes each and how many accounts it covers." },
   { q: "Is there a free plan?", a: "Yes. The free plan publishes to any three platforms except X (Instagram, YouTube, Threads, Facebook and LinkedIn) within weekly limits, includes AI captions on a few videos a month, and lets the Clipper find moments and export from your browser. X, burned-in subtitles and server-made clips are on paid plans. The pricing page shows the current limits and prices." },
   { q: "Does Outlly use my content to train AI?", a: "No. Your videos, captions, comments and numbers are not used to train AI models. Uploads sit in private storage and are served through links that expire. If you opt in to help improve Outlly's recommendations, only anonymised, aggregated signals are shared, and you can withdraw." },
   { q: "Is Outlly the same as Outly or Outllyr?", a: "No. Outlly is spelled with a double l and lives at outlly.com. It is a separate product from others with similar names." },

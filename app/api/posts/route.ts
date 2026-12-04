@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { HttpError, json, route } from "@/lib/http";
 import { savePostSchema } from "@/lib/validation";
 import { ownedMedia, ownedPost, postView } from "@/lib/services";
+import { reachableMedia } from "@/lib/media/reach";
 import { keepPlatforms } from "./targets";
 import { supportsFirstComment } from "@/lib/domain";
 import { pinTargets, postFilter } from "@/lib/profiles";
@@ -68,7 +69,8 @@ export const POST = route(async (req, { user }) => {
     const format: PostFormat = body.format ?? ((existing?.format as PostFormat | undefined) ?? "video");
     const items = format === "video" ? [] : (body.items ?? existing?.items?.map((i) => ({ mediaId: i.mediaId, altText: i.altText })) ?? []);
     if (format !== "video") {
-      const owned = await db.media.findMany({ where: { userId: user.id, id: { in: items.map((i) => i.mediaId) } }, select: { id: true, mimeType: true } });
+      // R1373: and within this person's reach, the same lock as the main file (ownedMedia above).
+      const owned = await reachableMedia(user.id, await db.media.findMany({ where: { userId: user.id, id: { in: items.map((i) => i.mediaId) } }, select: { id: true, mimeType: true, workspaceKey: true, uploadedById: true } }));
       if (owned.length !== items.length) throw new HttpError(404, "We couldn't find one of those photos or videos.");
       if (!items.length || items[0].mediaId !== body.mediaId) throw new HttpError(400, "The first slide has to be the post's main photo or video.");
       if (format === "photo" && !isImageMime(main.mimeType)) throw new HttpError(400, "A photo post needs an image.");

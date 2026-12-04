@@ -30,7 +30,7 @@ export async function clipForCreate(ownerId: string, clipId: string): Promise<{ 
   }
   if (c.renderStatus !== "rendered" || !c.mediaId) throw new HttpError(409, "Export the clip to 9:16 first, then post it.", "NOT_RENDERED");
   const [m, job] = await Promise.all([db.media.findFirst({ where: { id: c.mediaId, userId: ownerId, deletedAt: null } }), db.clipJob.findFirst({ where: { id: c.jobId, ownerId }, select: { settings: true } })]);
-  if (!m) throw new HttpError(404, "The rendered file is gone. Export the clip again.", "NO_MEDIA");
+  if (!m || !(await (await import("../media/reach")).canReachMedia(ownerId, m))) throw new HttpError(404, "The rendered file is gone. Export the clip again.", "NO_MEDIA");
   const settings = parseSettings(job?.settings ?? null);
   const [clip] = await clipsWithPosts(ownerId, [c]);
   return { clip, media: await mediaView(m), prefill: clipPrefill(c, settings.platforms) };

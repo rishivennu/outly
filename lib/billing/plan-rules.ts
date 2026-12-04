@@ -4,7 +4,7 @@
  * Every new limit is 0 = "not limited" and an empty perk list = "every perk", so plans created before 1096
  * behave exactly as before until an admin (or the 2026-11 preset, applied by hand) sets them.
  */
-export const PERKS = ["weekly-digest", "voice-memory", "csv-export", "client-reports", "approvals", "spike-alerts", "ai-replies", "review-links", "ai-insights", "personal-intelligence"] as const;
+export const PERKS = ["weekly-digest", "voice-memory", "csv-export", "client-reports", "approvals", "spike-alerts", "ai-replies", "review-links", "ai-insights", "personal-intelligence", "workspaces", "shared-library"] as const;
 export type Perk = (typeof PERKS)[number];
 
 export const PERK_LABEL: Record<Perk, string> = {
@@ -18,6 +18,8 @@ export const PERK_LABEL: Record<Perk, string> = {
   "review-links": "Review links",
   "ai-insights": "AI wording for Intelligence recommendations", // R1247
   "personal-intelligence": "Personal Intelligence: profile, forecasts and made-for-you recommendations", // R1334
+  workspaces: "Multiple workspaces", // R1373: switch the whole studio into one client or brand
+  "shared-library": "Shared media library", // R1373: the team uses the library; files are filed by workspace and uploader
 };
 
 /** Stored perks -> list, or null for "every perk" (an empty or unreadable value never takes features away). */

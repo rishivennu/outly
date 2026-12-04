@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { HttpError, json, route } from "@/lib/http";
 import { storage } from "@/lib/storage";
+import { reachableMedia } from "@/lib/media/reach";
 import { realUserId } from "@/lib/auth";
 import { chargeAi } from "@/lib/ai-quota";
 import { voiceFor } from "@/lib/ai/voice";
@@ -35,7 +36,8 @@ async function bytesOf(key: string) {
 export const POST = route(
   async (req, { user }) => {
     const { mediaIds, format, auto } = schema.parse(await req.json());
-    const rows = await db.media.findMany({ where: { id: { in: mediaIds }, userId: user.id, mimeType: "image/jpeg" }, select: { id: true, storageKey: true, size: true } });
+    // R1373: only photos this person may reach (a member limited to some accounts can't read another workspace's).
+    const rows = await reachableMedia(user.id, await db.media.findMany({ where: { id: { in: mediaIds }, userId: user.id, mimeType: "image/jpeg" }, select: { id: true, storageKey: true, size: true, workspaceKey: true, uploadedById: true } }));
     const byId = new Map(rows.map((r) => [r.id, r]));
     const picked: { id: string; key: string }[] = [];
     let total = 0;

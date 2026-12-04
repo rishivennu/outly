@@ -573,7 +573,15 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Media library",
         paragraphs: [
-          "Every upload is stored once in private storage and can be used again for another post without uploading it a second time. Your source files stay downloadable, so the library also works as the record of what you made.",
+          "Every finished upload is stored once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file, and start a new post from it without uploading it a second time. Your source files stay downloadable, so the library also works as the record of what you made.",
+          "On plans with the shared media library, the whole team works from the same library. Each file shows who uploaded it, anyone can narrow the list to their own uploads, and a file can be filed under one workspace or left shared with all of them.",
+        ],
+      },
+      {
+        heading: "Workspaces for each client or brand",
+        paragraphs: [
+          "A workspace is one client or brand with its connected accounts. On plans with workspaces, a switcher at the top of the studio moves the whole studio into one of them: the calendar, the posts, the inbox and the analytics then show that workspace's accounts only, and switching back shows all of them again.",
+          "Workspaces sit inside one Outlly account. Billing, the connected accounts and the team stay with the owner, and a team member who is limited to certain accounts can only open a workspace that holds one of them.",
         ],
       },
       {
@@ -606,11 +614,11 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Where it stops",
         paragraphs: [
-          "Outlly suits creators and small teams. Approval is one step rather than a chain of reviewers, and the team works inside the owner's workspace. The brands you run are connected accounts in that workspace, not separate workspaces of their own.",
+          "Outlly suits creators and small teams. Approval is one step rather than a chain of reviewers, and the team works inside the owner's Outlly account. A workspace groups one brand's accounts inside that account. It is not a separate account with its own billing, team or branding.",
         ],
       },
     ],
-    plans: "The inbox and the media library are on every plan, and the free plan has a weekly number of replies. Team seats are on the plans that include them. Approvals, review links and reply suggestions are on higher paid plans.",
+    plans: "The inbox and the media library are on every plan, and the free plan has a weekly number of replies. Team seats, workspaces and the shared media library are on the plans that include them, as the pricing page shows. Approvals, review links and reply suggestions are on higher paid plans.",
     goodToKnow: [
       "Reading comments on X depends on what X's API allows.",
       "A review link works for seven days and takes one decision.",
@@ -620,10 +628,11 @@ const MEASURING: ProductPage[] = [
       { q: "Can a client approve a post without an Outlly account?", a: "Yes, on higher paid plans. Send a review link for the post; the client opens it and approves it or asks for changes. The link lasts seven days and takes one decision." },
       { q: "What can an editor do compared with a manager?", a: "An editor uploads and drafts but cannot approve or publish. A manager can do the same and also publish and schedule. The owner keeps billing, the connected accounts and the team." },
       { q: "Does Outlly reply to comments automatically?", a: "No. Reply suggestions, on higher paid plans, are drafts you read, change and send yourself." },
-      { q: "Can I reuse a video for another post?", a: "Yes. Every upload stays in your media library and can be used again without uploading it a second time." },
+      { q: "Can I reuse a video for another post?", a: "Yes. Every finished upload stays in your media library and can be used again without uploading it a second time." },
+      { q: "Can I keep each client's accounts apart?", a: "Yes, on plans with workspaces. Group a client's connected accounts into a workspace and switch the studio into it. The calendar, the posts, the inbox and the analytics then show that client's accounts only." },
     ],
     related: ["/for/agencies", "/guides/reply-to-comments-one-inbox", "/features/social-media-scheduler", "/compare/outlly-vs-hootsuite"],
-    features: ["inbox", "ai-replies", "media-library", "team", "approvals", "review-links", "install"],
+    features: ["inbox", "ai-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install"],
     updated: UPDATED,
   },
 ];
@@ -697,13 +706,14 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
     keywords: ["social media management for agencies", "agency social media tool", "client approval for social posts", "social media manager tools"],
     answer: "Outlly suits small agencies and freelance social media managers who run a handful of brands on Instagram, YouTube, X, Threads, Facebook and LinkedIn. Higher paid plans add team seats with editor and manager roles, an approval step before a post can publish, review links a client opens without an account, and client PDF reports. It is built for small teams with one approval step, and it does not offer white-label branding.",
     intro: [
-      "Running social media for clients multiplies every job by the number of clients: more captions, more calendars, more sign-offs, more reports. Outlly keeps each client's posts, approvals and results in one workspace, so the team spends less time chasing files and more time on the work itself.",
+      "Running social media for clients multiplies every job by the number of clients: more captions, more calendars, more sign-offs, more reports. Outlly keeps each client's posts, approvals and results in one place, so the team spends less time chasing files and more time on the work itself.",
     ],
     sections: [
       {
         heading: "The jobs an agency has, and what does each one",
         points: [
           { title: "Produce content for several brands", href: "/features/ai-caption-generator", text: "Each brand is a connected account. One upload can go to several of them, with copy drafted and shaped for each platform, and the bulk planner spreads up to ten videos across up to ten accounts." },
+          { title: "Keep each client apart", href: "/features/social-media-management", text: "Group a client's connected accounts into a workspace. On plans with workspaces, switching into one shows that client's calendar, posts, inbox and analytics only, and with the shared media library a file can be filed under that client." },
           { title: "Get the client's sign-off", href: "/features/social-media-management", text: "Editors draft, a manager or the owner approves, and a review link lets the client approve or ask for changes without an Outlly account. A post marked for approval cannot publish until it is approved." },
           { title: "Keep every calendar full", href: "/features/social-media-scheduler", text: "Schedule in your own time zone on a calendar with Day, Week, Month and Upcoming views, and move posts when the client changes their mind." },
           { title: "Report the results", href: "/features/social-media-analytics", text: "Analytics per account for Instagram, YouTube, Facebook and Threads, a CSV export, and a PDF report of an account's results to send to the client." },
@@ -712,7 +722,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "Which plan features matter to an agency",
         paragraphs: [
-          "Team seats, approvals, review links and client PDF reports are on higher paid plans, and the number of seats and connected accounts depends on the plan. Reply suggestions in the comment inbox are there too, which helps when one person answers for several brands. The pricing page shows which plan includes each feature and how many accounts it covers.",
+          "Team seats, approvals, review links and client PDF reports are on higher paid plans, and the number of seats and connected accounts depends on the plan. Reply suggestions in the comment inbox are there too, which helps when one person answers for several brands. Workspaces and the shared media library are on the plans that list them. The pricing page shows which plan includes each feature and how many accounts it covers.",
         ],
       },
       {
@@ -724,11 +734,11 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "Where Outlly is not the right fit",
         paragraphs: [
-          "Outlly suits small teams. Approval is one step, not a chain of reviewers. Client brands are connected accounts inside your workspace rather than separate workspaces, and there is no white-label branding. Publishing covers Instagram, YouTube, X, Threads, Facebook Pages and LinkedIn, with TikTok waiting on TikTok's approval, so a client who needs another network today needs another tool for that one. X and LinkedIn return no post numbers, so client reports cover Instagram, YouTube, Facebook and Threads.",
+          "Outlly suits small teams. Approval is one step, not a chain of reviewers. A workspace groups one client's accounts inside your Outlly account. It is not a separate account with its own billing or team, and there is no white-label branding. Publishing covers Instagram, YouTube, X, Threads, Facebook Pages and LinkedIn, with TikTok waiting on TikTok's approval, so a client who needs another network today needs another tool for that one. X and LinkedIn return no post numbers, so client reports cover Instagram, YouTube, Facebook and Threads.",
         ],
       },
     ],
-    plans: "Team seats, approvals, review links, client PDF reports and CSV export are on higher paid plans. The number of seats and connected accounts depends on the plan, as the pricing page shows.",
+    plans: "Team seats, approvals, review links, client PDF reports and CSV export are on higher paid plans. Workspaces and the shared media library are on the plans that list them. The number of seats and connected accounts depends on the plan, as the pricing page shows.",
     goodToKnow: [
       "Approval is a single step by the owner or a manager.",
       "Client reports and exports cover Instagram, YouTube, Facebook and Threads; X and LinkedIn return no numbers.",
@@ -741,7 +751,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       { q: "Does Outlly suit a large agency with several layers of sign-off?", a: "It is built for small teams. Approval is a single step by the owner or a manager and seats are limited by plan, so a large team with multi-level sign-off may outgrow it." },
     ],
     related: ["/features/social-media-management", "/features/social-media-analytics", "/compare/outlly-vs-hootsuite", "/pricing"],
-    features: ["team", "approvals", "review-links", "client-reports", "csv-export", "bulk-planner"],
+    features: ["team", "workspaces", "shared-library", "approvals", "review-links", "client-reports", "csv-export", "bulk-planner"],
     updated: UPDATED,
   },
   {
