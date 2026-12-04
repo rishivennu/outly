@@ -27,7 +27,16 @@ ScrollTrigger.config({ ignoreMobileResize: true });
  * innerHeight the pin's end uses (a phone's 100vh is the tall viewport, taller than innerHeight while the address bar
  * shows), and again before every refresh. `bind` hands the hold's owner the scroll position of a given hold progress
  * (the horizontal galleries use it to bring a focused card into view).
+ *
+ * R1371: each pinned sheet's pin-spacer comes from the server (`.lp-spacer`, the landing page's Panel) and is handed to
+ * GSAP as `pinSpacer`. Without it GSAP made its own and moved the sheet into it, and back out and in again on every
+ * refresh (fonts, images, Lenis landing). A moved node restarts its CSS animations: the hero's entrance replayed and
+ * its buttons blinked out about 5 s after load (12-04 audit: 3 moves, CTA opacity 1, 0, 1), and a focused element in
+ * a sheet lost focus. With the spacer already in place GSAP only styles it, and nothing is ever moved.
  */
+export const SPACER_CLASS = "lp-spacer";
+const spacerOf = (p: HTMLElement) => (p.parentElement?.classList.contains(SPACER_CLASS) ? p.parentElement : null);
+
 export type PanelHold = {
   screens: number;
   onHold?: (p: number, active: boolean) => void;
@@ -39,7 +48,7 @@ export function stackPanels(panels: HTMLElement[], holds = new Map<HTMLElement, 
   const room: Array<() => void> = [];
   // Sheet styling first (globals.css .lp-panel[data-sheet]: full-screen, opaque, rounded top), so every pin measures the
   // final layout. Attributes on the panels themselves: a pin wraps each one in a pin-spacer, breaking sibling selectors.
-  const root = panels[0]?.parentElement;
+  const root = panels[0] && (spacerOf(panels[0]) ?? panels[0]).parentElement;
   root?.setAttribute("data-stack", "");
   panels.forEach((p, i) => p.setAttribute("data-sheet", i ? "next" : "first"));
   const pinned = panels.slice(0, -1).filter((p) => p.dataset.panel !== "flow");
@@ -59,6 +68,7 @@ export function stackPanels(panels: HTMLElement[], holds = new Map<HTMLElement, 
         end: () => `+=${Math.round(innerHeight * (1 + k))}`,
         pin: true,
         pinSpacing: false,
+        pinSpacer: spacerOf(panel) ?? undefined,
         scrub: true,
         invalidateOnRefresh: true,
         onRefresh: sink,

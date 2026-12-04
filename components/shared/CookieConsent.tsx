@@ -3,7 +3,6 @@ import { AnimatedUnderline } from "@/components/ui/animated-link";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Cookie } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { afterWelcome } from "@/lib/pwa-welcome";
@@ -55,6 +54,7 @@ const ROWS = [
  * GDPR/DPDP-style banner: equal-weight Accept and Reject, granular Customize, re-openable from the footer.
  * Phase 4: it also carries the short data summary, so a first visit meets one surface. Answering it counts as
  * having seen the summary, and the studio's privacy notice stays away (PrivacyNotice reads markSummaryAnswered).
+ * R1371: the summary moved behind Customize, one tap away, with the full policy linked from the bar itself.
  */
 export function CookieBanner() {
   const path = usePathname();
@@ -82,13 +82,38 @@ export function CookieBanner() {
   if (!show || path.startsWith("/admin")) return null;
   const done = (c: { analytics: boolean; marketing: boolean }) => { markSummaryAnswered(); save(c); setShow(false); setCustom(false); };
 
+  // R1371: a compact bar first (12-04 audit: the full card covered about 45% of a phone, the sign-up form included).
+  // One sentence and the three choices; the data summary, the device-id note and the per-kind switches sit behind
+  // Customize. One set of buttons serves both views: beside the sentence, or under the details once they are open.
+  const actions = (
+    <div className="flex shrink-0 gap-2 max-sm:[&>*]:flex-1">
+      {custom ? (
+        <Button size="sm" variant="lime" className="min-h-11" onClick={() => done(prefs)}>Save choices</Button>
+      ) : (
+        <>
+          <Button size="sm" variant="primary" className="min-h-11" onClick={() => done({ analytics: true, marketing: true })}>Accept all</Button>
+          <Button size="sm" variant="primary" className="min-h-11" onClick={() => done({ analytics: false, marketing: false })}>Reject all</Button>
+        </>
+      )}
+      <Button size="sm" variant="ghost" className="min-h-11" aria-expanded={custom} aria-controls="cc-more" onClick={() => setCustom((c) => !c)}>{custom ? "Back" : "Customize"}</Button>
+    </div>
+  );
+
   return (
-    <section role="dialog" aria-modal="false" aria-labelledby="cc-title" aria-describedby="cc-body" className={cn("consent-in glass-strong !bg-[hsl(var(--background)/0.96)] fixed bottom-[max(8px,var(--sa-b))] left-[max(0.5rem,var(--sa-l))] right-[max(0.5rem,var(--sa-r))] z-[60] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[24px] p-4 shadow-2xl sm:inset-x-auto sm:left-[max(1.25rem,var(--sa-l))] sm:w-[min(520px,calc(100vw-40px))] sm:p-5", lift && "max-lg:bottom-[var(--sa-float)]")}>
-      <div className="flex items-start gap-3">
-        <span className="lime-bg hidden h-10 w-10 shrink-0 place-items-center rounded-2xl sm:grid" aria-hidden><Cookie className="h-5 w-5" /></span>
-        <div className="min-w-0">
-          <h2 id="cc-title" className="font-semibold tracking-tight">Your data, your call</h2>
-          <div id="cc-body" className="mt-1 text-[13px] leading-snug text-muted-foreground">
+    <section role="dialog" aria-modal="false" aria-labelledby="cc-title" aria-describedby="cc-body" className={cn("consent-in glass-strong !bg-[hsl(var(--background)/0.96)] fixed bottom-[max(8px,var(--sa-b))] left-[max(0.5rem,var(--sa-l))] right-[max(0.5rem,var(--sa-r))] z-[60] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[20px] px-3 py-2 shadow-2xl sm:inset-x-auto sm:left-[max(1.25rem,var(--sa-l))] sm:w-[min(720px,calc(100vw-40px))] sm:px-4 sm:py-3", lift && "max-lg:bottom-[var(--sa-float)]")}>
+      <h2 id="cc-title" className="sr-only">Your data, your call</h2>
+      <div className={cn("flex flex-col gap-2", !custom && "sm:flex-row sm:items-center sm:gap-4")}>
+        <p id="cc-body" className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
+          We use necessary cookies to run Outlly, and analytics only if you say yes.{" "}
+          <Link href="/privacy" className="font-medium text-foreground underline underline-offset-4">Privacy</Link>
+        </p>
+        {!custom && actions}
+      </div>
+
+      <div id="cc-more" className="liquid-panel" data-open={custom}>
+        {custom && (
+        <div>
+          <div className="liquid-inner mt-2 text-[13px] leading-snug text-muted-foreground">
             <ul className="space-y-1" aria-label="How Outlly handles your data">
               {PRIVACY_SUMMARY.map((line) => (
                 <li key={line} className="flex gap-2">
@@ -100,15 +125,9 @@ export function CookieBanner() {
             <p className="mt-2">
               We use necessary cookies to run Outlly, including a device id that stops repeat free trials (fraud prevention). With your OK we&apos;d also use analytics to improve it.
             </p>
+            <Link href="/privacy" className="mt-1 inline-flex min-h-11 items-center text-[13px] font-medium text-foreground underline underline-offset-4">Read the full policy</Link>
           </div>
-          <Link href="/privacy" className="mt-1 inline-flex min-h-11 items-center text-[13px] font-medium text-foreground underline underline-offset-4">Read the full policy</Link>
-        </div>
-      </div>
-
-      <div className="liquid-panel" data-open={custom}>
-        {custom && (
-        <div>
-          <ul className="liquid-inner mt-4 space-y-2">
+          <ul className="liquid-inner mt-2 space-y-2">
             {ROWS.map((r) => {
               const locked = r.id === "necessary";
               const on = locked || prefs[r.id as "analytics" | "marketing"];
@@ -140,17 +159,7 @@ export function CookieBanner() {
         )}
       </div>
 
-      <div className="mt-2 flex flex-wrap gap-2">
-        {custom ? (
-          <Button size="sm" variant="lime" className="min-h-11" onClick={() => done(prefs)}>Save choices</Button>
-        ) : (
-          <>
-            <Button size="sm" variant="primary" className="min-h-11" onClick={() => done({ analytics: true, marketing: true })}>Accept all</Button>
-            <Button size="sm" variant="primary" className="min-h-11" onClick={() => done({ analytics: false, marketing: false })}>Reject all</Button>
-          </>
-        )}
-        <Button size="sm" variant="ghost" className="min-h-11" aria-expanded={custom} onClick={() => setCustom((c) => !c)}>{custom ? "Back" : "Customize"}</Button>
-      </div>
+      {custom && <div className="mt-2">{actions}</div>}
     </section>
   );
 }

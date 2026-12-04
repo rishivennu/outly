@@ -91,11 +91,18 @@ export type LlmOpts = {
   providers?: Provider[];
   /** R1315: who and what this call is for, so its tokens land in the cost ledger under that feature and person. Omitted = feature "ai". */
   meter?: { feature: string; userId?: string | null };
+  /**
+   * R1371: only the light writers (NVIDIA_FAST_MODEL for NIM, plus the Gemini models in `models`), for a caller on a
+   * short clock. The public Try it box measured 12-04: NVIDIA_MODEL (Nemotron 3 Ultra) leads every race, since it
+   * writes its first words within a second, then needs 5-6 s for three captions, so the 6 s cut-off threw the answer
+   * away and visitors got template text. Lightning wrote the same answer in 2.5-3 s.
+   */
+  fast?: boolean;
 };
 
 function candidates(opts: LlmOpts): ModelId[] {
   const g = (opts.models?.length ? opts.models : GEMINI_DEFAULT).map((m) => ALIAS[m] ?? m);
-  const nv = opts.images?.length ? [env.NVIDIA_VISION_MODEL] : [env.NVIDIA_MODEL, env.NVIDIA_FAST_MODEL];
+  const nv = opts.images?.length ? [env.NVIDIA_VISION_MODEL] : opts.fast ? [env.NVIDIA_FAST_MODEL] : [env.NVIDIA_MODEL, env.NVIDIA_FAST_MODEL];
   const list: ModelId[] = env.NVIDIA_API_KEY ? [...new Set(nv.filter(Boolean))].map((model) => ({ provider: "nvidia" as const, model })) : [];
   if (env.GEMINI_API_KEY) list.push(...[...new Set(g)].map((model) => ({ provider: "gemini" as const, model })));
   if (env.KIMI_API_KEY) list.push({ provider: "kimi", model: KIMI_MODEL });

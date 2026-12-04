@@ -49,14 +49,10 @@ describe("try it: engine output to cards", () => {
 });
 
 describe("try it: writer", () => {
-  test("without a model key the offline engine still answers, inside every limit", async () => {
-    const r = await writeTry("morning routine for students");
-    expect(r).not.toBeNull();
-    expect(r!.source).toBe("studio");
-    for (const k of ["instagram", "youtube", "x"] as const) {
-      expect(r!.drafts[k].length).toBeGreaterThan(0);
-      expect(r!.drafts[k].length).toBeLessThanOrEqual(TRY_LIMIT[k]);
-    }
+  // R1371: no model answer is no answer (the box shows its own quick version and says so), never the offline
+  // engine's template passed off as AI. round-1371-ux-fixes.test.ts covers a hook-only and a full answer.
+  test("without a model key there is no answer, so the box can say so", async () => {
+    expect(await writeTry("morning routine for students")).toBeNull();
   });
   test("a writer past its budget gives null; one inside it gives its answer", async () => {
     expect(await withBudget(new Promise(() => {}), 20)).toBeNull();

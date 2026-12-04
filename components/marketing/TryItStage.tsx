@@ -82,19 +82,19 @@ const SAMPLES: { topic: string; drafts: Drafts }[] = [
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const titleCase = (s: string) => s.replace(/\b([a-z])([a-z]*)/g, (_, a: string, b: string) => a.toUpperCase() + b);
-const tags = (s: string) =>
-  s.toLowerCase().replace(/[^a-z0-9 ]/g, "").split(/\s+/).filter((w) => w.length > 3).slice(0, 3).map((w) => `#${w}`);
-
-/** Offline stand-in when the writer can't answer: shaped like real output, always inside each limit. */
+/**
+ * Stand-in when the writer can't answer (busy, out of free tries, offline), always inside each limit. R1371: the
+ * visitor's own words only, since the note above the cards already says this is a quick version. No stock lines
+ * (a stock call to save or comment) and no guessed hashtags: under an AI demo they read as the AI's answer (12-04 audit).
+ */
 function draft(topic: string): Drafts {
   const hit = SAMPLES.find((s) => s.topic === topic.trim().toLowerCase());
   if (hit) return hit.drafts;
   const t = topic.trim().replace(/[.!?]+$/, "");
-  const hashtags = [...tags(t), "#creator", "#shorts"].slice(0, 5).join(" ");
   return {
-    instagram: `${cap(t)}, start to finish. Save this one for later, and tell me what you would do differently.\n\n${hashtags}`.slice(0, LIMIT.instagram),
-    youtube: `${titleCase(t)}: The Full Walkthrough`.slice(0, LIMIT.youtube),
-    x: `${cap(t)}. Took me way too long to get right, so here is what actually worked.`.slice(0, LIMIT.x),
+    instagram: `${cap(t)}.`.slice(0, LIMIT.instagram),
+    youtube: titleCase(t).slice(0, LIMIT.youtube),
+    x: `${cap(t)}.`.slice(0, LIMIT.x),
   };
 }
 

@@ -210,6 +210,14 @@ function tagify(words: string[]) {
   return [...new Set(words.map((w) => "#" + w.replace(/[^a-zA-Z0-9]/g, "").toLowerCase()))].filter((w) => w.length > 2);
 }
 
+/**
+ * R1371: pieces of the offline engine's stock lines below. The studio shows them as a starting point the creator
+ * edits; the public Try it box (lib/try.ts) never shows a draft that carries one, since a visitor reads it as the
+ * AI's answer (12-04 audit: the same filler under every topic).
+ */
+const STOCK = ["took a while to make", "worth 30 seconds of your day", "Tell me below", "next time you're stuck", "whole story in under a minute"];
+export const isStockCopy = (text: string) => STOCK.some((s) => text.includes(s));
+
 function offlineCopy(story: string, hook: string, platforms: Platform[]): PlatformCopy[] {
   const s = understand(story);
   const fp = s.firstPerson && !s.proper;

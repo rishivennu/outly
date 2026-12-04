@@ -748,6 +748,10 @@ html.lenis.lenis-stopped:has(> body[data-scroll-locked]) { overflow: visible; }
    first (the hero) stays on the sky. Without data-sheet a panel is an ordinary block. */
 .lp-panel[data-sheet] { position: relative; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
 .lp-panel[data-sheet] > * { width: 100%; }
+/* R1371: the sheet's own pin-spacer, rendered by the page (lib/motion/panels.ts SPACER_CLASS). GSAP copies the sheet's
+   display (flex) onto it, and measures the sheet after that: in a row a wide gallery made the sheet as wide as its
+   content and a phone zoomed out to 1240px. A column keeps the sheet exactly the spacer's width. */
+.lp-spacer { flex-direction: column; }
 .lp-panel[data-sheet="next"] { z-index: 1; border-radius: 44px 44px 0 0;
   background:
     radial-gradient(55% 38% at 100% 0%, hsl(78 100% 50% / .07), transparent 70%),
