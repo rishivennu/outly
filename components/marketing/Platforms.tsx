@@ -94,7 +94,7 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
               <div className="bx-copy">
                 <h3 className="bx-title">Every place, one list</h3>
                 <p className="bx-sub">
-                  {soon.length ? `${soon.map((p) => p.name).join(", ")} switch on once approved.` : "Every place is live."}
+                  {soon.length ? `${soon.map((p) => p.name).join(", ")} ${soon.length === 1 ? "switches" : "switch"} on once approved.` : "Every place is live."}
                 </p>
               </div>
             </div>

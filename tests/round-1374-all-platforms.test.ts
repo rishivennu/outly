@@ -254,3 +254,11 @@ describe("R1374 saved text", () => {
     expect(up.brandLines).toEqual([BLOG_BRAND_LINES_DEFAULT[0], BLOG_BRAND_LINES_DEFAULT[1], "We answer every email."]);
   });
 });
+
+describe("R1374 the home platforms strip", () => {
+  test("the pending sentence agrees with the number of pending platforms (TikTok switches on, not switch on)", () => {
+    const src = read("components/marketing/Platforms.tsx");
+    expect(src).toContain('${soon.length === 1 ? "switches" : "switch"} on once approved.');
+    expect(src).not.toContain('join(", ")} switch on once approved.');
+  });
+});
