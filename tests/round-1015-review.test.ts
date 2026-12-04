@@ -111,9 +111,9 @@ describe("orb avatars", () => {
     expect(defaultOrb("a@b.co")).toEqual(defaultOrb("a@b.co"));
   });
 
-  test("a photo wins, then a saved orb, then the default", () => {
+  test("a photo wins, then a saved orb, then the default (a face since R1377)", () => {
     expect(resolveAvatar("https://cdn.example.com/me.jpg", "x")).toEqual({ photo: "https://cdn.example.com/me.jpg" });
     expect(resolveAvatar("orb:sky:calm", "x")).toEqual({ orb: { color: "sky", face: "calm" } });
-    expect(resolveAvatar(null, "x")).toEqual({ orb: defaultOrb("x") });
+    expect(resolveAvatar(null, "x")).toEqual({ face: 16 });
   });
 });

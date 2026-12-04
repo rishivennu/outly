@@ -261,7 +261,7 @@ export function OnboardingFlow({ initial, auto = false }: { initial: OnboardingP
           </div>
         )}
         {step.id === "connect" && view.connect && <ConnectStep options={view.connect} />}
-        {step.id === "profile" && view.profile && <ProfileStep profile={view.profile} seed={user.id} onChanged={refresh} onSaved={() => void mark("done")} />}
+        {step.id === "profile" && view.profile && <ProfileStep profile={view.profile} seed={user.email} onChanged={refresh} onSaved={() => void mark("done")} />}
         {explore && <ExploreStep id={step.id as "create" | "schedule" | "analytics"} />}
       </motion.div>
 

@@ -1,7 +1,7 @@
 "use client";
 import { useId } from "react";
 import { cn } from "@/lib/utils";
-import { orbColor, resolveAvatar, type Orb, type OrbFace } from "@/lib/avatar";
+import { faceSrc, orbColor, resolveAvatar, type Orb, type OrbFace } from "@/lib/avatar";
 
 const INK = "#15131a";
 
@@ -46,7 +46,28 @@ const FACES: Record<OrbFace, React.ReactNode> = {
   </>),
 };
 
-/** Just the drawing, for pickers and previews. */
+/**
+ * One of the 40 faces (R1377): a round picture on its own tint, for pickers, previews and every avatar slot.
+ * `fill` sizes it to its box instead of `size` (the picker grid); `lazy` is for faces that start below the fold.
+ */
+export function FaceArt({ face, size = 40, className, label, fill, lazy }: { face: number; size?: number; className?: string; label?: string; fill?: boolean; lazy?: boolean }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={faceSrc(face)}
+      alt={label ?? ""}
+      width={size}
+      height={size}
+      loading={lazy ? "lazy" : undefined}
+      decoding="async"
+      draggable={false}
+      className={cn("face-avatar shrink-0 rounded-full object-cover hairline", fill && "h-full w-full", className)}
+      style={fill ? undefined : { width: size, height: size }}
+    />
+  );
+}
+
+/** A saved orb's drawing. Orbs are no longer offered (R1377); this keeps the ones people already have. */
 export function OrbArt({ orb, size = 40, className, label }: { orb: Orb; size?: number; className?: string; label?: string }) {
   const id = useId().replace(/:/g, "");
   const c = orbColor(orb.color);
@@ -78,13 +99,15 @@ export function OrbArt({ orb, size = 40, className, label }: { orb: Orb; size?: 
 }
 
 /**
- * A person's avatar: their photo if they have one, otherwise their orb. `seed` (email or id) keeps
- * the default orb stable everywhere. Decorative unless `label` is set (names usually sit beside it).
+ * A person's avatar: their photo if they have one, then the face they picked, then an orb saved before
+ * R1377, otherwise a default face. `seed` (email or id) keeps the default face stable everywhere.
+ * Decorative unless `label` is set (names usually sit beside it).
  */
 export function OrbAvatar({ avatar, seed, size = 36, className, label }: { avatar?: string | null; seed: string; size?: number; className?: string; label?: string }) {
   const r = resolveAvatar(avatar, seed);
   if ("photo" in r)
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={r.photo} alt={label ?? ""} width={size} height={size} decoding="async" referrerPolicy="no-referrer" className={cn("shrink-0 rounded-full object-cover hairline", className)} style={{ width: size, height: size }} />;
+  if ("face" in r) return <FaceArt face={r.face} size={size} className={className} label={label} />;
   return <OrbArt orb={r.orb} size={size} className={className} label={label} />;
 }

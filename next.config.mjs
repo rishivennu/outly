@@ -43,6 +43,7 @@ const nextConfig = {
       "./node_modules/esbuild*/**",
       "./node_modules/@esbuild/**",
       "./public/audio/**",
+      "./public/avatars/**",
       "./public/samples/**",
       "./public/brands/**",
       "./public/brand/avatar-*.png",
@@ -87,6 +88,11 @@ const nextConfig = {
     // so repeat visits and many users at once don't touch the app server for images.
     {
       source: "/(brand|samples)/:path*",
+      headers: [{ key: "Cache-Control", value: "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800" }],
+    },
+    // R1377: the 40 avatar faces. Same caching as brand art (every signed-in page shows at least one).
+    {
+      source: "/avatars/:path*",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800" }],
     },
     // Home-screen icons (1106): always checked with the server (a cheap 304 when unchanged), so an installed app's

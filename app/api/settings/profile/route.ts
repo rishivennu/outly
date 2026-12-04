@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { HttpError, json, route } from "@/lib/http";
-import { isOrbValue } from "@/lib/avatar";
+import { isAvatarValue } from "@/lib/avatar";
 import { PLATFORMS } from "@/lib/domain";
 import { BIO_MAX, NICHE_MAX, cleanLink, cleanText, handleProblem, normalizeHandle, parseProfileLinks } from "@/lib/profile-card-core";
 
@@ -21,8 +21,9 @@ const schema = z.object({
     }, "That time zone doesn't look right")
     .optional(),
   weeklyReport: z.boolean().optional(),
-  // Only orb values can be set here; photos come from sign-in providers or the cropper upload (./image), never a typed URL.
-  avatar: z.string().refine(isOrbValue, "Pick one of the orbs").nullable().optional(),
+  // Only a face can be set here (or an orb, which older Android apps still send); photos come from sign-in
+  // providers or the cropper upload (./image), never a typed URL.
+  avatar: z.string().refine(isAvatarValue, "Pick one of the faces").nullable().optional(),
   postingGoal: z.number().int().min(0).max(21).optional(),
   // 1120: the creator profile card. Empty strings clear a field.
   handle: z

@@ -1994,17 +1994,18 @@ html[data-contrast="more"] .pc-sheet { background: var(--pc-solid); backdrop-fil
   .pc :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
-/* Avatar picker 10-15 */
-.av-opt input:focus-visible + .av-swatch, .av-opt input:focus-visible + .av-face { box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 4px hsl(var(--ring)) !important; }
+/* Avatar picker 10-15. R1377: one grid of 40 faces (4, 5, 8 or 10 a row, so every row is full). */
+.av-opt input:focus-visible + .av-swatch { box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 4px hsl(var(--ring)) !important; }
 .av-swatch.av-on { outline: 3px solid hsl(var(--foreground)); outline-offset: 3px; }
+.av-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-width: 760px; }
+@media (min-width: 400px) { .av-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 640px) { .av-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { .av-grid { grid-template-columns: repeat(10, minmax(0, 1fr)); } }
 /* R1280: inside admin the chosen swatch keeps its offset ring (shape cue + aria-checked) at a tonal weight */
 .admin-root .av-swatch.av-on, .admin-layer .av-swatch.av-on { outline: 2px solid hsl(var(--lime) / .55); outline-offset: 2px; }
-.av-face { border: 1px solid transparent; }
-.av-face:hover { background: hsl(var(--secondary)); }
-.av-face.av-on { background: hsl(var(--secondary)); border-color: hsl(var(--foreground) / .5); }
 @media (hover: hover) { .av-opt:hover .av-swatch { transform: scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { .av-opt:hover .av-swatch { transform: none; } }
-@media (forced-colors: active) { .av-swatch.av-on, .av-face.av-on { outline: 3px solid Highlight; } }
+@media (forced-colors: active) { .av-swatch.av-on { outline: 3px solid Highlight; } }
 
 /* 10-15: Profile review + "Live from your accounts" read like the "Analyse with Gemini" button:
    DM Sans, semibold, sentence case. Scoped to these sections; the global fonts are untouched. */

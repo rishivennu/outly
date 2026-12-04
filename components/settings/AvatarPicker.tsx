@@ -1,84 +1,104 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { OrbArt } from "@/components/brand/OrbAvatar";
+import { FaceArt, OrbAvatar } from "@/components/brand/OrbAvatar";
 import { useToast } from "@/components/shared/Toast";
 import { useUser } from "@/components/shell/UserContext";
-import { ORB_COLORS, ORB_FACES, orbValue, resolveAvatar, type Orb } from "@/lib/avatar";
+import { FACE_CHANGE, FACE_COUNT, FACE_LICENCE_URL, FACE_SOURCE_URL, avatarNote, describeAvatar, faceValue, resolveAvatar, type ResolvedAvatar } from "@/lib/avatar";
 import { api, ApiError } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
 
+const FACES = Array.from({ length: FACE_COUNT }, (_, i) => i + 1);
+
 /**
- * Pick a glowing orb: a colour and a face. Native radio groups, so arrow keys move between
- * choices and screen readers announce "Mint, 2 of 9". Saves the moment you choose.
+ * Pick one of the 40 faces (R1377). One native radio group, so arrow keys move between faces and
+ * screen readers announce the position. Saves the moment you choose. A photo or an orb saved earlier
+ * keeps showing until a face is picked; neither can be chosen here.
+ *
+ * Saves run one at a time and the newest pick wins, so arrowing quickly through the faces can never
+ * leave an older pick saved. The radios stay enabled while saving: disabling the focused one would
+ * drop keyboard focus in the middle of the group.
  */
 export function AvatarPicker() {
   const user = useUser();
   const router = useRouter();
   const toast = useToast();
-  const start = resolveAvatar(user.avatar, user.email);
-  const [orb, setOrb] = useState<Orb>("orb" in start ? start.orb : { color: "lilac", face: "shy" });
+  const [now, setNow] = useState<ResolvedAvatar>(() => resolveAvatar(user.avatar, user.email));
   const [saving, setSaving] = useState(false);
-  const hasPhoto = "photo" in start;
+  const confirmed = useRef<ResolvedAvatar>(now); // what the server last agreed to
+  const wanted = useRef<number | null>(null); // the newest pick still to be saved
+  const busy = useRef(false);
+  const face = "face" in now ? now.face : null;
 
-  const choose = async (next: Orb) => {
-    const prev = orb;
-    setOrb(next);
+  // A photo added from the profile card on this page, or a pick made on another device, shows here too.
+  useEffect(() => {
+    if (busy.current) return;
+    const fresh = resolveAvatar(user.avatar, user.email);
+    confirmed.current = fresh;
+    setNow(fresh);
+  }, [user.avatar, user.email]);
+
+  const choose = async (pick: number) => {
+    setNow({ face: pick });
+    wanted.current = pick;
+    if (busy.current) return; // the save in flight sends this pick when it comes back
+    busy.current = true;
     setSaving(true);
     try {
-      await api("/api/settings/profile", { method: "PATCH", json: { avatar: orbValue(next) } });
+      while (wanted.current !== null) {
+        const next = wanted.current;
+        wanted.current = null;
+        await api("/api/settings/profile", { method: "PATCH", json: { avatar: faceValue(next) } });
+        confirmed.current = { face: next };
+      }
       router.refresh();
     } catch (err) {
-      setOrb(prev);
+      wanted.current = null;
+      setNow(confirmed.current);
       toast(err instanceof ApiError ? err.message : "Something got in the way.", "error");
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   };
-  const colorName = ORB_COLORS.find((c) => c.id === orb.color)?.name;
-  const faceName = ORB_FACES.find((f) => f.id === orb.face)?.name;
+  const what = describeAvatar(now);
 
   return (
     <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.03 }} className="glass rounded-[32px] p-6 sm:p-8" aria-labelledby="av-h" aria-busy={saving}>
       <div className="flex flex-wrap items-center gap-5">
-        <OrbArt orb={orb} size={88} label={`Your avatar: ${colorName} orb, ${faceName} face`} className="av-preview" />
+        {face !== null ? (
+          <FaceArt face={face} size={88} label={`Your avatar: ${what}`} className="av-preview" />
+        ) : (
+          <OrbAvatar avatar={user.avatar} seed={user.email} size={88} label={`Your avatar: ${what}`} className="av-preview" />
+        )}
         <div className="min-w-0 flex-1">
           <h2 id="av-h" className="text-2xl font-semibold tracking-tight">Avatar</h2>
-          <p className="mt-1 max-w-md text-sm text-muted-foreground">
-            Pick a colour and a face. It shows in the sidebar and on your support tickets.{hasPhoto ? " Choosing one replaces your sign-in photo." : ""}
-          </p>
-          <p className="mt-1 text-sm font-medium" aria-live="polite">{saving ? "Saving" : `${colorName}, ${faceName}`}</p>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">{avatarNote(now)}</p>
+          <p className="mt-1 text-sm font-medium" aria-live="polite">{saving ? "Saving" : what}</p>
         </div>
       </div>
 
       <fieldset className="mt-6">
-        <legend className="eyebrow mb-3">Colour</legend>
-        <div className="flex flex-wrap gap-2">
-          {ORB_COLORS.map((c) => (
-            <label key={c.id} className="av-opt relative cursor-pointer">
-              <input type="radio" name="av-color" value={c.id} checked={orb.color === c.id} onChange={() => choose({ ...orb, color: c.id })} className="peer sr-only" />
-              <span className={cn("av-swatch grid h-12 w-12 place-items-center rounded-full transition-transform", orb.color === c.id && "av-on")} style={{ background: `radial-gradient(circle at 35% 30%, ${c.light}, ${c.base} 55%, ${c.deep})`, boxShadow: `0 6px 18px -6px ${c.base}` }} aria-hidden />
-              <span className="sr-only">{c.name}</span>
+        <legend className="eyebrow mb-3">Face</legend>
+        <div className="av-grid">
+          {FACES.map((n) => (
+            <label key={n} className="av-opt relative block cursor-pointer">
+              <input type="radio" name="av-face" value={n} checked={face === n} onChange={() => choose(n)} className="peer sr-only" />
+              <span className={cn("av-swatch block aspect-square w-full rounded-full transition-transform", face === n && "av-on")} aria-hidden>
+                <FaceArt face={n} size={64} fill lazy />
+              </span>
+              <span className="sr-only">Face {n}</span>
             </label>
           ))}
         </div>
       </fieldset>
 
-      <fieldset className="mt-6">
-        <legend className="eyebrow mb-3">Face</legend>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-9">
-          {ORB_FACES.map((f) => (
-            <label key={f.id} className="av-opt relative cursor-pointer">
-              <input type="radio" name="av-face" value={f.id} checked={orb.face === f.id} onChange={() => choose({ ...orb, face: f.id })} className="peer sr-only" />
-              <span className={cn("av-face flex flex-col items-center gap-1 rounded-2xl p-2 transition-colors", orb.face === f.id && "av-on")}>
-                <OrbArt orb={{ color: orb.color, face: f.id }} size={52} />
-                <span className="text-[12px] font-medium">{f.name}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <p className="mt-5 text-[13px] text-muted-foreground">
+        Avatars by{" "}
+        <a href={FACE_SOURCE_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">AppLaunchpad</a>,{" "}
+        <a href={FACE_LICENCE_URL} target="_blank" rel="license noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">CC BY 4.0</a>. {FACE_CHANGE}
+      </p>
     </motion.section>
   );
 }

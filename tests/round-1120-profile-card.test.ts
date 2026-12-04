@@ -151,9 +151,9 @@ describe("pictures", () => {
   });
   test("an uploaded avatar shows as a photo; typed URLs still can't be set from the client", () => {
     expect(resolveAvatar("/api/u/img/avatar-cm1abcdefghij-0123456789abcdef", "a@b.c")).toEqual({ photo: "/api/u/img/avatar-cm1abcdefghij-0123456789abcdef" });
-    expect("orb" in resolveAvatar("/api/u/img/banner-cm1abcdefghij-0123456789abcdef", "a@b.c")).toBe(true);
+    expect("face" in resolveAvatar("/api/u/img/banner-cm1abcdefghij-0123456789abcdef", "a@b.c")).toBe(true); // R1377: the default is a face
     const api = read("app/api/settings/profile/route.ts");
-    expect(api).toContain('avatar: z.string().refine(isOrbValue');
+    expect(api).toContain('avatar: z.string().refine(isAvatarValue'); // R1377: a face, or an orb from an older app
   });
   test("the crop always covers the frame and maps back to image pixels", () => {
     const s = coverScale(2000, 1000, 300, 300);

@@ -2,11 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { OrbArt } from "@/components/brand/OrbAvatar";
 import { useUser } from "@/components/shell/UserContext";
-import { defaultOrb, resolveAvatar } from "@/lib/avatar";
+import { defaultFace, faceSrc, resolveAvatar } from "@/lib/avatar";
 import { CursorFx } from "@/components/shared/CursorFx";
 
 /**
- * Avatar cursor (10-15): the mouse pointer becomes your avatar (photo or orb), no arrow.
+ * Avatar cursor (10-15): the mouse pointer becomes your avatar (photo, face or a saved orb), no arrow.
  * On clickable things the avatar gets a lime ring; text fields keep the normal text cursor, so
  * typing and selecting still feel native. Mouse and trackpad only (touch has no cursor), and the
  * system cursor comes back under forced colours. On by default; Settings > Look turns it off
@@ -75,8 +75,10 @@ export function AvatarCursor() {
   const user = useUser();
   const seed = user.email || user.id;
   const r = resolveAvatar(user.avatar, seed);
-  const orb = "orb" in r ? r.orb : defaultOrb(seed);
-  const photo = "photo" in r ? r.photo : null;
+  // R1377: a face is a picture, so it takes the photo path. Only an orb saved earlier is still drawn as SVG.
+  const orb = "orb" in r ? r.orb : null;
+  const fallback = faceSrc(defaultFace(seed));
+  const picture = "photo" in r ? r.photo : "face" in r ? faceSrc(r.face) : null;
   const art = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(false);
 
@@ -125,22 +127,25 @@ export function AvatarCursor() {
       root.setAttribute("data-avatar-cursor", "");
     };
 
-    // the orb's own glow sits inside its 100-unit box, so it gets a little more room than the photo
-    apply(orbInner(26, C - 13), orbInner(15, BADGE - 7.5));
-    if (photo)
-      void photoData(photo).then((d) => {
-        if (d) apply(photoInner(d, 23, C - 11.5), photoInner(d, 13.6, BADGE - 6.8));
-      });
+    const show = async (src: string) => {
+      const d = await photoData(src);
+      if (d) apply(photoInner(d, 23, C - 11.5), photoInner(d, 13.6, BADGE - 6.8));
+      return !!d;
+    };
+    // the orb's own glow sits inside its 100-unit box, so it gets a little more room than a picture
+    if (!picture) apply(orbInner(26, C - 13), orbInner(15, BADGE - 7.5));
+    // a photo that cannot be read (blocked or gone) falls back to the person's default face, as the avatar itself does
+    else void show(picture).then((ok) => (ok || picture === fallback ? ok : show(fallback)));
     return () => {
       dead = true;
       clear();
     };
-  }, [on, photo, orb.color, orb.face]);
+  }, [on, picture, fallback, orb?.color, orb?.face]);
 
   return (
     <>
       <div ref={art} aria-hidden="true" style={{ position: "fixed", width: 0, height: 0, overflow: "hidden", pointerEvents: "none" }}>
-        <OrbArt orb={orb} size={24} />
+        {orb && <OrbArt orb={orb} size={24} />}
       </div>
       {on && <CursorFx variant="ring" />}
     </>

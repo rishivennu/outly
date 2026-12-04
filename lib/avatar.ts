@@ -5,9 +5,9 @@ const uploadedAvatar = (v: string): boolean => isProfileImg(v, "avatar");
 
 /**
  * Orb avatars (2026-10-15): a soft, glowing sphere in one colour with a bold black face near the top.
- * Stored on User.avatar as "orb:<colour>:<face>". A real photo URL still wins; anything else
- * (null, junk) falls back to a default orb picked from a stable seed (email or id), so every
- * person keeps the same orb on every screen and device.
+ * Stored on User.avatar as "orb:<colour>:<face>". R1377: orbs are no longer offered. A saved orb keeps
+ * showing until its owner picks a face (below), and the profile API still accepts orb values because
+ * older versions of the Android app send them.
  */
 export const ORB_COLORS = [
   { id: "sun", name: "Sun", light: "#fff3c4", base: "#f7cf5c", deep: "#eeb43a" },
@@ -69,16 +69,75 @@ export function defaultOrb(seed: string): Orb {
   return { color, face: HOME_FACE[color] };
 }
 
-/** Photo URL wins; then a valid saved orb; otherwise the seed's default orb. */
-export function resolveAvatar(avatar: string | null | undefined, seed: string): { photo: string } | { orb: Orb } {
+/**
+ * Faces (R1377): 40 illustrated heads, each on its own flat tint. Stored on User.avatar as "face:NN"
+ * (01 to 40) and served from /avatars/face-NN.webp. They are the default and the only choice in the
+ * picker. The numbers, the default rule and the wording match the Android app (ui/components/OrbAvatar.kt),
+ * so a person sees the same face on the site and in the app.
+ */
+export const FACE_COUNT = 40;
+export const FACE_RE = /^face:([0-9]{2})$/;
+/** The pack's licence (CC BY 4.0) asks for the maker, the licence and what changed, wherever the faces are offered. */
+export const FACE_CHANGE = "Background colour added.";
+export const FACE_CREDIT = `Avatars by AppLaunchpad, CC BY 4.0. ${FACE_CHANGE}`;
+export const FACE_SOURCE_URL = "https://www.figma.com/community/file/1426690116666851399";
+export const FACE_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/";
+
+const two = (n: number) => String(n).padStart(2, "0");
+export const faceValue = (n: number) => `face:${two(n)}`;
+export const faceSrc = (n: number) => `/avatars/face-${two(n)}.webp`;
+
+/** The face number in a stored value, or null. Not a type guard, so a non-match keeps the string type. */
+export function faceNumber(v: unknown): number | null {
+  if (typeof v !== "string") return null;
+  const m = v.match(FACE_RE);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= FACE_COUNT ? n : null;
+}
+
+export function isFaceValue(v: unknown): v is string {
+  return faceNumber(v) !== null;
+}
+
+/** What the profile API accepts for `avatar`: a face, or an orb from an older app. */
+export function isAvatarValue(v: unknown): v is string {
+  return isFaceValue(v) || isOrbValue(v);
+}
+
+/** The same person gets the same face on every screen and device. */
+export function defaultFace(seed: string): number {
+  return (hash(seed.trim().toLowerCase() || "outlly") % FACE_COUNT) + 1;
+}
+
+export type ResolvedAvatar = { photo: string } | { face: number } | { orb: Orb };
+
+/** A photo wins; then a saved face; then a saved orb; otherwise the seed's default face. */
+export function resolveAvatar(avatar: string | null | undefined, seed: string): ResolvedAvatar {
   if (avatar && /^https:\/\/[^\s"'<>]+$/i.test(avatar)) return { photo: avatar };
   // 1120: a picture uploaded through the cropper, served from our own origin.
   if (avatar && uploadedAvatar(avatar)) return { photo: avatar };
+  const face = faceNumber(avatar);
+  if (face) return { face };
   if (isOrbValue(avatar)) {
-    const [, color, face] = avatar.match(ORB_RE)!;
-    return { orb: { color: color as OrbColor, face: face as OrbFace } };
+    const [, color, orbFace] = avatar.match(ORB_RE)!;
+    return { orb: { color: color as OrbColor, face: orbFace as OrbFace } };
   }
-  return { orb: defaultOrb(seed) };
+  return { face: defaultFace(seed) };
+}
+
+/** One line for the picker: what is showing now. Same words as the Android app. */
+export function describeAvatar(r: ResolvedAvatar): string {
+  if ("face" in r) return `Face ${r.face} of ${FACE_COUNT}`;
+  return "photo" in r ? "Your photo" : "Your orb";
+}
+
+/** The picker's help line. Same words as the Android app. */
+export function avatarNote(r: ResolvedAvatar): string {
+  const base = "Pick a face. It shows in the sidebar and on your support tickets.";
+  if ("photo" in r) return `${base} Choosing one replaces your photo.`;
+  if ("orb" in r) return `${base} Choosing one replaces your orb, and the orb can't be picked again.`;
+  return base;
 }
 
 export const orbColor = (id: OrbColor) => ORB_COLORS.find((c) => c.id === id) ?? ORB_COLORS[0];
