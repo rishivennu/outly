@@ -45,11 +45,12 @@ export function IndexNowButton({ disabled }: { disabled?: boolean }) {
   );
 }
 
-export function GscRefreshButton() {
+/** R1375: Content Studio's SEO performance page refreshes its own report through `endpoint` (a content-area route). */
+export function GscRefreshButton({ endpoint = "/api/admin/seo/gsc" }: { endpoint?: string } = {}) {
   const { busy, run } = useRun();
   return (
-    <Button variant="outline" size="sm" disabled={busy} onClick={() => run(async () => {
-      const r = await adminApi<{ error: string | null }>("/api/admin/seo/gsc", { method: "POST", json: {} });
+    <Button variant="outline" size="sm" disabled={busy} aria-busy={busy} onClick={() => run(async () => {
+      const r = await adminApi<{ error: string | null }>(endpoint, { method: "POST", json: {} });
       return r.error ? r.error : "Search Console numbers refreshed.";
     })}>{busy ? "Refreshing..." : "Refresh"}</Button>
   );

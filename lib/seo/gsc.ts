@@ -85,7 +85,8 @@ async function call(url: string, init: RequestInit, fetcher: typeof fetch, where
   return (await r.json().catch(() => ({}))) as Record<string, unknown>;
 }
 
-export async function fetchReport(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date()): Promise<GscReport> {
+/** A short-lived access token for the service account (one call to Google's token endpoint). */
+export async function accessToken(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date()): Promise<string> {
   let jwt: string;
   try {
     jwt = buildJwt(cfg.account, Math.floor(now.getTime() / 1000));
@@ -96,6 +97,11 @@ export async function fetchReport(cfg: Extract<GscConfig, { ok: true }>, fetcher
   const tok = await call(t.url, t.init, fetcher, "token");
   const token = typeof tok.access_token === "string" ? tok.access_token : "";
   if (!token) throw new GscError("Google sent no access token.");
+  return token;
+}
+
+export async function fetchReport(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date()): Promise<GscReport> {
+  const token = await accessToken(cfg, fetcher, now);
   const ask = async (d: "" | "query" | "page") => {
     const q = queryRequest(cfg.site, token, d, now);
     return ((await call(q.url, q.init, fetcher, "query")).rows as ApiRow[] | undefined) ?? [];
@@ -105,4 +111,58 @@ export async function fetchReport(cfg: Extract<GscConfig, { ok: true }>, fetcher
   const pages = await ask("page");
   const { key: _k, ...t0 } = row(totals);
   return { range: range28(now), totals: t0, queries: queries.map(row), pages: pages.map(row) };
+}
+
+/*
+ * R1375: Content Studio > SEO performance. One Search Analytics call for every page under /blog (the article
+ * rows), and a URL Inspection call for each of the newest published articles, so an article with no impressions
+ * still says why (for example "URL is unknown to Google"). Inspection has a daily quota per property (2,000), so
+ * the list is capped and the answer is cached like the site report.
+ */
+export const BLOG_ROW_LIMIT = 1000;
+export const INSPECT_MAX = 30;
+export const INSPECT_URL = "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect";
+
+export function blogPagesRequest(site: string, token: string, now = new Date()) {
+  const body = { ...range28(now), dimensions: ["page"], dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "contains", expression: "/blog" }] }], rowLimit: BLOG_ROW_LIMIT, dataState: "final" };
+  return {
+    url: `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`,
+    init: { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) },
+  };
+}
+
+export function inspectRequest(site: string, token: string, url: string) {
+  return {
+    url: INSPECT_URL,
+    init: { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ inspectionUrl: url, siteUrl: site }) },
+  };
+}
+
+/** Google's own words for one URL: coverage ("Submitted and indexed", "URL is unknown to Google"), verdict and last crawl. */
+export type Inspection = { coverage: string; verdict: string; lastCrawl: string | null } | { error: string };
+export type GscBlogReport = { range: { startDate: string; endDate: string }; rows: GscRow[]; inspected: Record<string, Inspection> };
+
+type ApiInspect = { inspectionResult?: { indexStatusResult?: { coverageState?: string; verdict?: string; lastCrawlTime?: string } } };
+
+/** `urls` are absolute article addresses, newest first; only the first INSPECT_MAX are inspected, four at a time. */
+export async function fetchBlogReport(cfg: Extract<GscConfig, { ok: true }>, urls: string[], fetcher: typeof fetch = fetch, now = new Date()): Promise<GscBlogReport> {
+  const token = await accessToken(cfg, fetcher, now);
+  const q = blogPagesRequest(cfg.site, token, now);
+  const rows = (((await call(q.url, q.init, fetcher, "query")).rows as ApiRow[] | undefined) ?? []).map(row);
+  const inspected: Record<string, Inspection> = {};
+  const list = urls.slice(0, INSPECT_MAX);
+  for (let i = 0; i < list.length; i += 4) {
+    await Promise.all(list.slice(i, i + 4).map(async (u) => {
+      try {
+        const r = inspectRequest(cfg.site, token, u);
+        const j = (await call(r.url, r.init, fetcher, "query")) as ApiInspect;
+        const x = j.inspectionResult?.indexStatusResult ?? {};
+        inspected[u] = { coverage: x.coverageState ?? "No answer from Google", verdict: x.verdict ?? "VERDICT_UNSPECIFIED", lastCrawl: x.lastCrawlTime ?? null };
+      } catch (e) {
+        // One refused inspection (quota, a moved page) must not hide the numbers for every article.
+        inspected[u] = { error: e instanceof GscError ? e.message : "Search Console could not inspect this page." };
+      }
+    }));
+  }
+  return { range: range28(now), rows, inspected };
 }
