@@ -51,7 +51,7 @@ describe("R1261 accuracy", () => {
     const adapt = GROWTH_BLOCKS.find((b) => b.id === "adapt")!;
     expect(adapt.bullets.find((x) => x.label === "Image posts")?.note).toBe("Instagram today");
     expect(adapt.bullets.find((x) => x.label === "Carousel content")?.note).toBe("Instagram today");
-    expect(adapt.body).toContain("text posts are next");
+    expect(adapt.body).not.toContain("text posts");
   });
   test("topic insights and per-platform numbers are qualified", () => {
     const intel = GROWTH_BLOCKS.find((b) => b.id === "intelligence")!;
@@ -78,8 +78,9 @@ describe("R1261 page wiring", () => {
   test("keywords added, title and description untouched", () => {
     expect(page).toContain('"content intelligence",');
     expect(page).toContain('"content growth engine",');
-    // R1357 replaced the brand line in the title tag with what the product does; the line itself stays as the h1.
-    expect(page).toContain('title: { absolute: "Outlly: Schedule Reels, Shorts and X posts with AI captions" }');
+    // R1357 replaced the brand line in the title tag with what the product does; R1367 made it the positioning line.
+    // The brand line itself stays as the h1.
+    expect(page).toContain('title: { absolute: "Outlly: The Content Growth Engine for Creators and Teams" }');
   });
   test("one hero only, no new nav item", () => {
     expect((page.match(/<Hero /g) ?? []).length).toBe(1);

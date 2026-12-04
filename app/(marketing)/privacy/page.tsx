@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 
 export const metadata: Metadata = {
   title: "Privacy",
   description: "What Outlly stores, what each connected platform lets us do, who processes your data, and how to get it deleted.",
   alternates: { canonical: "/privacy" },
-  openGraph: { title: "Privacy · Outlly", description: "What Outlly stores, why, and how to remove it.", url: "/privacy" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Privacy · Outlly", description: "What Outlly stores, why, and how to remove it.", url: "/privacy", images: [ogImage("/privacy")] },
+  twitter: { card: "summary_large_image", title: "Privacy · Outlly", description: "What Outlly stores, why, and how to remove it.", images: [ogImagePath("/privacy")] },
 };
 
 const ext = { target: "_blank", rel: "noopener noreferrer" } as const;

@@ -50,7 +50,8 @@ export const REDIRECT_HOSTS: Record<string, Module> = {
   "docs.outlly.com": { landing: "/help", keep: ["/help"] },
   "status.outlly.com": { landing: "/status", keep: ["/status"] },
   "blog.outlly.com": { landing: "/blog", keep: ["/blog"], prefix: "/blog" },
-  "pricing.outlly.com": { landing: "/#pricing", keep: [] },
+  // R1367: pricing is a page of its own now (it used to be a section of the home page).
+  "pricing.outlly.com": { landing: "/pricing", keep: ["/pricing"] },
 };
 
 /** Liveness probe path (app/api/health); answered as-is on every host, see routeHost. */

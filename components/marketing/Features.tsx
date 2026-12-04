@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { Shell, SectionHead } from "./bits";
 import { HScroll } from "./HScroll";
@@ -9,11 +11,17 @@ export function Features() {
   return (
     <section id="features" className="scroll-mt-24 py-16 sm:py-20" aria-labelledby="features-title">
       <Shell>
-        <SectionHead
-          id="features-title"
-          eyebrow="What you get"
-          title="Everything the second and third upload would have cost you."
-        />
+        {/* R1367: the gallery is the short version; every feature has a page of its own under /features. */}
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between lg:gap-8">
+          <SectionHead
+            id="features-title"
+            eyebrow="What you get"
+            title="Everything the second and third upload would have cost you."
+          />
+          <Link href="/features" className="bx-link shrink-0 self-start lg:self-auto">
+            See every feature in detail <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </div>
 
         <HScroll label="Everything you get" focusable className="mt-10 sm:mt-14">
           {/* the lead feature carries the weight; the rest are quiet siblings */}

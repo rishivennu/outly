@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowDown, ArrowUpRight, CalendarCheck, MousePointerClick, Play, PlayCircle } from "lucide-react";
@@ -26,8 +27,8 @@ export const metadata: Metadata = {
   title: TITLE,
   description: LEAD,
   alternates: { canonical: "/workshops" },
-  openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/workshops", type: "website" },
-  twitter: { card: "summary", title: `${TITLE} · Outlly`, description: LEAD },
+  openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/workshops", type: "website", siteName: "Outlly", images: [ogImage("/")] },
+  twitter: { card: "summary_large_image", title: `${TITLE} · Outlly`, description: LEAD, images: [ogImagePath("/")] },
 };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";

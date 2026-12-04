@@ -38,7 +38,7 @@ describe("1185 redirect hosts", () => {
       "app.outlly.com": "/home", "dashboard.outlly.com": "/home", "studio.outlly.com": "/create", "publish.outlly.com": "/content",
       "scheduler.outlly.com": "/calendar", "analytics.outlly.com": "/analytics", "integrations.outlly.com": "/accounts",
       "auth.outlly.com": "/login", "help.outlly.com": "/help", "docs.outlly.com": "/help", "status.outlly.com": "/status",
-      "blog.outlly.com": "/blog", "pricing.outlly.com": "/#pricing",
+      "blog.outlly.com": "/blog", "pricing.outlly.com": "/pricing", // R1367: a page of its own now
     };
     expect(Object.keys(REDIRECT_HOSTS).sort()).toEqual(Object.keys(want).sort());
     for (const [h, p] of Object.entries(want)) expect(to(h, "/")).toBe(W + p);
@@ -91,8 +91,8 @@ describe("1185 redirect hosts", () => {
   test("the query string is kept, before the hash", () => {
     expect(to("app.outlly.com", "/create", "?draft=1&source=twa")).toBe(W + "/create?draft=1&source=twa");
     expect(to("app.outlly.com", "/", "?utm_source=x")).toBe(W + "/home?utm_source=x");
-    expect(to("pricing.outlly.com", "/", "?ref=abc")).toBe(W + "/?ref=abc#pricing");
-    expect(to("pricing.outlly.com", "/x", "?")).toBe(W + "/#pricing");
+    expect(to("pricing.outlly.com", "/", "?ref=abc")).toBe(W + "/pricing?ref=abc");
+    expect(to("pricing.outlly.com", "/x", "?")).toBe(W + "/pricing");
   });
   test("targets come from the canonical base, never the Host", () => {
     expect(to("app.outlly.com", "/home", "", { APP_URL: "https://evil.com" })).toBe(W + "/home");

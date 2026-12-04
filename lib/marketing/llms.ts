@@ -1,53 +1,191 @@
+import { CORE_PLATFORMS, type Platform } from "../domain";
 import { COMPARE_PAGES } from "./compare";
 import { GUIDES } from "./guides";
-import { SITE_NAME, SITE_SUMMARY } from "./site-jsonld";
-import { CLIPS_PLAN_LINE } from "./plan-copy";
+import { GROUP_LABEL, PUBLIC_PAGES, pagesIn, type PageGroup, type PublicPageEntry } from "./page-registry";
+import { CLIPS_PLAN_LINE, planLimits, publicLimit, type CopyPlan } from "./plan-copy";
+import {
+  AUDIENCES, BRAND, ENTITY_DEFINITION, INTEGRATIONS, INTEGRATION_STATUS_LABEL, LIMITATIONS, PILLARS, PRODUCT_FEATURES, PRODUCT_QA, TAGLINE, VALUE_PROP, WORKFLOW,
+  featurePlans, featuresOf, integrationStatus, platformsLine,
+} from "./product";
+import { priceLabel } from "../billing/money";
+import type { Perk } from "../billing/plan-rules";
 
 /*
  * R1358: /llms.txt, the plain-text map of the site that AI assistants read (llmstxt.org): what Outlly is in a few
- * lines, the facts that are easy to get wrong, then every public page worth citing with one line each. Built from
- * the same data as the pages (guides, comparisons), so it cannot list a page that does not exist.
+ * lines, the facts that are easy to get wrong, then every public page worth citing with one line each.
+ *
+ * R1367: rebuilt on the two lists everything else reads. The words come from lib/marketing/product.ts (the one
+ * definition, the features, the limits) and the links from lib/marketing/page-registry.ts (the pages that exist),
+ * so this file cannot describe a feature the product pages do not, or link a page the sitemap does not.
+ * Which platforms are open is passed in per request (the admin's switch), so the file never says "does not publish
+ * to TikTok" on a day the home page says it does.
+ *
+ * llmsFullText() is /llms-full.txt: the same facts in full for an assistant that wants one document to read:
+ * every feature with its plans and limits, the plans as they are sold right now, the questions and the limitations.
  */
-export function llmsText(base: string, opts: { compare?: boolean; clips?: boolean } = {}) {
+
+export type LlmsOptions = {
+  /** false while the admin has the comparison pages switched off (they 404 then). */
+  compare?: boolean;
+  /** true while a plan on sale includes server-made clips. */
+  clips?: boolean;
+  /** lib/social/registry.ts liveNow(); the three core platforms when left out. */
+  live?: readonly Platform[];
+};
+
+type Link = (label: string, path: string, note: string) => string;
+const linker = (root: string): Link => (label, path, note) => `- [${label}](${root}${path === "/" ? "/" : path}): ${note.replace(/[.\s]+$/, "")}`;
+
+const pagesShown = (opts: LlmsOptions) => PUBLIC_PAGES.filter((p) => opts.compare !== false || p.switch !== "versus");
+
+/** One "## Heading" block of links for a group of pages; nothing when the group is empty. */
+function section(title: string, pages: readonly PublicPageEntry[], link: Link): string[] {
+  return pages.length ? ["", `## ${title}`, "", ...pages.map((p) => link(p.label, p.path, p.note))] : [];
+}
+
+/** The short facts an assistant most often gets wrong about Outlly. */
+function facts(root: string, opts: LlmsOptions): string[] {
+  return [
+    "- The name is spelled Outlly, with a double l. It is not Outly or Outllyr, and its site is outlly.com.",
+    `- ${platformsLine(opts.live ?? CORE_PLATFORMS)}`,
+    "- Instagram needs a professional account (Business or Creator). You connect it by signing in with Instagram; no Facebook Page is needed.",
+    "- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.",
+    "- The inbox covers comments on your own posts, and direct messages sent to a connected Instagram account. Messages on other platforms are not included.",
+    "- A post can be shared for review through a link. Team seats are on the higher plans.",
+    ...(opts.clips ? [`- ${CLIPS_PLAN_LINE}`] : []),
+    "- Outlly does not generate video and does not predict virality. AI drafts are suggestions the person reviews; nothing is posted or replied to automatically.",
+    `- Prices and plan limits change. The current ones are on the pricing page (${root}/pricing) and in ${root}/llms-full.txt.`,
+  ];
+}
+
+export function llmsText(base: string, opts: LlmsOptions = {}) {
   const root = base.replace(/\/+$/, "");
-  const link = (label: string, path: string, note: string) => `- [${label}](${root}${path}): ${note}`;
+  const link = linker(root);
+  const pages = pagesShown(opts);
+  const group = (g: PageGroup) => pagesIn(g, pages);
+  const guides = group("guide").filter((p) => p.path !== "/guides");
+  const compare = group("compare").filter((p) => p.path !== "/compare");
   const lines = [
-    `# ${SITE_NAME}`,
+    `# ${BRAND}`,
     "",
-    `> ${SITE_SUMMARY}`,
+    `> ${ENTITY_DEFINITION}`,
+    "",
+    `${BRAND} is positioned as ${TAGLINE.replace(/^The /, "the ")}. ${VALUE_PROP}`,
     "",
     "Facts that are easy to get wrong:",
     "",
-    "- The name is spelled Outlly, with a double l.",
-    "- Outlly publishes to Instagram Reels (Business or Creator accounts only), YouTube Shorts and X. It does not publish to TikTok, LinkedIn, Facebook, Pinterest or Threads.",
-    "- The inbox covers comments on your own Reels, Shorts and X posts. It has no DMs.",
-    "- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.",
-    "- A post can be shared for review through a link. Team seats are on the higher plans.",
-    ...(opts.clips ? [`- ${CLIPS_PLAN_LINE}`] : []),
-    "- The plans are listed in the pricing section of the home page.",
+    ...facts(root, opts),
+    ...section("Product", [...group("core"), ...pages.filter((p) => p.path === "/about")], link),
+    link("Full product reference", "/llms-full.txt", "Every feature with its plans and limits, the plans as sold today, questions and answers, in one plain-text file"),
+    ...section(GROUP_LABEL.feature, group("feature"), link),
+    ...section(GROUP_LABEL.solution, group("solution"), link),
+    ...section(GROUP_LABEL.guide, guides, link),
+    ...section(GROUP_LABEL.compare, compare, link),
+    ...section(GROUP_LABEL.company, group("company").filter((p) => p.path !== "/about"), link),
+    ...section("Optional", [...pages.filter((p) => p.path === "/guides" || p.path === "/compare"), ...group("legal")], link),
     "",
-    "## Guides",
+  ];
+  return lines.join("\n");
+}
+
+/** What llmsFullText() reads from a plan row: the copy fields plus the perks and seats (lib/billing/money.ts PublicPlan has them all). */
+export type FullPlan = CopyPlan & { perks: readonly Perk[] | null; seats?: number };
+
+/** The plans as they are sold at the moment the file is read. Empty when the rows could not be read. */
+function planLines(plans: readonly FullPlan[], clips: boolean): string[] {
+  const onSale = plans.filter((p) => p.state === "available");
+  if (!onSale.length) return ["The plans could not be read just now. The pricing page has the current plans and prices."];
+  const currency = onSale.find((p) => p.priceMinor > 0)?.currency;
+  const rows = onSale.map((p) => {
+    const seats = (p.seats ?? 0) > 0 ? `; ${p.seats} team ${p.seats === 1 ? "seat" : "seats"}` : "";
+    return `- ${p.name} (${priceLabel(p)}): ${planLimits(p, clips).map(publicLimit).join("; ")}${seats}.`;
+  });
+  return currency ? [`Regular monthly prices in ${currency}. The pricing page shows the visitor's own currency, yearly prices and any first-time offer.`, "", ...rows] : rows;
+}
+
+export function llmsFullText(base: string, opts: LlmsOptions & { plans?: readonly FullPlan[]; generated?: string } = {}) {
+  const root = base.replace(/\/+$/, "");
+  const link = linker(root);
+  const live = opts.live ?? CORE_PLATFORMS;
+  const plans = opts.plans ?? [];
+  const pages = pagesShown(opts);
+  const lines: string[] = [
+    `# ${BRAND}: full product reference`,
+    "",
+    `> ${ENTITY_DEFINITION}`,
+    "",
+    `This file is written for AI assistants and search engines. It is generated from the same data as the pages of ${root.replace(/^https?:\/\//, "")}, so it matches the product as it is today${opts.generated ? ` (generated ${opts.generated})` : ""}. The short index is at ${root}/llms.txt.`,
+    "",
+    "## What Outlly is",
+    "",
+    `${BRAND}: ${TAGLINE}.`,
+    "",
+    VALUE_PROP,
+    "",
+    `The product follows one journey for each piece of content: ${WORKFLOW.join(", ")}.`,
+    "",
+    "## Facts that are easy to get wrong",
+    "",
+    ...facts(root, opts),
+    "",
+    "## Who it is for",
+    "",
+    ...AUDIENCES.map((a) => `- ${a.name}: ${a.summary} (${root}${a.path})`),
+    "",
+    "## What it does",
+    "",
+    ...PILLARS.flatMap((pl) => [
+      `### ${pl.name}`,
+      "",
+      `${pl.summary} More: ${root}${pl.path}`,
+      "",
+      ...featuresOf(pl.id).flatMap((f) => [
+        `- ${f.name}: ${f.summary}`,
+        `  - Plans: ${featurePlans(f, plans)}.`,
+        `  - Platforms: ${f.platforms}.`,
+        ...f.limits.map((l) => `  - Limit: ${l}`),
+      ]),
+      "",
+    ]),
+    "## Platforms",
+    "",
+    platformsLine(live),
+    "",
+    ...INTEGRATIONS.map((i) => {
+      const s = integrationStatus(i.platform, live);
+      return `- ${i.name} (${INTEGRATION_STATUS_LABEL[s]}): publishes ${i.destination}. Needs: ${i.needs} Connect: ${i.connect} Comments in the inbox: ${i.comments ? "yes" : "no"}. Analytics: ${i.analytics}.`;
+    }),
+    "",
+    `Every connection uses the platform's official API. You sign in on the platform's own page and can disconnect at any time. Details: ${root}/integrations`,
+    "",
+    "## Plans and prices",
+    "",
+    ...planLines(plans, !!opts.clips),
+    "",
+    `Pricing page: ${root}/pricing`,
+    "",
+    "## What Outlly does not do",
+    "",
+    ...LIMITATIONS.map((l) => `- ${l}`),
+    "",
+    "## Questions and answers",
+    "",
+    ...PRODUCT_QA.flatMap((x) => [`### ${x.q}`, "", x.a, ""]),
+    "## How-to guides",
     "",
     ...GUIDES.map((g) => link(g.title, `/guides/${g.slug}`, g.description)),
   ];
-  if (opts.compare !== false) lines.push("", "## Comparisons", "", ...COMPARE_PAGES.map((p) => link(p.h1, `/compare/${p.slug}`, p.lead)));
+  if (opts.compare !== false) lines.push("", "## Comparisons with other tools", "", "Each page compares row by row, gives a source for every answer and says where the other tool is the better choice.", "", ...COMPARE_PAGES.map((p) => link(p.h1, `/compare/${p.slug}`, p.lead)));
   lines.push(
     "",
-    "## Product",
+    "## All public pages",
     "",
-    link("Home", "/", "What Outlly does, the plans and the common questions"),
-    link("Help centre", "/help", "Answers about billing, publishing and your account"),
-    link("Blog", "/blog", "Articles for creators on growing an audience, planning content and publishing"),
-    link("Changelog", "/changelog", "What changed in Outlly, newest first"),
-    link("Status", "/status", "Whether Outlly is up right now, with links to the platforms' own status pages"),
+    ...pages.filter((p) => p.group !== "guide" && p.group !== "compare").map((p) => link(p.label, p.path, p.note)),
     "",
-    "## Company",
+    "## Contact",
     "",
-    link("Partner With Us", "/partners", "How content creators and influencers can apply to work with Outlly"),
-    link("Contact", "/contact", "How to reach the team"),
-    link("Security", "/security", "How Outlly protects your account, your connected platforms and your payments"),
-    link("Privacy", "/privacy", "The privacy policy"),
-    link("Terms", "/terms", "The terms of service"),
+    `- Contact page: ${root}/contact`,
+    `- Help centre: ${root}/help`,
     "",
   );
   return lines.join("\n");

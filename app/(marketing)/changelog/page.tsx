@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { PageHead, Shell } from "@/components/marketing/bits";
 import { changelogByDay, changelogDate } from "@/lib/changelog";
 
@@ -6,7 +7,9 @@ export const metadata: Metadata = {
   title: "Changelog",
   description: "What changed in Outlly, newest first. Only changes that are live.",
   alternates: { canonical: "/changelog" },
-  openGraph: { title: "Changelog · Outlly", description: "What changed in Outlly, newest first.", url: "/changelog" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Changelog · Outlly", description: "What changed in Outlly, newest first.", url: "/changelog", images: [ogImage("/changelog")] },
+  twitter: { card: "summary_large_image", title: "Changelog · Outlly", description: "What changed in Outlly, newest first.", images: [ogImagePath("/changelog")] },
 };
 
 export default function ChangelogPage() {

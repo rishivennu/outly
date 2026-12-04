@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { JsonLd } from "@/components/blog/JsonLd";
@@ -22,8 +23,8 @@ export const metadata: Metadata = {
   description: "Step-by-step guides for creators: schedule Reels and Shorts, post to Instagram, YouTube and X at once, write AI captions and plan a week of content.", // 50-160 characters (tests/round-1355)
   keywords: GUIDES.flatMap((g) => g.searches.slice(0, 2)),
   alternates: { canonical: "/guides" },
-  openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/guides", type: "website" },
-  twitter: { card: "summary", title: `${TITLE} · Outlly`, description: LEAD },
+  openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/guides", type: "website", siteName: "Outlly", images: [ogImage("/guides")] },
+  twitter: { card: "summary_large_image", title: `${TITLE} · Outlly`, description: LEAD, images: [ogImagePath("/guides")] },
   robots: { index: true, follow: true },
 };
 

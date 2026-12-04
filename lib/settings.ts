@@ -18,7 +18,8 @@ import { NAV_DEFAULT, type NavConfig } from "./nav-config";
 import { TOPUP_DEFAULT, type TopUpConfig } from "./billing/topups-core";
 import { EXPERIMENTS_DEFAULT, type ExperimentsConfig } from "./billing/experiments-core";
 import { INSTALL_DEFAULT, type InstallConfig } from "./pwa-core";
-import { BLOG_DEFAULT, type BlogConfig } from "./blog/config";
+import { BLOG_DEFAULT, upgradeBlogDefaults, type BlogConfig } from "./blog/config";
+import { SEO_DEFAULT, type SeoConfig } from "./seo/crawlers";
 
 /**
  * Integration config lives in the DB so the admin can switch providers without a deploy.
@@ -128,6 +129,7 @@ export const DEFAULTS = {
   install: INSTALL_DEFAULT as InstallConfig, // 1099 Add to Home Screen banner
   welcome: WELCOME_DEFAULT as WelcomeConfig, // 1100 first launch from the Home Screen
   blog: BLOG_DEFAULT as BlogConfig, // R1175 Content Studio
+  seo: SEO_DEFAULT as SeoConfig, // R1370 crawler switches for robots.txt
   platforms: Object.fromEntries(["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"].map((p) => [p, { clientId: "", clientSecret: "" }])) as PlatformKeys,
 };
 type Key = keyof typeof DEFAULTS;
@@ -181,6 +183,8 @@ export async function readConfig<K extends Key>(key: K): Promise<Cfg<K>> {
         }
       }
       v = merge(v, stored);
+      // R1367: saved blog settings still holding the retired default lines get today's (lib/blog/config.ts); read only.
+      if (key === "blog") v = upgradeBlogDefaults(v);
     } catch {
       /* corrupt row: fall back to defaults (mock) rather than crash checkout */
     }

@@ -30,15 +30,18 @@ import { Countdown } from "@/components/maintenance/Countdown";
 import { ScrollScenes } from "@/components/marketing/ScrollScenes";
 import { LandingFx } from "@/components/marketing/LandingFx";
 import { liveNow } from "@/lib/social/registry";
+import { publicLive } from "@/lib/marketing/product";
 import { JsonLd } from "@/components/blog/JsonLd";
-import { siteJsonLd } from "@/lib/marketing/site-jsonld";
+import { softwareAppJsonLd } from "@/lib/marketing/site-jsonld";
 import { siteUrl } from "@/lib/site-url";
 
 // Rendered per request: prices follow the visitor's country, and the platform list follows the admin's keys.
 export const dynamic = "force-dynamic";
 
+// R1367: the positioning line first, then what the product does in the words of the feature pages. 139 characters,
+// so the longest tail below still fits a search result (160).
 const DESCRIPTION =
-  "Upload one video. Outlly's AI writes the caption, hook and hashtags for Reels, Shorts and X, then publishes it and tracks every post.";
+  "The content growth engine for creators, businesses and agencies. AI captions, clips from long videos, scheduling, publishing and analytics.";
 
 export async function generateMetadata(): Promise<Metadata> {
   const [beta, site] = await Promise.all([isBeta(), siteStatus().catch(() => null)]);
@@ -50,9 +53,10 @@ export async function generateMetadata(): Promise<Metadata> {
 
 const metadata: Metadata = {
   // The root layout appends " · Outlly" to every title, so the home title sets itself absolutely.
-  // R1357: the name plus what the product does, in the words people search (59 characters). The brand line stays
-  // as the h1 and as the share title below.
-  title: { absolute: "Outlly: Schedule Reels, Shorts and X posts with AI captions" },
+  // R1357: the name first. R1367: then the positioning (lib/marketing/product.ts TAGLINE) and who it is for, 56
+  // characters. What each part of the product does is the job of /features and its pages now, each with a title
+  // of its own. The brand line stays as the h1 and as the share title below.
+  title: { absolute: "Outlly: The Content Growth Engine for Creators and Teams" },
   description: DESCRIPTION,
   alternates: { canonical: "/" },
   keywords: [
@@ -63,6 +67,13 @@ const metadata: Metadata = {
     "creator publishing workspace",
     "content intelligence",
     "content growth engine",
+    // R1367: the product's parts, each with a page of its own under /features.
+    "AI content creation",
+    "AI shorts clipper",
+    "social media scheduler",
+    "multi-platform publishing",
+    "social media analytics",
+    "social media management for creators and agencies",
     // R1355: the searches people actually type (the /guides pages answer each one in full).
     "how to schedule instagram reels",
     "how to schedule youtube shorts",
@@ -99,18 +110,22 @@ const faqJsonLd = (faqs: FaqEntry[]) => ({
  * 1181: one sheet of the landing's pinned-panel stack (lib/motion/panels.ts, built by ScrollScenes whenever motion is
  * allowed, phones included since 1183). Until then, and under reduced motion, it is a plain block. `flow`: slides over the sheet before it
  * but is never pinned itself (Comparison pins its own header row).
+ * R1371: a sheet that may pin sits in its own pin-spacer from the first render (panels.ts SPACER_CLASS), so the pin
+ * never moves it to a new parent, which replayed the hero's entrance and blinked its buttons out after load.
  */
 function Panel({ children, flow = false }: { children: React.ReactNode; flow?: boolean }) {
-  return (
+  const sheet = (
     <div className="lp-panel" data-panel={flow ? "flow" : "pin"}>
       {children}
     </div>
   );
+  return flow ? sheet : <div className="lp-spacer">{sheet}</div>;
 }
 
 export default async function LandingPage() {
   // Both reads are cached in-process for 15 s, so this costs nothing on a busy page.
-  const [cfg, site, beta, live, plans] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow(), copyPlans()]);
+  // R1367: `live` is what a visitor can use today (publicLive), not every platform whose keys are saved.
+  const [cfg, site, beta, live, plans] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow().then((l) => publicLive(l)), copyPlans()]);
   // R1352: the Free limits in How it works and the FAQ come from the plan rows (the same read Pricing makes, cached).
   const faqs = faqsFor(FAQS, plans);
   const faqLd = faqJsonLd(faqs);
@@ -121,8 +136,10 @@ export default async function LandingPage() {
   const joined = joinOpen ? (await waitlistCounts()).total : 0;
   return (
     <>
-      {/* R1357: the brand itself (Organization + WebSite), always there, whatever sections the admin shows. */}
-      <JsonLd data={siteJsonLd(siteUrl())} />
+      {/* R1367: the product itself (SoftwareApplication, one Offer per plan on sale, read from the live rows; no offers
+          when the plans cannot be read). The brand nodes (Organization + WebSite, R1357) moved to the marketing layout,
+          so every public page carries them, whatever sections the admin shows here. */}
+      <JsonLd data={softwareAppJsonLd(siteUrl(), plans)} />
       {on("faq") && <script type="application/ld+json" nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd).replace(/</g, "\\u003c") }} />}
       {/* Only members and admins reach the landing page during maintenance; they get the countdown here. */}
       {site.maintenance && site.endsAt && (
@@ -162,7 +179,7 @@ export default async function LandingPage() {
       {on("time") && <Panel><TimeSaved /></Panel>}
       {on("demo") && <Panel><Demo /></Panel>}
       {on("why") && <Panel><Difference beta={beta} /></Panel>}
-      {on("platforms") && <Panel><Platforms showCompare={on("compare")} /></Panel>}
+      {on("platforms") && <Panel><Platforms showCompare={on("compare")} live={live} /></Panel>}
       {on("compare") && <Panel flow><Comparison competitors={cfg.competitors} groups={cfg.groups} beta={beta} /></Panel>}
       {on("trust") && <Panel><Trust /></Panel>}
       {on("pricing") && <Panel><Pricing /></Panel>}

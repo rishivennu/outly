@@ -467,7 +467,7 @@ describe("plan input and copy", () => {
     expect(a).toContain("Each video counts once");
     expect(a).toContain("edits and re-renders of those clips are free");
     expect(a).toContain("Each month you get 60 minutes on Starter, 180 on Creator and 600 on Agency.");
-    expect(a).toContain("On Free, Outlly still finds the best moments and you export the clips from your browser tab.");
+    expect(a).toContain("On Free, Outlly still finds the moments worth posting and you export the clips from your browser tab."); // R1367: no "best" in public copy
     expect(a).not.toContain("Studio");
     expect(a).not.toMatch(/\u2014|\u2013|no Clipper/);
     const faqs = faqsFor([{ q: "Q", a: "A" }], live);

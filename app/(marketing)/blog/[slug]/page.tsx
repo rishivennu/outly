@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OG_SIZE, blogOgImagePath } from "@/lib/marketing/meta";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { Shell } from "@/components/marketing/bits";
@@ -35,16 +36,19 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     alternates: { canonical: `/blog/${p.slug}` },
     openGraph: {
       type: "article",
+      siteName: "Outlly",
       title,
       description,
       url: `/blog/${p.slug}`,
+      // R1367: the article's own title on the brand card (app/og/blog/[slug]/route.tsx).
+      images: [{ url: blogOgImagePath(p.slug), ...OG_SIZE, alt: title }],
       publishedTime: p.publishedAt.toISOString(),
       modifiedTime: p.updatedAt.toISOString(),
       authors: [p.author],
       section: p.category || undefined,
       tags: p.tags,
     },
-    twitter: { card: "summary", title, description },
+    twitter: { card: "summary_large_image", title, description, images: [blogOgImagePath(p.slug)] },
   };
 }
 

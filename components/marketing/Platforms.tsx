@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { AppIcon } from "@/components/brand/brands";
 import { Pip } from "@/components/brand/Pip";
@@ -8,6 +9,7 @@ import { Av, Bars, Bolt, Graph, Rings } from "./bento/Art";
 import { LimeCta } from "./bento/LimeCta";
 import { PLATFORM_PITCH } from "@/lib/marketing/content";
 import { liveNow } from "@/lib/social/registry";
+import { publicLive } from "@/lib/marketing/product";
 import type { Platform } from "@/lib/domain";
 
 const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
@@ -19,7 +21,7 @@ const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eigh
  * The list follows the admin's platform keys, so a platform moves up the moment it goes live.
  */
 export async function Platforms({ showCompare = true, live: forced }: { showCompare?: boolean; live?: Platform[] } = {}) {
-  const live = forced ?? (await liveNow());
+  const live = forced ?? publicLive(await liveNow());
   const on = PLATFORM_PITCH.filter((p) => live.includes(p.id));
   const soon = PLATFORM_PITCH.filter((p) => !live.includes(p.id));
   const n = on.length;
@@ -38,6 +40,10 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <SignupCta className="bx-cta" />
+            {/* R1367: what each platform needs and how it connects, on a page of its own. */}
+            <Link href="/integrations" className="bx-link">
+              What each one needs <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
             {showCompare && (
               <a href="#compare" className="bx-link">
                 Compare tools <ChevronRight className="h-4 w-4" aria-hidden="true" />

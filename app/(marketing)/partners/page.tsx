@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import ApplyForm, { type ApplyMe } from "@/components/partners/ApplyForm";
 import { PeepSpot } from "@/components/ui/art/peeps/Peep";
 import { PartnersBento } from "@/components/partners/Bento";
@@ -19,8 +20,8 @@ export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: "/partners" },
-  openGraph: { type: "website", siteName: "Outlly", title: TITLE, description: DESCRIPTION, url: "/partners" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
+  openGraph: { type: "website", siteName: "Outlly", title: TITLE, description: DESCRIPTION, url: "/partners", images: [ogImage("/partners")] },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: [ogImagePath("/partners")] },
   robots: { index: true, follow: true },
 };
 

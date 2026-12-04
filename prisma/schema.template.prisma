@@ -3048,3 +3048,23 @@ model ClipEvent {
   @@index([jobId, at])
   @@index([clipId, at])
 }
+
+/// R1370 AI visibility log: one row per test question asked of one AI assistant, entered by hand in Admin > SEO
+/// and AI search. No assistant offers an API we may use for this, so nothing here is collected automatically.
+model AiVisibilityRun {
+  id         String   @id @default(cuid())
+  question   String
+  engine     String // chatgpt | gemini | perplexity | copilot | claude | brave
+  testedAt   DateTime
+  mentioned  Boolean
+  accuracy   String   @default("") // accurate | partly | wrong; "" when Outlly was not mentioned
+  features   String   @default("[]") // JSON string[]: the Outlly features the answer named
+  sources    String   @default("[]") // JSON string[]: URLs the answer cited
+  missing    String   @default("")
+  note       String   @default("")
+  recordedBy String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([question, engine, testedAt])
+  @@index([testedAt])
+}

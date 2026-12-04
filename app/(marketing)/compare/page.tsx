@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
@@ -6,7 +7,7 @@ import { JsonLd } from "@/components/blog/JsonLd";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 import { SignupCta } from "@/components/marketing/SignupCta";
 import { pageOn } from "@/lib/landing";
-import { CELL_LABEL, ROWS } from "@/lib/marketing/comparison";
+import { CELL_LABEL, CLIP_ROWS, ROWS } from "@/lib/marketing/comparison";
 import { COMPARE_PAGES, EARLY_ACCESS, compareUpdated, competitorOf, longDate, tally } from "@/lib/marketing/compare";
 import { getConfig } from "@/lib/settings";
 import { siteUrl } from "@/lib/site-url";
@@ -18,10 +19,10 @@ import { siteUrl } from "@/lib/site-url";
  * together with the pages themselves (Admin > Landing page > Public pages, "Comparison pages").
  */
 
-const TITLE = "Outlly vs Buffer, Metricool, Later and Hootsuite";
+const TITLE = "Outlly vs Buffer, Later, Hootsuite, OpusClip and more"; // R1369 added Publer and OpusClip: six tools no longer fit a title
 const HEAD = "How Outlly compares";
-const LEAD = "Outlly publishes one upload to Instagram Reels, YouTube Shorts and X. These pages put it next to four bigger tools, row by row, and say where each of them is the better choice.";
-const DESCRIPTION = "Row by row comparisons of Outlly with Buffer, Metricool, Later and Hootsuite for creators who post Reels, Shorts and X posts. Every answer has a source."; // 50-160 characters (tests/round-1358)
+const LEAD = "Outlly publishes one upload to Instagram Reels, YouTube Shorts and X. These pages put it next to the tools creators weigh it against, row by row, and say where each of them is the better choice.";
+const DESCRIPTION = "Row by row comparisons of Outlly with Buffer, Later, Hootsuite, Metricool, Publer and OpusClip for creators who post short video. Every answer has a source."; // 50-160 characters (tests/round-1358)
 
 const enabled = () => getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);
 /** Sign-up is closed while the waitlist is on; the closing box then says how to get in (EARLY_ACCESS). */
@@ -34,8 +35,8 @@ export async function generateMetadata(): Promise<Metadata> {
     description: DESCRIPTION,
     keywords: COMPARE_PAGES.flatMap((p) => p.searches.slice(0, 2)),
     alternates: { canonical: "/compare" },
-    openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/compare", type: "website" },
-    twitter: { card: "summary", title: `${TITLE} · Outlly`, description: LEAD },
+    openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/compare", type: "website", siteName: "Outlly", images: [ogImage("/compare")] },
+    twitter: { card: "summary_large_image", title: `${TITLE} · Outlly`, description: LEAD, images: [ogImagePath("/compare")] },
     robots: { index: true, follow: true },
   };
 }
@@ -90,7 +91,7 @@ export default async function CompareIndexPage() {
         <Prose>
           <h2>How to read these pages</h2>
           <p>
-            Each page uses the same {ROWS.length} rows as the others, so the tools can be read against one list: what they publish, how they help you write, how you plan and track, what they cost to start, and what they do beyond publishing. Every answer about another tool comes from that company&apos;s own pricing, feature or help pages, read on {checked}, and each page links to them.
+            The publishing tools are read against one list of {ROWS.length} rows: what they publish, how they help you write, how you plan and track, what they cost to start, and what they do beyond publishing. A clipping tool is read against {CLIP_ROWS.length} rows about clipping instead, because a scheduler&apos;s rows would say little about it. Every answer about another tool comes from that company&apos;s own pricing, feature or help pages, read on {checked}, and each page links to them.
           </p>
           <p>
             An answer of {CELL_LABEL.unknown} means the company&apos;s public pages did not say. It is never counted as a no, and it is never counted in Outlly&apos;s favour. These products change often, so check the source before you rely on a row.
@@ -98,7 +99,7 @@ export default async function CompareIndexPage() {
 
           <h2>What Outlly does not do</h2>
           <p>
-            So you can rule it out quickly: Outlly publishes to Instagram Reels (Business or Creator accounts), YouTube Shorts and X, and nowhere else. Its inbox covers comments on your own posts, with no DMs. X is on its paid plans, and so are team seats; the free plan covers Reels and Shorts. If you need LinkedIn, TikTok, Pinterest or a message inbox, the tools on these pages do that and Outlly does not.
+            So you can rule it out quickly: publishing is supported to Instagram Reels (Business or Creator accounts), YouTube Shorts and X. Other platforms open only as each one approves the Outlly app, and the <Link href="/integrations">integrations page</Link> shows what is open today. Its inbox covers comments on your own posts, and direct messages for Instagram only. X is on its paid plans, and so are team seats; the free plan covers Reels and Shorts. If you need LinkedIn, TikTok or Pinterest today, or one inbox for messages on several networks, the tools on these pages do that.
           </p>
           <p>
             What it is built for is one job: you upload a video once, the caption, hook and hashtags are written for each destination, the Shorts title is drafted separately, and each destination reports its own result. The <Link href="/guides">how-to guides</Link> show each step.

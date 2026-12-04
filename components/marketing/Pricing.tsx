@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PricingCards, type CardPlan } from "./PricingCards";
 import { Shell, SectionHead } from "./bits";
 import { Reveal } from "./Reveal";
@@ -69,6 +70,15 @@ export async function Pricing() {
         )}
 
         <PricingCards plans={cards} variant={display.cardStyle} top={paid ? "mt-8" : "mt-14"} />
+
+        {/* R1367: the cards are the summary; /pricing lists every limit of every plan and answers the billing questions. */}
+        <p className="mt-8 text-center text-[15px] text-muted-foreground">
+          Every limit on every plan is on the{" "}
+          <Link href="/pricing" className="inline-flex min-h-11 items-center font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">
+            pricing page
+          </Link>
+          .
+        </p>
       </Shell>
     </section>
   );

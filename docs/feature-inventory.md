@@ -1,0 +1,104 @@
+# Outlly feature inventory (verified against the code, 2026-12-04)
+
+This is the list every public page, `/llms.txt`, `/llms-full.txt` and the structured data are written from.
+The data itself lives in `lib/marketing/product.ts` (`PRODUCT_FEATURES`, `PILLARS`, `LIMITATIONS`, `INTEGRATIONS`);
+this file explains it and records what was checked. If the product changes, change `product.ts` first: the pages,
+the discovery files and the admin's SEO checks all read it.
+
+How to read the status column:
+
+| Status | Meaning |
+|---|---|
+| live | On every plan, inside that plan's limits |
+| limited | Works, with a limit a visitor should know before signing up (stated on the page) |
+| gated | Needs a plan perk; the page says "higher paid plans" and the pricing page shows which |
+
+Plan prices and plan limits are never typed into copy. Pages read the live plan rows at request time.
+
+## 1. Positioning
+
+- Brand line: Outlly, The Content Growth Engine.
+- One definition, used word for word in the home page, the discovery files, Organization and SoftwareApplication
+  data and the blog generator: "Outlly is an AI-powered content growth platform that helps creators, businesses and
+  agencies create, adapt, publish, manage and understand social media content across supported platforms."
+- Workflow: Create, Analyse, Adapt, Review, Approve, Publish, Measure, Improve.
+
+## 2. The seven pillars and their pages
+
+| Pillar | Page |
+|---|---|
+| AI content creation | `/features/ai-content-creation` |
+| Multi-platform adaptation | `/features/ai-caption-generator` |
+| Publishing and scheduling | `/features/multi-platform-publishing`, `/features/social-media-scheduler` |
+| Outlly Personal Intelligence | `/features/content-intelligence` |
+| AI Shorts Clipper | `/features/ai-shorts-clipper` |
+| Analytics and performance | `/features/social-media-analytics` |
+| Content management and workflow | `/features/social-media-management` |
+
+## 3. Features
+
+| Feature | Status | Platforms | Limits a visitor is told | Code checked |
+|---|---|---|---|---|
+| AI captions, hooks and hashtags | live | Instagram, YouTube, X | Reads still frames and the transcript, not every second; monthly AI allowance; nothing posts without review | `lib/ai/video-caption.ts`, `lib/ai/creative.ts` |
+| Photo captions with alt text | live | Instagram | Photos, carousels and Stories are Instagram only | `lib/ai/photo-caption.ts`, `lib/formats.ts` |
+| Subtitles (Caption Studio) | limited | Any uploaded video | Burning subtitles into the file runs in the browser and is on paid plans | `lib/captions/cues.ts`, `lib/client/captions.ts`, `lib/billing/entitlements.ts` |
+| Subtitle translation | live | Any uploaded video | Text only, the audio is not dubbed | `lib/captions/translate-core.ts`, `lib/ai/translate.ts` |
+| Voice memory | gated (`voice-memory`) | Instagram, YouTube, X | A style note from up to eight past captions; no model is trained | `lib/ai/voice.ts`, `lib/ai/voice-core.ts` |
+| A version for each platform | live | Instagram, YouTube, X | Instagram 2,200 characters and 30 hashtags; X 280 characters, video up to 140 seconds; no text-only posts | `components/create/format-gate.ts`, `lib/social/x.ts` |
+| Videos, photos, carousels, Stories | live | Video: Reels, Shorts, X. Images: Instagram | MP4 or MOV; carousel 2 to 20 slides; JPEG, PNG or WebP | `lib/formats.ts`, `lib/social/instagram.ts` |
+| Media library | live | All | Private storage, signed links that expire | `lib/storage/index.ts` |
+| Direct publishing | live | Instagram Reels, YouTube Shorts, X | Instagram needs a professional account; X is on paid plans with a monthly number of X posts | `lib/social/*.ts`, `lib/billing/entitlements.ts` |
+| Scheduling and calendar | live | Instagram, YouTube, X | Day, Week, Month and Upcoming views; drafts tray | `lib/calendar/range.ts`, `lib/queue` |
+| Best time to post | limited | Instagram, YouTube, X | Needs six of the creator's own published posts, otherwise no suggestion | `lib/schedule/best-time.ts` |
+| Bulk planner | live | Instagram, YouTube, X | Up to ten videos, up to ten accounts; plan post limits apply | `lib/posts/bulk.ts` |
+| Status and retry per destination | live | Instagram, YouTube, X | Automatic retry up to three times for network, rate limit and outage errors | `lib/queue` |
+| AI Shorts Clipper | limited | Clips publish to Reels, Shorts, X | Upload only (20 seconds to 2 hours, up to 2 GB), clips of 8 to 90 seconds, up to 12 moments; server-made clips on paid plans with monthly minutes; browser export up to 40 minutes | `lib/clipper/settings-core.ts`, `lib/clipper/allowance-core.ts` |
+| Comment inbox | limited | Instagram, YouTube, X | Comments, and direct messages for Instagram only; the free plan has a weekly number of replies | `lib/social/instagram.ts`, `lib/social/x.ts` |
+| AI reply suggestions | gated (`ai-replies`) | Instagram, YouTube, X | Nothing is sent automatically | `app/api/ai/replies` |
+| Team seats and roles | limited | All | Editor and manager roles; seats depend on the plan | `lib/team/roles.ts` |
+| Approvals | gated (`approvals`) | All | One approval step | `lib/collab.ts` |
+| Review links | gated (`review-links`) | All | Seven days, one decision, no account needed | `lib/review.ts` |
+| Analytics | limited | Instagram, YouTube | Only posts published through Outlly; X reports no numbers; history depth depends on the plan | `lib/analytics/core.ts`, `lib/insights/post.ts` |
+| CSV export | gated (`csv-export`) | Instagram, YouTube | | `app/api/reports/route.ts` |
+| Client PDF reports | gated (`client-reports`) | Instagram, YouTube | | `lib/reports/client-report.ts` |
+| Content Intelligence | limited | Instagram, YouTube | Needs measured posts; fewer than three in a group shows "not enough posts yet"; numbers are calculated, AI only rewords | `lib/intelligence/core.ts` |
+| Outlly Personal Intelligence | gated (`personal-intelligence`) | Instagram, YouTube | Estimates with a confidence level, never a guarantee; shared learning is opt-in | `lib/intelligence/README.md` |
+| Pip, the assistant | live | All | Reads the account; changes nothing | `lib/pip/tools.ts` |
+| Install on your phone | live | Any modern browser | Installable web app with an Android share target | `app/manifest.ts`, `app/share-target/route.ts` |
+
+## 4. Platforms
+
+`integrationStatus()` in `lib/marketing/product.ts` decides what a page may call supported.
+
+| Platform | Public status today | Why |
+|---|---|---|
+| Instagram (Reels, photos, carousels, Stories) | Supported | Always offered; professional accounts only |
+| YouTube (Shorts) | Supported | Always offered |
+| X (video posts) | Supported on paid plans | Always offered; monthly cap per plan; no X analytics |
+| TikTok, Threads, Facebook, LinkedIn | Rolling out | The publishing code exists and the admin can switch each one on, but a platform is only called supported once its app review is confirmed. Add it to `CONFIRMED_EXTRA` in `product.ts` when it is |
+
+## 5. What the site does not claim
+
+These are deliberate. Each was checked against the code and found missing, unapproved or unprovable.
+
+| Not claimed | Reason |
+|---|---|
+| Direct messages outside Instagram | Meta approved Instagram messaging for the Outlly app in November 2026; Facebook Page messaging is not confirmed, and no other platform offers it to Outlly |
+| Text-only X posts | The X publisher always attaches media |
+| Virality scores or predictions | The Clipper ranks moments and states a reason; it predicts nothing |
+| An "AI video editor" or video generation | Outlly captions, clips, reframes and publishes existing video |
+| "Trained on your voice" | Voice memory is a prompt style note |
+| "Watches your whole video" | It reads still frames and the transcript |
+| "Unlimited" anything | Every plan has stated limits |
+| Certifications, awards, ratings, testimonials | There are none to show |
+| A Play Store app | Not released; the installable web app is what exists |
+| Multiple workspaces, shared media library | Named on a plan card, but no code implements either (owner to decide) |
+| Link import for the Clipper | The Clipper takes an uploaded file only |
+
+## 6. Open points for the owner
+
+1. Which of TikTok, Threads, Facebook and LinkedIn are approved and open to the public. The home page's Platforms
+   section counts every platform the admin has switched on, while the feature pages call only three supported.
+2. Instagram direct messages are described as available, because Meta approved the messaging permission in November 2026. If they should not be advertised, turn the DM switch off in Admin, Social platforms, and the copy goes back to comments only.
+3. "Multiple workspaces" and "Shared media library" on the Studio plan card.
+4. Company facts for the About page and the Organization data: legal name, registered city, founding date.

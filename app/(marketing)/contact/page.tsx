@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { AnimatedLink } from "@/components/ui/animated-link";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
@@ -9,7 +10,9 @@ export const metadata: Metadata = {
   title: "Contact",
   description: "How to reach Outlly: in-app support, bug reports with the detail that helps, and where the social accounts will be.",
   alternates: { canonical: "/contact" },
-  openGraph: { title: "Contact · Outlly", description: "How to reach the Outlly team.", url: "/contact" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Contact · Outlly", description: "How to reach the Outlly team.", url: "/contact", images: [ogImage("/contact")] },
+  twitter: { card: "summary_large_image", title: "Contact · Outlly", description: "How to reach the Outlly team.", images: [ogImagePath("/contact")] },
 };
 
 const ROUTES = [

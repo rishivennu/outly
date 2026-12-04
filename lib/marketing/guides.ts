@@ -3,7 +3,7 @@
  * is one such job, written as the steps someone takes in Outlly, with the questions they ask around it. Pure data,
  * no imports: the sitemap, the index page and the guide page all read it; the middleware only knows the /guides
  * prefix. Every claim here matches the product (lib/marketing/comparison.ts is the checked source for the limits:
- * Instagram needs a Business or Creator account, X depends on its API tier, the inbox is comments only; lib/billing/plans.ts
+ * Instagram needs a Business or Creator account, X runs through Outlly's own app on paid plans (R1367), the inbox has comments, and direct messages for Instagram only; lib/billing/plans.ts
  * for the free plan, components/shell/nav-items.ts for the "Connected accounts" label, components/create/deck-logic.ts for
  * YouTube visibility being fixed to public, lib/social/keys.ts for X connecting through Outlly's own OAuth app).
  *
@@ -33,6 +33,9 @@ export type Guide = {
 };
 
 const UPDATED = "2026-12-03";
+/** R1367: the guides whose text was corrected on 12-04 (Instagram connects through Instagram's own login with no
+ * Facebook Page; X runs through Outlly's own app on paid plans, always with a video, and reports no post numbers). */
+const REVISED = "2026-12-04";
 
 export const GUIDES: Guide[] = [
   {
@@ -46,7 +49,7 @@ export const GUIDES: Guide[] = [
     ],
     needs: ["An Instagram Business or Creator account (personal accounts cannot be scheduled through Meta's API).", "The video file, vertical 9:16 (Instagram accepts Reels up to 15 minutes).", "A free Outlly account."],
     steps: [
-      { name: "Connect Instagram", text: "In Outlly, open Connected accounts (in the Workspace part of the sidebar) and choose Instagram. Sign in with the Facebook login Meta uses for professional accounts and pick the Instagram account to connect." },
+      { name: "Connect Instagram", text: "In Outlly, open Connected accounts (in the Workspace part of the sidebar) and choose Instagram. Sign in on Instagram's own page and approve the connection. No Facebook Page is needed." },
       { name: "Upload the video", text: "Open Create and drop the video in. It is stored in your media library, so the same file can be reused for Shorts or X later without uploading again." },
       { name: "Choose Instagram Reels as a destination", text: "Tick the Instagram account. You can add YouTube Shorts and X in the same step if you want the video everywhere at once." },
       { name: "Review the caption", text: "Outlly's AI writes a caption, a hook for the first line and hashtags. Edit anything you like; the text is yours to change before it is saved." },
@@ -59,7 +62,7 @@ export const GUIDES: Guide[] = [
       { q: "Is there a free plan?", a: "Yes. The free plan limits how many posts go out a week, how much storage you use and how many AI captions you get; the pricing section on the home page shows the current numbers, and paid plans lift them." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "ai-captions-hooks-hashtags", "connect-instagram-business-account"],
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "post-to-instagram-youtube-x-at-once",
@@ -70,7 +73,7 @@ export const GUIDES: Guide[] = [
       "Uploading the same clip three times, into three apps, with three captions typed by hand is the part of posting that eats the evening. Outlly takes the upload once and makes one post per destination out of it.",
       "Each destination gets text that fits it: a caption with hashtags for Instagram, a title and description for YouTube, a shorter post for X. They publish together or on their own schedules, and each reports its own result.",
     ],
-    needs: ["Connected accounts: an Instagram Business or Creator account, a YouTube channel, an X account (what X allows depends on the API tier behind the connection).", "One vertical video.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
+    needs: ["Connected accounts: an Instagram Business or Creator account, a YouTube channel and an X account.", "One vertical video.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
     steps: [
       { name: "Upload once", text: "Open Create and drop in the video. Outlly keeps the source file in your media library and links every post made from it back to that file." },
       { name: "Tick every destination", text: "Select Instagram, YouTube and X. Each becomes its own post that you can still edit separately." },
@@ -86,7 +89,7 @@ export const GUIDES: Guide[] = [
     ],
     related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
     needsX: true,
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "ai-captions-hooks-hashtags",
@@ -142,29 +145,29 @@ export const GUIDES: Guide[] = [
   {
     slug: "schedule-x-posts",
     title: "How to schedule posts on X (Twitter)",
-    description: "Schedule posts and video on X from Outlly: connect X, write the post or let AI draft it from the video, set a time, and track it beside your Reels and Shorts.",
+    description: "Schedule video posts on X from Outlly: connect X, upload the video, let AI draft the text or write your own, set a time and see the result for each post.",
     searches: ["how to schedule tweets", "schedule posts on x", "post to x automatically", "x scheduler with video"],
     intro: [
       "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel and the Short made from the same video, so one upload covers all three.",
-      "Posting to X goes through X's API, which is tiered. What can be posted, and how often, depends on the access tier of the X app behind the connection, which is X's rule rather than Outlly's.",
+      "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly always carries a video of up to 140 seconds.",
     ],
-    needs: ["An X account. X's API is tiered: video upload and posting sit on paid tiers, so what works depends on the access level of the X app behind the connection.", "The text, or a video Outlly can write the post from.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
+    needs: ["An X account.", "A video of up to 140 seconds. A post to X from Outlly always carries a video; the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
     steps: [
       { name: "Connect X", text: "Open Connected accounts (Workspace, in the sidebar), choose X, sign in on X and approve the connection. X has no account picker: it connects whichever account is signed in on X in this browser, so sign out of X first if you need a different one." },
       { name: "Create the post", text: "Open Create. Upload a video and let Outlly draft a short post, or write the text yourself." },
       { name: "Keep it short", text: "The AI draft for X is written to X's length, without the Instagram hashtags. Edit it as you like." },
       { name: "Set the time", text: "Choose Schedule and pick when it should go out. It lands on the Calendar with your other posts." },
-      { name: "See the result", text: "At the time you set, Outlly posts to X and shows the outcome. If X's tier refuses the request, the error says so and only the X post is retried." },
+      { name: "See the result", text: "At the time you set, Outlly posts to X and shows the outcome. If X refuses the request, the error says why in plain words and the X post can be retried on its own." },
     ],
     faq: [
-      { q: "Why does X sometimes refuse a post?", a: "X only allows posting through its API, and the API is tiered. If the access tier behind the connection does not permit video upload or posting, X refuses and Outlly shows the reason in plain words." },
-      { q: "Can Outlly read replies on X?", a: "Only when the X API tier behind the connection allows it. Reading comments sits on paid X tiers, and X's rate limits apply to Outlly as they do to any other client." },
+      { q: "Why does X sometimes refuse a post?", a: "X applies its own rules to every post sent through its API: the length and format of the video, how often an account posts, and whether the connection is still valid. When X refuses, Outlly shows the reason in plain words, and the Reel and the Short from the same upload are not affected." },
+      { q: "Can Outlly read replies on X?", a: "The inbox can show comments on your X posts, but reading them depends on what X's API allows, and X's rate limits apply to Outlly as they do to any other client. X also shares no post numbers with Outlly, so X posts show no analytics." },
       { q: "Can I post the same video to Reels and Shorts too?", a: "Yes. One upload, three destinations, each with its own text." },
       { q: "Is X on the free plan?", a: "No. The free plan covers Reels and Shorts. Posting to X is on the paid plans, each with a monthly limit on X posts." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "reply-to-comments-one-inbox", "plan-a-week-of-content"],
     needsX: true,
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "reply-to-comments-one-inbox",
@@ -175,7 +178,7 @@ export const GUIDES: Guide[] = [
       "Comments arrive in three apps and get answered in none, because opening each one is a chore. Outlly's Inbox lists the comments on your Reels, Shorts and X posts together, newest first, and lets you reply inline.",
       "For each comment Outlly can suggest a reply in your voice. You read it, change it or write your own, and send. Nothing is posted without you pressing send.",
     ],
-    needs: ["Connected Instagram, YouTube or X accounts (X comments need a paid X API tier).", "Posts published through Outlly, so the comments can be matched to them.", "A free Outlly account."],
+    needs: ["Connected Instagram, YouTube or X accounts (whether X comments appear depends on what X's API allows).", "Posts published through Outlly, so the comments can be matched to them.", "A free Outlly account."],
     steps: [
       { name: "Open Inbox", text: "The Inbox shows comments across your connected platforms with the post each one belongs to." },
       { name: "Pick a comment", text: "Open it to see the thread and the post it was left on, without leaving Outlly." },
@@ -184,37 +187,37 @@ export const GUIDES: Guide[] = [
       { name: "Keep the queue short", text: "Use the filters (Needs reply, Unread, All, Archived) and archive what is done. Archiving only clears it from your Outlly inbox; the comment stays on the platform." },
     ],
     faq: [
-      { q: "Does the Inbox include direct messages?", a: "No. The Inbox is for comments on your Reels, Shorts and X posts. Direct messages stay in each platform's app." },
+      { q: "Does the Inbox include direct messages?", a: "For Instagram, yes. Messages sent to your connected Instagram account appear in the Messages tab, and Meta allows a reply for 24 hours after the person last wrote. Messages on YouTube and X stay in each platform's app." },
       { q: "Are replies sent automatically?", a: "No. Outlly suggests a reply; you send it. Nothing goes out on its own." },
-      { q: "Why are my X comments missing?", a: "Reading comments on X needs an X API tier that allows it. Whether they appear depends on the access level of the X app behind the connection." },
+      { q: "Why are my X comments missing?", a: "Reading comments on X depends on what X's API allows, and X's rate limits apply. When X does not return them, the inbox still shows your Instagram and YouTube comments." },
     ],
     related: ["track-reels-shorts-analytics", "schedule-x-posts", "post-to-instagram-youtube-x-at-once"],
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "track-reels-shorts-analytics",
     title: "How to track Reels and Shorts analytics in one place",
-    description: "See views and engagement for your Instagram Reels, YouTube Shorts and X posts side by side, per post, and learn which hooks and times worked.",
+    description: "See views and engagement for your Instagram Reels and YouTube Shorts side by side, per post, and learn which hooks and posting times worked for you.",
     searches: ["how to see analytics for all social media in one place", "instagram reels analytics tool", "youtube shorts analytics by post", "which reels performed best"],
     intro: [
-      "Instagram Insights, YouTube Studio and X Analytics each tell part of the story, in three places, with three definitions. Outlly puts the numbers each platform exposes next to the post they belong to, so one screen answers which video did well and where.",
+      "Instagram Insights and YouTube Studio each tell part of the story, in two places, with two sets of definitions. Outlly puts the numbers each platform exposes next to the post they belong to, so one screen answers which video did well and where.",
       "Where a platform shares nothing for a metric, Outlly says so instead of showing a zero. The comparisons you make are between real numbers.",
     ],
-    needs: ["Posts published through Outlly, or on connected accounts.", "A little patience: platforms report views with a delay of hours.", "A free Outlly account."],
+    needs: ["Posts published through Outlly to Instagram or YouTube.", "A little patience: platforms report views with a delay of hours.", "A free Outlly account."],
     steps: [
-      { name: "Open Analytics", text: "The Analytics page lists your posts across Instagram, YouTube and X with views and engagement per post." },
-      { name: "Compare destinations for one video", text: "A video posted to three places shows three rows, so you can see where it travelled furthest." },
+      { name: "Open Analytics", text: "The Analytics page lists the posts you published through Outlly to Instagram and YouTube, with views and engagement per post." },
+      { name: "Compare destinations for one video", text: "A video posted as a Reel and as a Short shows a row for each, so you can see where it travelled furthest." },
       { name: "Sort by what matters", text: "Order by newest, most viewed, most liked or most engaged to find the posts that worked and the hooks they used." },
       { name: "Read the recommendations", text: "Outlly's Intelligence Engine looks at what performed and suggests what to make next and when to post it, on the Intelligence page." },
       { name: "Act on it in Create", text: "A recommendation opens pre-filled in Create, so the next post starts from what already worked." },
     ],
     faq: [
-      { q: "Why is a metric missing for one platform?", a: "That platform's API does not share it. Outlly labels the gap rather than filling it with zero, so averages stay honest." },
+      { q: "Why is a metric missing for one platform?", a: "That platform's API does not share it. Outlly labels the gap rather than filling it with zero, so averages stay honest. X shares no post numbers with Outlly at all, so X posts show no analytics." },
       { q: "How often do the numbers update?", a: "Outlly refreshes them on a schedule through each platform's API; platforms themselves report with a delay." },
-      { q: "Can I see analytics for posts I did not publish through Outlly?", a: "Where the platform's API returns them for a connected account, yes." },
+      { q: "Can I see analytics for posts I did not publish through Outlly?", a: "No. Post analytics cover the posts you published through Outlly, so every number belongs to a post you can open in Outlly." },
     ],
     related: ["ai-captions-hooks-hashtags", "plan-a-week-of-content", "schedule-youtube-shorts"],
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "plan-a-week-of-content",
@@ -272,27 +275,27 @@ export const GUIDES: Guide[] = [
   {
     slug: "connect-instagram-business-account",
     title: "How to connect an Instagram Business or Creator account",
-    description: "Switch a personal Instagram account to Creator or Business, link it to a Facebook Page if asked, and connect it to Outlly to schedule Reels.",
-    searches: ["how to switch instagram to creator account", "connect instagram business account to scheduler", "instagram api business account required", "link instagram to facebook page for scheduling"],
+    description: "Switch a personal Instagram account to Creator or Business, then connect it to Outlly by signing in with Instagram. No Facebook Page is needed.",
+    searches: ["how to switch instagram to creator account", "connect instagram business account to scheduler", "instagram api business account required", "schedule instagram reels without a facebook page"],
     intro: [
       "Every scheduling tool, Outlly included, can only publish to an Instagram Business or Creator account. That is Meta's rule for its publishing API, not a plan limit, and the switch is free.",
-      "Once the account is professional, connecting it to Outlly is a sign-in with the Facebook login Meta uses for professional accounts. This guide walks through both parts.",
+      "Once the account is professional, connecting it to Outlly is a sign-in on Instagram's own page. There is no Facebook Page to create or link. This guide walks through both parts.",
     ],
-    needs: ["An Instagram account you own.", "A Facebook account, if Meta asks you to link a Page during the switch.", "A free Outlly account."],
+    needs: ["An Instagram account you own.", "The Instagram app, to change the account type.", "A free Outlly account."],
     steps: [
       { name: "Switch to a professional account", text: "In the Instagram app: Settings, Account type and tools, Switch to professional account. Choose Creator (most individuals) or Business (brands)." },
-      { name: "Link a Facebook Page if asked", text: "Meta may ask you to connect a Facebook Page. Create a new one if you have none; it can stay empty." },
-      { name: "Open Connected accounts in Outlly", text: "Open Connected accounts (Workspace, in the sidebar) and choose Instagram. Outlly sends you to Meta's sign-in." },
+      { name: "Skip the Facebook Page", text: "Instagram may offer to connect a Facebook Page during the switch. You can skip that step: Outlly connects through Instagram's own login and does not need a Page." },
+      { name: "Open Connected accounts in Outlly", text: "Open Connected accounts (Workspace, in the sidebar) and choose Instagram. Outlly sends you to Instagram's sign-in." },
       { name: "Approve the permissions", text: "Allow publishing and reading insights so Outlly can post Reels and show their views. Tokens are stored encrypted." },
-      { name: "Pick the account", text: "Choose the Instagram account to connect. It appears under Connected accounts, ready to receive Reels from Create." },
+      { name: "Check the account", text: "Instagram connects the account you signed in with. It appears under Connected accounts, ready to receive Reels from Create." },
     ],
     faq: [
       { q: "Will switching to Creator change how my profile looks?", a: "You get a category label and insights; you can hide the category and the contact buttons. Followers and posts are unchanged." },
       { q: "Can I go back to a personal account?", a: "Yes, from the same settings. Scheduling through any tool stops working until you switch again." },
-      { q: "Why does it need Facebook?", a: "Meta's API identifies professional Instagram accounts through Facebook login. Outlly never posts to Facebook unless you connect it as a destination." },
+      { q: "Do I need a Facebook Page?", a: "No. Outlly connects through Instagram's own login, so a professional Instagram account is enough. Tools that connect through Facebook login need a Page linked to the account; Outlly does not use that route." },
     ],
     related: ["schedule-instagram-reels", "post-to-instagram-youtube-x-at-once", "ai-captions-hooks-hashtags"],
-    updated: UPDATED,
+    updated: REVISED,
   },
 ];
 

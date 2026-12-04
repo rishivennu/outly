@@ -82,7 +82,11 @@ describe("R1351 load shedding under heap pressure", () => {
     expect(shedPlan(sweepPlan(at(0), true)).core).toBe(true);
   });
   test("readHeap gives whole MB with the heap inside its limit (or null where the runtime has no stats)", () => {
+    // The runtime reports the heap as it stood after its last collection, which can be under half a MB in a fresh test
+    // process and would round to 0. Hold a few MB so the reading is a real one.
+    const held = Array.from({ length: 200_000 }, (_, i) => `heap ${i}`);
     const r = readHeap();
+    expect(held).toHaveLength(200_000);
     if (r === null) return;
     expect(Number.isInteger(r.heap) && Number.isInteger(r.limit) && Number.isInteger(r.rss)).toBe(true);
     expect(r.limit).toBeGreaterThan(0);

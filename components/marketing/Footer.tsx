@@ -17,8 +17,13 @@ import { useBeta } from "./BetaContext";
 import { StoreBadges } from "./StoreBadges";
 
 /**
- * R1303: four short groups instead of two long columns, so the lists sit side by side at about the same height and
+ * R1303: short groups instead of two long columns, so the lists sit side by side at about the same height and
  * each heading names what is under it. "Legal" also carries the cookie settings button (rendered after its links).
+ *
+ * R1367: five groups. Features, Pricing and Integrations are pages now, so the Product group links the pages (the
+ * landing sections they replace are still on the home page); "Solutions" lists the pages written for each kind of
+ * reader (the paths are lib/marketing/product-pages.ts SOLUTION_PAGES, typed here because this is a client file and
+ * that one is long; tests/round-1367 holds the two together); Company gained About.
  *
  * R1358: a link with a `page` goes to that page while the admin has it on (`gate`, a page id in lib/landing.ts),
  * and falls back to its landing section otherwise. "Compare" is the one such link: /compare when the comparison
@@ -28,12 +33,20 @@ const COLUMNS: { title: string; links: { href: string; label: string; page?: str
   {
     title: "Product",
     links: [
-      { href: "/#why-outlly", label: "Why Outlly" },
-      { href: "/#how", label: "How it works" },
-      { href: "/#features", label: "Features" },
-      { href: "/#platforms", label: "Platforms" },
+      { href: "/features", label: "Features" },
+      { href: "/integrations", label: "Integrations" },
+      { href: "/pricing", label: "Pricing" },
       { href: "/#compare", label: "Compare", page: "/compare", gate: "versus" },
-      { href: "/#pricing", label: "Pricing" },
+      { href: "/#how", label: "How it works" },
+      { href: "/#why-outlly", label: "Why Outlly" },
+    ],
+  },
+  {
+    title: "Solutions",
+    links: [
+      { href: "/for/creators", label: "For creators" },
+      { href: "/for/small-business", label: "For small businesses" },
+      { href: "/for/agencies", label: "For agencies" },
     ],
   },
   {
@@ -50,6 +63,7 @@ const COLUMNS: { title: string; links: { href: string; label: string; page?: str
     title: "Company",
     links: [
       { href: "/partners", label: "Partner With Us" },
+      { href: "/about", label: "About" },
       { href: "/blog", label: "Blog" },
       { href: "/changelog", label: "Changelog" },
     ],
@@ -73,7 +87,7 @@ const PLATFORMS = [
 
 /**
  * Footer as one rounded card: a short pitch with the right next step (Dashboard when signed
- * in), four short link groups side by side, the three destinations, and the wordmark set huge as a sign-off.
+ * in), five short link groups side by side, the three destinations, and the wordmark set huge as a sign-off.
  * Every item is a real link; nothing points at "#".
  *
  * `hide` (R1358): the sections and pages the admin switched off, read on the server by the marketing layout, the
@@ -98,13 +112,13 @@ export function MarketingFooter({ hide }: { hide?: readonly string[] } = {}) {
   return (
     <footer className="px-3 pb-3 pt-6 sm:px-6 sm:pb-6">
       <Reveal fx="footer" y={48} className="footer-card relative mx-auto max-w-[1240px] overflow-clip rounded-[32px] sm:rounded-[40px]">
-        {/* Tablets: the pitch across the top, the four groups in a row under it. From 1024px the pitch takes the first,
-            wider column (room for its button) and the groups share the rest evenly. */}
-        <div className="relative grid gap-10 px-6 pb-8 pt-10 sm:px-10 sm:pt-14 md:grid-cols-4 md:gap-6 lg:grid-cols-[2.4fr_repeat(4,minmax(0,1fr))]">
-          <div className="md:col-span-4 lg:col-span-1">
+        {/* R1367, five groups: phones two to a row; tablets three; from 1024px all five in a row under the pitch; from
+            1280px the pitch takes the first, wider column (room for its button) and the groups share the rest evenly. */}
+        <div className="relative grid gap-10 px-6 pb-8 pt-10 sm:px-10 sm:pt-14 md:grid-cols-3 md:gap-x-6 lg:grid-cols-5 xl:grid-cols-[2fr_repeat(5,minmax(0,1fr))] xl:gap-6">
+          <div className="md:col-span-3 lg:col-span-5 xl:col-span-1">
             <OutlyLogo size={28} className="text-[20px]" />
             <p className="ft-body mt-4 max-w-sm text-base leading-relaxed text-foreground/75">
-              Upload once. Publish to Reels, Shorts and X. See exactly what happened to each one.
+              Create, adapt, publish and understand your content across platforms, all from one place.
             </p>
             <Link
               href={signedIn ? "/home" : waitlist ? joinHref(pathname) : "/signup"}

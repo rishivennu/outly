@@ -36,7 +36,8 @@ describe("R1360 brand profiles in sameAs", () => {
     const [org, site] = ld["@graph"] as [{ sameAs?: string[] }, { sameAs?: string[] }];
     expect(org.sameAs).toEqual([...SOCIAL_PROFILES]);
     expect(site.sameAs).toBeUndefined();
-    expect(read("app/(marketing)/page.tsx")).toContain("<JsonLd data={siteJsonLd(siteUrl())} />");
+    // R1367: written once by the marketing layout, for every public page
+    expect(read("app/(marketing)/layout.tsx")).toContain("<JsonLd data={siteJsonLd(siteUrl())} />");
   });
 
   test("the listings notes say what exists and do not send anyone to a directory that will refuse the site", () => {

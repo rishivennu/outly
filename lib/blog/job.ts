@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { getConfig } from "../settings";
+import { livePages, type PageGroup } from "../marketing/public-pages";
 import { adminEvent } from "../admin/route";
 import { dayDiff, isDay, type BlogConfig } from "./config";
 import { BlogLlmError } from "./llm";
@@ -51,9 +52,24 @@ export const STATIC_LINKS: { href: string; label: string }[] = [
   { href: "/blog", label: "Outlly blog" },
 ];
 
+/**
+ * R1367: the pages with a URL of their own (the feature pages, who it is for, pricing, integrations, the guides,
+ * about and the comparison index), read from the one page list after the admin's page switches, so an article is
+ * never offered a link to a page that is switched off. The landing sections above stay: older articles link to them.
+ */
+const LINK_GROUPS: readonly PageGroup[] = ["core", "feature", "solution", "guide"];
+const LINK_EXTRA: readonly string[] = ["/about", "/compare"];
+export async function pageLinks(): Promise<{ href: string; label: string }[]> {
+  const have = new Set(STATIC_LINKS.map((l) => l.href));
+  const pages = await livePages().catch(() => []);
+  return pages
+    .filter((p) => !have.has(p.path) && (LINK_GROUPS.includes(p.group) || LINK_EXTRA.includes(p.path)))
+    .map((p) => ({ href: p.path, label: p.group === "guide" || /outlly/i.test(p.label) ? p.label : `Outlly ${p.label}` }));
+}
+
 export async function allowedLinks(exceptPostId?: string) {
   const posts = await db.blogPost.findMany({ where: { status: "published", ...(exceptPostId ? { id: { not: exceptPostId } } : {}) }, select: { slug: true, title: true }, orderBy: { publishedAt: "desc" }, take: 60 });
-  return [...STATIC_LINKS, ...posts.map((p) => ({ href: `/blog/${p.slug}`, label: p.title }))];
+  return [...STATIC_LINKS, ...(await pageLinks()), ...posts.map((p) => ({ href: `/blog/${p.slug}`, label: p.title }))];
 }
 
 export class JobError extends Error {

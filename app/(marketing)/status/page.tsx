@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { PageHead, Shell } from "@/components/marketing/bits";
 import { db } from "@/lib/db";
@@ -7,7 +8,9 @@ export const metadata: Metadata = {
   title: "Status",
   description: "Whether Outlly is up right now, checked live, with links to the status pages of the platforms Outlly publishes to.",
   alternates: { canonical: "/status" },
-  openGraph: { title: "Status · Outlly", description: "Whether Outlly is up right now.", url: "/status" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Status · Outlly", description: "Whether Outlly is up right now.", url: "/status", images: [ogImage("/status")] },
+  twitter: { card: "summary_large_image", title: "Status · Outlly", description: "Whether Outlly is up right now.", images: [ogImagePath("/status")] },
 };
 
 // Checked again at most once a minute, so a busy status page can't load the database.

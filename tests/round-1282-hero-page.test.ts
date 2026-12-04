@@ -213,6 +213,8 @@ describe("R1282 nav, footer and sitemap", () => {
     expect(footer).toContain('title: "Company",\n    links: [\n      { href: "/partners", label: "Partner With Us" },');
   });
   test("sitemap has /partners monthly at 0.7", () => {
-    expect(sitemap).toContain('{ url: `${BASE}/partners`, lastModified: now, changeFrequency: "monthly", priority: 0.7 }');
+    // R1367: the sitemap is built from the page list, so the row lives there now.
+    expect(sitemap).toContain("(await livePages())");
+    expect(read("lib/marketing/page-registry.ts")).toMatch(/\{ path: "\/partners", [^\n]*changefreq: "monthly", priority: 0\.7 \},/);
   });
 });

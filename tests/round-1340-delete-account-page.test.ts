@@ -35,7 +35,9 @@ describe("R1340 public account-deletion page", () => {
       expect(line).toContain('"/delete-account"');
     }
     expect(middleware).not.toMatch(/NOINDEX = \[[^\]]*"\/delete-account"/);
-    expect(read("app/sitemap.ts")).toContain("${BASE}/delete-account");
+    // R1367: the sitemap is built from the page list, so the row lives there now.
+    expect(read("app/sitemap.ts")).toContain("(await livePages())");
+    expect(read("lib/marketing/page-registry.ts")).toContain('{ path: "/delete-account", label: "Delete your account", group: "legal"');
     expect(read("components/marketing/Footer.tsx")).toContain('{ href: "/delete-account", label: "Delete account" }');
     expect(read("app/(marketing)/privacy/page.tsx")).toContain('<a href="/delete-account">outlly.com/delete-account</a>');
   });

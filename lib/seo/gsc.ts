@@ -1,0 +1,108 @@
+import { createSign } from "node:crypto";
+
+/**
+ * R1370: Google Search Console through a service account (no consent screen, no refresh token that expires).
+ * The account's email is added as a user on the property; the key JSON lives in GSC_SERVICE_ACCOUNT_JSON.
+ */
+export const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+export const TOKEN_URL = "https://oauth2.googleapis.com/token";
+export const GSC_CACHE_MS = 6 * 60 * 60_000;
+const TIMEOUT_MS = 8_000;
+
+export type ServiceAccount = { client_email: string; private_key: string };
+export type GscConfig = { ok: true; account: ServiceAccount; site: string } | { ok: false; missing: string[]; problem?: string };
+
+export function gscConfig(e: NodeJS.ProcessEnv = process.env): GscConfig {
+  const raw = e.GSC_SERVICE_ACCOUNT_JSON?.trim() ?? "";
+  const site = e.GSC_SITE_URL?.trim() ?? "";
+  const missing = [!raw && "GSC_SERVICE_ACCOUNT_JSON", !site && "GSC_SITE_URL"].filter((x): x is string => !!x);
+  if (missing.length) return { ok: false, missing };
+  try {
+    const j = JSON.parse(raw) as Partial<ServiceAccount>;
+    if (!j.client_email || !j.private_key) return { ok: false, missing: [], problem: "GSC_SERVICE_ACCOUNT_JSON has no client_email or private_key. Paste the whole key file Google gave you." };
+    return { ok: true, account: { client_email: j.client_email, private_key: j.private_key.replace(/\\n/g, "\n") }, site };
+  } catch {
+    return { ok: false, missing: [], problem: "GSC_SERVICE_ACCOUNT_JSON is not valid JSON. Paste the key file as one value, without changes." };
+  }
+}
+
+const b64url = (v: string | Buffer) => Buffer.from(v).toString("base64url");
+
+/** The signed assertion Google trades for an access token (RFC 7523 JWT bearer grant). */
+export function buildJwt(account: ServiceAccount, nowSec = Math.floor(Date.now() / 1000)): string {
+  const head = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = b64url(JSON.stringify({ iss: account.client_email, scope: GSC_SCOPE, aud: TOKEN_URL, iat: nowSec, exp: nowSec + 3600 }));
+  const sig = createSign("RSA-SHA256").update(`${head}.${claims}`).sign(account.private_key);
+  return `${head}.${claims}.${b64url(sig)}`;
+}
+
+export const tokenRequest = (jwt: string) => ({
+  url: TOKEN_URL,
+  init: { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }).toString() },
+});
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+/** 28 full days ending yesterday (UTC). Search Console data runs two to three days behind, so the last days fill in later. */
+export function range28(now = new Date()) {
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1));
+  const start = new Date(end.getTime() - 27 * 86_400_000);
+  return { startDate: ymd(start), endDate: ymd(end) };
+}
+
+export function queryRequest(site: string, token: string, dimension: "" | "query" | "page", now = new Date()) {
+  const body = { ...range28(now), ...(dimension ? { dimensions: [dimension], rowLimit: 10 } : {}), dataState: "final" };
+  return {
+    url: `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`,
+    init: { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) },
+  };
+}
+
+export type GscRow = { key: string; clicks: number; impressions: number; ctr: number; position: number };
+export type GscReport = { range: { startDate: string; endDate: string }; totals: Omit<GscRow, "key">; queries: GscRow[]; pages: GscRow[] };
+export type GscCache = { fetchedAt: string; report?: GscReport; error?: string; errorAt?: string };
+
+type ApiRow = { keys?: string[]; clicks?: number; impressions?: number; ctr?: number; position?: number };
+const row = (r: ApiRow): GscRow => ({ key: r.keys?.[0] ?? "", clicks: r.clicks ?? 0, impressions: r.impressions ?? 0, ctr: r.ctr ?? 0, position: r.position ?? 0 });
+
+export class GscError extends Error {}
+
+function plain(status: number, where: "token" | "query"): string {
+  if (where === "token") return status === 400 || status === 401 ? "Google refused the service account key. Create a new key for the account and update GSC_SERVICE_ACCOUNT_JSON." : `Google's sign-in service answered ${status}. Try again later.`;
+  if (status === 403) return "The service account has no access to this property. In Search Console, open Settings, Users and permissions, and add the service account's email as a user.";
+  if (status === 404) return "Search Console has no property by that name. GSC_SITE_URL must match the property exactly, for example sc-domain:outlly.com or https://www.outlly.com/.";
+  if (status === 429) return "Search Console's quota is used up for now. Try again in an hour.";
+  return `Search Console answered ${status}. Try again later.`;
+}
+
+async function call(url: string, init: RequestInit, fetcher: typeof fetch, where: "token" | "query") {
+  let r: Response;
+  try {
+    r = await fetcher(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    throw new GscError(where === "token" ? "Couldn't reach Google's sign-in service from the server." : "Search Console did not answer in time. Try again later.");
+  }
+  if (!r.ok) throw new GscError(plain(r.status, where));
+  return (await r.json().catch(() => ({}))) as Record<string, unknown>;
+}
+
+export async function fetchReport(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date()): Promise<GscReport> {
+  let jwt: string;
+  try {
+    jwt = buildJwt(cfg.account, Math.floor(now.getTime() / 1000));
+  } catch {
+    throw new GscError("The private key in GSC_SERVICE_ACCOUNT_JSON could not be read.");
+  }
+  const t = tokenRequest(jwt);
+  const tok = await call(t.url, t.init, fetcher, "token");
+  const token = typeof tok.access_token === "string" ? tok.access_token : "";
+  if (!token) throw new GscError("Google sent no access token.");
+  const ask = async (d: "" | "query" | "page") => {
+    const q = queryRequest(cfg.site, token, d, now);
+    return ((await call(q.url, q.init, fetcher, "query")).rows as ApiRow[] | undefined) ?? [];
+  };
+  const totals = (await ask(""))[0] ?? {};
+  const queries = await ask("query");
+  const pages = await ask("page");
+  const { key: _k, ...t0 } = row(totals);
+  return { range: range28(now), totals: t0, queries: queries.map(row), pages: pages.map(row) };
+}

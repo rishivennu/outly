@@ -48,9 +48,15 @@ describe("1137 waitlist on: the landing page stays up", () => {
     expect((await hit("/", true)).wl).toBe("1");
   });
   test("section aliases still land on the home page sections", async () => {
-    const r = await hit("/pricing", true);
+    // R1367: /pricing and /features are pages of their own now; /faq is the alias that is left.
+    const r = await hit("/faq", true);
     expect(r.status).toBe(308);
-    expect(r.to).toMatch(/\/#pricing$/);
+    expect(r.to).toMatch(/\/#faq$/);
+    for (const p of ["/pricing", "/features", "/features/ai-shorts-clipper", "/for/creators", "/integrations", "/about"]) {
+      const open = await hit(p, true);
+      expect(open.to).toBeNull();
+      expect(open.next).toBe(true);
+    }
   });
   test("sign-up and the studio stay closed to strangers", async () => {
     expect((await hit("/signup", true)).to).toMatch(/\/waitlist$/);

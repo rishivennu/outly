@@ -63,6 +63,7 @@ const rubik = Rubik({ subsets: ["latin"], variable: "--font-rubik", display: "sw
 const spaceMono = Space_Mono({ subsets: ["latin"], weight: ["400", "700"], style: ["normal", "italic"], variable: "--font-spacemono", display: "swap", preload: false });
 
 import { themeCss } from "@/lib/theme-css";
+import { SHORT_DESCRIPTION, TAGLINE } from "@/lib/marketing/product";
 
 // R1215: per request, because the iOS status bar style follows the saved theme (see iosStatusBarStyle). The layout
 // already reads headers() and cookies() for every request, so this costs nothing extra.
@@ -70,8 +71,9 @@ export async function generateMetadata(): Promise<Metadata> {
   const theme = (await cookies()).get(THEME_COOKIE)?.value;
   return {
   metadataBase: new URL(siteUrl()), // R1355: the real site when APP_URL is missing at build time, never localhost
-  title: { default: "Outlly · Create once. Publish everywhere.", template: "%s · Outlly" },
-  description: "Upload one video, let AI tailor it for Instagram Reels, YouTube Shorts and X, then publish and track every destination from one creative workspace.",
+  // R1367: the default for a page with no title or description of its own says what Outlly is, in the same words as everywhere else.
+  title: { default: `Outlly: ${TAGLINE}`, template: "%s · Outlly" },
+  description: SHORT_DESCRIPTION,
   openGraph: { title: "Outlly", description: "Your content deserves to be everywhere.", type: "website" },
   // Google Search Console ownership tag. Set GOOGLE_SITE_VERIFICATION in Vercel to the content="..." value only.
   // Copyright notice in the page head; the visible one sits in the footer.

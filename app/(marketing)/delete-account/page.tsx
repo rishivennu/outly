@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { DeleteAccountRequest } from "@/components/account/DeleteAccountRequest";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 
@@ -6,7 +7,9 @@ export const metadata: Metadata = {
   title: "Delete your account",
   description: "Delete your Outlly account and everything in it from this page, from Settings, or from the Android app. What goes, what is kept and why, and how long it takes.",
   alternates: { canonical: "/delete-account" },
-  openGraph: { title: "Delete your account · Outlly", description: "Delete your Outlly account and everything in it. What goes, what is kept, how long it takes.", url: "/delete-account" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Delete your account · Outlly", description: "Delete your Outlly account and everything in it. What goes, what is kept, how long it takes.", url: "/delete-account", images: [ogImage("/delete-account")] },
+  twitter: { card: "summary_large_image", title: "Delete your account · Outlly", description: "Delete your Outlly account and everything in it. What goes, what is kept, how long it takes.", images: [ogImagePath("/delete-account")] },
 };
 
 /**

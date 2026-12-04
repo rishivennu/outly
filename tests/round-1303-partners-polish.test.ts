@@ -83,24 +83,27 @@ describe("R1303 tier cards: figure left, card right", () => {
   });
 });
 
-describe("R1303 footer: four short groups side by side", () => {
+describe("R1303 footer: short groups side by side (R1367: five of them)", () => {
   const cols = footer.split("const COLUMNS")[1].split("];")[0];
   const groups = [...cols.matchAll(/title: "([A-Za-z]+)",\s*links: \[([\s\S]*?)\]/g)].map((m) => ({ title: m[1], n: (m[2].match(/\{ href: "/g) ?? []).length }));
-  test("Product, Support, Company and Legal, none longer than six links, and every earlier link still present", () => {
-    expect(groups.map((g) => g.title)).toEqual(["Product", "Support", "Company", "Legal"]);
+  test("Product, Solutions, Support, Company and Legal, none longer than six links, and every earlier link still present", () => {
+    expect(groups.map((g) => g.title)).toEqual(["Product", "Solutions", "Support", "Company", "Legal"]);
     for (const g of groups) expect(g.n).toBeLessThanOrEqual(6);
     expect(Math.max(...groups.map((g) => g.n)) - Math.min(...groups.map((g) => g.n))).toBeLessThanOrEqual(3);
-    for (const href of ["/#why-outlly", "/#how", "/#features", "/#platforms", "/#compare", "/#pricing", "/#faq", "/help", "/contact", "/partners", "/privacy", "/terms", "/security", "/delete-account", "/status", "/blog", "/changelog", "/guides"]) {
+    // R1367: Features, Platforms and Pricing became pages (/features, /integrations, /pricing), so the footer links
+    // the pages instead of the landing sections; the three "who it is for" pages and About are new.
+    for (const href of ["/#why-outlly", "/#how", "/features", "/integrations", "/#compare", "/pricing", "/for/creators", "/for/small-business", "/for/agencies", "/#faq", "/help", "/contact", "/partners", "/about", "/privacy", "/terms", "/security", "/delete-account", "/status", "/blog", "/changelog", "/guides"]) {
       expect(cols).toContain(`{ href: "${href}",`);
     }
-    expect((cols.match(/\{ href: "/g) ?? []).length).toBe(18); // R1340: Legal gained "Delete account" (Google Play's public deletion URL); R1355: Support gained "Guides"
+    for (const gone of ["/#features", "/#platforms", "/#pricing"]) expect(cols).not.toContain(`{ href: "${gone}",`);
+    expect((cols.match(/\{ href: "/g) ?? []).length).toBe(22); // R1340: Legal gained "Delete account"; R1355: Support gained "Guides"; R1367: Solutions (3) and About
   });
   test("cookie settings sits under Legal; the groups stay 2x2 on phones, a row on tablets, beside the pitch from 1024px", () => {
     expect(footer).toContain('{col.title === "Legal" && (');
     expect(footer).not.toContain('col.title === "Company"');
     expect(footer).toContain('<div className="grid grid-cols-2 gap-x-6 gap-y-10 md:contents">');
-    expect(footer).toContain("md:grid-cols-4 md:gap-6 lg:grid-cols-[2.4fr_repeat(4,minmax(0,1fr))]");
-    expect(footer).toContain('<div className="md:col-span-4 lg:col-span-1">');
+    expect(footer).toContain("md:grid-cols-3 md:gap-x-6 lg:grid-cols-5 xl:grid-cols-[2fr_repeat(5,minmax(0,1fr))] xl:gap-6");
+    expect(footer).toContain('<div className="md:col-span-3 lg:col-span-5 xl:col-span-1">');
     expect(footer).toContain('className="footer-link min-h-11 min-w-11 text-[15px]');
   });
 });

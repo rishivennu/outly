@@ -51,7 +51,35 @@ export interface BlogConfig {
 
 export const BLOG_CATEGORIES_DEFAULT = ["Content Strategy", "Growth", "Scheduling & Workflow", "Captions & Copy", "Analytics", "Monetisation", "Creator Life"];
 
+/**
+ * R1367: each line says only what works today and links to the feature's own page. The lines before named seven
+ * platforms and "every platform in one view"; publishing is supported to Instagram Reels, YouTube Shorts and X, and
+ * analytics cover the Reels and Shorts published through Outlly.
+ */
 export const BLOG_FEATURES_DEFAULT: BlogFeatureRef[] = [
+  { id: "scheduler", name: "Scheduler", helpsWith: "posting the same video to Instagram Reels, YouTube Shorts and X from one place, now or at a set time", href: "/features/social-media-scheduler" },
+  { id: "captions", name: "AI captions", helpsWith: "turning a rough idea into a caption and hashtags sized for each platform", href: "/features/ai-caption-generator" },
+  { id: "subtitles", name: "Caption Studio", helpsWith: "turning speech into accurate, styled subtitles for short videos", href: "/features/ai-content-creation" },
+  { id: "clipper", name: "Clip cutter", helpsWith: "cutting a long recording into vertical clips", href: "/features/ai-shorts-clipper" },
+  { id: "analytics", name: "Analytics", helpsWith: "seeing how each Reel and Short published through Outlly performed", href: "/features/social-media-analytics" },
+  { id: "ideas", name: "Idea assistant", helpsWith: "getting out of a content rut with ideas based on what already worked", href: "/features/content-intelligence" },
+];
+
+/** The brand facts the writer may state without a source. The first is the product's one definition (lib/marketing/product.ts ENTITY_DEFINITION), word for word. */
+export const BLOG_BRAND_LINES_DEFAULT = [
+  "Outlly is an AI-powered content growth platform that helps creators, businesses and agencies create, adapt, publish, manage and understand social media content across supported platforms.",
+  "Outlly publishes to Instagram Reels and YouTube Shorts on every plan, and to X on paid plans.",
+  "Outlly is made by a small team in India.",
+];
+
+/*
+ * R1367: the lines this file shipped before, word for word. A saved blog setting stores the whole list, so changing
+ * the defaults above would never reach a site that saved its settings once, and the writer would keep stating seven
+ * platforms and "used by creators worldwide". upgradeBlogDefaults() runs when the setting is read (lib/settings.ts):
+ * a line that is still exactly the old default becomes today's default; a line an admin wrote is left alone.
+ * Nothing is written to the database.
+ */
+const RETIRED_FEATURES: BlogFeatureRef[] = [
   { id: "scheduler", name: "Cross-platform scheduler", helpsWith: "posting the same piece to Instagram, YouTube, X, TikTok, Facebook, Threads and LinkedIn from one place", href: "/#features" },
   { id: "captions", name: "AI captions", helpsWith: "turning a rough idea into platform-sized captions and hashtags", href: "/#features" },
   { id: "subtitles", name: "Caption Studio", helpsWith: "burning accurate, styled subtitles into short videos", href: "/#demo" },
@@ -59,6 +87,23 @@ export const BLOG_FEATURES_DEFAULT: BlogFeatureRef[] = [
   { id: "analytics", name: "Unified analytics", helpsWith: "seeing what performed across every platform in one view", href: "/#features" },
   { id: "ideas", name: "Idea assistant", helpsWith: "getting out of a content rut with ideas based on what already worked", href: "/#features" },
 ];
+const RETIRED_BRAND_LINES = [
+  "Outlly is a creator tool for planning, captioning, scheduling and measuring posts across social platforms.",
+  "Outlly is made by a small team in India and used by creators worldwide.",
+];
+
+export function upgradeBlogDefaults<T extends { featureRefs?: BlogFeatureRef[]; brandLines?: string[] }>(c: T): T {
+  const refs = Array.isArray(c.featureRefs) ? c.featureRefs : [];
+  const lines = Array.isArray(c.brandLines) ? c.brandLines : [];
+  const featureRefs = refs.map((f) => {
+    const old = RETIRED_FEATURES.find((r) => r.id === f.id);
+    const untouched = !!old && old.name === f.name && old.helpsWith === f.helpsWith && old.href === f.href;
+    return (untouched && BLOG_FEATURES_DEFAULT.find((d) => d.id === f.id)) || f;
+  });
+  const whole = lines.length === RETIRED_BRAND_LINES.length && lines.every((l, i) => l === RETIRED_BRAND_LINES[i]);
+  const brandLines = whole ? [...BLOG_BRAND_LINES_DEFAULT] : lines.map((l) => (l === RETIRED_BRAND_LINES[0] ? BLOG_BRAND_LINES_DEFAULT[0] : l === RETIRED_BRAND_LINES[1] ? BLOG_BRAND_LINES_DEFAULT[2] : l));
+  return { ...c, featureRefs, brandLines };
+}
 
 export const BLOG_DEFAULT: BlogConfig = {
   audience: "Independent creators and small teams who post on more than one social platform and run their own growth.",
@@ -69,7 +114,7 @@ export const BLOG_DEFAULT: BlogConfig = {
   categories: BLOG_CATEGORIES_DEFAULT,
   restrictedTopics: ["politics", "religion", "medical or legal advice", "get-rich-quick schemes", "competitor bashing", "buying followers or engagement"],
   featureRefs: BLOG_FEATURES_DEFAULT,
-  brandLines: ["Outlly is a creator tool for planning, captioning, scheduling and measuring posts across social platforms.", "Outlly is made by a small team in India and used by creators worldwide."],
+  brandLines: BLOG_BRAND_LINES_DEFAULT,
   author: "Outlly Team",
   schedule: { enabled: true, startTime: "06:00", readyBy: "08:00", perDay: 1, autoPublish: false },
   paused: false,

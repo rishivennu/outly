@@ -13,6 +13,9 @@ export const metadata: Metadata = {
   title: "Join the waitlist",
   description: "Plan, schedule and publish your posts to every platform from one place. Outlly lets creators in a few at a time; join to get your invite.",
   alternates: { canonical: "/waitlist" },
+  // R1367: kept out of search. With the waitlist off this address sends everyone to sign-up, and with it on the
+  // home page carries the same form; no page links here, so in the index it was a thin duplicate.
+  robots: { index: false, follow: true },
 };
 export const dynamic = "force-dynamic";
 

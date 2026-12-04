@@ -3,6 +3,7 @@ import { db } from "../db";
 import { cached } from "../cache";
 import { liveNow } from "../social/registry";
 import { trustFigures, type TrustCounts } from "./trust-core";
+import { publicLive } from "./product";
 
 const SAMPLE = "@sample.outly.test";
 
@@ -22,6 +23,6 @@ export function trustCounts() {
       db.postTarget.count({ where: { platformStatus: "published", practice: false, post: { user: { NOT: { email: { endsWith: SAMPLE } } } } } }),
       liveNow(),
     ]);
-    return { creators, posts, platforms: live.length };
+    return { creators, posts, platforms: publicLive(live).length };
   });
 }

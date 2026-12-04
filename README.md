@@ -1,8 +1,10 @@
 # Outlly
 
-One video. Every platform. Zero chaos.
+Outlly: The Content Growth Engine. Website: https://www.outlly.com
 
-Upload a video once, shape it for Instagram Reels, YouTube Shorts and X, then publish or schedule it everywhere.
+Outlly is an AI-powered content growth platform that helps creators, businesses and agencies create, adapt, publish, manage and understand social media content across supported platforms.
+
+You upload a video once. Outlly drafts the captions, adapts them for each platform, cuts short clips from long videos, schedules and publishes to Instagram Reels, YouTube Shorts and X, and shows how each post performed. What it does and does not do, feature by feature: [docs/feature-inventory.md](docs/feature-inventory.md) and https://www.outlly.com/features.
 
 Next.js 14 (App Router) · TypeScript · Tailwind · Radix/shadcn primitives · Framer Motion · Prisma · Supabase (Auth, Storage, Postgres) · Redis + BullMQ · FFmpeg (optional).
 

@@ -1,5 +1,6 @@
 import { cache } from "react";
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
@@ -47,8 +48,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     description: p.description,
     keywords: p.searches,
     alternates: { canonical: `/compare/${p.slug}` },
-    openGraph: { type: "article", title: p.title, description: p.description, url: `/compare/${p.slug}`, modifiedTime: new Date(c.lastVerified).toISOString(), section: "Comparisons" },
-    twitter: { card: "summary", title: p.title, description: p.description },
+    openGraph: { type: "article", siteName: "Outlly", title: p.title, description: p.description, url: `/compare/${p.slug}`, modifiedTime: new Date(c.lastVerified).toISOString(), section: "Comparisons", images: [ogImage(`/compare/${p.slug}`)] },
+    twitter: { card: "summary_large_image", title: p.title, description: p.description, images: [ogImagePath(`/compare/${p.slug}`)] },
     robots: { index: true, follow: true },
   };
 }

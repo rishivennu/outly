@@ -126,7 +126,7 @@ export function sizeAnswer(plans: readonly CopyPlan[]): string {
 
 export const CLIP_FAQ_Q = "What is a clip minute?";
 /** The same fact without numbers, for pages that quote no limits (/compare, /llms.txt). */
-export const CLIPS_PLAN_LINE = "Ready-to-post clips, cut from a long video, framed on the speaker and captioned on Outlly's servers, are on paid plans with a monthly allowance of video minutes. The free plan still finds the best moments and exports clips from the browser tab.";
+export const CLIPS_PLAN_LINE = "Ready-to-post clips, cut from a long video, framed on the speaker and captioned on Outlly's servers, are on paid plans with a monthly allowance of video minutes. The free plan still finds the moments worth posting and exports clips from the browser tab.";
 
 /** R1366: server clips are sold only while a visible plan has clip minutes (the renderer is on for this deployment). */
 export const clipsOn = (plans: readonly CopyPlan[]) => plans.some((p) => p.state !== "hidden" && (p.clipMinutes ?? 0) > 0);
@@ -138,7 +138,7 @@ export function clipAnswer(plans: readonly CopyPlan[]): string {
   const withClips = shown.filter((p) => (p.clipMinutes ?? 0) > 0);
   const each = and(withClips.map((p, i) => `${p.clipMinutes}${i === 0 ? " minutes" : ""} on ${p.name}`));
   const f = freePlan(shown);
-  const free = f && !(f.clipMinutes > 0) ? ` On ${f.name}, Outlly still finds the best moments and you export the clips from your browser tab.` : "";
+  const free = f && !(f.clipMinutes > 0) ? ` On ${f.name}, Outlly still finds the moments worth posting and you export the clips from your browser tab.` : "";
   return "Ready-to-post clips are made on Outlly's servers: cut from your long video, framed on the speaker, captions burned in, even while the tab is closed. "
     + "A clip minute is one minute of the long video you upload. Each video counts once, the first time it is made into clips, and edits and re-renders of those clips are free. "
     + `Each month you get ${each}.${free}`;
@@ -152,6 +152,12 @@ export function faqsFor<T extends Faq>(faqs: readonly T[], plans: readonly CopyP
   const a = sizeAnswer(plans);
   return [...faqs.map((f) => (f.a === SIZE_FAQ_A ? { ...f, a } : f)), ...extra];
 }
+
+/**
+ * R1367: a limit line as public pages print it. planLimits() says "unlimited" for a limit the plan does not set;
+ * public copy never uses that word (fair use still applies), so /pricing and /llms-full.txt say "no set limit on".
+ */
+export const publicLimit = (line: string) => line.replace(/^unlimited (.+)$/, (_, what: string) => `no set limit on ${what}`);
 
 /** Every limit a plan enforces, in words: what Pip may quote. The card text alone can be out of date or leave a number out. */
 export function planLimits(p: CopyPlan, clips = false): string[] {

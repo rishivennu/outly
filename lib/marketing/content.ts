@@ -5,9 +5,12 @@
  */
 import type { Platform } from "@/lib/domain";
 import type { IconName } from "@/components/brand/Icon3D";
+import { PRODUCT_QA, TAGLINE } from "./product";
 
 export const HERO = {
-  eyebrow: "One upload · three destinations",
+  // R1367: the positioning line (lib/marketing/product.ts TAGLINE), so the first words a visitor and a crawler read
+  // are what Outlly is. The headline under it is unchanged.
+  eyebrow: TAGLINE,
   h1: "Your content deserves to be everywhere.",
   sub: "Upload once. Let AI tailor your content for every platform. Publish and track everything from one creative workspace.",
   primary: { label: "Start creating free", href: "/signup" },
@@ -187,7 +190,7 @@ export const GROWTH_BLOCKS: GrowthBlock[] = [
     id: "adapt",
     name: "Smart Content Adaptation",
     title: "One idea. Multiple ways to connect.",
-    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts work on Instagram today, and text posts are next.",
+    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts work on Instagram today.",
     icon: "auto-format",
     bullets: [
       { label: "Video adaptations" },
@@ -242,7 +245,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Instagram",
     format: "Reels",
     blurb: "Vertical video with a caption and hashtag set tuned for discovery.",
-    needs: "Needs a professional (Business or Creator) Instagram account linked to a Facebook Page.",
+    needs: "Needs a professional (Business or Creator) Instagram account. You sign in with Instagram; no Facebook Page is needed.",
     specs: ["9:16 vertical", "2,200-char caption", "Up to 30 hashtags"],
   },
   {
@@ -258,7 +261,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "X",
     format: "Posts",
     blurb: "A short hook that reads well on its own, with the video attached.",
-    needs: "Needs an X developer app on a tier that permits media upload and posting.",
+    needs: "Needs an X account and a paid Outlly plan.",
     specs: ["Video attached", "280-char post", "Up to 2:20"],
   },
   {
@@ -266,7 +269,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "TikTok",
     format: "Videos",
     blurb: "Uploaded straight to your profile with the caption and privacy setting you pick.",
-    needs: "Needs a TikTok developer app approved for the Content Posting API.",
+    needs: "Needs a TikTok account. Access depends on TikTok's approval of the Outlly app.",
     specs: ["9:16 vertical", "Up to 10 minutes", "2,200-char caption"],
   },
   {
@@ -274,7 +277,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Threads",
     format: "Posts",
     blurb: "A conversational post with the video attached, written to start replies.",
-    needs: "Needs a Threads profile and a Meta app with Threads publishing access.",
+    needs: "Needs a Threads profile. Access depends on Meta's approval of the Outlly app.",
     specs: ["Video attached", "500-char post", "Up to 5 minutes"],
   },
   {
@@ -282,7 +285,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Facebook",
     format: "Reels",
     blurb: "Published as a Reel on the Facebook Page you manage, with its own description.",
-    needs: "Needs a Facebook Page you manage and a Meta app approved for Page publishing.",
+    needs: "Needs a Facebook Page you manage. Access depends on Meta's approval of the Outlly app.",
     specs: ["9:16 vertical", "Up to 90 seconds", "Pages only"],
   },
   {
@@ -290,7 +293,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "LinkedIn",
     format: "Video posts",
     blurb: "A native video post that leads with the lesson, for your professional network.",
-    needs: "Needs a LinkedIn app with the Share on LinkedIn product enabled.",
+    needs: "Needs a LinkedIn account. Access depends on LinkedIn's approval of the Outlly app.",
     specs: ["Video attached", "3,000-char post", "Up to 10 minutes"],
   },
 ];
@@ -312,18 +315,30 @@ export const SIZE_FAQ_Q = "Is there a limit on how big my video can be?";
 // R1353: "a storage total" was not true of every plan (Free on the auto policy counts monthly uploads, not storage).
 export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a limit on how much you can upload, and the pricing section shows each plan's limits. Paid plans raise them.";
 
+/**
+ * R1367: three answers that had gone stale are rewritten against the code. Publishing never needed the visitor to
+ * own a developer app; Instagram connects through Instagram's own login (lib/social/instagram.ts), so no Facebook
+ * Page is involved; X runs through Outlly's own app on paid plans (lib/billing/entitlements.ts), not through "the
+ * developer app you connect". The help-centre rows seeded from the old text are moved to these by lib/support/faq.ts.
+ */
+export const PUBLISH_FAQ_A = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts and X are supported today. Other platforms open as each one approves the Outlly app, and the integrations page shows what is open.";
+export const INSTAGRAM_FAQ_A = "A professional Instagram account: Business or Creator. Switching is free in Instagram's settings. You connect it by signing in with Instagram, and no Facebook Page is needed. Meta's API does not publish to personal profiles, so a personal account cannot be a destination.";
+export const X_FAQ_A = "X is on paid plans, with a monthly number of X posts that the pricing page shows for each plan. You connect by signing in with X. A post to X always carries a video of up to 140 seconds, and X gives Outlly no post numbers, so X posts show no analytics.";
+
 export const FAQS: Faq[] = [
+  // R1367: the definition first, word for word the one in lib/marketing/product.ts, so the home page says what Outlly is in text a crawler can quote.
+  { q: PRODUCT_QA[0].q, a: PRODUCT_QA[0].a },
   {
     q: "Can Outlly really publish for me, or does it just remind me to post?",
-    a: "It publishes through each platform's official API. For that to work, a developer app has to exist for each platform and be approved for the permissions that posting needs, which is a review process run by Meta, Google and X, not by us. Until an app is approved and your account is connected, a destination cannot be published to.",
+    a: PUBLISH_FAQ_A,
   },
   {
     q: "What do I need on the Instagram side?",
-    a: "A professional Instagram account (Business or Creator) linked to a Facebook Page. Meta's Content Publishing API does not publish to personal profiles, so a personal account cannot be a destination.",
+    a: INSTAGRAM_FAQ_A,
   },
   {
     q: "What about X?",
-    a: "X's API is tiered, and video upload plus posting sits on the paid tiers. Whether X works for you depends on the access level of the developer app you connect. Rate limits on your tier apply to Outlly the same way they apply to any other client.",
+    a: X_FAQ_A,
   },
   {
     q: "Where do my uploads live?",
@@ -350,7 +365,7 @@ export const FAQS: Faq[] = [
  */
 export const PRICING_NOTE = "Outlly is free to use right now. Paid plans are not on sale yet and we have not set their prices. When we do, you will see them here before anything changes for you.";
 /** The pricing section's line once a paid plan is on sale (components/marketing/Pricing.tsx), and Pip's too. */
-export const PRICING_PAID_NOTE = "Start on Free and upgrade when you need more. Your first payment comes with a 30-day money-back guarantee you claim yourself from Billing, and nothing renews on its own. Invoices land in your inbox the moment you pay.";
+export const PRICING_PAID_NOTE = "Start on Free and upgrade when you need more. Your first payment comes with a 30-day money-back guarantee you claim yourself from Billing, and nothing renews unless you switch auto-renew on in Billing. Invoices land in your inbox the moment you pay.";
 
 export const FINAL_CTA = {
   title: "One video. Three destinations. One afternoon back.",

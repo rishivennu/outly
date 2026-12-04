@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { Shell } from "@/components/marketing/bits";
@@ -33,8 +34,9 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: page > 1 ? `${cat.name} articles, page ${page}` : `${cat.name} articles`,
     description: lead(cat.name),
     alternates: { canonical: pageHref(path, { page }) },
-    openGraph: { title: `${cat.name} articles · Outlly`, description: lead(cat.name), url: path, type: "website" },
-    twitter: { card: "summary", title: `${cat.name} articles · Outlly`, description: lead(cat.name) },
+    // R1367: a topic page shares the blog's picture.
+    openGraph: { title: `${cat.name} articles · Outlly`, description: lead(cat.name), url: path, type: "website", siteName: "Outlly", images: [ogImage("/blog")] },
+    twitter: { card: "summary_large_image", title: `${cat.name} articles · Outlly`, description: lead(cat.name), images: [ogImagePath("/blog")] },
   };
 }
 

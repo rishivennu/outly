@@ -2,7 +2,8 @@ import "server-only";
 import { FEATURES, HERO, PLATFORM_PITCH } from "../marketing/content";
 import { pricingBrief } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
-import { PLATFORMS, PLATFORM_META } from "../domain";
+import { PLATFORMS, PLATFORM_META, type Platform } from "../domain";
+import { publicLive } from "../marketing/product";
 import { liveNow } from "../social/registry";
 import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, MIN_SOURCE_SEC } from "../clipper/settings-core";
 import { BROWSER_MAX_SEC } from "../clipper/executor-core";
@@ -35,7 +36,10 @@ export const INTELLIGENCE_BRIEF = [
  * their limits follow the plan rows, never a static list.
  */
 export async function productBrief() {
-  const [live, plans] = await Promise.all([liveNow().catch(() => [] as string[]), copyPlans()]);
+  const [keyed, plans] = await Promise.all([liveNow().catch(() => [] as Platform[]), copyPlans()]);
+  // R1367: "live" is what every account can use (publicLive), the rule the landing page and the feature pages use. A
+  // platform whose keys are saved but whose approval is not confirmed is "not live yet" here too.
+  const live = publicLive(keyed);
   const soon = PLATFORMS.filter((p) => !live.includes(p)).map((p) => PLATFORM_META[p].name);
   return [
     `Outlly: ${HERO.sub}`,

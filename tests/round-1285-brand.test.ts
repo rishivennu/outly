@@ -165,7 +165,7 @@ describe("every brand slot uses the system", () => {
   });
 
   test("no hand-typed lockups: the lowercase wordmark text lives only in the brand system", () => {
-    const allowed = new Set(["components/brand/Logo.tsx", "app/(marketing)/opengraph-image.tsx"]); // OG image: satori draws plain markup
+    const allowed = new Set(["components/brand/Logo.tsx", "app/(marketing)/opengraph-image.tsx", "lib/marketing/og-card-view.tsx"]); // OG images (R1367: one card for every page): satori draws plain markup
     const offenders = SOURCES.filter((f) => f.endsWith(".tsx") && !allowed.has(f) && />\s*outlly\s*</.test(src(f)));
     expect(offenders).toEqual([]);
   });

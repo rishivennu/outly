@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { json } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
@@ -20,6 +21,14 @@ const Body = z
 export const PUT = adminRoute("site", async (req) => {
   const b = Body.parse(await req.json());
   const landing = await saveConfig("landing", b);
+  // R1367: the sitemap is rebuilt every five minutes; a page switched off should leave it now, not then.
+  if (b.pages) {
+    try {
+      revalidatePath("/sitemap.xml");
+    } catch {
+      /* outside a request (tests): the next rebuild picks it up */
+    }
+  }
   return json({ landing });
 }, [60, 60_000]);
 

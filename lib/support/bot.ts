@@ -226,8 +226,19 @@ function small(q: string, lang: Lang): BotReply | null {
   return s && { answer: s.reply, confident: true, smalltalk: true, sources: [], wantsHuman: false, lang: s.lang };
 }
 
+/** Case, punctuation and spacing folded, so a question copied from the Help centre equals itself. */
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+
 export async function rank(q: string) {
   const faq = await listFaq();
+  // R1367: a question asked in the Help centre's own words is that entry. Without this, "What is Outlly?" had no
+  // answer: every word in it is a stop word, so there was nothing left to score.
+  const asked = plain(q);
+  const same = asked ? faq.find((f) => plain(f.question) === asked) : undefined;
+  if (same) {
+    const top = [same, ...faq.filter((f) => f.id !== same.id && f.category === same.category).slice(0, 2)].map((f, i) => ({ f, s: i ? 1 : 99 }));
+    return { top, best: top[0], confident: true };
+  }
   const own = words(q);
   // "twitter" -> "x", "insta" -> "instagram": the platform's own name, for the title comparison below
   const canon = own.map((w) => [...ALIAS].find((k) => SYN[k].some((v) => v === w || (w.length > 2 && v.startsWith(w)))) ?? w);

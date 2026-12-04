@@ -21,7 +21,7 @@ notably per-destination publish status and single-destination retry — the cell
 for all four, not `no`.
 
 Rows where Outlly is honestly behind are included on purpose: networks beyond Reels / Shorts / X
-(`no`), analytics (`partial`), unified inbox (`partial`: comments only, no DMs), team approval
+(`no`), analytics (`partial`), unified inbox (`partial`: comments, and direct messages for Instagram only), team approval
 workflows (`partial`), and, since 2026-12-03, all three in one plan (`partial`).
 
 Outlly's own column is read against the live plans, not from memory. On 2026-12-03 the free plan
@@ -188,3 +188,75 @@ Notes reworded because the old wording is no longer on the page (value unchanged
 - Hootsuite, free plan: the page says "Free 14-day trial"; "without a credit card" is not on it, so the clause is gone.
 
 Outlly's own column, corrected the same day: X is connected through Outlly's own app, so the note no longer says "the X developer app you connect"; AI captions are a monthly allowance, so the free plan note no longer says every limit is weekly.
+
+## R1369 (2026-12-04): Publer, OpusClip and one Hootsuite cell
+
+Pages read on 2026-12-04, rendered in a browser. Publer and OpusClip have a /compare page each but no column in
+the landing table (`PAGE_ONLY_COMPETITORS` in `lib/marketing/comparison.ts`), so the table and its admin switches
+did not change.
+
+### Hootsuite: one cell changed
+
+| Row | Was | Now | Quote | Page |
+|---|---|---|---|---|
+| Unified inbox and comment replies | yes, "on every plan" | partial | "Respond to messages from one inbox" is listed from the Standard plan up; the Essentials card lists AI drafting and core reports | <https://www.hootsuite.com/plans> |
+
+Hootsuite's `lastVerified` stays 2026-12-03: only the plans page was re-read, so the date is in the cell's note.
+
+### Publer (same 14 rows as the first four)
+
+Sources: <https://publer.com/pricing>, <https://publer.com/features/ai-assist>,
+<https://publer.com/features/analytics>, <https://publer.com/features/calendar-view>. The guessed URLs
+/features/inbox and /calendar-planner redirect to the home page, so Publer has no inbox feature page.
+
+- Reels and Shorts `yes`: "all post types including YT Shorts, IG Reels" (pricing).
+- X `partial`: "we can only support Twitter / X accounts on a paid subscription"; the free plan connects 3 social
+  accounts "(except X)". All three in one plan `partial` for the same reason.
+- AI `yes`: AI Assist (text, images, Brand Voice, platform-specific edits); "Unlimited AI prompts" on Business.
+  How the lower plans meter prompts was not read, so the cell follows the research and stays `yes`.
+- Per-platform variants `yes`: "Customize your post based on where you're posting to" (pricing).
+- Calendar `yes`: calendar view, drag and drop to reschedule.
+- Media library `partial`: "Media library" and "Unlimited media storage" are listed under paid features.
+- Per-destination retry `unknown`: not documented.
+- Analytics `partial`: insights and reports, best times, hashtag and competitor analysis are Business-plan items.
+- Free plan `yes`: "Free forever", 1 user, 3 social accounts except X, 10 scheduled posts per account.
+- Inbox `unknown`: no inbox on the pricing page or the feature menu; the only related line is AI Assist helping to
+  "respond to comments". It reads Unverified, never No.
+- Approvals `partial`: approval workflows are a paid feature; extra members are an add-on.
+- Networks beyond `yes`: Facebook, LinkedIn, TikTok, Pinterest, Threads, Bluesky, Mastodon, Google Business,
+  Telegram, WordPress. Also listed: bulk and CSV scheduling, recycling, RSS, first comments, link in bio.
+
+### OpusClip (its own clipping rows, `CLIP_ROWS`; no price row)
+
+Sources: <https://www.opus.pro/pricing>, <https://help.opus.pro>.
+
+The legend is applied the same way to both columns: a feature listed from a paid plan only is `partial`.
+
+| Row | Outlly | OpusClip | OpusClip evidence |
+|---|---|---|---|
+| Long-video import (file, URL) | partial (file upload only) | yes | local file up to 10 GB (30 GB Pro), public MP4 link on Pro, YouTube auto import |
+| AI clip finding | yes | yes | ClipAnything, topic search, prompt to clip (help centre) |
+| Virality score | no | partial | "AI clipping with Virality Score" from Starter |
+| Animated captions | partial (three styles, whole lines) | yes | animated captions in 20+ languages, emoji and keyword highlight |
+| Auto reframe to 9:16 | yes | yes | 9:16 on Free; Pro adds 1:1, 16:9, moving-object tracking |
+| In-app editor | yes | partial | editor, B-roll, filler and silence removal from Starter; Free says "No editing" |
+| Posts to Instagram Reels | yes | partial | "Auto post to YouTube Shorts, TikTok, IG Reels, or download" from Starter |
+| Posts to YouTube Shorts | yes | partial | same line |
+| Publishes to X | partial (paid plans) | unknown | X not named in the lines read |
+| Comment inbox | yes (comments, and direct messages for Instagram only) | unknown | none listed on pricing or help pages |
+| Clip analytics | partial (Instagram and YouTube, none for X) | unknown | a "Clip analytics" line exists; the tier could not be read |
+| Free plan | yes | yes | 60 credits a month, watermark, no editing, exports kept 3 days |
+
+Pass 2 of the research listed OpusClip's virality score, editor and auto posting as "yes (Starter and up)"; they
+are `partial` here because that is the rule for a higher-tier feature (and why Outlly's X is `partial`).
+
+Outlly's clipping column comes from the code: source limits from `lib/clipper/settings-core.ts`
+(`MIN_SOURCE_SEC`, `MAX_SOURCE_SEC`, `MAX_SOURCE_BYTES`, `CANDIDATES_MAX`), the job is created from an uploaded
+media row only (`app/api/clipper/jobs/route.ts`, `mediaId`), each moment carries a reason
+(`lib/clipper/candidates-core.ts` `reasonOf`), reframe modes auto, crop, pillarbox and split
+(`lib/clipper/reframe-core.ts`), caption styles Bold pop, Boxed and Clean (`lib/captions/cues.ts`) drawn as whole
+lines (`lib/clipper/render-core.ts` `buildAss`), stored metrics for Instagram and YouTube and none for X
+(`lib/analytics/core.ts`). No virality score exists in `lib/clipper` or `components/clipper`.
+
+Not claimed: "more caption languages" for OpusClip. Its page says 20+; Outlly's caption editor offers 27
+(`lib/captions/languages.ts`), so the pages do not say OpusClip has more.

@@ -66,12 +66,12 @@ describe("R1355 site URL: never localhost in production", () => {
     }
   });
 
-  test("robots.txt is answered per request, from siteUrl(), with the sitemap and host on the same origin", () => {
+  test("robots.txt is answered per request, from siteUrl(), with the sitemap and host on the same origin", async () => {
     const src = read("app/robots.ts");
     expect(src).toContain('export const dynamic = "force-dynamic";');
     expect(src).toContain("const base = siteUrl();");
     expect(src.replace(/^\s*\/\/.*$/gm, "")).not.toContain("localhost"); // code, not the comment that records the bug
-    const r = robots();
+    const r = await robots();
     expect(r.host).toBe(process.env.APP_URL);
     expect(r.sitemap).toBe(`${process.env.APP_URL}/sitemap.xml`);
     expect([r.rules].flat()[0].disallow).toEqual(["/api/"]);
@@ -151,16 +151,18 @@ describe("R1355 guides: the writing rules", () => {
       expect(g.needs.length).toBeGreaterThanOrEqual(2);
       expect(g.updated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     }
-    expect(guideUpdated(GUIDES[0])).toBe("3 December 2026");
+    expect(guideUpdated(GUIDES[0])).toBe("4 December 2026");
   });
 
-  test("claims match the product: Business or Creator for Instagram, comments only in the inbox, no DMs promised", () => {
+  test("claims match the product: Business or Creator for Instagram, comments in the inbox, direct messages promised for Instagram only", () => {
     const ig = guideBySlug("schedule-instagram-reels")!;
     expect(ig.needs.join(" ")).toContain("Business or Creator");
     const inbox = guideBySlug("reply-to-comments-one-inbox")!;
     const text = [inbox.title, ...inbox.intro, ...inbox.steps.map((s) => s.text), ...inbox.faq.map((f) => f.a)].join(" ");
     expect(text).toMatch(/comments/i);
     expect(text).not.toMatch(/reply to (your )?DMs|direct messages (are|get) answered/i);
+    // R1367: Meta approved Instagram messaging, so the guide says so, for Instagram only.
+    expect(inbox.faq.find((f) => f.q === "Does the Inbox include direct messages?")!.a).toMatch(/^For Instagram, yes\..*Messages on YouTube and X stay in each platform's app\.$/);
     // Verified against the code (verifier findings, R1355): the page is "Connected accounts" under Workspace, not under
     // Settings (components/shell/nav-items.ts:28); X connects through Outlly's own OAuth app (lib/social/keys.ts:15), the
     // user never enters developer keys; YouTube visibility is fixed to public (components/create/deck-logic.ts:26); the free
@@ -206,9 +208,15 @@ describe("R1355 guides: pages, sitemap and footer", () => {
   });
 
   test("sitemap lists /guides weekly at 0.7 and every guide monthly at 0.6; footer's Support group links Guides; home keywords carry the how-to searches", () => {
+    // R1367: the sitemap's static pages come from the one page list, so the guide rows are pinned there.
     const sm = read("app/sitemap.ts");
-    expect(sm).toContain('{ url: `${BASE}/guides`, lastModified: now, changeFrequency: "weekly", priority: 0.7 }');
-    expect(sm).toContain("...GUIDES.map((g) => ({ url: `${BASE}/guides/${g.slug}`, lastModified: new Date(g.updated), changeFrequency: \"monthly\" as const, priority: 0.6 }))");
+    expect(sm).toContain("(await livePages())");
+    expect(sm).toContain("...(p.updated ? { lastModified: new Date(p.updated) } : {}),");
+    const reg = read("lib/marketing/page-registry.ts");
+    expect(reg).toContain('{ path: "/guides", label: "How-to guides", group: "guide"');
+    expect(reg).toContain('updated: GUIDES.map((g) => g.updated).sort().at(-1), changefreq: "weekly", priority: 0.7 }');
+    expect(reg).toContain('...GUIDES.map((g) => ({ path: `/guides/${g.slug}`, label: g.title, group: "guide" as const');
+    expect(reg).toContain('updated: g.updated, changefreq: "monthly" as const, priority: 0.6 }))');
     const footer = read("components/marketing/Footer.tsx");
     const support = footer.split('title: "Support"')[1].split("]")[0];
     expect(support).toContain('{ href: "/guides", label: "Guides" }');

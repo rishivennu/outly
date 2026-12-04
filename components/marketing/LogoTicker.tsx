@@ -1,5 +1,6 @@
 import { PLATFORMS, PLATFORM_META, type Platform } from "@/lib/domain";
 import { liveNow } from "@/lib/social/registry";
+import { publicLive } from "@/lib/marketing/product";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 
 /**
@@ -9,7 +10,7 @@ import { PlatformGlyph } from "@/components/shared/PlatformIcon";
  * reduced motion it stops and wraps as a centred row (globals.css .lt-*).
  */
 export async function LogoTicker({ live: forced }: { live?: Platform[] } = {}) {
-  const live = forced ?? (await liveNow());
+  const live = forced ?? publicLive(await liveNow());
   const list = [...PLATFORMS].sort((a, b) => Number(live.includes(b)) - Number(live.includes(a)));
   const Item = ({ p }: { p: Platform }) => (
     <li className="lt-item">

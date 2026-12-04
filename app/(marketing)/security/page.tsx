@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import { PageHead, Prose, Shell } from "@/components/marketing/bits";
 
 export const metadata: Metadata = {
   title: "Security",
   description: "How Outlly protects your account, your connected platforms and your payments, in plain words, and how to report a security problem.",
   alternates: { canonical: "/security" },
-  openGraph: { title: "Security · Outlly", description: "How Outlly protects your account, platforms and payments.", url: "/security" },
+  // R1367: with a share picture (/og/<page>.png) and a large card, so a pasted link is never a bare URL.
+  openGraph: { type: "website", siteName: "Outlly", title: "Security · Outlly", description: "How Outlly protects your account, platforms and payments.", url: "/security", images: [ogImage("/security")] },
+  twitter: { card: "summary_large_image", title: "Security · Outlly", description: "How Outlly protects your account, platforms and payments.", images: [ogImagePath("/security")] },
 };
 
 /* Every claim on this page is backed by the code cited next to it. Change the code, change the page. */

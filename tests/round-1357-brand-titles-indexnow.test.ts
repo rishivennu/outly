@@ -56,16 +56,25 @@ describe("R1357 brand structured data", () => {
     expect((withProfiles["@graph"][0] as { sameAs?: string[] }).sameAs).toEqual(["https://www.instagram.com/example"]);
   });
 
-  test("the summary names the three destinations and follows the writing rules", () => {
-    for (const w of ["Instagram Reels", "YouTube Shorts", "X"]) expect(SITE_SUMMARY).toContain(w);
+  // R1367: the summary is the one definition of Outlly (lib/marketing/product.ts), word for word. It names who the
+  // product is for and what it does; which platforms are open is said by /integrations and /llms.txt, from the live list.
+  test("the summary is the one definition of Outlly and follows the writing rules", () => {
+    expect(SITE_SUMMARY).toBe("Outlly is an AI-powered content growth platform that helps creators, businesses and agencies create, adapt, publish, manage and understand social media content across supported platforms.");
     expect(SITE_SUMMARY).not.toMatch(/[\u2013\u2014]/);
     expect(SITE_SUMMARY.length).toBeLessThanOrEqual(220);
   });
 
-  test("the home page emits it for every visitor, outside the FAQ switch", () => {
+  // R1367: the two brand nodes moved from the home page to the marketing layout, so every public page carries them
+  // (once: the home page must not write a second copy). They stay outside every admin switch.
+  test("every public page emits it for every visitor, outside the FAQ switch", () => {
+    const layout = read("app/(marketing)/layout.tsx");
+    expect(layout).toContain("<JsonLd data={siteJsonLd(siteUrl())} />");
+    expect(layout.indexOf("<JsonLd data={siteJsonLd(siteUrl())} />")).toBeLessThan(layout.indexOf("<LiquidNav"));
     const page = read("app/(marketing)/page.tsx");
-    expect(page).toContain("<JsonLd data={siteJsonLd(siteUrl())} />");
-    expect(page.indexOf("<JsonLd data={siteJsonLd(siteUrl())} />")).toBeLessThan(page.indexOf('{on("faq") && <script type="application/ld+json"'));
+    expect(page).not.toContain("siteJsonLd(");
+    // the home page adds the product node, before the FAQ block and outside its switch
+    expect(page).toContain("<JsonLd data={softwareAppJsonLd(siteUrl(), plans)} />");
+    expect(page.indexOf("<JsonLd data={softwareAppJsonLd(siteUrl(), plans)} />")).toBeLessThan(page.indexOf('{on("faq") && <script type="application/ld+json"'));
   });
 });
 
@@ -73,10 +82,13 @@ describe("R1357 home title and description", () => {
   const page = read("app/(marketing)/page.tsx");
   const title = /title: \{ absolute: "([^"]+)" \}/.exec(page)?.[1] ?? "";
 
-  test("the title tag starts with the name, says what the product does and fits a result", () => {
-    expect(title).toBe("Outlly: Schedule Reels, Shorts and X posts with AI captions");
+  // R1367: the title carries the positioning now (the brief: "Outlly, The Content Growth Engine"); what each part of
+  // the product does is in the titles of /features and its pages.
+  test("the title tag starts with the name, says what the product is and fits a result", () => {
+    expect(title).toBe("Outlly: The Content Growth Engine for Creators and Teams");
     expect(title.length).toBeLessThanOrEqual(60);
-    for (const w of ["Outlly", "Schedule", "Reels", "Shorts", "X", "AI captions"]) expect(title).toContain(w);
+    expect(title.startsWith("Outlly: ")).toBe(true);
+    for (const w of ["Content Growth Engine", "Creators", "Teams"]) expect(title).toContain(w);
   });
 
   test("the brand line is still the share title, and the h1 copy is untouched", () => {

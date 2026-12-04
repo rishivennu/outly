@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/marketing/meta";
 import { headers } from "next/headers";
 import { listFaq, FAQ_CATEGORIES, FAQ_ANCHORS, MUSIC_FAQ } from "@/lib/support/faq";
 import { getCurrentUser } from "@/lib/auth";
 import { HelpCenter } from "@/components/support/HelpCenter";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Help centre", description: "Answers about Outlly billing, publishing and your account, plus a direct line to a person.", alternates: { canonical: "/help" } };
+// R1367: pageMeta writes the canonical, the Open Graph block with the page's share picture and a large card.
+export const metadata: Metadata = pageMeta({ title: "Help centre", description: "Answers about Outlly billing, publishing and your account, plus a direct line to a person.", path: "/help" });
 
 export default async function HelpPage(props: { searchParams: Promise<{ topic?: string; q?: string; faq?: string }> }) {
   const searchParams = await props.searchParams;

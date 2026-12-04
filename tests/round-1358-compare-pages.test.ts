@@ -24,9 +24,9 @@ import { GET as llmsGET } from "../app/llms.txt/route";
 import CompareIndexPage, { generateMetadata as indexMeta } from "../app/(marketing)/compare/page";
 import ComparePage, { generateMetadata as pageMeta, generateStaticParams } from "../app/(marketing)/compare/[slug]/page";
 import { LANDING_DEFAULT, PUBLIC_PAGES, hiddenAnchors, pageOn } from "../lib/landing";
-import { CELL_LABEL, COMPETITORS, ROWS } from "../lib/marketing/comparison";
+import { CELL_LABEL, COMPETITORS, PAGE_ONLY_COMPETITORS, ROWS } from "../lib/marketing/comparison";
 import { PRICING_2026_11_R3 } from "../lib/billing/pricing-preset";
-import { COMPARE_PAGES, COMPARE_SLUGS, EARLY_ACCESS, checkedFaq, compareBySlug, compareFaq, compareGroups, compareUpdated, compareWordCount, competitorOf, longDate, tally, tallySentence } from "../lib/marketing/compare";
+import { COMPARE_PAGES, COMPARE_SLUGS, EARLY_ACCESS, checkedFaq, compareBySlug, compareFaq, compareGroups, compareUpdated, compareWordCount, competitorOf, longDate, rowSetOf, tally, tallySentence } from "../lib/marketing/compare";
 import { GUIDES } from "../lib/marketing/guides";
 import { llmsText } from "../lib/marketing/llms";
 import { getConfig, saveConfig } from "../lib/settings";
@@ -53,6 +53,9 @@ const words = (slug: string) => {
   return [p.title, p.description, p.lead, ...p.answer, ...p.pickThem, ...p.pickOutlly, ...p.faq.flatMap((f) => [f.q, f.a])].join(" ");
 };
 const row = (feature: string) => ROWS.find((r) => r.feature === feature)!;
+/** R1369: the pages on the publishing rows (OpusClip, a clipping tool, has its own rows: tests/round-1369). */
+const ON_ROWS = COMPARE_PAGES.filter((p) => rowSetOf(p.id).rows === ROWS);
+const pageRow = (id: string, feature: string) => rowSetOf(id).rows.find((r) => r.feature === feature)!;
 const text = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 beforeAll(async () => {
@@ -75,8 +78,8 @@ afterAll(async () => {
 
 describe("R1358 comparison pages: the writing rules", () => {
   test("one page per competitor, slug outlly-vs-<id>, and every page finds its competitor", () => {
-    expect(COMPARE_SLUGS).toEqual(COMPETITORS.map((c) => `outlly-vs-${c.id}`));
-    expect(new Set(COMPARE_SLUGS).size).toBe(4);
+    expect(COMPARE_SLUGS).toEqual([...COMPETITORS, ...PAGE_ONLY_COMPETITORS].map((c) => `outlly-vs-${c.id}`));
+    expect(new Set(COMPARE_SLUGS).size).toBe(6);
     for (const p of COMPARE_PAGES) {
       expect(competitorOf(p).id).toBe(p.id);
       expect(p.h1).toBe(`Outlly vs ${competitorOf(p).name}`);
@@ -113,10 +116,11 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
     const got = Object.fromEntries(COMPARE_PAGES.map((p) => [p.id, (({ same, them, outlly, unverified, total }) => [total, same.length, them.length, outlly.length, unverified.length])(tally(p.id))]));
     // [rows, same, competitor does more, Outlly does more, unverified]. If a re-check of comparison.ts moves these,
     // read the page's words against the new rows before changing the numbers here.
-    expect(got).toEqual({ buffer: [14, 6, 6, 1, 1], metricool: [14, 9, 4, 0, 1], later: [14, 8, 1, 3, 2], hootsuite: [14, 6, 6, 1, 1] });
+    // R1369: Hootsuite's inbox is Partly (Standard plan and up), so that row now reads the same as Outlly's.
+    expect(got).toEqual({ buffer: [14, 6, 6, 1, 1], metricool: [14, 9, 4, 0, 1], later: [14, 8, 1, 3, 2], hootsuite: [14, 7, 5, 1, 1], publer: [14, 9, 2, 1, 2], opusclip: [12, 3, 3, 3, 3] });
     for (const p of COMPARE_PAGES) {
       const t = tally(p.id);
-      expect(t.same.length + t.them.length + t.outlly.length + t.unverified.length).toBe(ROWS.length);
+      expect(t.same.length + t.them.length + t.outlly.length + t.unverified.length).toBe(rowSetOf(p.id).rows.length);
       for (const r of t.unverified) expect(r.them.value).toBe("unknown");
       for (const r of t.outlly) expect(r.them.value).not.toBe("unknown");
       expect(t.them.length).toBeGreaterThanOrEqual(1); // every page has rows where the other tool does more, and shows them
@@ -128,20 +132,22 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
 
   test("the rows on a page are the table's rows, in its groups, with both notes", () => {
     for (const p of COMPARE_PAGES) {
+      const set = rowSetOf(p.id);
       const groups = compareGroups(p.id);
-      expect(groups.map((g) => g.label)).toEqual(["Publishing", "Creating", "Planning and tracking", "Insight and price", "Beyond publishing"]);
+      expect(groups.map((g) => g.label)).toEqual(set.groups.map((g) => g.label));
       const rows = groups.flatMap((g) => g.rows);
-      expect(rows.map((r) => r.feature)).toEqual(ROWS.map((r) => r.feature));
+      expect(rows.map((r) => r.feature)).toEqual(set.rows.map((r) => r.feature));
       rows.forEach((r, i) => {
-        expect(r.outlly).toBe(ROWS[i].outly);
-        expect(r.them).toBe(ROWS[i].cells[p.id]);
+        expect(r.outlly).toBe(set.rows[i].outly);
+        expect(r.them).toBe(set.rows[i].cells[p.id]);
       });
     }
+    for (const p of ON_ROWS) expect(compareGroups(p.id).map((g) => g.label)).toEqual(["Publishing", "Creating", "Planning and tracking", "Insight and price", "Beyond publishing"]);
   });
 
   test("a page names only networks the competitor's own row lists", () => {
     const NETWORKS = ["LinkedIn", "TikTok", "Facebook", "Pinterest", "Threads", "Bluesky", "Mastodon", "Snapchat", "WhatsApp", "Google Business Profile"];
-    for (const p of COMPARE_PAGES) {
+    for (const p of ON_ROWS) {
       const listed = row("Networks beyond Reels, Shorts and X").cells[p.id].note!;
       const all = words(p.slug);
       const named = NETWORKS.filter((n) => all.includes(n));
@@ -154,10 +160,12 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
   test("'does not publish to X' and 'no free plan' appear only where the row says no; the X add-on only where it is partial", () => {
     for (const p of COMPARE_PAGES) {
       const all = words(p.slug);
-      const x = row("Publishes to X").cells[p.id].value;
-      const free = row("Free plan").cells[p.id].value;
+      const xCell = pageRow(p.id, "Publishes to X").cells[p.id];
+      const x = xCell.value;
+      const free = pageRow(p.id, "Free plan").cells[p.id].value;
       expect([p.id, /does not publish to (it|X)\b|X is not among them/i.test(all)]).toEqual([p.id, x === "no"]);
-      expect([p.id, /add-on/i.test(all)]).toEqual([p.id, x === "partial"]);
+      // R1369: "add-on" only where the X row says X is an add-on (Publer's X is Partly because it is paid only)
+      expect([p.id, /add-on/i.test(all)]).toEqual([p.id, x === "partial" && /add-on/.test(xCell.note ?? "")]);
       expect([p.id, /paid plans only|no free tier/i.test(all)]).toEqual([p.id, free === "no"]);
       if (free === "yes") expect(p.faq.map((f) => f.a).join(" ")).toMatch(/free plan/i);
     }
@@ -166,11 +174,13 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
   test("an unverified row is called unconfirmed, never missing; Outlly's own limits are stated", () => {
     for (const p of COMPARE_PAGES) {
       const name = competitorOf(p).name;
-      const retry = p.pickOutlly.find((t) => t.includes("retry only the one that failed"))!;
-      expect(row("Per-destination status and single-destination retry").cells[p.id].value).toBe("unknown");
-      expect(retry).toMatch(new RegExp(`${name}'s (public pages do|pricing page does) not say how it handles this\\.$`));
+      if (ON_ROWS.includes(p)) {
+        const retry = p.pickOutlly.find((t) => t.includes("retry only the one that failed"))!;
+        expect(row("Per-destination status and single-destination retry").cells[p.id].value).toBe("unknown");
+        expect(retry).toMatch(new RegExp(`${name}'s (public pages do|pricing page does) not say how it handles this\\.$`));
+      }
       const all = words(p.slug);
-      expect(all).toMatch(/no DMs/); // the inbox is comments only, on every page
+      expect(all).toMatch(/direct messages for Instagram only|Instagram direct messages next to them/); // R1367: comments, plus Instagram messages only, on every page
       expect(all).not.toMatch(/Outlly (has|answers|supports) (DMs|direct messages)/i);
       expect(all).not.toMatch(new RegExp(`${name} (cannot|can't|does not|doesn't) (retry|show)`, "i"));
     }
@@ -183,7 +193,7 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
     expect(c.a).toContain(`on ${longDate("2026-12-03")}`);
     expect(c.a).toContain(`the row reads ${CELL_LABEL.unknown}, which does not mean the feature is missing`);
     expect(compareFaq(compareBySlug("outlly-vs-later")!).at(-1)).toEqual(c);
-    expect(compareUpdated()).toBe("2026-12-03");
+    expect(compareUpdated()).toBe("2026-12-04"); // R1369: Publer and OpusClip were read on 4 December
     expect(longDate("2026-12-03")).toBe("3 December 2026");
   });
 });
@@ -275,7 +285,7 @@ describe("R1358 the admin switch", () => {
     expect(await paths()).toEqual(expect.arrayContaining(["/compare", ...COMPARE_SLUGS.map((s) => `/compare/${s}`)]));
     expect(await llms()).toContain("/compare/outlly-vs-buffer");
     expect(await pageMeta({ params })).toMatchObject({ title: { absolute: "Buffer alternative for short video: Outlly vs Buffer" }, alternates: { canonical: "/compare/outlly-vs-buffer" }, robots: { index: true, follow: true } });
-    expect(await indexMeta()).toMatchObject({ title: "Outlly vs Buffer, Metricool, Later and Hootsuite", alternates: { canonical: "/compare" } });
+    expect(await indexMeta()).toMatchObject({ title: "Outlly vs Buffer, Later, Hootsuite, OpusClip and more", alternates: { canonical: "/compare" } }); // R1367: six tools now, so the title names four and says "and more"
 
     await versus(false);
     expect((await paths()).filter((u) => u.startsWith("/compare"))).toEqual([]);
@@ -288,7 +298,7 @@ describe("R1358 the admin switch", () => {
     expect((await paths()).some((u) => u === "/guides")).toBe(true); // nothing else left with them
 
     await versus(true);
-    expect((await paths()).filter((u) => u.startsWith("/compare")).length).toBe(5);
+    expect((await paths()).filter((u) => u.startsWith("/compare")).length).toBe(7);
     await expect(ComparePage({ params: Promise.resolve({ slug: "outlly-vs-nobody" }) })).rejects.toMatchObject({ digest: expect.stringContaining("404") });
     expect(await pageMeta({ params: Promise.resolve({ slug: "outlly-vs-nobody" }) })).toEqual({ title: "Comparison not found", robots: { index: false } });
   });
@@ -298,8 +308,13 @@ describe("R1358 the admin switch", () => {
     const entries = (await sitemap()).filter((e) => e.url.includes("/compare"));
     expect(entries[0]).toMatchObject({ changeFrequency: "monthly", priority: 0.7 });
     for (const e of entries.slice(1)) expect(e).toMatchObject({ changeFrequency: "monthly", priority: 0.6 });
-    for (const e of entries) expect(new Date(e.lastModified!).toISOString().slice(0, 10)).toBe("2026-12-03");
-    expect(read("app/sitemap.ts")).toContain('const on = await getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);');
+    for (const e of entries) expect(new Date(e.lastModified!).toISOString().slice(0, 10)).toBe(compareUpdated());
+    // R1367: the sitemap's static pages are the one page list after the admin's switches; a config that cannot be
+    // read lists every page, as before.
+    expect(read("app/sitemap.ts")).toContain("(await livePages())");
+    const live = read("lib/marketing/public-pages.ts");
+    expect(live).toContain('const cfg = await getConfig("landing").catch(() => null);');
+    expect(live).toContain("return pagesFor(cfg);");
   });
 });
 
@@ -338,13 +353,14 @@ describe("R1358 the pages as HTML", () => {
       expect(body).toContain(tallySentence(p));
       expect(body.indexOf(`Choose ${c.name} if`)).toBeGreaterThan(0);
       expect(body.indexOf(`Choose ${c.name} if`)).toBeLessThan(body.indexOf("Choose Outlly if"));
-      expect(html.match(/<h4/g)?.length).toBe(ROWS.length);
-      expect(html.match(/<dt/g)?.length).toBe(ROWS.length * 2);
-      for (const r of ROWS) {
+      const rows = rowSetOf(p.id).rows;
+      expect(html.match(/<h4/g)?.length).toBe(rows.length);
+      expect(html.match(/<dt/g)?.length).toBe(rows.length * 2);
+      for (const r of rows) {
         expect(body).toContain(r.feature);
         if (r.cells[p.id].note) expect(body).toContain(r.cells[p.id].note!.replace(/\s+/g, " "));
       }
-      for (const label of new Set(ROWS.map((r) => CELL_LABEL[r.cells[p.id].value]))) expect(body).toContain(label);
+      for (const label of new Set(rows.map((r) => CELL_LABEL[r.cells[p.id].value]))) expect(body).toContain(label);
       expect(body).toContain(`read on ${longDate(c.lastVerified)}`);
       for (const s of c.sources) expect(html).toContain(`<a href="${s.url}" rel="nofollow noopener noreferrer" target="_blank">${s.label}</a>`);
       expect(body).toContain(`Outlly is not affiliated with ${c.name}.`);
@@ -397,12 +413,12 @@ describe("R1358 the pages as HTML", () => {
     expect(body).not.toMatch(/[\u2013\u2014]/);
     const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
     expect(ld["@type"]).toBe("CollectionPage");
-    expect(ld.mainEntity.itemListElement.length).toBe(4);
+    expect(ld.mainEntity.itemListElement.length).toBe(COMPARE_PAGES.length);
     const src = read("app/(marketing)/compare/page.tsx");
     const desc = src.match(/^const DESCRIPTION = "([^"]+)";/m)![1];
     expect(desc.length).toBeGreaterThanOrEqual(50);
     expect(desc.length).toBeLessThanOrEqual(160);
-    expect("Outlly vs Buffer, Metricool, Later and Hootsuite · Outlly".length).toBeLessThanOrEqual(65);
+    expect("Outlly vs Buffer, Later, Hootsuite, OpusClip and more · Outlly".length).toBeLessThanOrEqual(65);
   });
 
   test("the page files: static params, the switch, waitlist-aware call to action, no cookies and no direct database", () => {
@@ -442,10 +458,13 @@ describe("R1358 footer and llms.txt", () => {
 
   test("llms.txt: the summary, the facts that are easy to get wrong, every guide and comparison once, plain text", async () => {
     const t = llmsText("https://www.outlly.com/");
-    expect(t.startsWith("# Outlly\n\n> Outlly is a publishing workspace for short video.")).toBe(true);
+    // R1367: the file opens with the one definition of Outlly (lib/marketing/product.ts) and is built from the page list.
+    expect(t.startsWith("# Outlly\n\n> Outlly is an AI-powered content growth platform that helps creators, businesses and agencies")).toBe(true);
     expect(t).toContain("- The name is spelled Outlly, with a double l.");
-    expect(t).toContain("It does not publish to TikTok, LinkedIn, Facebook, Pinterest or Threads.");
-    expect(t).toContain("It has no DMs.");
+    // R1367: which platforms are open is read from the live list; with none passed, only the three core ones are "supported".
+    expect(t).toContain("- Supported for publishing: Instagram, YouTube and X.");
+    expect(t).not.toMatch(/Supported for publishing:[^\n]*(TikTok|LinkedIn|Facebook|Threads)[^\n]*\. (Built|Rolling)/);
+    expect(t).toContain("direct messages sent to a connected Instagram account. Messages on other platforms are not included.");
     expect(t).toContain("- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.");
     expect(t).toContain("- A post can be shared for review through a link. Team seats are on the higher plans.");
     for (const g of GUIDES) expect(t.split(`(https://www.outlly.com/guides/${g.slug})`).length).toBe(2);

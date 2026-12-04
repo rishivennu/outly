@@ -3,8 +3,7 @@ import { db } from "@/lib/db";
 import { categorySlug } from "@/lib/blog/public";
 import { pageOn } from "@/lib/landing";
 import { getConfig } from "@/lib/settings";
-import { GUIDES } from "@/lib/marketing/guides";
-import { COMPARE_PAGES, compareUpdated } from "@/lib/marketing/compare";
+import { livePages } from "@/lib/marketing/public-pages";
 import { siteUrl } from "@/lib/site-url";
 
 // R1355: siteUrl(), so a build without APP_URL still writes https://www.outlly.com, never localhost.
@@ -50,36 +49,25 @@ async function workshopEntries(now: Date): Promise<MetadataRoute.Sitemap> {
   }
 }
 
-/** R1358: the /compare pages, unless the admin switched them off (they 404 then). Static text, so a database hiccup still lists them. */
-async function compareEntries(): Promise<MetadataRoute.Sitemap> {
-  const on = await getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);
-  if (!on) return [];
-  const at = new Date(compareUpdated());
-  return [
-    { url: `${BASE}/compare`, lastModified: at, changeFrequency: "monthly", priority: 0.7 },
-    ...COMPARE_PAGES.map((p) => ({ url: `${BASE}/compare/${p.slug}`, lastModified: at, changeFrequency: "monthly" as const, priority: 0.6 })),
-  ];
+/**
+ * R1367: the static pages come from the one page list (lib/marketing/page-registry.ts), after the admin's page
+ * switches, so the sitemap, /llms.txt and the admin's page check can never name different pages. lastModified is
+ * the day the page's own text changed; a page with no such date carries none, because stamping every page with
+ * "now" (as this file did) tells a crawler nothing and teaches it to ignore the field.
+ * /blog is listed by blogEntries() with the newest article's date.
+ */
+async function staticEntries(): Promise<MetadataRoute.Sitemap> {
+  return (await livePages())
+    .filter((p) => p.path !== "/blog")
+    .map((p) => ({
+      url: `${BASE}${p.path}`,
+      ...(p.updated ? { lastModified: new Date(p.updated) } : {}),
+      changeFrequency: p.changefreq,
+      priority: p.priority,
+    }));
 }
 
 /** Public pages only. Everything behind the login is noindex by virtue of the redirect. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const now = new Date();
-  return [
-    { url: `${BASE}/`, lastModified: now, changeFrequency: "weekly", priority: 1 },
-    { url: `${BASE}/privacy`, lastModified: now, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${BASE}/terms`, lastModified: now, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${BASE}/help`, lastModified: now, changeFrequency: "weekly", priority: 0.6 },
-    { url: `${BASE}/contact`, lastModified: now, changeFrequency: "monthly", priority: 0.5 },
-    { url: `${BASE}/partners`, lastModified: now, changeFrequency: "monthly", priority: 0.7 },
-    { url: `${BASE}/security`, lastModified: now, changeFrequency: "monthly", priority: 0.4 },
-    { url: `${BASE}/delete-account`, lastModified: now, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${BASE}/status`, lastModified: now, changeFrequency: "daily", priority: 0.3 },
-    { url: `${BASE}/changelog`, lastModified: now, changeFrequency: "weekly", priority: 0.4 },
-    // R1355: the how-to guides are static text, so they are always listed; the guide's own "updated" date is its lastModified.
-    { url: `${BASE}/guides`, lastModified: now, changeFrequency: "weekly", priority: 0.7 },
-    ...GUIDES.map((g) => ({ url: `${BASE}/guides/${g.slug}`, lastModified: new Date(g.updated), changeFrequency: "monthly" as const, priority: 0.6 })),
-    ...(await compareEntries()),
-    ...(await blogEntries()),
-    ...(await workshopEntries(now)),
-  ];
+  return [...(await staticEntries()), ...(await blogEntries()), ...(await workshopEntries(new Date()))];
 }

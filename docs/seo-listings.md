@@ -5,6 +5,37 @@ every search that found the site was a misspelling of the name. Google has no ou
 product. The pages on the site are fixed; this file is the part only the owner can do, because every listing needs
 a sign-in.
 
+## Update, 4 December 2026 (R1367): one description everywhere
+
+The site now describes Outlly with one sentence, and AI search engines repeat whatever they find most often. Use
+the same words on every outside profile and listing, including the two that already exist (LinkedIn, YouTube).
+These replace the tagline, one line and short description further down wherever a form has room.
+
+**Tagline (25 characters):**
+The Content Growth Engine
+
+**One line (187 characters), word for word as on the site:**
+Outlly is an AI-powered content growth platform that helps creators, businesses and agencies create, adapt, publish, manage and understand social media content across supported platforms.
+
+**Short description (149 characters):**
+Outlly is the content growth engine for creators, businesses and agencies: AI captions, clips from long videos, scheduling, publishing and analytics.
+
+**Second paragraph, where there is room:**
+You upload a video once. Outlly drafts the captions, adapts them for each platform, cuts short clips from long
+videos, schedules and publishes to Instagram Reels, YouTube Shorts and X, and shows how each post performed.
+
+**Pages to link:** https://www.outlly.com/features, https://www.outlly.com/pricing, https://www.outlly.com/about,
+https://www.outlly.com/compare (now six comparisons: Buffer, Later, Hootsuite, Metricool, Publer, OpusClip).
+
+**Spelling:** Outlly, two l's. Other products are called Outly and Outllyr; where a form has a notes field, say
+"not related to Outly or Outllyr".
+
+Sign-up was open on the live site on 4 December 2026 (the waitlist switch is off). If that is the intended state,
+every "Join the waitlist" and "Waitlist is open" line below becomes "Start free", SaaSHub and Product Hunt are no
+longer blocked, and BetaList (a site for products that are not open yet) no longer fits.
+
+The rules under "Everything below matches the product as it is today" still hold.
+
 ## Status (3 December 2026, R1360)
 
 | Where | State | Link or what is left |
@@ -26,7 +57,7 @@ when they exist.
 Everything below matches the product as it is today. Keep it that way when you edit:
 
 - Outlly publishes to Instagram Reels (Business or Creator accounts), YouTube Shorts and X. Nothing else.
-- The inbox is comments only. No DMs.
+- The inbox has comments, and direct messages for Instagram only.
 - The free plan covers Reels and Shorts. X is on paid plans. Team seats are on the higher plans.
 - No prices and no user numbers in listings. Plans change in the admin; numbers go stale.
 - Character limits below are the ones each site used when this was written. If a form refuses a line, trim it.

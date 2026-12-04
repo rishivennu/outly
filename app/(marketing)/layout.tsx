@@ -11,6 +11,9 @@ import { hiddenAnchors } from "@/lib/landing";
 import { cookies } from "next/headers";
 import type { Viewport } from "next";
 import { THEME_COOKIE, themeColorFor } from "@/lib/theme/colors";
+import { JsonLd } from "@/components/blog/JsonLd";
+import { siteJsonLd } from "@/lib/marketing/site-jsonld";
+import { siteUrl } from "@/lib/site-url";
 
 /**
  * 1108: public pages have their own light background (lib/theme/colors.ts lightSky), so the status bar colour in the
@@ -40,6 +43,9 @@ export default async function MarketingLayout({ children }: { children: React.Re
       >
         Skip to content
       </a>
+      {/* R1357: the brand itself (Organization + WebSite). R1367: here rather than on the home page alone, so every
+          public page carries the same two nodes and a page's own nodes can point at them by @id. */}
+      <JsonLd data={siteJsonLd(siteUrl())} />
       <LiquidNav hide={hide} />
       {/* R1262: no scroll wrapper; the one Lenis in the root layout scrolls the window, so the sticky nav and sticky bars stick natively. */}
       <main id="main" tabIndex={-1} className="outline-none">{children}</main>

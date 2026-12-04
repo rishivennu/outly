@@ -1,16 +1,22 @@
+import { ENTITY_DEFINITION, PRODUCT_FEATURES, SHORT_DESCRIPTION, TAGLINE } from "./product";
+
 /**
  * R1357: who Outlly is, in the form search engines read. Search Console (12-03) showed every query for the site was
  * a misspelling of the name: Google had a FAQ block on the home page and nothing saying "this is a brand".
  *
- * Organization + WebSite on the home page give Google the name, the logo and the site name for results.
- * There is no SoftwareApplication node on purpose: Google's app result needs a real rating or review, and we
- * never publish ratings we do not have.
+ * Organization + WebSite give Google the name, the logo and the site name for results. R1367: they are on every
+ * public page now (the marketing layout), and the description is the one definition in lib/marketing/product.ts.
+ *
+ * R1367: softwareAppJsonLd() describes the product itself (SoftwareApplication) with one Offer per plan on sale,
+ * read from the live plan rows. It carries no rating and no review: we publish none, so Google will not show its
+ * star-rating app result for it and may list the node as incomplete. That is expected. The node is there so search
+ * engines and AI assistants can read what the product is, what it costs and what it does.
  */
 
 export const SITE_NAME = "Outlly";
 
-export const SITE_SUMMARY =
-  "Outlly is a publishing workspace for short video. Upload once, let AI write the caption, hook and hashtags for Instagram Reels, YouTube Shorts and X, then schedule, publish and track every post.";
+/** The one definition of Outlly (lib/marketing/product.ts), under the name older code imports. */
+export const SITE_SUMMARY = ENTITY_DEFINITION;
 
 /** Square logo in public/brand, served as a plain file. */
 export const SITE_LOGO = { path: "/brand/avatar-512.png", size: 512 } as const;
@@ -36,6 +42,7 @@ export function siteJsonLd(base: string, profiles: readonly string[] = SOCIAL_PR
         "@type": "Organization",
         "@id": orgId,
         name: SITE_NAME,
+        slogan: TAGLINE,
         url: `${root}/`,
         logo: { "@type": "ImageObject", url: `${root}${SITE_LOGO.path}`, width: SITE_LOGO.size, height: SITE_LOGO.size },
         description: SITE_SUMMARY,
@@ -51,5 +58,52 @@ export function siteJsonLd(base: string, profiles: readonly string[] = SOCIAL_PR
         publisher: { "@id": orgId },
       },
     ],
+  };
+}
+
+/** What softwareAppJsonLd() reads from a plan row (lib/billing/money.ts PublicPlan has all of it). */
+export type OfferPlan = { name: string; state: string; priceMinor: number; currency: string; interval?: string };
+
+/** "399.00" from 39900 minor units; "0" for a free plan. Every currency Outlly sells in has two decimals. */
+const major = (minor: number) => (minor > 0 ? (minor / 100).toFixed(2) : "0");
+
+/**
+ * The product as a SoftwareApplication, with an Offer for each plan on sale. Prices are the regular monthly prices
+ * in the plan's own currency, straight from the rows the pricing cards read; a hidden or coming-soon plan is left out.
+ * With no plan to read (a database hiccup) the node is written without offers rather than with made-up ones.
+ */
+export function softwareAppJsonLd(base: string, plans: readonly OfferPlan[] = []) {
+  const root = base.replace(/\/+$/, "");
+  const offers = plans
+    .filter((p) => p.state === "available" && p.priceMinor >= 0 && !!p.currency)
+    .map((p) => ({
+      "@type": "Offer",
+      name: `${p.name} plan`,
+      price: major(p.priceMinor),
+      priceCurrency: p.currency,
+      url: `${root}/pricing`,
+      category: p.priceMinor > 0 ? "subscription" : "free",
+      ...(p.priceMinor > 0
+        ? { priceSpecification: { "@type": "UnitPriceSpecification", price: major(p.priceMinor), priceCurrency: p.currency, billingDuration: p.interval === "year" ? "P1Y" : "P1M" } }
+        : {}),
+    }));
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": `${root}/#software`,
+    name: SITE_NAME,
+    alternateName: `${SITE_NAME}: ${TAGLINE}`,
+    url: `${root}/`,
+    description: ENTITY_DEFINITION,
+    disambiguatingDescription: SHORT_DESCRIPTION,
+    applicationCategory: "BusinessApplication",
+    applicationSubCategory: "Social media management",
+    operatingSystem: "Web",
+    browserRequirements: "A current version of Chrome, Edge, Safari or Firefox with JavaScript on",
+    inLanguage: "en",
+    image: `${root}${SITE_LOGO.path}`,
+    publisher: { "@id": `${root}/#organization` },
+    featureList: PRODUCT_FEATURES.map((f) => f.name),
+    ...(offers.length ? { offers } : {}),
   };
 }

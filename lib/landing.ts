@@ -44,7 +44,7 @@ export const LANDING_GROUPS = ["Publishing", "Creating", "Planning and tracking"
 export const PUBLIC_PAGES = [
   { id: "workshops", label: "Workshops page", path: "/workshops", shows: "The Creator Hub: /workshops, every session page and the Workshops link in the menu" },
   { id: "resources", label: "Resources link", path: "/help", shows: "The Resources link in the menu (help centre, blog, changelog). The pages themselves stay up" },
-  { id: "versus", label: "Comparison pages", path: "/compare", shows: "The Outlly vs Buffer, Metricool, Later and Hootsuite pages at /compare, and the footer link to them. The table on the landing page has its own switch" },
+  { id: "versus", label: "Comparison pages", path: "/compare", shows: "The Outlly vs pages at /compare (Buffer, Metricool, Later, Hootsuite, Publer and OpusClip), and the footer link to them. The table on the landing page has its own switch" },
 ] as const;
 export type PublicPage = (typeof PUBLIC_PAGES)[number]["id"];
 

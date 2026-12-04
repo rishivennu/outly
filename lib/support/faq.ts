@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS, SIZE_FAQ_A } from "../marketing/content";
+import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, SIZE_FAQ_A, X_FAQ_A } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 
@@ -84,6 +84,46 @@ async function fixSizeAnswer() {
   await db.faqItem.updateMany({ where: { answer: { in: OLD_SIZE_ANSWERS } }, data: { answer: SIZE_FAQ_A } });
 }
 
+/**
+ * R1367: three seeded answers were wrong about how an account connects. They said publishing needs "a developer app"
+ * to exist and be approved (the visitor never needs one), that Instagram must be linked to a Facebook Page (Outlly
+ * uses Instagram's own login), and that X depends on "the developer app you connect" (X runs through Outlly's own
+ * app, on paid plans). Rows that still hold a shipped version get the corrected answer; admin edits are left alone.
+ * Each answer was shipped twice: the first seed used long dashes, the later text commas.
+ */
+export const OLD_CONNECT_ANSWERS: readonly { old: readonly string[]; answer: string }[] = [
+  {
+    answer: PUBLISH_FAQ_A,
+    old: [
+      "It publishes through each platform's official API. For that to work, a developer app has to exist for each platform and be approved for the permissions that posting needs \u2014 which is a review process run by Meta, Google and X, not by us. Until an app is approved and your account is connected, a destination cannot be published to.",
+      "It publishes through each platform's official API. For that to work, a developer app has to exist for each platform and be approved for the permissions that posting needs, which is a review process run by Meta, Google and X, not by us. Until an app is approved and your account is connected, a destination cannot be published to.",
+    ],
+  },
+  {
+    answer: INSTAGRAM_FAQ_A,
+    old: [
+      "A professional Instagram account \u2014 Business or Creator \u2014 linked to a Facebook Page. Meta's Content Publishing API does not publish to personal profiles, so a personal account cannot be a destination.",
+      "A professional Instagram account (Business or Creator) linked to a Facebook Page. Meta's Content Publishing API does not publish to personal profiles, so a personal account cannot be a destination.",
+    ],
+  },
+  {
+    // Same facts, first seed: only the long dashes go.
+    answer: FAQS.find((f) => f.q === "What happens when one platform fails?")?.a ?? "",
+    old: ["Each destination is its own job. The ones that succeeded stay published, the failed one keeps its real error \u2014 expired token, rejected media, rate limit \u2014 and you can retry only that destination once the cause is fixed."],
+  },
+  {
+    answer: X_FAQ_A,
+    old: ["X's API is tiered, and video upload plus posting sits on the paid tiers. Whether X works for you depends on the access level of the developer app you connect. Rate limits on your tier apply to Outlly the same way they apply to any other client."],
+  },
+];
+async function fixConnectAnswers() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-connect-1367" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-connect-1367", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  // No cache call here: listFaq() runs this inside its own cached read, before it reads the rows.
+  for (const f of OLD_CONNECT_ANSWERS) if (f.answer) await db.faqItem.updateMany({ where: { answer: { in: [...f.old] } }, data: { answer: f.answer } });
+}
+
 /** P4: tables seeded before the music entry existed get it once. If an admin deletes it later, it stays deleted. */
 async function addMusicFaq() {
   if (await db.setting.findUnique({ where: { key: "migrate:faq-music-p4" }, select: { key: true } })) return;
@@ -99,6 +139,7 @@ export async function ensureFaq() {
     await fixDeleteAnswer();
     await fixRefundAnswer();
     await fixSizeAnswer();
+    await fixConnectAnswers();
     await addMusicFaq();
     return fixDeleteAnswer1016();
   }

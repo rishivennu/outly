@@ -34,8 +34,8 @@ afterAll(async () => {
 });
 
 describe("1143 indexing", () => {
-  test("robots.txt blocks only the API, so Google can read the noindex on app pages", () => {
-    const rules = [robots().rules].flat();
+  test("robots.txt blocks only the API, so Google can read the noindex on app pages", async () => {
+    const rules = [(await robots()).rules].flat();
     expect(rules[0].disallow).toEqual(["/api/"]);
     expect(String(rules[0].disallow)).not.toContain("/home");
   });

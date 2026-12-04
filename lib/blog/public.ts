@@ -137,6 +137,8 @@ export const jsonLdString = (data: unknown) =>
     .replace(/\u2029/g, "\\u2029");
 
 const ORG = (base: string) => ({ "@type": "Organization", name: "Outlly", url: `${base}/` });
+/** R1367: the publisher with its logo (Google's Article guidance asks for one), the same file the Organization node names. */
+const PUBLISHER = (base: string) => ({ ...ORG(base), "@id": `${base}/#organization`, logo: { "@type": "ImageObject", url: `${base}/brand/avatar-512.png`, width: 512, height: 512 } });
 
 export function breadcrumbJsonLd(base: string, trail: { name: string; path: string }[]) {
   return {
@@ -155,8 +157,10 @@ export function articleJsonLd(base: string, p: PublicPost) {
     description: p.metaDescription || p.excerpt,
     datePublished: p.publishedAt.toISOString(),
     dateModified: (showUpdated(p.publishedAt, p.updatedAt) ? p.updatedAt : p.publishedAt).toISOString(),
+    // R1367: the article's share picture (app/og/blog/[slug]/route.tsx); an Article with no image is not eligible for the article result.
+    image: [`${base}/og/blog/${p.slug}.png`],
     author: { ...ORG(base), name: p.author || "Outlly Team" },
-    publisher: ORG(base),
+    publisher: PUBLISHER(base),
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
     url,
     articleSection: p.category || undefined,

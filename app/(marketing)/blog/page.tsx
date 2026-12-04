@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
 import { ArrowUpRight, Rss } from "lucide-react";
 import { Shell } from "@/components/marketing/bits";
@@ -28,8 +29,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: page > 1 ? `${TITLE}, page ${page}` : TITLE,
     description: LEAD,
     alternates: { canonical: pageHref("/blog", { page }), types: { "application/rss+xml": "/blog/feed.xml" } },
-    openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/blog", type: "website" },
-    twitter: { card: "summary", title: `${TITLE} · Outlly`, description: LEAD },
+    openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/blog", type: "website", siteName: "Outlly", images: [ogImage("/blog")] },
+    twitter: { card: "summary_large_image", title: `${TITLE} · Outlly`, description: LEAD, images: [ogImagePath("/blog")] },
     // Search results are thin, endless pages: readable by people, kept out of the index.
     ...(q ? { robots: { index: false, follow: true } } : {}),
   };

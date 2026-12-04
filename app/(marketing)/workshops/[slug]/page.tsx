@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ogImage, ogImagePath } from "@/lib/marketing/meta";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -37,8 +38,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: w.title,
     description,
     alternates: { canonical: `/workshops/${w.slug}` },
-    openGraph: { type: "website", title: `${w.title} · Outlly workshops`, description, url: `/workshops/${w.slug}`, ...(w.coverUrl ? { images: [w.coverUrl] } : {}) },
-    twitter: { card: w.coverUrl ? "summary_large_image" : "summary", title: w.title, description },
+    openGraph: { type: "website", title: `${w.title} · Outlly workshops`, description, url: `/workshops/${w.slug}`, images: [w.coverUrl || ogImage("/")] },
+    twitter: { card: "summary_large_image", title: w.title, description, images: [w.coverUrl || ogImagePath("/")] },
   };
 }
 

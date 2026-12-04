@@ -19,7 +19,9 @@ export function buildCsp(nonce: string, dev = process.env.NODE_ENV !== "producti
     // Dev only: React Refresh evaluates modules with eval.
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https: 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
     // Framer Motion, Next's font and route styles write inline style attributes; styles can't run code.
-    "style-src 'self' 'unsafe-inline'",
+    // R1367: accounts.google.com/gsi/style is the stylesheet Google's sign-in script loads for its button and One Tap
+    // prompt; blocked, the button lost its styling and every page with it logged a CSP error.
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: https:",
     "font-src 'self' data: https://checkout.razorpay.com",

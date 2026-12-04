@@ -1,4 +1,4 @@
-import { CELL_LABEL, COMPETITORS, ROWS, ROW_GROUPS, type Cell, type Competitor, type Row } from "./comparison";
+import { CELL_LABEL, CLIP_ROWS, CLIP_ROW_GROUPS, COMPETITORS, PAGE_ONLY_COMPETITORS, ROWS, ROW_GROUPS, type Cell, type Competitor, type Row } from "./comparison";
 
 /*
  * R1358: the /compare pages ("Outlly vs Buffer" and so on). People who are choosing a tool search for
@@ -18,8 +18,11 @@ import { CELL_LABEL, COMPETITORS, ROWS, ROW_GROUPS, type Cell, type Competitor, 
  *
  * Outlly's own plans are described as they are today, without numbers: the free plan covers Reels and Shorts, X is
  * on paid plans with a monthly limit on X posts, team seats are on the higher plans. Every page says the X part
- * out loud (tests/round-1358). Nothing here says "start" or "sign up": the site may be in waitlist mode, and the
- * page adds its own early-access line then.
+ * out loud (tests/round-1358). Nothing here says "start" or "sign up": sign-up is open today (waitlist mode went
+ * off on 2026-12-04), but an admin can switch waitlist mode back on, and the page adds its own early-access line then.
+ *
+ * R1369: Publer is read on the same rows; OpusClip, a clipping tool, on CLIP_ROWS (its own rows, no price row). Neither
+ * has a column in the landing table.
  *
  * When comparison.ts is re-checked, read the words below against the new rows. tests/round-1358 fails if a page
  * names a network the competitor's row does not list, or if the hand-written verdicts disagree with the cells.
@@ -65,7 +68,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     pickThem: [
       "You also post to LinkedIn, TikTok, Facebook, Pinterest, Threads, Bluesky or Mastodon. Outlly connects to none of them today.",
       "You want long analytics history. Outlly shows views and engagement per post where the platform shares them, and labels the gaps instead of filling them with zeros.",
-      "You want a fuller community inbox. Outlly's inbox covers comments on your Reels, Shorts and X posts, and has no DMs.",
+      "You want a fuller community inbox. Outlly's inbox covers comments on your Reels, Shorts and X posts, and direct messages for Instagram only.",
       "You want Reels, Shorts and X without moving up a plan for one of them. Buffer treats all three as channels like any other and charges per channel. In Outlly, X is on paid plans.",
     ],
     pickOutlly: [
@@ -96,7 +99,7 @@ export const COMPARE_PAGES: ComparePage[] = [
       "Analytics and reports are the main thing you need. They are the core of Metricool. Outlly's are per post, and partial.",
       "You also post to LinkedIn, Facebook, TikTok, Pinterest, Threads or Bluesky. Outlly connects to none of them today.",
       "You manage several brands and want reports for each. Metricool is a multi-brand planner with reporting at its centre.",
-      "You want a full inbox product. Metricool lists one. Outlly's inbox covers comments on your Reels, Shorts and X posts, and has no DMs.",
+      "You want a full inbox product. Metricool lists one. Outlly's inbox covers comments on your Reels, Shorts and X posts, and direct messages for Instagram only.",
     ],
     pickOutlly: [
       "X is one of your three destinations and you would rather have it inside a plan than buy it as an add-on. Outlly's paid plans include X, with a monthly limit on X posts.",
@@ -124,7 +127,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     pickThem: [
       "You also post to TikTok, Pinterest, LinkedIn, Facebook, Threads or Snapchat. Outlly connects to none of them today.",
       "You want a Link in Bio page from the same tool. Outlly does not have one.",
-      "You want conversations in your inbox. Later lists Instagram, Facebook and TikTok conversations on its Growth and Scale plans. Outlly's inbox is comments only, with no DMs.",
+      "You want Facebook or TikTok conversations in your inbox. Later lists Instagram, Facebook and TikTok conversations on its Growth and Scale plans. Outlly's inbox covers comments on your Reels, Shorts and X posts, and direct messages for Instagram only.",
       "You do not post to X.",
     ],
     pickOutlly: [
@@ -148,12 +151,12 @@ export const COMPARE_PAGES: ComparePage[] = [
     searches: ["hootsuite alternative", "hootsuite alternative for creators", "outlly vs hootsuite", "hootsuite free plan"],
     lead: "Hootsuite is a per-seat suite for organisations, with a message inbox, reports and approvals. Outlly is a smaller tool for creators posting short video to Reels, Shorts and X. Its free plan covers Reels and Shorts.",
     answer: [
-      "Hootsuite does a great deal more than Outlly. It reaches Facebook, LinkedIn, TikTok, Threads, WhatsApp and Pinterest, answers messages from one inbox on every plan, includes report templates and post performance reports, generates posts with AI on every plan, and adds approvals and internal collaboration on its Advanced plan. It is priced per user seat and has no free tier, only a 14-day trial.",
+      "Hootsuite does a great deal more than Outlly. It reaches Facebook, LinkedIn, TikTok, Threads, WhatsApp and Pinterest, answers messages from one inbox from its Standard plan up, includes report templates and post performance reports, generates posts with AI on every plan, and adds approvals and internal collaboration on its Advanced plan. It is priced per user seat and has no free tier, only a 14-day trial.",
       "Outlly is for a different person: one creator with a video to get out. Reels, Shorts and X are the only destinations, the caption and title are drafted for each one, each destination reports its own result, and there is a free plan for Reels and Shorts. X is on Outlly's paid plans, and AI drafting has a monthly allowance on every plan.",
     ],
     pickThem: [
       "You are a larger team or an organisation. Hootsuite is priced per user seat and has approvals and internal collaboration on its Advanced plan. Outlly keeps team seats to its higher plans.",
-      "You need an inbox for messages, not only comments. Outlly's inbox covers comments on your Reels, Shorts and X posts, and has no DMs.",
+      "You need one inbox for messages on several networks. Outlly's inbox covers comments on your Reels, Shorts and X posts, and direct messages for Instagram only.",
       "You also post to Facebook, LinkedIn, TikTok, Threads, WhatsApp or Pinterest. Outlly connects to none of them today.",
       "You need report templates or customisable reports. Outlly shows views and engagement per post, where the platform shares them.",
     ],
@@ -169,6 +172,66 @@ export const COMPARE_PAGES: ComparePage[] = [
       { q: "Does Hootsuite publish YouTube Shorts?", a: "Yes. Hootsuite's help centre says videos, shorts and posts can be published or scheduled to a YouTube channel. Outlly publishes Shorts too, with the title and description drafted separately from the social caption." },
     ],
   },
+  {
+    slug: "outlly-vs-publer",
+    id: "publer",
+    h1: "Outlly vs Publer",
+    title: "Publer alternative for short video: Outlly vs Publer",
+    description: "Outlly and Publer compared row by row: Reels, Shorts and X publishing, AI captions, analytics, inbox and free plans, checked on Publer's own pages.",
+    searches: ["publer alternative", "publer alternative for reels", "outlly vs publer", "publer for youtube shorts"],
+    lead: "Publer reaches many more networks and adds bulk CSV scheduling, post recycling and a link in bio page. Outlly does one job: one upload becomes a Reel, a Short and an X post, each with its own caption and its own result.",
+    answer: [
+      "Publer is the wider scheduler. Besides Instagram, YouTube and X it publishes to Facebook, LinkedIn, TikTok, Pinterest, Threads, Bluesky, Mastodon, Google Business, Telegram and WordPress. It schedules in bulk from a CSV file, recycles posts, reads RSS feeds, adds first comments and has a link in bio page. Its AI Assist drafts text and images, customises a post for each platform and reads your post analytics to suggest what to try next.",
+      "On the rows below the two are closer than that list suggests. Neither free plan includes X: Publer connects X accounts on its paid plans, and X is on Outlly's paid plans, with a monthly limit on X posts. Both customise a post per platform, both have a calendar, and both keep approvals for paid plans. Outlly's AI drafting has a monthly allowance on every plan, and its analytics are per post, where the platform shares them; Publer keeps its insights and reports for the Business plan. Outlly keeps your source files in a media library on every plan, where Publer lists its media library among its paid features.",
+    ],
+    pickThem: [
+      "You also post to LinkedIn, TikTok, Facebook, Pinterest, Threads, Bluesky or Mastodon. Outlly connects to none of them today.",
+      "You schedule in bulk from a spreadsheet, recycle posts on a timer or post from RSS feeds. Publer lists all three.",
+      "You want a link in bio page from the same tool. Outlly does not have one.",
+      "You want AI Assist without a monthly allowance. Publer lists unlimited AI prompts on its Business plan; Outlly meters AI drafting on every plan.",
+    ],
+    pickOutlly: [
+      "You make short video and post it to Reels, Shorts and X, and nowhere else.",
+      "You want a tool built only for that job: the caption, hook and hashtags are written per destination from one upload, with a separate title and description for Shorts. Publer customises a post per platform as well.",
+      "You want to see what happened on each destination and retry only the one that failed. Publer's public pages do not say how it handles this.",
+      "You want comments on your Reels, Shorts and X posts in one inbox, with Instagram direct messages next to them. Publer's pricing and feature pages list no inbox, so we could not confirm one.",
+    ],
+    faq: [
+      { q: "Is Outlly a Publer alternative?", a: "For a creator who posts short video to Instagram Reels, YouTube Shorts and X, yes. For anyone who also needs LinkedIn, TikTok, Facebook, Pinterest, Threads, Bluesky or Mastodon, or bulk CSV scheduling, no: Publer does those and Outlly does not." },
+      { q: "Can Publer post to X on its free plan?", a: "No. Publer's pricing page says it can only support X accounts on a paid subscription, and its free plan covers 3 social accounts except X. Outlly is the same: its free plan covers Reels and Shorts, and X is on its paid plans, with a monthly limit on X posts." },
+      { q: "Does Publer publish Reels and YouTube Shorts?", a: "Yes. Publer's pricing page lists all post types, including YouTube Shorts and Instagram Reels. Outlly publishes both too, with the Shorts title and description drafted separately from the social caption." },
+    ],
+  },
+  {
+    slug: "outlly-vs-opusclip",
+    id: "opusclip",
+    h1: "Outlly vs OpusClip",
+    title: "OpusClip alternative for short video: Outlly vs OpusClip",
+    description: "Outlly and OpusClip compared row by row for turning a long video into Reels and Shorts: import, clip finding, captions, reframing, editing and posting.",
+    searches: ["opusclip alternative", "opus clip alternative", "opusclip alternative with scheduling", "outlly vs opusclip"],
+    lead: "OpusClip is the deeper clipping tool: it imports from a link, gives clips a virality score and animates captions with emoji and keyword highlights. Outlly finds the moments in a video you upload, frames and captions them, and posts the clip to Reels, Shorts and X from the same place.",
+    answer: [
+      "OpusClip does more of the clipping itself. It takes a local file of up to 10 GB (30 GB on Pro), a public MP4 link on Pro, or a YouTube import. It finds clips with ClipAnything, topic search or a prompt, gives each clip a virality score from its Starter plan, and animates captions in more than 20 languages with emoji and keyword highlights. Its editor, from Starter up, adds B-roll and removes filler words and silences. It also posts to TikTok, which Outlly does not reach.",
+      "Outlly is a publishing tool with a clipper in it. You upload a video, it proposes moments, each with the reason it was picked, and frames each clip on the faces it finds, or as a crop, a blurred pillarbox or a split screen. You trim, reframe and edit the subtitle lines, then the clip opens in Create, where the caption, hook and hashtags are written per destination and it posts to Reels, Shorts and X. Comments come back to one inbox, with Instagram direct messages next to them. The free plan finds the moments and exports clips from the browser tab; clips made on Outlly's servers are on paid plans, and X is on Outlly's paid plans too.",
+    ],
+    pickThem: [
+      "You start from a YouTube link or a file hosted somewhere else. OpusClip imports from a link; Outlly needs the video uploaded.",
+      "You want a virality score on each clip. Outlly gives each moment a stated reason, and no score.",
+      "You want animated captions with emoji and keyword highlights. Outlly draws whole caption lines in three styles, with no word-by-word animation.",
+      "You want B-roll and filler-word removal in the editor, or you also post to TikTok. OpusClip has both; Outlly does not publish to TikTok today.",
+    ],
+    pickOutlly: [
+      "You want the clip and the post in one place: the moments are found, framed and captioned, then the same clip goes to Reels, Shorts and X with a caption written for each.",
+      "You want to post Reels and Shorts on a free plan. OpusClip lists auto posting from its Starter plan; Outlly's free plan publishes Reels and Shorts.",
+      "You want to trim, reframe and edit subtitles before you pay. OpusClip's free plan says no editing; Outlly's editor is part of the clipper on its free plan, which exports from the browser tab.",
+      "You want comments on your clips in one inbox. OpusClip's pricing and help pages list no comment inbox, so we could not confirm one.",
+    ],
+    faq: [
+      { q: "Is Outlly an OpusClip alternative?", a: "If you want clips cut from your own uploads and posted to Reels, Shorts and X from the same tool, yes. If you need link import, a virality score, animated captions, B-roll or TikTok, OpusClip does more." },
+      { q: "Does Outlly have a virality score?", a: "No. Each moment Outlly proposes comes with the reason it was picked, not a score. OpusClip lists a virality score from its Starter plan." },
+      { q: "Which one has a free plan?", a: "Both. OpusClip's free plan gives 60 credits a month, with a watermark and no editing. Outlly's free plan covers Reels and Shorts, finds the moments and exports clips from the browser tab; clips made on Outlly's servers and X are on its paid plans." },
+    ],
+  },
 ];
 
 /**
@@ -181,21 +244,28 @@ export const COMPARE_SLUGS = COMPARE_PAGES.map((p) => p.slug);
 export const compareBySlug = (slug: string) => COMPARE_PAGES.find((p) => p.slug === slug);
 
 /** The competitor a page is about. Every page has one (tests/round-1358), so this never returns undefined in practice. */
-export const competitorOf = (p: ComparePage): Competitor => COMPETITORS.find((c) => c.id === p.id) ?? COMPETITORS[0];
+const ALL_COMPETITORS = [...COMPETITORS, ...PAGE_ONLY_COMPETITORS];
+export const competitorOf = (p: ComparePage): Competitor => ALL_COMPETITORS.find((c) => c.id === p.id) ?? COMPETITORS[0];
 
 /** ISO date the rows were last read against the competitors' pages: the newest `lastVerified`. Also the sitemap's lastModified. */
-export const compareUpdated = () => COMPETITORS.map((c) => c.lastVerified).sort().at(-1) ?? "2026-12-03";
+export const compareUpdated = () => ALL_COMPETITORS.map((c) => c.lastVerified).sort().at(-1) ?? "2026-12-03";
 
 /** "3 December 2026". */
 export const longDate = (iso: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(iso));
 
 export type CompareRow = { feature: string; detail?: string; outlly: Row["outly"]; them: { value: Cell; note?: string } };
 
+/** The rows and groups a competitor is compared on. */
+export function rowSetOf(id: string): { rows: Row[]; groups: { label: string; rows: number }[] } {
+  return ALL_COMPETITORS.find((c) => c.id === id)?.rows === "clipping" ? { rows: CLIP_ROWS, groups: CLIP_ROW_GROUPS } : { rows: ROWS, groups: ROW_GROUPS };
+}
+
 /** One competitor's rows next to Outlly's, in the table's own groups. */
 export function compareGroups(id: string): { label: string; rows: CompareRow[] }[] {
+  const set = rowSetOf(id);
   let at = 0;
-  return ROW_GROUPS.map((g) => {
-    const rows = ROWS.slice(at, at + g.rows).map((r) => ({ feature: r.feature, detail: r.detail, outlly: r.outly, them: r.cells[id] ?? { value: "unknown" as Cell } }));
+  return set.groups.map((g) => {
+    const rows = set.rows.slice(at, at + g.rows).map((r) => ({ feature: r.feature, detail: r.detail, outlly: r.outly, them: r.cells[id] ?? { value: "unknown" as Cell } }));
     at += g.rows;
     return { label: g.label, rows };
   });
