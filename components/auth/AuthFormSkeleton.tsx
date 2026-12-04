@@ -6,6 +6,9 @@ export function AuthFormSkeleton({ fields = 2 }: { fields?: number }) {
       <div className="h-9 w-3/4 rounded-lg bg-secondary" />
       <div className="mb-6 mt-3.5 h-4 w-11/12 rounded bg-secondary/70" />
       <div className="space-y-4">
+        {/* 1372: Google first, then the "or use your email" rule, as AuthForm now lays it out. */}
+        <div className="h-12 rounded-full bg-secondary" />
+        <div className="h-4" />
         {Array.from({ length: fields }, (_, i) => (
           <div key={i}>
             <div className="mb-1.5 h-4 w-24 rounded bg-secondary/80" />
@@ -13,7 +16,6 @@ export function AuthFormSkeleton({ fields = 2 }: { fields?: number }) {
           </div>
         ))}
         <div className="h-12 rounded-full bg-lime/40" />
-        <div className="h-12 rounded-full bg-secondary" />
       </div>
     </div>
   );

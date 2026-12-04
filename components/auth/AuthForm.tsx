@@ -426,6 +426,16 @@ export function AuthForm({ mode, whatsapp = false, apple = false, googleClientId
     );
 
   const mismatch = step === "reset" && confirmPw.length > 0 && confirmPw !== form.password;
+  // Google, Apple and WhatsApp show on the first step only (not the second step, not a password reset).
+  const social = step !== "2fa" && step !== "reset";
+  const ageErr = mode === "signup" && !!error && (error === AGE_ERROR || error === GOOGLE_ERRORS.age || error === APPLE_ERRORS.age);
+  // Age, Google and Apple errors show up top, by the box and buttons they are about; the rest by the email button.
+  const topErr = !!error && (ageErr || Object.values(GOOGLE_ERRORS).includes(error) || Object.values(APPLE_ERRORS).includes(error));
+  const errorNote = error && (
+    <p id="auth-error" role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+      {error}
+    </p>
+  );
   return (
     <div ref={ref} className="gs-stage">
       <div className="gs-in mb-4 flex lg:hidden [@media(max-height:800px)]:hidden"><OutllyBrand variant="full" size={30} /></div>
@@ -441,11 +451,40 @@ export function AuthForm({ mode, whatsapp = false, apple = false, googleClientId
         </p>
       )}
       <form onSubmit={submit} onFocus={(e) => setFocused(e.target.id || null)} onBlur={() => setFocused(null)} className="w-full space-y-4 [@media(max-height:800px)]:space-y-3" noValidate>
-        {step === "password" && (
-          <p className="gs-in -mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-            Email &amp; password
-          </p>
+        {/* 1372: the one-tap ways in come first, Google on top; the email form follows. On sign-up the 18+ box
+            gates both paths, so it sits above them; its error (and a Google or Apple one) shows here, not at the far end. */}
+        {mode === "signup" && (
+          <label className="gs-in flex min-h-11 cursor-pointer items-start gap-3 rounded-xl px-1 py-1.5 text-[14px] leading-snug has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring">
+            <input
+              ref={ageRef}
+              type="checkbox"
+              checked={adult}
+              onChange={(e) => { setAdult(e.target.checked); document.cookie = `outlly_adult=${e.target.checked ? "1; max-age=1800" : "; max-age=0"}; path=/; samesite=lax`; if (e.target.checked && ageErr) setError(null); }}
+              aria-describedby={ageErr ? "auth-error" : undefined}
+              className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-lime-ink"
+            />
+            <span>I&apos;m 18 or older.</span>
+          </label>
+        )}
+        {topErr && errorNote}
+        {social && (
+          <>
+          <div className="gs-in space-y-3">
+            <GoogleButton from={mode} next={next} remember={mode === "login" ? remember : undefined} label={mode === "login" ? "Sign in with Google" : "Sign up with Google"} onClick={mode === "signup" ? (e) => { if (!adult) { e.preventDefault(); askAge(); } } : undefined} />
+            {apple && <AppleButton from={mode} next={next} remember={mode === "login" ? remember : undefined} label={mode === "login" ? "Sign in with Apple" : "Sign up with Apple"} onClick={mode === "signup" ? (e) => { if (!adult) { e.preventDefault(); askAge(); } } : undefined} />}
+            {whatsapp && (
+              <button type="button" onClick={useWhatsApp} className={altBtn}>
+                <WhatsAppGlyph />
+                {mode === "login" ? "Continue with WhatsApp" : "Sign up with WhatsApp"}
+              </button>
+            )}
+          </div>
+          <div className="gs-in flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+            <span className="h-px flex-1 bg-border" />
+            or use your email
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          </>
         )}
         {mode === "signup" && (
           <div className="gs-in">
@@ -614,24 +653,7 @@ export function AuthForm({ mode, whatsapp = false, apple = false, googleClientId
             {note}
           </p>
         )}
-        {error && (
-          <p id="auth-error" role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {mode === "signup" && (
-          <label className="gs-in flex min-h-11 cursor-pointer items-start gap-3 rounded-xl px-1 py-1.5 text-[14px] leading-snug has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring">
-            <input
-              ref={ageRef}
-              type="checkbox"
-              checked={adult}
-              onChange={(e) => { setAdult(e.target.checked); document.cookie = `outlly_adult=${e.target.checked ? "1; max-age=1800" : "; max-age=0"}; path=/; samesite=lax`; if (e.target.checked && (error === AGE_ERROR || error === GOOGLE_ERRORS.age || error === APPLE_ERRORS.age)) setError(null); }}
-              aria-describedby={error === AGE_ERROR ? "auth-error" : undefined}
-              className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-lime-ink"
-            />
-            <span>I&apos;m 18 or older.</span>
-          </label>
-        )}
+        {!topErr && errorNote}
         <div className="gs-in">
           <MorphingButton
             type="submit"
@@ -693,21 +715,6 @@ export function AuthForm({ mode, whatsapp = false, apple = false, googleClientId
           </p>
         ) : step === "reset" ? null : (
         <>
-        <div className="gs-in flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
-          <span className="h-px flex-1 bg-border" />
-          or continue with
-          <span className="h-px flex-1 bg-border" />
-        </div>
-        <div className="gs-in space-y-3">
-          {whatsapp && (
-            <button type="button" onClick={useWhatsApp} className={altBtn}>
-              <WhatsAppGlyph />
-              {mode === "login" ? "Continue with WhatsApp" : "Sign up with WhatsApp"}
-            </button>
-          )}
-          {apple && <AppleButton from={mode} next={next} remember={mode === "login" ? remember : undefined} label={mode === "login" ? "Sign in with Apple" : "Sign up with Apple"} onClick={mode === "signup" ? (e) => { if (!adult) { e.preventDefault(); askAge(); } } : undefined} />}
-          <GoogleButton from={mode} next={next} remember={mode === "login" ? remember : undefined} label={mode === "login" ? "Sign in with Google" : "Sign up with Google"} onClick={mode === "signup" ? (e) => { if (!adult) { e.preventDefault(); askAge(); } } : undefined} />
-        </div>
         <p className="gs-in text-center text-sm text-muted-foreground">
           {mode === "login" ? "Don't have an account? " : "Already have an account? "}
           <Link href={otherHref} className="rounded font-semibold text-lime-ink underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
