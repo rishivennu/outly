@@ -83,11 +83,14 @@ const PLATFORMS = [
   { id: "instagram", label: "Instagram Reels" },
   { id: "youtube", label: "YouTube Shorts" },
   { id: "x", label: "X posts" },
+  { id: "threads", label: "Threads posts" },
+  { id: "facebook", label: "Facebook Reels" },
+  { id: "linkedin", label: "LinkedIn posts" },
 ] as const;
 
 /**
  * Footer as one rounded card: a short pitch with the right next step (Dashboard when signed
- * in), five short link groups side by side, the three destinations, and the wordmark set huge as a sign-off.
+ * in), five short link groups side by side, the six destinations (R1374), and the wordmark set huge as a sign-off.
  * Every item is a real link; nothing points at "#".
  *
  * `hide` (R1358): the sections and pages the admin switched off, read on the server by the marketing layout, the
@@ -191,7 +194,7 @@ export function MarketingFooter({ hide }: { hide?: readonly string[] } = {}) {
 
         <div className="ft-rule ft-fine relative flex flex-col gap-1.5 border-t border-foreground/10 px-6 pb-6 pt-4 text-[13px] text-foreground/70 sm:flex-row sm:items-center sm:justify-between sm:px-10">
           <p>&copy; {new Date().getFullYear()} Outlly. All rights reserved.{beta ? " In beta." : ""}</p>
-          <p>Instagram, YouTube and X are trademarks of their owners. Outlly is not affiliated with them.</p>
+          <p>Instagram, YouTube, X, Threads, Facebook and LinkedIn are trademarks of their owners. Outlly is not affiliated with them.</p>
         </div>
       </Reveal>
     </footer>

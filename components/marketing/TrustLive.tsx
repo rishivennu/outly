@@ -5,14 +5,14 @@ import { Check } from "lucide-react";
 
 /** Every line is true in the code today. `note` is the short form printed on the receipt. */
 const LINES = [
-  { item: "Sign-ins encrypted", note: "AES-256-GCM", body: "Instagram, YouTube and X access is stored encrypted, never in plain text." },
+  { item: "Sign-ins encrypted", note: "AES-256-GCM", body: "Access to every connected platform is stored encrypted, never in plain text." },
   { item: "Two-step sign-in", note: "every plan", body: "Add a code from an authenticator app to your login, from Settings." },
   { item: "Official APIs only", note: "no bots", body: "Posts go through each platform's own API." },
   { item: "Your data", note: "export / delete", body: "Take everything with you or delete your account yourself, any time." },
   { item: "Card details", note: "gateway only", body: "Payments run in the gateway's own checkout." },
 ];
 const ZEROS = [
-  { label: "passwords to your channels we ask for", why: "You sign in on Instagram, YouTube or X itself. We get a revocable key, never the password." },
+  { label: "passwords to your channels we ask for", why: "You sign in on each platform's own page. We get a revocable key, never the password." },
   { label: "card numbers we store", why: "Stripe, Razorpay or UPI take the payment on their own page." },
   { label: "bots posting for you", why: "Nothing goes out unless you scheduled it or pressed publish." },
 ];

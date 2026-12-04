@@ -21,7 +21,7 @@ import { siteUrl } from "@/lib/site-url";
 
 const TITLE = "Outlly vs Buffer, Later, Hootsuite, OpusClip and more"; // R1369 added Publer and OpusClip: six tools no longer fit a title
 const HEAD = "How Outlly compares";
-const LEAD = "Outlly publishes one upload to Instagram Reels, YouTube Shorts and X. These pages put it next to the tools creators weigh it against, row by row, and say where each of them is the better choice.";
+const LEAD = "Outlly publishes one upload to Instagram Reels, YouTube Shorts, X, Threads, Facebook and LinkedIn. These pages put it next to the tools creators weigh it against, row by row, and say where each of them is the better choice.";
 const DESCRIPTION = "Row by row comparisons of Outlly with Buffer, Later, Hootsuite, Metricool, Publer and OpusClip for creators who post short video. Every answer has a source."; // 50-160 characters (tests/round-1358)
 
 const enabled = () => getConfig("landing").then((cfg) => pageOn(cfg, "versus")).catch(() => true);
@@ -99,7 +99,7 @@ export default async function CompareIndexPage() {
 
           <h2>What Outlly does not do</h2>
           <p>
-            So you can rule it out quickly: publishing is supported to Instagram Reels (Business or Creator accounts), YouTube Shorts and X. Other platforms open only as each one approves the Outlly app, and the <Link href="/integrations">integrations page</Link> shows what is open today. Its inbox covers comments on your own posts, and direct messages for Instagram only. X is on its paid plans, and so are team seats; the free plan covers Reels and Shorts. If you need LinkedIn, TikTok or Pinterest today, or one inbox for messages on several networks, the tools on these pages do that.
+            So you can rule it out quickly: publishing is supported to Instagram Reels (Business or Creator accounts), YouTube Shorts, X, Threads, Facebook Pages and LinkedIn profiles. TikTok is built and switches on once TikTok approves the Outlly app, and the <Link href="/integrations">integrations page</Link> shows what is open today. Its inbox covers comments on your own Instagram, YouTube, X and Threads posts, and direct messages for Instagram only. X is on its paid plans, and so are team seats; the free plan covers any three platforms except X. If you need TikTok or Pinterest today, LinkedIn company Pages, or one inbox for messages on several networks, the tools on these pages do that.
           </p>
           <p>
             What it is built for is one job: you upload a video once, the caption, hook and hashtags are written for each destination, the Shorts title is drafted separately, and each destination reports its own result. The <Link href="/guides">how-to guides</Link> show each step.
@@ -108,7 +108,7 @@ export default async function CompareIndexPage() {
 
         <div className="mt-16 rounded-2xl bg-foreground p-7 text-background sm:p-9">
           <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">See if Outlly fits</h2>
-          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">One upload, a Reel, a Short and an X post, each with its own caption.{waitlist && ` ${EARLY_ACCESS}`}</p>
+          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">One upload, a post on each of six platforms, each with its own caption.{waitlist && ` ${EARLY_ACCESS}`}</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <SignupCta className={CTA} />
             <Link href="/guides" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">

@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, SIZE_FAQ_A, X_FAQ_A } from "../marketing/content";
+import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, SIZE_FAQ_A, X_FAQ_A } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 
@@ -124,6 +124,19 @@ async function fixConnectAnswers() {
   for (const f of OLD_CONNECT_ANSWERS) if (f.answer) await db.faqItem.updateMany({ where: { answer: { in: [...f.old] } }, data: { answer: f.answer } });
 }
 
+/**
+ * R1374: the publishing answer named only Instagram, YouTube and X. Threads, Facebook and LinkedIn are live now and
+ * TikTok waits on TikTok's approval, so a row still holding the R1367 wording gets the new one, once. Rows on the
+ * older wordings were already moved by fixConnectAnswers, which now writes the new answer directly.
+ */
+export const OLD_PLATFORM_ANSWERS: readonly { old: string; answer: string }[] = [{ old: PUBLISH_FAQ_A_1367, answer: PUBLISH_FAQ_A }];
+async function fixPlatformAnswers() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-platforms-1374" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-platforms-1374", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  for (const f of OLD_PLATFORM_ANSWERS) await db.faqItem.updateMany({ where: { answer: f.old }, data: { answer: f.answer } });
+}
+
 /** P4: tables seeded before the music entry existed get it once. If an admin deletes it later, it stays deleted. */
 async function addMusicFaq() {
   if (await db.setting.findUnique({ where: { key: "migrate:faq-music-p4" }, select: { key: true } })) return;
@@ -140,6 +153,7 @@ export async function ensureFaq() {
     await fixRefundAnswer();
     await fixSizeAnswer();
     await fixConnectAnswers();
+    await fixPlatformAnswers();
     await addMusicFaq();
     return fixDeleteAnswer1016();
   }

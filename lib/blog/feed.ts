@@ -47,7 +47,7 @@ export function rssXml(items: FeedItem[], base: string): string {
   <channel>
     <title>Outlly Blog</title>
     <link>${xmlEscape(`${root}/blog`)}</link>
-    <description>Practical answers to the problems creators run into on Reels, Shorts and X.</description>
+    <description>Practical answers to the problems creators run into on Reels, Shorts, X, Threads, Facebook and LinkedIn.</description>
     <language>en</language>
     <lastBuildDate>${built.toUTCString()}</lastBuildDate>
     <atom:link href="${xmlEscape(`${root}/blog/feed.xml`)}" rel="self" type="application/rss+xml" />

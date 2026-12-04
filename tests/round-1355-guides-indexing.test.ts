@@ -162,7 +162,7 @@ describe("R1355 guides: the writing rules", () => {
     expect(text).toMatch(/comments/i);
     expect(text).not.toMatch(/reply to (your )?DMs|direct messages (are|get) answered/i);
     // R1367: Meta approved Instagram messaging, so the guide says so, for Instagram only.
-    expect(inbox.faq.find((f) => f.q === "Does the Inbox include direct messages?")!.a).toMatch(/^For Instagram, yes\..*Messages on YouTube and X stay in each platform's app\.$/);
+    expect(inbox.faq.find((f) => f.q === "Does the Inbox include direct messages?")!.a).toMatch(/^For Instagram, yes\..*Messages on the other platforms stay in each platform's app\.$/); // R1374: six platforms
     // Verified against the code (verifier findings, R1355): the page is "Connected accounts" under Workspace, not under
     // Settings (components/shell/nav-items.ts:28); X connects through Outlly's own OAuth app (lib/social/keys.ts:15), the
     // user never enters developer keys; YouTube visibility is fixed to public (components/create/deck-logic.ts:26); the free

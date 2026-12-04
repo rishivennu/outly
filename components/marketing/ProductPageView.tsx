@@ -133,7 +133,7 @@ export function ProductPageView({ page }: { page: ProductPage }) {
 
         <div className="mt-14 rounded-2xl bg-foreground p-7 text-background sm:p-9">
           <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">Try it in Outlly</h2>
-          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">Start on the free plan with Instagram Reels and YouTube Shorts. Paid plans add X and higher limits.</p>
+          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">Start on the free plan with any three platforms except X. Paid plans add X and higher limits.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <SignupCta className="inline-flex h-12 items-center justify-center rounded-full bg-lime px-6 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime focus-visible:ring-offset-2 focus-visible:ring-offset-foreground motion-reduce:transform-none" />
             <Link href="/features" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">

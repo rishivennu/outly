@@ -206,21 +206,22 @@ describe("/llms.txt and /llms-full.txt", () => {
     expect(short).toContain(`${BASE}/llms-full.txt`);
     expect(short).toContain("It is not Outly or Outllyr");
   });
-  test("platforms by status: the three supported ones are named as supported, the rest never are", () => {
+  test("platforms by status: the supported ones are named as supported, the rest never are", () => {
     expect(product.platformsLine(CORE3).startsWith("Supported for publishing: Instagram, YouTube and X.")).toBe(true);
     const seven = product.platformsLine(ALL7);
-    expect(seven.startsWith("Supported for publishing: Instagram, YouTube and X.")).toBe(true);
+    // R1374: the owner confirmed Threads, Facebook and LinkedIn (12-04); TikTok still waits on TikTok.
+    expect(seven.startsWith("Supported for publishing: Instagram, YouTube, X, Threads, Facebook and LinkedIn.")).toBe(true);
     expect(seven).toMatch(/TikTok/);
-    expect(seven.split(".")[0]).not.toMatch(/TikTok|Threads|Facebook|LinkedIn/);
+    expect(seven.split(".")[0]).not.toMatch(/TikTok/);
     expect(product.integrationStatus("tiktok" as never, ALL7)).toBe("rolling-out");
     expect(product.integrationStatus("tiktok" as never, CORE3)).toBe("not-open");
     expect(product.integrationStatus("tiktok" as never, ALL7, ["tiktok"] as never)).toBe("supported");
     expect(product.integrationStatus("x" as never, [])).toBe("supported");
-    expect(product.CONFIRMED_EXTRA).toEqual([]);
+    expect(product.CONFIRMED_EXTRA).toEqual(["threads", "facebook", "linkedin"]);
   });
   test("the home page, the help assistant and the trust count call a platform live by the same rule as the pages", () => {
     // Saved app keys alone do not make a platform live in public: only the supported ones count.
-    expect(product.publicLive(ALL7 as never)).toEqual(CORE3 as never);
+    expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "threads", "facebook", "linkedin"] as never); // R1374
     expect(product.publicLive(ALL7 as never, ["tiktok"] as never)).toContain("tiktok");
     expect(product.publicLive([] as never)).toEqual([]);
     for (const f of ["components/marketing/Platforms.tsx", "components/marketing/LogoTicker.tsx"]) expect(read(f)).toContain("const live = forced ?? publicLive(await liveNow());");
@@ -431,7 +432,7 @@ describe("the blog writer", () => {
   const OLD_LINES = ["Outlly is a creator tool for planning, captioning, scheduling and measuring posts across social platforms.", "Outlly is made by a small team in India and used by creators worldwide."];
   test("its feature lines name only what works today and link to listed pages; its first brand fact is the definition", () => {
     const text = JSON.stringify(BLOG_FEATURES_DEFAULT);
-    expect(text).not.toMatch(/TikTok|Facebook|Threads|LinkedIn|every platform/);
+    expect(text).not.toMatch(/TikTok|every platform/); // R1374: Threads, Facebook and LinkedIn are open
     for (const f of BLOG_FEATURES_DEFAULT) expect(pageByPath(f.href)?.group).toBe("feature");
     expect(BLOG_DEFAULT.featureRefs).toBe(BLOG_FEATURES_DEFAULT);
     expect(BLOG_BRAND_LINES_DEFAULT[0]).toBe(DEFINITION);

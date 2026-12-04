@@ -34,7 +34,9 @@ export type Guide = {
 
 const UPDATED = "2026-12-03";
 /** R1367: the guides whose text was corrected on 12-04 (Instagram connects through Instagram's own login with no
- * Facebook Page; X runs through Outlly's own app on paid plans, always with a video, and reports no post numbers). */
+ * Facebook Page; X runs through Outlly's own app on paid plans, always with a video, and reports no post numbers).
+ * R1374, same day: Threads, Facebook Pages and LinkedIn are live, TikTok waits on TikTok's approval, and the free plan
+ * connects any three platforms except X. The guides that named only Instagram, YouTube and X say so now. */
 const REVISED = "2026-12-04";
 
 export const GUIDES: Guide[] = [
@@ -51,7 +53,7 @@ export const GUIDES: Guide[] = [
     steps: [
       { name: "Connect Instagram", text: "In Outlly, open Connected accounts (in the Workspace part of the sidebar) and choose Instagram. Sign in on Instagram's own page and approve the connection. No Facebook Page is needed." },
       { name: "Upload the video", text: "Open Create and drop the video in. It is stored in your media library, so the same file can be reused for Shorts or X later without uploading again." },
-      { name: "Choose Instagram Reels as a destination", text: "Tick the Instagram account. You can add YouTube Shorts and X in the same step if you want the video everywhere at once." },
+      { name: "Choose Instagram Reels as a destination", text: "Tick the Instagram account. You can add YouTube Shorts, X, Threads, Facebook and LinkedIn in the same step if the video goes there too." },
       { name: "Review the caption", text: "Outlly's AI writes a caption, a hook for the first line and hashtags. Edit anything you like; the text is yours to change before it is saved." },
       { name: "Pick the time", text: "Choose Schedule, set the date and time in your own time zone, and save. The Reel appears on your Calendar." },
       { name: "Check it went out", text: "At the scheduled minute Outlly publishes the Reel and shows the result next to the post. If Instagram refuses it, the error is shown in plain words and only that destination is retried." },
@@ -66,26 +68,26 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "post-to-instagram-youtube-x-at-once",
-    title: "How to post one video to Reels, Shorts and X at once",
-    description: "Upload a video once and publish it to Instagram Reels, YouTube Shorts and X together, each with its own caption or title, from one screen.",
+    title: "How to post one video to six platforms at once",
+    description: "Upload a video once and publish it to Instagram, YouTube, X, Threads, Facebook and LinkedIn together, each with its own caption or title, from one screen.",
     searches: ["how to post to multiple social media at once", "post the same video on instagram and youtube", "cross post reels to youtube shorts", "publish to all platforms at once free"],
     intro: [
-      "Uploading the same clip three times, into three apps, with three captions typed by hand is the part of posting that eats the evening. Outlly takes the upload once and makes one post per destination out of it.",
-      "Each destination gets text that fits it: a caption with hashtags for Instagram, a title and description for YouTube, a shorter post for X. They publish together or on their own schedules, and each reports its own result.",
+      "Uploading the same clip six times, into six apps, with six captions typed by hand is the part of posting that eats the evening. Outlly takes the upload once and makes one post per destination out of it.",
+      "Each destination gets text that fits it: a caption with hashtags for Instagram, a title and description for YouTube, a shorter post for X, and posts written for Threads, Facebook and LinkedIn. They publish together or on their own schedules, and each reports its own result.",
     ],
-    needs: ["Connected accounts: an Instagram Business or Creator account, a YouTube channel and an X account.", "One vertical video.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
+    needs: ["Connected accounts for the places you post: an Instagram Business or Creator account, a YouTube channel, an X account, a Threads profile, a Facebook Page or a LinkedIn profile.", "One vertical video.", "An Outlly account. The free plan covers any three platforms except X; the X post needs a paid plan."],
     steps: [
       { name: "Upload once", text: "Open Create and drop in the video. Outlly keeps the source file in your media library and links every post made from it back to that file." },
-      { name: "Tick every destination", text: "Select Instagram, YouTube and X. Each becomes its own post that you can still edit separately." },
-      { name: "Let AI draft each version", text: "A caption with hashtags for Reels, a title and description for Shorts, a tight post for X. The drafts are written per platform, not copied from one box." },
+      { name: "Tick every destination", text: "Select Instagram, YouTube, X, Threads, Facebook and LinkedIn, or the ones you use. Each becomes its own post that you can still edit separately." },
+      { name: "Let AI draft each version", text: "A caption with hashtags for Reels, a title and description for Shorts, a tight post for X, and a version each for Threads, Facebook and LinkedIn. The drafts are written per platform, not copied from one box." },
       { name: "Adjust what needs adjusting", text: "Change a hook, drop a hashtag, shorten the X post. Edits on one destination never touch the others." },
       { name: "Publish now or schedule", text: "Send everything now, or give each destination its own time. All of them land on the Calendar." },
-      { name: "Watch the three results", text: "Every destination is a separate job carrying the platform's own answer. If YouTube accepts and X refuses, only X is retried; Instagram and YouTube stay published." },
+      { name: "Watch each result", text: "Every destination is a separate job carrying the platform's own answer. If YouTube accepts and X refuses, only X is retried; Instagram and YouTube stay published." },
     ],
     faq: [
-      { q: "Do all three platforms get the same caption?", a: "No. Each gets its own text drafted for that platform. You can make them identical if you prefer, but the default is one version per destination." },
+      { q: "Does every platform get the same caption?", a: "No. Each gets its own text drafted for that platform. You can make them identical if you prefer, but the default is one version per destination." },
       { q: "What if one platform fails?", a: "Only that destination shows an error and is retried. The others are not touched, and nothing is posted twice." },
-      { q: "Which platforms are live?", a: "Instagram Reels, YouTube Shorts and X today. The Platforms section on the home page lists what is coming next." },
+      { q: "Which platforms are live?", a: "Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn today. TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open." },
     ],
     related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
     needsX: true,
@@ -109,12 +111,12 @@ export const GUIDES: Guide[] = [
       { name: "Post or schedule", text: "Publish now or set a time. The text stays attached to the post, so you can see later which hooks earned the most views in Analytics." },
     ],
     faq: [
-      { q: "Does the AI write a different caption for each platform?", a: "Yes. Instagram, YouTube and X each get their own version, written for that platform's length and habits." },
+      { q: "Does the AI write a different caption for each platform?", a: "Yes. Instagram, YouTube, X, Threads, Facebook and LinkedIn each get their own version, written for that platform's length and habits." },
       { q: "Can I edit what the AI writes?", a: "Everything is editable before it is saved. The draft is a starting point, not the final word." },
       { q: "Is the AI caption free?", a: "The free plan includes a small monthly allowance of AI captions; the pricing section on the home page shows the current number, and paid plans raise it." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "repurpose-one-video-for-every-platform", "schedule-instagram-reels"],
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "schedule-youtube-shorts",
@@ -148,7 +150,7 @@ export const GUIDES: Guide[] = [
     description: "Schedule video posts on X from Outlly: connect X, upload the video, let AI draft the text or write your own, set a time and see the result for each post.",
     searches: ["how to schedule tweets", "schedule posts on x", "post to x automatically", "x scheduler with video"],
     intro: [
-      "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel and the Short made from the same video, so one upload covers all three.",
+      "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel, the Short and the other posts made from the same video, so one upload covers them all.",
       "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly always carries a video of up to 140 seconds.",
     ],
     needs: ["An X account.", "A video of up to 140 seconds. A post to X from Outlly always carries a video; the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
@@ -162,8 +164,8 @@ export const GUIDES: Guide[] = [
     faq: [
       { q: "Why does X sometimes refuse a post?", a: "X applies its own rules to every post sent through its API: the length and format of the video, how often an account posts, and whether the connection is still valid. When X refuses, Outlly shows the reason in plain words, and the Reel and the Short from the same upload are not affected." },
       { q: "Can Outlly read replies on X?", a: "The inbox can show comments on your X posts, but reading them depends on what X's API allows, and X's rate limits apply to Outlly as they do to any other client. X also shares no post numbers with Outlly, so X posts show no analytics." },
-      { q: "Can I post the same video to Reels and Shorts too?", a: "Yes. One upload, three destinations, each with its own text." },
-      { q: "Is X on the free plan?", a: "No. The free plan covers Reels and Shorts. Posting to X is on the paid plans, each with a monthly limit on X posts." },
+      { q: "Can I post the same video to Reels and Shorts too?", a: "Yes, and to Threads, Facebook and LinkedIn as well. One upload makes one post per destination, each with its own text." },
+      { q: "Is X on the free plan?", a: "No. The free plan covers any three platforms except X. Posting to X is on the paid plans, each with a monthly limit on X posts." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "reply-to-comments-one-inbox", "plan-a-week-of-content"],
     needsX: true,
@@ -172,13 +174,13 @@ export const GUIDES: Guide[] = [
   {
     slug: "reply-to-comments-one-inbox",
     title: "How to reply to comments from one inbox",
-    description: "Read and answer comments on your Instagram Reels, YouTube Shorts and X posts from one inbox, with suggested replies you can edit before sending.",
+    description: "Read and answer comments on your Instagram, YouTube, X and Threads posts from one inbox, with suggested replies you can edit before sending.",
     searches: ["how to manage comments on instagram and youtube", "reply to comments from one place", "social media inbox for creators", "ai reply to instagram comments"],
     intro: [
-      "Comments arrive in three apps and get answered in none, because opening each one is a chore. Outlly's Inbox lists the comments on your Reels, Shorts and X posts together, newest first, and lets you reply inline.",
+      "Comments arrive in four apps and get answered in none, because opening each one is a chore. Outlly's Inbox lists the comments on your Instagram, YouTube, X and Threads posts together, newest first, and lets you reply inline.",
       "For each comment Outlly can suggest a reply in your voice. You read it, change it or write your own, and send. Nothing is posted without you pressing send.",
     ],
-    needs: ["Connected Instagram, YouTube or X accounts (whether X comments appear depends on what X's API allows).", "Posts published through Outlly, so the comments can be matched to them.", "A free Outlly account."],
+    needs: ["Connected Instagram, YouTube, X or Threads accounts (whether X comments appear depends on what X's API allows).", "Posts published through Outlly, so the comments can be matched to them.", "A free Outlly account."],
     steps: [
       { name: "Open Inbox", text: "The Inbox shows comments across your connected platforms with the post each one belongs to." },
       { name: "Pick a comment", text: "Open it to see the thread and the post it was left on, without leaving Outlly." },
@@ -187,9 +189,10 @@ export const GUIDES: Guide[] = [
       { name: "Keep the queue short", text: "Use the filters (Needs reply, Unread, All, Archived) and archive what is done. Archiving only clears it from your Outlly inbox; the comment stays on the platform." },
     ],
     faq: [
-      { q: "Does the Inbox include direct messages?", a: "For Instagram, yes. Messages sent to your connected Instagram account appear in the Messages tab, and Meta allows a reply for 24 hours after the person last wrote. Messages on YouTube and X stay in each platform's app." },
+      { q: "Does the Inbox include direct messages?", a: "For Instagram, yes. Messages sent to your connected Instagram account appear in the Messages tab, and Meta allows a reply for 24 hours after the person last wrote. Messages on the other platforms stay in each platform's app." },
       { q: "Are replies sent automatically?", a: "No. Outlly suggests a reply; you send it. Nothing goes out on its own." },
-      { q: "Why are my X comments missing?", a: "Reading comments on X depends on what X's API allows, and X's rate limits apply. When X does not return them, the inbox still shows your Instagram and YouTube comments." },
+      { q: "Why are my X comments missing?", a: "Reading comments on X depends on what X's API allows, and X's rate limits apply. When X does not return them, the inbox still shows your Instagram, YouTube and Threads comments." },
+      { q: "What about Facebook and LinkedIn comments?", a: "They are not in the inbox yet. Outlly publishes to your Facebook Page and your LinkedIn profile, and the comments on those posts stay in Facebook and LinkedIn." },
     ],
     related: ["track-reels-shorts-analytics", "schedule-x-posts", "post-to-instagram-youtube-x-at-once"],
     updated: REVISED,
@@ -197,22 +200,22 @@ export const GUIDES: Guide[] = [
   {
     slug: "track-reels-shorts-analytics",
     title: "How to track Reels and Shorts analytics in one place",
-    description: "See views and engagement for your Instagram Reels and YouTube Shorts side by side, per post, and learn which hooks and posting times worked for you.",
+    description: "See views and engagement for your Reels, Shorts, Facebook Reels and Threads posts side by side, per post, and learn which hooks and times worked.",
     searches: ["how to see analytics for all social media in one place", "instagram reels analytics tool", "youtube shorts analytics by post", "which reels performed best"],
     intro: [
-      "Instagram Insights and YouTube Studio each tell part of the story, in two places, with two sets of definitions. Outlly puts the numbers each platform exposes next to the post they belong to, so one screen answers which video did well and where.",
+      "Instagram Insights, YouTube Studio and the Facebook and Threads dashboards each tell part of the story, in separate places, with their own definitions. Outlly puts the numbers each platform exposes next to the post they belong to, so one screen answers which video did well and where.",
       "Where a platform shares nothing for a metric, Outlly says so instead of showing a zero. The comparisons you make are between real numbers.",
     ],
-    needs: ["Posts published through Outlly to Instagram or YouTube.", "A little patience: platforms report views with a delay of hours.", "A free Outlly account."],
+    needs: ["Posts published through Outlly to Instagram, YouTube, Facebook or Threads.", "A little patience: platforms report views with a delay of hours.", "A free Outlly account."],
     steps: [
-      { name: "Open Analytics", text: "The Analytics page lists the posts you published through Outlly to Instagram and YouTube, with views and engagement per post." },
+      { name: "Open Analytics", text: "The Analytics page lists the posts you published through Outlly to Instagram, YouTube, Facebook and Threads, with views and engagement per post." },
       { name: "Compare destinations for one video", text: "A video posted as a Reel and as a Short shows a row for each, so you can see where it travelled furthest." },
       { name: "Sort by what matters", text: "Order by newest, most viewed, most liked or most engaged to find the posts that worked and the hooks they used." },
       { name: "Read the recommendations", text: "Outlly's Intelligence Engine looks at what performed and suggests what to make next and when to post it, on the Intelligence page." },
       { name: "Act on it in Create", text: "A recommendation opens pre-filled in Create, so the next post starts from what already worked." },
     ],
     faq: [
-      { q: "Why is a metric missing for one platform?", a: "That platform's API does not share it. Outlly labels the gap rather than filling it with zero, so averages stay honest. X shares no post numbers with Outlly at all, so X posts show no analytics." },
+      { q: "Why is a metric missing for one platform?", a: "That platform's API does not share it. Outlly labels the gap rather than filling it with zero, so averages stay honest. X shares no post numbers with Outlly at all, and LinkedIn numbers are not read yet, so X and LinkedIn posts show no analytics." },
       { q: "How often do the numbers update?", a: "Outlly refreshes them on a schedule through each platform's API; platforms themselves report with a delay." },
       { q: "Can I see analytics for posts I did not publish through Outlly?", a: "No. Post analytics cover the posts you published through Outlly, so every number belongs to a post you can open in Outlly." },
     ],
@@ -222,11 +225,11 @@ export const GUIDES: Guide[] = [
   {
     slug: "plan-a-week-of-content",
     title: "How to plan a week of content with a calendar",
-    description: "Batch one afternoon into a week of scheduled Reels, Shorts and X posts: upload, draft, place each post on the calendar and let them go out on time.",
+    description: "Batch one afternoon into a week of scheduled posts for Reels, Shorts, X, Threads, Facebook and LinkedIn: upload, draft and place each on the calendar.",
     searches: ["how to plan social media content for a week", "content calendar for creators", "how to batch instagram posts", "social media scheduling calendar free"],
     intro: [
       "Posting every day is easier when none of it happens on the day. A week of content made in one sitting means seven scheduled posts and six evenings off.",
-      "Outlly's Calendar shows every scheduled and published post across Instagram, YouTube and X on one grid, so you can see the gaps, move things and keep a rhythm without a spreadsheet.",
+      "Outlly's Calendar shows every scheduled and published post across Instagram, YouTube, X, Threads, Facebook and LinkedIn on one grid, so you can see the gaps, move things and keep a rhythm without a spreadsheet.",
     ],
     needs: ["A few videos, or one long one to cut into clips.", "Connected accounts for the platforms you post to.", "An hour."],
     steps: [
@@ -243,34 +246,34 @@ export const GUIDES: Guide[] = [
       { q: "Is there a limit on scheduled posts?", a: "The free plan limits how many posts go out a week and how much storage you use; the pricing section on the home page shows the current numbers, and paid plans lift them." },
     ],
     related: ["schedule-instagram-reels", "schedule-youtube-shorts", "track-reels-shorts-analytics"],
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "repurpose-one-video-for-every-platform",
     title: "How to repurpose one video for every platform",
-    description: "Turn one video into a Reel, a Short and an X post with text written for each platform, from a single upload, without re-editing or re-uploading.",
+    description: "Turn one video into a Reel, a Short, an X post and posts for Threads, Facebook and LinkedIn, each with its own text, from a single upload.",
     searches: ["how to repurpose video content", "repurpose reels to youtube shorts", "one video multiple platforms", "content repurposing tool for creators"],
     intro: [
-      "Repurposing usually means exporting the same clip three times and rewriting the text three times. The video rarely needs to change; the words around it do.",
+      "Repurposing usually means exporting the same clip again for every app and rewriting the text each time. The video rarely needs to change; the words around it do.",
       "Outlly keeps one source file and makes one post per platform from it, each with text drafted for where it is going. The video is uploaded once and linked to every post made from it.",
     ],
-    needs: ["One vertical video.", "Connected Instagram, YouTube and X accounts.", "An Outlly account. The free plan covers the Reel and the Short; the X post needs a paid plan."],
+    needs: ["One vertical video.", "Connected accounts for the platforms you post to: Instagram, YouTube, X, Threads, Facebook or LinkedIn.", "An Outlly account. The free plan covers any three platforms except X; the X post needs a paid plan."],
     steps: [
       { name: "Upload the source once", text: "Open Create and add the video. It lives in your media library from now on." },
-      { name: "Select every platform", text: "Tick Instagram, YouTube and X. Three posts are made from the one file." },
-      { name: "Get three versions of the text", text: "A caption and hashtags for the Reel, a title and description for the Short, a short post for X. Each is written for its platform." },
+      { name: "Select every platform", text: "Tick Instagram, YouTube, X, Threads, Facebook and LinkedIn, or the ones you use. One post per platform is made from the one file." },
+      { name: "Get a version of the text for each", text: "A caption and hashtags for the Reel, a title and description for the Short, a short post for X, and posts written for Threads, Facebook and LinkedIn. Each is written for its platform." },
       { name: "Tune each one", text: "Change the hook on Instagram, tighten the YouTube title, cut the X post further. Edits stay with their destination." },
-      { name: "Schedule them apart or together", text: "Post all three at once, or stagger them across the week from the Calendar." },
+      { name: "Schedule them apart or together", text: "Post them all at once, or stagger them across the week from the Calendar." },
       { name: "Reuse the file later", text: "The source stays in your library, so a second cut or a repost months later starts from the same upload." },
     ],
     faq: [
-      { q: "Do I have to re-edit the video for each platform?", a: "No. The same vertical file works for Reels, Shorts and X; only the text changes per platform." },
+      { q: "Do I have to re-edit the video for each platform?", a: "No. The same vertical file works for Reels, Shorts, X, Threads, Facebook and LinkedIn; only the text changes per platform." },
       { q: "Can I repost an old video?", a: "Yes. It is in your media library; make a new post from it with fresh text." },
       { q: "Does the AI know the platform it is writing for?", a: "Yes. Each draft is written to that platform's length and habits, not copied from one box." },
     ],
     related: ["post-to-instagram-youtube-x-at-once", "ai-captions-hooks-hashtags", "plan-a-week-of-content"],
     needsX: true,
-    updated: UPDATED,
+    updated: REVISED,
   },
   {
     slug: "connect-instagram-business-account",

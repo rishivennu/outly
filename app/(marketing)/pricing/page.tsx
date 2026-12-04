@@ -28,8 +28,8 @@ export const dynamic = "force-dynamic";
 
 const PATH = "/pricing";
 const TITLE = "Pricing: plans for creators and agencies";
-const LEAD = "Start free with Instagram Reels and YouTube Shorts. Paid plans add X, more posts and clips made on Outlly's servers; the higher plans add team seats and approvals. Every limit below is read from the live plans.";
-const DESCRIPTION = "Outlly plans and prices: start free with Reels and Shorts, then add X, server-made clips and team features on paid plans. Every limit is shown live.";
+const LEAD = "Start free on any three platforms except X. Paid plans add X, more posts and clips made on Outlly's servers; the higher plans add team seats and approvals. Every limit below is read from the live plans.";
+const DESCRIPTION = "Outlly plans and prices: start free on any three platforms, then add X, server-made clips and team features on paid plans. Every limit is shown live.";
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 

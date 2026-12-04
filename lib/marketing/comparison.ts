@@ -17,15 +17,21 @@
  *
  * R1358b (2026-12-03): Outlly's own column was read against the live plans (lib/billing/pricing-preset.ts and
  * the pricing section of the home page). X is on paid plans, with a monthly limit on X posts, so "Publishes to X"
- * and "All three in one plan" are Partly, not Yes: a feature kept to a higher tier is Partly for a competitor
+ * and "Reels, Shorts and X in one plan" (called "All three in one plan" until R1374) are Partly, not Yes: a feature kept to a higher tier is Partly for a competitor
  * (docs/COMPETITORS.md), so it is Partly for Outlly. AI drafting is Partly for the same reason Later's is: every
- * plan meters it with a monthly allowance. The free plan covers Reels and Shorts; team seats exist on the higher
+ * plan meters it with a monthly allowance. The free plan covers Reels and Shorts (R1374: any three platforms except X); team seats exist on the higher
  * plans. Plans are edited in the admin: when they change, re-read these five notes (tests/round-1358 fails if the
  * plan preset and these cells disagree).
  *
  * R1369 (2026-12-04): Publer joins ROWS and OpusClip gets its own clipping rows (CLIP_ROWS). Both have a /compare
  * page but no column in the landing table (PAGE_ONLY_COMPETITORS), so the table and its admin switches are unchanged.
  * Hootsuite's inbox moved to Partly: its plans page lists the inbox from the Standard plan up, not on every plan.
+ *
+ * R1374 (2026-12-04): Outlly publishes to Threads, Facebook Pages and LinkedIn as well as Instagram, YouTube and X, so
+ * "Publishes to Threads, Facebook and LinkedIn" joins the Publishing rows (and the clipping rows), and the old "Networks
+ * beyond Reels, Shorts and X" row became "TikTok, Pinterest and more": TikTok is built in Outlly and waits on TikTok's
+ * approval of the Outlly app, so it is No until that lands. Competitor notes for both rows are the network lists the
+ * old row quoted, split in two. The free plan connects any three platforms except X.
  *
  * Research notes and quotes: docs/COMPETITORS.md
  */
@@ -161,8 +167,8 @@ export const ROWS: Row[] = [
     },
   },
   {
-    feature: "All three in one plan",
-    detail: "Reels, Shorts and X reachable without an add-on or a tier jump.",
+    feature: "Reels, Shorts and X in one plan",
+    detail: "All three reachable without an add-on or a tier jump.",
     outly: { value: "partial", note: "Reels and Shorts are on every plan. X is on paid plans, with a monthly limit on X posts." },
     cells: {
       buffer: { value: "yes", note: "All three are supported channels; you pay per channel." },
@@ -170,6 +176,18 @@ export const ROWS: Row[] = [
       later: { value: "no", note: "X is not a supported platform." },
       hootsuite: { value: "yes", note: "All three supported; priced per user seat." },
       publer: { value: "partial", note: "Reels and Shorts on every plan; X needs a paid plan." },
+    },
+  },
+  {
+    feature: "Publishes to Threads, Facebook and LinkedIn",
+    detail: "The same upload, posted to each of the three.",
+    outly: { value: "yes", note: "Video posts on Threads, Reels on a Facebook Page and video posts on LinkedIn from your personal profile. LinkedIn company Pages are not supported yet." },
+    cells: {
+      buffer: { value: "yes", note: "Facebook, LinkedIn and Threads are among Buffer's channels." },
+      metricool: { value: "yes", note: "LinkedIn, Facebook and Threads are among the networks it lists; LinkedIn is not on the free plan." },
+      later: { value: "yes", note: "Facebook, Threads and LinkedIn are in the pricing page's list of platforms." },
+      hootsuite: { value: "yes", note: "Facebook, LinkedIn and Threads are listed among supported networks." },
+      publer: { value: "yes", note: "Facebook, LinkedIn and Threads are among the networks it lists." },
     },
   },
   {
@@ -243,7 +261,7 @@ export const ROWS: Row[] = [
   },
   {
     feature: "Free plan",
-    outly: { value: "yes", note: "The free plan covers Reels and Shorts, with limits on posts, storage and AI captions. X and higher limits are on paid plans." },
+    outly: { value: "yes", note: "The free plan connects any three platforms except X, with limits on posts, storage and AI captions. X and higher limits are on paid plans." },
     cells: {
       buffer: { value: "yes", note: "Free forever: up to 3 channels, 10 scheduled posts per channel." },
       metricool: { value: "yes", note: "Free plan: one brand, all networks except LinkedIn and X, limited scheduled posts." },
@@ -254,7 +272,7 @@ export const ROWS: Row[] = [
   },
   {
     feature: "Unified inbox and comment replies",
-    outly: { value: "partial", note: "One inbox for comments on your Reels, Shorts and X posts, with inline replies and AI-suggested replies. Direct messages for Instagram only; X comments need a paid X API tier." },
+    outly: { value: "partial", note: "One inbox for comments on your Instagram, YouTube, X and Threads posts, with inline replies and AI-suggested replies. Direct messages for Instagram only; X comments need a paid X API tier. Facebook and LinkedIn comments stay in their own apps." },
     cells: {
       buffer: { value: "yes", note: "Community inbox on every plan; AI replies are capped at 5 suggestions a week on Free." },
       metricool: { value: "yes", note: "Inbox is listed as a product on the pricing page." },
@@ -275,15 +293,15 @@ export const ROWS: Row[] = [
     },
   },
   {
-    feature: "Networks beyond Reels, Shorts and X",
-    detail: "LinkedIn, TikTok, Pinterest, Facebook, Threads and so on.",
-    outly: { value: "no", note: "Three destinations by design today. Other publishers are built and open as each platform approves the Outlly app." },
+    feature: "TikTok, Pinterest and more",
+    detail: "Networks past Instagram, YouTube, X, Threads, Facebook and LinkedIn.",
+    outly: { value: "no", note: "TikTok is built and switches on once TikTok approves the Outlly app. Pinterest, Bluesky, Mastodon and the rest are not supported." },
     cells: {
-      buffer: { value: "yes", note: "Facebook, LinkedIn, TikTok, Pinterest, Threads, Bluesky, Mastodon, Google Business Profile." },
-      metricool: { value: "yes", note: "LinkedIn, Facebook, TikTok, Pinterest, Threads, Bluesky, Google Business Profile." },
-      later: { value: "yes", note: "Facebook, TikTok, Threads, Pinterest, LinkedIn, Snapchat." },
-      hootsuite: { value: "yes", note: "Facebook, LinkedIn, TikTok, Threads, WhatsApp, Pinterest." },
-      publer: { value: "yes", note: "Facebook, LinkedIn, TikTok, Pinterest, Threads, Bluesky, Mastodon, Google Business, Telegram, WordPress." },
+      buffer: { value: "yes", note: "TikTok, Pinterest, Bluesky, Mastodon, Google Business Profile." },
+      metricool: { value: "yes", note: "TikTok, Pinterest, Bluesky, Google Business Profile." },
+      later: { value: "yes", note: "TikTok, Pinterest, Snapchat." },
+      hootsuite: { value: "yes", note: "TikTok, WhatsApp, Pinterest." },
+      publer: { value: "yes", note: "TikTok, Pinterest, Bluesky, Mastodon, Google Business, Telegram, WordPress." },
     },
   },
 ];
@@ -362,22 +380,29 @@ export const CLIP_ROWS: Row[] = [
     },
   },
   {
+    feature: "Publishes to Threads, Facebook and LinkedIn",
+    outly: { value: "yes", note: "A clip posts to Threads, a Facebook Page or your LinkedIn profile like any other video. LinkedIn company Pages are not supported yet." },
+    cells: {
+      opusclip: { value: "unknown", note: "Threads, Facebook and LinkedIn are not named in the pricing lines we could read." },
+    },
+  },
+  {
     feature: "Comment inbox",
-    outly: { value: "yes", note: "Comments on your Reels, Shorts and X posts in one inbox, with replies. Direct messages for Instagram only; X comments need a paid X API tier." },
+    outly: { value: "yes", note: "Comments on your Instagram, YouTube, X and Threads posts in one inbox, with replies. Direct messages for Instagram only; X comments need a paid X API tier." },
     cells: {
       opusclip: { value: "unknown", note: "No comment inbox is listed on their pricing or help pages." },
     },
   },
   {
     feature: "Clip analytics",
-    outly: { value: "partial", note: "A posted clip shows its post's results: views and engagement for Instagram and YouTube where the platform shares them, none for X." },
+    outly: { value: "partial", note: "A posted clip shows its post's results: views and engagement for Instagram, YouTube, Facebook and Threads where the platform shares them, none for X or LinkedIn." },
     cells: {
       opusclip: { value: "unknown", note: "A \"Clip analytics\" line is on the pricing page; which plans include it could not be read." },
     },
   },
   {
     feature: "Free plan",
-    outly: { value: "yes", note: "The free plan finds the moments and exports clips from the browser tab, and publishes Reels and Shorts. Clips made on Outlly's servers and X are on paid plans." },
+    outly: { value: "yes", note: "The free plan finds the moments and exports clips from the browser tab, and publishes to any three platforms except X. Clips made on Outlly's servers and X are on paid plans." },
     cells: {
       opusclip: { value: "yes", note: "60 credits a month, with a watermark and no editing; clips can be exported for 3 days." },
     },
@@ -387,7 +412,7 @@ export const CLIP_ROWS: Row[] = [
 /** Section bands for CLIP_ROWS, like ROW_GROUPS. */
 export const CLIP_ROW_GROUPS: { label: string; rows: number }[] = [
   { label: "Clipping", rows: 6 },
-  { label: "Publishing", rows: 3 },
+  { label: "Publishing", rows: 4 },
   { label: "After posting and price", rows: 3 },
 ];
 
@@ -403,7 +428,7 @@ export const CELL_LABEL: Record<Cell, string> = {
 
 /** Section bands for the table, in ROWS order. Counts must add up to ROWS.length (checked in tests). */
 export const ROW_GROUPS: { label: string; rows: number }[] = [
-  { label: "Publishing", rows: 4 },
+  { label: "Publishing", rows: 5 },
   { label: "Creating", rows: 2 },
   { label: "Planning and tracking", rows: 3 },
   { label: "Insight and price", rows: 2 },

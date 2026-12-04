@@ -7,7 +7,7 @@ import { DIFFERENTIATION } from "@/lib/marketing/content";
 const STICKERS: { label: string; tone: string; r: number }[] = [
   { label: "Upload once", tone: "stk-lime", r: -6 },
   { label: "AI captions", tone: "stk-purple", r: 4 },
-  { label: "Reels \u00b7 Shorts \u00b7 X", tone: "stk-ink", r: -2 },
+  { label: "Six platforms", tone: "stk-ink", r: -2 },
   { label: "Status per post", tone: "stk-pink", r: 5 },
   { label: "Free in beta", tone: "stk-blue", r: -4 },
 ];

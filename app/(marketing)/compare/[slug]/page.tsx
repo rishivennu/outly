@@ -183,7 +183,7 @@ export default async function ComparePage(props: Props) {
 
         <div className="mt-14 rounded-2xl bg-foreground p-7 text-background sm:p-9">
           <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">See if Outlly fits</h2>
-          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">One upload, a Reel, a Short and an X post, each with its own caption. {waitlist ? EARLY_ACCESS : "The how-to guides show every step before you sign up."}</p>
+          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">One upload, a post on each of six platforms, each with its own caption. {waitlist ? EARLY_ACCESS : "The how-to guides show every step before you sign up."}</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <SignupCta className={CTA} />
             <Link href="/guides" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">

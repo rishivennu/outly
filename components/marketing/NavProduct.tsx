@@ -21,7 +21,7 @@ export const PRODUCT_ITEMS: ProductItem[] = [
   { id: "features", title: "AI captions and hooks", desc: "One video, copy written for each platform", icon: Sparkles, sec: "features" },
   { id: "how", title: "Schedule and publish", desc: "Post now or pick the best time, everywhere at once", icon: CalendarClock, sec: "how" },
   { id: "why", title: "Track every destination", desc: "See what each platform did with the same video", icon: BarChart3, sec: "why" },
-  { id: "platforms", title: "Platforms", desc: "Reels, Shorts and X today, more on the way", icon: Layers, sec: "platforms" },
+  { id: "platforms", title: "Platforms", desc: "Instagram, YouTube, X, Threads, Facebook, LinkedIn", icon: Layers, sec: "platforms" },
   { id: "compare", title: "Compare", desc: "How Outlly stacks up against the usual tools", icon: Scale, sec: "compare" },
   { id: "pip", title: "Ask Pip", desc: "Our help assistant answers right here", icon: MessageCircle, sec: null },
 ];

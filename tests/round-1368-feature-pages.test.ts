@@ -215,13 +215,18 @@ describe("R1368 truth rules in the copy", () => {
     expect(copy).not.toMatch(/\b\d[\d,]*\s+(seats?|X posts|AI requests|clip minutes|caption videos|replies|posts (a|per) (week|month)|days of (history|analytics)|minutes of (source )?video)\b/i);
   });
 
-  test("Instagram, YouTube and X are the only destinations named, and every page names at least one", () => {
-    for (const t of [copy, fileText]) expect(t).not.toMatch(/TikTok|Threads|Facebook|LinkedIn|Pinterest|Snapchat|Bluesky|Mastodon/);
+  // R1374: Threads, Facebook and LinkedIn joined Instagram, YouTube and X (owner, 12-04). TikTok is named only as
+  // waiting for TikTok's approval.
+  test("only the open destinations are named, TikTok only as waiting, and every page names at least one", () => {
+    for (const t of [copy, fileText]) expect(t).not.toMatch(/Pinterest|Snapchat|Bluesky|Mastodon/);
+    const waiting = /TikTok is built and switches on once TikTok approves the Outlly app|with TikTok waiting on TikTok's approval/g;
+    expect(copy.replace(waiting, "")).not.toMatch(/TikTok/);
+    expect(fileText).not.toMatch(/TikTok/);
     for (const p of PRODUCT_PAGES) expect([p.slug, /Instagram|YouTube|\bX\b/.test(texts(p).join(" "))]).toEqual([p.slug, true]);
   });
 
   test("X is described as paid plans only, never as free", () => {
-    expect(copy).not.toMatch(/free plan[^.]*\bX\b(?![^.]*paid)/i);
+    expect(copy.replaceAll("any three platforms except X", "any three platforms")).not.toMatch(/free plan[^.]*\bX\b(?![^.]*paid)/i);
     for (const slug of ["multi-platform-publishing", "social-media-scheduler", "ai-caption-generator"]) expect(texts(featurePage(slug)!).join(" ")).toMatch(/X is on paid plans|X is not on the free plan/);
   });
 });

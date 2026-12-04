@@ -117,7 +117,9 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
     // [rows, same, competitor does more, Outlly does more, unverified]. If a re-check of comparison.ts moves these,
     // read the page's words against the new rows before changing the numbers here.
     // R1369: Hootsuite's inbox is Partly (Standard plan and up), so that row now reads the same as Outlly's.
-    expect(got).toEqual({ buffer: [14, 6, 6, 1, 1], metricool: [14, 9, 4, 0, 1], later: [14, 8, 1, 3, 2], hootsuite: [14, 7, 5, 1, 1], publer: [14, 9, 2, 1, 2], opusclip: [12, 3, 3, 3, 3] });
+    // R1374: a row "Publishes to Threads, Facebook and LinkedIn" was added to both lists. Every scheduler says yes, as
+    // Outlly does, so it is one more "same" for each; OpusClip's pricing lines do not name them, so it is unverified there.
+    expect(got).toEqual({ buffer: [15, 7, 6, 1, 1], metricool: [15, 10, 4, 0, 1], later: [15, 9, 1, 3, 2], hootsuite: [15, 8, 5, 1, 1], publer: [15, 10, 2, 1, 2], opusclip: [13, 3, 3, 3, 4] });
     for (const p of COMPARE_PAGES) {
       const t = tally(p.id);
       expect(t.same.length + t.them.length + t.outlly.length + t.unverified.length).toBe(rowSetOf(p.id).rows.length);
@@ -125,7 +127,7 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
       for (const r of t.outlly) expect(r.them.value).not.toBe("unknown");
       expect(t.them.length).toBeGreaterThanOrEqual(1); // every page has rows where the other tool does more, and shows them
     }
-    expect(tallySentence(compareBySlug("outlly-vs-buffer")!)).toBe("Of the fourteen rows below, Outlly and Buffer give the same answer on six. Buffer does more on six and Outlly does more on one. One row could not be confirmed on Buffer's public pages, so it counts for neither.");
+    expect(tallySentence(compareBySlug("outlly-vs-buffer")!)).toBe("Of the fifteen rows below, Outlly and Buffer give the same answer on seven. Buffer does more on six and Outlly does more on one. One row could not be confirmed on Buffer's public pages, so it counts for neither.");
     expect(tallySentence(compareBySlug("outlly-vs-metricool")!)).toContain("Metricool does more on four and Outlly does more on none."); // never "on no"
     expect(tallySentence(compareBySlug("outlly-vs-later")!)).toContain("Two rows could not be confirmed on Later's public pages, so they count for neither.");
   });
@@ -148,12 +150,15 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
   test("a page names only networks the competitor's own row lists", () => {
     const NETWORKS = ["LinkedIn", "TikTok", "Facebook", "Pinterest", "Threads", "Bluesky", "Mastodon", "Snapchat", "WhatsApp", "Google Business Profile"];
     for (const p of ON_ROWS) {
-      const listed = row("Networks beyond Reels, Shorts and X").cells[p.id].note!;
+      // R1374: Threads, Facebook and LinkedIn have their own row (both sides publish to them); the rest are in "TikTok, Pinterest and more".
+      expect(row("Publishes to Threads, Facebook and LinkedIn").cells[p.id].value).toBe("yes");
+      const listed = row("TikTok, Pinterest and more").cells[p.id].note! + " " + row("Publishes to Threads, Facebook and LinkedIn").cells[p.id].note!;
       const all = words(p.slug);
       const named = NETWORKS.filter((n) => all.includes(n));
       expect(named.length).toBeGreaterThanOrEqual(4);
       for (const n of named) expect([p.id, n, listed.includes(n)]).toEqual([p.id, n, true]);
-      expect(p.pickThem.join(" ")).toContain("Outlly connects to none of them today.");
+      expect(p.pickThem.join(" ")).toContain("Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.");
+      expect(p.pickThem.join(" ")).not.toContain("connects to none");
     }
   });
 
@@ -216,16 +221,16 @@ describe("R1358 Outlly's own column is scored like everyone else's", () => {
 
   test("kept to a higher tier or metered reads Partly for Outlly, as it does for a competitor", () => {
     expect(row("Publishes to X").outly).toEqual({ value: "partial", note: "On paid plans, with a monthly limit on X posts. What X allows also depends on the X API tier behind the connection." });
-    expect(row("All three in one plan").outly).toEqual({ value: "partial", note: "Reels and Shorts are on every plan. X is on paid plans, with a monthly limit on X posts." });
+    expect(row("Reels, Shorts and X in one plan").outly).toEqual({ value: "partial", note: "Reels and Shorts are on every plan. X is on paid plans, with a monthly limit on X posts." });
     expect(row("AI caption and copy drafting").outly).toEqual({ value: "partial", note: "Captions, hooks, hashtags and titles per destination, within a monthly AI allowance on every plan." });
     expect(row("AI caption and copy drafting").cells.later.value).toBe("partial"); // the same reason: metered
-    expect(row("Free plan").outly.note).toBe("The free plan covers Reels and Shorts, with limits on posts, storage and AI captions. X and higher limits are on paid plans.");
+    expect(row("Free plan").outly.note).toBe("The free plan connects any three platforms except X, with limits on posts, storage and AI captions. X and higher limits are on paid plans.");
     expect(row("Team approval workflows").outly.value).toBe("partial");
     expect(row("Team approval workflows").outly.note).toContain("Team seats, with editor and manager roles, are on the higher plans.");
     for (const r of ROWS) expect(r.outly.note ?? "").not.toMatch(/multi-seat|paid plans lift/);
     // the wins that are left are rows where the other side's own page says less
     expect(tally("metricool").outlly).toEqual([]);
-    expect(tally("later").outlly.map((r) => r.feature)).toEqual(["Publishes to X", "All three in one plan", "Free plan"]);
+    expect(tally("later").outlly.map((r) => r.feature)).toEqual(["Publishes to X", "Reels, Shorts and X in one plan", "Free plan"]);
     expect(tally("buffer").them.map((r) => r.feature)).toContain("Publishes to X");
   });
 
@@ -233,13 +238,14 @@ describe("R1358 Outlly's own column is scored like everyone else's", () => {
     for (const p of COMPARE_PAGES) {
       const all = words(p.slug);
       expect([p.id, /X is on (Outlly's|its) paid plans/.test(all)]).toEqual([p.id, true]);
-      expect([p.id, /\bfree plan (covers|for) Reels and Shorts/.test(all)]).toEqual([p.id, true]);
+      expect([p.id, /\bfree plan (covers|connects) any three platforms except X/.test(all)]).toEqual([p.id, true]); // R1374
+      expect(all).not.toMatch(/free plan (covers|for) Reels and Shorts/);
       expect(all).not.toMatch(/X in every plan|includes X in every|come together in every plan|multi-seat/i);
       expect(all).not.toMatch(/\bstart(s|ed|ing)? (on|free|today|now|for free)\b|sign up|signing up/i); // sign-up may be closed (waitlist)
       expect(all).not.toMatch(/pricing section/i); // the admin can hide it
     }
     const src = read("lib/marketing/llms.ts");
-    expect(src).toContain('"- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.",');
+    expect(src).toContain('"- The free plan connects any three platforms except X. X is on paid plans, with a monthly limit on X posts.",');
     expect(src).not.toContain("no multi-seat");
   });
 
@@ -256,9 +262,9 @@ describe("R1358 Outlly's own column is scored like everyone else's", () => {
       }
     }
     const xFaq = GUIDES.find((g) => g.slug === "schedule-x-posts")!.faq.find((f) => f.q === "Is X on the free plan?")!;
-    expect(xFaq.a).toBe("No. The free plan covers Reels and Shorts. Posting to X is on the paid plans, each with a monthly limit on X posts.");
-    expect(read("app/(marketing)/guides/[slug]/page.tsx")).toContain('{g.needsX ? "Reels and Shorts are on the free plan; posting to X needs a paid plan." : "The free plan is enough to follow this guide."}');
-    expect(read("app/(marketing)/guides/page.tsx")).toContain("The free plan covers the Reels and Shorts guides; posting to X needs a paid plan.");
+    expect(xFaq.a).toBe("No. The free plan covers any three platforms except X. Posting to X is on the paid plans, each with a monthly limit on X posts.");
+    expect(read("app/(marketing)/guides/[slug]/page.tsx")).toContain('{g.needsX ? "The free plan connects any three platforms except X; posting to X needs a paid plan." : "The free plan is enough to follow this guide."}');
+    expect(read("app/(marketing)/guides/page.tsx")).toContain("The free plan connects any three platforms except X; posting to X needs a paid plan.");
     expect(read("app/(marketing)/guides/page.tsx")).not.toContain("enough to follow all of them");
   });
 });
@@ -404,9 +410,9 @@ describe("R1358 the pages as HTML", () => {
       expect(html).toContain(`href="/compare/${p.slug}"`);
       expect(body).toContain(p.lead);
     }
-    expect(body).toContain("Same on 6 of 14 rows · Buffer does more on 6 · Outlly on 1 · 1 unverified");
-    expect(body).toContain("Same on 8 of 14 rows · Later does more on 1 · Outlly on 3 · 2 unverified");
-    expect(body).toContain("X is on its paid plans, and so are team seats; the free plan covers Reels and Shorts.");
+    expect(body).toContain("Same on 7 of 15 rows · Buffer does more on 6 · Outlly on 1 · 1 unverified");
+    expect(body).toContain("Same on 9 of 15 rows · Later does more on 1 · Outlly on 3 · 2 unverified");
+    expect(body).toContain("X is on its paid plans, and so are team seats; the free plan covers any three platforms except X.");
     expect(body).toContain("What Outlly does not do");
     expect(body).toContain("It is never counted as a no, and it is never counted in Outlly's favour.");
     expect(body.split(" ").length).toBeGreaterThanOrEqual(300);
@@ -464,8 +470,8 @@ describe("R1358 footer and llms.txt", () => {
     // R1367: which platforms are open is read from the live list; with none passed, only the three core ones are "supported".
     expect(t).toContain("- Supported for publishing: Instagram, YouTube and X.");
     expect(t).not.toMatch(/Supported for publishing:[^\n]*(TikTok|LinkedIn|Facebook|Threads)[^\n]*\. (Built|Rolling)/);
-    expect(t).toContain("direct messages sent to a connected Instagram account. Messages on other platforms are not included.");
-    expect(t).toContain("- The free plan covers Reels and Shorts. X is on paid plans, with a monthly limit on X posts.");
+    expect(t).toContain("direct messages sent to a connected Instagram account. Facebook and LinkedIn comments, and messages on other platforms, are not included.");
+    expect(t).toContain("- The free plan connects any three platforms except X. X is on paid plans, with a monthly limit on X posts.");
     expect(t).toContain("- A post can be shared for review through a link. Team seats are on the higher plans.");
     for (const g of GUIDES) expect(t.split(`(https://www.outlly.com/guides/${g.slug})`).length).toBe(2);
     for (const p of COMPARE_PAGES) expect(t.split(`(https://www.outlly.com/compare/${p.slug})`).length).toBe(2);

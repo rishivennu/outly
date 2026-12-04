@@ -14,21 +14,22 @@ import { cn } from "@/lib/utils";
 
 type Tile = { kind: "app"; brand: Brand } | { kind: "post"; label: string; bg: string; brand: Brand };
 
-// Only the three places Outlly publishes to today (lib/marketing/content.ts rule: nothing aspirational as shipped).
+// Only the places Outlly publishes to today (lib/marketing/content.ts rule: nothing aspirational as shipped).
+// R1374: Threads, Facebook and LinkedIn joined Instagram, YouTube and X; TikTok waits on TikTok's approval, so it is not here.
 const LEFT: Tile[] = [
   { kind: "post", label: "Reel", bg: "linear-gradient(150deg,#ffb36b,#f0447a 55%,#7b3cff)", brand: "instagram" },
   { kind: "app", brand: "instagram" },
   { kind: "post", label: "Post", bg: "linear-gradient(160deg,#2b2b2e,#5a5a62)", brand: "x" },
-  { kind: "app", brand: "youtube" },
+  { kind: "app", brand: "threads" },
   { kind: "post", label: "Short", bg: "linear-gradient(160deg,#ff5f4f,#b3121a)", brand: "youtube" },
-  { kind: "app", brand: "x" },
+  { kind: "app", brand: "linkedin" },
 ];
 const RIGHT: Tile[] = [
   { kind: "app", brand: "youtube" },
   { kind: "post", label: "Post", bg: "linear-gradient(150deg,#c9f25d,#4fbf73 60%,#1f7a6a)", brand: "x" },
-  { kind: "app", brand: "x" },
+  { kind: "app", brand: "facebook" },
   { kind: "post", label: "Reel", bg: "linear-gradient(160deg,#5aa8ff,#2a4bd8)", brand: "instagram" },
-  { kind: "app", brand: "instagram" },
+  { kind: "app", brand: "x" },
   { kind: "post", label: "Short", bg: "linear-gradient(150deg,#ffcf8a,#ff7a59 45%,#6c3bff)", brand: "youtube" },
 ];
 
@@ -67,7 +68,7 @@ function Wall({ tiles, side }: { tiles: Tile[]; side: "l" | "r" }) {
   );
 }
 
-const ROW: Brand[] = ["instagram", "youtube", "x"];
+const ROW: Brand[] = ["instagram", "youtube", "x", "threads", "facebook", "linkedin"];
 
 const SENT: { brand: Brand; name: string; what: string }[] = [
   { brand: "instagram", name: "Instagram", what: "Reel" },

@@ -73,12 +73,12 @@ describe("R1369 the two new pages exist", () => {
 describe("R1369 the row sets are complete", () => {
   test("Publer has a cell on every publishing row", () => {
     for (const r of ROWS) expect([r.feature, !!r.cells.publer?.value]).toEqual([r.feature, true]);
-    expect(compareGroups("publer").flatMap((g) => g.rows).length).toBe(14);
+    expect(compareGroups("publer").flatMap((g) => g.rows).length).toBe(15); // R1374: + "Publishes to Threads, Facebook and LinkedIn"
   });
 
   test("OpusClip has its own rows, every cell filled on both sides, grouped, and no price row", () => {
     expect(CLIP_ROW_GROUPS.reduce((n, g) => n + g.rows, 0)).toBe(CLIP_ROWS.length);
-    expect(CLIP_ROWS.length).toBe(12);
+    expect(CLIP_ROWS.length).toBe(13); // R1374: + "Publishes to Threads, Facebook and LinkedIn"
     for (const r of CLIP_ROWS) {
       expect(Object.keys(r.cells)).toEqual(["opusclip"]);
       expect(r.outly.note?.length ?? 0).toBeGreaterThan(10);
@@ -92,11 +92,11 @@ describe("R1369 the row sets are complete", () => {
 
   test("the counts", () => {
     const t = (id: string) => (({ same, them, outlly, unverified, total }) => [total, same.length, them.length, outlly.length, unverified.length])(tally(id));
-    expect(t("publer")).toEqual([14, 9, 2, 1, 2]);
-    expect(t("opusclip")).toEqual([12, 3, 3, 3, 3]);
-    expect(tally("opusclip").unverified.map((r) => r.feature)).toEqual(["Publishes to X", "Comment inbox", "Clip analytics"]);
+    expect(t("publer")).toEqual([15, 10, 2, 1, 2]);
+    expect(t("opusclip")).toEqual([13, 3, 3, 3, 4]);
+    expect(tally("opusclip").unverified.map((r) => r.feature)).toEqual(["Publishes to X", "Publishes to Threads, Facebook and LinkedIn", "Comment inbox", "Clip analytics"]);
     expect(tally("publer").unverified.map((r) => r.feature)).toEqual(["Per-destination status and single-destination retry", "Unified inbox and comment replies"]);
-    expect(tallySentence(compareBySlug("outlly-vs-opusclip")!)).toBe("Of the twelve rows below, Outlly and OpusClip give the same answer on three. OpusClip does more on three and Outlly does more on three. Three rows could not be confirmed on OpusClip's public pages, so they count for neither.");
+    expect(tallySentence(compareBySlug("outlly-vs-opusclip")!)).toBe("Of the thirteen rows below, Outlly and OpusClip give the same answer on three. OpusClip does more on three and Outlly does more on three. Four rows could not be confirmed on OpusClip's public pages, so they count for neither.");
   });
 });
 
@@ -127,7 +127,8 @@ describe("R1369 the words", () => {
       expect(all).not.toMatch(/[\u2013\u2014]/);
       expect(all).not.toMatch(/[$€£₹]\s?\d|\d\s?(USD|EUR|INR)\b|per month\b/i);
       expect(all).not.toMatch(/\b(best|leading|number one|#1|unlike any|cheaper|cheapest)\b/i);
-      expect(all).not.toMatch(/Outlly (publishes|posts|connects) to (TikTok|LinkedIn|Facebook|Threads)/i);
+      // R1374: Threads, Facebook and LinkedIn are open (owner, 12-04); TikTok still waits on TikTok's approval.
+      expect(all).not.toMatch(/Outlly (publishes|posts|connects) to TikTok/i);
       expect(all).toMatch(/X is on (Outlly's|its) paid plans/);
       expect(all).toMatch(/direct messages for Instagram only|Instagram direct messages next to them/);
       expect(all).not.toMatch(/sign up|signing up|pricing section/i);
@@ -136,7 +137,7 @@ describe("R1369 the words", () => {
 
   test("Publer: where it does more is said plainly", () => {
     const all = words("outlly-vs-publer");
-    for (const s of ["bulk CSV scheduling", "recycles posts", "link in bio page", "Outlly connects to none of them today."]) expect(all).toContain(s);
+    for (const s of ["bulk CSV scheduling", "recycles posts", "link in bio page", "Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app."]) expect(all).toContain(s);
     expect(all).toContain("Publer's public pages do not say how it handles this.");
     expect(all).toContain("Publer's pricing and feature pages list no inbox, so we could not confirm one.");
     expect(all).not.toMatch(/Publer (has|offers) no inbox|Publer does not have an inbox/i);
@@ -149,7 +150,7 @@ describe("R1369 the words", () => {
     expect(all).not.toMatch(/Outlly('s)? (has|gives|shows) (a )?virality/i);
     expect(all).not.toMatch(/better clips|clips better|more accurate|smarter/i);
     expect(all).toContain("OpusClip's pricing and help pages list no comment inbox, so we could not confirm one.");
-    expect(all).toMatch(/free plan covers Reels and Shorts/);
+    expect(all).toMatch(/free plan covers any three platforms except X/);
   });
 });
 

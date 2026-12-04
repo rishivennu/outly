@@ -88,7 +88,7 @@ const CREATION: ProductPage[] = [
       {
         heading: "The parts of the AI layer",
         points: [
-          { title: "Captions, hooks and hashtags", href: "/features/ai-caption-generator", text: "A caption, a first line meant to make someone stop, and hashtags, drafted for each destination you picked. Instagram, YouTube and X each get copy shaped to their own fields." },
+          { title: "Captions, hooks and hashtags", href: "/features/ai-caption-generator", text: "A caption, a first line meant to make someone stop, and hashtags, drafted for each destination you picked. Instagram, YouTube, X, Threads, Facebook and LinkedIn each get copy shaped to their own fields." },
           { title: "Photo captions with alt text", text: "For an Instagram photo or carousel, Outlly drafts the caption and hashtags and writes alt text for each photo, so people using a screen reader know what the image shows." },
           { title: "Subtitles in Caption Studio", text: "Speech becomes timed subtitle lines. Pick the Bold pop, Boxed or Clean style, change the size and position, and fix any line by hand. On paid plans the subtitles can be burned into the video in your browser tab, which gives you an MP4." },
           { title: "Subtitle translation", text: "Translate the subtitle lines into another language, such as Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi or English. Each line keeps its timing. The audio itself is not dubbed." },
@@ -131,14 +131,14 @@ const CREATION: ProductPage[] = [
     kind: "feature",
     slug: "ai-caption-generator",
     pillar: "adapt",
-    title: "AI caption generator for Reels, Shorts and X",
+    title: "AI caption generator for Reels, Shorts, X and more",
     h1: "AI captions, hooks and hashtags for each platform",
     name: "AI caption generator",
     description: "Outlly drafts captions from your video: an Instagram caption with hashtags, a YouTube title and description and an X post, each within its platform limits.",
     keywords: ["ai caption generator", "ai social media caption generator", "instagram caption generator", "youtube shorts title generator", "hashtag generator for reels"],
     answer: "Outlly's AI caption generator drafts the copy for a video from the video itself: an Instagram caption with hashtags, a YouTube title and description, and an X post, each within that platform's limits. It also writes a first-line hook. You edit every word before it is saved, and nothing is posted until you choose to post it.",
     intro: [
-      "A caption tool that only takes a prompt gives you text that could sit under any video. Outlly looks at still frames of your clip and reads its transcript first, so the caption describes what the viewer will actually see and hear. Then it shapes that one idea three ways, because a Reel caption, a YouTube description and an X post are read in different places by people in different moods.",
+      "A caption tool that only takes a prompt gives you text that could sit under any video. Outlly looks at still frames of your clip and reads its transcript first, so the caption describes what the viewer will actually see and hear. Then it shapes that one idea for each place it goes, because a Reel caption, a YouTube description, an X post and a LinkedIn post are read in different places by people in different moods.",
     ],
     sections: [
       {
@@ -182,7 +182,7 @@ const CREATION: ProductPage[] = [
     ],
     steps: [
       { name: "Upload the video", text: "Open Create and drop in an MP4 or MOV file. It is kept in your media library so it can be reused." },
-      { name: "Pick the destinations", text: "Tick Instagram, YouTube or X. Each destination you pick gets its own copy box." },
+      { name: "Pick the destinations", text: "Tick Instagram, YouTube, X, Threads, Facebook or LinkedIn. Each destination you pick gets its own copy box." },
       { name: "Let Outlly draft", text: "Outlly reads frames and the transcript, then drafts the caption, the hook and the hashtags for each box." },
       { name: "Edit within the limits", text: "Change anything you like. Outlly checks each box against its platform's limits before you save." },
       { name: "Post or schedule", text: "Publish now or pick a time. The copy you approved is the copy that goes out." },
@@ -210,10 +210,10 @@ const PUBLISHING: ProductPage[] = [
     kind: "feature",
     slug: "social-media-scheduler",
     pillar: "publish",
-    title: "Social media scheduler for Reels, Shorts and X",
-    h1: "Schedule Reels, Shorts and X posts on one calendar",
+    title: "Social media scheduler for Reels, Shorts, X and more",
+    h1: "Schedule Reels, Shorts, X, Threads, Facebook and LinkedIn posts on one calendar",
     name: "Social media scheduler",
-    description: "Schedule Instagram Reels, YouTube Shorts and X posts in your own time zone, move them on a calendar, and get a posting time from your own results.",
+    description: "Schedule posts to Instagram, YouTube, X, Threads, Facebook and LinkedIn in your own time zone, move them on a calendar, and get a time from your results.",
     keywords: ["social media scheduler", "schedule instagram reels", "schedule youtube shorts", "schedule x posts with video", "content calendar for creators"],
     answer: "Outlly's scheduler publishes a post at the date and time you pick, in your own time zone, even with your laptop closed. Scheduled posts sit on a calendar with Day, Week, Month and Upcoming views where you can move them, and unscheduled drafts wait in a tray. Once you have six published posts of your own, Outlly can also suggest a time to post.",
     intro: [
@@ -249,7 +249,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "What the scheduler does not do",
         paragraphs: [
-          "It does not schedule text-only updates: every post carries a video or, on Instagram, photos. It schedules only to the destinations Outlly supports, which are Instagram Reels on a Business or Creator account, YouTube Shorts and X. X is on paid plans, with a monthly number of X posts.",
+          "It does not schedule text-only updates: every post carries a video or, on Instagram, photos. It schedules only to the destinations Outlly supports: Instagram Reels on a Business or Creator account, YouTube Shorts, X, Threads, Reels on a Facebook Page and LinkedIn video posts. X is on paid plans, with a monthly number of X posts.",
         ],
       },
     ],
@@ -279,14 +279,14 @@ const PUBLISHING: ProductPage[] = [
     kind: "feature",
     slug: "multi-platform-publishing",
     pillar: "publish",
-    title: "Post one video to Instagram, YouTube and X at once",
-    h1: "Publish one video to Instagram, YouTube and X",
+    title: "Post one video to six social platforms at once",
+    h1: "Publish one video to Instagram, YouTube, X, Threads, Facebook and LinkedIn",
     name: "Multi-platform publishing",
-    description: "Upload once and publish to Instagram Reels, YouTube Shorts and X through official APIs, with copy for each platform and a status and retry per destination.",
+    description: "Upload once and publish to Instagram, YouTube, X, Threads, Facebook and LinkedIn through official APIs, with copy for each and a status per destination.",
     keywords: ["post to multiple platforms at once", "multi platform publishing", "cross post reels and shorts", "publish video to instagram youtube and x"],
-    answer: "Outlly publishes one uploaded video to Instagram Reels, YouTube Shorts and X at the same time, each with its own caption. It posts through each platform's official API, so it is real publishing, not a reminder on your phone. Every destination has its own status, and if one fails you retry only that one.",
+    answer: "Outlly publishes one uploaded video to Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn at the same time, each with its own caption. It posts through each platform's official API, so it is real publishing, not a reminder on your phone. Every destination has its own status, and if one fails you retry only that one.",
     intro: [
-      "Posting the same video three times usually means three uploads, three captions and three apps. In Outlly you upload once, tick the destinations, review a version of the copy for each, and publish or schedule. Instagram, YouTube and X are the supported destinations today. Other platforms open only when they approve the Outlly app, and the integrations page shows what is open.",
+      "Posting the same video to several platforms usually means an upload, a caption and an app for each. In Outlly you upload once, tick the destinations, review a version of the copy for each, and publish or schedule. Instagram, YouTube, X, Threads, Facebook and LinkedIn are the supported destinations today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.",
     ],
     sections: [
       {
@@ -300,7 +300,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "Formats",
         paragraphs: [
-          "Video in MP4 or MOV goes to Reels, Shorts and X. Instagram also takes a single photo, a carousel of 2 to 20 slides, or a Story, made from JPEG, PNG or WebP images. Photos, carousels and Stories are for Instagram only, and there are no text-only posts on any destination. File size and storage depend on your plan.",
+          "Video in MP4 or MOV goes to Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. Instagram also takes a single photo, a carousel of 2 to 20 slides, or a Story, made from JPEG, PNG or WebP images. Photos, carousels and Stories are for Instagram only, and there are no text-only posts on any destination. File size and storage depend on your plan.",
         ],
       },
       {
@@ -330,16 +330,16 @@ const PUBLISHING: ProductPage[] = [
       { name: "Publish or schedule", text: "Post straight away or pick a time on the calendar." },
       { name: "Check each result", text: "Each destination shows its own status. Retry only the one that failed." },
     ],
-    plans: "Publishing to Instagram Reels and YouTube Shorts is on every plan, within its post limits. X is on paid plans, with a monthly number of X posts. The pricing page shows the current numbers.",
+    plans: "Publishing to Instagram, YouTube, Threads, Facebook and LinkedIn is on every plan, within its post limits; the free plan connects any three of them at a time. X is on paid plans, with a monthly number of X posts. The pricing page shows the current numbers.",
     goodToKnow: [
       "Automatic retries stop after three attempts; after that you start the retry yourself.",
       "Personal Instagram accounts cannot be published to through Meta's API.",
       "X is not on the free plan.",
     ],
     faq: [
-      { q: "Can I post the same video to Reels, Shorts and X in one go?", a: "Yes. Upload it once in Create, tick the three destinations and publish or schedule. Each destination gets its own copy and reports its own result." },
+      { q: "Can I post the same video to Reels, Shorts, X, Threads, Facebook and LinkedIn in one go?", a: "Yes. Upload it once in Create, tick the destinations you want and publish or schedule. Each destination gets its own copy and reports its own result." },
       { q: "What happens if one platform rejects my post?", a: "The others stay published. The destination that failed shows the platform's own error in plain words, and you retry just that one once the problem is fixed." },
-      { q: "Can I publish photos and carousels with Outlly?", a: "On Instagram, yes: a single photo, a carousel of 2 to 20 slides, or a Story. Posts to YouTube and X from Outlly carry a video." },
+      { q: "Can I publish photos and carousels with Outlly?", a: "On Instagram, yes: a single photo, a carousel of 2 to 20 slides, or a Story. Posts to YouTube, X, Threads, Facebook and LinkedIn from Outlly carry a video." },
       { q: "Do I need an X developer account to post to X?", a: "No. X connects through Outlly's own app when you sign in with X. Posting to X is on paid plans, with a monthly number of X posts." },
     ],
     related: ["/integrations", "/guides/post-to-instagram-youtube-x-at-once", "/guides/schedule-x-posts", "/features/social-media-scheduler"],
@@ -388,7 +388,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "From clip to post",
         paragraphs: [
-          "Download the clip as a file, or send it to Create. There it gets copy drafted for each destination and can be published or scheduled to Instagram Reels, YouTube Shorts and X like any other video. Once it is live, its numbers show up in analytics with the rest of your posts, on the platforms that report them.",
+          "Download the clip as a file, or send it to Create. There it gets copy drafted for each destination and can be published or scheduled to Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn like any other video. Once it is live, its numbers show up in analytics with the rest of your posts, on the platforms that report them.",
         ],
       },
       {
@@ -425,10 +425,10 @@ const MEASURING: ProductPage[] = [
     kind: "feature",
     slug: "social-media-analytics",
     pillar: "analytics",
-    title: "Social media analytics for Reels and Shorts",
+    title: "Social media analytics for Reels, Shorts and more",
     h1: "Analytics for the posts you publish with Outlly",
     name: "Social media analytics",
-    description: "See views, likes, comments, shares and saves for the Reels and Shorts you publish through Outlly, per post and per platform, with compare views and exports.",
+    description: "See views, likes, comments, shares and saves for the Reels, Shorts, Facebook and Threads posts you publish through Outlly, per post, with exports.",
     keywords: ["social media analytics for creators", "reels analytics", "youtube shorts analytics", "instagram and youtube analytics in one place"],
     answer: "Outlly's analytics show how the posts you published through Outlly performed: views, likes, comments, shares and saves where the platform reports them, per post, per platform and per account. A new post's numbers refresh about every 30 minutes for two days, then every six hours. X gives Outlly no post numbers, so X posts show no analytics.",
     intro: [
@@ -464,7 +464,7 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Exports and client reports",
         paragraphs: [
-          "On higher paid plans you can download your analytics as a CSV file to work with in a spreadsheet, and create a PDF report of an account's results to send to a client. Both cover Instagram and YouTube, the platforms that report numbers to Outlly.",
+          "On higher paid plans you can download your analytics as a CSV file to work with in a spreadsheet, and create a PDF report of an account's results to send to a client. Both cover the platforms that report numbers to Outlly: Instagram, YouTube, Facebook and Threads.",
         ],
       },
       {
@@ -477,7 +477,7 @@ const MEASURING: ProductPage[] = [
     plans: "Analytics are on every plan, and how far back the history goes depends on the plan. CSV export and client PDF reports are on higher paid plans.",
     goodToKnow: limitsOf("analytics"),
     faq: [
-      { q: "Does Outlly show analytics for X posts?", a: "No. X gives Outlly no post numbers through its API, so X posts show no views or likes in Outlly. Instagram and YouTube posts are measured." },
+      { q: "Does Outlly show analytics for X posts?", a: "No. X gives Outlly no post numbers through its API, so X posts show no views or likes in Outlly. Instagram, YouTube, Facebook and Threads posts are measured; LinkedIn returns no post numbers to Outlly yet." },
       { q: "How fresh are the numbers in Outlly's analytics?", a: "A new post is refreshed about every 30 minutes for two days, then every six hours. The Refresh Data button fetches the latest figures whenever you ask." },
       { q: "Can I export my analytics?", a: "Yes, on higher paid plans: a CSV file of your analytics, and a PDF report of an account's results to send to a client." },
       { q: "Why does a number say unavailable instead of zero?", a: "Because the platform did not return it. Outlly shows a missing number as unavailable so it is never confused with a post that got no views or likes." },
@@ -497,7 +497,7 @@ const MEASURING: ProductPage[] = [
     keywords: ["ai content performance insights", "content intelligence", "what content to post next", "learn from previous posts", "personal content insights"],
     answer: "Content Intelligence is Outlly's view of what is working, calculated from your own published posts: growth, your strongest content, performance by format and platform, topics, a weekly report and what to make next. The numbers are calculated, not generated; AI only rewrites the explanation in plain words. Outlly Personal Intelligence, on higher paid plans, adds your own baselines, an estimate for a draft before you post it, and recommendations made for you.",
     intro: [
-      "General advice about posting tells you what worked for someone else. Content Intelligence looks only at your posts and their measured results on Instagram and YouTube, so every observation is about your own audience. When there is not enough evidence, it says so instead of inventing a pattern.",
+      "General advice about posting tells you what worked for someone else. Content Intelligence looks only at your posts and their measured results on Instagram, YouTube, Facebook and Threads, so every observation is about your own audience. When there is not enough evidence, it says so instead of inventing a pattern.",
     ],
     sections: [
       {
@@ -522,7 +522,7 @@ const MEASURING: ProductPage[] = [
       {
         heading: "What it needs before it can say anything",
         paragraphs: [
-          "Content Intelligence works from published posts with measured results. A group with fewer than three posts shows a not-enough-posts message rather than a conclusion drawn from one or two. X posts come back with no numbers, so the insights come from Instagram and YouTube. A new account sees more with every post it publishes.",
+          "Content Intelligence works from published posts with measured results. A group with fewer than three posts shows a not-enough-posts message rather than a conclusion drawn from one or two. X and LinkedIn posts come back with no numbers, so the insights come from Instagram, YouTube, Facebook and Threads. A new account sees more with every post it publishes.",
         ],
       },
       {
@@ -567,7 +567,7 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Comment inbox",
         paragraphs: [
-          "Comments on your Instagram, YouTube and X posts arrive in one inbox, where you read and answer them. On higher paid plans Outlly can draft a reply for you to change and send; nothing goes out on its own. The free plan has a weekly number of replies.",
+          "Comments on your Instagram, YouTube, X and Threads posts arrive in one inbox, where you read and answer them. On higher paid plans Outlly can draft a reply for you to change and send; nothing goes out on its own. The free plan has a weekly number of replies.",
         ],
       },
       {
@@ -592,7 +592,7 @@ const MEASURING: ProductPage[] = [
           { title: "Adapt", href: "/features/ai-caption-generator", text: "Each destination gets its own copy within its own limits." },
           { title: "Review", href: "/for/agencies", text: "A teammate or a client reads the post, in Outlly or through a review link." },
           { title: "Approve", href: "/pricing", text: "The owner or a manager approves it, on the plans that include approvals." },
-          { title: "Publish", href: "/features/multi-platform-publishing", text: "Post now or on a schedule to Instagram Reels, YouTube Shorts and X, with a status for each." },
+          { title: "Publish", href: "/features/multi-platform-publishing", text: "Post now or on a schedule to Instagram, YouTube, X, Threads, Facebook and LinkedIn, with a status for each." },
           { title: "Measure", href: "/features/social-media-analytics", text: "Views and engagement are collected for each post where the platform reports them." },
           { title: "Improve", href: "/features/content-intelligence", text: "Content Intelligence turns those results into what to make next." },
         ],
@@ -637,9 +637,9 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
     title: "Outlly for creators: caption, clip, post and learn",
     h1: "Outlly for creators who post short video",
     name: "For creators",
-    description: "How creators use Outlly to caption videos with AI, cut clips from long recordings, post to Reels, Shorts and X, and learn from their own results.",
+    description: "How creators use Outlly to caption videos with AI, cut clips from long recordings, post to six platforms at once, and learn from their own results.",
     keywords: ["content tools for creators", "creator tools for reels and shorts", "tools for youtube shorts creators", "instagram creator tools"],
-    answer: "Outlly is built for creators who post short video on more than one platform. It drafts the caption from the video, cuts clips from long recordings, publishes to Instagram Reels, YouTube Shorts and X from one upload, and shows what worked so the next video starts from evidence. The free plan covers Reels and Shorts; X and server-made clips are on paid plans.",
+    answer: "Outlly is built for creators who post short video on more than one platform. It drafts the caption from the video, cuts clips from long recordings, publishes to Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn from one upload, and shows what worked so the next video starts from evidence. The free plan connects any three platforms except X; X and server-made clips are on paid plans.",
     intro: [
       "A creator's week is mostly the same few jobs repeated: write the words, get the video out on each platform, keep a rhythm, and work out what to make next. Outlly is one place for all of them, so the time goes into the video rather than the admin around it.",
     ],
@@ -649,14 +649,14 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
         points: [
           { title: "Write captions without a blank page", href: "/features/ai-caption-generator", text: "Outlly reads your video and drafts the caption, the hook and the hashtags for Instagram, a title and description for YouTube, and an X post. You edit them, and voice memory on higher paid plans brings the drafts closer to how you write." },
           { title: "Get more posts out of one recording", href: "/features/ai-shorts-clipper", text: "Drop in a podcast, a stream or a talk, and the clipper proposes the moments worth posting with a reason for each. Trim, reframe to vertical, fix the subtitles and send the clip to publishing." },
-          { title: "Post on a rhythm without three apps", href: "/features/social-media-scheduler", text: "Upload once, publish to each platform with its own copy, or place the posts on a calendar. Once you have enough posts, Outlly suggests a time from your own results." },
-          { title: "Know what to make next", href: "/features/content-intelligence", text: "Analytics show views and engagement for each post on Instagram and YouTube, and Content Intelligence turns them into formats, topics and ideas that worked for you." },
+          { title: "Post on a rhythm from one place", href: "/features/social-media-scheduler", text: "Upload once, publish to each platform with its own copy, or place the posts on a calendar. Once you have enough posts, Outlly suggests a time from your own results." },
+          { title: "Know what to make next", href: "/features/content-intelligence", text: "Analytics show views and engagement for each post on Instagram, YouTube, Facebook and Threads, and Content Intelligence turns them into formats, topics and ideas that worked for you." },
         ],
       },
       {
         heading: "Which plan features matter to a creator",
         paragraphs: [
-          "Most of the workflow is on the free plan within its limits: AI captions on a few videos a month, publishing to Reels and Shorts, the calendar, analytics, and the clipper with export from your browser tab. Paid plans add X, subtitles burned into the video, clips made on Outlly's servers and higher limits across the board. Higher paid plans add voice memory, reply suggestions and Outlly Personal Intelligence. The pricing page has the numbers for each plan.",
+          "Most of the workflow is on the free plan within its limits: AI captions on a few videos a month, publishing to any three platforms except X, the calendar, analytics, and the clipper with export from your browser tab. Paid plans add X, subtitles burned into the video, clips made on Outlly's servers and higher limits across the board. Higher paid plans add voice memory, reply suggestions and Outlly Personal Intelligence. The pricing page has the numbers for each plan.",
         ],
       },
       {
@@ -668,20 +668,20 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "What Outlly does not do for creators",
         paragraphs: [
-          "It does not make the video for you, and it does not promise followers or reach; its estimates are built from your own history. It publishes to Instagram, YouTube and X today, and Instagram needs a Business or Creator account, which is free to switch to. The clipper needs the video file itself, not a link.",
+          "It does not make the video for you, and it does not promise followers or reach; its estimates are built from your own history. It publishes to Instagram, YouTube, X, Threads, Facebook and LinkedIn today, with TikTok waiting on TikTok's approval, and Instagram needs a Business or Creator account, which is free to switch to. The clipper needs the video file itself, not a link.",
         ],
       },
     ],
-    plans: "The free plan covers Reels, Shorts, AI captions on a few videos a month and the clipper with browser export. Paid plans add X, burned-in subtitles and server-made clips; higher paid plans add voice memory and Personal Intelligence.",
+    plans: "The free plan covers publishing to any three platforms except X, AI captions on a few videos a month and the clipper with browser export. Paid plans add X, burned-in subtitles and server-made clips; higher paid plans add voice memory and Personal Intelligence.",
     goodToKnow: [
       "Suggested posting times and Content Intelligence need a few published posts before they have anything to say.",
       "Instagram connects only as a Business or Creator account.",
       "Clips exported in the browser need the tab open until they finish.",
     ],
     faq: [
-      { q: "Is Outlly useful for a creator who is just starting?", a: "Yes. The free plan covers captions, publishing to Reels and Shorts and the clipper with browser export. Some parts, such as the suggested posting time and Content Intelligence, need a few published posts before they can say anything about you." },
+      { q: "Is Outlly useful for a creator who is just starting?", a: "Yes. The free plan covers captions, publishing to any three platforms except X and the clipper with browser export. Some parts, such as the suggested posting time and Content Intelligence, need a few published posts before they can say anything about you." },
       { q: "Can I use Outlly from my phone?", a: "Yes. Outlly runs in the browser and can be installed to the home screen. Installed on Android, it appears in the share menu, so a video can be sent from the phone straight into Outlly." },
-      { q: "Do I need a paid plan to post to X?", a: "Yes. X is on paid plans, with a monthly number of X posts. The free plan publishes to Instagram Reels and YouTube Shorts." },
+      { q: "Do I need a paid plan to post to X?", a: "Yes. X is on paid plans, with a monthly number of X posts. The free plan publishes to any three of Instagram, YouTube, Threads, Facebook and LinkedIn." },
     ],
     related: ["/features/ai-shorts-clipper", "/features/ai-caption-generator", "/guides/repurpose-one-video-for-every-platform", "/pricing"],
     features: ["ai-captions", "clipper", "publishing", "scheduling", "intelligence", "install"],
@@ -695,7 +695,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
     name: "For agencies",
     description: "Team seats, editor and manager roles, an approval step, client review links and PDF reports: how small agencies run client content in Outlly.",
     keywords: ["social media management for agencies", "agency social media tool", "client approval for social posts", "social media manager tools"],
-    answer: "Outlly suits small agencies and freelance social media managers who run a handful of brands on Instagram, YouTube and X. Higher paid plans add team seats with editor and manager roles, an approval step before a post can publish, review links a client opens without an account, and client PDF reports. It is built for small teams with one approval step, and it does not offer white-label branding.",
+    answer: "Outlly suits small agencies and freelance social media managers who run a handful of brands on Instagram, YouTube, X, Threads, Facebook and LinkedIn. Higher paid plans add team seats with editor and manager roles, an approval step before a post can publish, review links a client opens without an account, and client PDF reports. It is built for small teams with one approval step, and it does not offer white-label branding.",
     intro: [
       "Running social media for clients multiplies every job by the number of clients: more captions, more calendars, more sign-offs, more reports. Outlly keeps each client's posts, approvals and results in one workspace, so the team spends less time chasing files and more time on the work itself.",
     ],
@@ -706,7 +706,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
           { title: "Produce content for several brands", href: "/features/ai-caption-generator", text: "Each brand is a connected account. One upload can go to several of them, with copy drafted and shaped for each platform, and the bulk planner spreads up to ten videos across up to ten accounts." },
           { title: "Get the client's sign-off", href: "/features/social-media-management", text: "Editors draft, a manager or the owner approves, and a review link lets the client approve or ask for changes without an Outlly account. A post marked for approval cannot publish until it is approved." },
           { title: "Keep every calendar full", href: "/features/social-media-scheduler", text: "Schedule in your own time zone on a calendar with Day, Week, Month and Upcoming views, and move posts when the client changes their mind." },
-          { title: "Report the results", href: "/features/social-media-analytics", text: "Analytics per account for Instagram and YouTube, a CSV export, and a PDF report of an account's results to send to the client." },
+          { title: "Report the results", href: "/features/social-media-analytics", text: "Analytics per account for Instagram, YouTube, Facebook and Threads, a CSV export, and a PDF report of an account's results to send to the client." },
         ],
       },
       {
@@ -724,14 +724,14 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "Where Outlly is not the right fit",
         paragraphs: [
-          "Outlly suits small teams. Approval is one step, not a chain of reviewers. Client brands are connected accounts inside your workspace rather than separate workspaces, and there is no white-label branding. Publishing covers Instagram, YouTube and X only, so a client who needs other networks today needs another tool for those. X has no analytics in Outlly, so client reports cover Instagram and YouTube.",
+          "Outlly suits small teams. Approval is one step, not a chain of reviewers. Client brands are connected accounts inside your workspace rather than separate workspaces, and there is no white-label branding. Publishing covers Instagram, YouTube, X, Threads, Facebook Pages and LinkedIn, with TikTok waiting on TikTok's approval, so a client who needs another network today needs another tool for that one. X and LinkedIn return no post numbers, so client reports cover Instagram, YouTube, Facebook and Threads.",
         ],
       },
     ],
     plans: "Team seats, approvals, review links, client PDF reports and CSV export are on higher paid plans. The number of seats and connected accounts depends on the plan, as the pricing page shows.",
     goodToKnow: [
       "Approval is a single step by the owner or a manager.",
-      "Client reports and exports cover Instagram and YouTube; X returns no numbers.",
+      "Client reports and exports cover Instagram, YouTube, Facebook and Threads; X and LinkedIn return no numbers.",
       "Outlly does not offer white-label branding.",
     ],
     faq: [
@@ -750,9 +750,9 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
     title: "Outlly for small businesses: steady social content",
     h1: "Social media content for small businesses",
     name: "For small businesses",
-    description: "How small businesses use Outlly to keep a steady posting rhythm on Instagram, YouTube and X, answer comments in one inbox and see which posts worked.",
+    description: "How small businesses use Outlly to keep a steady posting rhythm on six platforms, answer comments in one inbox and see which posts worked.",
     keywords: ["social media tool for small business", "content management for small businesses", "schedule instagram posts for business", "small business social media planner"],
-    answer: "Outlly helps a small business post regularly without a social media team. You upload a video or Instagram photos once, AI drafts the copy for each platform, the calendar keeps a steady rhythm, comments arrive in one inbox, and analytics show which posts drew a response. It publishes to Instagram, YouTube and X.",
+    answer: "Outlly helps a small business post regularly without a social media team. You upload a video or Instagram photos once, AI drafts the copy for each platform, the calendar keeps a steady rhythm, comments arrive in one inbox, and analytics show which posts drew a response. It publishes to Instagram, YouTube, X, Threads, Facebook and LinkedIn.",
     intro: [
       "For most small businesses, social media is one job among twenty, done in the gaps of the day. The hard part is rarely knowing what to post; it is keeping it going. Outlly is meant to make a week of posts one short sitting rather than a daily chore.",
     ],
@@ -762,14 +762,14 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
         points: [
           { title: "Post regularly with little time", href: "/features/social-media-scheduler", text: "Plan a batch in one sitting: the bulk planner spreads up to ten videos over the coming days, and every post goes out at its time with the laptop closed." },
           { title: "Show products in photos and video", href: "/features/multi-platform-publishing", text: "Post a Reel, a Short or an X video, or on Instagram a single photo, a carousel of up to 20 slides or a Story. AI drafts the caption and, for photos, the alt text." },
-          { title: "Answer customers in the comments", href: "/features/social-media-management", text: "Comments from Instagram, YouTube and X arrive in one inbox, so a question about opening hours or a product is not missed in one of three apps." },
-          { title: "See which posts worked", href: "/features/social-media-analytics", text: "Views, likes, comments, shares and saves for each post on Instagram and YouTube, side by side, so you can do more of what brought a response." },
+          { title: "Answer customers in the comments", href: "/features/social-media-management", text: "Comments from Instagram, YouTube, X and Threads arrive in one inbox, so a question about opening hours or a product is not missed in another app." },
+          { title: "See which posts worked", href: "/features/social-media-analytics", text: "Views, likes, comments, shares and saves for each post on Instagram, YouTube, Facebook and Threads, side by side, so you can do more of what brought a response." },
         ],
       },
       {
         heading: "Which plan features matter to a business",
         paragraphs: [
-          "A business that posts a few times a week on Instagram and YouTube can start on the free plan. Paid plans add X, more posts and AI captions, burned-in subtitles and a longer analytics history. On plans with team seats, a member of staff can upload and draft as an editor while the owner keeps billing and the accounts.",
+          "A business that posts a few times a week on Instagram, YouTube and Facebook can start on the free plan. Paid plans add X, more posts and AI captions, burned-in subtitles and a longer analytics history. On plans with team seats, a member of staff can upload and draft as an editor while the owner keeps billing and the accounts.",
         ],
       },
       {
@@ -779,7 +779,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
         ],
       },
     ],
-    plans: "The free plan covers Instagram Reels, YouTube Shorts, the calendar, the inbox and analytics within its limits. Paid plans add X and higher limits; team seats come with the plans that include them.",
+    plans: "The free plan covers any three platforms except X, the calendar, the inbox and analytics within its limits. Paid plans add X and higher limits; team seats come with the plans that include them.",
     goodToKnow: [
       "Every post needs a video or, on Instagram, photos.",
       "Outlly publishes organic posts; it does not manage ads.",

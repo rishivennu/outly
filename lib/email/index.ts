@@ -496,7 +496,7 @@ export const templates = {
   waitlistInvite: (o: { url: string; name?: string | null }) =>
     wrap(
       "You're in",
-      `${p(`${o.name ? `Hi ${esc(o.name)}, your` : "Your"} spot on the Outlly waitlist came up. Your account is ready to create: upload one video, and Outlly drafts and sends it to Reels, Shorts and X.`)}${btn(o.url, "Create your account")}${small("Use this email address when you sign up. The invite does not expire.")}`,
+      `${p(`${o.name ? `Hi ${esc(o.name)}, your` : "Your"} spot on the Outlly waitlist came up. Your account is ready to create: upload one video, and Outlly drafts and sends it to Instagram, YouTube, X, Threads, Facebook and LinkedIn.`)}${btn(o.url, "Create your account")}${small("Use this email address when you sign up. The invite does not expire.")}`,
       {
         kicker: "Waitlist",
         lead: "Your Outlly invite is here.",

@@ -12,6 +12,7 @@ import {
   INTEGRATIONS,
   INTEGRATION_STATUS_LABEL,
   INTEGRATION_STATUS_NOTE,
+  PUBLISH_NAMES,
   integrationStatus,
   platformsLine,
   type Integration,
@@ -24,14 +25,15 @@ import { siteUrl } from "@/lib/site-url";
  * R1368: /integrations, where Outlly publishes and how each connection works. The list follows Admin > Social
  * platforms per request (liveNow), and every status comes from integrationStatus(): a platform that is only rolling
  * out or not open yet shows its status note and nothing that reads as available.
+ * R1374: the description names the open platforms from PUBLISH_NAMES, so this file names no extra platform itself.
  */
 
 export const dynamic = "force-dynamic";
 
 const PATH = "/integrations";
-const TITLE = "Integrations: Instagram, YouTube and X";
+const TITLE = "Integrations: Instagram, YouTube, X and more";
 const LEAD = "Where Outlly publishes today, what each platform needs from you, and how a connection works. Every connection goes through the platform's official API.";
-const DESCRIPTION = "Outlly publishes to Instagram Reels, YouTube Shorts and X through each platform's official API. See what each one needs and how connecting works.";
+const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API. See what each needs and how to connect.`;
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 
@@ -136,7 +138,7 @@ export default async function IntegrationsPage() {
 
         <div className="mt-16 rounded-2xl bg-foreground p-7 text-background sm:p-9">
           <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">Connect your first account</h2>
-          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">Instagram Reels and YouTube Shorts are on the free plan. X is on paid plans.</p>
+          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">The free plan connects any three platforms except X. X is on paid plans.</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <SignupCta className={CTA} />
             <Link href="/about" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">

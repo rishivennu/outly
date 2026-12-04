@@ -60,7 +60,7 @@ const metadata: Metadata = {
   description: DESCRIPTION,
   alternates: { canonical: "/" },
   keywords: [
-    "publish to Instagram Reels and YouTube Shorts",
+    "publish to Instagram, YouTube, X, Threads, Facebook and LinkedIn",
     "cross-post short video",
     "AI captions for creators",
     "schedule Reels Shorts X",

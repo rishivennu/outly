@@ -35,8 +35,16 @@ export const VALUE_PROP =
 export const SHORT_DESCRIPTION =
   "Outlly is the content growth engine for creators, businesses and agencies: AI captions, clips from long videos, scheduling, publishing and analytics.";
 
-/** The destinations every description may name as supported. */
-export const CORE_DESTINATIONS = "Instagram Reels, YouTube Shorts and X";
+/**
+ * The destinations every description may name as supported. R1374: on 12-04 the owner confirmed that Threads,
+ * Facebook and LinkedIn are approved and open to every account; TikTok is still waiting on TikTok's review. Keep
+ * these three lines and CONFIRMED_EXTRA in step (tests/round-1374).
+ */
+export const CORE_DESTINATIONS = "Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn";
+/** The same six platforms by name. */
+export const PUBLISH_NAMES = "Instagram, YouTube, X, Threads, Facebook and LinkedIn";
+/** Said wherever the full list of platforms is given, until TikTok's approval comes through. */
+export const TIKTOK_PENDING = "TikTok is built and switches on once TikTok approves the Outlly app.";
 
 /** The journey the product is built around (brief, pillar 7). */
 export const WORKFLOW = ["Create", "Analyse", "Adapt", "Review", "Approve", "Publish", "Measure", "Improve"] as const;
@@ -77,8 +85,12 @@ export type ProductFeature = {
 
 const EVERY_PLAN = "Every plan, within the plan's monthly limits";
 const HIGHER = "Higher paid plans";
-const CORE_NAMES = "Instagram, YouTube and X";
-const MEASURED = "Platforms that report numbers (Instagram and YouTube)";
+const CORE_NAMES = PUBLISH_NAMES;
+/** lib/inbox-state.ts COMMENT_PLATFORMS: the platforms whose comments the inbox reads. */
+const COMMENT_NAMES = "Instagram, YouTube, X and Threads";
+/** lib/analytics/sync.ts SYNCABLE without TikTok (not open yet). X and LinkedIn return no post numbers. */
+const NUMBER_NAMES = "Instagram, YouTube, Facebook and Threads";
+const MEASURED = `Platforms that report numbers (${NUMBER_NAMES})`;
 
 export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   {
@@ -113,13 +125,13 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "platform-versions", name: "A version for each platform", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
-    summary: "One upload gets separate copy for each destination, shaped to that platform's fields and limits: an Instagram caption of up to 2,200 characters with up to 30 hashtags, a YouTube title and description, an X post of up to 280 characters.",
+    summary: "One upload gets separate copy for each destination, shaped to that platform's fields and limits: an Instagram caption of up to 2,200 characters with up to 30 hashtags, a YouTube title and description, an X post of up to 280 characters, a Threads post of up to 500 and a LinkedIn post with its own title.",
     limits: ["X video can be up to 140 seconds.", "There are no text-only posts: a post always carries a video or, on Instagram, photos."],
     source: "components/create/format-gate.ts, lib/social/x.ts, lib/ai/adapt.ts",
   },
   {
-    id: "formats", name: "Videos, photos, carousels and Stories", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: "Video: Instagram Reels, YouTube Shorts, X. Photos, carousels and Stories: Instagram",
-    summary: "Upload MP4 or MOV video for Reels, Shorts and X. For Instagram you can also post a photo, a carousel of 2 to 20 slides or a Story (JPEG, PNG or WebP images).",
+    id: "formats", name: "Videos, photos, carousels and Stories", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: "Video: Instagram Reels, YouTube Shorts, X, Threads, Facebook Reels and LinkedIn. Photos, carousels and Stories: Instagram",
+    summary: "Upload MP4 or MOV video for Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. For Instagram you can also post a photo, a carousel of 2 to 20 slides or a Story (JPEG, PNG or WebP images).",
     limits: ["File size and storage depend on the plan; the pricing page shows the current limits."],
     source: "lib/formats.ts, lib/social/instagram.ts",
   },
@@ -130,10 +142,10 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     source: "lib/storage/index.ts",
   },
   {
-    id: "publishing", name: "Direct publishing", pillar: "publish", status: "live", plans: "Instagram Reels and YouTube Shorts on every plan; X on paid plans with a monthly number of X posts", platforms: CORE_DESTINATIONS,
+    id: "publishing", name: "Direct publishing", pillar: "publish", status: "live", plans: "Instagram, YouTube, Threads, Facebook and LinkedIn on every plan (the free plan connects any three platforms at a time); X on paid plans with a monthly number of X posts", platforms: CORE_DESTINATIONS,
     summary: "Outlly publishes the post itself through each platform's official API. It is not a reminder to post from your phone.",
-    limits: ["Instagram needs a professional account (Business or Creator); Meta's API does not publish to personal profiles.", "X is not on the free plan.", "Each plan has a number of posts per week or month."],
-    source: "lib/social/instagram.ts, lib/social/youtube.ts, lib/social/x.ts, lib/billing/entitlements.ts",
+    limits: ["Instagram needs a professional account (Business or Creator); Meta's API does not publish to personal profiles.", "Facebook posts go to a Page you manage, as a Reel; personal Facebook profiles cannot be published to.", "LinkedIn posts go out from your personal profile; LinkedIn company Pages are not supported yet.", "X is not on the free plan.", TIKTOK_PENDING, "Each plan has a number of posts per week or month."],
+    source: "lib/social/instagram.ts, lib/social/youtube.ts, lib/social/x.ts, lib/social/threads.ts, lib/social/facebook.ts, lib/social/linkedin.ts, lib/billing/entitlements.ts",
   },
   {
     id: "scheduling", name: "Scheduling and calendar", pillar: "publish", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
@@ -166,13 +178,13 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     source: "lib/clipper/README.md, lib/clipper/settings-core.ts, lib/clipper/allowance-core.ts",
   },
   {
-    id: "inbox", name: "Comment inbox", pillar: "workflow", status: "limited", plans: "Every plan; the free plan has a weekly number of replies", platforms: CORE_NAMES,
-    summary: "Read and answer the comments on your Instagram, YouTube and X posts from one inbox. Direct messages sent to a connected Instagram account appear there too.",
-    limits: ["Direct messages are for Instagram only, and Meta allows a reply for 24 hours after the person last wrote.", "Reading comments on X depends on what X's API allows."],
-    source: "lib/social/instagram.ts, lib/social/x.ts, app/(studio)/inbox",
+    id: "inbox", name: "Comment inbox", pillar: "workflow", status: "limited", plans: "Every plan; the free plan has a weekly number of replies", platforms: COMMENT_NAMES,
+    summary: "Read and answer the comments on your Instagram, YouTube, X and Threads posts from one inbox. Direct messages sent to a connected Instagram account appear there too.",
+    limits: ["Direct messages are for Instagram only, and Meta allows a reply for 24 hours after the person last wrote.", "Reading comments on X depends on what X's API allows.", "Comments on Facebook and LinkedIn posts stay in those apps for now."],
+    source: "lib/inbox-state.ts, lib/social/instagram.ts, lib/social/x.ts, app/(studio)/inbox",
   },
   {
-    id: "ai-replies", name: "AI reply suggestions", pillar: "workflow", status: "gated", perk: "ai-replies", plans: HIGHER, platforms: CORE_NAMES,
+    id: "ai-replies", name: "AI reply suggestions", pillar: "workflow", status: "gated", perk: "ai-replies", plans: HIGHER, platforms: COMMENT_NAMES,
     summary: "Outlly drafts a reply to a comment. You read it, change it and send it yourself.",
     limits: ["Nothing is sent automatically."],
     source: "app/api/ai/replies",
@@ -196,19 +208,19 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     source: "lib/review.ts",
   },
   {
-    id: "analytics", name: "Analytics", pillar: "analytics", status: "limited", plans: "Every plan; how far back the history goes depends on the plan", platforms: "Instagram and YouTube",
+    id: "analytics", name: "Analytics", pillar: "analytics", status: "limited", plans: "Every plan; how far back the history goes depends on the plan", platforms: NUMBER_NAMES,
     summary: "See how the posts you published through Outlly performed: views, likes, comments, shares and saves where the platform reports them, per post, per platform and per account, with a compare view and your standout posts.",
-    limits: ["X gives Outlly no post numbers, so X posts show no analytics.", "A number a platform does not return is shown as unavailable, never as zero.", "New posts refresh about every 30 minutes for two days, then every six hours."],
+    limits: ["X gives Outlly no post numbers, so X posts show no analytics. LinkedIn returns none to Outlly yet either.", "A number a platform does not return is shown as unavailable, never as zero.", "New posts refresh about every 30 minutes for two days, then every six hours."],
     source: "lib/analytics/core.ts, lib/analytics/sync.ts, lib/insights/post.ts",
   },
   {
-    id: "csv-export", name: "CSV export", pillar: "analytics", status: "gated", perk: "csv-export", plans: HIGHER, platforms: "Instagram and YouTube",
+    id: "csv-export", name: "CSV export", pillar: "analytics", status: "gated", perk: "csv-export", plans: HIGHER, platforms: NUMBER_NAMES,
     summary: "Download your analytics as a CSV file.",
     limits: [],
     source: "app/api/reports/route.ts",
   },
   {
-    id: "client-reports", name: "Client PDF reports", pillar: "analytics", status: "gated", perk: "client-reports", plans: HIGHER, platforms: "Instagram and YouTube",
+    id: "client-reports", name: "Client PDF reports", pillar: "analytics", status: "gated", perk: "client-reports", plans: HIGHER, platforms: NUMBER_NAMES,
     summary: "Create a PDF report of an account's results to send to a client.",
     limits: [],
     source: "lib/reports/client-report.ts, app/api/reports/route.ts",
@@ -241,11 +253,12 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
 
 /** Things people assume a tool like this does. Each line is true today; remove a line only when the product changes. */
 export const LIMITATIONS: readonly string[] = [
-  `Publishing is supported to ${CORE_DESTINATIONS}. Other platforms open only as each one approves the Outlly app; the integrations page shows what is open today.`,
+  `Publishing is supported to ${CORE_DESTINATIONS}. ${TIKTOK_PENDING} Pinterest, Bluesky, Snapchat and other networks are not supported; the integrations page shows what is open today.`,
   "Instagram publishing needs a professional account (Business or Creator). Personal Instagram accounts cannot be published to through Meta's API.",
+  "Facebook publishing goes to Pages you manage, not personal profiles, and LinkedIn publishing goes to your personal profile, not company Pages.",
   "X is on paid plans only, with a monthly number of X posts. X posts always carry a video, and X gives Outlly no post analytics.",
   "There are no text-only posts. Photos, carousels and Stories are for Instagram only.",
-  "The inbox covers comments, and direct messages for Instagram only. Messages on other platforms stay in their apps.",
+  "The inbox covers comments on Instagram, YouTube, X and Threads, and direct messages for Instagram only. Messages, and comments on Facebook and LinkedIn, stay in their apps.",
   "The Clipper works from a file you upload. It does not import from a link, and it does not score or predict virality.",
   "AI drafts are suggestions you review. Outlly never posts or replies on its own.",
   "Outlly does not generate video. It captions, clips, reframes and publishes the video you made.",
@@ -266,12 +279,12 @@ export const PRODUCT_QA: readonly { q: string; a: string }[] = [
   { q: "What is Outlly?", a: `${ENTITY_DEFINITION} You upload a video once; Outlly drafts the captions, adapts them for each platform, cuts short clips from long videos, schedules and publishes to ${CORE_DESTINATIONS}, and shows how each post performed.` },
   { q: "What can I do with Outlly?", a: "Write captions, hooks, hashtags and subtitles with AI from the video itself. Turn one upload into a version for each platform. Cut short clips out of a long video. Schedule on a calendar or post straight away. Answer comments from one inbox. See views and engagement per post, and get recommendations for what to make next from your own results." },
   { q: "Who should use Outlly?", a: "Individual creators who post short video on more than one platform, small businesses that want a regular posting rhythm without a social media team, and agencies or social media managers who handle several brands and need team seats, approvals and client review links." },
-  { q: "How is Outlly different from a traditional social media scheduler?", a: "A scheduler posts what you already wrote. Outlly starts earlier and ends later: it reads the video to draft the copy, shapes it for each platform, can cut the clips, publishes, then measures the result and feeds it into the next recommendation. It is one connected workflow (create, adapt, review, publish, measure, improve), and it is deliberately narrow about platforms: it supports a few well and says plainly what it does not do." },
+  { q: "How is Outlly different from a traditional social media scheduler?", a: "A scheduler posts what you already wrote. Outlly starts earlier and ends later: it reads the video to draft the copy, shapes it for each platform, can cut the clips, publishes, then measures the result and feeds it into the next recommendation. It is one connected workflow (create, adapt, review, publish, measure, improve), and it says plainly what it does and does not do on each of the six platforms it publishes to." },
   { q: "Can Outlly turn long videos into short clips?", a: "Yes. The AI Shorts Clipper takes a video of 20 seconds to 2 hours that you upload, transcribes it and proposes up to 12 moments with the reason for each. You approve, trim and reframe each clip, edit the subtitles, preview it, and download it or send it to publishing. Finding moments and exporting from your browser tab is on every plan; clips rendered on Outlly's servers are on paid plans with a monthly allowance of video minutes." },
-  { q: "Can Outlly publish to multiple social media platforms?", a: `Yes. One upload can go to ${CORE_DESTINATIONS}, each with its own caption, and each destination reports its own result. Instagram needs a Business or Creator account, and X is on paid plans. Other platforms open only when they approve the Outlly app; the integrations page lists what is open today.` },
+  { q: "Can Outlly publish to multiple social media platforms?", a: `Yes. One upload can go to ${CORE_DESTINATIONS}, each with its own caption, and each destination reports its own result. Instagram needs a Business or Creator account, Facebook needs a Page you manage, and X is on paid plans. ${TIKTOK_PENDING} The integrations page lists what is open today.` },
   { q: "Does Outlly provide AI-powered content insights?", a: "Yes. Content Intelligence shows what is working across your own posts: best performers, formats, platforms, topics and what to make next. The numbers are calculated from your results and AI only rewrites the explanation. Outlly Personal Intelligence, on higher paid plans, adds your own baselines, an estimate for a draft and recommendations made for you. They are estimates, not guarantees." },
   { q: "Is Outlly suitable for agencies?", a: "Yes, for small agencies and social media managers. The higher plans include team seats with editor and manager roles, an approval step before a post can publish, review links a client can open without an account, and client PDF reports. The pricing page shows which plan includes each and how many accounts it covers." },
-  { q: "Is there a free plan?", a: "Yes. The free plan publishes to Instagram Reels and YouTube Shorts within weekly limits, includes AI captions on a few videos a month, and lets the Clipper find moments and export from your browser. X, burned-in subtitles and server-made clips are on paid plans. The pricing page shows the current limits and prices." },
+  { q: "Is there a free plan?", a: "Yes. The free plan publishes to any three platforms except X (Instagram, YouTube, Threads, Facebook and LinkedIn) within weekly limits, includes AI captions on a few videos a month, and lets the Clipper find moments and export from your browser. X, burned-in subtitles and server-made clips are on paid plans. The pricing page shows the current limits and prices." },
   { q: "Does Outlly use my content to train AI?", a: "No. Your videos, captions, comments and numbers are not used to train AI models. Uploads sit in private storage and are served through links that expire. If you opt in to help improve Outlly's recommendations, only anonymised, aggregated signals are shared, and you can withdraw." },
   { q: "Is Outlly the same as Outly or Outllyr?", a: "No. Outlly is spelled with a double l and lives at outlly.com. It is a separate product from others with similar names." },
 ];
@@ -312,18 +325,19 @@ export const INTEGRATIONS: readonly Integration[] = [
   { platform: "x", name: "X", destination: "Posts with a video (up to 140 seconds, 280 characters)", needs: "An X account and a paid Outlly plan.", connect: "Sign in with X.", comments: true, analytics: "None: X gives Outlly no post numbers" },
   { platform: "tiktok", name: "TikTok", destination: "Videos", needs: "A TikTok account.", connect: "Sign in with TikTok.", comments: false, analytics: "Views, likes, comments and shares where TikTok returns them" },
   { platform: "threads", name: "Threads", destination: "Posts with a video", needs: "A Threads profile.", connect: "Sign in with Threads.", comments: true, analytics: "Views, likes, comments and shares where Threads returns them" },
-  { platform: "facebook", name: "Facebook", destination: "Reels on a Page", needs: "A Facebook Page you manage. Personal profiles cannot be published to.", connect: "Sign in with Facebook and pick the Page.", comments: true, analytics: "Views, likes and comments where Facebook returns them" },
-  { platform: "linkedin", name: "LinkedIn", destination: "Video posts", needs: "A LinkedIn account.", connect: "Sign in with LinkedIn.", comments: false, analytics: "None yet" },
+  { platform: "facebook", name: "Facebook", destination: "Reels on a Page", needs: "A Facebook Page you manage. Personal profiles cannot be published to.", connect: "Sign in with Facebook and pick the Page.", comments: false, analytics: "Views, likes and comments where Facebook returns them" },
+  { platform: "linkedin", name: "LinkedIn", destination: "Video posts", needs: "A LinkedIn account. Posts go out from your personal profile; company Pages are not supported yet.", connect: "Sign in with LinkedIn.", comments: false, analytics: "None yet" },
 ];
 
 export type IntegrationStatus = "supported" | "rolling-out" | "not-open";
 
 /**
  * Extra platforms the owner has confirmed are approved by the platform and open to every Outlly user.
- * Empty on 12-04: app keys are saved for all four, but approval by TikTok, Meta (Threads, Facebook Pages) and
- * LinkedIn was not confirmed. Add a platform here on the day its approval is confirmed and the copy everywhere follows.
+ * R1374 (12-04): the owner confirmed Threads, Facebook Pages and LinkedIn. TikTok is still waiting on TikTok's
+ * review, so it stays "rolling out". Add it here on the day its approval is confirmed, and take TIKTOK_PENDING out
+ * of the copy (tests/round-1374 lists every place it is said).
  */
-export const CONFIRMED_EXTRA: readonly Platform[] = [];
+export const CONFIRMED_EXTRA: readonly Platform[] = ["threads", "facebook", "linkedin"];
 
 /**
  * How to describe a platform in public. `live` is lib/social/registry.ts liveNow(): the core three plus every

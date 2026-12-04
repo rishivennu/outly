@@ -38,13 +38,14 @@ export default async function OpengraphImage() {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 14, fontSize: 26, color: "#f7f4ec" }}>
-          {["Instagram Reels", "YouTube Shorts", "X"].map((p) => (
-            <div key={p} style={{ display: "flex", border: "1px solid #2a2a30", borderRadius: 999, padding: "10px 24px" }}>
+        {/* R1374: the six places Outlly publishes to; TikTok joins once TikTok approves the Outlly app. */}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, fontSize: 22, color: "#f7f4ec" }}>
+          {["Instagram", "YouTube", "X", "Threads", "Facebook", "LinkedIn"].map((p) => (
+            <div key={p} style={{ display: "flex", border: "1px solid #2a2a30", borderRadius: 999, padding: "9px 18px" }}>
               {p}
             </div>
           ))}
-          <div style={{ display: "flex", background: "#c6f432", color: "#0c0c0e", borderRadius: 999, padding: "10px 24px", fontWeight: 600 }}>
+          <div style={{ display: "flex", background: "#c6f432", color: "#0c0c0e", borderRadius: 999, padding: "9px 18px", fontWeight: 600 }}>
             Start free
           </div>
         </div>
