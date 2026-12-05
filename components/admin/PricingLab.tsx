@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { ChipInput } from "@/components/ui/chip-input";
 import { adminApi } from "@/lib/client/admin-api";
 import { formatMoney } from "@/lib/billing/money";
 import { Card, CardTitle, Empty, LoadingState, Pill, Table, fmtDate } from "@/components/admin/ui";
@@ -320,7 +321,7 @@ export function PricingLab() {
                 </span>
               </td>
               <td><Input aria-label={`${p.id} days`} type="number" min={1} max={365} value={p.days} onChange={(e) => setPack(i, { days: intIn(e.target.value, 1, 365) })} className="w-20" /></td>
-              <td><Input aria-label={`${p.id} plans`} value={p.plans.join(", ")} placeholder="any" onChange={(e) => setPack(i, { plans: e.target.value.split(",").map((s) => s.trim().toLowerCase().replace(/\s+/g, "-")).filter(Boolean) })} /><span className="mt-1 block text-[11px] text-muted-foreground">Plan slugs, e.g. creator, pro-manager</span></td>
+              <td><ChipInput aria-label={`${p.id} plans`} value={p.plans} placeholder="any" normalize={(s) => s.trim().toLowerCase().replace(/\s+/g, "-")} onChange={(plans) => setPack(i, { plans })} className="min-w-[12rem]" /><span className="mt-1 block text-[11px] text-muted-foreground">Plan slugs, e.g. creator, pro-manager</span></td>
               <td><Button type="button" variant="danger" size="sm" className="min-h-[44px] rounded-full" aria-label={`Remove ${p.id}`} onClick={() => dropPack(i)}>Remove</Button></td>
             </tr>
           ))}

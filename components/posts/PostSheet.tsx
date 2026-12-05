@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton, copyText } from "@/components/ui/copy-button";
 import { useUndoDelete } from "@/components/shared/useUndoDelete";
 import { keepaliveDelete, undoablePost } from "@/lib/client/deferred-delete";
 import { fmt, tzShort, useUser } from "@/components/shell/UserContext";
@@ -579,12 +580,8 @@ function ReviewBlock({ post, onChange }: { post: PostView; onChange: (p: PostVie
   };
 
   const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      toast("Review link copied. Paste it wherever your team talks.");
-    } catch {
-      toast("Couldn't reach the clipboard. The link is on screen, so copy it by hand.", "info");
-    }
+    if (await copyText(url)) toast("Review link copied. Paste it wherever your team talks.");
+    else toast("Couldn't reach the clipboard. The link is on screen, so copy it by hand.", "info");
   };
 
   const toggle = async (on: boolean) => {
@@ -637,9 +634,7 @@ function ReviewBlock({ post, onChange }: { post: PostView; onChange: (p: PostVie
             <LinkIcon className="h-4 w-4" /> {review ? "New review link" : "Send for review"}
           </Button>
           {link && (
-            <Button variant="ghost" size="sm" onClick={() => copy(link)}>
-              <Copy className="h-4 w-4" /> Copy again
-            </Button>
+            <CopyButton variant="ghost" size="sm" text={link} label="Copy again" what="Review link" failText="Couldn't reach the clipboard. The link is on screen, so copy it by hand." />
           )}
         </div>
       )}

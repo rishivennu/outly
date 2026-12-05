@@ -1,10 +1,11 @@
 "use client";
 import { useState } from "react";
-import { Copy, FlaskConical, Gift, KeyRound, Users } from "lucide-react";
+import { FlaskConical, Gift, KeyRound, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Switch } from "./Switch";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
@@ -50,15 +51,6 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
 
   const turn = (v: boolean) => run("switch", { method: "PUT", json: { enabled: v } }, () => (v ? "Beta is ON. The site says beta again." : "Beta is OFF. Beta wording is gone from the site."));
   const saveOffer = () => run("offer", { method: "PUT", json: { limit: n, months: m, planSlug } }, () => (n ? `Saved. The first ${n} members get ${m} months free.` : "Saved. No new codes go out (limit is 0)."));
-
-  async function copy(code: string) {
-    try {
-      await navigator.clipboard.writeText(code);
-      toast(`Copied ${code}`);
-    } catch {
-      toast("Couldn't copy. Select the code and copy it by hand.", "error");
-    }
-  }
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
@@ -143,9 +135,12 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
             </Button>
           </div>
           {made && (
-            <div className="mt-3 flex flex-wrap items-center gap-2" role="status">
-              <code className="rounded-xl bg-background px-3 py-2 font-mono text-[15px] font-semibold tracking-wider border border-border/60">{made}</code>
-              <Button type="button" size="sm" variant="ghost" onClick={() => copy(made)}><Copy className="h-4 w-4" aria-hidden /> Copy</Button>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {/* the new code is announced on its own, so the copy button's "copied" line is not read twice */}
+              <span role="status" className="flex">
+                <code className="rounded-xl bg-background px-3 py-2 font-mono text-[15px] font-semibold tracking-wider border border-border/60">{made}</code>
+              </span>
+              <CopyButton size="sm" variant="ghost" text={made} label="Copy" what={`Code ${made}`} failText="Couldn't copy. Select the code and copy it by hand." />
             </div>
           )}
         </div>
@@ -160,9 +155,7 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
             {st.codes.map((r) => (
               <tr key={r.id}>
                 <td className="whitespace-nowrap font-mono text-[13px] font-semibold">
-                  <Button type="button" size="sm" variant="ghost" onClick={() => copy(r.code)} className="font-mono font-semibold text-foreground" aria-label={`Copy code ${r.code}`}>
-                    {r.code} <Copy className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                  </Button>
+                  <CopyButton size="sm" variant="ghost" text={r.code} label={r.code} what={`Code ${r.code}`} aria-label={`Copy code ${r.code}`} failText="Couldn't copy. Select the code and copy it by hand." className="flex-row-reverse font-mono font-semibold text-foreground" iconClassName="h-3.5 w-3.5 text-muted-foreground" />
                 </td>
                 <td className="max-w-[260px] truncate text-muted-foreground">{r.issuedTo ?? (r.note || "Anyone")}</td>
                 <td className="whitespace-nowrap text-muted-foreground">{st.plans.find((p) => p.slug === r.planSlug)?.name ?? r.planSlug} · {r.months} mo</td>

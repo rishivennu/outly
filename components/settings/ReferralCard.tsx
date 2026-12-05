@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Check, Copy, Gift, Share2, ShieldCheck } from "lucide-react";
+import { Gift, Share2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
+import { CopyGlyph, useCopy } from "@/components/ui/copy-button";
 import { api } from "@/lib/client/api";
+import { cn } from "@/lib/utils";
 
 type Status =
   | "Invited"
@@ -43,7 +45,7 @@ export function ReferralCard() {
   const toast = useToast();
   const [s, setS] = useState<Summary | null>(null);
   const [failed, setFailed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: put } = useCopy();
   const [canShare, setCanShare] = useState(false);
   useEffect(() => {
     api<Summary>("/api/referral").then(setS, () => setFailed(true));
@@ -52,15 +54,9 @@ export function ReferralCard() {
 
   const copy = async () => {
     if (!s) return false;
-    try {
-      await navigator.clipboard.writeText(s.url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-      return true;
-    } catch {
-      toast("Couldn't copy. Select the link and copy it yourself.", "error");
-      return false;
-    }
+    if (await put(s.url)) return true;
+    toast("Couldn't copy. Select the link and copy it yourself.", "error");
+    return false;
   };
   // The main button: the phone's share sheet where there is one, otherwise the link goes on the clipboard.
   const invite = async () => {
@@ -134,9 +130,15 @@ export function ReferralCard() {
               onFocus={(e) => e.currentTarget.select()}
               className="h-12 min-w-0 flex-1 basis-64 rounded-2xl bg-secondary/60 px-4 text-sm text-foreground hairline focus-visible:outline-2"
             />
-            <Button variant="outline" onClick={copy} disabled={!s} aria-live="polite" className="h-12">
-              {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />} {copied ? "Copied" : "Copy link"}
+            <Button variant="outline" onClick={copy} disabled={!s} className="h-12">
+              <CopyGlyph copied={copied} />
+              {/* both labels hold the same cell, so the button keeps its width */}
+              <span className="inline-grid">
+                <span className={cn("col-start-1 row-start-1", copied && "invisible")}>Copy link</span>
+                <span className={cn("col-start-1 row-start-1", !copied && "invisible")} aria-hidden={!copied}>Copied</span>
+              </span>
             </Button>
+            <span role="status" className="sr-only">{copied ? "Invite link copied" : ""}</span>
           </div>
           <Button variant="lime" onClick={invite} disabled={!s} className="mt-3 h-12 w-full sm:w-auto">
             <Share2 className="h-4 w-4" aria-hidden="true" /> Invite a Friend &amp; Earn {cta} Free

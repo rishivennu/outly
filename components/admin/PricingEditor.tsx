@@ -402,8 +402,11 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
   const dirty = current ? JSON.stringify(toDraft(current)) !== JSON.stringify(draft) : true;
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
-  const pick = (id: string) => {
-    if (dirty && sel !== id && !confirm("Discard unsaved changes to this plan?")) return;
+  // R1396: switching plans with unsaved edits asks in the app's own dialog (the browser's confirm() was unstyled and
+  // blocked the page); Keep editing stays the default.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const pick = (id: string, sure = false) => {
+    if (!sure && dirty && sel !== id) return setLeaving(id);
     setSel(id);
     setError(null);
     const p = plans.find((x) => x.id === id);
@@ -748,6 +751,7 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
         </div>
       </div>
 
+      <ConfirmDialog open={leaving !== null} onOpenChange={(o) => !o && setLeaving(null)} title="Discard unsaved changes?" body="Your edits to this plan are not saved yet. Switching plans drops them." confirmLabel="Discard changes" cancelLabel="Keep editing" onConfirm={() => { const id = leaving; setLeaving(null); if (id) pick(id, true); }} />
       <ConfirmDialog open={del} onOpenChange={setDel} title={`Delete ${current?.name}?`} body="Only possible for plans nobody has paid for. If people have, set it to Hidden instead." confirmLabel="Delete plan" busy={busy} onConfirm={remove} />
     </div>
   );

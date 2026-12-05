@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { ChipInput } from "@/components/ui/chip-input";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
 import { countWords, readingMinutes, type BlogJobView, type BlogPostPatch, type BlogPostView } from "@/lib/blog/types";
@@ -325,11 +326,11 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
                   <Input id="pk" value={d.primaryKeyword ?? ""} onChange={(e) => set("primaryKeyword", e.target.value)} maxLength={80} />
                 </Field>
               </div>
-              <Field label="Secondary keywords (comma separated)" id="sk">
-                <Input id="sk" value={(d.secondaryKeywords ?? []).join(", ")} onChange={(e) => set("secondaryKeywords", splitList(e.target.value))} />
+              <Field label="Secondary keywords" id="sk">
+                <ChipInput id="sk" value={d.secondaryKeywords ?? []} onChange={(v) => set("secondaryKeywords", v)} max={12} maxLength={80} placeholder="Type one, then Enter" />
               </Field>
-              <Field label="Tags (comma separated)" id="tg">
-                <Input id="tg" value={(d.tags ?? []).join(", ")} onChange={(e) => set("tags", splitList(e.target.value))} />
+              <Field label="Tags" id="tg">
+                <ChipInput id="tg" value={d.tags ?? []} onChange={(v) => set("tags", v)} max={10} maxLength={40} placeholder="Type one, then Enter" />
               </Field>
               <div className="grid gap-2">
                 <p className="text-[13.5px] font-medium">Internal links</p>
@@ -510,7 +511,6 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
     </div>
   );
 }
-const splitList = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 function toPatch(p: BlogPostView): BlogPostPatch {
   return { title: p.title, seoTitle: p.seoTitle, metaDescription: p.metaDescription, excerpt: p.excerpt, bodyMd: p.bodyMd, category: p.category, tags: p.tags, primaryKeyword: p.primaryKeyword, secondaryKeywords: p.secondaryKeywords, slug: p.slug, internalLinks: p.internalLinks };
 }

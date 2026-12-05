@@ -1,11 +1,12 @@
 "use client";
 import { useRef, useState } from "react";
-import { ArrowRight, Check, ClipboardCopy, FlaskConical, History as HistoryIcon, Lightbulb, Loader2, ShieldAlert, Sparkles, Target, Users } from "lucide-react";
+import { ArrowRight, ClipboardCopy, FlaskConical, History as HistoryIcon, Lightbulb, Loader2, ShieldAlert, Sparkles, Target, Users } from "lucide-react";
 import type { AnalysisFull, AnalysisSummary } from "@/lib/admin/behavior";
 import { adminApi } from "@/lib/client/admin-api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Empty, Pill, ago, fmtDate } from "./ui";
 import { HEALTH, LEVEL, SEVERITY, pct } from "./behavior-fmt";
@@ -178,8 +179,6 @@ function Section({ icon: Icon, title, children }: { icon: typeof Users; title: s
 
 function Detail({ a }: { a: AnalysisFull }) {
   const r = a.result;
-  const toast = useToast();
-  const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   // Reveal each version like a report being laid down: headline, summary, then sections in order.
   useGSAP(() => {
@@ -191,15 +190,6 @@ function Detail({ a }: { a: AnalysisFull }) {
     }, root);
     root.dataset.gsReady = "1";
   }, { dependencies: [a.id], scope: ref, revertOnUpdate: true });
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(asText(a));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      toast("Your browser blocked the clipboard.", "error");
-    }
-  };
   return (
     <div ref={ref} className="gs-stage">
     <Card as="article" aria-labelledby="beh-headline">
@@ -209,10 +199,7 @@ function Detail({ a }: { a: AnalysisFull }) {
           <Pill tone={(HEALTH[r.health] ?? HEALTH.steady).tone}>{(HEALTH[r.health] ?? HEALTH.steady).label}</Pill>
           <Pill tone={LEVEL[r.confidence]}>{r.confidence} confidence</Pill>
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={copy}>
-          {copied ? <Check className="h-4 w-4" aria-hidden /> : <ClipboardCopy className="h-4 w-4" aria-hidden />}
-          {copied ? "Copied" : "Copy as text"}
-        </Button>
+        <CopyButton size="sm" variant="outline" text={() => asText(a)} label="Copy as text" what="Analysis" icon={ClipboardCopy} failText="Your browser blocked the clipboard." />
       </div>
       <p className="mt-1.5 text-[12px] text-muted-foreground">
         {fmtDate(a.createdAt, true)} · by {a.createdBy} · last {a.rangeDays} days{a.model ? ` · ${a.model}` : ""}{a.durationMs ? ` · ${(a.durationMs / 1000).toFixed(1)} s` : ""}

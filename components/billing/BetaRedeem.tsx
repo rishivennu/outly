@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Gift, Loader2 } from "lucide-react";
+import { Gift, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { api } from "@/lib/client/api";
 
 export type BetaOffer = { code: { code: string; months: number; planName: string } | null; redeemed: boolean };
@@ -82,9 +83,7 @@ export function BetaRedeem({ offer }: { offer: BetaOffer }) {
               className="h-11 w-full max-w-[16rem] font-mono tracking-wider"
             />
             {offer.code && (
-              <Button type="button" variant="ghost" onClick={() => navigator.clipboard?.writeText(offer.code!.code).then(() => toast("Code copied"), () => {})}>
-                <Copy className="h-4 w-4" aria-hidden /> Copy
-              </Button>
+              <CopyButton variant="ghost" text={offer.code.code} label="Copy" what="Code" failText="Couldn't copy. Select the code and copy it by hand." />
             )}
             <Button type="submit" variant="lime" disabled={busy || code.trim().length < 6}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Redeem

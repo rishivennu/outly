@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, ShieldCheck, Smartphone } from "lucide-react";
+import { Check, Download, ShieldCheck, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { api, ApiError } from "@/lib/client/api";
 import { qrSvgPath } from "@/lib/otp/qr";
 import { saveBlob } from "@/lib/client/native";
@@ -99,14 +100,6 @@ export function TwoStepCard({ email }: { email: string }) {
     }
   };
 
-  const copy = async (text: string, what: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast(`${what} copied.`, "ok");
-    } catch {
-      toast("Couldn't copy. Select the text and copy it by hand.", "error");
-    }
-  };
   const download = () => {
     const body = `Outlly recovery codes for ${email}\nEach code works once. Keep them somewhere safe, away from your phone.\n\n${codes.join("\n")}\n`;
     saveBlob(new Blob([body], { type: "text/plain" }), "outlly-recovery-codes.txt").catch(() => toast("Couldn't save the file. Copy the codes instead.", "error"));
@@ -182,9 +175,7 @@ export function TwoStepCard({ email }: { email: string }) {
             </ol>
             <div className="flex flex-wrap items-center gap-2">
               <code className="tabular rounded-xl bg-secondary px-3 py-2 text-sm font-semibold tracking-wide"><span className="sr-only">Setup key: </span>{setup.secret}</code>
-              <Button type="button" variant="ghost" onClick={() => copy(setup.secret.replace(/\s/g, ""), "Key")}>
-                <Copy className="h-4 w-4" aria-hidden="true" /> Copy key
-              </Button>
+              <CopyButton variant="ghost" text={setup.secret.replace(/\s/g, "")} label="Copy key" what="Setup key" failText="Couldn't copy. Select the text and copy it by hand." />
             </div>
             {codeField("Code from the app")}
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -220,7 +211,7 @@ export function TwoStepCard({ email }: { email: string }) {
             {codes.map((c) => <li key={c}>{c}</li>)}
           </ul>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => copy(codes.join("\n"), "Recovery codes")}><Copy className="h-4 w-4" aria-hidden="true" /> Copy all</Button>
+            <CopyButton variant="outline" text={codes.join("\n")} label="Copy all" what="Recovery codes" failText="Couldn't copy. Select the text and copy it by hand." />
             <Button type="button" variant="outline" onClick={download}><Download className="h-4 w-4" aria-hidden="true" /> Download .txt</Button>
           </div>
           <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">

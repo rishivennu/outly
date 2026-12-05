@@ -1,10 +1,11 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
 import { useEffect, useState } from "react";
-import { Check, Copy, LogOut, Trash2, UserPlus, Users } from "lucide-react";
+import { LogOut, Trash2, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { api, ApiError } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
 
@@ -89,7 +90,6 @@ export function TeamCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const load = () => api<Data>("/api/team").then(setD, () => setFailed(true));
   useEffect(() => {
@@ -170,16 +170,6 @@ export function TeamCard() {
       setBusy(null);
     }
   };
-  const copy = async () => {
-    if (!link) return;
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      toast("Couldn't copy. Select the link and copy it yourself.", "error");
-    }
-  };
 
   const team = d?.team;
   const full = !!team && team.seats.used >= team.seats.total;
@@ -247,9 +237,7 @@ export function TeamCard() {
               <div className="mt-2 flex flex-wrap gap-2">
                 <label htmlFor="inv-link" className="sr-only">Invite link</label>
                 <input id="inv-link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} className="h-11 min-w-0 flex-1 rounded-2xl bg-background/70 px-3 text-sm hairline focus-visible:outline-2" />
-                <Button variant="outline" onClick={copy} aria-live="polite">
-                  {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />} {copied ? "Copied" : "Copy"}
-                </Button>
+                <CopyButton variant="outline" text={link ?? ""} label="Copy" what="Invite link" failText="Couldn't copy. Select the link and copy it yourself." />
               </div>
             </div>
           )}

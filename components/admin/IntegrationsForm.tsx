@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { CheckCircle2, Copy, CreditCard, FlaskConical, KeyRound, Mail, Send, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, CreditCard, FlaskConical, KeyRound, Mail, Send, ShieldAlert, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Pill, Tooltip } from "./ui";
@@ -84,13 +85,12 @@ function Result({ r }: { r: { ok: boolean; message: string } | null }) {
 }
 
 export function CopyRow({ label, value }: { label: string; value: string }) {
-  const toast = useToast();
   return (
     <div className="flex items-center gap-2 rounded-2xl bg-secondary/40 px-3 py-2">
       <span className="shrink-0 text-[12px] font-semibold text-muted-foreground">{label}</span>
       <code className="min-w-0 flex-1 truncate text-[12.5px]">{value}</code>
       <Tooltip text={`Copy ${label}`}>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={`Copy ${label}`} onClick={() => navigator.clipboard.writeText(value).then(() => toast("Copied"))} className="shrink-0"><Copy className="h-3.5 w-3.5" aria-hidden /></Button>
+        <CopyButton variant="ghost" size="icon-sm" aria-label={`Copy ${label}`} text={value} what={label} iconClassName="h-3.5 w-3.5" className="shrink-0" />
       </Tooltip>
     </div>
   );

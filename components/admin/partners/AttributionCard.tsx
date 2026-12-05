@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
+import { CopyButton } from "@/components/ui/copy-button";
 import { adminApi } from "@/lib/client/admin-api";
 import { Card, CardTitle } from "@/components/admin/ui";
 import { FunnelChart } from "@/components/ui/easy/FunnelChart";
@@ -55,9 +55,7 @@ export default function AttributionCard({ id, status, code, counts }: { id: stri
           <div className="flex items-center gap-2 rounded-2xl bg-secondary/40 py-1 pl-3.5 pr-1">
             <span className="shrink-0 text-[12px] font-semibold text-muted-foreground">Link</span>
             <code className="min-w-0 flex-1 truncate text-[13px]" title={link}>{link}</code>
-            <Button type="button" variant="ghost" size="icon" aria-label="Copy referral link" onClick={() => navigator.clipboard.writeText(link).then(() => toast("Link copied."), () => toast("Couldn't copy. Select the link and copy it.", "error"))}>
-              <Copy className="h-4 w-4" aria-hidden />
-            </Button>
+            <CopyButton variant="ghost" size="icon" aria-label="Copy referral link" text={link} what="Referral link" failText="Couldn't copy. Select the link and copy it." />
           </div>
         ) : CODE_STATUSES.includes(status) ? (
           <div className="flex flex-wrap items-center gap-3">
