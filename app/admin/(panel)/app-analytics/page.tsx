@@ -309,8 +309,8 @@ export default async function AppAnalyticsPage(props: { searchParams: Promise<Pa
           <div {...panel("users")}>
           <Section id="users" className="mt-0" title="User activity" hint={`${n(users.total)} ${narrowing ? "match the filters" : "accounts"}, ${uf.limit} per page. Click a name for their history.`} actions={<ExportLinks base={`/api/admin/app-analytics?q=${encodeURIComponent(uf.q)}&platform=${uf.platform}&status=${uf.status}&joined=${uf.joined}&sort=${uf.sort}`} kinds={[{ kind: "users", label: "Users (filtered)" }]} />}>
             <Card data-enter>
-              <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                <SearchBox placeholder="Search name, email or id" />
+              <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+                <SearchBox placeholder="Search name, email or id" fit="field" />
                 <div role="group" aria-label="User filters" className="grid grid-cols-2 items-end gap-2.5 sm:flex sm:flex-wrap">
                   <FilterSelect fill param="status" label="Status" current={uf.status} options={[...USER_STATUS]} />
                   <FilterSelect fill param="up" label="Platform" current={uf.platform} options={[...USER_PLATFORMS]} />

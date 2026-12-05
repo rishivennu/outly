@@ -8,6 +8,7 @@ import { adminApi } from "@/lib/client/admin-api";
 import { ApiError } from "@/lib/client/api";
 import { fmtBytes, fmtDay } from "@/lib/storage/quota-core";
 import type { QuotaView } from "@/components/billing/QuotaCard";
+import { Fold } from "./Fold";
 
 type FileLine = { id: string; name: string; bytes: number; uploadedAt: string; deletedAt: string | null; purgeAt: string | null };
 type Card = {
@@ -66,6 +67,8 @@ export function StoragePanel({ userId, email }: { userId?: string; email?: strin
   const [busy, setBusy] = useState(false);
   const [mb, setMb] = useState("");
   const [note, setNote] = useState("");
+  // R1378: the panel folds; a folded panel asks the server for nothing until it is opened once.
+  const [seen, setSeen] = useState(false);
 
   const load = useCallback(async (q: { userId?: string; email?: string }) => {
     const qs = q.userId ? `userId=${encodeURIComponent(q.userId)}` : `email=${encodeURIComponent(q.email ?? "")}`;
@@ -77,7 +80,7 @@ export function StoragePanel({ userId, email }: { userId?: string; email?: strin
       setError(e instanceof ApiError ? e.message : "Couldn't load storage for that account.");
     }
   }, []);
-  useEffect(() => { if (userId) void load({ userId }); }, [load, userId]);
+  useEffect(() => { if (userId && seen) void load({ userId }); }, [load, userId, seen]);
 
   const adjust = async (action: "extra" | "reset") => {
     if (!card) return;
@@ -102,14 +105,23 @@ export function StoragePanel({ userId, email }: { userId?: string; email?: strin
   const m = card?.usage.monthly;
   const s = card?.usage.storage;
   return (
-    <section aria-labelledby={`${id}-h`} className="cx-panel rounded-[24px] p-5 sm:p-6">
-      <div className="mb-4 flex items-center gap-3">
-        <span aria-hidden className="cx-badge grid size-10 shrink-0 place-items-center rounded-full"><HardDrive className="size-[18px]" strokeWidth={1.8} /></span>
-        <div className="min-w-0">
-          <h3 id={`${id}-h`} className="text-[16px] font-semibold leading-[1.3]">Storage</h3>
-          <p className="mt-0.5 text-[12.5px] text-muted-foreground">Files kept, this cycle's uploads, and manual changes</p>
-        </div>
-      </div>
+    <Fold
+      id="cx-storage"
+      as="h3"
+      phoneClosed
+      onOpenChange={(o) => { if (o) setSeen(true); }}
+      className="cx-panel rounded-[24px] p-5 sm:p-6"
+      head={
+        <>
+          <span aria-hidden className="cx-badge grid size-10 shrink-0 place-items-center rounded-full"><HardDrive className="size-[18px]" strokeWidth={1.8} /></span>
+          <span className="min-w-0">
+            <span id="cx-storage" className="block text-[16px] font-semibold leading-[1.3]">Storage</span>
+            <span className="mt-0.5 block text-[12.5px] font-normal text-muted-foreground">Files kept, this cycle's uploads, and manual changes</span>
+          </span>
+        </>
+      }
+    >
+      {/* R1378: the field and its button are one height (48px) and share a bottom edge. */}
       <form
         className="flex items-end gap-2"
         onSubmit={(e) => {
@@ -121,7 +133,7 @@ export function StoragePanel({ userId, email }: { userId?: string; email?: strin
           <Label htmlFor={`${id}-q`}>Customer email</Label>
           <Input id={`${id}-q`} type="email" value={who} onChange={(e) => setWho(e.target.value)} placeholder={card?.user.email ?? "name@example.com"} />
         </div>
-        <Button type="submit" variant="outline" className="min-h-11" aria-label="Look up storage"><Search className="h-4 w-4" aria-hidden /></Button>
+        <Button type="submit" variant="outline" size="icon" className="h-12 w-12 shrink-0" aria-label="Look up storage"><Search className="h-4 w-4" aria-hidden /></Button>
       </form>
       {error && <p role="alert" className="mt-3 text-[13px] text-[hsl(0_72%_38%)] dark:text-destructive">{error}</p>}
       {card && (
@@ -172,31 +184,37 @@ export function StoragePanel({ userId, email }: { userId?: string; email?: strin
               </div>
             )}
           </div>
-          <fieldset className="mt-5 space-y-3 rounded-2xl bg-secondary/40 p-4" disabled={busy}>
-            <legend className="px-1 text-[13px] font-semibold">Manual change, this cycle only</legend>
-            <div>
-              <Label htmlFor={`${id}-note`}>Why (saved in the audit log)</Label>
-              <Input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Support ticket, goodwill, bug" />
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="w-32">
-                <Label htmlFor={`${id}-mb`}>Extra MB</Label>
-                <Input id={`${id}-mb`} inputMode="numeric" value={mb} onChange={(e) => setMb(e.target.value.replace(/\D/g, ""))} placeholder="500" />
+          {/* R1378: the title sits inside the box on the same left edge as the fields (a real legend straddles the
+              border and sat 4px further in); the amount and its button are equal halves at one height, the reset
+              spans the row under them. */}
+          <fieldset className="mt-5 min-w-0 rounded-2xl bg-secondary/40 p-4" disabled={busy}>
+            <legend className="sr-only">Manual change, this cycle only</legend>
+            <div className="space-y-3">
+              <p aria-hidden className="text-[13px] font-semibold">Manual change, this cycle only</p>
+              <div>
+                <Label htmlFor={`${id}-note`}>Why (saved in the audit log)</Label>
+                <Input id={`${id}-note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Support ticket, goodwill, bug" />
               </div>
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => void adjust("extra")}>Add allowance</Button>
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => void adjust("reset")}>Reset this cycle</Button>
+              <div className="grid grid-cols-2 items-end gap-2">
+                <div className="min-w-0">
+                  <Label htmlFor={`${id}-mb`}>Extra MB</Label>
+                  <Input id={`${id}-mb`} inputMode="numeric" value={mb} onChange={(e) => setMb(e.target.value.replace(/\D/g, ""))} placeholder="500" />
+                </div>
+                <Button type="button" variant="outline" className="h-12 w-full px-3" onClick={() => void adjust("extra")}>Add allowance</Button>
+                <Button type="button" variant="outline" className="col-span-2 h-12 w-full px-3" onClick={() => void adjust("reset")}>Reset this cycle</Button>
+              </div>
+              <p className="text-[12px] text-muted-foreground">Files are never touched. Reset gives back what was uploaded so far this cycle.</p>
+              {card.adjustments.length > 0 && (
+                <ul className="space-y-1 text-[12px] text-muted-foreground">
+                  {card.adjustments.map((a) => (
+                    <li key={a.id}>{fmtDay(a.at)}: {a.kind === "extra" ? `+${fmtBytes(a.bytes)}` : `reset ${fmtBytes(a.bytes)}`} by {a.actor}{a.note ? `, ${a.note}` : ""}</li>
+                  ))}
+                </ul>
+              )}
             </div>
-            <p className="text-[12px] text-muted-foreground">Files are never touched. Reset gives back what was uploaded so far this cycle.</p>
-            {card.adjustments.length > 0 && (
-              <ul className="space-y-1 text-[12px] text-muted-foreground">
-                {card.adjustments.map((a) => (
-                  <li key={a.id}>{fmtDay(a.at)}: {a.kind === "extra" ? `+${fmtBytes(a.bytes)}` : `reset ${fmtBytes(a.bytes)}`} by {a.actor}{a.note ? `, ${a.note}` : ""}</li>
-                ))}
-              </ul>
-            )}
           </fieldset>
         </>
       )}
-    </section>
+    </Fold>
   );
 }

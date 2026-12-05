@@ -41,7 +41,7 @@ export default async function AiUsage(props: { searchParams: Promise<Params> }) 
       <PageHead eyebrow="Run" title="AI usage" body="AI calls by feature, who is near their limit, and every Unlimited grant." />
       <Card className="mb-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <SearchBox placeholder="Search name or email" />
+          <SearchBox placeholder="Search name or email" fit="field" />
           <div role="group" aria-label="Filters" className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-end">
             <FilterSelect fill param="feature" label="Feature" current={feature} options={FEATURES} />
             <FilterSelect fill param="status" label="Grant status" current={status} options={STATUSES} />

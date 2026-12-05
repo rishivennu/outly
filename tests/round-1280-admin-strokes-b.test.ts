@@ -82,7 +82,8 @@ describe("R1280 admin strokes (B)", () => {
   test("live support controls form a two column grid on phones", () => {
     const la = read("components/admin/liveassist/LiveAssistConsole.tsx");
     expect(la).toContain('data-la-controls="" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-1 sm:flex-wrap sm:items-center sm:justify-end"');
-    expect(la).toMatch(/inline-flex min-h-11 w-full min-w-0 items-center[^"]*sm:w-auto/);
+    // R1378: the pill no longer takes a full row on phones (the status sits beside the page title); from sm up it is unchanged.
+    expect(la).toMatch(/"hidden min-h-11 min-w-0 items-center[^"]*sm:inline-flex"/);
     expect(la).toContain('const btn = cn("inline-flex min-h-11');
   });
 });

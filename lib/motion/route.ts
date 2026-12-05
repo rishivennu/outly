@@ -245,6 +245,17 @@ export function enterRoute(root: HTMLElement | null, kind: RouteKind, dir: Route
 }
 
 /**
+ * R1378: the quick entrance, used by the admin console. One short fade of the whole stage on the compositor: no
+ * GSAP, no measuring of the page's blocks (that forced a style and layout pass over the new page on every tap) and
+ * no second pass. Opacity only, so a fixed bar inside the page is never re-anchored. Reduced motion: nothing.
+ */
+export function quickEnter(root: HTMLElement | null): () => void {
+  if (!root || typeof root.animate !== "function" || reduced()) return () => {};
+  const a = root.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
+  return () => a.cancel();
+}
+
+/**
  * Data changed inside a page (a filter, a search, the next page of a list): a quick settle of the region
  * that changed, nothing else on the page moves. Reduced motion: nothing.
  */

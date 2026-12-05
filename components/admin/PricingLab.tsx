@@ -348,7 +348,7 @@ export function PricingLab() {
               <div><Label htmlFor={`ex-v${i}`}>Variant</Label><Input id={`ex-v${i}`} value={v.id} onChange={(e) => setVar(i, { id: e.target.value })} /></div>
               <div><Label htmlFor={`ex-p${i}`}>Price</Label><Input id={`ex-p${i}`} type="number" min={1} value={v.priceMinor / 100} onChange={(e) => setVar(i, { priceMinor: intIn(e.target.value, 1, 1_000_000) * 100 })} /></div>
               <div><Label htmlFor={`ex-w${i}`}>Weight</Label><Input id={`ex-w${i}`} type="number" min={0} max={100} value={v.weight} onChange={(e) => setVar(i, { weight: intIn(e.target.value, 0, 100) })} /></div>
-              <Button type="button" variant="danger" size="sm" className="min-h-[44px] rounded-full" aria-label={`Remove variant ${v.id}`} disabled={exp.price.variants.length <= 2} onClick={() => dropVar(i)}>Remove</Button>
+              <Button type="button" variant="danger" size="sm" className="h-12 rounded-full touch:h-12" aria-label={`Remove variant ${v.id}`} disabled={exp.price.variants.length <= 2} onClick={() => dropVar(i)}>Remove</Button>
             </fieldset>
           ))}
         </div>

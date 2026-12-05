@@ -9,11 +9,13 @@ import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { placeLabel } from "@/lib/geo";
 import { ago, fmtDate } from "@/components/admin/ui";
 import { cn } from "@/lib/utils";
+import { Fold } from "./Fold";
 import { StoragePanel } from "./StoragePanel";
 
 /**
  * R1180: the Users page in the warm "customer information" style. Server-safe and presentational: the page
  * reads every number from the database and passes it in, so nothing here is estimated or invented.
+ * R1378: every panel folds (Fold.tsx keeps the choice per browser); the quieter ones start folded on phones.
  */
 
 export type Recent = {
@@ -85,26 +87,36 @@ function RoundLink({ href, label, icon: Icon, external }: { href: string; label:
   );
 }
 
-export function PanelHead({ icon, title, hint, actions, as: H = "h2", id }: { icon: LucideIcon; title: string; hint?: string; actions?: React.ReactNode; as?: "h2" | "h3"; id?: string }) {
+/** The badge and the title of a panel. It is drawn inside the fold button, so it holds only inline elements. */
+export function PanelTitle({ id, icon, title, hint }: { id: string; icon: LucideIcon; title: string; hint?: string }) {
   return (
-    <div className="mb-5 flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <Badge icon={icon} />
-        <div className="min-w-0">
-          <H id={id} className="text-[16px] font-semibold leading-[1.3]">{title}</H>
-          {hint && <p className="mt-0.5 text-[12.5px] text-muted-foreground">{hint}</p>}
-        </div>
-      </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-    </div>
+    <>
+      <Badge icon={icon} />
+      <span className="min-w-0">
+        <span id={id} className="block text-[16px] font-semibold leading-[1.3]">{title}</span>
+        {hint && <span className="mt-0.5 block text-[12.5px] font-normal text-muted-foreground">{hint}</span>}
+      </span>
+    </>
   );
 }
 
-export function Panel({ className, children, label }: { className?: string; children: React.ReactNode; label?: string }) {
+/** One folding panel: the title row is the switch, the round actions and the chevron line up at its right end. */
+export function Panel({ id, icon, title, hint, actions, as, phoneClosed, className, children }: {
+  id: string;
+  icon: LucideIcon;
+  title: string;
+  hint?: string;
+  actions?: React.ReactNode;
+  as?: "h2" | "h3";
+  /** Start folded under 1024px, until this browser has a saved choice. */
+  phoneClosed?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <section aria-labelledby={label} className={cn("cx-panel rounded-[24px] p-5 sm:p-6", className)}>
+    <Fold id={id} as={as} phoneClosed={phoneClosed} actions={actions} className={cn("cx-panel rounded-[24px] p-5 sm:p-6", className)} head={<PanelTitle id={id} icon={icon} title={title} hint={hint} />}>
       {children}
-    </section>
+    </Fold>
   );
 }
 
@@ -143,10 +155,11 @@ export function CustomerHead({ recent, summary, body, actions }: { recent: Recen
       </div>
       {recent.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-2.5">
-          <span className="mr-1 text-[12.5px] font-medium text-muted-foreground">Newest sign-ups</span>
-          <ul className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[12.5px] font-medium text-muted-foreground max-sm:w-full">Newest sign-ups</span>
+          {/* R1378: phones get one row that slides sideways, never an uneven 2 + 1 wrap. */}
+          <ul className="flex items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:scrollbar-none sm:flex-wrap">
             {recent.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} className="shrink-0">
                 <Link
                   href={`/admin/users?q=${encodeURIComponent(p.email)}`}
                   scroll={false}
@@ -189,14 +202,13 @@ export function SummaryPanel({ s }: { s: Summary }) {
     { tone: "rose", icon: Award, label: "Founding members", value: s.founding, line: `${pct(s.founding, s.total)}% of customers hold a founding number`, href: "/admin/users?tag=founding", go: "Show founding members" },
   ];
   return (
-    <Panel label="cx-summary">
-      <PanelHead
-        id="cx-summary"
-        icon={BarChart3}
-        title="Customer summary"
-        hint="Every account, whatever the list below is filtered to"
-        actions={<RoundLink href="/admin/growth" label="Open growth" icon={ArrowUpRight} />}
-      />
+    <Panel
+      id="cx-summary"
+      icon={BarChart3}
+      title="Customer summary"
+      hint="Every account, whatever the list below is filtered to"
+      actions={<RoundLink href="/admin/growth" label="Open growth" icon={ArrowUpRight} />}
+    >
       <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
         {tiles.map((t) => (
           <li key={t.label}>
@@ -228,8 +240,7 @@ export function MilestonePanel({ s }: { s: Summary }) {
     { icon: ShieldCheck, label: "Turned on two-step sign-in", n: s.twoStep, href: "/admin/users?tag=no2fa", go: "Show who has it off" },
   ];
   return (
-    <Panel label="cx-milestones">
-      <PanelHead id="cx-milestones" icon={Flag} title="Getting set up" hint="Connected an account and made a post" />
+    <Panel id="cx-milestones" icon={Flag} title="Getting set up" hint="Connected an account and made a post" phoneClosed>
       <div className="flex items-baseline justify-between gap-3">
         <span className="font-display text-[1.9rem] font-bold leading-none tabular-nums">{done}%</span>
         <span className="text-[12.5px] text-muted-foreground">{nf(s.setUp)} of {nf(s.total)} customers</span>
@@ -262,8 +273,7 @@ export function MilestonePanel({ s }: { s: Summary }) {
 export function ProfilePanel({ p }: { p: Recent | null }) {
   if (!p) {
     return (
-      <Panel label="cx-profile">
-        <PanelHead id="cx-profile" icon={User} title="Newest customer" />
+      <Panel id="cx-profile" icon={User} title="Newest customer">
         <p className="text-[13.5px] text-muted-foreground">Sign-ups appear here as soon as someone creates an account.</p>
       </Panel>
     );
@@ -289,20 +299,19 @@ export function ProfilePanel({ p }: { p: Recent | null }) {
   ];
   return (
     <>
-      <Panel label="cx-profile" className="text-center">
-        <h2 id="cx-profile" className="sr-only">Newest customer</h2>
-        <p className="eyebrow text-[11px]">Newest customer</p>
-        <div className="mt-4 flex justify-center"><Avatar person={p} size="lg" /></div>
-        <p className="mt-3 text-[20px] font-semibold leading-[1.3]">{p.name || firstName(p.name, p.email)}</p>
-        <p className="mt-1 text-[13px] text-muted-foreground">{p.plan ? `${p.plan} plan` : "Free plan"} · joined {fmtDate(p.createdAt)}</p>
-        <div className="mt-4 flex justify-center gap-2">
-          <RoundLink href={`mailto:${p.email}`} label={`Email ${firstName(p.name, p.email)}`} icon={Mail} />
-          <RoundLink href={`/admin/users?q=${encodeURIComponent(p.email)}`} label="Find them in the list" icon={Search} />
-          <RoundLink href="/admin/users?joined=7" label="Everyone who joined this week" icon={UserPlus} />
+      <Panel id="cx-profile" icon={UserPlus} title="Newest customer" hint={`${p.name || firstName(p.name, p.email)}, joined ${ago(p.createdAt)}`} phoneClosed>
+        <div className="text-center">
+          <div className="flex justify-center"><Avatar person={p} size="lg" /></div>
+          <p className="mt-3 text-[20px] font-semibold leading-[1.3]">{p.name || firstName(p.name, p.email)}</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">{p.plan ? `${p.plan} plan` : "Free plan"} · joined {fmtDate(p.createdAt)}</p>
+          <div className="mt-4 flex justify-center gap-2">
+            <RoundLink href={`mailto:${p.email}`} label={`Email ${firstName(p.name, p.email)}`} icon={Mail} />
+            <RoundLink href={`/admin/users?q=${encodeURIComponent(p.email)}`} label="Find them in the list" icon={Search} />
+            <RoundLink href="/admin/users?joined=7" label="Everyone who joined this week" icon={UserPlus} />
+          </div>
         </div>
       </Panel>
-      <Panel label="cx-details">
-        <PanelHead id="cx-details" icon={User} title="Detailed information" as="h3" />
+      <Panel id="cx-details" icon={User} title="Detailed information" as="h3" phoneClosed>
         <dl className="divide-y divide-[hsl(var(--cx-edge))]">
           {rows.map((r) => (
             <div key={r.label} className="relative min-w-0 py-2.5 pl-12">
@@ -327,8 +336,7 @@ export function PlanMixPanel({ s }: { s: Summary }) {
   const rows = [...s.plans.filter((p) => p.count > 0), { name: "Free", count: free }];
   const max = Math.max(1, ...rows.map((r) => r.count));
   return (
-    <Panel label="cx-plans">
-      <PanelHead id="cx-plans" icon={Layers} title="Plan mix" hint="Active subscriptions today" actions={<RoundLink href="/admin/subscriptions" label="Open subscriptions" icon={ArrowUpRight} />} />
+    <Panel id="cx-plans" icon={Layers} title="Plan mix" hint="Active subscriptions today" phoneClosed actions={<RoundLink href="/admin/subscriptions" label="Open subscriptions" icon={ArrowUpRight} />}>
       <ul className="space-y-3.5">
         {rows.map((r, i) => (
           <li key={r.name}>

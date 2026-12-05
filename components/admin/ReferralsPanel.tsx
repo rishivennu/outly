@@ -124,7 +124,7 @@ export function ReferralsPanel({ initial, plans }: { initial: { rows: Row[]; tot
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="rf-plan">Reward plan</Label>
-              <select id="rf-plan" value={draft.rewardPlan} onChange={(e) => setDraft({ ...draft, rewardPlan: e.target.value })} className="h-11 w-full rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
+              <select id="rf-plan" value={draft.rewardPlan} onChange={(e) => setDraft({ ...draft, rewardPlan: e.target.value })} className="h-12 w-full rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
                 {plans.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
               </select>
             </div>
@@ -162,7 +162,7 @@ export function ReferralsPanel({ initial, plans }: { initial: { rows: Row[]; tot
           </div>
           <div>
             <Label htmlFor="rf-st">Stage</Label>
-            <select id="rf-st" value={status} onChange={(e) => { setStatus(e.target.value); void load({ status: e.target.value }); }} className="h-11 rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
+            <select id="rf-st" value={status} onChange={(e) => { setStatus(e.target.value); void load({ status: e.target.value }); }} className="h-12 rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
               <option value="">All but opened-only</option>
               <option value="invited">Opened only</option>
               <option value="registered">Registered</option>
@@ -171,10 +171,10 @@ export function ReferralsPanel({ initial, plans }: { initial: { rows: Row[]; tot
               <option value="disqualified">Disqualified</option>
             </select>
           </div>
-          <Button type="button" variant="outline" aria-pressed={flagged} onClick={() => { setFlagged(!flagged); void load({ flagged: !flagged }); }} className={cn(flagged && "bg-warning/15 font-semibold")}>
+          <Button type="button" variant="outline" aria-pressed={flagged} onClick={() => { setFlagged(!flagged); void load({ flagged: !flagged }); }} className={cn("h-12", flagged && "bg-warning/15 font-semibold")}>
             <Flag className="h-4 w-4" aria-hidden /> Flagged only
           </Button>
-          <Button type="submit" variant="subtle" disabled={busy === "load"}><Search className="h-4 w-4" aria-hidden /> Search</Button>
+          <Button type="submit" variant="subtle" className="h-12" disabled={busy === "load"}><Search className="h-4 w-4" aria-hidden /> Search</Button>
         </form>
         {rows.length === 0 ? (
           <Empty title="Nothing here" body="No referrals match. Try another search or stage." />

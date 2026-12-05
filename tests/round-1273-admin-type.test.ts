@@ -30,7 +30,9 @@ function splitTop(sel: string): string[] {
   return out;
 }
 
-const SCOPES = [".admin-root", ".admin-layer", ".admin-type", "body:has(.admin-root) >"];
+// R1378: the portalled layers are reached through <html data-area="admin"> (components/admin/AdminBoot.tsx), no longer
+// through body:has(.admin-root), which made the browser re-check the whole document on every node added under <body>.
+const SCOPES = [".admin-root", ".admin-layer", ".admin-type", 'html[data-area="admin"] > body >'];
 function scoped(sel: string): boolean {
   if (sel.startsWith(":where(")) {
     let depth = 0;
@@ -70,9 +72,9 @@ describe("R1273 admin type block", () => {
     const jakarta = rules.filter((r) => r.body.includes("var(--font-jakarta)"));
     expect(jakarta.length).toBeGreaterThan(0);
     for (const r of rules) for (const s of splitTop(r.sel)) expect([s, scoped(s)]).toEqual([s, true]);
-    expect(code).toContain('body:has(.admin-root) > :is([role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper])');
+    expect(code).toContain('html[data-area="admin"] > body > :is([role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper])');
     expect(code).toContain('.admin-root ~ [role="status"][aria-live]');
-    expect(code).not.toMatch(/body:has\((?!\.admin-root\))/);
+    expect(code).not.toMatch(/(html|body):has\(/);
   });
   test("never redefines the customer font roles or the eyebrow", () => {
     expect(code).not.toMatch(/--font-(body|display|create|pip)\s*:/);

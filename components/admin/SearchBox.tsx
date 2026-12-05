@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ChevronDown, Loader2, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { SearchInput } from "./SearchInput";
 import { cn } from "@/lib/utils";
@@ -10,7 +11,7 @@ import { ScrollX } from "@/components/ui/scroll-x";
 import { useSlider } from "@/components/dashboard/useSlider";
 
 /** URL-driven search: debounced, keeps other filters, works with back/forward. */
-export function SearchBox({ placeholder, param = "q" }: { placeholder: string; param?: string }) {
+export function SearchBox({ placeholder, param = "q", fit }: { placeholder: string; param?: string; /** R1378: see SearchInput. */ fit?: "field" | "chip" }) {
   const sp = useSearchParams();
   const router = useRouter();
   const path = usePathname();
@@ -34,7 +35,7 @@ export function SearchBox({ placeholder, param = "q" }: { placeholder: string; p
     }, 220);
     return () => clearTimeout(t);
   }, [v, sp, param, path, router]);
-  return <SearchInput value={v} onChange={setV} placeholder={placeholder} busy={pending} />;
+  return <SearchInput value={v} onChange={setV} placeholder={placeholder} busy={pending} fit={fit} />;
 }
 
 export function FilterChips({ param, options, current, glide = false, label = "Filter" }: { param: string; options: { value: string; label: string }[]; current: string; glide?: boolean; label?: string }) {
@@ -51,11 +52,14 @@ export function FilterChips({ param, options, current, glide = false, label = "F
   // pane) that scrolls sideways inside the card (edge fade shows there is more), never a stack of wrapped rows.
   // From 1024px up the .gseg rules are inert and the chips wrap as before. 44px tall on touch screens.
   // R1270: the chips stay links (aria-current), not tabs.
+  // R1378: the scroller used to bleed 20px past the card on each side, but .scroll-x caps its width at 100%, so it
+  // only slid left and cut the last chip off. Now it is exactly the row: a few short chips share the row in equal
+  // parts and nothing scrolls; a long set keeps its sizes and slides (the edge fade says so, no scrollbar line).
   return (
-    <ScrollX label={label} focusable={false} className="-mx-5 w-[calc(100%+2.5rem)] px-5 sm:mx-0 sm:w-auto sm:px-0 lg:overflow-visible">
-      <div className="gseg flex w-max gap-0.5 lg:w-auto lg:flex-wrap lg:gap-1.5 lg:py-0.5" role="group" aria-label={label}>
+    <ScrollX label={label} focusable={false} className="w-full scrollbar-none sm:w-auto lg:overflow-visible">
+      <div className="gseg flex w-max min-w-full gap-0.5 sm:min-w-0 lg:w-auto lg:flex-wrap lg:gap-1.5 lg:py-0.5" role="group" aria-label={label}>
         {options.map((o) => (
-          <Link key={o.value} href={href(o.value)} scroll={false} data-on={current === o.value ? "true" : "false"} aria-current={current === o.value ? "true" : undefined} className={cn("inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3.5 text-[13px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] sm:h-9 touch:h-11", current === o.value ? "lime-bg font-semibold" : "bg-secondary/60 font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+          <Link key={o.value} href={href(o.value)} scroll={false} data-on={current === o.value ? "true" : "false"} aria-current={current === o.value ? "true" : undefined} className={cn("inline-flex h-11 flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3.5 text-[13px] sm:flex-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] sm:h-9 touch:h-11", current === o.value ? "lime-bg font-semibold" : "bg-secondary/60 font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
             {o.label}
           </Link>
         ))}
@@ -170,7 +174,7 @@ export function DateFilter({ param, label, current, min, max }: { param: string;
   );
 }
 
-export function MoreFilters({ active, children }: { active: number; children: React.ReactNode }) {
+export function MoreFilters({ active, children, wide = false }: { active: number; children: React.ReactNode; /** R1378: span both columns of the phone filter grid (nothing sits beside it). */ wide?: boolean }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -197,22 +201,22 @@ export function MoreFilters({ active, children }: { active: number; children: Re
   }, [open]);
   return (
     <>
-      <button
+      {/* R1378: the shared outline Button, so it is the same pill, height and glass as "Clear all" beside it,
+          and it fills its grid cell like the selects above it. */}
+      <Button
         ref={trigger}
         type="button"
+        variant="outline"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className={cn(
-          "inline-flex h-11 items-center justify-center gap-2 rounded-full bg-secondary/60 px-4 text-[13px] font-medium [@media(hover:hover)]:hover:bg-secondary sm:hidden",
-          active > 0 && "font-semibold ring-1 ring-[hsl(var(--lime)/0.55)]",
-        )}
+        className={cn("w-full px-4 text-[13px] sm:hidden", wide && "col-span-2", active > 0 && "font-semibold ring-1 ring-[hsl(var(--lime)/0.55)]")}
       >
         <SlidersHorizontal className="h-4 w-4" aria-hidden />
         More filters
         {active > 0 && <span className="tabular rounded-full bg-[hsl(var(--lime)/0.2)] px-1.5 text-[11.5px] font-semibold">{active}<span className="sr-only"> on</span></span>}
         <ChevronDown className={cn("h-4 w-4 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
-      </button>
+      </Button>
       <div ref={panel} id={id} className={cn("col-span-2 grid-cols-2 gap-2.5 sm:contents", open ? "grid" : "hidden")}>
         {children}
       </div>

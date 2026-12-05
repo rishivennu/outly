@@ -183,7 +183,7 @@ function FeatureRow({ f, onChange, onRemove }: { f: BlogFeatureRef; onChange: (f
     <div className={cn("grid gap-2 rounded-2xl bg-secondary/40 p-3 sm:grid-cols-[1fr_1fr_auto]")}>
       <Input aria-label="Feature name" value={f.name} onChange={(e) => onChange({ ...f, name: e.target.value, id: f.id || e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-") })} placeholder="Feature name" maxLength={80} />
       <Input aria-label="Link path" value={f.href} onChange={(e) => onChange({ ...f, href: e.target.value })} placeholder="/#features" maxLength={120} />
-      <Button type="button" variant="ghost" className="min-h-11" onClick={onRemove}>
+      <Button type="button" variant="ghost" className="h-12" onClick={onRemove}>
         Remove
       </Button>
       <Input aria-label="What it helps with" value={f.helpsWith} onChange={(e) => onChange({ ...f, helpsWith: e.target.value })} placeholder="Helps with..." maxLength={300} className="sm:col-span-3" />

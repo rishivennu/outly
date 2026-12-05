@@ -248,7 +248,7 @@ export function NotificationsPanel({ initial, adminLogin, adminName = "", audit 
               if (Number.isFinite(v) && v >= 2 && v !== cfg.digest.min) save({ digest: { min: Math.round(v) } }, "Summary threshold saved.", "digest");
             }} />
           </div>
-          <Button variant="outline" disabled={busy === "digest-on"} onClick={() => save({ digest: { on: !cfg.digest.on } }, cfg.digest.on ? "Summaries off." : "Summaries on.", "digest-on")}>
+          <Button variant="outline" className="h-12" disabled={busy === "digest-on"} onClick={() => save({ digest: { on: !cfg.digest.on } }, cfg.digest.on ? "Summaries off." : "Summaries on.", "digest-on")}>
             {cfg.digest.on ? "Switch summaries off" : "Switch summaries on"}
           </Button>
           <Pill tone={cfg.digest.on ? "ok" : "muted"}>{cfg.digest.on ? "On" : "Off"}</Pill>

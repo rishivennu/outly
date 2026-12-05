@@ -2,7 +2,7 @@
 import { StarField } from "@/components/marketing/StarField";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Activity, Award, BarChart3, BadgePercent, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch } from "lucide-react";
@@ -21,6 +21,7 @@ import { useHeaderScroll } from "@/lib/client/header-scroll";
 import { AdminTabBar } from "./AdminTabBar";
 import { AdminCommand } from "./AdminCommand";
 import { AdminDock } from "./AdminDock";
+import { MoveNudge, useNavIntent } from "./nav-intent";
 
 /** 1163: five groups. Run is the daily console, Insights is read-only analysis, Setup is configuration, Administration is who may do what. */
 export type NavGroup = "Run" | "Insights" | "Content Studio" | "Support" | "Setup" | "Administration";
@@ -121,11 +122,19 @@ function useSlimTip() {
   return { api, node };
 }
 
+/** R1378: true from the lg breakpoint, where the sidebar is on screen. False on the server and on the first client pass. */
+const WIDE = "(min-width: 1024px)";
+const onWide = (cb: () => void) => {
+  const mq = matchMedia(WIDE);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+const useWide = () => useSyncExternalStore(onWide, () => matchMedia(WIDE).matches, () => false);
+
 /** One row of the sidebar. In slim mode the label becomes a tooltip to the right and a badge becomes a lime dot. */
-function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, tip }: { href: string; label: string; icon: typeof Users; on: boolean; n: number; slim: boolean; onNavigate?: () => void; layoutId: string; tip?: SlimTip }) {
-  const text = n > 0 ? `${label} (${n} open)` : label;
-  // R1292: reduced motion swaps the colour in place; the lime fill does not travel between rows.
+function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, tip }: { href: string; label: string; icon: typeof Users; on: boolean; n: number; slim: boolean; onNavigate?: () => void; layoutId?: string; tip?: SlimTip }) {
   const still = useReducedMotion();
+  const text = n > 0 ? `${label} (${n} open)` : label;
   const hover = slim && tip ? { onPointerEnter: (e: React.PointerEvent<HTMLElement>) => tip.show(e.currentTarget, text), onPointerLeave: tip.hide, onFocus: (e: React.FocusEvent<HTMLElement>) => tip.show(e.currentTarget, text), onBlur: tip.hide } : {};
   return (
     <Link
@@ -136,9 +145,13 @@ function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, t
       {...hover}
       className={cn("group relative flex h-11 items-center rounded-2xl text-[14px] font-medium outline-none transition-colors duration-nav ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:h-10", slim ? "w-11 justify-center lg:w-10" : "gap-3 px-3", on ? "text-lime-foreground" : "text-foreground/60 [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}
     >
-      {on && (
+      {/* R1378: the fill travels between rows (framer layoutId) only where the sidebar is on screen. Everywhere else,
+          the drawer and the hidden sidebar of a phone or tablet, it is a plain span that fades in (.admin-nav-on):
+          a layoutId there measured the page's layout on every tap for a glide nobody could see. */}
+      {on && layoutId && (
         <motion.span layoutId={still ? undefined : layoutId} className="absolute inset-0 rounded-2xl bg-lime shadow-[0_6px_18px_-6px_hsl(var(--lime)/.5)]" transition={T.nav} />
       )}
+      {on && !layoutId && <span className="admin-nav-on absolute inset-0 rounded-2xl bg-lime shadow-[0_6px_18px_-6px_hsl(var(--lime)/.5)]" aria-hidden />}
       <Icon className={cn("relative h-[17px] w-[17px] shrink-0 transition-transform duration-200 motion-reduce:transition-none [@media(hover:hover)]:group-hover:scale-110")} strokeWidth={on ? 2.2 : 1.8} aria-hidden />
       <span className={cn("relative truncate", slim && "sr-only")}>{label}</span>
       {n > 0 && !slim && (
@@ -151,7 +164,7 @@ function NavItem({ href, label, icon: Icon, on, n, slim, onNavigate, layoutId, t
   );
 }
 
-function NavList({ role, path, badges, onNavigate, layoutId, slim = false, tip }: { role: AdminRole; path: string; badges: Partial<Record<AdminArea, number>>; onNavigate?: () => void; layoutId: string; slim?: boolean; tip?: SlimTip }) {
+function NavList({ role, path, badges, onNavigate, layoutId, slim = false, tip }: { role: AdminRole; path: string; badges: Partial<Record<AdminArea, number>>; onNavigate?: () => void; layoutId?: string; slim?: boolean; tip?: SlimTip }) {
   const items = NAV.filter((n) => can(role, n.area));
   return (
     <nav aria-label="Admin" className={cn("flex flex-col", slim ? "items-center gap-3" : "gap-4")}>
@@ -254,6 +267,9 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   const fromTab = useRef(false);
   // R1269: the phone and tablet bar folds away on the way down and comes back on the way up (the studio's own hook).
   const { lifted, hidden } = useHeaderScroll(path, top);
+  // R1378: the entry that was just tapped is marked at once, and the page is flagged while the next one loads.
+  const { navPath, pending, onClickCapture } = useNavIntent(path);
+  const wide = useWide();
   useEffect(() => setOpen(false), [path]);
   // Rotating a tablet past the desktop breakpoint swaps in the sidebar; never leave an invisible modal behind.
   useEffect(() => {
@@ -299,7 +315,8 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   };
 
   return (
-    <div className="admin-root sky-host relative isolate flex min-h-dvh" data-nav={slim ? "slim" : "full"} data-admin-nav={navStyle}>
+    <div className="admin-root sky-host relative isolate flex min-h-dvh" data-nav={slim ? "slim" : "full"} data-admin-nav={navStyle} onClickCapture={onClickCapture}>
+      <MoveNudge on={pending} />
       {!quiet && <StarField nebula />}
       {!dock && (
         <div className="sticky top-0 z-[var(--admin-z-sidebar)] hidden h-dvh shrink-0 p-3 pt-[max(0.75rem,var(--sa-t))] lg:block">
@@ -318,10 +335,10 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
             </div>
             <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={slimTip.api.hide}>
               <ScrollArea className="px-3 pb-3">
-                <NavList role={admin.role} path={path} badges={badges} layoutId="admin-pill" slim={slim} tip={slim ? slimTip.api : undefined} />
+                <NavList role={admin.role} path={navPath} badges={badges} layoutId={wide ? "admin-pill" : undefined} slim={slim} tip={slim ? slimTip.api : undefined} />
               </ScrollArea>
             </div>
-            <Footer admin={admin} path={path} slim={slim} onDock={() => chooseNav("dock")} />
+            <Footer admin={admin} path={navPath} slim={slim} onDock={() => chooseNav("dock")} />
           </aside>
           {slim && slimTip.node}
         </div>
@@ -353,20 +370,20 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
             charts side by side) and capped so ultrawide monitors do not stretch tables across the whole desk. */}
         {/* 1191: the console is sized to the window, so the panel's usual deep bottom padding would leave
             a dead strip under it and make the page scroll for nothing. */}
-        <main id="main" className={cn("admin-main mx-auto w-full max-w-[1480px] pb-[calc(var(--sa-float)+1rem)] pl-[max(1rem,var(--sa-l))] pr-[max(1rem,var(--sa-r))] pt-2 sm:pl-[max(1.5rem,var(--sa-l))] sm:pr-[max(1.5rem,var(--sa-r))] lg:px-8", quiet ? "lg:pb-4" : "lg:pb-24", dock && "lg:pb-[calc(6rem+var(--sa-b))]")}>
+        <main id="main" data-pending={pending ? "" : undefined} className={cn("admin-main mx-auto w-full max-w-[1480px] pb-[calc(var(--sa-float)+1rem)] pl-[max(1rem,var(--sa-l))] pr-[max(1rem,var(--sa-r))] pt-2 sm:pl-[max(1.5rem,var(--sa-l))] sm:pr-[max(1.5rem,var(--sa-r))] lg:px-8", quiet ? "lg:pb-4" : "lg:pb-24", dock && "lg:pb-[calc(6rem+var(--sa-b))]")}>
           {children}
         </main>
       </div>
 
       {/* R1290: the dock replaces the sidebar from lg up; it renders nothing below lg. */}
-      {dock && <AdminDock nav={NAV} groups={NAV_GROUPS} role={admin.role} admin={admin} path={path} badges={badges} active={active} onSidebar={() => chooseNav("sidebar")} />}
+      {dock && <AdminDock nav={NAV} groups={NAV_GROUPS} role={admin.role} admin={admin} path={navPath} badges={badges} active={active} onSidebar={() => chooseNav("sidebar")} />}
 
       {/* R1274: the phone and tablet tab bar; compact while the header is folded (the same scroll signal, one listener). */}
       <AdminTabBar
         ref={moreBtn}
         nav={NAV}
         role={admin.role}
-        path={path}
+        path={navPath}
         active={active}
         compact={hidden}
         open={open}
@@ -420,7 +437,7 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
                     </Tooltip>
                   </div>
                   <ScrollArea className="px-3 pb-3">
-                    <NavList role={admin.role} path={path} badges={badges} onNavigate={() => setOpen(false)} layoutId="admin-pill-m" />
+                    <NavList role={admin.role} path={navPath} badges={badges} onNavigate={() => setOpen(false)} />
                   </ScrollArea>
                   <Footer admin={admin} path={path} onNavigate={() => setOpen(false)} />
                 </motion.aside>

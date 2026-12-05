@@ -1,10 +1,12 @@
 import { Card } from "@/components/admin/ui";
 
 /**
- * Shown the instant an admin link is clicked, inside the sidebar shell, while the server renders the page.
- * Next prefetches this boundary for every visible sidebar link, so the click itself never waits on the network.
+ * The admin skeleton. R1378: it is the fallback of one Suspense boundary in the panel layout, so it shows while the
+ * first page of a visit streams in and never on a move between pages. (It used to be the route's loading.tsx: every
+ * tap swapped the page for this skeleton first, and React then holds a fallback on screen for at least 300 ms, so
+ * even a page the server answered in 50 ms took a third of a second and arrived in two steps.)
  */
-export default function AdminLoading() {
+export function AdminLoading() {
   return (
     <div role="status" data-route-skeleton="" className="admin-skel">
       <span className="sr-only">Loading</span>

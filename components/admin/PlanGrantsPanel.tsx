@@ -118,7 +118,7 @@ export function PlanGrantsPanel({ plans, initialList, initialEmail }: { plans: P
             <Label htmlFor="pg-q">Email</Label>
             <Input id="pg-q" type="email" inputMode="email" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} placeholder="name@example.com" />
           </div>
-          <Button type="submit" variant="primary" disabled={!q.trim() || busy === "find"}>
+          <Button type="submit" variant="primary" className="h-12" disabled={!q.trim() || busy === "find"}>
             <Search className="h-4 w-4" aria-hidden /> {busy === "find" ? "Looking…" : "Look up"}
           </Button>
         </form>

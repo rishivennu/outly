@@ -18,6 +18,7 @@ import type { AdminRole } from "@/lib/admin/perms";
 import { CATEGORY_LABEL, HISTORY_WORD, LIVE_CATEGORIES, LIVE_MAX_TEXT, LIVE_PRIORITIES, NOTE_MAX, STATUS_WORD, fmtDuration, mergeLive, receipt, staffSysLine, type LiveCategory, type Receipt, type SessionStatus, type WireMsg } from "@/lib/support/live-core";
 import type { analytics, detail, queue, QueueFilter, QueueRow, QueueSort } from "@/lib/support/live";
 import { cn } from "@/lib/utils";
+import { onlineLine, publishOnline } from "./online";
 import { refreshPhotos, type WirePhoto } from "@/lib/support/attachments-core";
 import { PhotoGrid, PhotoViewer, photoLinks } from "@/components/support/ChatPhotos";
 
@@ -166,6 +167,12 @@ function Avatar({ name, src, size = 36 }: { name: string; src?: string | null; s
   );
 }
 
+/**
+ * R1378: under 640px the five counts are one summary block (.la-stats in globals.css), not five cards: no border or
+ * fill of its own, the number first with a small label under it, and the picked one marked by a fill plus an inset
+ * line. The label stays first in the markup, so a screen reader still hears "Waiting 1". From sm up each count is
+ * the bordered card it was.
+ */
 function Counter({ label, n, on, onClick, tone }: { label: string; n: number; on: boolean; onClick: () => void; tone?: "warn" }) {
   return (
     <button
@@ -173,13 +180,13 @@ function Counter({ label, n, on, onClick, tone }: { label: string; n: number; on
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        "flex h-full min-h-[4.5rem] flex-col items-start justify-between gap-1 rounded-2xl border px-3.5 py-2.5 text-left transition-colors",
-        on ? "border-foreground/40 bg-foreground/[0.06]" : "border-border/60 hover:bg-secondary/60",
+        "flex min-h-12 flex-col-reverse items-start justify-center gap-1 rounded-xl px-3 py-1.5 text-left transition-colors sm:h-full sm:min-h-[4.5rem] sm:flex-col sm:justify-between sm:rounded-2xl sm:border sm:px-3.5 sm:py-2.5",
+        on ? "bg-foreground/[0.08] shadow-[inset_0_0_0_1px_hsl(var(--foreground)/0.3)] sm:border-foreground/40 sm:bg-foreground/[0.06] sm:shadow-none" : "sm:border-border/60 [@media(hover:hover)]:hover:bg-foreground/[0.05]",
         ring,
       )}
     >
-      <span className="text-[11.5px] font-medium leading-tight text-muted-foreground">{label}</span>
-      <span className={cn("font-display text-[1.4rem] font-semibold leading-none tabular-nums", tone === "warn" && n > 0 && "pill-ink-warn")}>{n}</span>
+      <span className="text-[11px] font-medium leading-tight text-muted-foreground sm:text-[11.5px]">{label}</span>
+      <span className={cn("font-display text-[1.3rem] font-semibold leading-none tabular-nums sm:text-[1.4rem]", tone === "warn" && n > 0 && "pill-ink-warn")}>{n}</span>
     </button>
   );
 }
@@ -1113,6 +1120,12 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     }
   const c = q?.counts;
   const online = q?.agents.filter((a) => a.online).length ?? 0;
+  const total = q ? q.agents.length : -1;
+  // R1378: the heading shows this on a phone (OnlineStatus in the page head); the pill below shows it from sm up.
+  useEffect(() => {
+    publishOnline(total < 0 ? null : { online, total });
+  }, [online, total]);
+  useEffect(() => () => publishOnline(null), []);
   const counter = (f: QueueFilter) => () => setFilter((x) => (x === f ? "open" : f));
 
   const addNote = async (body: string) => {
@@ -1134,7 +1147,7 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
       {/* The overview. On a phone an open chat owns the whole screen, so these step aside until the back arrow
           brings them back; on a desk they stay above the three columns. */}
       <section aria-label="Queue overview" className={cn("flex flex-col gap-2.5", sel && "hidden lg:flex")}>
-        <div className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-5" role="group" aria-label="Queue counts, pick one to filter">
+        <div className="la-stats grid grid-cols-2 items-stretch max-sm:rounded-2xl max-sm:bg-secondary/70 max-sm:p-1 sm:grid-cols-3 sm:gap-2 lg:grid-cols-5" role="group" aria-label="Queue counts, pick one to filter">
           <Counter label="Waiting" n={c?.waiting ?? 0} on={filter === "waiting"} onClick={counter("waiting")} tone="warn" />
           <Counter label="Active" n={c?.active ?? 0} on={filter === "active"} onClick={counter("active")} />
           <Counter label="Assigned to me" n={c?.mine ?? 0} on={filter === "mine"} onClick={counter("mine")} />
@@ -1142,9 +1155,9 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
           <Counter label="Resolved today" n={c?.resolvedToday ?? 0} on={filter === "resolved"} onClick={counter("resolved")} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <p className="inline-flex min-h-11 w-full min-w-0 items-center gap-2 rounded-full bg-secondary px-3.5 text-[12px] text-muted-foreground sm:w-auto" aria-live="polite">
+          <p className="hidden min-h-11 min-w-0 items-center gap-2 rounded-full bg-secondary px-3.5 text-[12px] text-muted-foreground sm:inline-flex" aria-live="polite">
             <span className={cn("h-2 w-2 shrink-0 rounded-full", online > 0 ? "bg-success" : "bg-muted-foreground/50")} aria-hidden />
-            <span className="truncate">{q ? `${online} of ${q.agents.length} ${q.agents.length === 1 ? "specialist" : "specialists"} online` : "Checking who is online"}</span>
+            <span className="truncate">{onlineLine(total < 0 ? null : { online, total })}</span>
           </p>
           <div data-la-controls="" className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-1 sm:flex-wrap sm:items-center sm:justify-end">
             <Button type="button" aria-pressed={!!q?.away} disabled={!q || busy === "away"} onClick={toggleAway} className={cn(btnChip, q?.away && "bg-warning/20 text-foreground hover:bg-warning/30")}>

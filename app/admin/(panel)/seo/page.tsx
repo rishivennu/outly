@@ -84,7 +84,7 @@ export default async function Seo(props: { searchParams: Promise<{ tab?: string 
   } else if (tab === "search") {
     const ph = posthogServerConfig();
     const [gsc, refs] = await Promise.all([
-      gscReport(),
+      gscReport(false, true),
       ph.missing.length
         ? Promise.resolve({ state: "off" as const, missing: ph.missing })
         : runHogQL(referralQuery(30), ph).then((rows) => ({ state: "ok" as const, ...parseReferrals(rows) })).catch((e: unknown) => ({ state: "error" as const, error: e instanceof Error ? e.message : "PostHog could not be read." })),

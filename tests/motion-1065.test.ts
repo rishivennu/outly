@@ -89,7 +89,9 @@ describe("route transitions (1065): wiring", () => {
       expect(src).not.toContain("FunLoader");
     }
     expect(read("app/(studio)/loading.tsx")).toContain("RouteSkeleton");
-    expect(read("app/admin/(panel)/loading.tsx")).toContain("data-route-skeleton");
+    // R1378: the admin has no loading.tsx any more (a tap keeps the current page until the next is ready); the same
+    // skeleton is the panel layout's Suspense fallback, for a first load only.
+    expect(read("components/admin/AdminLoading.tsx")).toContain("data-route-skeleton");
   });
 
   test("analytics keeps its tab bar mounted across tabs", () => {

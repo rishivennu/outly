@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { db } from "@/lib/db";
@@ -15,7 +16,10 @@ import { ToastProvider } from "@/components/shared/Toast";
 import { adminAppMeta } from "@/lib/admin/app-meta";
 import { THEME_COOKIE } from "@/lib/theme/colors";
 import { ADMIN_VIEWPORT } from "@/lib/zoom-lock";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { AdminArea, WarmChunks } from "@/components/admin/AdminBoot";
+import { ADMIN_AREA_SCRIPT } from "@/lib/admin/area";
+import { AdminLoading } from "@/components/admin/AdminLoading";
 import { waitingCount } from "@/lib/support/live";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -56,8 +60,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     can(admin.role, "live") ? waitingCount().catch(() => 0) : Promise.resolve(0),
   ]);
   const late = sweep?.latePosts ?? 0;
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <ToastProvider>
+      {/* R1378: <html data-area="admin"> before the first paint (the script) and on a client move (AdminArea); the
+          other pages' script files are fetched once the console is idle (WarmChunks). */}
+      <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: ADMIN_AREA_SCRIPT }} />
+      <AdminArea />
+      <WarmChunks />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
         Skip to main content
       </a>
@@ -79,7 +89,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             </span>
           </div>
         )}
-        {children}
+        {/* R1378: one boundary for the whole panel instead of a route loading.tsx. The first page of a visit still
+            streams in behind the skeleton; a move between pages keeps the page on screen until the next is ready. */}
+        <Suspense fallback={<AdminLoading />}>{children}</Suspense>
       </Shell>
     </ToastProvider>
   );

@@ -8,7 +8,7 @@ import { blogTable, type BlogPostRef, type BlogTable } from "./blog-table";
 export async function loadBlogSeo(force = false): Promise<{ gsc: GscBlogView; table: BlogTable | null }> {
   const posts: BlogPostRef[] = await db.blogPost.findMany({ where: { status: "published" }, orderBy: { publishedAt: "desc" }, take: 300, select: { id: true, slug: true, title: true, publishedAt: true } });
   const base = siteUrl();
-  const gsc = await gscBlogReport(posts.map((p) => `${base}/blog/${p.slug}`), { force });
+  const gsc = await gscBlogReport(posts.map((p) => `${base}/blog/${p.slug}`), { force, background: !force });
   if (!gsc.connected || !gsc.report) return { gsc, table: null };
   return { gsc, table: blogTable(gsc.report.rows, posts, gsc.report.inspected, base) };
 }

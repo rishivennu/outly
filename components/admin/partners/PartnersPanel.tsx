@@ -78,7 +78,7 @@ export function PartnersPanel({ rows, total, page, limit, kpis, filters, filtere
       <Card>
         <div role="group" aria-label="Filter applications" className="mb-5 grid grid-cols-2 items-end gap-2.5 sm:flex sm:flex-wrap">
           <div className="col-span-2 min-w-0 sm:min-w-[16rem] sm:flex-1">
-            <SearchBox placeholder="Name, email, handle or OP- reference" />
+            <SearchBox placeholder="Name, email, handle or OP- reference" fit="field" />
           </div>
           <FilterSelect param="status" label="Status" options={STATUS_OPTS} current={filters.status} fill />
           <FilterSelect param="platform" label="Platform" options={PLATFORM_OPTS} current={filters.platform} fill />

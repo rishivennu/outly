@@ -19,6 +19,7 @@ const EXCEPTIONS: Record<string, number> = {
   "components/admin/OutboxView.tsx": 1, // selectable email row
   "components/admin/OverviewCharts.tsx": 1, // range segmented radio
   "components/admin/ReferralsPanel.tsx": 1, // eligible-plan checkbox chips
+  "components/admin/users/Fold.tsx": 2, // R1378 folding panel: the title row is the disclosure button (aria-expanded); the round chevron is its pointer twin (aria-hidden, off the tab order)
   "app/admin/(panel)/subscriptions/_components/PolicyPanel.tsx": 1, // cycle chips
   "app/admin/(panel)/subscriptions/_components/RiskPanel.tsx": 1, // status chips
   "app/admin/(panel)/subscriptions/_components/SubscribersPanel.tsx": 1, // tier chips

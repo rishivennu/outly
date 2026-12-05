@@ -100,7 +100,7 @@ export function FaqEditor({ initial, categories }: { initial: F[]; categories: s
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <SearchInput value={q} onChange={setQ} placeholder="Search questions" />
+        <SearchInput value={q} onChange={setQ} placeholder="Search questions" fit="chip" />
         <Button variant="lime" size="sm" onClick={() => setAdding((a) => !a)}><Plus className="h-4 w-4" aria-hidden />New question</Button>
       </div>
       <div className="liquid-panel" data-open={adding}>

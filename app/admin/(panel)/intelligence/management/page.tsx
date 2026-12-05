@@ -69,7 +69,7 @@ export default async function Management() {
         actions={
           <>
             <RefreshButton total={a.users} noun="accounts" loadedAt={new Date().toISOString()} />
-            <Link href="/admin/intelligence" className="inline-flex min-h-11 items-center rounded-full border border-border/60 px-5 text-sm font-medium hover:bg-secondary">Model governance</Link>
+            <Link href="/admin/intelligence" className="inline-flex h-9 items-center rounded-full border border-border/60 px-3.5 text-[13px] font-medium hover:bg-secondary touch:h-11">Model governance</Link>
           </>
         }
       />

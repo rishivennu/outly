@@ -70,7 +70,8 @@ describe("perf B2: the studio's first load", () => {
     expect(route).not.toContain('from "./reveal"');
     expect(route).toContain('import { gsapNow, loadGsap, type GsapApi } from "./gsap-lazy";');
     expect(route).toContain('if (!root || typeof window === "undefined" || !ready()) return () => {};');
-    expect(src("components/shared/RouteStage.tsx")).toContain("useEffect(() => onIdle(() => void loadGsap().catch(() => {})), []);");
+    // R1378: the admin stage (base "/admin") fades without GSAP, so only the studio's stage fetches it while idle.
+    expect(src("components/shared/RouteStage.tsx")).toContain("useEffect(() => (quick ? undefined : onIdle(() => void loadGsap().catch(() => {}))), [quick]);");
     const pt = src("components/shared/PageTransition.tsx");
     expect(pt).toContain('import type { pageStagger as PageStagger } from "@/lib/motion/reveal";');
     expect(pt).toContain('import("@/lib/motion/reveal")');

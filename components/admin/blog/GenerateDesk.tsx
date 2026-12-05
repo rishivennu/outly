@@ -129,7 +129,7 @@ export function GenerateDesk({ initial, history, timezone, today }: { initial: J
             <Label htmlFor="blog-for">For date</Label>
             <Input id="blog-for" type="date" value={forDate} min={today} max={addDays(today, 60)} onChange={(e) => setForDate(e.target.value || today)} disabled={running} className="min-h-11" />
           </div>
-          <Button type="button" variant="lime" size="lg" onClick={start} disabled={busy || running || !state.ready} className="min-h-11">
+          <Button type="button" variant="lime" size="lg" onClick={start} disabled={busy || running || !state.ready} className="h-12">
             {running ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Wand2 className="h-4 w-4" aria-hidden />}
             {running ? "Generating" : forDate && forDate !== today ? `Generate for ${fmtYmd(forDate, { day: "numeric", month: "short" })}` : "Generate Today's Blog"}
           </Button>

@@ -148,7 +148,13 @@ async function readFlags(req: NextRequest): Promise<Flags> {
       warned = true;
       throw new Error("APP_URL not set");
     }
-    const r = await fetch(new URL("/api/maintenance", base), { cache: "no-store", signal: AbortSignal.timeout(1_500) });
+    // R1378: on Render the status API is this same server, so ask it over loopback first. The public address goes
+    // out to the CDN and back (165 to 250 ms measured, and it is not edge cached there), which a quiet site paid on
+    // nearly every page load, because the last answer is usually over a minute old. Loopback answers in about 10 ms.
+    // Anything but a clean answer falls through to the public address, exactly as before.
+    const near = loopbackBase();
+    const local = near ? await fetch(new URL("/api/maintenance", near), { cache: "no-store", signal: AbortSignal.timeout(400) }).catch(() => null) : null;
+    const r = local?.ok ? local : await fetch(new URL("/api/maintenance", base), { cache: "no-store", signal: AbortSignal.timeout(1_500) });
     if (r.ok) {
       const j = await r.json();
       maintenance = !!j.maintenance;
@@ -162,6 +168,11 @@ async function readFlags(req: NextRequest): Promise<Flags> {
   }
   status = { at: Date.now(), maintenance, waitlist, hide, endsAt };
   return status;
+}
+
+/** R1378: this server's own address, only where one long-lived process serves both the pages and the API (Render). */
+export function loopbackBase(env: Record<string, string | undefined> = process.env) {
+  return env.RENDER && /^\d{2,5}$/.test(env.PORT ?? "") ? `http://127.0.0.1:${env.PORT}` : "";
 }
 
 // Never build this URL from the request: the Host header is the visitor's to choose, and the answer

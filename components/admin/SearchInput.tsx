@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * R1270: the admin search field, on the shared Input: search icon left, a clear button right (or the spinner
  * while the list reloads), Escape clears. 44px on touch screens. SearchBox wraps it for URL-driven search.
  */
-export function SearchInput({ value, onChange, placeholder, busy = false, className, id }: { value: string; onChange: (v: string) => void; placeholder: string; busy?: boolean; className?: string; id?: string }) {
+export function SearchInput({ value, onChange, placeholder, busy = false, className, id, fit }: { value: string; onChange: (v: string) => void; placeholder: string; busy?: boolean; className?: string; id?: string; /** R1378: take the height of the row it sits on. "field": 44px at every width (beside labelled selects and date fields). "chip": 36px from 640px up (beside small buttons and inline selects). Always 44px on touch screens. */ fit?: "field" | "chip" }) {
   const auto = useId();
   const fid = id ?? auto;
   const ref = useRef<HTMLInputElement>(null);
@@ -34,7 +34,7 @@ export function SearchInput({ value, onChange, placeholder, busy = false, classN
           }
         }}
         placeholder={placeholder}
-        className="h-11 rounded-full pl-10 pr-11 text-[14px] sm:h-10 touch:h-11 [&::-webkit-search-cancel-button]:appearance-none"
+        className={cn("h-11 rounded-full pl-10 pr-11 text-[14px] touch:h-11 [&::-webkit-search-cancel-button]:appearance-none", fit === "chip" ? "sm:h-9" : fit === "field" ? "" : "sm:h-10")}
       />
       {busy ? (
         <Loader2 className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />

@@ -44,10 +44,11 @@ describe("1191 the console is a working screen", () => {
   });
 
   test("the counts are an even grid and each card fills its cell", () => {
-    expect(consoleSrc).toContain('className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-5"');
+    // R1378: same even grid; under 640px it is one shared block (no gaps, no card borders), the cards return from sm up.
+    expect(consoleSrc).toContain('className="la-stats grid grid-cols-2 items-stretch max-sm:rounded-2xl max-sm:bg-secondary/70 max-sm:p-1 sm:grid-cols-3 sm:gap-2 lg:grid-cols-5"');
     expect(consoleSrc).not.toContain('<div className="flex flex-1 flex-wrap gap-2" role="group"');
     // Counter and Stat stretch, so a two-line label never leaves a short neighbour.
-    expect(consoleSrc).toContain("h-full min-h-[4.5rem]");
+    expect(consoleSrc).toContain("sm:h-full sm:min-h-[4.5rem]");
   });
 
   test("the chat header is three rows: who, what I can do, how it is filed", () => {

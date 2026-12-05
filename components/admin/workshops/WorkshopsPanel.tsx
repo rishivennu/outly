@@ -133,7 +133,7 @@ export function WorkshopsPanel({ initial, calendar, now }: { initial: WorkshopVi
       <Card>
         <div role="group" aria-label="Filter workshops" className="mb-5 grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">
           <div className="col-span-2 min-w-0 sm:min-w-[16rem] sm:flex-1">
-            <SearchBox placeholder="Search by title" />
+            <SearchBox placeholder="Search by title" fit="chip" />
           </div>
           <FilterSelect param="status" label="Status" options={STATUS_OPTS} current={status} inline />
           <Button variant="lime" size="sm" onClick={openNew} className="sm:ml-auto">

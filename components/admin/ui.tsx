@@ -8,13 +8,15 @@ import { PLATFORM_STATUS } from "@/lib/admin/platform-status";
 
 /** Server-safe building blocks for admin pages. */
 /** `tight` is for working consoles (1191: Live Assist), where the screen below needs the height more than the title does. */
-export function PageHead({ eyebrow, greet, title, body, actions, tight }: { eyebrow?: string; greet?: React.ReactNode; title: string; body?: React.ReactNode; actions?: React.ReactNode; tight?: boolean }) {
+/** R1378: `aside` sits on the title's own line (a small status beside the heading) and wraps under it when the line is full. */
+export function PageHead({ eyebrow, greet, title, body, actions, tight, aside }: { eyebrow?: string; greet?: React.ReactNode; title: string; body?: React.ReactNode; actions?: React.ReactNode; tight?: boolean; aside?: React.ReactNode }) {
+  const h1 = <h1 className="text-[26px] font-[650] leading-[1.2] tracking-[-0.01em] sm:text-[28px] lg:text-[30px]">{title}</h1>;
   return (
     <header className={cn("flex flex-wrap items-end justify-between gap-4", tight ? "mb-4" : "mb-7")}>
       <div className="min-w-0">
         {greet && <div className="mb-3">{greet}</div>}
         {eyebrow && <p className="eyebrow mb-2 text-[11px]">{eyebrow}</p>}
-        <h1 className="text-[26px] font-[650] leading-[1.2] tracking-[-0.01em] sm:text-[28px] lg:text-[30px]">{title}</h1>
+        {aside ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{h1}{aside}</div> : h1}
         {body && <p className="mt-1.5 max-w-prose text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]">{body}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

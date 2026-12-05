@@ -109,7 +109,7 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
           </div>
           <div>
             <Label htmlFor="beta-plan">Plan</Label>
-            <select id="beta-plan" value={planSlug} onChange={(e) => setPlanSlug(e.target.value)} className="h-11 w-full rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
+            <select id="beta-plan" value={planSlug} onChange={(e) => setPlanSlug(e.target.value)} className="h-12 w-full rounded-2xl bg-secondary/50 px-3 text-[14px] border border-border/60">
               {st.plans.map((p) => (
                 <option key={p.slug} value={p.slug}>{p.name}</option>
               ))}
@@ -138,7 +138,7 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
               <Label htmlFor="beta-note">Who it's for (optional)</Label>
               <Input id="beta-note" value={note} maxLength={120} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Priya, creator meetup" />
             </div>
-            <Button type="button" variant="subtle" disabled={!!busy || !on} title={on ? undefined : "Turn beta on to make codes"} onClick={() => run("manual", { method: "POST", json: { action: "manual", note } }, () => "Code made").then(() => setNote(""))}>
+            <Button type="button" variant="subtle" className="h-12" disabled={!!busy || !on} title={on ? undefined : "Turn beta on to make codes"} onClick={() => run("manual", { method: "POST", json: { action: "manual", note } }, () => "Code made").then(() => setNote(""))}>
               <KeyRound className="h-4 w-4" aria-hidden /> {busy === "manual" ? "Making…" : "Make code"}
             </Button>
           </div>

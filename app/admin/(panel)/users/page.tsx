@@ -5,7 +5,8 @@ import { formatMoney } from "@/lib/billing/money";
 import { SAMPLE_DOMAIN } from "@/lib/admin/sample";
 import { PLATFORMS, PLATFORM_META } from "@/lib/domain";
 import { Empty, Pill, Table, ago, fmtDate } from "@/components/admin/ui";
-import { CustomerHead, MilestonePanel, Panel, PanelHead, PlanMixPanel, ProfilePanel, SummaryPanel, type Recent, type Summary } from "@/components/admin/users/CustomerOverview";
+import { CustomerHead, MilestonePanel, Panel, PlanMixPanel, ProfilePanel, SummaryPanel, type Recent, type Summary } from "@/components/admin/users/CustomerOverview";
+import { FoldAll } from "@/components/admin/users/Fold";
 import { Users as UsersIcon } from "lucide-react";
 import { DataSwap } from "@/components/shared/DataSwap";
 import { FilterChips, FilterSelect, MoreFilters, SearchBox } from "@/components/admin/SearchBox";
@@ -166,12 +167,13 @@ export default async function Users(props: { searchParams: Promise<Params> }) {
         recent={recent}
         summary={summary}
         body={`${total.toLocaleString("en-IN")} ${narrowing ? "matching" : "creator accounts"}. Last seen updates every minute while someone is in the app; locations are approximate, estimated from the network address.`}
-        actions={<RefreshButton total={total} loadedAt={new Date().toISOString()} />}
+        actions={<><FoldAll /><RefreshButton total={total} loadedAt={new Date().toISOString()} /></>}
       />
-      <div className="cx-grid mb-5 grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      {/* R1378: every panel folds, so a column never stretches a folded panel to its neighbour's height. */}
+      <div className="cx-grid mb-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <SummaryPanel s={summary} />
-          <div className="grid gap-5 2xl:grid-cols-2">
+          <div className="grid items-start gap-5 2xl:grid-cols-2">
             <MilestonePanel s={summary} />
             <PlanMixPanel s={summary} />
           </div>
@@ -180,8 +182,7 @@ export default async function Users(props: { searchParams: Promise<Params> }) {
           <ProfilePanel p={recent[0] ?? null} />
         </div>
       </div>
-      <Panel label="cx-list">
-        <PanelHead id="cx-list" icon={UsersIcon} title="Customer list" hint={`${total.toLocaleString("en-IN")} ${narrowing ? "match the filters" : "accounts"}, ${PER} per page`} />
+      <Panel id="cx-list" icon={UsersIcon} title="Customer list" hint={`${total.toLocaleString("en-IN")} ${narrowing ? "match the filters" : "accounts"}, ${PER} per page`}>
         {/* Phones: status chips in one sideways row, search on its own full-width row, Plan + Sort side by side,
             the rest behind "More filters". From 640px: chips and search share a row, every filter sits in one
             row that wraps only when it runs out of room. All of it lives in the URL, so it survives refresh and back. */}
@@ -192,17 +193,16 @@ export default async function Users(props: { searchParams: Promise<Params> }) {
         <div role="group" aria-label="More filters" className="mb-4 grid grid-flow-row-dense grid-cols-2 items-end gap-2.5 border-t border-border/60 pt-3 sm:flex sm:flex-wrap">
           <FilterSelect fill param="plan" label="Plan" current={plan} options={PLANS} />
           <FilterSelect fill param="sort" label="Sort" current={sort} options={SORTS} />
-          <MoreFilters active={[joined, platform, tag].filter(Boolean).length}>
+          <MoreFilters wide={narrowing + (sort ? 1 : 0) === 0} active={[joined, platform, tag].filter(Boolean).length}>
             <FilterSelect fill param="joined" label="Joined" current={joined} options={JOINED} />
             <FilterSelect fill param="platform" label="Connected" current={platform} options={PLATS} />
             <FilterSelect fill param="tag" label="Who" current={tag} options={TAGS} />
           </MoreFilters>
-          {narrowing + (sort ? 1 : 0) > 0 ? (
-            <Button asChild variant="outline">
+          {/* R1378: on phones "More filters" and "Clear all" are equal halves; alone, "More filters" spans the row. */}
+          {narrowing + (sort ? 1 : 0) > 0 && (
+            <Button asChild variant="outline" className="w-full sm:w-auto">
               <Link href="/admin/users" scroll={false}>Clear all</Link>
             </Button>
-          ) : (
-            <span aria-hidden className="sm:hidden" />
           )}
         </div>
         <DataSwap k={[q, f, plan, joined, platform, tag, sort, page].join("|")}>

@@ -11,10 +11,10 @@ import { FilterChips } from "./SearchBox";
  * trust the numbers: which source, which range, which timezone, when it was last computed. Every page that
  * filters uses this, so the controls sit in the same place on every screen.
  */
-export function AdminFilterBar({ children, meta, label = "Filters", className }: { children?: React.ReactNode; meta?: React.ReactNode; label?: string; className?: string }) {
+export function AdminFilterBar({ children, meta, label = "Filters", className, align = "center" }: { children?: React.ReactNode; meta?: React.ReactNode; label?: string; className?: string; /** R1378: "end" lines the controls up along the bottom, for a bar that mixes labelled and unlabelled ones. */ align?: "center" | "end" }) {
   return (
     <div role="group" aria-label={label} className={cn("mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2", className)}>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
+      <div className={cn("flex min-w-0 flex-wrap gap-2", align === "end" ? "items-end" : "items-center")}>{children}</div>
       {meta && <p className="text-[12px] text-muted-foreground">{meta}</p>}
     </div>
   );
