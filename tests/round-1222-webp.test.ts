@@ -74,7 +74,10 @@ describe("R1222 WebP brand art", () => {
     expect(src("components/brand/Logo.tsx")).toContain('loading: "lazy" as const');
     for (const f of ["components/create/Previews.tsx", "components/create/UploadCard.tsx", "components/create/VideoStage.tsx", "components/blog/BlogArticle.tsx", "components/brand/OrbAvatar.tsx"])
       expect(src(f)).toContain('decoding="async"');
-    expect(src("components/shell/WelcomeArt.tsx")).not.toContain('loading="lazy"');
+    // R1389: the welcome's stickers are lazy on purpose (hidden on every load that does not greet); the head script
+    // preloads them when it does (tests/round-1224-startup.test.ts)
+    expect(src("components/shell/WelcomeCollage.tsx")).toContain('loading="lazy"');
+    expect(src("lib/pwa-welcome.ts")).toContain('l.rel="preload";l.as="image";l.imageSrcset=a[0]');
     expect(src("components/shell/InstallPrompt.tsx")).not.toContain('loading="lazy"');
   });
 });

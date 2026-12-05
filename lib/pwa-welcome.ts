@@ -1,4 +1,5 @@
 import { STUDIO_RE } from "./pwa-core";
+import { COLLAGE_STICKERS, stickerMedia, stickerSizes, stickerSrcSet } from "./welcome-collage";
 
 /**
  * The studio welcome (1100, every entry since 1142). Each time someone comes into Outlly (a new tab, a cold
@@ -132,18 +133,15 @@ export function shouldWelcome(o: { path: string; seen: boolean; referrer?: strin
 export const WELCOME_WATCHDOG_MS = 10_000;
 
 /**
- * R1224: the two characters are the welcome's largest paint, and the browser only found them once the parser reached
- * the overlay, at the end of the page (about 180 kB of HTML and inline data later). The head script, having just decided
- * to show the welcome, preloads them at the step the picture's srcset will pick (the same arithmetic: 340 px on a desktop,
- * 56vw on a phone, times the device pixel ratio; see welcomeStep). Wrapped in its own try, so an odd browser only loses
- * the head start, never the welcome.
+ * R1224, R1389: the art is found late (the overlay sits at the end of the page, about 180 kB of HTML and inline data
+ * after the head) and its stickers are lazy (WelcomeCollage: never fetched on the loads that do not greet). So the head
+ * script, having just decided to show the welcome, preloads every sticker the screen will show, with the same srcset
+ * and sizes as the <img> (lib/welcome-collage.ts), so the browser picks the same file it will draw; the desktop-only
+ * ones carry a media query, so a phone skips them. Wrapped in its own try, so an odd browser only loses the head
+ * start, never the welcome.
  */
-export const WELCOME_STEPS = [480, 720, 960] as const;
-export function welcomeStep(viewportWidth: number, dpr: number) {
-  const px = (viewportWidth >= 1024 ? 340 : viewportWidth * 0.56) * (dpr || 1);
-  return WELCOME_STEPS.find((s) => s >= px) ?? 960;
-}
-const WELCOME_PRELOAD = `try{var w=window.innerWidth,p=(w>=1024?340:w*.56)*(window.devicePixelRatio||1),s=p<=480?480:p<=720?720:960;["kiki","koko"].forEach(function(n){var l=document.createElement("link");l.rel="preload";l.as="image";l.href="/brand/welcome/"+n+"-"+s+".webp";l.fetchPriority="high";document.head.appendChild(l)})}catch(e){}`;
+export const WELCOME_PRELOAD_ART = COLLAGE_STICKERS.map((s) => [stickerSrcSet(s.name), stickerSizes(s), stickerMedia(s)] as const);
+const WELCOME_PRELOAD = `try{${JSON.stringify(WELCOME_PRELOAD_ART)}.forEach(function(a){var l=document.createElement("link");l.rel="preload";l.as="image";l.imageSrcset=a[0];l.imageSizes=a[1];if(a[2])l.media=a[2];l.fetchPriority="high";document.head.appendChild(l)})}catch(e){}`;
 
 /**
  * Decides before the first paint, so an entry paints the welcome, not a flash of the dashboard. If the page never

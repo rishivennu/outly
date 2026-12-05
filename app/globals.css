@@ -4018,75 +4018,107 @@ html.dark .mdrawer { background: hsl(240 5% 8.5%); }
 @keyframes mdrawer-in { from { transform: translateX(100%); } }
 @keyframes mdrawer-out { to { transform: translateX(100%); } }
 
-/* 1100 first launch from the Home Screen (PwaWelcome), redesigned in 1101 after the reference: a warm paper page
-   in light, the brand ink in dark; logo top-left, close top-right, a big two-line headline with one lime word, a
-   hero illustration (WelcomeArt) and stacked pill actions with a text link. Hidden unless <head> set
-   html[data-welcome]. Motion: header 400ms fade, headline 600ms rise, art 800ms fade+scale, actions 100ms apart,
-   press .98 in 150ms, exit 300ms fade+slide; all on --pw-ease, no springs. */
+/* 1100 first launch from the Home Screen (PwaWelcome), redesigned in 1101, R1180 and R1389. R1389, a sticker collage
+   after the cut-paper references: warm grained paper in light, the brand ink with a violet glow in dark; logo top-left,
+   close top-right, a torn strip of ruled paper taped down with WELCOME in cut-paper chips and Volume One stickers
+   around it (WelcomeCollage, .wc-*), one centred greeting with its last word on a lime chip, then stacked pill actions
+   and a text link. Hidden unless <head> set html[data-welcome]. Motion: header 300ms fade, the greeting readable on the
+   first frame, chips land 30ms apart, stickers pop in after them, actions 40ms apart, press .96 in 150ms, exit 300ms
+   fade+slide; all on --pw-ease, no springs, nothing starts later than .25s. */
 .pwa-welcome { display: none; }
 html[data-welcome] .pwa-welcome {
   --pw-ease: var(--m-ease-out);
-  --pw-bg: hsl(0 0% 100%); --pw-fg: hsl(232 16% 9%); --pw-line: hsl(232 16% 9% / .82); --pw-hl: hsl(84 85% 24%);
-  --pw-cta-bg: hsl(232 16% 7%); --pw-cta-fg: hsl(0 0% 100%); --pw-hover: hsl(232 16% 9% / .06);
-  position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain;
+  --c-ink: #141416; --c-paper: #fffdf8; --c-lime: #aaff00; --c-purple: hsl(262 80% 60%); --c-pink: hsl(330 88% 60%);
+  --c-cyan: hsl(190 90% 48%); --c-lavender: hsl(262 92% 86%);
+  --pw-bg: hsl(40 38% 94%); --pw-fg: hsl(232 16% 9%); --pw-line: hsl(232 16% 9% / .82); --pw-hover: hsl(232 16% 9% / .06);
+  --pw-cta-bg: var(--c-ink); --pw-cta-fg: var(--c-paper); --pw-ghost-bg: hsl(0 0% 100% / .7); --wc-shadow: hsl(30 30% 20% / .18);
+  --wc-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  position: fixed; inset: 0; z-index: 120; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   padding: max(12px, var(--sa-t)) max(20px, var(--sa-r)) max(16px, var(--sa-b)) max(20px, var(--sa-l));
-  background: var(--pw-bg); color: var(--pw-fg);
+  /* the colour is opaque on its own (lib/theme/statusbar.ts reads it for the status bar); grain and glow lie on top */
+  background-color: var(--pw-bg);
+  background-image: var(--wc-grain), radial-gradient(120% 60% at 50% 38%, hsl(40 50% 97%), transparent 70%);
+  color: var(--pw-fg);
   -webkit-tap-highlight-color: transparent;
 }
 html.dark[data-welcome] .pwa-welcome {
-  --pw-bg: hsl(232 16% 7%); --pw-fg: hsl(40 33% 96%); --pw-line: hsl(40 33% 96% / .6); --pw-hl: hsl(78 100% 55%);
-  --pw-cta-bg: hsl(40 33% 96%); --pw-cta-fg: hsl(232 16% 7%); --pw-hover: hsl(40 33% 96% / .08);
+  --pw-bg: hsl(232 16% 7%); --pw-fg: hsl(40 33% 96%); --pw-line: hsl(40 33% 96% / .6); --pw-hover: hsl(40 33% 96% / .08);
+  --pw-cta-bg: var(--c-lime); --pw-cta-fg: var(--c-ink); --pw-ghost-bg: hsl(40 33% 96% / .04); --wc-shadow: hsl(0 0% 0% / .5);
+  background-image: var(--wc-grain), radial-gradient(90% 55% at 50% 36%, hsl(262 50% 22% / .55), transparent 70%);
 }
 html[data-welcome]:has([data-pwa-welcome]), html[data-welcome]:has([data-pwa-welcome]) body { overflow: hidden; }
+/* rows: top bar, a flexible gap, the collage, the greeting, the actions, a smaller gap (the group sits a little high) */
 .pw-wrap {
   flex: 1 0 auto; width: 100%; max-width: 480px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "top" "say1" "art" "say2" "act";
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto minmax(0, .5fr);
 }
-.pw-top { grid-area: top; min-width: 0; display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
+.pw-top { grid-row: 1; position: relative; z-index: 3; min-width: 0; display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
 .pw-brand { display: inline-flex; align-items: center; gap: 9px; font-family: var(--font-display), var(--font-body), system-ui, sans-serif; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
 .pw-x {
   display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; border-radius: 9999px; color: inherit;
   transition: background-color .2s ease-out, transform .15s var(--pw-ease);
 }
 .pw-x svg { width: 26px; height: 26px; stroke-width: 1.75; }
-/* R1180: the title is two halves around the art (after the "[Hello ... World]" reference), set in a pixel face.
-   display: contents lets each half take its own grid area; the text still reads as one sentence in order. */
-.pw-title {
-  display: contents;
-  font-family: var(--font-pixel), var(--font-display), var(--font-body), system-ui, sans-serif; font-size: clamp(30px, 8.6vw, 42px);
-  line-height: 1.08; font-weight: 600; letter-spacing: 0; text-wrap: balance;
+/* R1389 the collage. Every size is in cqw of the stage, so it scales as one piece; the paddings leave room for stickers. */
+.wc-stage {
+  grid-row: 3; position: relative; container-type: inline-size; align-self: center; width: 100%;
+  padding: 26% 0 30%; margin: 4px 0 0; isolation: isolate; user-select: none; pointer-events: none;
 }
-.pw-say { display: block; min-width: 0; }
-.pw-say-1 { grid-area: say1; margin-top: clamp(16px, 4dvh, 36px); }
-.pw-say-2 { grid-area: say2; justify-self: end; text-align: right; margin-bottom: clamp(14px, 3dvh, 28px); }
-.pw-br { opacity: .5; font-weight: 500; }
-.pw-line { display: block; }
+.wc-band { position: absolute; left: -3%; right: -3%; top: 22%; bottom: 24%; filter: drop-shadow(0 6px 10px var(--wc-shadow)) drop-shadow(0 1px 1px hsl(30 30% 20% / .12)); }
+/* a torn strip of ruled paper: a red margin line, blue rules, grain */
+.wc-band::before {
+  content: ""; position: absolute; inset: 0; clip-path: polygon(0.0% 2.1%, 3.5% 3.9%, 6.9% 2.3%, 10.5% 1.1%, 13.9% 2.8%, 18.0% 0.8%, 20.9% 0.7%, 25.1% 3.0%, 27.4% 4.1%, 31.9% 2.9%, 35.6% 1.0%, 37.8% 2.4%, 40.1% 1.1%, 42.9% 0.5%, 46.2% 2.1%, 50.5% 2.4%, 54.2% 2.3%, 58.0% 2.1%, 60.9% 4.2%, 65.4% 3.6%, 69.3% 1.6%, 72.1% 1.5%, 74.5% 3.3%, 77.6% 3.6%, 80.8% 4.0%, 85.0% 0.4%, 87.7% 3.9%, 91.0% 4.1%, 94.2% 0.7%, 97.9% 3.4%, 98.7% 6.0%, 99.9% 17.3%, 98.8% 31.6%, 98.7% 42.4%, 99.7% 51.8%, 99.4% 62.0%, 98.9% 74.2%, 98.8% 88.3%, 100.0% 96.1%, 96.8% 96.5%, 93.9% 99.5%, 89.8% 96.8%, 85.5% 96.4%, 82.3% 99.0%, 78.6% 96.0%, 74.0% 96.5%, 71.2% 98.7%, 68.2% 96.8%, 65.8% 96.0%, 62.2% 96.6%, 58.6% 97.1%, 55.3% 99.4%, 52.0% 97.9%, 47.7% 96.3%, 45.1% 99.2%, 40.9% 96.6%, 38.3% 98.6%, 33.8% 96.4%, 29.3% 99.1%, 25.7% 97.3%, 23.3% 95.8%, 18.7% 96.6%, 14.8% 96.6%, 10.7% 98.0%, 7.8% 96.3%, 3.8% 95.9%, 1.1% 97.8%, 0.9% 94.0%, 1.3% 83.0%, 0.0% 72.6%, 0.6% 61.7%, 0.2% 52.3%, 0.8% 40.7%, 0.5% 30.8%, 1.4% 15.6%);
+  background:
+    linear-gradient(to right, transparent 7.5%, hsl(350 80% 62% / .55) 7.5% calc(7.5% + 1.5px), transparent calc(7.5% + 1.5px)),
+    repeating-linear-gradient(to bottom, transparent 0 calc(var(--ln, 5.6cqw) - 1.2px), hsl(205 70% 55% / .32) calc(var(--ln, 5.6cqw) - 1.2px) var(--ln, 5.6cqw)),
+    var(--wc-grain), hsl(43 100% 98%);
+  background-position: 0 0, 0 2.4cqw, 0 0, 0 0;
+}
+.wc-tape {
+  position: absolute; z-index: 1; width: 15cqw; height: 4.6cqw; top: -2cqw; background: hsl(78 100% 62% / .62); mix-blend-mode: multiply;
+  clip-path: polygon(0 6%, 4% 0, 8% 9%, 12% 1%, 88% 0, 92% 10%, 96% 2%, 100% 8%, 100% 94%, 96% 100%, 92% 91%, 88% 99%, 12% 100%, 8% 92%, 4% 100%, 0 93%);
+}
+.wc-tape-1 { left: 3%; rotate: -9deg; }
+.wc-tape-2 { width: 9cqw; right: -4.5cqw; top: 42%; rotate: 84deg; background: hsl(330 90% 72% / .62); }
+html.dark .wc-tape { mix-blend-mode: normal; background: hsl(78 100% 60% / .8); }
+html.dark .wc-tape-2 { background: hsl(330 90% 72% / .78); }
+/* WELCOME: --u is one path unit (the seven chips are 1633 units wide in all); each chip keeps its own tilt and offset */
+.wc-word { --u: calc(76cqw / 1633); position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
+.wc-br { display: none; flex-basis: 100%; height: 0; }
+.wc-l { display: block; width: calc(var(--w) * var(--u)); margin-inline: calc(-2 * var(--u)); rotate: var(--r); translate: 0 calc(var(--dy) * var(--u) * 1.6); }
+.wc-l svg { display: block; width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 0 .6px hsl(0 0% 0% / .45)) drop-shadow(0 calc(9 * var(--u)) calc(10 * var(--u)) var(--wc-shadow)); }
+.wc-chip { fill: var(--k); stroke: hsl(0 0% 100%); stroke-width: 16; stroke-linejoin: round; paint-order: stroke; }
+.wc-g { fill: var(--f); stroke: var(--o); stroke-width: 11; stroke-linejoin: round; paint-order: stroke; }
+.wc-s {
+  position: absolute; z-index: 2; left: var(--x); top: var(--y); width: calc(var(--sw) * 1cqw); height: auto; rotate: var(--r);
+  filter: drop-shadow(0 4px 7px var(--wc-shadow)); -webkit-user-drag: none;
+}
+.wc-s.wc-under { z-index: 0; }
+/* Not a heading (studio pages own their h1). One centred greeting, a sentence per line where it fits. */
+.pw-title {
+  grid-row: 4; position: relative; z-index: 2; min-width: 0; max-width: 18ch; margin: 6px auto 0; text-align: center; text-wrap: balance;
+  font-family: var(--font-bricolage), var(--font-display), var(--font-body), system-ui, sans-serif;
+  font-size: clamp(30px, 8.4vw, 40px); line-height: 1.04; font-weight: 800; letter-spacing: -.025em;
+}
 .pw-nowrap { white-space: nowrap; }
 /* P2: a long first name ("Good evening, Alexandria") made the nowrap line wider than a 320px phone, which widened the
    whole grid and pushed the close button off screen. The line keeps one line when it fits and wraps when it does not. */
 @media (max-width: 420px) { .pw-nowrap { white-space: normal; overflow-wrap: anywhere; } }
-.pw-hl { color: var(--pw-hl); }
-/* Light: the lime-ink word (5.4:1 on the paper) sits on a bright lime marker, so the signature lime is still there. */
-html:not(.dark) .pw-hl { background: linear-gradient(hsl(78 92% 50% / .55), hsl(78 92% 50% / .55)) 0 88% / 100% .22em no-repeat; }
-.pw-art { grid-area: art; display: grid; place-items: center; min-height: 0; padding: clamp(12px, 3dvh, 28px) 0; }
-.pw-art .wa-stage { --wa-h: min(36dvh, 330px); position: relative; width: min(100%, 440px, calc(var(--wa-h) * 1.28)); aspect-ratio: 1.28; }
-/* Kiki stands behind on the left, Koko leans in front on the right, the globe floats top right (the supplied layout). */
-.wa-stage img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
-.wa-stage .wa-kiki { position: absolute; left: 0; bottom: 3%; width: 50%; }
-.wa-stage .wa-koko { position: absolute; right: 9%; bottom: 0; width: 55%; z-index: 1; }
-.wa-stage .wa-koko img { filter: drop-shadow(-10px 14px 18px hsl(232 60% 30% / .18)); }
-.wa-stage .wa-globe { position: absolute; right: 0; top: 0; width: 22%; height: auto; overflow: visible; z-index: 2; }
-.pw-actions { grid-area: act; display: grid; gap: 12px; padding-bottom: 4px; }
+/* the last word on a lime chip with a white edge, ink on lime (over 15:1) in both themes */
+.pw-hl {
+  display: inline-block; padding: 0 .16em .02em; margin-left: .04em; border-radius: .12em; background: var(--c-lime); color: var(--c-ink);
+  rotate: -3deg; box-shadow: 0 0 0 .07em hsl(0 0% 100%), 0 .08em .14em var(--wc-shadow);
+}
+.pw-actions { grid-row: 5; display: grid; gap: 12px; margin-top: clamp(18px, 3.4dvh, 32px); padding-bottom: 4px; }
 .pw-cta {
-  position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 56px; padding: 0 52px;
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; padding: 0 24px;
   border-radius: 9999px; font-size: 16px; font-weight: 600; letter-spacing: -.005em; outline: none;
   transition: transform .15s var(--pw-ease), background-color .2s ease-out, filter .2s ease-out;
 }
-.pw-cta svg { position: absolute; left: 20px; width: 20px; height: 20px; stroke-width: 2; }
 .pw-primary { background: var(--pw-cta-bg); color: var(--pw-cta-fg); }
-.pw-ghost { box-shadow: inset 0 0 0 1.5px var(--pw-line); color: inherit; }
+.pw-ghost { background: var(--pw-ghost-bg); box-shadow: inset 0 0 0 1.5px var(--pw-line); color: inherit; }
 .pw-link {
-  justify-self: center; min-height: 44px; margin-top: 4px; padding: 0 10px; border-radius: 10px; font-size: 15px; font-weight: 600;
+  justify-self: center; min-height: 44px; padding: 0 10px; border-radius: 10px; font-size: 15px; font-weight: 600;
   text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; color: inherit; outline: none;
   transition: transform .15s var(--pw-ease), background-color .2s ease-out;
 }
@@ -4105,50 +4137,62 @@ html[data-contrast="more"] .pw-ghost { box-shadow: inset 0 0 0 2px var(--pw-fg);
 @media (forced-colors: active) {
   .pw-cta { border: 2px solid ButtonText; }
   .pw-cta:focus-visible, .pw-x:focus-visible, .pw-link:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
-  .pw-hl { background: none; }
+  .pw-hl { background: none; box-shadow: none; }
+  /* the collage is a picture (hidden from assistive tech): keep its own colours, like an image */
+  .wc-stage { forced-color-adjust: none; }
 }
-/* Short phones (SE, landscape-ish): smaller type and art, tighter gaps, so nothing scrolls at 360x640. */
+/* Phones: WEL / COME on two rows, the stickers move to their phone spots, three desktop-only ones step out. */
+@media (max-width: 639px) {
+  .wc-stage { padding: 20% 0 30%; }
+  .wc-band { top: 14%; bottom: 18%; }
+  .wc-word { --u: calc(86cqw / 940); row-gap: calc(8 * var(--u)); }
+  .wc-br { display: block; }
+  .wc-s { left: var(--mx); top: var(--my); width: calc(var(--msw) * 1cqw); rotate: var(--mr); }
+  .wc-desk { display: none; }
+  .wc-tape { width: 22cqw; height: 6.4cqw; top: -3cqw; }
+  .wc-tape-2 { width: 12cqw; right: -5cqw; top: 40%; }
+}
+/* Short phones (SE, landscape-ish): a smaller collage and type, tighter gaps, so nothing scrolls at 360x640. */
 @media (max-height: 700px) and (max-width: 1023px) {
-  .pw-title { font-size: clamp(26px, 7.6vw, 34px); }
-  .pw-say-1 { margin-top: 6px; }
-  .pw-say-2 { margin-bottom: 8px; }
-  .pw-art { padding: 8px 0; }
-  .pw-art .wa-stage { --wa-h: 30dvh; }
-  .pw-actions { gap: 10px; }
-  .pw-cta { height: 50px; }
-  .pw-link { margin-top: 0; }
+  .pw-top { min-height: 44px; }
+  .wc-stage { width: 72%; justify-self: center; padding: 16% 0 32%; }
+  .pw-title { margin-top: 2px; font-size: clamp(25px, 7.2vw, 30px); }
+  .pw-actions { gap: 8px; margin-top: 10px; }
+  .pw-cta { height: 48px; }
 }
-/* Desktop and tablets in landscape: words and actions on the left, the art takes the right half. */
+/* Very short (320x568, a phone on its side): smaller again; the screen may scroll there, but the 44px targets stay. */
+@media (max-height: 600px) and (max-width: 1023px) {
+  .wc-stage { width: 60%; padding: 12% 0 27%; }
+  .pw-title { font-size: clamp(23px, 6.6vw, 26px); }
+  .pw-cta { height: 46px; }
+}
+/* Tablets and phones on their side: WELCOME is one row here, as on a desktop, so the band takes the desktop's shape. */
+@media (min-width: 640px) {
+  .wc-stage { padding: 11% 0 13.5%; }
+  .wc-band { left: 3%; right: 3%; top: 20%; bottom: 18%; }
+  .wc-band::before { --ln: 3.4cqw; background-position: 0 0, 0 1.2cqw, 0 0, 0 0; }
+}
+/* Desktop and tablets in landscape: the collage runs wide, the greeting on one line, three actions in a row. */
 @media (min-width: 1024px) and (min-height: 600px) {
   html[data-welcome] .pwa-welcome { padding: max(24px, var(--sa-t)) max(40px, var(--sa-r)) max(32px, var(--sa-b)) max(40px, var(--sa-l)); }
-  .pw-wrap {
-    max-width: 1320px; column-gap: clamp(20px, 2.6vw, 48px);
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas: "top top top" "say1 art say2" "act act act";
-  }
-  /* the two halves hug the art: the opening half above centre on the left, the closing half below centre on the right */
-  .pw-title { font-size: clamp(36px, 3.4vw, 58px); }
-  .pw-say .pw-nowrap { white-space: normal; }
-  .pw-say-1 { align-self: center; justify-self: end; text-align: right; margin: 0 0 18% 0; }
-  .pw-say-2 { align-self: center; justify-self: start; text-align: left; margin: 18% 0 0 0; }
-  .pw-actions { justify-self: center; width: 100%; max-width: 820px; margin-top: 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pw-wrap { max-width: 1240px; }
+  .wc-stage { width: min(100%, 1120px, calc((100dvh - 380px) * 2.4)); justify-self: center; padding: 11% 0 13.5%; margin-top: 0; }
+  .wc-band { left: 3%; right: 3%; top: 20%; bottom: 18%; }
+  .wc-band::before { --ln: 3.4cqw; background-position: 0 0, 0 1.2cqw, 0 0, 0 0; }
+  .pw-title { max-width: none; font-size: clamp(36px, 3.3vw, 52px); }
+  .pw-actions { justify-self: center; width: 100%; max-width: 820px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pw-actions .pw-link { grid-column: 1 / -1; }
-  .pw-cta { padding: 0 18px 0 46px; }
-  .pw-cta svg { left: 18px; }
-  .pw-art { padding: 0; }
-  .pw-art .wa-stage { --wa-h: 60dvh; width: min(100%, 620px, calc(var(--wa-h) * 1.28)); }
 }
 @media (prefers-reduced-motion: no-preference) {
   /* perf A8: the greeting is readable on the first frame (pw-lift starts at .5 opacity, no delay) and nothing starts later than .24s */
   .pwa-welcome .pw-a { animation: pw-fade .3s var(--pw-ease) both; }
   .pwa-welcome .pw-b { animation: pw-lift .45s var(--pw-ease) both; }
-  .pwa-welcome .pw-b > .pw-say { animation: pw-lift .45s var(--pw-ease) both; }
-  .pwa-welcome .pw-c { animation: pw-grow .6s var(--pw-ease) .1s both; }
   .pwa-welcome .pw-d { animation: pw-rise .45s var(--pw-ease) both; animation-delay: calc(120ms + var(--i, 0) * 40ms); }
-  /* after the entrance the rocket floats a few pixels and the clouds drift: slow, time-based, never bouncy */
-  .pwa-welcome .wa-float { transform-box: fill-box; animation: wa-float 4.8s ease-in-out 1s infinite alternate; }
-  .pwa-welcome .wa-cloud { transform-box: fill-box; animation: wa-drift 9s ease-in-out 1s infinite alternate; }
-  .pwa-welcome .wa-cloud-2 { animation-duration: 11s; animation-direction: alternate-reverse; }
+  /* R1389: the band lays down, the chips land 30ms apart (the last at 220ms), the stickers pop in after them (the last
+     at 244ms); all settled by .7s, well before the screen steps aside on its own (R1385), and no overshoot */
+  .pwa-welcome .wc-band { animation: wc-band .5s var(--pw-ease) both; }
+  .pwa-welcome .wc-l { animation: wc-drop .45s var(--pw-ease) both; animation-delay: calc(40ms + var(--i) * 30ms); }
+  .pwa-welcome .wc-s { animation: wc-pop .4s var(--pw-ease) both; animation-delay: calc(100ms + var(--j) * 18ms); }
   .pwa-welcome[data-phase="leaving"] { animation: pw-leave .3s var(--pw-ease) forwards; pointer-events: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -4160,10 +4204,10 @@ html[data-contrast="more"] .pw-ghost { box-shadow: inset 0 0 0 2px var(--pw-fg);
 @keyframes pw-fade { from { opacity: 0; } }
 @keyframes pw-rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes pw-lift { from { opacity: .5; transform: translateY(10px); } }
-@keyframes pw-grow { from { opacity: 0; transform: scale(.92); } }
 @keyframes pw-leave { to { opacity: 0; transform: translateY(24px); } }
-@keyframes wa-float { to { transform: translate(3px, -6px); } }
-@keyframes wa-drift { to { transform: translateX(8px); } }
+@keyframes wc-band { from { opacity: 0; transform: scaleX(.94); } }
+@keyframes wc-drop { from { opacity: 0; transform: translateY(-22px) scale(1.12); } }
+@keyframes wc-pop { from { opacity: 0; transform: scale(.7); } }
 
 /* ------------------------------------------------------------------------------------------------
  * 1105 notices panel: opens from its bell in 250ms on Outlly's curve; a plain fade under reduced motion.

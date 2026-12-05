@@ -6,7 +6,7 @@ import { HEADLINE_NOWRAP, WELCOME_DEFAULT, WELCOME_OLD_TITLE, headlineParts, nor
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const w = src("components/shell/PwaWelcome.tsx");
 const css = src("app/globals.css");
-const block = css.slice(css.indexOf("/* 1100 first launch from the Home Screen (PwaWelcome)"), css.indexOf("@keyframes wa-drift"));
+const block = css.slice(css.indexOf("/* 1100 first launch from the Home Screen (PwaWelcome)"), css.indexOf("@keyframes wc-pop"));
 
 describe("1101 headline", () => {
   test("the new default, split per sentence, last word highlighted", () => {
@@ -28,10 +28,10 @@ describe("1101 headline", () => {
     expect(normalizeWelcome({ title: "Welcome! Let's get to it." }).title).toBe(WELCOME_DEFAULT.title);
     expect(normalizeWelcome({ title: "Hey {name}." }).title).toBe("Hey {name}.");
   });
-  test("lime highlight: bright in dark, lime-ink with a lime marker in light", () => {
-    expect(block).toMatch(/html\.dark\[data-welcome\] \.pwa-welcome \{[^}]*--pw-hl: hsl\(78 100% 55%\)/);
-    expect(block).toMatch(/--pw-hl: hsl\(84 85% 24%\)/);
-    expect(block).toContain("html:not(.dark) .pw-hl { background: linear-gradient(hsl(78 92% 50%");
+  test("lime highlight (R1389): ink on a lime chip in both themes, plain text in forced colours", () => {
+    expect(block).toMatch(/\.pw-hl \{[^}]*background: var\(--c-lime\); color: var\(--c-ink\)/);
+    expect(block).toContain("--c-ink: #141416; --c-paper: #fffdf8; --c-lime: #aaff00;");
+    expect(block).toMatch(/@media \(forced-colors: active\) \{[^@]*\.pw-hl \{ background: none; box-shadow: none; \}/);
   });
 });
 
@@ -62,16 +62,17 @@ describe("1101 actions keep working", () => {
 });
 
 describe("1101 look and motion", () => {
-  test("follows the theme: white in light (R1180), ink in dark; black primary with white text in light", () => {
-    expect(block).toMatch(/--pw-bg: hsl\(0 0% 100%\);[^}]*--pw-cta-bg: hsl\(232 16% 7%\); --pw-cta-fg: hsl\(0 0% 100%\)/);
-    expect(block).toMatch(/html\.dark\[data-welcome\] \.pwa-welcome \{\s*--pw-bg: hsl\(232 16% 7%\)/);
-    expect(w).toContain("<WelcomeArt />");
+  test("follows the theme (R1389): warm paper in light, ink in dark; ink primary in light, lime primary in dark", () => {
+    expect(block).toMatch(/--pw-bg: hsl\(40 38% 94%\);[^}]*--pw-cta-bg: var\(--c-ink\); --pw-cta-fg: var\(--c-paper\)/);
+    expect(block).toMatch(/html\.dark\[data-welcome\] \.pwa-welcome \{\s*--pw-bg: hsl\(232 16% 7%\)[^}]*--pw-cta-bg: var\(--c-lime\); --pw-cta-fg: var\(--c-ink\)/);
+    expect(w).toContain("<WelcomeCollage />");
   });
   test("timings from the brief", () => {
     // perf A8: shorter stagger, the greeting is readable on the first frame, nothing starts after .24s
     expect(block).toContain(".pw-a { animation: pw-fade .3s var(--pw-ease) both; }");
     expect(block).toContain(".pw-b { animation: pw-lift .45s var(--pw-ease) both; }");
-    expect(block).toContain(".pw-c { animation: pw-grow .6s var(--pw-ease) .1s both; }");
+    expect(block).toContain(".wc-l { animation: wc-drop .45s var(--pw-ease) both; animation-delay: calc(40ms + var(--i) * 30ms); }");
+    expect(block).toContain(".wc-s { animation: wc-pop .4s var(--pw-ease) both; animation-delay: calc(100ms + var(--j) * 18ms); }");
     expect(block).toContain("calc(120ms + var(--i, 0) * 40ms)");
     expect(block).toContain("--pw-ease: var(--m-ease-out);"); // 1119: the shared token, same curve
     expect(block).toMatch(/\.pw-cta:not\(:disabled\):active, \.pw-x:not\(:disabled\):active, \.pw-link:not\(:disabled\):active \{ transform: scale\(\.96\); \}/);
@@ -80,12 +81,14 @@ describe("1101 look and motion", () => {
     expect(css).toContain("@keyframes pw-leave { to { opacity: 0; transform: translateY(24px); } }");
     expect(w).toContain("export const WELCOME_EXIT_MS = 300;");
   });
-  test("reduced motion: no float, no slide, no press scale", () => {
+  test("reduced motion: no drop, no pop, no slide, no press scale", () => {
     const reduce = block.slice(block.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(reduce).toContain(".pw-cta:not(:disabled):active, .pw-x:not(:disabled):active, .pw-link:not(:disabled):active { transform: none; }");
     const moving = block.slice(block.indexOf("@media (prefers-reduced-motion: no-preference)"), block.indexOf("@media (prefers-reduced-motion: reduce)"));
-    expect(moving).toContain(".wa-float");
-    expect(block.split(".wa-float").length).toBe(2); // only inside the no-preference block
+    for (const k of ["wc-band", "wc-drop", "wc-pop"]) {
+      expect(moving).toContain(`animation: ${k} `);
+      expect(block.split(`animation: ${k} `).length).toBe(2); // only inside the no-preference block
+    }
   });
   test("44px targets, safe areas, fits short phones", () => {
     expect(block).toMatch(/\.pw-x \{[^}]*width: 44px; height: 44px/);
@@ -93,15 +96,15 @@ describe("1101 look and motion", () => {
     for (const s of ["top", "right", "bottom", "left"]) expect(block).toContain(`var(--sa-${s[0]})`);
     expect(block).toContain("@media (max-height: 700px) and (max-width: 1023px)");
   });
-  test("the art is decorative, local and theme-aware", () => {
-    const a = src("components/shell/WelcomeArt.tsx");
-    expect(a).toContain('aria-hidden="true"');
-    expect(a).toContain('stroke="currentColor"');
-    // R1180: the supplied character renders, served from our own origin with intrinsic sizes (no layout shift)
-    expect(a.match(/alt=""/g)?.length).toBe(2);
+  test("the art (R1389 collage) is decorative, local and sized", () => {
+    const a = src("components/shell/WelcomeCollage.tsx");
+    expect(a).toContain('<div className="wc-stage" aria-hidden="true">');
+    // every sticker is decoration, from our own origin, with intrinsic sizes (no layout shift)
+    expect(a.match(/alt=""/g)?.length).toBe(1);
+    expect(a).toContain("width={s.w}");
+    expect(a).toContain("height={s.h}");
     expect(a).not.toMatch(/https?:\/\//);
-    for (const n of ["kiki", "koko"]) for (const w of [480, 960]) expect(existsSync(`public/brand/welcome/${n}-${w}.webp`)).toBe(true);
-    expect(a).toMatch(/width=\{480\} height=\{497\}/);
-    expect(a).toMatch(/width=\{480\} height=\{525\}/);
+    // the R1180 characters stay on disk: the workshops page still shows them
+    for (const n of ["kiki", "koko"]) for (const w of [480]) expect(existsSync(`public/brand/welcome/${n}-${w}.webp`)).toBe(true);
   });
 });

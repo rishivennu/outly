@@ -84,7 +84,7 @@ describe("A7 entry popups queue up and never take layout space", () => {
 
 describe("A8 welcome text is readable at once", () => {
   const css = src("app/globals.css");
-  const block = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference) {\r\n  /* perf A8"), css.indexOf("wa-float"));
+  const block = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference) {\r\n  /* perf A8"), css.indexOf("@media (prefers-reduced-motion: reduce) {\r\n  html[data-welcome] .pwa-welcome"));
   test("nothing in the entrance starts later than .25s, the title has no delay and starts half visible", () => {
     expect(block).toContain(".pw-b { animation: pw-lift .45s var(--pw-ease) both; }");
     expect(css).toContain("@keyframes pw-lift { from { opacity: .5; transform: translateY(10px); } }");

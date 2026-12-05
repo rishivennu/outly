@@ -1,13 +1,12 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Link2, PlayCircle, Rocket, X } from "lucide-react";
+import { X } from "lucide-react";
 import { OutllyBrand } from "@/components/brand/OutllyBrand";
 import { startTour } from "@/components/onboarding/Tour";
 import { cn } from "@/lib/utils";
 import { useUser } from "./UserContext";
-import { WelcomeArt } from "./WelcomeArt";
-import { welcomeFont } from "./welcome-font";
+import { WelcomeCollage } from "./WelcomeCollage";
 import { HEADLINE_NOWRAP, WELCOMED_EVENT, WELCOME_DEFAULT, WELCOME_KEY, WELCOME_SESSION_KEY, fillGreeting, fillName, headlineParts, shouldWelcome, welcomeLandsHome, type WelcomeConfig } from "@/lib/pwa-welcome";
 
 /** What the person picked on the way out (1101). Every one of them counts as seen. */
@@ -171,13 +170,8 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
   // A title that was only "{name}" would leave the dialog's label blank for someone without a name.
   const head = headlineParts(fillName(fillGreeting(config.title, hour), name).trim() || fillGreeting(WELCOME_DEFAULT.title, hour).replace(/,?\s*\{name\}/g, ""));
   const line = (t: string) => cn("pw-line", t.length <= HEADLINE_NOWRAP && "pw-nowrap");
-  // R1180: the headline is set in two halves around the art, "[Good morning, Maya." left and "Let's get to it.]"
-  // right. A one-sentence title splits before its last word instead. The brackets are decoration (aria-hidden).
-  const split = head.lines.length > 0;
-  const one = split ? head.lines : head.tail ? [head.tail] : [];
-  const two = split ? head.tail : "";
-  const last = two ? `${two} ${head.hl}` : head.hl;
-  const open = <span aria-hidden="true" className="pw-br">[</span>;
+  // R1389: one centred greeting under the collage, a sentence per line where it fits; the last word sits on a lime chip.
+  const last = head.tail ? `${head.tail} ${head.hl}` : head.hl;
   return (
     <div
       ref={box}
@@ -201,7 +195,7 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
           items[next].focus();
         }
       }}
-      className={cn("pwa-welcome", welcomeFont.variable)}
+      className="pwa-welcome"
     >
       <div className="pw-wrap">
         <header className="pw-top pw-a">
@@ -210,46 +204,34 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
             <X aria-hidden="true" />
           </button>
         </header>
+        <WelcomeCollage />
         {/* Not a heading: the dialog is already labelled by it, and studio pages own their only h1. */}
         <p id="pw-title" className="pw-title pw-b">
-          {one.length > 0 && (
-            <span className="pw-say pw-say-1">
-              {one.map((t, i) => (
-                <span key={i} className={line(t)} suppressHydrationWarning>
-                  {i === 0 && open}
-                  {t}{" "}
-                </span>
-              ))}
-            </span>
-          )}
-          <span className="pw-say pw-say-2">
-            <span className={line(last)} suppressHydrationWarning>
-              {!one.length && open}
-              {two && `${two} `}
-              <span className="pw-hl" suppressHydrationWarning>
-                {head.hl}
-              </span>
-              <span aria-hidden="true" className="pw-br">]</span>
+          {head.lines.map((t, i) => (
+            <Fragment key={i}>
+              <span className={line(t)} suppressHydrationWarning>
+                {t}
+              </span>{" "}
+            </Fragment>
+          ))}
+          <span className={line(last)} suppressHydrationWarning>
+            {head.tail && `${head.tail} `}
+            <span className="pw-hl" suppressHydrationWarning>
+              {head.hl}
             </span>
           </span>
         </p>
         <p id="pw-body" className="sr-only">
           {config.body}
         </p>
-        <div className="pw-art pw-c">
-          <WelcomeArt />
-        </div>
         <div className="pw-actions">
           <button type="button" onClick={() => leave("start")} className="pw-cta pw-primary pw-d" style={stagger(0)}>
-            <Rocket aria-hidden="true" />
             {config.button}
           </button>
           <button type="button" onClick={() => leave("connect")} className="pw-cta pw-ghost pw-d" style={stagger(1)}>
-            <Link2 aria-hidden="true" />
             {config.connect}
           </button>
           <button type="button" onClick={() => leave("tour")} className="pw-cta pw-ghost pw-d" style={stagger(2)}>
-            <PlayCircle aria-hidden="true" />
             {config.tour}
           </button>
           <button type="button" onClick={() => leave("skip")} className="pw-link pw-d" style={stagger(3)}>
