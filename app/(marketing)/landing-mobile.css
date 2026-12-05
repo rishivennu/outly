@@ -1,30 +1,12 @@
 /* R1395 landing mobile: the landing page's phone density pass (user 12-05: less scrolling on a phone, every section,
    claim and call to action kept). Loaded by the landing page only (app/(marketing)/page.tsx) and scoped under .lp-panel
    (the landing's own sheets), so no other page and nothing from 768px up changes. Spacing and layout only: every
-   motion stays where it was (ScrollScenes, the reveal engine, hscroll), and nothing here sets a transform or a
-   transition. Two widths: under 768px (where ScrollScenes stops driving galleries with the page scroll) the swipe rows;
-   under 640px (where the sections' sm: spacing starts) the tighter spacing. */
-
-@media (max-width: 767px) {
-  /* The galleries (What you get, Try it, Pricing) and the growth cards as native swipe rows that run to the screen
-     edges. The box keeps clipping (it is the scroller), with room below for a card that is still growing in. */
-  .lp-panel .hs-box { margin-inline: -32px; padding-inline: 32px; scroll-padding-inline: 32px; padding-bottom: 30px; margin-bottom: -16px; scrollbar-width: none; }
-  .lp-panel .hs-box::-webkit-scrollbar { display: none; }
-  .lp-panel .price-hs .hs-box { padding-bottom: 72px; margin-bottom: -58px; }
-  .lp-panel .hs-hint, .lp-panel .ge-swipe-hint { display: block; margin-top: 10px; font-size: 13px; color: hsl(var(--muted-foreground)); }
-
-  .lp-panel .ge-list { display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
-    margin-inline: -32px; padding: 4px 32px 16px; scroll-padding-inline: 32px; scrollbar-width: none; }
-  .lp-panel .ge-list::-webkit-scrollbar { display: none; }
-  .lp-panel .ge-list > .ge-item { flex: none; width: min(380px, 84vw); scroll-snap-align: start; }
-  .lp-panel .ge-list .ge-card > :last-child { margin-top: auto; }
-  .lp-panel .ge-list:focus-visible { outline: 3px solid hsl(var(--foreground)); outline-offset: 2px; border-radius: 12px; }
-}
+   motion stays where it was (ScrollScenes, the reveal engine, the scroll-driven galleries), and nothing here sets a
+   transform or a transition, and nothing here makes a manual swipe row (user 12-05: no manual swipe; the galleries
+   keep their scroll-driven row, lib/motion/hscroll.ts, and this file never touches .hs-box). Under 640px, where the
+   sections' sm: spacing starts. */
 
 @media (max-width: 639px) {
-  .lp-panel .hs-box { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
-  .lp-panel .ge-list { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
-
   /* Sections: 48px above and below instead of 64, section heads a little closer to what they introduce. */
   .lp-panel > section[id]:not(#join) { padding-top: 48px; padding-bottom: 48px; }
   .lp-panel .rv-head > .rv-eyebrow { margin-bottom: 16px; }
@@ -56,10 +38,10 @@
   /* What you get, Try it: the row a little closer to its head. */
   .lp-panel #features .hs { margin-top: 32px; }
 
-  /* Growth engine: the loop and the card row closer to the head. */
+  /* Growth engine: the loop and the card stack closer to the head. */
   .lp-panel #growth .ge-loop { margin-top: 32px; }
   .lp-panel #growth .ge-note { margin-top: 20px; }
-  .lp-panel #growth .ge-list { margin-top: 28px; }
+  .lp-panel #growth .ge-scrolly > ul { margin-top: 28px; }
   .lp-panel #growth .ge-card { padding: 20px; gap: 20px; }
 
   /* Why it feels different: closer columns and points. */
