@@ -49,11 +49,12 @@ describe("landing mobile (R1395)", () => {
       expect(page).toContain(s);
   });
 
-  test("the phone CSS only applies under 640px and on the landing's own sheets", () => {
+  test("the phone CSS only applies under 768px and on the landing's own sheets", () => {
     const top = blocks(css);
-    expect(top.map(([h]) => h)).toEqual(["@media (max-width: 639px)"]);
+    // the spacing pass under 640px, then R1397's card-stack board (only while a list is data-stk)
+    expect(top.map(([h]) => h)).toEqual(["@media (max-width: 639px)", "@media (max-width: 767px)"]);
     for (const [head, body] of top) {
-      expect(head).toBe("@media (max-width: 639px)");
+      expect(["@media (max-width: 639px)", "@media (max-width: 767px)"]).toContain(head);
       for (const [sel] of blocks(body)) for (const one of sel.split(",")) expect(one.trim().startsWith(".lp-panel")).toBe(true);
     }
     expect(css).toContain("/* end R1395 landing mobile */");
@@ -82,7 +83,7 @@ describe("landing mobile (R1395)", () => {
     const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(rules).not.toMatch(/\.hs-(box|hint|track)\b/);
     expect(rules).not.toContain("data-hs-swipe");
-    expect(rules).not.toMatch(/overflow(-x)?\s*:|scroll-snap/);
+    expect(rules).not.toMatch(/overflow(-x)?\s*:\s*(auto|scroll)|scroll-snap/);
     // The growth loop's own step hints are .ge-hint (GrowthEngine, GrowthLoop, globals.css): the phone CSS never names them.
     expect(css).not.toMatch(/\.ge-hint\b/);
   });

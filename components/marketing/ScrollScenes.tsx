@@ -8,6 +8,7 @@ import { whenLenis } from "./SmoothScroll";
 import { GSAP_EASE, sec as secs } from "@/lib/motion/tokens";
 import { stackPanels, type PanelHold } from "@/lib/motion/panels";
 import { hscroll } from "@/lib/motion/hscroll";
+import { stackCards, type CardStack } from "@/lib/motion/stack";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -28,6 +29,8 @@ gsap.registerPlugin(ScrollTrigger);
  *      (the hold replaces their own pin: ScrollTrigger cannot nest pins).
  *  10. Horizontal galleries (1183, user 11-17, the GSAP "horizontal scrolling gallery" demo): What you get, Try it and
  *      Pricing (R1196) hold their sheet while the scroll drives the card row sideways (lib/motion/hscroll.ts), then sink like the rest.
+ *  11. Card stacks (R1397, phones): Why Outlly, How it works and Growth engine deal their cards into a pile on the page's
+ *      own scroll (sticky, lib/motion/stack.ts); each covered card eases back, time-based.
  *   8. Parallax (1064): decorative layers marked data-parallax="px" drift against the scroll, a few dozen px at
  *      most. The one scroll-linked effect left (parallax is position by definition), smoothed so it never jerks.
  *      Below lg, How it works fills a thin line along each step once it comes up.
@@ -258,9 +261,28 @@ export function ScrollScenes() {
         else ownPins.push(g.pin);
       }
 
+      // 11. Card stacks (R1397, user 12-05): on phones the cards of Why Outlly, How it works and Growth engine had no
+      //     scroll motion of their own. Each now sticks under the header and the next slides up over it, on the page's
+      //     own scroll (lib/motion/stack.ts); a covered card eases back, time-based. Only where the cards are one column
+      //     and fit the screen. Built before the panel stack, which measures the room a list adds to its sheet.
+      const cardStacks: CardStack[] = [];
+      if (!wide) {
+        for (const [listSel, itemSel] of [["#why-outlly .usp-grid", ".usp-card"], ["#how ol", ".how-step"], ["#growth .ge-scrolly > ul", ".ge-item"]]) {
+          const list = main.querySelector<HTMLElement>(listSel);
+          if (!list) continue;
+          const sheet = panelOf(list);
+          const items = Array.from(list.children).filter((c): c is HTMLElement => c instanceof HTMLElement && c.matches(itemSel));
+          const s = stackCards(list, items, sheet && pinned.has(sheet) ? sheet : null);
+          if (!s) continue;
+          cardStacks.push(s);
+          undo.push(s.kill);
+        }
+      }
+
       // 9. Pinned panels, in page order, after the holds above and before every entrance below.
       if (stack) undo.push(stackPanels(panels, holds));
       ownPins.forEach((pin) => pin());
+      cardStacks.forEach((s) => s.arm({ duration: secs("section"), ease: EASE }));
 
       // 8. Parallax: the one scroll-linked effect (it IS the scroll position, both ways), smoothed by a short lag
       //    so a flick glides instead of jerking. Decorative only; nothing readable depends on where it is.
