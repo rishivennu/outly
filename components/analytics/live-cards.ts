@@ -1,10 +1,10 @@
 /**
  * R1383: what each "Live from your accounts" card shows, kept free of React so it can be tested on its own.
  * Every number is read from what the platform answered; one it does not report stays null and the card says
- * "Not available", never 0.
+ * "Not available", never 0. R1390: the layout is the 1140 bento again (bentoSpans), with the same data rules.
  */
-import type { Platform } from "@/lib/domain";
-import type { Headline, PlatformDashboard } from "@/lib/live/types";
+import { PLATFORMS, type Platform } from "@/lib/domain";
+import type { Headline, PlatformDashboard, Series } from "@/lib/live/types";
 import type { AccountCard, PlatformSlot } from "@/lib/analytics/cards";
 
 export type LiveTile = { key: string; platform: Platform; card?: AccountCard; slot?: PlatformSlot };
@@ -36,14 +36,32 @@ export function cardStats(d: PlatformDashboard): CardStats {
 export const hasNumber = (h: Headline | null | undefined): h is Headline & { value: number } => !!h && typeof h.value === "number" && Number.isFinite(h.value);
 
 /**
- * What window the views and reach rows cover. Some platforms count the last few posts rather than days
- * (TikTok, X), and their own hint says so; otherwise it is the dashboard's range. Null when neither row has a
- * number, so no window is claimed over rows that hold no data.
+ * R1390: the numbers a card shows, biggest first. The follower or subscriber count leads (with cardStats' fallback to
+ * the profile totals), then the platform's other numbers in its own order. Only numbers the platform gave are listed,
+ * so a blank never takes the place of a real number; a card with none keeps its lead, which reads "Not available".
  */
-export function windowNote(stats: CardStats, rangeDays: number): string | null {
-  if (!hasNumber(stats.views) && !hasNumber(stats.reach)) return null;
-  const hint = stats.views.hint?.trim();
-  return hint && (/^Last \d+ /.test(hint) || / in \d+ days$/.test(hint)) ? hint : `Last ${rangeDays} days`;
+export function cardNumbers(d: PlatformDashboard, n: number): Headline[] {
+  const lead = cardStats(d).followers;
+  const list = [lead, ...d.headline.filter((h) => h.key !== lead.key)];
+  const have = list.filter(hasNumber);
+  return (have.length ? have : [lead]).slice(0, n);
+}
+
+/**
+ * A number's label on a card. Views say what window they cover: the platform's own count when it reports the last
+ * few posts rather than days ("Views, last 20 videos"), else the dashboard's range ("Views, 28 days").
+ */
+export function metricLabel(h: Headline, rangeDays: number): string {
+  if (h.key !== "views") return h.label;
+  const hint = h.hint?.trim();
+  if (hint && /^Last \d+ /.test(hint)) return `${h.label}, ${hint[0].toLowerCase()}${hint.slice(1)}`;
+  return `${h.label}, ${rangeDays} days`;
+}
+
+/** The feature card's trend line: the lead number's own series, else the follower series, else the first with a line to draw. */
+export function trendFor(d: PlatformDashboard, key: string): Series | null {
+  const usable = d.series.filter((s) => s.points.length > 1);
+  return usable.find((s) => s.key === key) ?? usable.find((s) => FOLLOWER_KEYS.includes(s.key)) ?? usable[0] ?? null;
 }
 
 /** A row with no number: the platform's own note when it gave one (YouTube's all-time views), else "Not available". */
@@ -52,10 +70,9 @@ export const missingNote = (h: Headline): string => h.hint?.trim() || "Not avail
 /** A platform the server has no keys for cannot be connected from here, so it gets no Connect action. */
 export const canConnect = (slot: PlatformSlot | undefined): boolean => slot?.status !== "not_configured";
 
-/** A platform with nothing linked: a short line, not the server's setup notes. */
-export function slotNote(slot: PlatformSlot | undefined): string {
-  if (!slot || slot.status === "not_connected") return "Not connected yet";
-  return "Can't connect right now";
+/** A platform with nothing linked: one short line, never the server's setup notes (env names and the like). */
+export function connectLine(name: string, slot: PlatformSlot | undefined): string {
+  return canConnect(slot) ? `Connect your ${name} account to see live numbers here.` : `${name} can't be connected right now.`;
 }
 
 /** The connect flow other Connect buttons use: straight to the platform when it signs in with OAuth, else Accounts. */
@@ -82,7 +99,8 @@ export function splitTiles(opts: {
   focusPlatform?: Platform | null;
 }): { on: LiveTile[]; off: LiveTile[] } {
   const { cards, slots, live, connected, focus, focusPlatform } = opts;
-  const order = (p: Platform) => live.indexOf(p);
+  /* An account on a platform the studio no longer offers still gets its card, after the offered ones (never first). */
+  const order = (p: Platform) => { const i = live.indexOf(p); return i < 0 ? live.length + PLATFORMS.indexOf(p) : i; };
   if (cards === null) {
     if (focus && focusPlatform) return { on: [{ key: `wait:${focus}`, platform: focusPlatform }], off: [] };
     return {
@@ -100,4 +118,43 @@ export function splitTiles(opts: {
     .map((s) => ({ key: `slot:${s.platform}`, platform: s.platform, slot: s }));
   const picked = focus ? on.filter((t) => t.card?.accountId === focus) : [];
   return picked.length ? { on: picked, off: [] } : { on, off };
+}
+
+/**
+ * R1391: on a phone (the section under 560px) a platform with nothing linked is a slim pill, not a card: logo, name,
+ * "Not connected" and Connect on one row. Never the feature (a section of nothing but slots keeps one real card) and
+ * never a "wait:" place, which is an account still loading.
+ */
+export const pillOnPhone = (t: LiveTile, i: number): boolean => i > 0 && !t.card && !t.key.startsWith("wait:");
+
+/** With the pills a full row each on a phone, the account cards pair up on their own: an odd last one takes the row. */
+export const loneOnPhone = (i: number, onCount: number): boolean => i > 0 && i === onCount - 1 && (onCount - 1) % 2 === 1;
+
+/** span and tall place a card in the four-column bento; wide = it takes the full row in the two-column layout. */
+export type BentoSpan = { span: 1 | 2 | 4; tall: boolean; wide: boolean };
+
+/**
+ * R1390: where each card after the feature sits (the 1140 bento, restored). On a wide section the grid has four
+ * columns and the feature takes two columns and two rows. The next four cards fill the 2x2 beside it; anything after
+ * runs in rows of four, and the last row stretches so no gap is left (two left over = two halves, one = the full row).
+ * Fewer than four: one card fills the right half (tall), two stack there, three are one wide over two halves.
+ * In the two-column layout every card is a half and they pair up (TikTok beside Threads), as 1140 had it; only an odd
+ * last card takes the full row, so no row is left half empty.
+ */
+export function bentoSpans(m: number): BentoSpan[] {
+  const s = (span: 1 | 2 | 4, tall = false) => ({ span, tall });
+  if (m <= 0) return [];
+  let out: { span: 1 | 2 | 4; tall: boolean }[];
+  if (m === 1) out = [s(2, true)];
+  else if (m === 2) out = [s(2), s(2)];
+  else if (m === 3) out = [s(2), s(1), s(1)];
+  else {
+    out = [s(1), s(1), s(1), s(1)];
+    const r = m - 4, last = r % 4 || 4;
+    for (let j = 0; j < r; j++) {
+      const k = j - (r - last);
+      out.push(k < 0 || last === 4 ? s(1) : last === 1 ? s(4) : last === 2 ? s(2) : s(k === 0 ? 2 : 1));
+    }
+  }
+  return out.map((x, j) => ({ ...x, wide: m % 2 === 1 && j === m - 1 }));
 }

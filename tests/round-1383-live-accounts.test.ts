@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { canConnect, cardStats, connectHref, dashboardHref, hasNumber, missingNote, okDash, slotNote, splitTiles, windowNote } from "../components/analytics/live-cards";
+import { canConnect, cardStats, connectHref, connectLine, dashboardHref, hasNumber, missingNote, okDash, splitTiles } from "../components/analytics/live-cards";
 import type { AccountCard, PlatformSlot } from "../lib/analytics/cards";
 import type { Headline, PlatformDashboard } from "../lib/live/types";
 
@@ -86,15 +86,6 @@ describe("card numbers", () => {
     expect(cardStats(dash({ totals: { followers: null, posts: null, views: null } })).followers.value).toBeNull();
   });
 
-  test("the views window says what the platform counted, and is never claimed over rows with no data", () => {
-    const st = (views: Headline, reach: Headline | null = null) => ({ followers: { key: "followers", label: "Followers", value: 1 }, views, reach });
-    expect(windowNote(st({ key: "views", label: "Views", value: 1 }), 28)).toBe("Last 28 days");
-    expect(windowNote(st({ key: "views", label: "Views", value: 1, hint: "Last 20 videos" }), 28)).toBe("Last 20 videos");
-    expect(windowNote(st({ key: "views", label: "Reel plays", value: 1, hint: "3 Reels in 28 days" }), 28)).toBe("3 Reels in 28 days");
-    expect(windowNote(st({ key: "views", label: "Views", value: null, hint: "1,000 all-time" }), 28)).toBeNull();
-    expect(windowNote(st({ key: "views", label: "Views", value: null }, { key: "reach", label: "Reach", value: 5 }), 28)).toBe("Last 28 days");
-  });
-
   test("a row with no number shows the platform's own note, else Not available", () => {
     expect(missingNote({ key: "views", label: "Views", value: null, hint: "1,000 all-time" })).toBe("1,000 all-time");
     expect(missingNote({ key: "views", label: "Views", value: null })).toBe("Not available");
@@ -156,18 +147,17 @@ describe("tiles", () => {
     expect(connectHref("youtube", slot("youtube", { connect: { oauth: true, token: false } }))).toBe("/api/accounts/youtube/connect?returnTo=/analytics");
     expect(connectHref("x", slot("x"))).toBe("/accounts");
     expect(connectHref("x", undefined)).toBe("/accounts");
-    expect(slotNote(slot("x"))).toBe("Not connected yet");
-    expect(slotNote(slot("x", { status: "not_configured", message: "needs X_CLIENT_ID" }))).not.toContain("CLIENT_ID");
+    // R1390: the connect line replaced the short note; it still never shows the server's setup notes.
+    expect(connectLine("X", slot("x"))).toBe("Connect your X account to see live numbers here.");
+    expect(connectLine("X", slot("x", { status: "not_configured", message: "needs X_CLIENT_ID" }))).not.toContain("CLIENT_ID");
   });
 });
 
 describe("card layout and behaviour", () => {
-  test("compact grids: 1 column on phones, 2 from 460px, 3 on desktop; disconnected cards smaller", () => {
-    expect(live).toContain('className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2 lg:grid-cols-3"');
-    expect(live).toContain('"grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4"');
-    expect(live).toContain("border border-dashed border-border");
+  test("R1390 replaced the flat grid with the 1140 bento again (tests/round-1390-live-bento.test.ts); nothing scrolls sideways", () => {
+    expect(live).toContain('className="lv-grid mt-5"');
+    expect(live).not.toContain("lg:grid-cols-3");
     expect(live).not.toContain("blur-2xl");
-    expect(live).not.toContain("min-h-[280px]");
     expect(live).not.toContain("overflow-x-auto");
   });
 
@@ -184,13 +174,14 @@ describe("card layout and behaviour", () => {
 
   test("controls are big enough to tap and show a focus ring", () => {
     expect(live).toContain("min-w-[44px] touch:h-11");
-    const action = live.slice(live.indexOf("const action ="));
-    expect(action.slice(0, 200)).toContain("touch:h-11");
+    // R1390: Connect and Reconnect are the lime Button at size sm, which is 44px tall on touch screens.
+    expect(src("components/ui/button.tsx")).toContain('sm: "h-9 px-3.5 text-[13px] touch:h-11"');
+    expect(live).toContain('<Button asChild size="sm" variant="lime"');
     expect(live).toContain("focus-visible:outline-ring");
   });
 
   test("the sync status gets its own line when Reconnect shows, so it is never squeezed out", () => {
-    expect(live).toContain('<div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">');
+    expect(live).toContain('<div className="relative mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/60 pt-3">');
     expect(live).toContain('needsReconnect && "basis-full"');
   });
 
