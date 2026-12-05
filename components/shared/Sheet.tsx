@@ -7,9 +7,10 @@ import { T, FX } from "@/lib/motion/tokens";
 
 /**
  * One floating surface: bottom sheet on mobile, floating side panel on desktop.
- * Radix handles focus trap, Escape, and aria-modal.
+ * Radix handles focus trap, Escape, and aria-modal. `onCloseAutoFocus` (optional, R1380) lets a caller keep
+ * the focus where it moved it on close, instead of back on the trigger.
  */
-export function Sheet({ open, onOpenChange, title, description, children, side = "right", className }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; side?: "right" | "center"; className?: string }) {
+export function Sheet({ open, onOpenChange, title, description, children, side = "right", className, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; side?: "right" | "center"; className?: string; onCloseAutoFocus?: (e: Event) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -18,7 +19,7 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
             <Dialog.Overlay asChild forceMount>
               <motion.div className="fixed inset-0 z-[60] bg-foreground/40 backdrop-blur-[3px]" {...FX.scrim} />
             </Dialog.Overlay>
-            <Dialog.Content asChild forceMount aria-describedby={description ? undefined : undefined}>
+            <Dialog.Content asChild forceMount aria-describedby={description ? undefined : undefined} onCloseAutoFocus={onCloseAutoFocus}>
               <motion.div
                 initial={{ opacity: 0, y: 40 }}
                 animate={{ opacity: 1, y: 0 }}

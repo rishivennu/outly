@@ -3,7 +3,7 @@ import { fmtHandle } from "@/lib/handle";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowDown, ArrowLeft, BarChart3, BellRing, Check, CheckCheck, Clock, Headset, Loader2, Maximize2, Minimize2, PanelRight, Plug, RotateCcw, Send, StickyNote, UserRound, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, BarChart3, BellRing, Check, CheckCheck, Clock, Flag, Headset, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, PanelRight, Plug, RotateCcw, Send, SlidersHorizontal, StickyNote, UserRound, Volume2, VolumeX, X } from "lucide-react";
 import { useToast } from "@/components/shared/Toast";
 import { Card, LoadingState, Pill, STATUS_LABEL, StatusBadge, Tooltip, ago, fmtDate, type Tone } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,9 @@ import { cn } from "@/lib/utils";
 import { onlineLine, publishOnline } from "./online";
 import { refreshPhotos, type WirePhoto } from "@/lib/support/attachments-core";
 import { PhotoGrid, PhotoViewer, photoLinks } from "@/components/support/ChatPhotos";
+import { fillTemplate, suggestGreeting } from "@/lib/support/quick-replies-core";
+import { ClosingMessage, GreetingStrip, QuickRepliesButton, QuickReplyManager, insertAt, templateVars, useDesk, useMedia, useQuickReplies } from "./replies";
+import { ChatMenu } from "./menu";
 
 /**
  * R1184 Live Assist console: the queue, one chat, and who the customer is, side by side on a desk and one at a
@@ -36,6 +39,13 @@ import { PhotoGrid, PhotoViewer, photoLinks } from "@/components/support/ChatPho
  * how-it-is-filed so nothing overflows, the message column keeps day markers and a Latest button, the composer
  * is one growing line pinned above the home bar, and the details drawer is a proper phone dialog (full width,
  * focus kept inside, system back closes it, the page behind it does not scroll, quiet scrollbars).
+ *
+ * R1380 split it into two screens. With no chat open it is the overview: compact counts, who is online, the
+ * availability, sound and alert switches, Reports, and the queue with its filters. Opening a chat turns it into a
+ * chat workspace: a slim status bar, the list (collapsible and resizable on a desk), and the conversation with a
+ * short header (who, status, priority, End conversation, one menu for the rest), the messages, and a minimal
+ * composer with quick replies. The customer's details are a side panel on a wide desk and a drawer elsewhere. On
+ * a phone the chat is its own full screen with a Back to conversations arrow (system back works too).
  */
 
 type QueueData = Awaited<ReturnType<typeof queue>> & { away: boolean; analytics: Awaited<ReturnType<typeof analytics>> | null; vapidPublicKey: string | null; pushDevices: number };
@@ -173,6 +183,10 @@ function Avatar({ name, src, size = 36 }: { name: string; src?: string | null; s
  * line. The label stays first in the markup, so a screen reader still hears "Waiting 1". From sm up each count is
  * the bordered card it was.
  */
+/**
+ * R1380: from sm up the five counts are the same single strip as on a phone, one row of five with hairlines between
+ * (.la-stats), about 52px tall instead of five 72px cards: the overview stays a glance, not a dashboard.
+ */
 function Counter({ label, n, on, onClick, tone }: { label: string; n: number; on: boolean; onClick: () => void; tone?: "warn" }) {
   return (
     <button
@@ -180,18 +194,19 @@ function Counter({ label, n, on, onClick, tone }: { label: string; n: number; on
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        "flex min-h-12 flex-col-reverse items-start justify-center gap-1 rounded-xl px-3 py-1.5 text-left transition-colors sm:h-full sm:min-h-[4.5rem] sm:flex-col sm:justify-between sm:rounded-2xl sm:border sm:px-3.5 sm:py-2.5",
-        on ? "bg-foreground/[0.08] shadow-[inset_0_0_0_1px_hsl(var(--foreground)/0.3)] sm:border-foreground/40 sm:bg-foreground/[0.06] sm:shadow-none" : "sm:border-border/60 [@media(hover:hover)]:hover:bg-foreground/[0.05]",
+        "flex min-h-12 flex-col-reverse items-start justify-center gap-1 rounded-xl px-3 py-1.5 text-left transition-colors sm:h-full sm:min-h-[3.25rem] sm:gap-0.5 sm:px-3.5",
+        on ? "bg-foreground/[0.08] shadow-[inset_0_0_0_1px_hsl(var(--foreground)/0.3)]" : "[@media(hover:hover)]:hover:bg-foreground/[0.05]",
         ring,
       )}
     >
       <span className="text-[11px] font-medium leading-tight text-muted-foreground sm:text-[11.5px]">{label}</span>
-      <span className={cn("font-display text-[1.3rem] font-semibold leading-none tabular-nums sm:text-[1.4rem]", tone === "warn" && n > 0 && "pill-ink-warn")}>{n}</span>
+      <span className={cn("font-display text-[1.3rem] font-semibold leading-none tabular-nums sm:text-[1.2rem]", tone === "warn" && n > 0 && "pill-ink-warn")}>{n}</span>
     </button>
   );
 }
 
-function QueueList({ rows, sel, onPick, now, meId, loading }: { rows: QueueRow[]; sel: string | null; onPick: (id: string) => void; now: number; meId: string; loading: boolean }) {
+/** R1380: `compact` is the list beside an open chat: no email, one line of preview, status and priority only. */
+function QueueList({ rows, sel, onPick, now, meId, loading, compact }: { rows: QueueRow[]; sel: string | null; onPick: (id: string) => void; now: number; meId: string; loading: boolean; compact?: boolean }) {
   if (loading) return <LoadingState label="Loading the queue" className="m-2 bg-transparent" />;
   if (!rows.length)
     return (
@@ -212,7 +227,7 @@ function QueueList({ rows, sel, onPick, now, meId, loading }: { rows: QueueRow[]
               type="button"
               onClick={() => onPick(r.id)}
               aria-current={on ? "true" : undefined}
-              className={cn("flex w-full gap-3 rounded-2xl px-3 py-3 text-left transition-colors", on ? "bg-foreground/[0.07]" : "hover:bg-secondary/60", ring)}
+              className={cn("flex w-full gap-3 rounded-2xl px-3 text-left transition-colors", compact ? "py-2.5" : "py-3", on ? "bg-foreground/[0.07]" : "hover:bg-secondary/60", ring)}
             >
               <span className="relative">
                 <Avatar name={name} src={r.customer?.avatar} />
@@ -228,12 +243,12 @@ function QueueList({ rows, sel, onPick, now, meId, loading }: { rows: QueueRow[]
                   )}
                   <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">{isOpen(r.status) ? fmtDuration(wait) : ago(r.endedAt ?? r.lastMessageAt)}</span>
                 </span>
-                <span className="block truncate text-[11.5px] text-muted-foreground">{r.customer?.email ?? "Account removed"}</span>
-                <span className="mt-1 line-clamp-2 text-[12.5px] leading-snug text-foreground/80">{r.typing ? "Typing a message" : r.preview || "No message yet"}</span>
+                {!compact && <span className="block truncate text-[11.5px] text-muted-foreground">{r.customer?.email ?? "Account removed"}</span>}
+                <span className={cn("mt-1 text-[12.5px] leading-snug text-foreground/80", compact ? "line-clamp-1" : "line-clamp-2")}>{r.typing ? "Typing a message" : r.preview || "No message yet"}</span>
                 <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <StatusBadge status={r.status} label={statusWord(r.status)} />
+                  <StatusBadge status={r.status} label={statusWord(r.status)} size={compact ? "sm" : "md"} />
                   {r.priority !== "normal" && <Pill tone={PRIORITY_TONE[r.priority]}>{PRIORITY_LABEL[r.priority] ?? r.priority}</Pill>}
-                  <Pill>{catWord(r.category)}</Pill>
+                  {!compact && <Pill>{catWord(r.category)}</Pill>}
                   <span className="text-[11px] text-muted-foreground">{r.agentName ? (r.agentId === meId ? "You" : r.agentName) : "Unassigned"}</span>
                 </span>
               </span>
@@ -342,13 +357,21 @@ function dayWord(iso: string) {
 const PHOTO_LABELS = { close: "Close photo", prev: "Previous photo", next: "Next photo", broken: "This photo could not be loaded" };
 const photoAlt = (who: string) => (i: number, n: number) => `Photo from ${who}, ${i} of ${n}`;
 
-function Line({ m, r, customer, onRetry, onPhoto, onRefresh }: { m: Msg; r: Receipt | null; customer: string; onRetry: (m: Msg) => void; onPhoto: (i: number) => void; onRefresh: (ids: string[]) => Promise<void> }) {
+/**
+ * R1380: messages from one sender within a few minutes are one group, so the name shows once and the bubbles sit
+ * close; each bubble keeps its own time, small, in its corner. A message that arrives while the chat is open
+ * rises in (`fresh`, .la-in, off for reduced motion); the history already there on opening does not.
+ */
+const GROUP_MS = 5 * 60_000;
+const sameGroup = (a: Msg | undefined, b: Msg) => !!a && a.role !== "system" && b.role !== "system" && a.role === b.role && (a.author ?? "") === (b.author ?? "") && dayOf(a.at) === dayOf(b.at) && Date.parse(b.at) - Date.parse(a.at) < GROUP_MS;
+
+function Line({ m, r, customer, onRetry, onPhoto, onRefresh, first = true, fresh = false }: { m: Msg; r: Receipt | null; customer: string; onRetry: (m: Msg) => void; onPhoto: (i: number) => void; onRefresh: (ids: string[]) => Promise<void>; first?: boolean; fresh?: boolean }) {
   // Automated lines (joined, handed back, transferred) are the console talking, so they read as a quiet
-  // centred note with a dashed edge, never as anybody's message.
+  // centred note, never as anybody's message.
   if (m.role === "system")
     return (
-      <li className="my-1 flex justify-center">
-        <span className={cn("max-w-[90%] rounded-full border border-dashed border-border/60 bg-secondary/60 px-3 py-1 text-center text-[11.5px] text-muted-foreground", wrapAny)}>
+      <li className={cn("my-1 flex justify-center", fresh && "la-in")}>
+        <span className={cn("max-w-[90%] rounded-full bg-secondary/50 px-3 py-1 text-center text-[11.5px] text-muted-foreground", wrapAny)}>
           {staffSysLine(m.text) ?? m.text} <span aria-hidden>&middot;</span> <time dateTime={m.at}>{time(m.at)}</time>
         </span>
       </li>
@@ -357,20 +380,22 @@ function Line({ m, r, customer, onRetry, onPhoto, onRefresh }: { m: Msg; r: Rece
   const who = m.role === "user" ? customer : m.role === "pip" ? "Pip" : m.author || "Specialist";
   const R = r ? RECEIPT[r] : null;
   return (
-    <li className={cn("flex flex-col gap-1", ours ? "items-end" : "items-start")}>
-      <span className="px-1 text-[11px] text-muted-foreground">
-        {who} <span aria-hidden>&middot;</span> <time dateTime={m.at}>{time(m.at)}</time>
-      </span>
+    <li className={cn("flex flex-col gap-1", ours ? "items-end" : "items-start", !first && "-mt-2", fresh && "la-in")}>
+      {first ? <span className="px-1 text-[11px] font-medium text-muted-foreground">{who}</span> : <span className="sr-only">{who}</span>}
       <div
         className={cn(
           "max-w-[min(85%,38rem)] whitespace-pre-wrap rounded-[18px] px-3.5 py-2 text-[13.5px] leading-relaxed",
           wrapAny,
+          !first && (ours ? "rounded-tr-md" : "rounded-tl-md"),
           m.role === "agent" ? "bg-foreground text-background" : m.role === "pip" ? "border border-border/60 bg-lime/10" : "bg-secondary",
           (m.pending || m.failed) && "opacity-70",
         )}
       >
         {m.photos?.length ? <div className={cn(m.text && "mb-1.5")}><PhotoGrid photos={m.photos} alt={photoAlt(who)} broken={PHOTO_LABELS.broken} onOpen={onPhoto} onRefresh={onRefresh} /></div> : null}
         {m.text}
+        <time dateTime={m.at} className="float-right ml-2.5 mt-1.5 text-[10.5px] leading-none tabular-nums opacity-60">
+          {time(m.at)}
+        </time>
       </div>
       {R &&
         (r === "failed" ? (
@@ -628,6 +653,40 @@ function Details({ d, info, onOpen, onNote }: { d: Detail; info: Info | null; on
 const notifySupported = () => typeof window !== "undefined" && "Notification" in window;
 const SEL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 
+/**
+ * R1380: how this specialist likes the desk laid out, kept in this browser: the list's width (dragged or moved
+ * with the arrow keys), whether the list is folded away beside a chat, and whether the details panel is open.
+ */
+const PREFS_KEY = "outlly:admin:live-layout";
+const Q_MIN = 260;
+const Q_MAX = 460;
+const Q_DEF = 320;
+/** The details panel's width and the least room the chat keeps beside it before the list folds away. */
+const SIDE_W = 340;
+const CHAT_MIN = 520;
+const clampQ = (n: number) => (Number.isFinite(n) ? Math.round(Math.min(Q_MAX, Math.max(Q_MIN, n))) : Q_DEF);
+type Prefs = { q: number; hideQ: boolean; side: boolean };
+function usePrefs() {
+  const [p, setP] = useState<Prefs>({ q: Q_DEF, hideQ: false, side: false });
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as Partial<Prefs> | null;
+      if (v) setP({ q: clampQ(Number(v.q)), hideQ: !!v.hideQ, side: !!v.side });
+    } catch {}
+  }, []);
+  const set = useCallback((patch: Partial<Prefs>, keep = true) => {
+    setP((x) => {
+      const n = { ...x, ...patch };
+      if (keep)
+        try {
+          localStorage.setItem(PREFS_KEY, JSON.stringify(n));
+        } catch {}
+      return n;
+    });
+  }, []);
+  return [p, set] as const;
+}
+
 export function LiveAssistConsole({ me, role }: { me: { id: string; name: string }; role: AdminRole }) {
   const toast = useToast();
   const activity = useActivity();
@@ -666,10 +725,20 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   const [confirm, setConfirm] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [text, setText] = useState("");
-  // The chat can take the whole desk when the queue is not needed; the queue comes back with the same button.
-  const [wide, setWide] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const [sending, setSending] = useState(false);
+  const desk = useDesk();
+  const wideDesk = useMedia("(min-width: 1280px)");
+  const [prefs, setPrefs] = usePrefs();
+  // The filters are open on the overview of a desk and folded beside an open chat or on a phone, until toggled.
+  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
+  // R1380 templates: the manager sheet, the closing message in the End conversation dialog, hidden greetings.
+  const [manage, setManage] = useState(false);
+  const [closeText, setCloseText] = useState("");
+  const [closeFrom, setCloseFrom] = useState<string | null>(null);
+  const [closeSent, setCloseSent] = useState<string | null>(null);
+  const [greetOff, setGreetOff] = useState<Set<string>>(() => new Set());
+  const lastGreet = useRef("");
 
   const selRef = useRef<string | null>(null);
   const cursor = useRef<number | null>(null);
@@ -692,12 +761,25 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   const panelRef = useRef<HTMLDivElement>(null);
   const drawerBack = useRef(false);
   const painted = useRef(false);
+  // Messages already on screen when the chat opened: they do not rise in, only the ones that arrive afterwards.
+  const oldKeys = useRef<Set<string>>(new Set());
+  const chatBack = useRef(false);
+  const dragQ = useRef<{ x: number; w: number } | null>(null);
 
   const pick = useCallback((id: string | null) => {
+    const from = selRef.current;
     setSel(id);
     const u = new URL(window.location.href);
     if (id) u.searchParams.set("s", id);
     else u.searchParams.delete("s");
+    // R1380: on a phone a chat opened from the list is a screen of its own, so it gets its own history entry.
+    if (id && !from && !window.matchMedia("(min-width: 1024px)").matches) {
+      try {
+        window.history.pushState({ ...window.history.state, laChat: true }, "", u.pathname + u.search);
+        chatBack.current = true;
+        return;
+      } catch {}
+    }
     window.history.replaceState(window.history.state, "", u.pathname + u.search);
   }, []);
 
@@ -728,9 +810,10 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     const p = new URLSearchParams({ filter, sort });
     if (cat) p.set("category", cat);
     if (prio) p.set("priority", prio);
-    if (reports) p.set("analytics", String(days));
+    // Reports only show on the overview, so a chat that is open never pays for them on every check-in.
+    if (reports && !sel) p.set("analytics", String(days));
     return p.toString();
-  }, [filter, sort, cat, prio, reports, days]);
+  }, [filter, sort, cat, prio, reports, days, sel]);
   qsRef.current = qs;
 
   /** New requests chime (deduped with the bell by session id) and, when the tab isn't in front, raise a desktop alert. */
@@ -843,6 +926,9 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     setDErr(null);
     setDrawer(false);
     setConfirm(false);
+    setFiltersOpen(null);
+    oldKeys.current = new Set();
+    lastGreet.current = "";
     setText(sel ? (drafts.current.get(sel) ?? "") : "");
     if (!sel) return;
     let stop = false;
@@ -877,8 +963,13 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   const mineActive = !!s && s.status === "active" && mine;
   const canManage = !!s && open && (s.status === "waiting" || mine || isSuper);
   const name = info?.user?.name || q?.items.find((r) => r.id === sel)?.customer?.name || "Customer";
-  // "Wide" only means anything with a chat open: the queue steps aside and the chat takes its width.
-  const wideNow = wide && !!sel;
+  // Folding the list only means anything with a chat open: the chat takes its width.
+  const hideQ = prefs.hideQ && !!sel;
+  const sideOn = prefs.side && !!sel && !!d;
+  const vars = useMemo(
+    () => templateVars({ customerName: info?.user?.name ?? (name === "Customer" ? null : name), customerEmail: info?.user?.email, planName: info ? (info.plan?.name ?? "Free") : null, agentName: me.name }),
+    [info, name, me.name],
+  );
 
   // Keep the newest message in view unless the specialist scrolled up to read: the chat lands at the bottom on
   // the first paint, glides for later messages, and jumps without animating for anyone who asked for less motion.
@@ -887,6 +978,7 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     if (!el || !stick.current) return;
     const glide = painted.current && !reduceMotion();
     el.scrollTo({ top: el.scrollHeight, behavior: glide ? "smooth" : "auto" });
+    if (!painted.current) oldKeys.current = new Set(msgs.map((m) => m.key));
     painted.current = true;
   }, [msgs, d?.typing]);
   const onLogScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -1003,11 +1095,12 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   };
 
   const accept = async () => {
-    const r = await act({ action: "accept" }, "You joined the conversation. The customer can see it.");
+    // The chat shows it (the "joined" line, the composer and the focus there), so no toast sits over the composer.
+    const r = await act({ action: "accept" });
     if (r) setTimeout(() => inputRef.current?.focus(), 50);
   };
   const takeover = async () => {
-    const r = await act({ action: "takeover" }, "You took over this chat.");
+    const r = await act({ action: "takeover" });
     if (r) setTimeout(() => inputRef.current?.focus(), 50);
   };
   const reopen = async () => {
@@ -1016,16 +1109,19 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
   };
   const closeConfirm = useCallback(() => setConfirm(false), []);
 
-  const send = async (retry?: Msg) => {
+  /** `own` is a text from elsewhere (the closing message): it goes out the same way and leaves the composer alone. */
+  const send = async (retry?: Msg, own?: string): Promise<boolean> => {
     const id = sel;
-    const body = (retry ? retry.text : text).trim();
-    if (!id || !body || !mineActive) return;
+    const body = (retry ? retry.text : (own ?? text)).trim();
+    if (!id || !body || !mineActive) return false;
     const cid = retry?.cid ?? newCid();
     if (retry) setMsgs((m) => m.map((x) => (x.cid === cid ? { ...x, pending: true, failed: false } : x)));
     else {
       setMsgs((m) => [...m, { key: `c-${cid}`, cid, pending: true, role: "agent", text: body, author: me.name, at: new Date().toISOString() }]);
-      setText("");
-      drafts.current.delete(id);
+      if (own == null) {
+        setText("");
+        drafts.current.delete(id);
+      }
       stick.current = true;
     }
     typedAt.current = 0;
@@ -1033,10 +1129,12 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     try {
       const r = await call<{ message: WireMsg; duplicate: boolean }>(`/api/admin/live-assist/${encodeURIComponent(id)}`, { action: "send", text: body, cid });
       if (selRef.current === id) setMsgs((m) => mergeLive(m, [r.message], toMsg));
+      return true;
     } catch (e) {
       if (selRef.current === id) setMsgs((m) => m.map((x) => (x.cid === cid ? { ...x, pending: false, failed: true } : x)));
       toast(e instanceof Error ? e.message : "Not sent. Try again.", "error");
       if (e instanceof CallError && (e.status === 403 || e.status === 409)) void refresh();
+      return false;
     } finally {
       setSending(false);
     }
@@ -1142,19 +1240,168 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     }
   };
 
+  // R1380 phone: an open chat is its own screen over the page and its tab bar. Opening it from the list added a
+  // history entry (pick), so the arrow in its header and the system back button both bring the list back.
+  const phoneChat = !!sel && !desk;
+  const backToList = () => {
+    if (chatBack.current) {
+      chatBack.current = false;
+      try {
+        window.history.back();
+        return;
+      } catch {}
+    }
+    pick(null);
+  };
+  useEffect(() => {
+    const pop = () => {
+      if (!selRef.current || new URL(window.location.href).searchParams.get("s")) return;
+      chatBack.current = false;
+      setSel(null);
+    };
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
+  // While it is open the page under it stays still, and with the keyboard up the screen shrinks to the part that
+  // is still visible, so the composer sits right above the keys instead of under them.
+  const [vp, setVp] = useState<{ top: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!phoneChat) return setVp(null);
+    const root = document.documentElement;
+    const was = root.style.overflow;
+    root.style.overflow = "hidden";
+    const vv = window.visualViewport;
+    const f = () => {
+      if (!vv) return;
+      const keys = window.innerHeight - vv.height;
+      setVp(keys > 80 ? { top: Math.round(vv.offsetTop), h: Math.round(vv.height) } : null);
+    };
+    f();
+    vv?.addEventListener("resize", f);
+    vv?.addEventListener("scroll", f);
+    return () => {
+      vv?.removeEventListener("resize", f);
+      vv?.removeEventListener("scroll", f);
+      root.style.overflow = was;
+    };
+  }, [phoneChat]);
+
+  // R1380 desk: the list beside a chat is resized by dragging its edge or with the arrow keys on it (Home and End
+  // jump to the limits, a double click puts it back), and the width is kept for next time.
+  const onDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    dragQ.current = { x: e.clientX, w: prefs.q };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = dragQ.current;
+    if (g) setPrefs({ q: clampQ(g.w + e.clientX - g.x) }, false);
+  };
+  const onDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = dragQ.current;
+    if (!g) return;
+    dragQ.current = null;
+    setPrefs({ q: clampQ(g.w + e.clientX - g.x) });
+  };
+  const onDragKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 60 : 20;
+    const n = e.key === "ArrowLeft" ? prefs.q - step : e.key === "ArrowRight" ? prefs.q + step : e.key === "Home" ? Q_MIN : e.key === "End" ? Q_MAX : null;
+    if (n == null) return;
+    e.preventDefault();
+    setPrefs({ q: clampQ(n) });
+  };
+  const sidePanel = sideOn && wideDesk;
+  // Three columns only while the chat keeps room to breathe: on a narrower desk the details panel folds the list
+  // away for as long as it is open (the list button brings it back and closes the panel instead).
+  const wsRef = useRef<HTMLDivElement>(null);
+  const [wsW, setWsW] = useState(0);
+  useEffect(() => {
+    const el = wsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setWsW(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const crowded = sidePanel && wsW > 0 && wsW < Math.min(prefs.q, wsW * 0.38) + SIDE_W + CHAT_MIN + 24;
+  const listOff = hideQ || crowded;
+  const toggleDetails = () => {
+    if (wideDesk) setPrefs({ side: !prefs.side });
+    else if (drawer) closeDrawer();
+    else openDrawer();
+  };
+  const showFilters = filtersOpen ?? (!sel && desk);
+  const narrowed = (filter !== "open" ? 1 : 0) + (sort !== "priority" ? 1 : 0) + (cat ? 1 : 0) + (prio ? 1 : 0);
+
+  // R1380 templates. A quick reply lands where the caret is (or replaces the selected words), a greeting fills an
+  // empty composer (or swaps the greeting still sitting there untouched); nothing here ever sends.
+  const { replies } = useQuickReplies();
+  const focusAt = (caret: number) =>
+    requestAnimationFrame(() => {
+      const x = inputRef.current;
+      if (!x) return;
+      x.focus();
+      x.setSelectionRange(caret, caret);
+    });
+  const insertQuick = (t: string) => {
+    const el = inputRef.current;
+    const r = insertAt(text, t, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length);
+    const v = r.text.slice(0, LIVE_MAX_TEXT);
+    onText(v);
+    lastGreet.current = "";
+    focusAt(Math.min(r.caret, v.length));
+  };
+  const pickGreeting = (t: string) => {
+    if (text.trim() && text !== lastGreet.current) return insertQuick(t);
+    const v = t.slice(0, LIVE_MAX_TEXT);
+    onText(v);
+    lastGreet.current = v;
+    focusAt(v.length);
+  };
+  const since = s ? Date.parse(s.acceptedAt ?? s.requestedAt) : 0;
+  const greetOn = !!s && mineActive && !greetOff.has(s.id) && !msgs.some((m) => m.role === "agent" && Date.parse(m.at) >= since);
+  const suggested = greetOn ? suggestGreeting({ waitMs: s?.waitMs, customerWords: msgs.filter((m) => m.role === "user").map((m) => m.text) }) : "";
+
+  // R1380 End conversation: a closing message is offered, edited and sent from the dialog, and only the dialog's
+  // own confirm resolves. The server notes which closing message went out (or that none did) on the resolve.
+  const openEnd = () => {
+    setCloseText("");
+    setCloseFrom(null);
+    setCloseSent(null);
+    setConfirm(true);
+  };
+  const sendClosing = async () => {
+    const t = closeText.trim();
+    if (!t) return;
+    const tpl = closeFrom ? replies.find((r) => r.category === "closing" && r.title === closeFrom) : undefined;
+    const label = tpl && fillTemplate(tpl.text, vars).trim() === t ? tpl.title : "Own message";
+    if (await send(undefined, t)) {
+      setCloseSent(label);
+      setCloseText("");
+      setCloseFrom(null);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-3">
-      {/* The overview. On a phone an open chat owns the whole screen, so these step aside until the back arrow
-          brings them back; on a desk they stay above the three columns. */}
+    <div data-la-root="" data-open={sel ? "" : undefined} className="flex flex-col gap-3">
+      {/* The overview: counts, who is online, the switches, Reports. Beside an open chat on a desk only the slim
+          switch bar stays (with the way back to everything); on a phone the open chat covers it. */}
       <section aria-label="Queue overview" className={cn("flex flex-col gap-2.5", sel && "hidden lg:flex")}>
-        <div className="la-stats grid grid-cols-2 items-stretch max-sm:rounded-2xl max-sm:bg-secondary/70 max-sm:p-1 sm:grid-cols-3 sm:gap-2 lg:grid-cols-5" role="group" aria-label="Queue counts, pick one to filter">
-          <Counter label="Waiting" n={c?.waiting ?? 0} on={filter === "waiting"} onClick={counter("waiting")} tone="warn" />
-          <Counter label="Active" n={c?.active ?? 0} on={filter === "active"} onClick={counter("active")} />
-          <Counter label="Assigned to me" n={c?.mine ?? 0} on={filter === "mine"} onClick={counter("mine")} />
-          <Counter label="Unassigned" n={c?.unassigned ?? 0} on={filter === "unassigned"} onClick={counter("unassigned")} />
-          <Counter label="Resolved today" n={c?.resolvedToday ?? 0} on={filter === "resolved"} onClick={counter("resolved")} />
-        </div>
+        {!sel && (
+          <div className="la-stats grid grid-cols-2 items-stretch rounded-2xl bg-secondary/60 p-1 max-sm:bg-secondary/70 sm:grid-cols-5" role="group" aria-label="Queue counts, pick one to filter">
+            <Counter label="Waiting" n={c?.waiting ?? 0} on={filter === "waiting"} onClick={counter("waiting")} tone="warn" />
+            <Counter label="Active" n={c?.active ?? 0} on={filter === "active"} onClick={counter("active")} />
+            <Counter label="Assigned to me" n={c?.mine ?? 0} on={filter === "mine"} onClick={counter("mine")} />
+            <Counter label="Unassigned" n={c?.unassigned ?? 0} on={filter === "unassigned"} onClick={counter("unassigned")} />
+            <Counter label="Resolved today" n={c?.resolvedToday ?? 0} on={filter === "resolved"} onClick={counter("resolved")} />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
+          {sel && (
+            <Button type="button" variant="ghost" onClick={backToList} className={cn(btnChip, "text-foreground")}>
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+              All conversations
+            </Button>
+          )}
           <p className="hidden min-h-11 min-w-0 items-center gap-2 rounded-full bg-secondary px-3.5 text-[12px] text-muted-foreground sm:inline-flex" aria-live="polite">
             <span className={cn("h-2 w-2 shrink-0 rounded-full", online > 0 ? "bg-success" : "bg-muted-foreground/50")} aria-hidden />
             <span className="truncate">{onlineLine(total < 0 ? null : { online, total })}</span>
@@ -1168,92 +1415,145 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
               {sound ? <Volume2 className="h-4 w-4" aria-hidden /> : <VolumeX className="h-4 w-4" aria-hidden />}
               {sound ? "Sound on" : "Sound off"}
             </Button>
-            {perm === "default" && (
-              <Button type="button" onClick={askAlerts} className={btnChip}>
-                <BellRing className="h-4 w-4" aria-hidden />
-                Desktop alerts
-              </Button>
+            {!sel && (
+              <>
+                {perm === "default" && (
+                  <Button type="button" onClick={askAlerts} className={btnChip}>
+                    <BellRing className="h-4 w-4" aria-hidden />
+                    Desktop alerts
+                  </Button>
+                )}
+                {/* R1207: a real Web Push subscription for this device, so a request reaches the phone with Outlly closed. */}
+                {canPush && (
+                  <Button type="button" aria-pressed={pushHere} disabled={busy === "push" || (!pushHere && !vapid)} onClick={togglePush} className={cn(btnChip, pushHere && "bg-success/20 text-foreground hover:bg-success/30")} title={pushHere ? "This device gets a push notification for every new support request. Tap to turn off." : "Get a push notification on this device for every new support request, even with Outlly closed."}>
+                    {busy === "push" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <BellRing className="h-4 w-4" aria-hidden />}
+                    {pushHere ? "Phone alerts on" : "Phone alerts"}
+                  </Button>
+                )}
+                <Button type="button" onClick={() => setManage(true)} className={btnChip}>
+                  <MessageSquareText className="h-4 w-4" aria-hidden />
+                  Quick replies
+                </Button>
+                <Button type="button" variant={reports ? "primary" : "subtle"} aria-pressed={reports} onClick={() => setReports((x) => !x)} className={btnChip}>
+                  <BarChart3 className="h-4 w-4" aria-hidden />
+                  Reports
+                </Button>
+              </>
             )}
-            {/* R1207: a real Web Push subscription for this device, so a request reaches the phone with Outlly closed. */}
-            {canPush && (
-              <Button type="button" aria-pressed={pushHere} disabled={busy === "push" || (!pushHere && !vapid)} onClick={togglePush} className={cn(btnChip, pushHere && "bg-success/20 text-foreground hover:bg-success/30")} title={pushHere ? "This device gets a push notification for every new support request. Tap to turn off." : "Get a push notification on this device for every new support request, even with Outlly closed."}>
-                {busy === "push" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <BellRing className="h-4 w-4" aria-hidden />}
-                {pushHere ? "Phone alerts on" : "Phone alerts"}
-              </Button>
-            )}
-            <Button type="button" variant={reports ? "primary" : "subtle"} aria-pressed={reports} onClick={() => setReports((x) => !x)} className={btnChip}>
-              <BarChart3 className="h-4 w-4" aria-hidden />
-              Reports
-            </Button>
           </div>
         </div>
       </section>
 
-      {reports && (
-        <div className={cn(sel && "hidden lg:block")}>
-          <Reports data={q?.analytics ?? null} days={days} setDays={setDays} />
-        </div>
-      )}
+      {reports && !sel && <Reports data={q?.analytics ?? null} days={days} setDays={setDays} />}
       {paused && (
-        <Card as="div" role="status" className="rounded-2xl px-4 py-2.5 text-[12.5px] sm:px-4 sm:py-2.5">
+        <Card as="div" role="status" className={cn("rounded-2xl px-4 py-2.5 text-[12.5px] sm:px-4 sm:py-2.5", sel && "hidden lg:block")}>
           Updates paused while nobody was at the console. Move the mouse or press a key and they pick up again.
         </Card>
       )}
 
-      <div
-        className={cn(
-          "grid gap-3 lg:h-[calc(100dvh-21rem)] lg:min-h-[28rem]",
-          wideNow ? "lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(280px,340px)]" : "lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] xl:grid-cols-[minmax(290px,350px)_minmax(0,1fr)_minmax(280px,340px)]",
-        )}
-      >
-        <Card aria-label="Queue" className={cn("flex min-h-[26rem] flex-col overflow-hidden p-0 sm:p-0 lg:min-h-0", sel && "hidden lg:flex", wideNow && "lg:hidden")}>
-          <div className="grid grid-cols-2 gap-2 border-b border-border/60 p-3">
-            <label className={pickLabel}>
-              Show
-              <select value={filter} onChange={(e) => setFilter(e.target.value as QueueFilter)} className={pickField}>
-                {FILTERS.map((f) => (
-                  <option key={f.value} value={f.value}>{f.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className={pickLabel}>
-              Order
-              <select value={sort} onChange={(e) => setSort(e.target.value as QueueSort)} className={pickField}>
-                {SORTS.map((f) => (
-                  <option key={f.value} value={f.value}>{f.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className={pickLabel}>
-              Category
-              <select value={cat} onChange={(e) => setCat(e.target.value)} className={pickField}>
-                <option value="">Any</option>
-                {LIVE_CATEGORIES.map((k) => (
-                  <option key={k} value={k}>{CATEGORY_LABEL[k]}</option>
-                ))}
-              </select>
-            </label>
-            <label className={pickLabel}>
-              Priority
-              <select value={prio} onChange={(e) => setPrio(e.target.value)} className={pickField}>
-                <option value="">Any</option>
-                {LIVE_PRIORITIES.map((k) => (
-                  <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>
-                ))}
-              </select>
-            </label>
+      {/* The workspace. A desk: the list (resizable and foldable beside a chat), the conversation, and the details
+          panel when it is asked for. A phone: the list, or the conversation as its own screen, never both. */}
+      <div ref={wsRef} className={cn("lg:flex lg:min-h-[28rem] lg:gap-3", sel ? "lg:h-[calc(100dvh-9rem)]" : "lg:h-[calc(100dvh-19.5rem)]")}>
+        <Card
+          aria-label="Queue"
+          style={sel && desk && !listOff ? { width: prefs.q } : undefined}
+          className={cn("flex min-h-[26rem] flex-col overflow-hidden p-0 sm:p-0 lg:min-h-0 lg:shrink-0", sel ? (listOff ? "hidden" : "hidden lg:flex lg:w-[320px] lg:max-w-[38%]") : "lg:w-[min(44%,28rem)]")}
+        >
+          <div className="flex min-h-14 shrink-0 items-center gap-1 border-b border-border/60 py-1.5 pl-4 pr-1.5">
+            <h2 className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">
+              {FILTERS.find((f) => f.value === filter)?.label ?? "Conversations"}
+              {q && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{q.items.length}</span>}
+            </h2>
+            <Button type="button" variant="ghost" size="sm" aria-expanded={showFilters} aria-controls="la-filters" onClick={() => setFiltersOpen(!showFilters)} className={cn("min-h-11 gap-1.5 px-3 text-[12.5px]", narrowed > 0 && "text-foreground", ring)}>
+              <SlidersHorizontal className="h-4 w-4" aria-hidden />
+              Filters
+              {narrowed > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-foreground/10 px-1 text-[11px] tabular-nums">{narrowed}</span>}
+            </Button>
+            {sel && (
+              <Tooltip text="Hide the list" side="bottom" className="hidden lg:inline-flex">
+                <Button type="button" size="icon" variant="ghost" onClick={() => setPrefs({ hideQ: true })} aria-label="Hide the conversation list" className={ring}>
+                  <PanelLeftClose className="h-4 w-4" aria-hidden />
+                </Button>
+              </Tooltip>
+            )}
           </div>
+          {showFilters && (
+            <div id="la-filters" className="grid shrink-0 grid-cols-2 gap-2 border-b border-border/60 p-3">
+              <label className={pickLabel}>
+                Show
+                <select value={filter} onChange={(e) => setFilter(e.target.value as QueueFilter)} className={pickField}>
+                  {FILTERS.map((f) => (
+                    <option key={f.value} value={f.value}>{f.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={pickLabel}>
+                Order
+                <select value={sort} onChange={(e) => setSort(e.target.value as QueueSort)} className={pickField}>
+                  {SORTS.map((f) => (
+                    <option key={f.value} value={f.value}>{f.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={pickLabel}>
+                Category
+                <select value={cat} onChange={(e) => setCat(e.target.value)} className={pickField}>
+                  <option value="">Any</option>
+                  {LIVE_CATEGORIES.map((k) => (
+                    <option key={k} value={k}>{CATEGORY_LABEL[k]}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={pickLabel}>
+                Priority
+                <select value={prio} onChange={(e) => setPrio(e.target.value)} className={pickField}>
+                  <option value="">Any</option>
+                  {LIVE_PRIORITIES.map((k) => (
+                    <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
           {qErr && (
             <p role="status" className="flex items-center gap-2 border-b border-border/60 px-4 py-2 text-[12px] text-muted-foreground">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden /> Can&apos;t reach the queue right now. Trying again.
             </p>
           )}
           <div className="la-scroll min-h-0 flex-1 overflow-y-auto">
-            <QueueList rows={q?.items ?? []} sel={sel} onPick={pick} now={now} meId={me.id} loading={!q && !qErr} />
+            <QueueList rows={q?.items ?? []} sel={sel} onPick={pick} now={now} meId={me.id} loading={!q && !qErr} compact={!!sel} />
           </div>
         </Card>
 
-        <Card aria-label="Chat" className={cn("flex h-[calc(100dvh_-_13.5rem_-_var(--admin-bottom-float,0px))] min-h-[24rem] flex-col overflow-hidden p-0 sm:p-0 lg:h-auto lg:min-h-0", !sel && "hidden lg:flex")}>
+        {sel && !listOff && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the conversation list"
+            aria-valuenow={prefs.q}
+            aria-valuemin={Q_MIN}
+            aria-valuemax={Q_MAX}
+            tabIndex={0}
+            onPointerDown={onDragStart}
+            onPointerMove={onDragMove}
+            onPointerUp={onDragEnd}
+            onPointerCancel={onDragEnd}
+            onDoubleClick={() => setPrefs({ q: Q_DEF })}
+            onKeyDown={onDragKey}
+            className={cn("group relative -mx-3 hidden w-3 shrink-0 cursor-col-resize touch-none items-center justify-center rounded-full lg:flex", ring)}
+          >
+            <span className="h-10 w-1 rounded-full bg-foreground/10 transition-colors duration-hover group-hover:bg-foreground/25 group-focus-visible:bg-foreground/25" aria-hidden />
+          </div>
+        )}
+
+        <Card
+          aria-label="Chat"
+          style={phoneChat && vp ? { top: vp.top, height: vp.h, bottom: "auto" } : undefined}
+          className={cn(
+            "la-chat flex min-w-0 flex-col overflow-hidden p-0 sm:p-0 lg:h-auto lg:min-h-0 lg:flex-1",
+            sel ? "max-lg:fixed max-lg:inset-0 max-lg:z-[var(--admin-z-drawer)] max-lg:rounded-none" : "hidden lg:flex",
+          )}
+        >
           {!sel ? (
             <div className="grid flex-1 place-items-center p-8 text-center">
               <div>
@@ -1263,12 +1563,12 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
               </div>
             </div>
           ) : !d || !s ? (
-            <div className="grid flex-1 place-items-center p-8 text-center">
+            <div className="grid flex-1 place-items-center p-8 pt-[max(2rem,var(--sa-t))] text-center">
               {dErr ? (
                 <div>
                   <p className="text-[13.5px] font-semibold">{dErr}</p>
-                  <Button type="button" onClick={() => pick(null)} className={cn(btn, "mt-3")}>
-                    Back to the queue
+                  <Button type="button" onClick={backToList} className={cn(btn, "mt-3")}>
+                    Back to conversations
                   </Button>
                 </div>
               ) : (
@@ -1277,134 +1577,102 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
             </div>
           ) : (
             <>
-              {/* Three rows, in the order a specialist reads them: who this is, what I can do, how it is filed. */}
-              <header className="flex shrink-0 flex-col gap-2.5 border-b border-border/60 p-3">
-                <div className="flex items-center gap-2.5">
-                  <Tooltip text="Back to the queue" side="bottom" className="lg:hidden">
-                    <Button type="button" size="icon" onClick={() => pick(null)} aria-label="Back to the queue" className={cn(btn, iconBtn)}>
-                      <ArrowLeft className="h-4 w-4" aria-hidden />
+              {/* One row: who this is and where the chat stands, End conversation, and one menu for the rest. */}
+              <header className="flex shrink-0 items-center gap-2 border-b border-border/60 px-2 pb-2 pt-[max(0.5rem,var(--sa-t))] sm:gap-2.5 sm:px-3 lg:pt-2">
+                <Tooltip text="Back to conversations" side="bottom" className="lg:hidden">
+                  <Button type="button" size="icon" variant="ghost" onClick={backToList} aria-label="Back to conversations" className={ring}>
+                    <ArrowLeft className="h-[18px] w-[18px]" aria-hidden />
+                  </Button>
+                </Tooltip>
+                {listOff && (
+                  <Tooltip text="Show the list" side="bottom" className="hidden lg:inline-flex">
+                    <Button type="button" size="icon" variant="ghost" onClick={() => setPrefs(crowded ? { hideQ: false, side: false } : { hideQ: false })} aria-label="Show the conversation list" className={ring}>
+                      <PanelLeftOpen className="h-4 w-4" aria-hidden />
                     </Button>
                   </Tooltip>
-                  <Avatar name={name} src={info?.user?.avatar} />
-                  <div className="min-w-0 flex-1">
-                    <h2 className="truncate font-display text-[15px] font-semibold leading-tight">{name}</h2>
-                    <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground">
-                      <span className={d.online ? "text-success-ink" : undefined}>{d.online ? "On the chat now" : "Not on the chat"}</span> <span aria-hidden>&middot;</span> {d.conversation.subject || catWord(s.category)}
-                    </p>
-                  </div>
-                  <StatusBadge status={s.status} label={statusWord(s.status)} className="shrink-0" />
-                  <Tooltip text={wide ? "Show the queue" : "Full width"} side="bottom" className="hidden lg:inline-flex">
-                    <Button type="button" size="icon" onClick={() => setWide((x) => !x)} aria-pressed={wide} aria-label={wide ? "Show the queue" : "Hide the queue and use the full width"} className={cn(btn, iconBtn)}>
-                      {wide ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip text="Customer details" side="bottom" className="xl:hidden">
-                    <Button type="button" size="icon" onClick={openDrawer} aria-label="Customer details" aria-expanded={drawer} className={cn(btn, iconBtn)}>
-                      <PanelRight className="h-4 w-4" aria-hidden />
-                    </Button>
-                  </Tooltip>
-                </div>
-                {dErr && (
-                  <p role="status" className="text-[12px] text-muted-foreground">
-                    {dErr}
-                  </p>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* R1207: one primary action on a waiting chat. It assigns this chat to me, turns Waiting into
-                      Active, and the customer's Pip chat says a specialist joined. */}
-                  {s.status === "waiting" && (!s.agentId || mine) && (
-                    <Button type="button" variant="lime" onClick={accept} disabled={!!busy} className={btn}>
-                      {busy === "accept" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
-                      Join conversation
-                    </Button>
-                  )}
-                  {open && s.agentId && !mine && (
-                    <Button type="button" variant={s.status === "waiting" ? "lime" : "subtle"} onClick={takeover} disabled={!!busy} className={btn}>
-                      Take over
-                    </Button>
-                  )}
-                  {canManage && (
-                    <Button type="button" onClick={() => void act({ action: "return" }, "Handed back to Pip. The customer was told.")} disabled={!!busy} className={btn}>
-                      <RotateCcw className="h-4 w-4" aria-hidden />
-                      Return to Pip
-                    </Button>
-                  )}
-                  {canManage && (
-                    <Button type="button" onClick={() => setConfirm(true)} disabled={!!busy} className={btn}>
-                      <CheckCheck className="h-4 w-4" aria-hidden />
-                      Resolve
-                    </Button>
-                  )}
-                  {!open && !d.conversation.openSessionId && (
-                    <Button type="button" variant="lime" onClick={reopen} disabled={!!busy} className={btn}>
-                      <RotateCcw className="h-4 w-4" aria-hidden />
-                      Reopen
-                    </Button>
-                  )}
-                  {!open && d.conversation.openSessionId && d.conversation.openSessionId !== s.id && (
-                    <Button type="button" onClick={() => pick(d.conversation.openSessionId)} className={btn}>
-                      Open the current chat
-                    </Button>
-                  )}
+                <span className="relative shrink-0">
+                  <Avatar name={name} src={info?.user?.avatar} />
+                  {d.online && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background bg-success" aria-hidden />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate font-display text-[15px] font-semibold leading-tight">{name}</h2>
+                  <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] leading-none text-muted-foreground">
+                    <StatusBadge status={s.status} label={statusWord(s.status)} size="sm" className="shrink-0" />
+                    {s.priority !== "normal" && (
+                      <Pill tone={PRIORITY_TONE[s.priority]} className="h-5 shrink-0 gap-1 px-2">
+                        <Flag className="h-3 w-3" aria-hidden />
+                        {PRIORITY_LABEL[s.priority] ?? s.priority}
+                        <span className="sr-only"> priority</span>
+                      </Pill>
+                    )}
+                    <span className={cn("truncate", d.online && "text-success-ink")}>{d.online ? "On the chat now" : "Not on the chat"}</span>
+                  </p>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {canManage && q && (
-                    <label className={pickLabel}>
-                      {s.status === "active" ? "Transfer to" : "Assign to"}
-                      <select
-                        value=""
-                        disabled={!!busy}
-                        onChange={(e) => e.target.value && void act({ action: s.status === "active" ? "transfer" : "assign", to: e.target.value }, s.status === "active" ? "Transferred. The customer was told who joined." : "Assigned.")}
-                        className={pickField}
-                      >
-                        <option value="">Pick a teammate</option>
-                        {q.agents
-                          .filter((a) => a.id !== s.agentId)
-                          .map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.me ? `${a.name} (me)` : a.name}
-                              {a.online ? "" : a.away ? ", away" : ", offline"}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                  )}
-                  <label className={pickLabel}>
-                    Priority
-                    <select value={s.priority} disabled={!!busy} onChange={(e) => setField("priority", e.target.value, "Priority updated.")} className={pickField}>
-                      {LIVE_PRIORITIES.map((k) => (
-                        <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className={pickLabel}>
-                    Category
-                    <select value={s.category} disabled={!!busy} onChange={(e) => setField("category", e.target.value, "Category updated.")} className={pickField}>
-                      {LIVE_CATEGORIES.map((k) => (
-                        <option key={k} value={k}>{CATEGORY_LABEL[k]}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
+                {canManage && (
+                  <Button type="button" onClick={openEnd} disabled={!!busy} aria-label="End conversation" className={cn(btn, "w-11 shrink-0 px-0 sm:w-auto sm:px-4")}>
+                    <CheckCheck className="h-4 w-4" aria-hidden />
+                    <span className="hidden sm:inline">End conversation</span>
+                  </Button>
+                )}
+                <Tooltip text={sidePanel ? "Hide details" : "Customer details"} side="bottom">
+                  <Button type="button" size="icon" variant="ghost" onClick={toggleDetails} aria-label={sidePanel ? "Hide customer details" : "Customer details"} aria-expanded={sidePanel || drawer} className={cn(ring, sidePanel && "bg-secondary text-foreground")}>
+                    <PanelRight className="h-4 w-4" aria-hidden />
+                  </Button>
+                </Tooltip>
+                <ChatMenu
+                  priority={s.priority}
+                  category={s.category}
+                  busy={!!busy}
+                  onPriority={(v) => setField("priority", v, "Priority updated.")}
+                  onCategory={(v) => setField("category", v, "Category updated.")}
+                  transfer={
+                    canManage && q
+                      ? {
+                          label: s.status === "active" ? "Transfer to" : "Assign to",
+                          agents: q.agents.filter((a) => a.id !== s.agentId),
+                          onPick: (to) => void act({ action: s.status === "active" ? "transfer" : "assign", to }, s.status === "active" ? "Transferred. The customer was told who joined." : "Assigned."),
+                        }
+                      : null
+                  }
+                  onReturn={canManage ? () => void act({ action: "return" }, "Handed back to Pip. The customer was told.") : null}
+                  onManage={() => setManage(true)}
+                  usersHref={info?.user?.email ? `/admin/users?q=${encodeURIComponent(info.user.email)}` : null}
+                  openCurrent={!open && d.conversation.openSessionId && d.conversation.openSessionId !== s.id ? () => pick(d.conversation.openSessionId) : null}
+                />
               </header>
+              {dErr && (
+                <p role="status" className="shrink-0 border-b border-border/60 px-4 py-1.5 text-[12px] text-muted-foreground">
+                  {dErr}
+                </p>
+              )}
 
               {/* The messages. Day markers only appear when the date really turns, and scrolling up to read puts a
                   Latest button in reach instead of yanking the view down under the specialist's eyes. */}
               <div className="relative min-h-0 flex-1">
                 {/* The live region is the scrolling box, not the list: a list that carries role="log" stops being
                     a list for a screen reader, and a box that scrolls has to be reachable by keyboard. */}
-                <div ref={logRef} onScroll={onLogScroll} tabIndex={0} role="log" aria-live="polite" aria-relevant="additions" aria-label={`Messages with ${name}`} className="la-scroll h-full overflow-y-auto px-3 py-4 sm:px-4">
+                <div ref={logRef} onScroll={onLogScroll} tabIndex={0} role="log" aria-live="polite" aria-relevant="additions" aria-label={`Messages with ${name}`} className="la-scroll h-full overflow-y-auto px-3 py-4 sm:px-5">
                   <ol className="flex flex-col gap-3">
                     {msgs.map((m, i) => (
                       <Fragment key={m.key}>
                         {(i === 0 || dayOf(m.at) !== dayOf(msgs[i - 1].at)) && (
-                          <li className="mt-1 flex items-center gap-3 text-[11.5px] font-semibold text-muted-foreground">
-                            <span className="h-px flex-1 bg-border" aria-hidden />
+                          <li className="my-1 flex items-center gap-3 text-[11px] font-medium text-muted-foreground">
+                            <span className="h-px flex-1 bg-border/70" aria-hidden />
                             <time dateTime={m.at}>{dayWord(m.at)}</time>
-                            <span className="h-px flex-1 bg-border" aria-hidden />
+                            <span className="h-px flex-1 bg-border/70" aria-hidden />
                           </li>
                         )}
-                        <Line m={m} customer={name} onRetry={(x) => void send(x)} onPhoto={(k) => setPhotoView({ key: m.key, index: k })} onRefresh={(ids) => refreshLinks(m.key, ids)} r={m.role === "agent" && (m.pending || m.failed || i === lastAgent) ? receipt(m, d.receipts) : null} />
+                        <Line
+                          m={m}
+                          customer={name}
+                          first={i === 0 || !sameGroup(msgs[i - 1], m) || dayOf(m.at) !== dayOf(msgs[i - 1].at)}
+                          fresh={!oldKeys.current.has(m.key) && painted.current}
+                          onRetry={(x) => void send(x)}
+                          onPhoto={(k) => setPhotoView({ key: m.key, index: k })}
+                          onRefresh={(ids) => refreshLinks(m.key, ids)}
+                          r={m.role === "agent" && (m.pending || m.failed || i === lastAgent) ? receipt(m, d.receipts) : null}
+                        />
                       </Fragment>
                     ))}
                   </ol>
@@ -1435,16 +1703,23 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
                 )}
               </div>
 
-              {/* The composer stays one line until the reply needs more, and clears the phone's home bar. */}
-              <footer className="shrink-0 border-t border-border/60 p-3 pb-[max(0.75rem,var(--sa-b))]">
+              {/* The composer: quick replies, one line that grows with the reply, Send. It stays at the foot of the
+                  chat and clears the phone's home bar. Specialists send text only (no attachments). */}
+              <footer className="shrink-0 border-t border-border/60 p-3 pb-[max(0.75rem,var(--sa-b))]" style={vp ? { paddingBottom: "0.75rem" } : undefined}>
+                {mineActive && greetOn && (
+                  <div className="mb-2">
+                    <GreetingStrip vars={vars} suggested={suggested} onPick={pickGreeting} onHide={() => setGreetOff((x) => new Set(x).add(s.id))} />
+                  </div>
+                )}
                 {mineActive ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       void send();
                     }}
-                    className="flex items-end gap-2"
+                    className="flex items-end gap-1.5"
                   >
+                    <QuickRepliesButton vars={vars} onInsert={insertQuick} onManage={() => setManage(true)} />
                     <label htmlFor="la-reply" className="sr-only">
                       Reply to {name}
                     </label>
@@ -1463,7 +1738,7 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
                       rows={1}
                       placeholder="Write a reply"
                       aria-describedby="la-reply-hint"
-                      className={cn(field, "max-h-40 min-h-11 flex-1 resize-none py-3 leading-snug")}
+                      className={cn(field, "max-h-40 min-h-11 flex-1 resize-none rounded-[22px] bg-secondary/40 py-3 leading-snug")}
                     />
                     <Tooltip text="Send">
                       <Button type="submit" variant="lime" size="icon" disabled={!text.trim() || sending} aria-label="Send the reply" className="shrink-0">
@@ -1471,20 +1746,46 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
                       </Button>
                     </Tooltip>
                   </form>
-                ) : null}
-                {mineActive ? (
-                  <p id="la-reply-hint" className="mt-1 hidden text-[11px] text-muted-foreground sm:block">
-                    Enter sends. Shift and Enter adds a line.
-                  </p>
                 ) : (
-                  <p className="text-[12.5px] text-muted-foreground">
-                    {s.status === "waiting"
-                      ? s.agentId && !mine
-                        ? `Assigned to ${s.agentName}. They need to join it, or you can take it over.`
-                        : "Join the conversation to reply. The customer sees that you joined."
-                      : s.status === "active"
-                        ? `${s.agentName || "Another specialist"} has this chat. Take it over to reply.`
-                        : `This chat ended: ${statusWord(s.status).toLowerCase()}. Reopen it to write to the customer again.`}
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                    <p className="min-w-0 flex-1 text-[12.5px] text-muted-foreground">
+                      {s.status === "waiting"
+                        ? s.agentId && !mine
+                          ? `Assigned to ${s.agentName}. They need to join it, or you can take it over.`
+                          : "Join the conversation to reply. The customer sees that you joined."
+                        : s.status === "active"
+                          ? `${s.agentName || "Another specialist"} has this chat. Take it over to reply.`
+                          : `This chat ended: ${statusWord(s.status).toLowerCase()}. Reopen it to write to the customer again.`}
+                    </p>
+                    {/* R1207: one primary action on a waiting chat. It assigns this chat to me, turns Waiting into
+                        Active, and the customer's Pip chat says a specialist joined. */}
+                    {s.status === "waiting" && (!s.agentId || mine) && (
+                      <Button type="button" variant="lime" onClick={accept} disabled={!!busy} className={cn(btn, "shrink-0")}>
+                        {busy === "accept" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
+                        Join conversation
+                      </Button>
+                    )}
+                    {open && s.agentId && !mine && (
+                      <Button type="button" variant={s.status === "waiting" ? "lime" : "subtle"} onClick={takeover} disabled={!!busy} className={cn(btn, "shrink-0")}>
+                        Take over
+                      </Button>
+                    )}
+                    {!open && !d.conversation.openSessionId && (
+                      <Button type="button" variant="lime" onClick={reopen} disabled={!!busy} className={cn(btn, "shrink-0")}>
+                        <RotateCcw className="h-4 w-4" aria-hidden />
+                        Reopen
+                      </Button>
+                    )}
+                    {!open && d.conversation.openSessionId && d.conversation.openSessionId !== s.id && (
+                      <Button type="button" onClick={() => pick(d.conversation.openSessionId)} className={cn(btn, "shrink-0")}>
+                        Open the current chat
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {mineActive && (
+                  <p id="la-reply-hint" className="mt-1 hidden pl-[50px] text-[11px] text-muted-foreground lg:block">
+                    Enter sends. Shift and Enter adds a line.
                   </p>
                 )}
                 {mineActive && text.length > LIVE_MAX_TEXT - 200 && (
@@ -1497,19 +1798,34 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
           )}
         </Card>
 
-        <aside aria-label="Customer details" className="admin-card la-scroll hidden min-h-0 overflow-y-auto rounded-[24px] bg-card xl:block">
-          {d ? <Details d={d} info={info} onOpen={pick} onNote={addNote} /> : <p className="p-5 text-[12.5px] text-muted-foreground">Who the customer is, their plan, platforms and past tickets show here.</p>}
-        </aside>
+        {/* The customer's details as a panel beside the chat on a wide desk, only while it is asked for. */}
+        {sidePanel && d && (
+          <aside aria-labelledby="la-side-t" className="admin-card la-scroll hidden min-h-0 w-[340px] shrink-0 flex-col overflow-hidden rounded-[24px] bg-card xl:flex">
+            <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 py-1.5 pl-4 pr-1.5">
+              <h2 id="la-side-t" className="text-[13.5px] font-semibold">
+                Customer details
+              </h2>
+              <Tooltip text="Hide details" side="bottom">
+                <Button type="button" size="icon" variant="ghost" onClick={() => setPrefs({ side: false })} aria-label="Hide customer details" className={ring}>
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
+              </Tooltip>
+            </div>
+            <div className="la-scroll min-h-0 flex-1 overflow-y-auto">
+              <Details d={d} info={info} onOpen={pick} onNote={addNote} />
+            </div>
+          </aside>
+        )}
       </div>
 
-      {/* Under xl the same details are a dialog: full width on a phone, a card on a tablet, focus kept inside. */}
+      {/* Anywhere else the same details are a dialog: full width on a phone, a card on a tablet, focus kept inside. */}
       {drawer && d && (
-        <div className="fixed inset-0 z-[70] xl:hidden" role="dialog" aria-modal="true" aria-labelledby="la-drawer-t">
+        <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-labelledby="la-drawer-t">
           <div className="absolute inset-0 bg-foreground/35 backdrop-blur-[2px]" onClick={closeDrawer} aria-hidden />
           <div ref={panelRef} tabIndex={-1} onKeyDown={trapTab} className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-border/60 bg-card shadow-2xl outline-none sm:w-[min(94vw,26rem)] sm:rounded-l-[22px]">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 p-3 pt-[max(0.75rem,var(--sa-t))]">
               <h2 id="la-drawer-t" className="truncate font-display text-[15px] font-semibold">
-                Details
+                Customer details
               </h2>
               <Tooltip text="Close" side="bottom">
                 <Button ref={closeRef} type="button" size="icon" onClick={closeDrawer} aria-label="Close details" className={cn(btn, iconBtn)}>
@@ -1527,17 +1843,20 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
       <ConfirmDialog
         open={confirm && !!d}
         onOpenChange={(o) => !o && closeConfirm()}
-        title="Resolve this chat?"
-        body="The customer is told it's resolved and can rate it or start a new chat. Nothing is deleted, and you can reopen it later."
+        title="End this conversation?"
+        body={mineActive ? "Send a closing message if you like, then resolve it. The customer can rate the chat. Nothing is deleted, and you can reopen it." : "The customer is told it's resolved and can rate it. Nothing is deleted, and you can reopen it."}
         confirmLabel="Resolve"
         cancelLabel="Cancel"
         tone="primary"
+        size="wide"
         busy={busy === "resolve"}
+        extra={<ClosingMessage vars={vars} text={closeText} setText={setCloseText} from={closeFrom} setFrom={setCloseFrom} sent={closeSent} canSend={mineActive} onSend={sendClosing} />}
         onConfirm={async () => {
-          await act({ action: "resolve", confirm: true }, "Resolved. The customer can rate the chat.");
+          await act({ action: "resolve", confirm: true, closing: closeSent ?? "none" }, "Resolved. The customer can rate the chat.");
           setConfirm(false);
         }}
       />
+      <QuickReplyManager open={manage} onOpenChange={setManage} />
     </div>
   );
 }

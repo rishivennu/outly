@@ -28,7 +28,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("priority"), priority: z.string().max(20) }),
   z.object({ action: z.literal("category"), category: z.string().max(20) }),
   z.object({ action: z.literal("return") }),
-  z.object({ action: z.literal("resolve"), confirm: z.literal(true) }),
+  // R1380: what closing message went out first (a template name, "Own message" or "none"), kept on the history line.
+  z.object({ action: z.literal("resolve"), confirm: z.literal(true), closing: z.string().max(80).optional() }),
   z.object({ action: z.literal("reopen") }),
 ]);
 
@@ -58,7 +59,7 @@ export const POST = adminRoute<Ctx>("live", async (req, { admin, params }) => {
     case "return":
       return json(await returnToPip(admin, id), h);
     case "resolve":
-      return json(await resolve(admin, id), h);
+      return json(await resolve(admin, id, { closing: b.closing }), h);
     case "reopen":
       return json(await reopenSession(admin, id), h);
   }

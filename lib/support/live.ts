@@ -782,21 +782,28 @@ export async function returnToPip(admin: AdminSession, id: string) {
 }
 
 /** Resolve (the console asks to confirm first). Keeps who and when; the conversation is resolved, never deleted. */
-export async function resolve(admin: AdminSession, id: string) {
+/**
+ * R1380: `closing` names the closing message the specialist sent from the End conversation dialog (a template
+ * name, "Own message"), or "none" when they resolved without one. It goes on the resolve line in the chat history
+ * beside the time and who resolved it. Resolving is still its own confirmed action: a closing message never does it.
+ */
+export async function resolve(admin: AdminSession, id: string, o: { closing?: string | null } = {}) {
   const s = await session(id);
   if (!isOpen(s.status)) throw ENDED();
   mayHandle(admin, s);
   const now = new Date();
+  const closing = (o.closing ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const note = !closing ? "" : closing.toLowerCase() === "none" ? "No closing message sent" : `Closing message: ${closing}`;
   await db.$transaction(async (tx) => {
     const r = await tx.supportSession.updateMany({ where: { id, status: s.status, agentId: s.agentId }, data: { status: "resolved", endedAt: now, endedBy: admin.id, agentTypingAt: null, customerTypingAt: null } });
     if (!r.count) throw CHANGED();
     // The customer's own "email me the transcript" still works afterwards: no transcript went out for this resolve yet.
     await post(tx, s.conversationId, { role: "system", text: sysText(SYS.resolved) }, { mode: "resolved", liveId: null, status: "resolved", resolvedAt: now, sentAt: null, sentTo: null, sendingAt: null });
-    await log(tx, id, "resolve", admin, { fromId: s.agentId });
+    await log(tx, id, "resolve", admin, { fromId: s.agentId, note });
   });
   changed();
   handoffLog("resolve", { sessionId: id, agentId: admin.id, conversationId: s.conversationId });
-  await audit(admin, "resolve", id);
+  await audit(admin, "resolve", id, note);
   return { ok: true };
 }
 

@@ -85,8 +85,11 @@ describe("R1276 admin sweep", () => {
   test("live assist: queue, chat and reports are Cards; the chat clears the phone tab bar", () => {
     const s = read("components/admin/liveassist/LiveAssistConsole.tsx");
     expect(s).toContain('<Card aria-labelledby="la-reports" className="p-4 sm:p-4">');
-    expect(s).toContain('<Card aria-label="Queue"');
-    expect(s).toContain('<Card aria-label="Chat" className={cn("flex h-[calc(100dvh_-_13.5rem_-_var(--admin-bottom-float,0px))]');
+    expect(s).toContain('<Card\n          aria-label="Queue"');
+    // R1380: on a phone the open chat is its own full screen above the tab bar (fixed, inset 0), so it no longer
+    // subtracts the bar from its height; on a desk it fills the workspace row.
+    expect(s).toContain('<Card\n          aria-label="Chat"');
+    expect(s).toContain('sel ? "max-lg:fixed max-lg:inset-0 max-lg:z-[var(--admin-z-drawer)] max-lg:rounded-none" : "hidden lg:flex"');
     expect(s).not.toContain("rounded-[22px] border border-border bg-card");
   });
 

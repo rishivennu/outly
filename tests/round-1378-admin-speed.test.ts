@@ -392,13 +392,17 @@ describe("R1378 Users tab: every panel folds, controls line up", () => {
 describe("R1378 Live Support on a phone", () => {
   const la = read("components/admin/liveassist/LiveAssistConsole.tsx");
   test("five counts in one block: no card borders or gaps under 640px, number over a small label", () => {
-    expect(la).toContain('className="la-stats grid grid-cols-2 items-stretch max-sm:rounded-2xl max-sm:bg-secondary/70 max-sm:p-1 sm:grid-cols-3 sm:gap-2 lg:grid-cols-5"');
+    // R1380: from sm up the strip stays one surface too (five in a row, hairlines from globals.css), no card borders.
+    expect(la).toContain('className="la-stats grid grid-cols-2 items-stretch rounded-2xl bg-secondary/60 p-1 max-sm:bg-secondary/70 sm:grid-cols-5"');
     expect(la).toContain("flex min-h-12 flex-col-reverse items-start justify-center gap-1 rounded-xl px-3 py-1.5");
-    expect(la).toContain("sm:rounded-2xl sm:border");
-    const block = css.slice(css.indexOf(".la-stats > *"), css.indexOf(".la-stats > *") + 1200);
+    expect(la).not.toContain("sm:rounded-2xl sm:border");
+    // R1380 adds an sm-up .la-stats block earlier in globals.css, so the phone block is the one after .la-scroll:hover.
+    const at = css.indexOf(".la-stats > *", css.indexOf(".la-scroll:hover"));
+    expect(at).toBeGreaterThan(-1);
+    const block = css.slice(at, at + 1200);
     expect(block).toContain(".la-stats > :last-child:nth-child(odd)");
     expect(block).toContain("grid-column: 1 / -1");
-    expect(css.slice(0, css.indexOf(".la-stats > *")).lastIndexOf("@media (max-width: 639.98px)")).toBeGreaterThan(css.indexOf(".la-scroll:hover"));
+    expect(css.slice(0, at).lastIndexOf("@media (max-width: 639.98px)")).toBeGreaterThan(css.indexOf(".la-scroll:hover"));
   });
   test("who is online sits beside the heading on a phone, the full-width bar is gone there", () => {
     expect(read("app/admin/(panel)/live-assist/page.tsx")).toContain('aside={<OnlineStatus className="sm:hidden" />}');

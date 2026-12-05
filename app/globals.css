@@ -5049,6 +5049,32 @@ html.dark .admin-root, html.dark .admin-layer { --gb-line: var(--admin-card-line
 .play-i { font-family: var(--font-fraunces), Georgia, serif; font-style: italic; font-weight: 500; font-variation-settings: "SOFT" 60, "WONK" 1; }
 /* end R1287 */
 
+/* R1380 Live Support. From sm up the five counts are one strip as well, a hairline between cells (none beside the
+   picked one). A message that arrives while the chat is open rises in; the templates popover and the chat menu open
+   with a short fade and scale from their trigger. Reduced motion: both appear in place. The phone's full-screen chat
+   is a plain surface, no card shadow. */
+@media (min-width: 640px) {
+  .la-stats > * { position: relative; }
+  .la-stats > :not(:first-child)::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 1px; background: hsl(var(--foreground) / 0.1); }
+  .la-stats > [aria-pressed="true"]::before, .la-stats > [aria-pressed="true"] + *::before { opacity: 0; }
+}
+@keyframes la-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.la-in { animation: la-in 220ms var(--m-ease-out) both; }
+@keyframes la-pop { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+.la-pop[data-state="open"] { transform-origin: var(--radix-popover-content-transform-origin); animation: la-pop 160ms var(--m-ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .la-in, .la-pop[data-state="open"] { animation: none; }
+}
+@media (max-width: 1023.98px) {
+  .la-chat { box-shadow: none; }
+}
+/* On a desk an open chat takes the page: the page title steps out of view (screen readers still have it) and the
+   workspace grows into its room. */
+@media (min-width: 1024px) {
+  header:has(+ [data-la-root][data-open]) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+}
+/* end R1380 */
+
 /* ---------- 1100: Liquid glass on every studio card ----------
    The studio's screen cards wear the same liquid glass as the rail: a cool-to-deep tint, a lit rim on the top-left
    edge with a softer far edge, and a sheen across the top. Cards: .glass panels, the Analytics dashboard's

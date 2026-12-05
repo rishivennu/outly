@@ -44,16 +44,18 @@ describe("1191 the console is a working screen", () => {
   });
 
   test("the counts are an even grid and each card fills its cell", () => {
-    // R1378: same even grid; under 640px it is one shared block (no gaps, no card borders), the cards return from sm up.
-    expect(consoleSrc).toContain('className="la-stats grid grid-cols-2 items-stretch max-sm:rounded-2xl max-sm:bg-secondary/70 max-sm:p-1 sm:grid-cols-3 sm:gap-2 lg:grid-cols-5"');
+    // R1378: under 640px one shared block. R1380: from sm up the same single strip, five in a row (no cards).
+    expect(consoleSrc).toContain('className="la-stats grid grid-cols-2 items-stretch rounded-2xl bg-secondary/60 p-1 max-sm:bg-secondary/70 sm:grid-cols-5"');
     expect(consoleSrc).not.toContain('<div className="flex flex-1 flex-wrap gap-2" role="group"');
     // Counter and Stat stretch, so a two-line label never leaves a short neighbour.
-    expect(consoleSrc).toContain("sm:h-full sm:min-h-[4.5rem]");
+    expect(consoleSrc).toContain("sm:h-full sm:min-h-[3.25rem]");
   });
 
-  test("the chat header is three rows: who, what I can do, how it is filed", () => {
-    expect(consoleSrc).toContain('<div className="grid grid-cols-3 gap-2">');
-    // The old single wrapping line with the selects pushed to the right is gone.
+  test("the chat header is one row; how the chat is filed moved into its menu (R1380)", () => {
+    // R1380 replaced the three header rows: Transfer, Priority and Category live in ChatMenu (menu.tsx), Join and
+    // Reopen sit where the composer will be. The labelled pickers stay for the queue filters.
+    expect(consoleSrc).not.toContain('<div className="grid grid-cols-3 gap-2">');
+    expect(consoleSrc).toContain("<ChatMenu");
     expect(consoleSrc).not.toContain('<span className="ml-auto flex flex-wrap items-center gap-2">');
     expect(consoleSrc).toContain("line-clamp-2");
     expect(consoleSrc).toContain("const pickLabel =");
@@ -130,8 +132,9 @@ describe("1191 nothing behind the screen moved", () => {
     for (const a of ["accept", "takeover", "assign", "transfer", "return", "resolve", "reopen", "note", "priority", "category", "send", "typing", "away"]) {
       expect(consoleSrc).toContain(`"${a}"`);
     }
-    // Resolve is still a confirm, and the server is still the one that decides.
-    expect(consoleSrc).toContain('act({ action: "resolve", confirm: true }');
+    // Resolve is still a confirm, and the server is still the one that decides. R1380 adds which closing
+    // message went out (or "none") to the same call.
+    expect(consoleSrc).toContain('act({ action: "resolve", confirm: true, closing: closeSent ?? "none" }');
   });
 
   test("the touched files keep the house rules: 44px targets, calm motion, no em dash", () => {
