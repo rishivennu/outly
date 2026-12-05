@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, CalendarClock, Check, Gift, Info, Loader2, Repeat, ShieldCheck, WifiOff, X } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, Gift, Info, Loader2, Lock, Repeat, ShieldCheck, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
@@ -30,7 +30,10 @@ import { GUARANTEE_LINE } from "@/lib/billing/guarantee-core";
 import { AutoRenewToggle, CancelReasons, PriceSurvey, UsageExtras, type CancelWhy } from "./PlanExtras";
 import { SavedCardsSection } from "./SavedCards";
 import { QuotaCard, type QuotaView } from "./QuotaCard";
-import { BudgetMeter, CheckoutSummaryView, OfferGate, ReviewForm, TrialCard } from "./OfferCards";
+import { BudgetMeter, CheckoutSummaryView, OfferGate, ReviewForm, TrialCard, payMarks } from "./OfferCards";
+import { NumberTicker } from "@/components/ui/number-ticker";
+import { TidelineCta } from "./TidelineCta";
+import { tideFor } from "@/lib/billing/tide-core";
 import { checkoutSummary, offerLine, type BudgetView, type QuoteView, type TrialView } from "./offer-core";
 import { track } from "@/lib/analytics/track";
 
@@ -205,6 +208,9 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
   const due = props.nextCharge ?? s.date;
   const dueLabel = props.nextCharge ? "Next billing date" : s.key === "paused" ? "Resumes" : s.key === "cancelled" ? "Ends on" : s.key === "expired" ? "Ended on" : s.key === "renewing" ? "Renewal due" : s.key === "gift" ? "Free access until" : paid ? "Paid through" : "Next billing date";
   const planName = current ? current.planName : props.access ? props.access.planName : props.ended ? props.ended.planName : "Free";
+  // R1398: the closing call to action, only on plain Free and only when a Free limit is at least half used.
+  const tide = !current && !props.access ? tideFor(props.meters) : null;
+  const cheapest = plans.filter((p) => p.state === "available" && p.priceMinor > 0).sort((a, b) => a.priceMinor - b.priceMinor)[0];
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-12">
       <header>
@@ -410,12 +416,13 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
                   </div>
                   {(y ? y.was : p.was) ? (
                     <p className="mt-4 flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-[1.7rem] font-semibold tracking-tight tabular">{y ? `${formatMoney(y.priceMinor, y.currency)}/yr` : priceLabel(p)}</span>
+                      <NumberTicker value={y ? `${formatMoney(y.priceMinor, y.currency)}/yr` : priceLabel(p)} className="text-[1.7rem] font-semibold tracking-tight tabular" />
                       <s className="text-sm text-muted-foreground tabular" aria-label={`was ${formatMoney((y ? y.was : p.was)!, y ? y.currency : p.currency)}`}>{formatMoney((y ? y.was : p.was)!, y ? y.currency : p.currency)}</s>
                       <span className="text-[12.5px] font-medium text-lime-ink">{(y ? y.offerLabel : p.offerLabel) ? `Offer: ${(y ? y.offerLabel : p.offerLabel)!.toLowerCase()}, first ${y ? "year" : "month"}` : "Founding price"}</span>
                     </p>
                   ) : (
-                    <p className="mt-4 text-[1.7rem] font-semibold tracking-tight tabular">{y ? `${formatMoney(y.priceMinor, y.currency)}/yr` : priceLabel(p)}</p>
+                    // R1398: the digits roll when Monthly/Yearly switches.
+                    <p className="mt-4 text-[1.7rem] font-semibold tracking-tight tabular"><NumberTicker value={y ? `${formatMoney(y.priceMinor, y.currency)}/yr` : priceLabel(p)} /></p>
                   )}
                   {y && y.save > 0 && <p className="text-[12.5px] font-medium text-lime-ink">Billed yearly, save {y.save}%</p>}
                   {!mine && p.priceMinor > 0 && props.offer && (() => {
@@ -440,7 +447,8 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
                       </details>
                     )}
                   </div>
-                  <div className="mt-6">
+                  {/* R1398: Pip steps aside rather than sit on the button, its terms or the guarantee line. */}
+                  <div className="mt-6" data-pip-avoid>
                     {mine ? (
                       <Button variant="subtle" className="w-full" disabled>Current plan</Button>
                     ) : p.state === "soon" ? (
@@ -489,6 +497,8 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
       <SavedCardsSection className="mt-4" plansHref="#plans" />
       <p className="mt-4 text-[13px] text-muted-foreground">{props.guarantee?.state === "eligible" ? "Charged by mistake, or something else? " : "Charged by mistake, or need a refund after the 30-day guarantee? "}<Link href="/support?topic=Payments" className="font-medium text-foreground underline underline-offset-4">Ask support</Link> and a person will review it.</p>
 
+      {tide && <TidelineCta tide={tide} from={cheapest ? formatMoney(cheapest.priceMinor, cheapest.currency) : null} onPlans={() => toPlans()} />}
+
       <PriceSurvey currency={props.currency} planSlug={currentSlug} />
 
       {(() => {
@@ -503,9 +513,11 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
             confirmLabel="Continue to payment"
             cancelLabel="Go back"
             tone="primary"
+            layout="stack"
+            confirmIcon={<Lock className="h-4 w-4" aria-hidden />}
             busy={!!busy}
             onConfirm={() => summary && void choose(summary, true)}
-            extra={summary && q ? <CheckoutSummaryView s={checkoutSummary(q, summary.name, props.offer?.graceDays ?? 7)} planName={summary.name} /> : null}
+            extra={summary && q ? <CheckoutSummaryView s={checkoutSummary(q, summary.name, props.offer?.graceDays ?? 7)} planName={summary.name} marks={payMarks(props.gateway, q.currency)} /> : null}
           />
         );
       })()}

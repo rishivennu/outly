@@ -261,6 +261,46 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   }, [msgs, fails, ticket.ref, dismissed, conv, resolved, live, hasLive]);
   useEffect(() => setLift(!!document.querySelector('nav[aria-label="Primary"].fixed')), [path]);
 
+  // R1398: on every screen size Pip steps aside while its bubble would sit on something the page marks
+  // data-pip-avoid (a payment receipt, a plan's pay button and its terms), and comes back once that has moved
+  // on. Its home box comes from its fixed right/bottom offsets, so the slide-away transform never skews it.
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [aside, setAside] = useState(false);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (open || !el) return setAside(false);
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      const marks = document.querySelectorAll<HTMLElement>("[data-pip-avoid]");
+      if (!marks.length || !el.offsetWidth) return setAside(false);
+      const cs = getComputedStyle(el);
+      const right = document.documentElement.clientWidth - (parseFloat(cs.right) || 0);
+      const bottom = document.documentElement.clientHeight - (parseFloat(cs.bottom) || 0);
+      const left = right - el.offsetWidth - 8;
+      const top = bottom - el.offsetHeight - 8;
+      let hit = false;
+      marks.forEach((m) => {
+        const r = m.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.left < right + 8 && r.right > left && r.top < bottom + 8 && r.bottom > top) hit = true;
+      });
+      setAside(hit);
+    };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(check); };
+    queue();
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue);
+    // A receipt closing or a plan card's "+3 more" opening moves things without any scroll.
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(queue);
+    ro?.observe(document.body);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", queue);
+      window.removeEventListener("resize", queue);
+      ro?.disconnect();
+    };
+  }, [open, path]);
+
   // Follow new messages only if the reader is already at the bottom (or just sent one).
   useEffect(() => {
     const el = listRef.current;
@@ -1037,7 +1077,7 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   return (
     // 1154 (pc-dock): on a phone Pip steps aside with the tab bar while you scroll down, and the page gets room
     // below its last card so the bubble never sits on top of it (globals.css).
-    <div data-open={open ? "" : undefined} data-lift={lift ? "" : undefined} className={cn(pipFont.variable, "pc pc-dock fixed right-[max(1rem,var(--sa-r))] z-[55] sm:right-[max(1.5rem,var(--sa-r))]", (path.startsWith("/create") || waitTurn) && !open && "hidden", AUTH_SCREEN.test(path) && !open && "max-sm:hidden", lift ? "bottom-[var(--sa-float)] lg:bottom-6" : "bottom-[max(16px,var(--sa-b))] sm:bottom-6")}>
+    <div ref={dockRef} data-open={open ? "" : undefined} data-lift={lift ? "" : undefined} data-aside={aside && !open ? "" : undefined} className={cn(pipFont.variable, "pc pc-dock fixed right-[max(1rem,var(--sa-r))] z-[55] sm:right-[max(1.5rem,var(--sa-r))]", (path.startsWith("/create") || waitTurn) && !open && "hidden", AUTH_SCREEN.test(path) && !open && "max-sm:hidden", lift ? "bottom-[var(--sa-float)] lg:bottom-6" : "bottom-[max(16px,var(--sa-b))] sm:bottom-6")}>
       {open && <div className="pc-scrim fixed inset-0" aria-hidden onClick={close} />}
       {open && (
         <section

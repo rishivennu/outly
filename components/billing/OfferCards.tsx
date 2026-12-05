@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Gauge, Loader2, MessageCircle, Sparkles, Tag } from "lucide-react";
+import { Gauge, Loader2, Lock, MessageCircle, Sparkles, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
@@ -154,22 +154,70 @@ export function ReviewForm({ flagId, open: startOpen = false }: { flagId: string
   );
 }
 
-/** The summary shown before any payment window opens (rendered inside the confirm dialog). */
-export function CheckoutSummaryView({ s, planName }: { s: CheckoutSummary; planName: string }) {
+/** R1398: the payment marks the next screen takes (the same files Settings > Billing shows). */
+const MARKS = {
+  upi: { label: "UPI", src: "/brand/pay/upi.webp", w: 181, h: 64, cls: "h-[18px]" },
+  gpay: { label: "Google Pay", src: "/brand/pay/google-pay.webp", w: 46, h: 40, cls: "h-[20px]" },
+  visa: { label: "Visa", src: "/brand/pay/visa.webp", w: 198, h: 64, cls: "h-[14px]" },
+  mc: { label: "Mastercard", src: "/brand/pay/mastercard.webp", w: 101, h: 64, cls: "h-[20px]" },
+} as const;
+export type PayMark = keyof typeof MARKS;
+/** Razorpay takes UPI only in rupees; any other currency is cards. Other gateways show no marks. */
+export function payMarks(gateway: string, currency: string): PayMark[] {
+  if (gateway !== "razorpay") return [];
+  return currency.toUpperCase() === "INR" ? ["upi", "gpay", "visa", "mc"] : ["visa", "mc"];
+}
+
+/**
+ * The summary shown before any payment window opens (rendered inside the confirm dialog). R1398: laid out like
+ * a checkout card (after 21st.dev's Modern Payment Form): the ways to pay on top, then the order, then the total.
+ * Outlly never takes card or UPI details itself, so the marks are a plain list, not fields or buttons: Razorpay's
+ * own window asks for those next.
+ */
+export function CheckoutSummaryView({ s, planName, marks = [] }: { s: CheckoutSummary; planName: string; marks?: PayMark[] }) {
   return (
-    <dl className="mt-4 divide-y divide-border rounded-2xl bg-secondary/40 px-4 text-sm hairline">
-      <div className="flex items-baseline justify-between gap-3 py-3">
-        <dt className="text-muted-foreground">You pay today</dt>
-        <dd className="text-right font-semibold tabular">{s.amount}</dd>
+    <div className="mt-4">
+      {marks.length > 0 && (
+        <>
+          <p id="pay-ways" className="text-[12.5px] font-medium text-muted-foreground">Pay on the next screen with</p>
+          <ul aria-labelledby="pay-ways" className={cn("mt-2 grid gap-2", marks.length > 2 ? "grid-cols-4" : "grid-cols-2")}>
+            {marks.map((id) => {
+              const m = MARKS[id];
+              return (
+                <li key={id} className="grid h-12 place-items-center rounded-xl bg-white ring-1 ring-black/10">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={m.src} alt={m.label} width={m.w} height={m.h} decoding="async" draggable={false} className={cn("w-auto select-none", m.cls)} />
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      <div className={cn("flex items-center gap-3 text-[12px] font-medium text-muted-foreground", marks.length > 0 ? "my-4" : "mb-2")}>
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        <span>Your order</span>
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
       </div>
-      <div className="flex items-baseline justify-between gap-3 py-3">
-        <dt className="text-muted-foreground">Price</dt>
-        <dd className="text-right font-medium">{s.tier}, {planName}</dd>
-      </div>
-      <div className="py-3">
-        <dt className="text-muted-foreground">Renewal</dt>
-        <dd className="mt-0.5 break-words">{s.renewal}{s.note && <span className="mt-1 block text-[13px] text-muted-foreground">{s.note}</span>}</dd>
-      </div>
-    </dl>
+      <dl className="divide-y divide-border rounded-2xl bg-secondary/40 px-4 text-sm hairline">
+        <div className="flex items-baseline justify-between gap-3 py-3">
+          <dt className="text-muted-foreground">Price</dt>
+          <dd className="text-right font-medium">{s.tier}, {planName}</dd>
+        </div>
+        <div className="py-3">
+          <dt className="text-muted-foreground">Renewal</dt>
+          <dd className="mt-0.5 break-words">{s.renewal}{s.note && <span className="mt-1 block text-[13px] text-muted-foreground">{s.note}</span>}</dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-3.5">
+          <dt className="font-medium">You pay today</dt>
+          <dd className="text-right text-[17px] font-semibold tracking-tight tabular">{s.amount}</dd>
+        </div>
+      </dl>
+      {marks.length > 0 && (
+        <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-snug text-muted-foreground">
+          <Lock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          Razorpay opens next and takes the payment securely. Outlly never sees your card or UPI details.
+        </p>
+      )}
+    </div>
   );
 }

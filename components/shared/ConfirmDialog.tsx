@@ -20,13 +20,17 @@ interface Props {
   size?: "default" | "wide";
   /** Confirm stays off until the caller's precondition holds (e.g. "I checked the preview"). */
   disabled?: boolean;
+  /** R1398 "stack": a checkout look, the confirm button full width with the way back under it. */
+  layout?: "row" | "stack";
+  /** An icon before the confirm label (stack only). */
+  confirmIcon?: React.ReactNode;
 }
 
 /**
  * Small glass confirmation for destructive actions. Radix gives it the focus
  * trap, Escape handling and aria-modal; the cancel button keeps initial focus.
  */
-export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, cancelLabel = "Keep it", busy, tone = "danger", onConfirm, extra, size = "default", disabled = false }: Props) {
+export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, cancelLabel = "Keep it", busy, tone = "danger", onConfirm, extra, size = "default", disabled = false, layout = "row", confirmIcon }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -50,16 +54,30 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, c
                   <Dialog.Title className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</Dialog.Title>
                   <Dialog.Description className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{body}</Dialog.Description>
                   {extra}
-                  <div className="mt-6 flex flex-wrap-reverse gap-2">
-                    <Dialog.Close asChild>
-                      <Button variant="ghost" className="min-w-[8rem] flex-1" autoFocus>
-                        {cancelLabel}
+                  {layout === "stack" ? (
+                    <div className="mt-5 grid gap-1.5">
+                      <Button variant={tone} className="h-12 w-full text-[15px]" onClick={onConfirm} disabled={busy || disabled}>
+                        {!busy && confirmIcon}
+                        {busy ? "Working…" : confirmLabel}
                       </Button>
-                    </Dialog.Close>
-                    <Button variant={tone} className="min-w-[8rem] flex-1" onClick={onConfirm} disabled={busy || disabled}>
-                      {busy ? "Working…" : confirmLabel}
-                    </Button>
-                  </div>
+                      <Dialog.Close asChild>
+                        <Button variant="ghost" className="w-full" autoFocus>
+                          {cancelLabel}
+                        </Button>
+                      </Dialog.Close>
+                    </div>
+                  ) : (
+                    <div className="mt-6 flex flex-wrap-reverse gap-2">
+                      <Dialog.Close asChild>
+                        <Button variant="ghost" className="min-w-[8rem] flex-1" autoFocus>
+                          {cancelLabel}
+                        </Button>
+                      </Dialog.Close>
+                      <Button variant={tone} className="min-w-[8rem] flex-1" onClick={onConfirm} disabled={busy || disabled}>
+                        {busy ? "Working…" : confirmLabel}
+                      </Button>
+                    </div>
+                  )}
                 </motion.div>
               </div>
             </Dialog.Content>

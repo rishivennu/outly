@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/billing/money";
 import { HISTORY_LABEL, meterPct, meterText, meterTone, type BillingStatus, type HistoryRow, type MeterView, type MethodKind } from "@/lib/billing/overview-core";
 import type { PaymentMethodInfo } from "@/lib/billing/payment-method";
 import { cn } from "@/lib/utils";
+import { AnimatedList } from "@/components/ui/animated-list";
 
 export const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -274,22 +275,23 @@ export function BillingHistory({ rows, email, cachedAt }: { rows: HistoryRow[]; 
                 <th scope="col" className="pb-2 text-right font-medium"><span className="sr-only">Download</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
-              {shown.map((r) => (
-                <tr key={r.id} className="align-middle">
+            {/* R1398: the rows arrive one at a time, newest on top, the first time the table scrolls into view. */}
+            <AnimatedList as="tbody" itemAs="tr" className="divide-y divide-border" itemClassName="align-middle" items={shown} keyOf={(r) => r.id}>
+              {(r) => (
+                <>
                   <td className="py-3 pr-3 font-mono text-[12.5px]">{r.number ?? "Not issued"}</td>
                   <td className="py-3 pr-3 whitespace-nowrap tabular text-muted-foreground">{day(r.date)}</td>
                   <td className="py-3 pr-3"><span className="line-clamp-1">{r.plan}</span>{r.note && <span className="block text-[12px] text-muted-foreground">{r.note}</span>}</td>
                   <td className={cn("py-3 text-right font-semibold whitespace-nowrap tabular", r.status === "refunded" && "text-muted-foreground line-through")}>{formatMoney(r.amountMinor, r.currency)}</td>
                   <td className="py-3 pl-4"><span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", PILL[r.status])}>{HISTORY_LABEL[r.status]}</span></td>
                   <td className="py-3 pl-3 text-right"><Downloads r={r} /></td>
-                </tr>
-              ))}
-            </tbody>
+                </>
+              )}
+            </AnimatedList>
           </table>
-          <ul className="mt-3 divide-y divide-border sm:hidden">
-            {shown.map((r) => (
-              <li key={r.id} className="py-3">
+          <AnimatedList className="mt-3 divide-y divide-border sm:hidden" itemClassName="py-3" items={shown} keyOf={(r) => r.id}>
+            {(r) => (
+              <>
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate text-[14px] font-medium">{r.plan}</span>
                   <span className={cn("shrink-0 font-semibold tabular", r.status === "refunded" && "text-muted-foreground line-through")}>{formatMoney(r.amountMinor, r.currency)}</span>
@@ -301,9 +303,9 @@ export function BillingHistory({ rows, email, cachedAt }: { rows: HistoryRow[]; 
                 </div>
                 {r.note && <p className="mt-1 text-[12px] text-muted-foreground">{r.note}</p>}
                 {r.number && <div className="mt-2 flex"><Downloads r={r} /></div>}
-              </li>
-            ))}
-          </ul>
+              </>
+            )}
+          </AnimatedList>
           {rows.length > 8 && (
             <Button variant="ghost" className="mt-2 w-full" onClick={() => setAll((v) => !v)} aria-expanded={all}>{all ? "Show fewer" : `Show all ${rows.length}`}</Button>
           )}

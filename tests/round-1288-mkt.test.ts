@@ -69,7 +69,7 @@ describe("R1288 auth", () => {
     expect(auth).toContain("const go = () => {\n    setSignedIn(true);");
     expect(auth).not.toContain('from "@/components/ui/button"');
   });
-  test("the code boxes pop per digit and shake on a wrong code; AuthForm keeps its own shake", () => {
+  test("the code boxes animate each digit and shake on a wrong code; AuthForm keeps its own shake", () => {
     const boxes = read("components/auth/OtpBoxes.tsx");
     expect(boxes).toContain('import { OtpCell, OtpGroup } from "@/components/ui/easy/OtpInput";');
     expect(boxes).toContain("<OtpGroup invalid={invalid} shake={shake} aria-label={label} aria-describedby={describedBy}");
@@ -78,7 +78,8 @@ describe("R1288 auth", () => {
     expect(boxes).toContain('inputMode="numeric"');
     expect(auth).toContain("invalid={!!error}\n                shake={false}");
     const otp = read("components/ui/easy/OtpInput.tsx");
-    expect(otp).toContain("scale: [1, 1.12, 1]");
+    // R1398: the digit (not the box) rises in out of a blur, after Charcoal UI's OTP Input.
+    expect(otp).toContain('filter: "blur(4px)"');
     expect(otp).toContain("x: [0, ...SHAKE_X]");
     expect(otp).toContain("if (!shake || calm || !invalid || before) return;");
   });

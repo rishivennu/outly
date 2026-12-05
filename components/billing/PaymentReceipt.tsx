@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, Download, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,9 +8,11 @@ import { formatMoney } from "@/lib/billing/money";
 import { isFinal, receiptKey, type Receipt, type ReceiptState } from "@/lib/billing/receipt-core";
 import { cn } from "@/lib/utils";
 import { DrawnCheck } from "@/components/ui/easy/PaymentStatus";
+import { NumberTicker } from "@/components/ui/number-ticker";
 
 const GATEWAY: Record<string, string> = { stripe: "Card or wallet (Stripe)", razorpay: "Razorpay", paypal: "PayPal", youpi: "UPI", mock: "Test checkout" };
 const POLL_MS = 4_000;
+const noSub = () => () => {};
 const POLL_MAX = 30; // two minutes, then hand over to email
 
 const COPY: Record<ReceiptState, { stamp: string; title: string; line: string }> = {
@@ -85,19 +87,23 @@ export function PaymentReceipt({ initial, onClose, onRetry }: { initial: Receipt
 
   const c = COPY[r.state];
   const gaveUp = r.state === "pending" && tries >= POLL_MAX;
-  const when = new Date(r.at).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  const animate = quiet === false;
+  // The server runs in UTC, so its HTML and the hydrating render print the time in India's zone (the same
+  // string both sides, no error 418); the next render uses the reader's own clock.
+  const inBrowser = useSyncExternalStore(noSub, () => true, () => false);
+  const when = new Date(r.at).toLocaleString(inBrowser ? undefined : "en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", ...(inBrowser ? {} : { timeZone: "Asia/Kolkata" }) });
   const rows: [string, React.ReactNode][] = [
     ["Plan", `${r.planName}, ${r.interval === "year" ? "yearly" : "monthly"}`],
-    ["Amount", <span key="a" className="tabular">{formatMoney(r.amountMinor, r.currency)}</span>],
+    // R1398: the amount rolls up digit by digit as the slip prints (only on the first showing, like the rest).
+    ["Amount", <NumberTicker key="a" value={formatMoney(r.amountMinor, r.currency)} rollIn={animate} delay={0.66} className="tabular" />],
     ["Paid with", GATEWAY[r.provider] ?? r.provider],
     [r.state === "paid" ? "Paid on" : "Started", when],
     ...(r.invoice ? ([["Invoice", r.invoice]] as [string, React.ReactNode][]) : []),
     ["Reference", <span key="r" className="font-mono text-[12px]">{r.paymentId.slice(-10).toUpperCase()}</span>],
   ];
-  const animate = quiet === false;
 
   return (
-    <section aria-labelledby="rcpt-h" className="mt-6 max-w-md" data-state={r.state}>
+    <section aria-labelledby="rcpt-h" className="mt-6 max-w-md" data-state={r.state} data-pip-avoid>
       {/* The printer slot the slip comes out of. */}
       <div className="relative z-10 h-4 rounded-full bg-foreground/85 shadow-[0_6px_18px_-6px_rgba(0,0,0,0.5)]" aria-hidden="true" />
       <div className="-mt-2 overflow-hidden px-3 pb-3">
@@ -112,9 +118,11 @@ export function PaymentReceipt({ initial, onClose, onRetry }: { initial: Receipt
             </button>
           </div>
 
+          {/* R1398: rows fade in with rcpt-fade, never the shared .rcpt-row (that one is upper case, for the
+              waitlist and trust slips), so the first showing reads exactly like a refresh. */}
           <dl className="mt-4 border-y border-dashed border-[#c9d0c4] py-3 text-[14px]">
             {rows.map(([k, v], i) => (
-              <div key={k} className={cn("flex items-baseline justify-between gap-4 py-1", animate && "rcpt-row")} style={animate ? { animationDelay: `${520 + i * 90}ms` } : undefined}>
+              <div key={k} className={cn("flex items-baseline justify-between gap-4 py-1", animate && "rcpt-fade")} style={animate ? { animationDelay: `${520 + i * 90}ms` } : undefined}>
                 <dt className="text-[#5b6658]">{k}</dt>
                 <dd className="min-w-0 truncate text-right font-medium">{v}</dd>
               </div>

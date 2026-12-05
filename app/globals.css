@@ -2932,6 +2932,10 @@ html.js .tr-stage[data-print="wait"] .tr-reel { transform: translateY(0); }
 .rcpt-stamp { transform: rotate(-8deg); }
 .rcpt-stamp-in { animation: rcpt-stamp 420ms var(--m-ease-out) both; }
 @media (prefers-reduced-motion: reduce) { .rcpt-print, .rcpt-row, .rcpt-stamp-in { animation: none; } }
+/* R1398: the payment receipt's rows fade in with their own class. .rcpt-row also sets upper case (it is shared
+   with the waitlist and trust slips), which made a first showing read differently from a refresh. */
+.rcpt-fade { animation: rcpt-row 260ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .rcpt-fade { animation: none; } }
 
 
 /* Waitlist printer (1055). The form card is a ticket machine: a paper stub peeks out of its slot and shows who it
@@ -4857,6 +4861,50 @@ html:not(.dark) .la-themed:not(.dark *) .la-thumb { box-shadow: inset 0 0 0 1px 
 /* R1189: the open chat is the whole screen on a phone; the device hint and cookie banner (z-60) step aside until it closes. */
 @media (max-width: 767.98px) { html:has(.pc-dock[data-open]) .consent-in { display: none; } }
 @media (prefers-reduced-motion: reduce) { .pc-dock, :is(html[data-tabs-compact], html.mnav-lock) .pc-dock:not([data-open]) { transition: none; } }
+
+/* ---------- R1398: Pip steps aside (ChatWidget data-aside) ----------
+   On every width, while the closed bubble would sit on something the page marks data-pip-avoid (a payment
+   receipt, a plan's pay button and terms, the closing call to action). The same slide as 1154, invisible once
+   away so it takes no taps or focus; it comes back when that content has moved on. */
+.pc-dock { transition: transform .3s var(--ease-liquid), opacity .3s var(--ease-liquid), visibility 0s; }
+.pc-dock[data-aside]:not([data-open]) {
+  transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; visibility: hidden;
+  transition: transform .3s var(--ease-liquid), opacity .3s var(--ease-liquid), visibility 0s .3s;
+}
+.pc-dock[data-open] { transition: none; }
+@media (prefers-reduced-motion: reduce) { .pc-dock, .pc-dock[data-aside]:not([data-open]) { transition: none; } }
+
+/* ---------- R1398: OTP digit boxes (components/ui/easy/OtpInput.tsx OtpCell) ----------
+   The input keeps the digit for typing, paste, autofill and screen readers; the face on top draws it (the
+   rise-in and the error tint), and an empty focused box blinks a caret. Forced colours show the input's own text. */
+.otp-cell-input { color: transparent; -webkit-text-fill-color: transparent; caret-color: transparent; }
+.otp-cell-input::selection { background: transparent; }
+.otp-cell-input:-webkit-autofill { -webkit-text-fill-color: transparent; }
+.otp-cell-input:disabled ~ .otp-face { opacity: .6; }
+.otp-caret { width: 2px; height: 1.05em; border-radius: 2px; background: currentColor; opacity: 0; }
+.otp-cell-input:focus ~ .otp-face .otp-caret { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .otp-cell-input:focus ~ .otp-face .otp-caret { animation: otp-blink 1.06s step-end infinite; } }
+@keyframes otp-blink { 50% { opacity: 0; } }
+@media (forced-colors: active) {
+  .otp-cell-input { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: auto; }
+  .otp-face { display: none; }
+}
+
+/* ---------- R1398: Tideline call to action (components/billing/TidelineCta.tsx) ----------
+   --tide is where the water line sits, as a % of the card's height. The water and the riding button move up
+   together; the wet copy of the words is pulled back down by the same amount, so the words stay put and only
+   change colour where the water covers them. The rise is time-based, once, when the card comes into view. */
+.tide-water, .tide-ride { transform: translateY(calc((100 - var(--tide, 0)) * 1%)); }
+.tide-wet { transform: translateY(calc((var(--tide, 0) - 100) * 1%)); }
+.tide-rising :is(.tide-water, .tide-ride, .tide-wet) { transition: transform 1.8s cubic-bezier(.22, 1, .36, 1); }
+.tide-crest {
+  background: hsl(var(--lime));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='14' viewBox='0 0 120 14'%3E%3Cpath d='M0 7 C 15 1, 45 1, 60 7 S 105 13, 120 7 V14 H0 Z'/%3E%3C/svg%3E") 0 0 / 120px 14px repeat-x;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='14' viewBox='0 0 120 14'%3E%3Cpath d='M0 7 C 15 1, 45 1, 60 7 S 105 13, 120 7 V14 H0 Z'/%3E%3C/svg%3E") 0 0 / 120px 14px repeat-x;
+}
+@media (prefers-reduced-motion: no-preference) { .tide-crest { animation: tide-drift 7s linear infinite; } }
+@media (prefers-reduced-motion: reduce) { .tide-rising :is(.tide-water, .tide-ride, .tide-wet) { transition: none; } }
+@keyframes tide-drift { to { transform: translateX(120px); } }
 
 /* R1179 run card (components/create/captions/RunCard.tsx): the indeterminate fill sweeps while the work size is unknown. */
 @media (prefers-reduced-motion: no-preference) {

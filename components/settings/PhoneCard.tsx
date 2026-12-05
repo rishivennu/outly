@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
+import { OtpBoxes, type OtpBoxesHandle } from "@/components/auth/OtpBoxes";
 
 type Status = { phone: string | null; verifiedAt: string | null; available: boolean };
 type View = "idle" | "number" | "code";
@@ -24,6 +25,7 @@ export function PhoneCard() {
   const [error, setError] = useState<string | null>(null);
   const [wait, setWait] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const boxesRef = useRef<OtpBoxesHandle>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export function PhoneCard() {
     setView(v);
     setError(null);
     if (v !== "code") setCode("");
-    requestAnimationFrame(() => (v === "idle" ? headRef.current : inputRef.current)?.focus());
+    requestAnimationFrame(() => (v === "idle" ? headRef.current : v === "code" ? boxesRef.current : inputRef.current)?.focus());
   };
   const run = async <T,>(fn: () => Promise<T>) => {
     setBusy(true);
@@ -79,11 +81,6 @@ export function PhoneCard() {
       setSt(r);
       toast("WhatsApp number removed.", "ok");
     }
-  };
-  const onCode = (v: string) => {
-    const d = v.replace(/\D/g, "").slice(0, 6);
-    setCode(d);
-    if (d.length === 6 && !busy) void confirm(d);
   };
 
   return (
@@ -127,9 +124,26 @@ export function PhoneCard() {
       {view === "code" && (
         <form className="mt-6 space-y-4" onSubmit={(e) => { e.preventDefault(); void confirm(); }}>
           <p className="text-sm text-muted-foreground" role="status">A 6-digit code is on its way to {phone} on WhatsApp. It works for 10 minutes.</p>
-          <div className="max-w-xs">
+          {/* R1398: the same six boxes as sign-in (digit face, caret, shake on a wrong code). */}
+          <div className="max-w-[22rem]">
             <Label htmlFor="ph-code">Code from WhatsApp</Label>
-            <Input ref={inputRef} id="ph-code" value={code} onChange={(e) => onCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} placeholder="000000" required className="tabular text-lg tracking-[0.2em]" />
+            <div className="mt-1.5">
+              <OtpBoxes
+                ref={boxesRef}
+                id="ph-code"
+                label="6-digit code from WhatsApp"
+                value={code}
+                onChange={(v) => {
+                  setCode(v);
+                  if (error) setError(null);
+                }}
+                onComplete={(v) => {
+                  if (!busy) void confirm(v);
+                }}
+                disabled={busy}
+                invalid={!!error}
+              />
+            </div>
           </div>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap gap-2">

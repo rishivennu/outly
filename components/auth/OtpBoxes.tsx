@@ -9,8 +9,9 @@ import { OtpCell, OtpGroup } from "@/components/ui/easy/OtpInput";
  * Android offer the code. `onComplete` fires once the sixth digit is in.
  *
  * Screen readers hear one group ("6-digit code") with each box labelled "Digit 1 of 6" and so on.
- * R1288: each digit pops as it lands, and the row shakes once when a code comes back wrong (`invalid` turns on);
- * `shake={false}` where the page shakes the boxes itself (AuthForm).
+ * R1288: the row shakes once when a code comes back wrong (`invalid` turns on); `shake={false}` where the page
+ * shakes the boxes itself (AuthForm). R1398: each digit rises in out of a blur, the empty box you're in blinks a
+ * caret, and a wrong code tints the digits (OtpCell).
  */
 export type OtpBoxesHandle = { focus: () => void };
 
@@ -112,10 +113,12 @@ export const OtpBoxes = forwardRef<OtpBoxesHandle, {
               boxes.current[i + 1]?.focus();
             }
           }}
+          invalid={invalid}
+          frameClassName="tabular w-full min-w-0 max-w-[3.25rem] text-[22px] font-semibold"
           className={
-            "tabular h-14 w-full min-w-0 max-w-[3.25rem] rounded-xl border bg-card text-center text-[22px] font-semibold text-foreground caret-lime-ink shadow-[0_1px_2px_hsl(var(--foreground)/0.05)] transition-[border-color,box-shadow] duration-150 " +
-            "focus:border-lime-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60 " +
-            (invalid ? "border-destructive/70" : digits[i] ? "border-foreground/60" : "border-foreground/35 hover:border-foreground/55")
+            "h-14 w-full rounded-xl border bg-card text-center shadow-[0_1px_2px_hsl(var(--foreground)/0.05)] transition-[border-color,box-shadow] duration-150 " +
+            "focus:border-lime-ink focus:shadow-[0_0_0_3px_hsl(var(--lime)/0.25)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60 " +
+            (invalid ? "border-destructive/70 bg-destructive/[0.04]" : digits[i] ? "border-foreground/60" : "border-foreground/35 hover:border-foreground/55")
           }
         />
       ))}
