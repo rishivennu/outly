@@ -4,8 +4,7 @@ import { useRouter } from "next/navigation";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "./ui";
-
-const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+import { LocalTime } from "./LocalTime";
 
 /**
  * Re-reads the list on the server without reloading the page (1053). router.refresh() keeps the URL, so search,
@@ -64,14 +63,20 @@ export function RefreshButton({ total, noun = "users", loadedAt }: { total: numb
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <span aria-live="polite" className="flex min-h-5 items-center gap-1.5 text-[12.5px]">
-        {msg ? (
-          <span className={msg.ok ? "flex items-center gap-1.5 pill-ink-ok" : "flex items-center gap-1.5 pill-ink-bad"} role={msg.ok ? undefined : "alert"}>
-            {msg.ok ? <Check className="h-3.5 w-3.5" aria-hidden /> : <TriangleAlert className="h-3.5 w-3.5" aria-hidden />}
-            {msg.text}
+      <span className="flex min-h-5 items-center text-[12.5px]">
+        {/* Only the result of a refresh is announced. The time swaps in once on every load (LocalTime): not news. */}
+        <span aria-live="polite">
+          {msg && (
+            <span className={msg.ok ? "flex items-center gap-1.5 pill-ink-ok" : "flex items-center gap-1.5 pill-ink-bad"} role={msg.ok ? undefined : "alert"}>
+              {msg.ok ? <Check className="h-3.5 w-3.5" aria-hidden /> : <TriangleAlert className="h-3.5 w-3.5" aria-hidden />}
+              {msg.text}
+            </span>
+          )}
+        </span>
+        {!msg && (
+          <span className="text-muted-foreground">
+            Last refreshed <LocalTime at={last} />
           </span>
-        ) : (
-          <span className="text-muted-foreground">Last refreshed {hhmm(last)}</span>
         )}
       </span>
       <Tooltip text={running ? "Refreshing" : `Refresh the list (${total.toLocaleString("en-IN")} ${noun})`}>

@@ -6,11 +6,13 @@ import { ChevronLeft, Info, Loader2, MapPin, Minus, Plus, RefreshCw, RotateCcw, 
 import { agoLabel, LIVE_POLL_MS, LIVE_TIMEOUTS_MIN, type LiveMap, type LivePlace } from "@/lib/live-map-core";
 import type { GlobeHandle } from "./LiveGlobeCanvas";
 import { Button } from "@/components/ui/button";
+import { LocalTime } from "@/components/admin/LocalTime";
 
 // The canvas is its own chunk, loaded after the card has painted; the card works (list, counts) without it.
 const LiveGlobeCanvas = dynamic(() => import("./LiveGlobeCanvas"), { ssr: false, loading: () => <span className="lg-ph" aria-hidden="true" /> });
 
 const PREF = "outlly.admin.liveTimeout";
+// Only for the stale-figures line, which exists after a failed read in the browser, never in the server HTML.
 const hhmmss = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function countryName(code: string) {
@@ -182,7 +184,7 @@ export function LiveGlobeCard({ initial }: { initial: LiveMap }) {
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden /> {err} <span className="text-white/60">Showing figures from {hhmmss(updated)}, not live.</span>
             </span>
           ) : (
-            <>Live: updated {hhmmss(updated)} · refreshes every 15 s while this tab is open · active means seen in the last {data.timeoutMin} min</>
+            <>Live: updated <LocalTime at={updated} seconds /> · refreshes every 15 s while this tab is open · active means seen in the last {data.timeoutMin} min</>
           )}
         </p>
         <span className="sr-only" aria-live="polite">
