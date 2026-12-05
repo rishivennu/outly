@@ -28,6 +28,7 @@ gsap.registerPlugin(ScrollTrigger);
  *      (the hold replaces their own pin: ScrollTrigger cannot nest pins).
  *  10. Horizontal galleries (1183, user 11-17, the GSAP "horizontal scrolling gallery" demo): What you get, Try it and
  *      Pricing (R1196) hold their sheet while the scroll drives the card row sideways (lib/motion/hscroll.ts), then sink like the rest.
+ *      R1395: from 768px up only. Phones swipe the row themselves (hscroll swipe mode) and the page scrolls straight on.
  *   8. Parallax (1064): decorative layers marked data-parallax="px" drift against the scroll, a few dozen px at
  *      most. The one scroll-linked effect left (parallax is position by definition), smoothed so it never jerks.
  *      Below lg, How it works fills a thin line along each step once it comes up.
@@ -245,6 +246,13 @@ export function ScrollScenes() {
       const ownPins: Array<() => void> = [];
       const still: HTMLElement[] = []; // galleries whose cards all fit: nothing to drive
       for (const el of Array.from(main.querySelectorAll<HTMLElement>("[data-hscroll]"))) {
+        // R1395: phones swipe the row instead (hscroll's swipe mode): no hold and no pin, so the page never stalls on
+        // a gallery. The three holds were about six screens of scrolling on a phone.
+        if (!wide) {
+          const s = hscroll(el, { swipe: true });
+          if (s) undo.push(s.kill);
+          continue;
+        }
         const g = hscroll(el);
         if (!g) continue;
         undo.push(g.kill);

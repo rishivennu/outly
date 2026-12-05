@@ -206,9 +206,13 @@ function DemoActivity({ p, s, beat, retry, moving, onRetry }: { p: Core; s: { st
         <span className="la-code text-[13px] font-semibold tracking-tight" aria-hidden="true">YOU</span>
         <ArrowRight className="la-arrow h-6 w-6 shrink-0" strokeWidth={3} aria-hidden="true" />
         <span className="la-code text-[13px] font-semibold tracking-tight" aria-hidden="true">{CODE[p]}</span>
-        <h3 className="ml-auto min-w-0 truncate text-[15px] font-semibold leading-tight">{NAME[p]}</h3>
+        <h3 className="ml-auto min-w-0 truncate text-[15px] font-semibold leading-tight">
+          {NAME[p]}
+          {/* R1395: phones read the format here; the file name row below (the same on all three cards) stays wider up. */}
+          <span className="font-medium la-mute sm:hidden"> · {FORMAT[p]}</span>
+        </h3>
       </div>
-      <div className="relative mt-3 grid grid-cols-2 gap-3">
+      <div className="relative mt-3 grid grid-cols-2 gap-3 max-sm:hidden">
         <div className="min-w-0">
           <p className="font-semibold leading-tight">Your video</p>
           <p className="mt-1 truncate text-xs font-medium la-mute">desk-setup.mp4</p>
@@ -219,7 +223,7 @@ function DemoActivity({ p, s, beat, retry, moving, onRetry }: { p: Core; s: { st
         </div>
       </div>
 
-      <div className="la-box relative mt-4 flex min-h-[7.75rem] flex-col justify-center rounded-[1.25rem] p-4 pr-16">
+      <div className="la-box relative mt-4 flex min-h-[7.75rem] flex-col justify-center rounded-[1.25rem] p-4 pr-16 max-sm:mt-3 max-sm:min-h-[6.5rem]">
         <p key={s.status} className="bx-word text-lg font-semibold leading-tight">{TITLE[s.status] ?? s.status}</p>
         <p className="mt-1 text-sm leading-snug la-mute">{s.note}</p>
         <p className={cn("mt-2 text-xs font-semibold", bad ? "la-warn" : "la-accent")}>{accent}</p>

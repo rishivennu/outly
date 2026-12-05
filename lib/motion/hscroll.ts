@@ -16,6 +16,11 @@ gsap.registerPlugin(ScrollTrigger);
  * Pins cannot nest, so this never pins inside a pinned landing sheet: the sheet holds for `screens()` while its hold
  * progress calls `drive` (lib/motion/panels.ts), exactly like How it works and Demo. `pin()` is the fallback for a
  * gallery whose sheet is not pinned (the last sheet, or no stack at all).
+ *
+ * R1395: phones (under 768px) take `swipe` instead. A gallery used to hold its sheet for one to two and a half screens
+ * of vertical scrolling while the cards slid past, which made the landing page feel endless on a phone. In swipe mode
+ * the row stays a native carousel (snap points, full bleed, the box keeps its tab stop) and the page scroll never
+ * stalls on it; the cards still grow into place as they arrive from the right edge, following the swipe instead.
  */
 export type HScroll = {
   /** How many screens of scroll the track needs to run end to end. */
@@ -30,11 +35,93 @@ export type HScroll = {
 
 const clamp = gsap.utils.clamp(0, 1);
 
-export function hscroll(root: HTMLElement): HScroll | null {
+/** One card's arrival: 0 while it is still past the right edge, 1 once most of it is on screen. Wrapper only. */
+function arrival(items: HTMLElement[]) {
+  const fx = items.map((el) => ({
+    sx: gsap.quickSetter(el, "scaleX") as (v: number) => void,
+    sy: gsap.quickSetter(el, "scaleY") as (v: number) => void,
+    rotate: gsap.quickSetter(el, "rotation", "deg") as (v: number) => void,
+    y: gsap.quickSetter(el, "y", "px") as (v: number) => void,
+    opacity: gsap.quickSetter(el, "opacity") as (v: number) => void,
+  }));
+  items.forEach((el) => gsap.set(el, { transformOrigin: "0% 100%" }));
+  return (i: number, e: number) => {
+    const a = 1 - (1 - e) * (1 - e);
+    fx[i].sx(0.86 + 0.14 * a);
+    fx[i].sy(0.86 + 0.14 * a);
+    fx[i].rotate(5 * (1 - a));
+    fx[i].y(28 * (1 - a));
+    fx[i].opacity(0.35 + 0.65 * a);
+  };
+}
+
+/** R1395: the phone carousel (see the note above). Nothing to hold or pin, so screens() is 0. */
+function swipe(root: HTMLElement, box: HTMLElement, track: HTMLElement, items: HTMLElement[]): HScroll {
+  root.setAttribute("data-hs-swipe", "");
+  let inset = 0;
+  let offs: number[] = [];
+  let ws: number[] = [];
+  // Item offsets are measured inside the track (position: relative), so the box's own scroll never changes them.
+  const measure = () => {
+    inset = parseFloat(getComputedStyle(box).paddingLeft) || 0;
+    offs = items.map((el) => el.offsetLeft);
+    ws = items.map((el) => el.offsetWidth);
+  };
+  const paint = arrival(items);
+  const render = () => {
+    const x = box.scrollLeft;
+    const w = box.clientWidth;
+    items.forEach((_, i) => paint(i, clamp((w - (inset + offs[i] - x)) / Math.max(1, ws[i] * 0.85))));
+  };
+  measure();
+  render();
+  let raf = 0;
+  const frame = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(render);
+  };
+  box.addEventListener("scroll", frame, { passive: true });
+  // A result that lands off to the side (Try it's drafts) swipes itself into view.
+  const onShow = (e: Event) => {
+    const i = items.findIndex((el) => e.target instanceof Node && el.contains(e.target));
+    if (i < 0) return;
+    const left = inset + offs[i] - box.scrollLeft;
+    if (left >= 0 && left + ws[i] <= box.clientWidth) return;
+    box.scrollTo({ left: offs[i], behavior: "smooth" });
+  };
+  root.addEventListener("hs:show", onShow);
+  const ro = new ResizeObserver(() => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      measure();
+      render();
+    });
+  });
+  ro.observe(track);
+  ro.observe(box);
+  const none = () => {};
+  return {
+    screens: () => 0,
+    drive: none,
+    bind: none,
+    pin: none,
+    kill: () => {
+      box.removeEventListener("scroll", frame);
+      root.removeEventListener("hs:show", onShow);
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+      gsap.set(items, { clearProps: "transform,opacity,transformOrigin" });
+      root.removeAttribute("data-hs-swipe");
+    },
+  };
+}
+
+export function hscroll(root: HTMLElement, opts: { swipe?: boolean } = {}): HScroll | null {
   const box = root.querySelector<HTMLElement>("[data-hs-box]");
   const track = root.querySelector<HTMLElement>("[data-hs-track]");
   if (!box || !track) return null;
   const items = Array.from(track.children).filter((el): el is HTMLElement => el instanceof HTMLElement);
+  if (opts.swipe) return swipe(root, box, track, items);
   const touch = matchMedia("(pointer: coarse)").matches;
   const tab = box.getAttribute("tabindex");
   root.setAttribute("data-hs-on", "");

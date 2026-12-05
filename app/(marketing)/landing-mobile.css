@@ -1,0 +1,93 @@
+/* R1395 landing mobile: the landing page's phone density pass (user 12-05: less scrolling on a phone, every section,
+   claim and call to action kept). Loaded by the landing page only (app/(marketing)/page.tsx) and scoped under .lp-panel
+   (the landing's own sheets), so no other page and nothing from 768px up changes. Spacing and layout only: every
+   motion stays where it was (ScrollScenes, the reveal engine, hscroll), and nothing here sets a transform or a
+   transition. Two widths: under 768px (where ScrollScenes stops driving galleries with the page scroll) the swipe rows;
+   under 640px (where the sections' sm: spacing starts) the tighter spacing. */
+
+@media (max-width: 767px) {
+  /* The galleries (What you get, Try it, Pricing) and the growth cards as native swipe rows that run to the screen
+     edges. The box keeps clipping (it is the scroller), with room below for a card that is still growing in. */
+  .lp-panel .hs-box { margin-inline: -32px; padding-inline: 32px; scroll-padding-inline: 32px; padding-bottom: 30px; margin-bottom: -16px; scrollbar-width: none; }
+  .lp-panel .hs-box::-webkit-scrollbar { display: none; }
+  .lp-panel .price-hs .hs-box { padding-bottom: 72px; margin-bottom: -58px; }
+  .lp-panel .hs-hint, .lp-panel .ge-swipe-hint { display: block; margin-top: 10px; font-size: 13px; color: hsl(var(--muted-foreground)); }
+
+  .lp-panel .ge-list { display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    margin-inline: -32px; padding: 4px 32px 16px; scroll-padding-inline: 32px; scrollbar-width: none; }
+  .lp-panel .ge-list::-webkit-scrollbar { display: none; }
+  .lp-panel .ge-list > .ge-item { flex: none; width: min(380px, 84vw); scroll-snap-align: start; }
+  .lp-panel .ge-list .ge-card > :last-child { margin-top: auto; }
+  .lp-panel .ge-list:focus-visible { outline: 3px solid hsl(var(--foreground)); outline-offset: 2px; border-radius: 12px; }
+}
+
+@media (max-width: 639px) {
+  .lp-panel .hs-box { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
+  .lp-panel .ge-list { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
+
+  /* Sections: 48px above and below instead of 64, section heads a little closer to what they introduce. */
+  .lp-panel > section[id]:not(#join) { padding-top: 48px; padding-bottom: 48px; }
+  .lp-panel .rv-head > .rv-eyebrow { margin-bottom: 16px; }
+  .lp-panel .rv-head .rv-body { margin-top: 12px; }
+
+  /* The ticker sits closer under the hero, so it starts at the fold instead of below it. */
+  .lp-panel > section.lt { padding-top: 32px; }
+
+  /* Why Outlly: the four smaller cards put their number beside the title. */
+  .lp-panel #why-outlly .usp-grid { margin-top: 32px; gap: 12px; }
+  .lp-panel #why-outlly .usp-card { padding: 20px; }
+  .lp-panel #why-outlly .usp-card:first-child > div { margin-top: 20px; }
+  .lp-panel #why-outlly .usp-card:not(:first-child) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: baseline; }
+  .lp-panel #why-outlly .usp-card:not(:first-child) > h3 { margin-top: 0; }
+  .lp-panel #why-outlly .usp-card:not(:first-child) > :nth-child(n + 3) { grid-column: 1 / -1; }
+  .lp-panel #why-outlly .usp-card:not(:first-child) > div { padding-top: 16px; }
+  .lp-panel #why-outlly .usp-grid ~ div { margin-top: 40px; }
+  .lp-panel #why-outlly .usp-grid ~ div > div:last-child { margin-top: 20px; }
+
+  /* How it works: a smaller step number, tighter steps. */
+  .lp-panel #how ol { margin-top: 32px; }
+  .lp-panel #how .how-step { padding: 20px; }
+  .lp-panel #how .how-n { font-size: 2rem; }
+  .lp-panel #how .how-n + div { margin-top: 10px; }
+
+  /* Intelligence Engine: the heat field keeps its own room, a little shorter. */
+  .lp-panel #intelligence [data-ek-head] { margin-top: 200px; }
+
+  /* What you get, Try it: the row a little closer to its head. */
+  .lp-panel #features .hs { margin-top: 32px; }
+
+  /* Growth engine: the loop and the card row closer to the head. */
+  .lp-panel #growth .ge-loop { margin-top: 32px; }
+  .lp-panel #growth .ge-note { margin-top: 20px; }
+  .lp-panel #growth .ge-list { margin-top: 28px; }
+  .lp-panel #growth .ge-card { padding: 20px; gap: 20px; }
+
+  /* Why it feels different: closer columns and points. */
+  .lp-panel #why > div > .grid { row-gap: 32px; }
+  .lp-panel #why .grid > div:first-child > p { margin-top: 20px; }
+  .lp-panel #why .stk-wrap { margin-top: 28px; }
+  .lp-panel #why ul.divide-y > li [data-flick] { gap: 16px; padding-block: 16px; }
+
+  /* Platforms: the call-to-action tile needs no more room than its words. */
+  .lp-panel #platforms .bx-lime { min-height: 150px; }
+
+  /* Trust: the receipt as it was, the three zeros smaller and closer. */
+  .lp-panel #trust .tr-stage { gap: 32px; }
+  .lp-panel #trust .tr-zero { gap: 16px; padding: 16px 0; }
+  .lp-panel #trust .tr-zero:first-child { padding-top: 0; }
+  .lp-panel #trust .tr-digit { font-size: 3.5rem; }
+
+  /* Pricing: the currency note, the plans and the link a little closer. */
+  .lp-panel #pricing .rv-head ~ div, .lp-panel #pricing .rv-head ~ p { margin-top: 20px; }
+
+  /* FAQ: the questions closer to the head. */
+  .lp-panel #faq > div { row-gap: 32px; }
+
+  /* Final call to action and the waitlist: less empty room around the card, the phone cropped a little higher. */
+  .lp-panel > section[aria-labelledby="cta-title"] { padding-bottom: 48px; }
+  .lp-panel > section[aria-labelledby="cta-title"] .ap-canvas { padding-top: 40px; }
+  .lp-panel > section[aria-labelledby="cta-title"] .ap-canvas > div[aria-hidden="true"]:not(.fc-stage) { margin-top: 28px; }
+  .lp-panel > section[aria-labelledby="cta-title"] .fc-stage { height: 320px; margin-top: 24px; }
+  .lp-panel > #join { padding-bottom: 64px; }
+}
+/* end R1395 landing mobile */

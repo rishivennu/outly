@@ -139,13 +139,16 @@ export function GrowthEngine() {
         <Head />
         <Workflow />
         <Scrolly className="lg:mt-14 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,34rem)] lg:gap-x-16">
-          <Reveal as="ul" stagger className="mt-12 grid gap-5 sm:mt-14 md:grid-cols-2 md:gap-6 lg:mt-0 lg:flex lg:flex-col lg:gap-0">
+          {/* R1395: under 768px the cards are one swipe row (ge-list, app/(marketing)/landing-mobile.css) instead of a
+              four-card stack about four screens tall. */}
+          <Reveal as="ul" stagger className="mt-12 grid gap-5 sm:mt-14 md:grid-cols-2 md:gap-6 lg:mt-0 lg:flex lg:flex-col lg:gap-0 ge-list">
             {GROWTH_BLOCKS.map((b) => (
               <Card key={b.id} b={b} />
             ))}
           </Reveal>
           <Stage />
         </Scrolly>
+        <p className="ge-swipe-hint hidden" aria-hidden="true">Swipe or scroll sideways to see more</p>
       </Shell>
     </section>
   );

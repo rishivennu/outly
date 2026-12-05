@@ -29,6 +29,9 @@ import { shown } from "@/lib/landing";
 import { Countdown } from "@/components/maintenance/Countdown";
 import { ScrollScenes } from "@/components/marketing/ScrollScenes";
 import { LandingFx } from "@/components/marketing/LandingFx";
+import { SwipeRows } from "@/components/marketing/SwipeRows";
+// R1395: the landing's phone density pass (under 768px only; scoped to the landing's sheets).
+import "./landing-mobile.css";
 import { liveNow } from "@/lib/social/registry";
 import { publicLive } from "@/lib/marketing/product";
 import { JsonLd } from "@/components/blog/JsonLd";
@@ -194,6 +197,7 @@ export default async function LandingPage() {
       {!on("hero") && <h1 className="sr-only">Outlly</h1>}
       <ScrollScenes />
       <LandingFx />
+      <SwipeRows />
     </>
   );
 }
