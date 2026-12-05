@@ -138,7 +138,8 @@ describe("layout", () => {
   test("the section reads as the reference: kicker, title, one line", () => {
     expect(live).toContain("Live from your accounts");
     expect(live).toContain('"Your accounts right now"');
-    expect(live).toContain("Followers and views straight from each platform, one card per account. Open one for its full dashboard.");
+    // R1399: shortened (the kicker already says the numbers are live from the accounts).
+    expect(live).toContain("One card per account, straight from each platform. Open one for its full dashboard.");
     expect(live).toContain('id="live-strip"');
   });
   test("soft platform glow without a blur filter, quieter in dark, gone in forced colours", () => {

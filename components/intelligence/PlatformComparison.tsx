@@ -10,7 +10,7 @@ export function PlatformComparison({ formats }: { formats: FormatGroup[] }) {
   const groups = byPlatform(formats);
   const line = platformsLine(formats);
   return (
-    <Card id="intel-platforms" title="Platform comparison" summary={line.summary} status={line.status} desc="Side by side, never added up. Instagram views and YouTube views are not the same measurement, so each platform keeps its own numbers.">
+    <Card id="intel-platforms" title="Platform comparison" summary={line.summary} status={line.status} method="Side by side, never added up. Instagram views and YouTube views are not the same measurement, so each platform keeps its own numbers.">
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">No published posts in this period, so there is nothing to compare yet.</p>
       ) : (

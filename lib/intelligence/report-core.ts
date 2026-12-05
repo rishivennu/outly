@@ -5,7 +5,7 @@
  */
 import { MIN_SAMPLE, OBJECTIVE_METRICS, confidenceOf, isObjective, type Confidence, type Objective, type Signal } from "./core";
 import { objectiveOptions } from "./brand-core";
-import { CONFIDENCE_WORD, confidenceNote, createHref, emptyStateText, evidenceLine, hasEnoughPosts, platformLabel } from "../../components/intelligence/view-core";
+import { CONFIDENCE_RULE, CONFIDENCE_WORD, confidenceNote, createHref, emptyStateText, evidenceLine, hasEnoughPosts, platformLabel } from "../../components/intelligence/view-core";
 import type { Overview } from "./service";
 
 export const REPORT_MAX_ITEMS = 3;
@@ -71,7 +71,7 @@ function caveatsOf(o: ReportOverview, objective: Objective, enough: boolean): st
   if (silent.length) out.push(`${silent.map(platformLabel).join(", ")} ${silent.length === 1 ? "does" : "do"} not give Outlly per-post numbers, so those posts are counted but not compared.`);
   const thin = formats.filter((g) => g.status === "insufficient").length;
   if (thin) out.push(`${plural(thin, "platform and format group")} ${thin === 1 ? "has" : "have"} fewer than ${MIN_SAMPLE} posts with numbers and ${thin === 1 ? "is" : "are"} not ranked yet.`);
-  if (enough && confidenceOf(o.posts) === "low") out.push(confidenceNote(o.posts).text);
+  if (enough && confidenceOf(o.posts) === "low") out.push(`${confidenceNote(o.posts).text} ${CONFIDENCE_RULE}`);
   out.push("Each platform is compared only with itself: numbers are never added up across platforms.");
   return out;
 }

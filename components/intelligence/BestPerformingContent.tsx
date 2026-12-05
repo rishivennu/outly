@@ -10,7 +10,7 @@ export function BestPerformingContent({ formats }: { formats: FormatGroup[] }) {
   const groups = bestGroups(formats);
   const line = bestLine(formats);
   return (
-    <Card id="intel-best" title="Best-performing content" summary={line.summary} status={line.status} desc="Ranked inside its own platform and format by the metric your objective leads with. Groups without enough posts are left out rather than ranked on thin numbers.">
+    <Card id="intel-best" title="Best-performing content" summary={line.summary} status={line.status} method="Ranked inside its own platform and format by the metric your objective leads with. Groups without enough posts are left out rather than ranked on thin numbers.">
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">No group has enough posts with numbers to rank yet. Format performance above shows how close each one is.</p>
       ) : (

@@ -1,6 +1,6 @@
 "use client";
 import { Card, ConfidenceBadge } from "./bits";
-import { POSTS_CAPPED_TEXT, confidenceNote, metricLabel } from "./view-core";
+import { CONFIDENCE_RULE, POSTS_CAPPED_TEXT, confidenceNote, metricLabel } from "./view-core";
 import { OBJECTIVE_METRICS } from "@/lib/intelligence/core";
 import { overviewLine } from "./fold-core";
 import type { Overview } from "./types";
@@ -18,7 +18,7 @@ export function GrowthOverview({ data, objectiveLabel }: { data: Overview; objec
     { label: "Judged by", value: metrics.metrics.map(metricLabel).join(", ") },
   ];
   return (
-    <Card id="intel-overview" title="Growth overview" summary={line.summary} status={line.status} desc="Only published posts on platforms that report per-post numbers are in here. One destination is one post, so the same video on two platforms is two rows.">
+    <Card id="intel-overview" title="Growth overview" summary={line.summary} status={line.status} method={`Only published posts on platforms that report per-post numbers are in here. One destination is one post, so the same video on two platforms is two rows. ${CONFIDENCE_RULE}`}>
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
         {rows.map((r) => (
           <div key={r.label} className="min-w-0">

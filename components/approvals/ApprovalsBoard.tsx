@@ -58,14 +58,14 @@ export function ApprovalsBoard({ initial }: { initial: PostView[] }) {
       <p className="eyebrow mb-3">Team approvals</p>
       <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Nothing goes out until it&apos;s cleared.</h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
-        Turn on approval for a post and send its review link to a teammate or client. They see the video and every caption, no account needed, and approve it or ask for changes.
+        Send a review link; your teammate or client approves or asks for changes, no account needed.
       </p>
 
       {total === 0 ? (
         <div className="mt-10 grid place-items-center rounded-[28px] bg-secondary/40 px-6 py-14 text-center hairline">
           <Icon3D name="approval" size={96} className="animate-bob mb-6" />
           <p className="text-lg font-semibold">No posts are waiting for approval.</p>
-          <p className="mt-1 max-w-md text-sm text-muted-foreground">Open any draft or scheduled post, switch on &quot;Needs approval&quot; and send the link. It shows up here so you can track it.</p>
+          <p className="mt-1 max-w-md text-sm text-muted-foreground">Open any draft or scheduled post, switch on &quot;Needs approval&quot; and send the link.</p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Button asChild variant="lime">
               <Link href="/content">Pick a post</Link>

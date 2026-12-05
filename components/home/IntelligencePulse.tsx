@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { ArrowUpRight, BrainCircuit, Scissors } from "lucide-react";
-import { LEVEL_LABEL } from "@/lib/intelligence/profile-core";
-import { clipperLine, platformName, sampleWords, type IntelligencePulse as Pulse } from "@/lib/intelligence/pulse-core";
+import { LEVEL_LABEL, LEVEL_SHORT } from "@/lib/intelligence/profile-core";
+import { clipperLine, platformName, rangeShort, type IntelligencePulse as Pulse } from "@/lib/intelligence/pulse-core";
 
 /**
  * R1325 (Phase 7): Home "Intelligence pulse". Per platform the baseline the engine stands behind (the number, its
  * usual range and the sample it came from), one personal recommendation, and the Shorts clipper's queue. Every
  * number names its sample; a platform with nothing measured says so instead of showing 0.
+ * R1399: one short line each. The level is a chip word (the full ladder label stays for screen readers and as its
+ * title), the sample is counted in a few words, and the recommendation shows its gap; the long sentences live on
+ * the Intelligence page the card links to, and in Pip and the Monday email.
  */
 const num = (n: number) => Math.round(n).toLocaleString("en");
 
@@ -30,15 +33,12 @@ export function IntelligencePulseCard({ p }: { p: Pulse }) {
             <li key={x.platform} className="rounded-2xl bg-secondary/60 p-4">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm font-medium">{platformName(x.platform)}{x.top ? <span className="text-muted-foreground"> · {x.top.format}</span> : null}</p>
-                <span className="text-xs font-medium text-muted-foreground">{LEVEL_LABEL[x.level]}</span>
+                <span title={LEVEL_LABEL[x.level]} className="whitespace-nowrap rounded-full bg-background/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"><span aria-hidden="true">{LEVEL_SHORT[x.level]}</span><span className="sr-only">{LEVEL_LABEL[x.level]}</span></span>
               </div>
               {x.top ? (
                 <>
                   <p className="display mt-1.5 text-3xl leading-none tabular-nums">~{num(x.top.predicted)} <span className="text-sm font-medium text-muted-foreground">views</span></p>
-                  <p className="mt-1.5 text-[13px] text-muted-foreground tabular-nums">
-                    usually {num(x.top.low)} to {num(x.top.high)} ·{" "}
-                    {sampleWords(x.top) ?? "sample unknown"}
-                  </p>
+                  <p className="mt-1.5 text-[13px] text-muted-foreground tabular-nums">{rangeShort(x.top)}</p>
                 </>
               ) : (
                 <p className="mt-1.5 text-sm text-muted-foreground">No measured post yet, so no number.</p>
@@ -56,7 +56,7 @@ export function IntelligencePulseCard({ p }: { p: Pulse }) {
         <Link href="/intelligence#intel-personal" aria-label={`Made for you: ${p.recommendation.title}. Open your recommendations`} className="mt-3 block rounded-2xl bg-[hsl(var(--lime)/0.16)] p-4 transition-colors hover:bg-[hsl(var(--lime)/0.24)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <p className="text-xs font-medium text-foreground/70">Made for you · {platformName(p.recommendation.platform)} · {p.recommendation.confidence} confidence</p>
           <p className="mt-1 text-sm font-medium">{p.recommendation.title}</p>
-          <p className="mt-1 text-[13px] leading-relaxed text-foreground/75">{p.recommendation.why}</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-foreground/75">{p.recommendation.reason ?? p.recommendation.why}</p>
         </Link>
       )}
       {clipper && (

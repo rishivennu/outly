@@ -7,6 +7,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, ExternalLink, Info, KeyRound, Lightbulb, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
 import { api, ApiError, cachedApi } from "@/lib/client/api";
@@ -373,9 +374,8 @@ function Live({ platform, data, x, acct }: { platform: Platform; data: PlatformD
         {audience === "empty" && (
           <section aria-labelledby="bd" className={cn(CARD, "flex flex-col", hasHours ? "xl:col-span-5" : "md:col-span-2 xl:col-span-12")}>
             <h2 id="bd" className={H2}>Where your followers are</h2>
-            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              {name} did not share follower locations for this account. It only does so for accounts with at least 100 followers, and the numbers come straight from {name}; nothing is estimated here.
-            </p>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{name} did not share follower locations for this account.</p>
+            <InfoNote label="Why" className="mt-1">It only does so for accounts with at least 100 followers, and the numbers come straight from {name}; nothing is estimated here.</InfoNote>
           </section>
         )}
 
@@ -581,7 +581,7 @@ function Coach({ suggestions, platform, thinking = false, className }: { suggest
         </p>
       )}
       <p className="relative mt-auto pt-4 text-xs leading-snug text-muted-foreground">
-        {ai ? `Worked out from your last ${DEFAULT_RANGE_DAYS} days of live numbers. Items tagged AI were written by Gemini from the same numbers.` : `Worked out from your last ${DEFAULT_RANGE_DAYS} days of live numbers. Nothing here is a guess: each one shows the figures behind it.`}
+        {ai ? `From your last ${DEFAULT_RANGE_DAYS} days of live numbers. Items tagged AI: Gemini, from the same numbers.` : `From your last ${DEFAULT_RANGE_DAYS} days of live numbers, each with the figures behind it.`}
       </p>
     </section>
   );
@@ -738,7 +738,7 @@ function Posts({ posts, platform, className }: { posts: LivePost[]; platform: Pl
               </Button>
             </div>
           )}
-          <p className="mt-3 text-xs text-muted-foreground">Engagement = likes, comments, shares and saves per view, where {name} reports them. A dash means {name} gave no number for that post.</p>
+          <InfoNote label="How engagement is counted" className="mt-2">Engagement = likes, comments, shares and saves per view, where {name} reports them. A dash means {name} gave no number for that post.</InfoNote>
         </>
       )}
     </section>

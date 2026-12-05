@@ -4,6 +4,7 @@ import { hasIntelligence } from "./entitlements";
 import { ACTIVE_MODEL, modelStates } from "./model/predict";
 import { accuracyWords } from "./model/scorer-core";
 import { personalRead } from "./personal-reco";
+import { personalShort } from "./personal-reco-core";
 import { ACCURACY_MAX_AGE_DAYS, FAILED_WINDOW_DAYS, pickTop, sampleWords, type ClipperPulse, type IntelligencePulse, type PulseBaseline, type PulsePlatform } from "./pulse-core";
 
 const DAY_MS = 86_400_000;
@@ -65,7 +66,7 @@ export async function intelligencePulse(ownerId: string, opts: { now?: number; s
   if (!platforms.length && !clipper) return null;
   return {
     platforms,
-    recommendation: r ? { id: r.id, title: r.title, why: r.why, platform: r.platform, confidence: r.confidence } : null,
+    recommendation: r ? { id: r.id, title: r.title, why: r.why, reason: personalShort(r.evidence), platform: r.platform, confidence: r.confidence } : null,
     clipper,
     computedAt: new Date(now).toISOString(),
   };

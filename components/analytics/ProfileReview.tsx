@@ -7,6 +7,7 @@ import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, CircleAlert, Clock, La
 import { Pip } from "@/components/brand/Pip";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
+import { InfoNote } from "@/components/ui/InfoNote";
 import { api, ApiError, swrApi } from "@/lib/client/api";
 import { PLATFORM_META } from "@/lib/domain";
 import { cn, compact } from "@/lib/utils";
@@ -270,14 +271,21 @@ function Bullets({ items, dot }: { items: string[]; dot: string }) {
 /* The page                                                             */
 /* ------------------------------------------------------------------ */
 
-/** The method in plain words, so a score is never a black box (1140). */
+/**
+ * The method in plain words, so a score is never a black box (1140). R1399: the promise in one line, the working
+ * behind a tap (same words, the app's ProfileReview Method).
+ */
 function Method({ sample }: { sample: number }) {
   return (
-    <div className="mt-2 space-y-2 text-[15px] leading-relaxed text-muted-foreground">
-      <p>Every number here comes from your connected accounts and from the posts you published through Outlly. Nothing is estimated and nothing is compared with other people.</p>
-      <p>The score is the average of its parts, each marked out of 100 from your own numbers: how far your posts reach, how many people interact per view, how regularly you publish, and how your last {sample} posts moved against the period before.</p>
-      <p>A part with no data is left out of the average rather than counted as zero. Followers and reach are never added together across platforms, because each platform counts them its own way.</p>
-      <p>The written review is Pip AI reading exactly these numbers. It is told to use nothing else, so if a number is missing it says so instead of filling the gap.</p>
+    <div className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
+      <p>Only your own connected accounts and posts. Nothing estimated, nothing compared with other people.</p>
+      <InfoNote label="How the score is worked out" className="mt-1">
+        <div className="space-y-2">
+          <p>The score is the average of its parts, each marked out of 100 from your own numbers: how far your posts reach, how many people interact per view, how regularly you publish, and how your last {sample} posts moved against the period before.</p>
+          <p>A part with no data is left out of the average rather than counted as zero. Followers and reach are never added together across platforms, because each platform counts them its own way.</p>
+          <p>The written review is Pip AI reading exactly these numbers. It is told to use nothing else, so if a number is missing it says so instead of filling the gap.</p>
+        </div>
+      </InfoNote>
     </div>
   );
 }

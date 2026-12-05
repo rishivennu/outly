@@ -68,7 +68,7 @@ export function PersonalRecommendations({ client }: { client: string | null }) {
   const line = personalLine({ data, error });
 
   return (
-    <Card id="intel-personal" title="Made for you" summary={line.summary} status={line.status} desc="From your own measured posts only: the traits and formats that moved your numbers, each with both sides of the comparison. Not general advice.">
+    <Card id="intel-personal" title="Made for you" summary={line.summary} status={line.status} method="From your own measured posts only: the traits and formats that moved your numbers, each with both sides of the comparison. Not general advice.">
       {error && <p className="rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline">{error}</p>}
       {!data && !error && <p className="text-sm text-muted-foreground">Comparing your posts with each other...</p>}
       {data && (

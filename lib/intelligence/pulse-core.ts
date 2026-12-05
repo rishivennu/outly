@@ -32,6 +32,8 @@ export interface PulseRecommendation {
   id: string;
   title: string;
   why: string;
+  /** R1399: the gap and both samples in one short line (personalShort); the card shows it, `why` stays for Pip and older apps. */
+  reason?: string;
   platform: string;
   confidence: string;
 }
@@ -84,6 +86,22 @@ export function sampleWords(t: PulseBaseline): string | null {
   if (t.n > 0) return `from ${plural(t.n, "measured post")} of yours`;
   if (cohort) return `from ${cohort} scaled to your size; none of your own measured yet`;
   return null;
+}
+
+/**
+ * R1399: the Home card's short sample: the same counts as sampleWords in fewer words. The full sentence stays in
+ * baselineLine, pulseLines and the Monday email, and on the baselines page one tap away.
+ */
+export function sampleShort(t: PulseBaseline): string | null {
+  if (t.n > 0 && t.shared) return `${t.n} of yours + ${t.shared.n} from similar creators`;
+  if (t.n > 0) return `${plural(t.n, "post")} of yours`;
+  if (t.shared) return `${plural(t.shared.n, "post")} by similar creators`;
+  return null;
+}
+
+/** The card's range line: "usually 35 to 381 · 6 posts of yours". */
+export function rangeShort(t: PulseBaseline): string {
+  return `usually ${num(t.low)} to ${num(t.high)} · ${sampleShort(t) ?? "sample unknown"}`;
 }
 
 /** One honest sentence per platform baseline. */

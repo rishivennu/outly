@@ -7,6 +7,7 @@ import { T } from "@/lib/motion/tokens";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownRight, ArrowUpRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
 import { cachedApi, lastWriteAt, peekCached } from "@/lib/client/api";
@@ -393,7 +394,8 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
         })}
       </StatGrid>
       {/* Says what the combined numbers add up, and what they leave out. */}
-      <p className="mt-3 text-sm text-muted-foreground">{note}</p>
+      {/* R1399: what is added up and what is not, one tap away instead of a paragraph under the cards. */}
+      <InfoNote label="How these totals are counted" className="mt-2">{note}</InfoNote>
 
       <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} />
       {/* R1383: the accounts' own live numbers sit right under "By account", before the report, and follow its pick. */}

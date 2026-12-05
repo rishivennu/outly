@@ -218,7 +218,7 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 id="nf-types-h" className="nf-h2">What to notify you about</h2>
-                <p className="mt-1 text-sm text-muted-foreground">Every alert comes from something Outlly confirmed: a platform&apos;s answer, a payment, a schedule.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Only things Outlly confirmed: a platform&apos;s answer, a payment, a schedule.</p>
               </div>
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" disabled={saving} onClick={() => save({ all: true }, "Every notification is on.")}>Enable all</Button>
@@ -355,7 +355,7 @@ function PermissionCard(p: { state: PushState | null; perm: string; later: boole
       );
     return (
       <>
-        <Lead icon={<BellRing className="h-6 w-6" />} title="Stay in the loop with Outlly" text="Know the moment a post goes live or fails, before a scheduled post goes out, and when an account needs you. Your browser will ask once; you can change it any time." />
+        <Lead icon={<BellRing className="h-6 w-6" />} title="Stay in the loop with Outlly" text="Know when a post goes live or fails, and when an account needs you. Your browser asks once." />
         <div className="mt-5 flex flex-wrap gap-2">
           <Button onClick={p.onEnable} disabled={p.busy === "enable"}>
             <Bell className="h-4 w-4" aria-hidden="true" /> {p.busy === "enable" ? "Waiting for your answer" : "Enable notifications"}
@@ -443,7 +443,7 @@ function Delivery({ prefs, tz, saving, onSave, onTz }: { prefs: NotifyPrefs; tz:
       <div className="nf-card mt-4 px-5 sm:px-6" style={{ "--i": 6 } as React.CSSProperties}>
         <div className="nf-rows">
           <SwitchRow id="nf-ch-push" label="Push notifications" hint="On this device and every connected device below, like any app's notifications." on={prefs.ch.push} disabled={saving} onChange={(v) => onSave({ ch: { push: v } }, v ? "Push notifications on." : "Push notifications off.")} />
-          <SwitchRow id="nf-ch-app" label="In-app notifications" hint="The bell in Outlly. When off, essential alerts (a lost account, a failed payment) still show there." on={prefs.ch.inApp} disabled={saving} onChange={(v) => onSave({ ch: { inApp: v } }, v ? "Bell notices on." : "Only essential notices in the bell.")} />
+          <SwitchRow id="nf-ch-app" label="In-app notifications" hint="The bell in Outlly. Essential alerts (a lost account, a failed payment) always show." on={prefs.ch.inApp} disabled={saving} onChange={(v) => onSave({ ch: { inApp: v } }, v ? "Bell notices on." : "Only essential notices in the bell.")} />
           <SwitchRow id="nf-ch-mail" label="Email" hint="For the alerts that send one: failed posts, reconnects, payments and renewals." on={prefs.ch.email} disabled={saving} onChange={(v) => onSave({ ch: { email: v } }, v ? "Emails on." : "Emails off.")} />
           <div>
             <SwitchRow id="nf-quiet" label="Quiet hours" hint="No push banner or sound in this window. Everything still lands in the bell." on={prefs.quiet.on} disabled={saving} onChange={(v) => onSave({ quiet: { on: v } }, v ? `Quiet from ${prefs.quiet.start} to ${prefs.quiet.end}.` : "Quiet hours off.")} />
@@ -583,13 +583,13 @@ function Assistant({ prefs, saving, onSave }: { prefs: NotifyPrefs; saving: bool
     <section id="nf-assist" aria-labelledby="nf-assist-h" className="nf-section">
       <div>
         <h2 id="nf-assist-h" className="nf-h2">Your assistant</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Nudges from Outlly itself, timed to your own time zone. Nothing here is about your accounts, so it has its own switches.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Nudges from Outlly itself, timed to your time zone.</p>
       </div>
       <div className="nf-card mt-4 px-5 sm:px-6" style={{ "--i": 4 } as React.CSSProperties}>
         <SwitchRow
           id="nf-idle"
           label="Nudge me when I have been away"
-          hint="After 30 minutes, a day, three days and a week away. One nudge each step, never a pile of them."
+          hint="After 30 minutes, a day, 3 days and a week away. One nudge each."
           on={a.inactivity}
           onChange={(v) => onSave({ assist: { inactivity: v } }, said("Away nudges", v))}
           disabled={saving}
@@ -597,7 +597,7 @@ function Assistant({ prefs, saving, onSave }: { prefs: NotifyPrefs; saving: bool
         <SwitchRow
           id="nf-growth"
           label="Growth tips"
-          hint="A suggestion when your own numbers show something worth doing, like a time of day that keeps working."
+          hint="When your own numbers show something worth doing, like a time that keeps working."
           on={a.growth}
           onChange={(v) => onSave({ assist: { growth: v } }, said("Growth tips", v))}
           disabled={saving}
@@ -605,14 +605,14 @@ function Assistant({ prefs, saving, onSave }: { prefs: NotifyPrefs; saving: bool
         <SwitchRow
           id="nf-summary"
           label="One summary when things get busy"
-          hint="When several alerts land close together, Outlly sends one summary instead of buzzing for each."
+          hint="Alerts that land close together arrive as one summary."
           on={a.summary}
           onChange={(v) => onSave({ assist: { summary: v } }, said("Summaries", v))}
           disabled={saving}
         />
         <div className="border-t border-border/60 py-4">
           <p className="text-[15px] font-medium leading-snug">Greetings</p>
-          <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">A short hello with what is really on for the day, read from your calendar. Pick the times you want one.</p>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">A short hello with today&apos;s plan from your calendar, at the times you pick.</p>
           <div className="mt-1 grid gap-x-8 sm:grid-cols-2">
             {GREET_SLOTS.map((s) => (
               <SwitchRow key={s} id={`nf-greet-${s}`} label={GREET_LABEL[s]} on={a.greet[s]} onChange={(v) => onSave({ assist: { greet: { [s]: v } } }, said(GREET_LABEL[s].split(",")[0], v))} disabled={saving} />

@@ -57,8 +57,11 @@ export const liftWord = (lift: number) => `${lift >= 0 ? "Up" : "Down"} ${Math.r
 
 export function confidenceNote(posts: number): { level: Confidence; text: string } {
   const level = confidenceOf(posts);
-  return { level, text: `${CONFIDENCE_WORD[level]} overall from ${plural(posts, "post")}. Low under 5 posts, medium under 12, high from 12, and each card shows its own.` };
+  return { level, text: `${CONFIDENCE_WORD[level]} overall from ${plural(posts, "post")}.` };
 }
+
+/** R1399: the thresholds behind the confidence word, in the overview's "How this is counted" note (no longer beside the badge). */
+export const CONFIDENCE_RULE = "Confidence is low under 5 posts, medium under 12 and high from 12, and each card shows its own.";
 
 export const hasEnoughPosts = (posts: number) => posts >= MIN_SAMPLE;
 

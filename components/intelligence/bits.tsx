@@ -1,6 +1,7 @@
 "use client";
 import { CircleAlert, CircleCheck, CircleDot } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { InfoNote } from "@/components/ui/InfoNote";
 import { cn } from "@/lib/utils";
 import { IntelFold } from "./Fold";
 import { CONFIDENCE_WORD, formatLabel, isPlatformKey, platformLabel } from "./view-core";
@@ -8,11 +9,13 @@ import type { Confidence } from "./types";
 
 // R1238: the small pieces every Content Intelligence section shares, so one card never invents its own look.
 // R1384: a card folds (IntelFold); `summary` and `status` are what it shows while folded, `desc` opens with the body.
-export function Card({ id, title, desc, summary, status, summaryFoldedOnly, children, className }: { id: string; title: string; desc?: React.ReactNode; summary?: React.ReactNode; status?: React.ReactNode; summaryFoldedOnly?: boolean; children: React.ReactNode; className?: string }) {
+// R1399: `method` (how the numbers are counted) sits behind a "How this is counted" tap instead of a paragraph.
+export function Card({ id, title, desc, method, summary, status, summaryFoldedOnly, children, className }: { id: string; title: string; desc?: React.ReactNode; method?: React.ReactNode; summary?: React.ReactNode; status?: React.ReactNode; summaryFoldedOnly?: boolean; children: React.ReactNode; className?: string }) {
   return (
     <IntelFold id={id} title={title} summary={summary} status={status} summaryFoldedOnly={summaryFoldedOnly} className={className}>
       {desc && <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">{desc}</p>}
-      <div className={desc ? "mt-4" : undefined}>{children}</div>
+      {method && <InfoNote className={desc ? "mt-1" : "-mt-2"}>{method}</InfoNote>}
+      <div className={desc || method ? "mt-3" : undefined}>{children}</div>
     </IntelFold>
   );
 }

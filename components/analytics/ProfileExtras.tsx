@@ -124,7 +124,7 @@ export function ProfileBreakdowns({ x }: { x: ProfileExtras }) {
           </p>
           <Rows rows={formats} unit="post" />
           <p className="mt-auto pt-4 text-xs text-muted-foreground">
-            {formats.reduce((a, f) => a + f.posts, 0)} posts returned by the platform, grouped by format. Views are the platform&apos;s own per-post counts.
+            {formats.reduce((a, f) => a + f.posts, 0)} posts, grouped by format. Views as the platform counts them.
           </p>
         </section>
       )}

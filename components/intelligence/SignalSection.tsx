@@ -29,7 +29,7 @@ function SignalCard({ s }: { s: Signal }) {
 export function WhatIsWorking({ signals }: { signals: Signal[] }) {
   const line = workingLine(signals);
   return (
-    <Card id="intel-working" title="What is working" summary={line.summary} status={line.status} desc="Formats and topics clearly ahead of the period before, compared only with posts of the same platform and format.">
+    <Card id="intel-working" title="What is working" summary={line.summary} status={line.status} method="Formats and topics clearly ahead of the period before, compared only with posts of the same platform and format.">
       {signals.length ? <ul className="grid gap-3">{signals.map((s) => <SignalCard key={s.id} s={s} />)}</ul> : <p className="text-sm text-muted-foreground">{workingEmptyText}</p>}
     </Card>
   );
@@ -38,7 +38,7 @@ export function WhatIsWorking({ signals }: { signals: Signal[] }) {
 export function WhatNeedsAttention({ signals }: { signals: Signal[] }) {
   const line = attentionLine(signals);
   return (
-    <Card id="intel-attention" title="What needs attention" summary={line.summary} status={line.status} desc="The same measurement the other way round: clearly behind the period before, never a guess.">
+    <Card id="intel-attention" title="What needs attention" summary={line.summary} status={line.status} method="The same measurement the other way round: clearly behind the period before, never a guess.">
       {signals.length ? <ul className="grid gap-3">{signals.map((s) => <SignalCard key={s.id} s={s} />)}</ul> : <p className="text-sm text-muted-foreground">{attentionEmptyText}</p>}
     </Card>
   );

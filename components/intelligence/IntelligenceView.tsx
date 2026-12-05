@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { InfoNote } from "@/components/ui/InfoNote";
 import { api, ApiError } from "@/lib/client/api";
 import { objectiveOptions } from "@/lib/intelligence/brand-core";
 import { cn } from "@/lib/utils";
@@ -137,9 +138,9 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
       <header className="mt-8 lg:mt-12">
         <p className="text-sm font-semibold text-muted-foreground">Outlly Intelligence</p>
         <h1 className="display mt-2 text-[clamp(1.9rem,4vw,3rem)]">Content Intelligence</h1>
-        <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">
-          What your published posts actually did, compared like with like. Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.
-        </p>
+        <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">What your published posts actually did, compared like with like.</p>
+        {/* R1399: the honesty promise behind a tap; the page opens on one line. */}
+        <InfoNote label="How this page works" className="mt-1">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
         <div className="mt-5 grid gap-3">
           <div role="radiogroup" aria-label="Time window" className="gseg scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline">
             {DAY_OPTIONS.map((d) => (

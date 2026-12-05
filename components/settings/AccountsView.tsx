@@ -183,8 +183,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       <p className="eyebrow mb-3">Connected accounts</p>
       <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Where should we send your content?</h1>
       <p className="mt-4 max-w-xl text-muted-foreground">
-        You sign in on each platform&apos;s own page. We never see your password, and every key we keep is encrypted.
-        {" Every account you connect here is your real one: posts go live and the numbers are real."}
+        You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.
       </p>
       {multi && (
         <p className="mt-3 text-sm font-medium" aria-live="polite">

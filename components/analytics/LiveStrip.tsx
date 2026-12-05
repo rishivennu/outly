@@ -85,7 +85,7 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null }: { c
     ? null
     : showing
       ? `Showing ${fmtHandle(showing.username)} only. Pick All accounts above for every account.`
-      : "Followers and views straight from each platform, one card per account. Open one for its full dashboard.";
+      : "One card per account, straight from each platform. Open one for its full dashboard.";
   return (
     <section aria-labelledby="live-strip" className="ai-type lv-wrap mb-6 mt-8">
       <div className="min-w-0 max-w-2xl">

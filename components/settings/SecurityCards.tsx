@@ -53,7 +53,7 @@ export function RememberedDevicesCard({ twoStepNote = true }: { twoStepNote?: bo
         <div className="min-w-0">
           <h2 id="rd-h" className="text-2xl font-semibold tracking-tight">Remembered devices</h2>
           <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-            When you choose &ldquo;Remember this device&rdquo; at sign-in, that browser stays signed in and{twoStepNote ? " skips the two-step code for 30 days" : " is listed here"}. Signing out on it, or changing your password, forgets it.
+            Browsers where you chose &ldquo;Remember this device&rdquo;{twoStepNote ? " skip the two-step code for 30 days" : " are listed here"}. Signing out or a new password forgets them.
           </p>
         </div>
         {!!list?.length && (

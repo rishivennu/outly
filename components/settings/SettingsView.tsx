@@ -262,7 +262,7 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
       id: "personalization",
       label: "Personalization",
       icon: Sparkles,
-      blurb: "Sidebar or dock on desktop, shortcuts that make writing faster, your writing voice, and the guided tour.",
+      blurb: "Layout, writing shortcuts, your writing voice and the guided tour.",
       content: (
         <>
           <NavStylePref />

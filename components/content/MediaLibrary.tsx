@@ -152,8 +152,8 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
       <p className="eyebrow mb-3">Media library</p>
       <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Every file, ready to use again.</h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
-        Every video and photo uploaded in Create is kept here. Pick one to start a new post without uploading it again.
-        {view.shared ? " Your team works from the same library." : ""}
+        Everything you upload in Create. Pick one to reuse it in a new post.
+        {view.shared ? " Shared with your team." : ""}
       </p>
       {view.active && (
         <p data-library-workspace className="mt-2 max-w-2xl text-sm text-muted-foreground">

@@ -2,7 +2,7 @@ import { json, route } from "@/lib/http";
 import { resolveClient, targetIdsForAccounts } from "@/lib/intelligence/client-scope";
 import { intelligenceAccess } from "@/lib/intelligence/entitlements";
 import { notEntitledView } from "@/lib/intelligence/entitlements-core";
-import { LEVEL_LABEL } from "@/lib/intelligence/profile-core";
+import { LEVEL_LABEL, LEVEL_SHORT } from "@/lib/intelligence/profile-core";
 import { intelligencePulse } from "@/lib/intelligence/pulse";
 import { pulseLines } from "@/lib/intelligence/pulse-core";
 
@@ -16,6 +16,7 @@ export const dynamic = "force-dynamic";
  * teammate reads only their accounts' destinations, the same subset Pip gives them (R1328 review); the clipper queue,
  * which has no per-account view, is left out of a scoped pulse. R1334: without the Personal Intelligence perk the
  * answer is `{ pulse: null, lines: [], entitled: false, upgrade }`: the app hides its card and may show the door.
+ * R1399: each platform also carries `short` (LEVEL_SHORT, the chip word) and the recommendation a short `reason`.
  */
 export const GET = route(
   async (req, { user }) => {
@@ -26,7 +27,7 @@ export const GET = route(
       : await resolveClient(user, req.nextUrl.searchParams.get("client"));
     const pulse = await intelligencePulse(user.id, { scopeKey, targetIds });
     return json(
-      pulse ? { entitled: true, pulse: { ...pulse, platforms: pulse.platforms.map((p) => ({ ...p, label: LEVEL_LABEL[p.level] })) }, lines: pulseLines(pulse) } : { entitled: true, pulse: null, lines: [] },
+      pulse ? { entitled: true, pulse: { ...pulse, platforms: pulse.platforms.map((p) => ({ ...p, label: LEVEL_LABEL[p.level], short: LEVEL_SHORT[p.level] })) }, lines: pulseLines(pulse) } : { entitled: true, pulse: null, lines: [] },
       { headers: { "cache-control": "private, no-store" } },
     );
   },

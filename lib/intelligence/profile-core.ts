@@ -32,6 +32,16 @@ export const LEVEL_LABEL: Record<Level, string> = {
   general: "General guidance (few posts measured yet)",
   none: "No measured posts yet",
 };
+/**
+ * R1399: the same ladder in a chip's width, for cards that carry one short line (the Home pulse). A chip always keeps
+ * the full LEVEL_LABEL for screen readers and as its title, so the short word never stands alone.
+ */
+export const LEVEL_SHORT: Record<Level, string> = {
+  personal: "Your data",
+  blended: "Yours + general",
+  general: "Mostly general",
+  none: "No data yet",
+};
 
 export function levelOf(measured: number): Level {
   if (measured >= PERSONAL_MIN) return "personal";

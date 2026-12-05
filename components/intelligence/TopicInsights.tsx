@@ -45,7 +45,7 @@ export function TopicInsights({ topics }: { topics: TopicInsight[] }) {
   const list = Array.isArray(topics) ? topics : [];
   const line = topicsLine(list);
   return (
-    <Card id="intel-topics" title="Topic and category insights" summary={line.summary} status={line.status} desc="Which subjects beat your usual numbers, like with like: each post is compared with your usual posts of its own platform and format.">
+    <Card id="intel-topics" title="Topic and category insights" summary={line.summary} status={line.status} method="Which subjects beat your usual numbers, like with like: each post is compared with your usual posts of its own platform and format.">
       {hasTopicInsights(list) ? <ul className="grid gap-3">{list.map((t) => <TopicRow key={t.topic} t={t} />)}</ul> : <p className="text-sm text-muted-foreground">{topicsEmptyText(list)}</p>}
     </Card>
   );

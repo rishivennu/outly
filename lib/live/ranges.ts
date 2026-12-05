@@ -29,5 +29,5 @@ export function pickRangeDays(platform: Platform, raw: string | number | null | 
 
 /** Why a platform offers fewer windows than the others, said once under the picker. */
 export function rangeNote(platform: Platform): string | null {
-  return platform === "instagram" ? "Instagram shares account insights for up to 30 days at a time, so 90 days is not available here." : null;
+  return platform === "instagram" ? "Instagram shares up to 30 days at a time, so 90 days is off here." : null;
 }

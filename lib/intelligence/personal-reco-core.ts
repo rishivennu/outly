@@ -165,6 +165,15 @@ export function personalRecommendations(input: PersonalInput): PersonalDrafts {
   return { recommendations, reason, levels };
 }
 
+/**
+ * R1399: the Home pulse's one-line reason: the gap and both samples, nothing else ("Your own pattern: 91% apart on
+ * views, 5 posts vs 3"). Same words as `why` ("apart", since a drop advice's gap is measured from the better side);
+ * the full sentence, with the period, stays on the recommendations card one tap away.
+ */
+export function personalShort(e: Evidence): string {
+  return `Your own pattern: ${e.lift}% apart on ${METRIC_LABEL[e.metric].toLowerCase()}, ${plural(e.n, "post")} vs ${e.baselineN}`;
+}
+
 /** One line of evidence for a personal card: both sides of the comparison with their samples. */
 export function personalEvidenceLine(e: Evidence): string {
   const metric = METRIC_LABEL[e.metric].toLowerCase();

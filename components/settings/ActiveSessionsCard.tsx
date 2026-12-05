@@ -121,7 +121,7 @@ export function ActiveSessionsCard() {
       <div className="min-w-0">
         <h2 id="as-h" ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Active sessions</h2>
         <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-          Phones and computers signed in to your account. Don&apos;t recognise one? Sign it out, then change your password.
+          Devices signed in to your account. Don&apos;t recognise one? Sign it out and change your password.
         </p>
       </div>
       <p aria-live="polite" className="sr-only">{msg}</p>

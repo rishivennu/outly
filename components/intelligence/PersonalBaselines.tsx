@@ -65,7 +65,7 @@ export function PersonalBaselines({ client }: { client: string | null }) {
       title="Your baselines"
       summary={line.summary}
       status={line.status}
-      desc="What a typical post of yours does on each platform, worked out from your own measured posts; where you have few of those, from an anonymised cohort of creators your size, and the card says so. An estimate from the past, shown with its sample size, never a promise."
+      method="What a typical post of yours does on each platform, worked out from your own measured posts; where you have few of those, from an anonymised cohort of creators your size, and the card says so. An estimate from the past, shown with its sample size, never a promise."
     >
       {notice === "error" && <p className="rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline" role="alert">{error}</p>}
       {notice === "loading" && <p className="text-sm text-muted-foreground" role="status">Reading your measured posts...</p>}

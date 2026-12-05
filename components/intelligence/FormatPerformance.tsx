@@ -8,7 +8,7 @@ import type { FormatGroup, Objective } from "./types";
 export function FormatPerformance({ formats, objective }: { formats: FormatGroup[]; objective: Objective }) {
   const line = formatsLine(formats, objective);
   return (
-    <Card id="intel-formats" title="Format performance" summary={line.summary} status={line.status} desc="A carousel is not a video, so each platform and format is measured on its own. Medians, not averages, so one viral post does not move the row.">
+    <Card id="intel-formats" title="Format performance" summary={line.summary} status={line.status} method="A carousel is not a video, so each platform and format is measured on its own. Medians, not averages, so one viral post does not move the row.">
       {formats.length === 0 ? (
         <p className="text-sm text-muted-foreground">No published posts in this period, so there is nothing to compare yet.</p>
       ) : (

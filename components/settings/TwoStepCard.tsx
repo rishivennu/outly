@@ -141,7 +141,7 @@ export function TwoStepCard({ email }: { email: string }) {
                 ? "Checking…"
                 : on
                   ? `On since ${new Date(st.enabledAt!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}. After your password, Outlly asks for the code in your authenticator app. ${st.recoveryLeft} recovery code${st.recoveryLeft === 1 ? "" : "s"} left.`
-                  : "Add a code from an authenticator app on your phone, so a stolen password alone can't open your studio. You can also sign in any time with a code we email you."}
+                  : "A code from an authenticator app at sign-in, so a stolen password alone can't open your studio."}
             </p>
           </div>
         </div>
