@@ -2,6 +2,7 @@ import Link from "next/link";
 import { UPGRADE_COPY } from "@/lib/intelligence/entitlements-core";
 import { Card } from "./bits";
 import { SharingRow } from "./SharingRow";
+import { upgradeLine } from "./fold-core";
 
 /**
  * R1334: what a creator without the Personal Intelligence perk sees where the personal layer would be. Plain words
@@ -9,8 +10,9 @@ import { SharingRow } from "./SharingRow";
  * learning switch stays here because consent is theirs on every plan.
  */
 export function IntelligenceUpgrade({ planName, client }: { planName: string; client: string | null }) {
+  const line = upgradeLine(planName);
   return (
-    <Card id="intel-upgrade" title={UPGRADE_COPY.title} desc={`Not part of ${planName}.`}>
+    <Card id="intel-upgrade" title={UPGRADE_COPY.title} summary={line.summary} status={line.status}>
       <p className="text-sm leading-relaxed text-muted-foreground">{UPGRADE_COPY.body}</p>
       <ul className="mt-3 space-y-1.5 text-[13px] leading-relaxed text-muted-foreground">
         {UPGRADE_COPY.points.map((p) => (

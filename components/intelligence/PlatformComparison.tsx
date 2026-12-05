@@ -2,13 +2,15 @@
 import { Card } from "./bits";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { byPlatform, engagementCell, formatLabel, isPlatformKey, metricCell, metricLabel, platformLabel, statusWord } from "./view-core";
+import { platformsLine } from "./fold-core";
 import type { FormatGroup } from "./types";
 
 // R1238: the same rows grouped by platform. Nothing is summed across platforms: the metrics do not mean the same thing.
 export function PlatformComparison({ formats }: { formats: FormatGroup[] }) {
   const groups = byPlatform(formats);
+  const line = platformsLine(formats);
   return (
-    <Card id="intel-platforms" title="Platform comparison" desc="Side by side, never added up. Instagram views and YouTube views are not the same measurement, so each platform keeps its own numbers.">
+    <Card id="intel-platforms" title="Platform comparison" summary={line.summary} status={line.status} desc="Side by side, never added up. Instagram views and YouTube views are not the same measurement, so each platform keeps its own numbers.">
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">No published posts in this period, so there is nothing to compare yet.</p>
       ) : (

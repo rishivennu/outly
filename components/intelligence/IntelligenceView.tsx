@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { objectiveOptions } from "@/lib/intelligence/brand-core";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,8 @@ import { WhatIsWorking, WhatNeedsAttention } from "./SignalSection";
 import { TopicInsights } from "./TopicInsights";
 import { WeeklyReport } from "./WeeklyReport";
 import { DAY_OPTIONS, emptyStateText, hasEnoughPosts, hasOutcomeLine, overviewUrl } from "./view-core";
+import { FoldProvider } from "./Fold";
+import { defaultFolds, foldFromHash, foldOpen, setAllFolds, toggleFold, type Folds } from "./fold-core";
 import type { Objective, Overview, StoredOutcome } from "./types";
 
 /**
@@ -25,6 +28,8 @@ import type { Objective, Overview, StoredOutcome } from "./types";
  */
 const OBJECTIVES = objectiveOptions();
 const DAY_LABEL: Record<number, string> = { 7: "7 days", 28: "28 days", 90: "90 days" };
+const fold =
+  "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-muted-foreground transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring touch:min-h-11 [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground";
 const pill =
   "relative inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
@@ -102,6 +107,29 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
     setObjective(key ? null : savedObjective);
   };
 
+  // R1384: which cards are open. The defaults come from each read (another window, objective or client works them
+  // out again); a card the creator opened or folded in this visit keeps that choice. Nothing is saved past the visit,
+  // so the server's HTML and the first client render always agree.
+  const [choice, setChoice] = useState<Folds>({});
+  const defaults = useMemo<Folds>(() => (data ? defaultFolds(data) : {}), [data]);
+  const folds = useMemo(
+    () => ({ isOpen: (id: string) => foldOpen(choice, defaults, id), toggle: (id: string) => setChoice((c) => toggleFold(c, defaults, id)) }),
+    [choice, defaults],
+  );
+  // A link to /intelligence#intel-baselines (home, Pip, the weekly email) opens that card: on mount and on a hash
+  // change only, so a later prop change never re-opens a card the creator folded. Read after mount, never on the server.
+  const personalOn = useRef(personal.enabled);
+  personalOn.current = personal.enabled;
+  useEffect(() => {
+    const openHash = () => {
+      const id = foldFromHash(window.location.hash, personalOn.current);
+      if (id) setChoice((c) => ({ ...c, [id]: true }));
+    };
+    openHash();
+    window.addEventListener("hashchange", openHash);
+    return () => window.removeEventListener("hashchange", openHash);
+  }, []);
+
   const objectiveName = OBJECTIVES.find((o) => o.id === (data?.objective ?? objective))?.label ?? "Engagement";
 
   return (
@@ -154,34 +182,46 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
       {error && <p className="mt-6 rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline">{error}</p>}
 
       {data && (
-        <div className="mt-6 grid gap-4">
-          <GrowthOverview data={data} objectiveLabel={objectiveName} />
-          {!hasEnoughPosts(data.posts) ? (
-            <section aria-labelledby="intel-empty" className="glass rounded-[28px] p-5 sm:p-6">
-              <h2 id="intel-empty" className="text-lg font-semibold tracking-tight">Not enough posts yet</h2>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{emptyStateText(data.posts, data.period.days)}</p>
-            </section>
-          ) : (
-            <>
-              <WhatIsWorking signals={data.working} />
-              <WhatNeedsAttention signals={data.attention} />
-              <FormatPerformance formats={data.formats} />
-              <PlatformComparison formats={data.formats} />
-              <BestPerformingContent formats={data.formats} />
-              <NextContentRecommendations recommendations={data.recommendations} reason={data.recommendationsReason} outcomes={outcomes} />
-            </>
-          )}
-          <TopicInsights topics={data.topics} />
-          {personal.enabled ? (
-            <>
-              <PersonalBaselines client={client || null} />
-              <PersonalRecommendations client={client || null} />
-            </>
-          ) : (
-            <IntelligenceUpgrade planName={personal.planName} client={client || null} />
-          )}
-          <WeeklyReport data={data} savedObjective={savedObjective} client={client || null} />
-        </div>
+        <FoldProvider value={folds}>
+          <div role="group" aria-label="All sections" className="mt-6 flex flex-wrap items-center justify-end gap-1">
+            <button type="button" className={fold} onClick={() => setChoice((c) => setAllFolds(c, true))}>
+              <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
+              Expand all
+            </button>
+            <button type="button" className={fold} onClick={() => setChoice((c) => setAllFolds(c, false))}>
+              <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />
+              Collapse all
+            </button>
+          </div>
+          <div className="mt-3 grid min-w-0 gap-3">
+            <GrowthOverview data={data} objectiveLabel={objectiveName} />
+            {!hasEnoughPosts(data.posts) ? (
+              <section aria-labelledby="intel-empty" className="glass rounded-[28px] p-5 sm:p-6">
+                <h2 id="intel-empty" className="text-lg font-semibold tracking-tight">Not enough posts yet</h2>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{emptyStateText(data.posts, data.period.days)}</p>
+              </section>
+            ) : (
+              <>
+                <WhatIsWorking signals={data.working} />
+                <WhatNeedsAttention signals={data.attention} />
+                <FormatPerformance formats={data.formats} objective={data.objective} />
+                <PlatformComparison formats={data.formats} />
+                <BestPerformingContent formats={data.formats} />
+                <NextContentRecommendations recommendations={data.recommendations} reason={data.recommendationsReason} outcomes={outcomes} />
+              </>
+            )}
+            <TopicInsights topics={data.topics} />
+            {personal.enabled ? (
+              <>
+                <PersonalBaselines client={client || null} />
+                <PersonalRecommendations client={client || null} />
+              </>
+            ) : (
+              <IntelligenceUpgrade planName={personal.planName} client={client || null} />
+            )}
+            <WeeklyReport data={data} savedObjective={savedObjective} client={client || null} />
+          </div>
+        </FoldProvider>
       )}
 
       {!data && !error && <p className="mt-6 text-sm text-muted-foreground">Reading your published posts...</p>}

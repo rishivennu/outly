@@ -14,8 +14,15 @@ import { HEADLINE_NOWRAP, WELCOMED_EVENT, WELCOME_DEFAULT, WELCOME_KEY, WELCOME_
 type Exit = "start" | "connect" | "tour" | "skip";
 /** The exit plays for this long (globals.css .pwa-welcome[data-phase="leaving"]); reduced motion gets a short fade. */
 export const WELCOME_EXIT_MS = 300;
+/**
+ * R1385: the welcome steps aside on its own this long after it appears, the same way Get started would. Reaching
+ * for it first (a tap or click, a key, or the pointer or focus on one of its buttons) keeps it open until they pick.
+ */
+export const WELCOME_AUTO_MS = 1_500;
 
 type Phase = "ssr" | "show" | "leaving" | "gone";
+/** R1385: what counts as reaching for the welcome before it hides on its own. */
+const HOLD = ["pointerdown", "keydown", "focusin", "pointerover"] as const;
 const useIso = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 const stagger = (i: number) => ({ ["--i" as string]: i }) as React.CSSProperties;
 
@@ -50,6 +57,8 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
   const [hour, setHour] = useState(() => hourIn(user.timezone));
   const box = useRef<HTMLDivElement>(null);
   const exit = useRef<number | undefined>(undefined);
+  // R1385: the auto exit calls the latest leave (it is defined further down, after the early return).
+  const leaveRef = useRef<(how: Exit) => void>(() => {});
 
   // Unmounted mid-exit: the timer that lifts the screen won't run, so lift it here.
   useEffect(
@@ -91,6 +100,24 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
     // The dialog itself takes focus, so screen readers read the welcome and no ring flashes on a tap launch;
     // Tab goes to Get started.
     if (phase === "show") box.current?.focus({ preventScroll: true });
+  }, [phase]);
+
+  // R1385: hide on its own after WELCOME_AUTO_MS, unless they reach for it first.
+  useEffect(() => {
+    const me = box.current;
+    if (phase !== "show" || !me) return;
+    const t = window.setTimeout(() => leaveRef.current("start"), WELCOME_AUTO_MS);
+    const hold = (e: Event) => {
+      // The dialog takes focus itself when it shows: that focus is not the person reaching for it.
+      if ((e.type === "focusin" || e.type === "pointerover") && !(e.target instanceof Element && e.target !== me && e.target.closest("button, a"))) return;
+      window.clearTimeout(t);
+      for (const k of HOLD) me.removeEventListener(k, hold);
+    };
+    for (const k of HOLD) me.addEventListener(k, hold);
+    return () => {
+      window.clearTimeout(t);
+      for (const k of HOLD) me.removeEventListener(k, hold);
+    };
   }, [phase]);
 
   const live = phase === "show" || phase === "leaving";
@@ -137,6 +164,8 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
       });
     }, reduce ? 160 : WELCOME_EXIT_MS);
   };
+
+  leaveRef.current = leave;
 
   const name = user.workspace?.me.name ?? user.name;
   // A title that was only "{name}" would leave the dialog's label blank for someone without a name.

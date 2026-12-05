@@ -396,6 +396,8 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
       <p className="mt-3 text-sm text-muted-foreground">{note}</p>
 
       <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} />
+      {/* R1383: the accounts' own live numbers sit right under "By account", before the report, and follow its pick. */}
+      <LiveStrip connected={connected} focus={drill} focusPlatform={drilled?.platform ?? null} />
 
       <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
         <section aria-labelledby="trend" className="glass flex flex-col rounded-[28px] p-5 sm:p-6">
@@ -558,7 +560,6 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
 
       <Standouts posts={data.standouts} avgViews={data.avgViews} />
       {!drill && <Compare accounts={accounts} />}
-      <LiveStrip connected={connected} />
     </div>
   );
 }

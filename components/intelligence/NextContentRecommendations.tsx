@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Card, Chips, ConfidenceBadge } from "./bits";
 import { RecActions } from "./RecActions";
+import { nextLine } from "./fold-core";
 import { evidenceLine, hasOutcomeLine, outcomeLine, recStatusWord } from "./view-core";
 import type { StoredOutcome, StoredRecommendation } from "./types";
 
@@ -60,8 +61,9 @@ function RecommendationCard({ r, outcome }: { r: StoredRecommendation; outcome: 
 }
 
 export function NextContentRecommendations({ recommendations, reason, outcomes = {} }: { recommendations: StoredRecommendation[]; reason: string | null; outcomes?: Record<string, StoredOutcome> }) {
+  const line = nextLine(recommendations, reason);
   return (
-    <Card id="intel-next" title="Next content recommendations" desc="Built only from measured lifts, strongest first. Each one carries the numbers it rests on.">
+    <Card id="intel-next" title="Next content recommendations" summary={line.summary} status={line.status} desc="Built only from measured lifts, strongest first. Each one carries the numbers it rests on.">
       {recommendations.length ? (
         <ul className="grid gap-3">{recommendations.map((r) => <RecommendationCard key={`${r.id}:${r.status}`} r={r} outcome={outcomes[r.id]} />)}</ul>
       ) : (

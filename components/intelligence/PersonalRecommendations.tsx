@@ -5,6 +5,7 @@ import { LEVEL_LABEL, type Level } from "@/lib/intelligence/profile-core";
 import { personalEvidenceLine } from "@/lib/intelligence/personal-reco-core";
 import { Card, Chips, ConfidenceBadge } from "./bits";
 import { RecActions } from "./RecActions";
+import { personalLine } from "./fold-core";
 import { platformLabel, recStatusWord } from "./view-core";
 import type { StoredRecommendation } from "./types";
 
@@ -64,9 +65,10 @@ export function PersonalRecommendations({ client }: { client: string | null }) {
       live = false;
     };
   }, [client]);
+  const line = personalLine({ data, error });
 
   return (
-    <Card id="intel-personal" title="Made for you" desc="From your own measured posts only: the traits and formats that moved your numbers, each with both sides of the comparison. Not general advice.">
+    <Card id="intel-personal" title="Made for you" summary={line.summary} status={line.status} desc="From your own measured posts only: the traits and formats that moved your numbers, each with both sides of the comparison. Not general advice.">
       {error && <p className="rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline">{error}</p>}
       {!data && !error && <p className="text-sm text-muted-foreground">Comparing your posts with each other...</p>}
       {data && (

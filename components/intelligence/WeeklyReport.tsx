@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { weeklyIntelligence, type ReportLine } from "@/lib/intelligence/report-core";
 import { Card } from "./bits";
 import { weeklyReportNote } from "./view-core";
+import { weeklyLine } from "./fold-core";
 import type { Objective, Overview } from "./types";
 
 /**
@@ -31,8 +32,9 @@ function Lines({ label, lines }: { label: string; lines: ReportLine[] }) {
 export function WeeklyReport({ data, savedObjective, client }: { data: Overview; savedObjective: Objective | null; client?: string | null }) {
   const w = useMemo(() => weeklyIntelligence(data), [data]);
   const r = w.topRecommendation;
+  const line = weeklyLine(w);
   return (
-    <Card id="intel-weekly" title="Weekly intelligence report" desc={weeklyReportNote({ days: data.period.days, objective: data.objective, savedObjective, client: client ?? null })}>
+    <Card id="intel-weekly" title="Weekly intelligence report" summary={line.summary} status={line.status} summaryFoldedOnly desc={weeklyReportNote({ days: data.period.days, objective: data.objective, savedObjective, client: client ?? null })}>
       <div className="grid gap-4">
         <div>
           <p className="text-[15px] font-semibold leading-snug">{w.headline}</p>

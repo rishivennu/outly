@@ -2,6 +2,7 @@
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { Card, Chips, ConfidenceBadge } from "./bits";
 import { attentionEmptyText, evidenceLine, liftWord, workingEmptyText } from "./view-core";
+import { attentionLine, workingLine } from "./fold-core";
 import type { Signal } from "./types";
 
 // R1238: one card per measured change. The number and its baseline are always shown next to the claim.
@@ -26,16 +27,18 @@ function SignalCard({ s }: { s: Signal }) {
 }
 
 export function WhatIsWorking({ signals }: { signals: Signal[] }) {
+  const line = workingLine(signals);
   return (
-    <Card id="intel-working" title="What is working" desc="Formats and topics clearly ahead of the period before, compared only with posts of the same platform and format.">
+    <Card id="intel-working" title="What is working" summary={line.summary} status={line.status} desc="Formats and topics clearly ahead of the period before, compared only with posts of the same platform and format.">
       {signals.length ? <ul className="grid gap-3">{signals.map((s) => <SignalCard key={s.id} s={s} />)}</ul> : <p className="text-sm text-muted-foreground">{workingEmptyText}</p>}
     </Card>
   );
 }
 
 export function WhatNeedsAttention({ signals }: { signals: Signal[] }) {
+  const line = attentionLine(signals);
   return (
-    <Card id="intel-attention" title="What needs attention" desc="The same measurement the other way round: clearly behind the period before, never a guess.">
+    <Card id="intel-attention" title="What needs attention" summary={line.summary} status={line.status} desc="The same measurement the other way round: clearly behind the period before, never a guess.">
       {signals.length ? <ul className="grid gap-3">{signals.map((s) => <SignalCard key={s.id} s={s} />)}</ul> : <p className="text-sm text-muted-foreground">{attentionEmptyText}</p>}
     </Card>
   );

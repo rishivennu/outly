@@ -281,7 +281,9 @@ describe("R1380 the console", () => {
 
   test("the filters fold (open on a desk overview, folded beside a chat and on a phone), and say how many are set", () => {
     expect(la).toContain("const showFilters = filtersOpen ?? (!sel && desk);");
-    expect(la).toContain('aria-expanded={showFilters} aria-controls="la-filters"');
+    // R1381 moved the button into FiltersButton (icon only beside an open chat).
+    expect(la).toContain("<FiltersButton open={showFilters} narrowed={narrowed} compact={!!sel} onClick={() => setFiltersOpen(!showFilters)} />");
+    expect(la).toContain('aria-expanded={open} aria-controls="la-filters"');
     expect(la).toContain('<div id="la-filters"');
     expect(la).toContain('const narrowed = (filter !== "open" ? 1 : 0)');
   });

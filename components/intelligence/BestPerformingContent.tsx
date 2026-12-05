@@ -2,13 +2,15 @@
 import { Card, Chips } from "./bits";
 import { bestGroups, metricLabel } from "./view-core";
 import { formatMetric } from "@/lib/insights/post-core";
+import { bestLine } from "./fold-core";
 import type { FormatGroup } from "./types";
 
 // R1238: the best posts inside each ranked group, because that is the only fair comparison the engine makes.
 export function BestPerformingContent({ formats }: { formats: FormatGroup[] }) {
   const groups = bestGroups(formats);
+  const line = bestLine(formats);
   return (
-    <Card id="intel-best" title="Best-performing content" desc="Ranked inside its own platform and format by the metric your objective leads with. Groups without enough posts are left out rather than ranked on thin numbers.">
+    <Card id="intel-best" title="Best-performing content" summary={line.summary} status={line.status} desc="Ranked inside its own platform and format by the metric your objective leads with. Groups without enough posts are left out rather than ranked on thin numbers.">
       {groups.length === 0 ? (
         <p className="text-sm text-muted-foreground">No group has enough posts with numbers to rank yet. Format performance above shows how close each one is.</p>
       ) : (

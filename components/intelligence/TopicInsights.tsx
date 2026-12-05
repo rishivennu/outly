@@ -2,6 +2,7 @@
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { Card, ConfidenceBadge } from "./bits";
 import { hasTopicInsights, metricCell, metricLabel, topicLeadStat, topicLiftText, topicStatusWord, topicsEmptyText } from "./view-core";
+import { topicsLine } from "./fold-core";
 import type { TopicInsight } from "./types";
 
 // R1248: section 5, from overview.topics. A topic is only compared once it has enough posts, and says how many it lacks.
@@ -42,8 +43,9 @@ function TopicRow({ t }: { t: TopicInsight }) {
 
 export function TopicInsights({ topics }: { topics: TopicInsight[] }) {
   const list = Array.isArray(topics) ? topics : [];
+  const line = topicsLine(list);
   return (
-    <Card id="intel-topics" title="Topic and category insights" desc="Which subjects beat your usual numbers, like with like: each post is compared with your usual posts of its own platform and format.">
+    <Card id="intel-topics" title="Topic and category insights" summary={line.summary} status={line.status} desc="Which subjects beat your usual numbers, like with like: each post is compared with your usual posts of its own platform and format.">
       {hasTopicInsights(list) ? <ul className="grid gap-3">{list.map((t) => <TopicRow key={t.topic} t={t} />)}</ul> : <p className="text-sm text-muted-foreground">{topicsEmptyText(list)}</p>}
     </Card>
   );

@@ -2,19 +2,18 @@
 import { CircleAlert, CircleCheck, CircleDot } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { cn } from "@/lib/utils";
+import { IntelFold } from "./Fold";
 import { CONFIDENCE_WORD, formatLabel, isPlatformKey, platformLabel } from "./view-core";
 import type { Confidence } from "./types";
 
 // R1238: the small pieces every Content Intelligence section shares, so one card never invents its own look.
-export function Card({ id, title, desc, children, className }: { id: string; title: string; desc?: React.ReactNode; children: React.ReactNode; className?: string }) {
+// R1384: a card folds (IntelFold); `summary` and `status` are what it shows while folded, `desc` opens with the body.
+export function Card({ id, title, desc, summary, status, summaryFoldedOnly, children, className }: { id: string; title: string; desc?: React.ReactNode; summary?: React.ReactNode; status?: React.ReactNode; summaryFoldedOnly?: boolean; children: React.ReactNode; className?: string }) {
   return (
-    <section aria-labelledby={id} className={cn("glass rounded-[28px] p-5 sm:p-6", className)}>
-      <div className="max-w-2xl">
-        <h2 id={id} className="text-lg font-semibold tracking-tight">{title}</h2>
-        {desc && <p className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">{desc}</p>}
-      </div>
-      <div className="mt-4">{children}</div>
-    </section>
+    <IntelFold id={id} title={title} summary={summary} status={status} summaryFoldedOnly={summaryFoldedOnly} className={className}>
+      {desc && <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">{desc}</p>}
+      <div className={desc ? "mt-4" : undefined}>{children}</div>
+    </IntelFold>
   );
 }
 

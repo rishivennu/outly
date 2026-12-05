@@ -6,6 +6,7 @@ import { COLD_START_COPY } from "@/lib/intelligence/entitlements-core";
 import { baselinesNotice, baselinesRefetchDelay, coldStartDetail, type BackfillVerdict } from "@/lib/intelligence/backfill-core";
 import { Card, Chips, ConfidenceBadge } from "./bits";
 import { SharingRow } from "./SharingRow";
+import { baselinesLine } from "./fold-core";
 import type { Confidence } from "./types";
 
 /**
@@ -56,11 +57,14 @@ export function PersonalBaselines({ client }: { client: string | null }) {
     };
   }, [delay, attempt, url]);
   const notice = baselinesNotice({ data, error });
+  const line = baselinesLine(notice, data);
 
   return (
     <Card
       id="intel-baselines"
       title="Your baselines"
+      summary={line.summary}
+      status={line.status}
       desc="What a typical post of yours does on each platform, worked out from your own measured posts; where you have few of those, from an anonymised cohort of creators your size, and the card says so. An estimate from the past, shown with its sample size, never a promise."
     >
       {notice === "error" && <p className="rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline" role="alert">{error}</p>}

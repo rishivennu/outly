@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import * as Popover from "@radix-ui/react-popover";
-import { ArrowUpRight, MessageSquareText, MoreHorizontal, RotateCcw } from "lucide-react";
+import { ArrowUpRight, MessageSquareText, MoreHorizontal, RefreshCw, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CATEGORY_LABEL, LIVE_CATEGORIES, LIVE_PRIORITIES } from "@/lib/support/live-core";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,8 @@ export function ChatMenu(p: {
   transfer: { label: string; agents: Agent[]; onPick: (id: string) => void } | null;
   onReturn: (() => void) | null;
   onManage: () => void;
+  /** R1381: reads this chat again in full, and the queue, when something hasn't shown up. */
+  onRefresh: () => void;
   usersHref: string | null;
   openCurrent: (() => void) | null;
 }) {
@@ -111,6 +113,10 @@ export function ChatMenu(p: {
             </label>
           )}
           <div className="my-1.5 h-px bg-border/60" role="separator" />
+          <button type="button" onClick={done(p.onRefresh)} className={row}>
+            <RefreshCw className="h-4 w-4 text-muted-foreground" aria-hidden />
+            Refresh this chat
+          </button>
           {p.openCurrent && (
             <button type="button" onClick={done(p.openCurrent)} className={row}>
               <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />

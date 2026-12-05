@@ -3,7 +3,7 @@ import { fmtHandle } from "@/lib/handle";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, ArrowDown, ArrowLeft, BarChart3, BellRing, Check, CheckCheck, Clock, Flag, Headset, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, PanelRight, Plug, RotateCcw, Send, SlidersHorizontal, StickyNote, UserRound, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, BarChart3, BellRing, Check, CheckCheck, Clock, Flag, Headset, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, PanelRight, Plug, RefreshCw, RotateCcw, Send, SlidersHorizontal, StickyNote, UserRound, Volume2, VolumeX, X } from "lucide-react";
 import { useToast } from "@/components/shared/Toast";
 import { Card, LoadingState, Pill, STATUS_LABEL, StatusBadge, Tooltip, ago, fmtDate, type Tone } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,9 @@ type Detail = Awaited<ReturnType<typeof detail>>;
 type Msg = { key: string; sid?: string; seq?: number; cid?: string; pending?: boolean; failed?: boolean; role: WireMsg["role"]; text: string; author: string | null; at: string; photos?: WirePhoto[] };
 
 const IDLE_STOP = 30 * 60_000;
+/** R1381: the Refresh arrow turns at least this long, and its tick stays this long after. */
+const RELOAD_MIN_MS = 450;
+const RELOAD_NOTE_MS = 2_000;
 const Q_FAST = 6_000;
 const Q_HIDDEN = 20_000;
 // With nobody waiting or in a chat the queue checks in less often (Vercel CPU is metered).
@@ -202,6 +205,51 @@ function Counter({ label, n, on, onClick, tone }: { label: string; n: number; on
       <span className="text-[11px] font-medium leading-tight text-muted-foreground sm:text-[11.5px]">{label}</span>
       <span className={cn("font-display text-[1.3rem] font-semibold leading-none tabular-nums sm:text-[1.2rem]", tone === "warn" && n > 0 && "pill-ink-warn")}>{n}</span>
     </button>
+  );
+}
+
+/** R1381: the queue's Refresh. Turns while it reads, shows a tick when it is done, and says so to screen readers. */
+type ReloadState = "idle" | "busy" | "done" | "failed";
+const RELOAD_SAID: Record<ReloadState, string> = { idle: "", busy: "Refreshing", done: "Up to date", failed: "Couldn't refresh. Check the connection and try again." };
+function RefreshButton({ state, onClick, label }: { state: ReloadState; onClick: () => void; label: string }) {
+  return (
+    <>
+      <Tooltip text={state === "done" ? "Up to date" : state === "failed" ? "Couldn't refresh" : "Refresh"} side="bottom">
+        <Button type="button" size="icon" variant="ghost" onClick={onClick} aria-label={label} aria-busy={state === "busy" || undefined} className={cn("shrink-0", ring)}>
+          {state === "done" ? (
+            <Check className="h-4 w-4 text-success-ink" aria-hidden />
+          ) : state === "failed" ? (
+            <AlertTriangle className="h-4 w-4 text-warning-ink" aria-hidden />
+          ) : (
+            <RefreshCw className={cn("h-4 w-4", state === "busy" && "animate-spin motion-reduce:animate-none")} aria-hidden />
+          )}
+        </Button>
+      </Tooltip>
+      <span role="status" className="sr-only">
+        {RELOAD_SAID[state]}
+      </span>
+    </>
+  );
+}
+
+/**
+ * R1381: the queue's Filters. Beside an open chat the list can be 260px, so there it drops its word (still its
+ * accessible name, and the tooltip says it) and the title keeps room to read.
+ */
+function FiltersButton({ open, narrowed, compact, onClick }: { open: boolean; narrowed: number; compact: boolean; onClick: () => void }) {
+  const btn = (
+    <Button type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls="la-filters" onClick={onClick} className={cn("min-h-11 gap-1.5 text-[12.5px]", compact ? "min-w-11 px-2.5" : "px-3", narrowed > 0 && "text-foreground", ring)}>
+      <SlidersHorizontal className="h-4 w-4" aria-hidden />
+      <span className={cn(compact && "sr-only")}>Filters</span>
+      {narrowed > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-foreground/10 px-1 text-[11px] tabular-nums">{narrowed}</span>}
+    </Button>
+  );
+  return compact ? (
+    <Tooltip text="Filters" side="bottom">
+      {btn}
+    </Tooltip>
+  ) : (
+    btn
   );
 }
 
@@ -846,21 +894,24 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     [pick],
   );
 
-  const loadQueue = useCallback(async () => {
+  /** Reads the queue; says whether the read worked (the Refresh button reports it). */
+  const loadQueue = useCallback(async (): Promise<boolean> => {
     const key = qsRef.current;
     try {
       const data = await call<QueueData>(`/api/admin/live-assist?${key}`);
-      if (key !== qsRef.current) return;
+      if (key !== qsRef.current) return true;
       setQ(data);
       setQErr(false);
       busyQ.current = data.counts.waiting + data.counts.active > 0;
       alertNew(data);
+      return true;
     } catch {
       setQErr(true);
+      return false;
     }
   }, [alertNew]);
 
-  const loadDetail = useCallback(async (id: string, full = false) => {
+  const loadDetail = useCallback(async (id: string, full = false): Promise<boolean> => {
     const p = new URLSearchParams();
     const after = full ? null : cursor.current;
     if (after != null) p.set("after", String(after));
@@ -868,16 +919,25 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     const n = ++detailSeq.current;
     try {
       const r = await call<Detail>(`/api/admin/live-assist/${encodeURIComponent(id)}?${p}`);
-      if (selRef.current !== id || n < detailShown.current) return;
-      detailShown.current = n;
+      if (selRef.current !== id) return true;
+      // R1381: a newer poll already drew this chat. A late poll is dropped; a late full read (Refresh) still adds
+      // the messages and customer details it found, but leaves the newer status and list in place.
+      const late = n < detailShown.current;
+      if (late && !full) return true;
+      if (!late) {
+        detailShown.current = n;
+        setD(r);
+        setDErr(null);
+      }
       cursor.current = Math.max(cursor.current ?? 0, r.cursor);
-      setD(r);
       if (r.customer) setInfo(r.customer);
-      setMsgs((m) => mergeLive(r.full ? m.filter((x) => x.pending || x.failed) : m, r.messages, toMsg));
-      setDErr(null);
+      setMsgs((m) => mergeLive(r.full && !late ? m.filter((x) => x.pending || x.failed) : m, r.messages, toMsg));
+      return true;
     } catch (e) {
-      if (selRef.current !== id || n < detailShown.current) return;
+      if (selRef.current !== id) return true;
+      if (n < detailShown.current) return !full;
       setDErr(e instanceof CallError && e.status === 404 ? "This chat isn't here any more." : e instanceof Error ? e.message : "Couldn't load this chat.");
+      return false;
     }
   }, []);
 
@@ -1075,6 +1135,34 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
     const id = selRef.current;
     await Promise.all([loadQueue(), id ? loadDetail(id) : null]);
   }, [loadQueue, loadDetail]);
+
+  // R1381: Refresh, for when a new chat or message hasn't shown up yet. It reads the queue now, wakes paused
+  // updates, and reads the open chat in full (every message and the customer details, not only what's new since
+  // the last check). The arrow turns while it works and a tick shows for a moment after; screen readers hear it.
+  const [reload, setReload] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  const reloading = useRef(false);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(reloadTimer.current), []);
+  const reloadNow = useCallback(async (from?: "menu") => {
+    if (reloading.current) return;
+    reloading.current = true;
+    clearTimeout(reloadTimer.current);
+    setReload("busy");
+    activity.current = Date.now();
+    setPaused(false);
+    const id = selRef.current;
+    const started = Date.now();
+    const [okQ, okD] = await Promise.all([loadQueue(), id ? loadDetail(id, true) : Promise.resolve(true)]);
+    // A read that comes back at once still turns the arrow long enough to be seen.
+    const left = RELOAD_MIN_MS - (Date.now() - started);
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+    reloading.current = false;
+    const ok = okQ && okD;
+    setReload(ok ? "done" : "failed");
+    reloadTimer.current = setTimeout(() => setReload("idle"), RELOAD_NOTE_MS);
+    // The menu closes on the tap, and on a phone the queue header (with the tick) is hidden behind the chat.
+    if (from === "menu") toast(ok ? "This chat is up to date." : RELOAD_SAID.failed, ok ? "ok" : "error");
+  }, [activity, loadQueue, loadDetail, toast]);
 
   /** Every change goes to the server, which decides; the screen then shows what actually happened. */
   const act = async (body: Record<string, unknown>, done?: string) => {
@@ -1464,11 +1552,8 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
               {FILTERS.find((f) => f.value === filter)?.label ?? "Conversations"}
               {q && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{q.items.length}</span>}
             </h2>
-            <Button type="button" variant="ghost" size="sm" aria-expanded={showFilters} aria-controls="la-filters" onClick={() => setFiltersOpen(!showFilters)} className={cn("min-h-11 gap-1.5 px-3 text-[12.5px]", narrowed > 0 && "text-foreground", ring)}>
-              <SlidersHorizontal className="h-4 w-4" aria-hidden />
-              Filters
-              {narrowed > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-foreground/10 px-1 text-[11px] tabular-nums">{narrowed}</span>}
-            </Button>
+            <RefreshButton state={reload} onClick={() => void reloadNow()} label="Refresh conversations" />
+            <FiltersButton open={showFilters} narrowed={narrowed} compact={!!sel} onClick={() => setFiltersOpen(!showFilters)} />
             {sel && (
               <Tooltip text="Hide the list" side="bottom" className="hidden lg:inline-flex">
                 <Button type="button" size="icon" variant="ghost" onClick={() => setPrefs({ hideQ: true })} aria-label="Hide the conversation list" className={ring}>
@@ -1637,6 +1722,7 @@ export function LiveAssistConsole({ me, role }: { me: { id: string; name: string
                   }
                   onReturn={canManage ? () => void act({ action: "return" }, "Handed back to Pip. The customer was told.") : null}
                   onManage={() => setManage(true)}
+                  onRefresh={() => void reloadNow("menu")}
                   usersHref={info?.user?.email ? `/admin/users?q=${encodeURIComponent(info.user.email)}` : null}
                   openCurrent={!open && d.conversation.openSessionId && d.conversation.openSessionId !== s.id ? () => pick(d.conversation.openSessionId) : null}
                 />
