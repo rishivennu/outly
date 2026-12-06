@@ -89,7 +89,7 @@ describe("1100 phone drawer", () => {
     const { drawerItems } = await import("../components/shell/MobileDrawer");
     const tabs = ["/home", "/create", "/calendar", "/inbox", "/analytics"];
     const all = [...tabs, ...drawerItems(false).map((i) => i.href), ...accountItems(false).more.map((i) => i.href)];
-    for (const h of ["/content", "/approvals", "/accounts", "/billing", "/support", "/settings"]) expect(all).toContain(h);
+    for (const h of ["/content", "/intelligence", "/profile-review", "/approvals", "/accounts", "/billing", "/support", "/settings"]) expect(all).toContain(h);
     expect(drawerItems(true).some((i) => i.href === "/accounts")).toBe(false);
   });
   test("safe areas and reduced motion", () => {

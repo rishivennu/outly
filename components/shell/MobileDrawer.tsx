@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowUpRight, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, Search, Settings, X } from "lucide-react";
+import { Activity, ArrowUpRight, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -16,12 +16,16 @@ import { TAB_PAGES, hidesTabBar } from "@/lib/client/tab-bar";
 /**
  * Studio pages that are not phone tabs (1100). The tab bar holds Home, Create, Calendar, Inbox and Analytics.
  * Phase 4: on a page that hides the tab bar (/create), the tab pages come first, so every page stays one tap away.
+ * R1400: Intelligence and Profile Review are listed too (the sidebar has them; on phones they were only reachable
+ * through links on Home and Create). The app's menu (DrawerItems.workspace) lists the same rows in the same order.
  */
 export function drawerItems(teammate: boolean, tabsHidden = false): NavItem[] {
   const tabs = tabsHidden ? TAB_PAGES.map((h) => MAIN.find((m) => m.href === h)!).filter(Boolean) : [];
   return [
     ...tabs,
     { href: "/content", label: "Content", icon: LayoutGrid },
+    { href: "/intelligence", label: "Intelligence", icon: Sparkles },
+    { href: "/profile-review", label: "Profile Review", icon: Activity },
     { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
     ...(teammate ? [] : [{ href: "/accounts", label: "Connected accounts", icon: Link2 }]),
     { href: "/settings", label: "Settings", icon: Settings },
