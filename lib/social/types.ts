@@ -28,6 +28,8 @@ export interface ConnectOptions {
   fresh?: boolean;
   /** Instagram only (R1199): also ask for the insights permission, even while the admin switch is off. */
   insights?: boolean;
+  /** LinkedIn only (R1401): sign in through the company pages app instead of the member app. */
+  kind?: "page";
 }
 
 /** Decrypted account handed to a publisher. Exists only inside workers, never serialised to the client. */
@@ -170,7 +172,7 @@ export interface SocialPublisher {
   /** Build the OAuth 2.0 authorize URL. Passwords never touch our servers. */
   connect(redirectUri: string, opts?: ConnectOptions): Promise<OAuthStart>;
   /** Exchange the OAuth code for tokens + profile. */
-  completeConnect(code: string, redirectUri: string, codeVerifier?: string): Promise<ConnectedProfile>;
+  completeConnect(code: string, redirectUri: string, codeVerifier?: string, opts?: Pick<ConnectOptions, "kind">): Promise<ConnectedProfile>;
   refreshToken(account: AccountContext): Promise<Pick<ConnectedProfile, "accessToken" | "refreshToken" | "expiresAt">>;
   validateMedia(media: Pick<MediaContext, "mimeType" | "size" | "duration" | "width" | "height">): MediaIssue[];
   /** Move bytes to the platform. Returns an opaque upload handle. */

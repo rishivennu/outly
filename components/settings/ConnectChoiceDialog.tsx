@@ -9,6 +9,7 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { SWITCH_HELP } from "@/lib/social/switch-help";
 import type { ChoiceView } from "@/lib/connect-choice";
+import { AccountAvatar } from "./AccountAvatar";
 
 /** The exact question (1095) for an account this studio has had before. */
 export const KNOWN_QUESTION = "This account was previously connected to Outlly. Would you like to reconnect this account or connect a different account?";
@@ -21,6 +22,7 @@ export function choiceCopy(c: Pick<ChoiceView, "platform" | "account" | "decisio
   const name = PLATFORM_META[c.platform].name;
   const who = at(c.account.username);
   const d = c.decision;
+  if (d.kind === "pick") return { title: `Which ${name} page should Outlly post to?`, body: `${name} signed you in to more than one page. Tap the one to connect.`, notes: [] as string[], save: "", other: "Cancel" };
   const replaceNote = d.replaces.length ? `Your plan connects one ${name} account at a time, so this disconnects ${list(d.replaces)}. Its published posts and their numbers stay.` : null;
   if (d.kind === "known") {
     const notes = [
@@ -28,7 +30,7 @@ export function choiceCopy(c: Pick<ChoiceView, "platform" | "account" | "decisio
       d.again ? `${name} signed you in as ${who} again. ${SWITCH_HELP[c.platform].picker ? "Pick another account on the next screen." : "Sign out of it on " + name + " first (or use a private window), then try again."}` : null,
       replaceNote,
     ].filter(Boolean) as string[];
-    return { title: `${name} signed you in as ${who}`, body: KNOWN_QUESTION, notes, save: "Reconnect Existing Account", other: "Connect a Different Account" };
+    return { title: `${name} signed you in as ${who}`, body: KNOWN_QUESTION, notes, save: "Reconnect existing account", other: "Connect a different account" };
   }
   if (d.kind === "mismatch") {
     return {
@@ -83,8 +85,9 @@ function Shell({ open, onClose, busy, children }: { open: boolean; onClose: () =
  * After a sign-in that needs the creator's say: reconnect the account it found, or go and connect a different
  * one. Closing it (X, Escape, outside) counts as "not this one": the held sign-in is thrown away.
  */
-export function ConnectChoiceDialog({ choice, busy, onSave, onOther, onClose }: { choice: ChoiceView | null; busy: boolean; onSave: () => void; onOther: () => void; onClose: () => void }) {
+export function ConnectChoiceDialog({ choice, busy, onSave, onOther, onPick, onClose }: { choice: ChoiceView | null; busy: boolean; onSave: () => void; onOther: () => void; onPick: (id: string) => void; onClose: () => void }) {
   const copy = choice ? choiceCopy(choice) : null;
+  const pick = choice?.decision.kind === "pick" ? (choice.options ?? []) : null;
   return (
     <Shell open={!!choice} onClose={onClose} busy={busy}>
       {choice && copy && (
@@ -93,7 +96,7 @@ export function ConnectChoiceDialog({ choice, busy, onSave, onOther, onClose }: 
             <PlatformOrb platform={choice.platform} size={40} />
             <div className="min-w-0">
               <Dialog.Title className="text-lg font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{copy.title}</Dialog.Title>
-              {choice.account.displayName && choice.account.displayName !== choice.account.username && <p className="truncate text-sm text-muted-foreground">{choice.account.displayName}</p>}
+              {!pick && choice.account.displayName && choice.account.displayName !== choice.account.username && <p className="truncate text-sm text-muted-foreground">{choice.account.displayName}</p>}
             </div>
           </div>
           <Dialog.Description className="mt-4 text-[15px] leading-relaxed">{copy.body}</Dialog.Description>
@@ -104,14 +107,32 @@ export function ConnectChoiceDialog({ choice, busy, onSave, onOther, onClose }: 
               ))}
             </ul>
           )}
-          <div className="mt-6 flex flex-col gap-2 sm:flex-row-reverse">
-            <Button variant="lime" className="min-h-11 flex-1" onClick={onSave} disabled={busy} autoFocus>
-              {busy ? "Working…" : copy.save}
-            </Button>
-            <Button variant="ghost" className="min-h-11 flex-1 hairline" onClick={onOther} disabled={busy}>
-              {copy.other}
-            </Button>
-          </div>
+          {pick ? (
+            <>
+              <ul className="mt-5 space-y-2">
+                {pick.map((o) => (
+                  <li key={o.id}>
+                    <button type="button" onClick={() => onPick(o.id)} disabled={busy} className="flex min-h-11 w-full items-center gap-3 rounded-2xl bg-secondary/50 p-3 text-left hover:bg-secondary disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                      <AccountAvatar src={o.avatar} name={o.displayName ?? o.username} />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{o.displayName ?? fmtHandle(o.username)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <Button variant="ghost" className="mt-4 min-h-11 w-full hairline" onClick={onClose} disabled={busy}>
+                {busy ? "Working…" : copy.other}
+              </Button>
+            </>
+          ) : (
+            <div className="mt-6 flex flex-col gap-2 sm:flex-row-reverse">
+              <Button variant="lime" className="min-h-11 flex-1" onClick={onSave} disabled={busy} autoFocus>
+                {busy ? "Working…" : copy.save}
+              </Button>
+              <Button variant="ghost" className="min-h-11 flex-1 hairline" onClick={onOther} disabled={busy}>
+                {copy.other}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </Shell>

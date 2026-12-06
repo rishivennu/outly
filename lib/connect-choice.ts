@@ -19,11 +19,24 @@ const PREFIX = "connect-choice:";
 const TTL_MS = 15 * 60_000;
 export const CHOICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** R1401: one sign-in runs several Pages (Facebook) or company pages (LinkedIn): the creator picks which one. */
+export type PickDecision = { kind: "pick"; replaces: KnownAccount[] };
+
 export interface Choice {
   uid: string;
   platform: Platform;
   prof: ConnectedProfile;
-  decision: Exclude<ConnectDecision, { kind: "save" }>;
+  decision: Exclude<ConnectDecision, { kind: "save" }> | PickDecision;
+  /** R1401, pick only: the other pages of the same sign-in, tokens included, held like `prof`. */
+  options?: ConnectedProfile[];
+  intent?: ConnectIntent;
+}
+
+export interface ChoiceOption {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
 }
 
 /** What the page may see: names and the question. Never a token. */
@@ -32,6 +45,8 @@ export interface ChoiceView {
   platform: Platform;
   account: { username: string; displayName: string | null; avatar: string | null };
   decision: Choice["decision"];
+  /** R1401, pick only: every page to choose from, the first one included. */
+  options?: ChoiceOption[];
 }
 
 const sweep = () => db.setting.deleteMany({ where: { key: { startsWith: PREFIX }, updatedAt: { lt: new Date(Date.now() - TTL_MS) } } }).catch(() => {});
@@ -53,6 +68,21 @@ export async function resolveConnect(userId: string, platform: Platform, raw: Co
   return { prof, decision: decideConnect({ rows, platformUserId: prof.platformUserId, intent, expectId, multi }) };
 }
 
+/** R1401: hold every identity of the sign-in until the creator picks one. */
+export function holdPick(a: { uid: string; platform: Platform; raw: ConnectedProfile; intent: ConnectIntent }): Promise<string> {
+  const { alternatives, ...first } = a.raw;
+  const options = (alternatives ?? []).map(({ alternatives: _drop, ...p }) => p);
+  return holdChoice({ uid: a.uid, platform: a.platform, prof: first, options, intent: a.intent, decision: { kind: "pick", replaces: [] } });
+}
+
+/** R1401: the profile the creator picked from a held pick, or null for anything that wasn't offered. */
+export function pickedProfile(c: Pick<Choice, "prof" | "options" | "decision">, id: string): ConnectedProfile | null {
+  if (c.decision.kind !== "pick") return null;
+  return [c.prof, ...(c.options ?? [])].find((p) => p.platformUserId === id) ?? null;
+}
+
+const optionView = (p: ConnectedProfile): ChoiceOption => ({ id: p.platformUserId, username: p.username, displayName: p.displayName ?? null, avatar: p.avatar ?? null });
+
 export async function holdChoice(c: Choice): Promise<string> {
   const id = randomUUID();
   await sweep();
@@ -67,7 +97,7 @@ async function read(id: string, uid: string) {
   try {
     const c = JSON.parse(decrypt(row.value)) as Choice;
     if (c.uid !== uid || !isPlatform(c.platform)) return null;
-    if (c.prof.expiresAt) c.prof.expiresAt = new Date(c.prof.expiresAt);
+    for (const p of [c.prof, ...(c.options ?? [])]) if (p.expiresAt) p.expiresAt = new Date(p.expiresAt);
     return { c, updatedAt: row.updatedAt };
   } catch {
     return null;
@@ -77,8 +107,8 @@ async function read(id: string, uid: string) {
 export async function viewChoice(id: string, uid: string): Promise<ChoiceView | null> {
   const r = await read(id, uid);
   if (!r) return null;
-  const { prof, platform, decision } = r.c;
-  return { id, platform, account: { username: prof.username, displayName: prof.displayName ?? null, avatar: prof.avatar ?? null }, decision };
+  const { prof, platform, decision, options } = r.c;
+  return { id, platform, account: { username: prof.username, displayName: prof.displayName ?? null, avatar: prof.avatar ?? null }, decision, ...(decision.kind === "pick" ? { options: [prof, ...(options ?? [])].map(optionView) } : {}) };
 }
 
 /** Once, for the same user only. A second click (or another tab) gets null. */

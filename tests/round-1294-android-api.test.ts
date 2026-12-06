@@ -425,7 +425,7 @@ describe("8. GET /api/accounts: expiresAt, needsReauth, scopes", () => {
     await db.socialAccount.create({ data: { ...base, platform: "x", platformUserId: "x1", tokenExpiresAt: new Date(Date.now() - 1000), metadata: "not json" } });
     const r = await call(R.accounts.GET, req("/api/accounts"));
     const by = Object.fromEntries(r.body.accounts.map((a: any) => [a.platform, a]));
-    expect(Object.keys(by.youtube)).toEqual(["id", "platform", "username", "displayName", "avatar", "status", "mock", "connectedAt", "expiresAt", "needsReauth", "scopes"]);
+    expect(Object.keys(by.youtube)).toEqual(["id", "platform", "username", "displayName", "avatar", "status", "mock", "companyPage", "connectedAt", "expiresAt", "needsReauth", "scopes"]); // R1401 companyPage
     expect(by.youtube).toMatchObject({ expiresAt: soon.toISOString(), needsReauth: false, scopes: ["youtube.upload", "youtube.readonly"] });
     expect(by.instagram).toMatchObject({ expiresAt: null, needsReauth: true, scopes: ["a", "b"] });
     expect(by.x).toMatchObject({ needsReauth: true, scopes: [] });

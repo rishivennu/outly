@@ -1,11 +1,16 @@
-import { commonMediaChecks, httpFailure, PublisherError, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, PublisherError, type ConnectOptions, type ConnectedProfile, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 import { creds } from "./keys";
 
 // LinkedIn Posts API (versioned REST): videos?action=initializeUpload -> PUT parts (collect ETags) ->
-// finalizeUpload -> wait until AVAILABLE -> POST /rest/posts. Posts as the member (w_member_social).
+// finalizeUpload -> wait until AVAILABLE -> POST /rest/posts. Posts as the member (w_member_social), or as a company
+// page (w_organization_social) when the account came through the second, Community Management API app.
 const REST = "https://api.linkedin.com/rest";
-const VERSION = "202501";
+// R1401: LinkedIn retires each version about a year after release; 202501 was sunset and every call failed.
+const VERSION = "202611";
+const MEMBER_SCOPES = "openid profile email w_member_social";
+export const PAGE_SCOPES = "w_organization_social rw_organization_admin r_basicprofile";
+const ORG = "urn:li:organization:";
 
 const h = (token: string, json = true) => ({
   authorization: `Bearer ${token}`,
@@ -17,31 +22,68 @@ const h = (token: string, json = true) => ({
 /** LinkedIn "little text": these characters must be escaped or the post is rejected. */
 export const escapeLittleText = (s: string) => s.replace(/[\\|{}@[\]()<>#*_~]/g, (c) => `\\${c}`);
 
+/** R1401: a company page account keeps the full organization urn as its id; a member OpenID sub never looks like one. */
+export const isOrgAccount = (platformUserId: string) => platformUserId.startsWith(ORG);
+export const ownerUrn = (platformUserId: string) => (isOrgAccount(platformUserId) ? platformUserId : `urn:li:person:${platformUserId}`);
+
+/** R1401: the organizations a login administers, from GET /rest/organizationAcls. At most 10. */
+export function adminOrgs(body: unknown): string[] {
+  const els = (body as { elements?: { organization?: unknown }[] } | null)?.elements ?? [];
+  const urns = els.map((x) => x?.organization).filter((u): u is string => typeof u === "string" && /^urn:li:organization:\d+$/.test(u));
+  return [...new Set(urns)].slice(0, 10);
+}
+
+const app = (page: boolean) => creds(page ? "linkedin_pages" : "linkedin");
+
 export class LinkedInPublisher implements SocialPublisher {
   readonly platform = "linkedin" as const;
 
-  async connect(redirectUri: string) {
+  async connect(redirectUri: string, opts: ConnectOptions = {}) {
     const state = newState();
+    const page = opts.kind === "page";
     const u = new URL("https://www.linkedin.com/oauth/v2/authorization");
-    u.search = new URLSearchParams({ response_type: "code", client_id: creds("linkedin").clientId, redirect_uri: redirectUri, state, scope: "openid profile email w_member_social" }).toString();
+    u.search = new URLSearchParams({ response_type: "code", client_id: app(page).clientId, redirect_uri: redirectUri, state, scope: page ? PAGE_SCOPES : MEMBER_SCOPES }).toString();
     return { url: u.toString(), state };
   }
 
-  async completeConnect(code: string, redirectUri: string) {
-    const { clientId, clientSecret } = creds("linkedin");
+  async completeConnect(code: string, redirectUri: string, _verifier?: string, opts: Pick<ConnectOptions, "kind"> = {}) {
+    const page = opts.kind === "page";
+    const { clientId, clientSecret } = app(page);
     const t = await formPost("https://www.linkedin.com/oauth/v2/accessToken", { grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: clientId, client_secret: clientSecret });
     if (!t.ok) throw await httpFailure(t, "linkedin token exchange");
     const tok = (await t.json()) as { access_token: string; expires_in: number; refresh_token?: string };
+    if (page) return this.pages(tok);
     const me = await fetch("https://api.linkedin.com/v2/userinfo", { headers: { authorization: `Bearer ${tok.access_token}` } });
     if (!me.ok) throw await httpFailure(me, "linkedin profile");
     const p = (await me.json()) as { sub: string; name?: string; picture?: string; email?: string };
     return { platformUserId: p.sub, username: p.name ?? p.email ?? "LinkedIn member", displayName: p.name, avatar: p.picture, accessToken: tok.access_token, refreshToken: tok.refresh_token, expiresAt: new Date(Date.now() + tok.expires_in * 1000) };
   }
 
+  /** R1401: every company page this login administers. The first is the profile, the rest ride along like Facebook Pages. */
+  private async pages(tok: { access_token: string; expires_in: number; refresh_token?: string }): Promise<ConnectedProfile> {
+    const acl = await fetch(`${REST}/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED`, { headers: h(tok.access_token, false) });
+    if (!acl.ok) throw await httpFailure(acl, "linkedin organization roles");
+    const urns = adminOrgs(await acl.json());
+    if (!urns.length) throw Object.assign(new Error("This LinkedIn login isn't an admin of any company page."), { code: "NO_ORG" });
+    const orgs = await Promise.all(
+      urns.map(async (urn) => {
+        const r = await fetch(`${REST}/organizations/${urn.slice(ORG.length)}`, { headers: h(tok.access_token, false) }).catch(() => null);
+        if (!r?.ok) return null;
+        const o = (await r.json().catch(() => ({}))) as { localizedName?: string; vanityName?: string };
+        return o.localizedName ? { urn, name: o.localizedName, vanityName: o.vanityName } : null;
+      }),
+    );
+    const found = orgs.filter((o): o is NonNullable<typeof o> => !!o);
+    if (!found.length) throw new PublisherError("UNKNOWN", "LinkedIn didn't share the company page details", "linkedin organizations: none readable", false);
+    const expiresAt = new Date(Date.now() + tok.expires_in * 1000);
+    const [first, ...rest] = found.map((o) => ({ platformUserId: o.urn, username: o.name, displayName: o.name, accessToken: tok.access_token, refreshToken: tok.refresh_token, expiresAt, metadata: { kind: "page", ...(o.vanityName ? { vanityName: o.vanityName } : {}) } }));
+    return { ...first, ...(rest.length ? { alternatives: rest } : {}) };
+  }
+
   /** Only LinkedIn partner apps get refresh tokens; everyone else reconnects every 60 days. */
-  async refreshToken(account: { refreshToken?: string | null }) {
+  async refreshToken(account: { platformUserId?: string; refreshToken?: string | null }) {
     if (!account.refreshToken) throw new PublisherError("AUTH_EXPIRED", "LinkedIn sign-in expired", "No refresh token (LinkedIn issues them to partner apps only).", false);
-    const { clientId, clientSecret } = creds("linkedin");
+    const { clientId, clientSecret } = app(isOrgAccount(account.platformUserId ?? ""));
     const r = await formPost("https://www.linkedin.com/oauth/v2/accessToken", { grant_type: "refresh_token", refresh_token: account.refreshToken, client_id: clientId, client_secret: clientSecret });
     if (!r.ok) throw await httpFailure(r, "linkedin refresh");
     const j = (await r.json()) as { access_token: string; expires_in: number; refresh_token?: string };
@@ -53,7 +95,7 @@ export class LinkedInPublisher implements SocialPublisher {
   }
 
   private owner(ctx: PublishContext) {
-    return `urn:li:person:${ctx.account.platformUserId}`;
+    return ownerUrn(ctx.account.platformUserId);
   }
 
   async upload(ctx: PublishContext) {

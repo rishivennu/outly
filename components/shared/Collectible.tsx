@@ -85,6 +85,9 @@ function Barcode({ className }: { className?: string }) {
   );
 }
 
+/** R1401: one number per platform. Fixed, so adding a platform never renumbers the others. */
+export const SERIAL: Record<Platform, string> = { instagram: "01", youtube: "02", x: "03", tiktok: "04", threads: "05", facebook: "06", linkedin: "07" };
+
 export function Collectible({ platform, size = 64, state = "idle", float = false, className }: { platform: Platform; size?: number; state?: CollectibleState; float?: boolean; className?: string }) {
   const s = SPEC[platform];
   const half = s.d / 2;
@@ -113,7 +116,7 @@ export function Collectible({ platform, size = 64, state = "idle", float = false
           {/* bottom label strip */}
           <span className="absolute inset-x-[.7em] bottom-[.6em] flex items-center justify-between rounded-[.35em] bg-black/30 px-[.5em] py-[.22em] font-mono text-[.62em] font-bold tracking-[.18em] text-white/90">
             <span>{s.label}</span>
-            <span className="opacity-70">No.{platform === "instagram" ? "01" : platform === "youtube" ? "02" : "03"}</span>
+            <span className="opacity-70">No.{SERIAL[platform]}</span>
           </span>
           {/* stickers, slapped on the front */}
         <span className="sticker absolute left-[.4em] top-[.5em] -rotate-[14deg] rounded-[.4em] bg-[#fff36b] px-[.45em] py-[.18em] font-black text-[.78em] tracking-tight text-black">{s.tag}</span>

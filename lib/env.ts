@@ -82,6 +82,9 @@ const schema = z.object({
   THREADS_CLIENT_SECRET: z.string().optional().default(""),
   LINKEDIN_CLIENT_ID: z.string().optional().default(""),
   LINKEDIN_CLIENT_SECRET: z.string().optional().default(""),
+  // R1401: a second LinkedIn app approved for the Community Management API, for posting as company pages.
+  LINKEDIN_PAGES_CLIENT_ID: z.string().optional().default(""),
+  LINKEDIN_PAGES_CLIENT_SECRET: z.string().optional().default(""),
   TIKTOK_CLIENT_ID: z.string().optional().default(""), // TikTok "Client key"
   TIKTOK_CLIENT_SECRET: z.string().optional().default(""),
   X_CLIENT_ID: z.string().optional().default(""),

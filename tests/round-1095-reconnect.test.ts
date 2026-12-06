@@ -277,8 +277,8 @@ describe("1095 wiring", () => {
     expect(KNOWN_QUESTION).toBe("This account was previously connected to Outlly. Would you like to reconnect this account or connect a different account?");
     const c = choiceCopy({ platform: "instagram", account: { username: "@maya", displayName: null, avatar: null }, decision: { kind: "known", existing: row("r1", "a", "disconnected"), again: false, replaces: [] } });
     expect(c.body).toBe(KNOWN_QUESTION);
-    expect(c.save).toBe("Reconnect Existing Account");
-    expect(c.other).toBe("Connect a Different Account");
+    expect(c.save).toBe("Reconnect existing account"); // R1401: sentence case
+    expect(c.other).toBe("Connect a different account");
     const r = choiceCopy({ platform: "x", account: { username: "@b", displayName: null, avatar: null }, decision: { kind: "replace", replaces: [row("r1", "a", "connected", "@a")] } });
     expect(r.save).toBe("Replace @a");
     expect(r.other).toBe("Keep @a");

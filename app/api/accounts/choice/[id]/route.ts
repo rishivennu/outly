@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HttpError, json, route } from "@/lib/http";
 import { saveConnectedAccount } from "@/lib/accounts";
-import { holdChoice, knownAccounts, takeChoice, viewChoice } from "@/lib/connect-choice";
+import { holdChoice, knownAccounts, pickedProfile, resolveConnect, takeChoice, viewChoice } from "@/lib/connect-choice";
 import { entitlements } from "@/lib/billing/entitlements";
 import { isMultiAccount } from "@/lib/billing/plan-rules";
 import { accountView } from "@/lib/services";
@@ -19,7 +19,7 @@ export const GET = route(async (_req, { user, params }) => {
   return json({ choice: v });
 });
 
-const body = z.object({ action: z.enum(["save", "discard"]) });
+const body = z.object({ action: z.enum(["save", "discard", "pick"]), id: z.string().max(200).optional() });
 
 /**
  * The creator's answer. "save" is the explicit go-ahead for exactly what the dialog said: reconnect this
@@ -29,10 +29,22 @@ const body = z.object({ action: z.enum(["save", "discard"]) });
 export const POST = route(
   async (req, { user, params }) => {
     if (user.actor) throw new HttpError(403, "Only the workspace owner can connect accounts.", "ROLE");
-    const { action } = body.parse(await req.json());
+    const { action, id } = body.parse(await req.json());
     const c = await takeChoice(params.id ?? "", user.id);
     if (!c) throw new HttpError(404, GONE, "EXPIRED");
     if (action === "discard") return json({ ok: true });
+    if (c.decision.kind === "pick" || action === "pick") {
+      // R1401: the page the creator tapped. Picking it answers "reconnect it?"; a replace still asks its own question.
+      const prof = action === "pick" ? pickedProfile(c, id ?? "") : null;
+      if (!prof) throw new HttpError(400, "That page wasn't one of the choices. Connect again.", "PICK");
+      const { decision } = await resolveConnect(user.id, c.platform, prof, c.intent ?? "auto");
+      if (decision.kind !== "save" && !(decision.kind === "known" && decision.replaces.length === 0)) {
+        return json({ choice: await viewChoice(await holdChoice({ uid: user.id, platform: c.platform, prof, decision }), user.id) });
+      }
+      const a = await saveConnectedAccount(user.id, c.platform, prof);
+      invalidateDashboards(user.id);
+      return json({ account: accountView(a), replaced: [] });
+    }
     // The answer may come minutes later. If another account was connected on this platform meanwhile, the
     // creator never agreed to replace it: ask again (with the sign-in held anew) instead of failing or replacing.
     if (!isMultiAccount(await entitlements(user.id))) {

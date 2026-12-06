@@ -9,13 +9,17 @@ import { getConfig, type KeyedPlatform, type PlatformKeys } from "../settings";
  */
 const g = globalThis as unknown as { __pkeys?: Partial<PlatformKeys> };
 
-const ENV = (): Partial<Record<KeyedPlatform, { clientId: string; clientSecret: string }>> => ({
+/** R1401: `linkedin_pages` is the second LinkedIn app (Community Management API) that posts as company pages. */
+export type KeyName = KeyedPlatform | "linkedin_pages";
+
+const ENV = (): Partial<Record<KeyName, { clientId: string; clientSecret: string }>> => ({
   instagram: { clientId: env.INSTAGRAM_CLIENT_ID, clientSecret: env.INSTAGRAM_CLIENT_SECRET },
   youtube: { clientId: env.YOUTUBE_CLIENT_ID, clientSecret: env.YOUTUBE_CLIENT_SECRET },
   x: { clientId: env.X_CLIENT_ID, clientSecret: env.X_CLIENT_SECRET },
   facebook: { clientId: env.FACEBOOK_CLIENT_ID, clientSecret: env.FACEBOOK_CLIENT_SECRET },
   threads: { clientId: env.THREADS_CLIENT_ID, clientSecret: env.THREADS_CLIENT_SECRET },
   linkedin: { clientId: env.LINKEDIN_CLIENT_ID, clientSecret: env.LINKEDIN_CLIENT_SECRET },
+  linkedin_pages: { clientId: env.LINKEDIN_PAGES_CLIENT_ID, clientSecret: env.LINKEDIN_PAGES_CLIENT_SECRET },
   tiktok: { clientId: env.TIKTOK_CLIENT_ID, clientSecret: env.TIKTOK_CLIENT_SECRET },
 });
 
@@ -29,10 +33,16 @@ export async function loadKeys() {
 }
 
 /** Admin-saved keys win field by field; env fills whatever the admin left empty. */
-export function creds(p: KeyedPlatform): { clientId: string; clientSecret: string } {
-  const a = g.__pkeys?.[p];
+export function creds(p: KeyName): { clientId: string; clientSecret: string } {
+  const a = (g.__pkeys as Partial<Record<KeyName, { clientId?: string; clientSecret?: string }>> | undefined)?.[p];
   const e = ENV()[p];
   return { clientId: a?.clientId || e?.clientId || "", clientSecret: a?.clientSecret || e?.clientSecret || "" };
+}
+
+/** R1401: company pages switch on by themselves once the pages app has both keys. */
+export function linkedinPagesReady(): boolean {
+  const c = creds("linkedin_pages");
+  return !!c.clientId && !!c.clientSecret;
 }
 
 /**

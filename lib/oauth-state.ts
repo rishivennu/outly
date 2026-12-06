@@ -17,6 +17,8 @@ interface Pending {
   /** 1095: what the creator asked for: "reconnect" one account (`expect`), a "new" (different) one, or "auto". */
   intent?: ConnectIntent;
   expect?: string | null;
+  /** R1401: LinkedIn company pages sign in through their own app, so the callback must use that app's secret. */
+  kind?: "page";
   exp: number;
 }
 const name = (p: Platform) => `oauth_${p}`;

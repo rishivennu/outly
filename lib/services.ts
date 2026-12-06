@@ -142,6 +142,8 @@ export function accountView(a: SocialAccount) {
     status: a.status,
     /** Practice (rehearsal) account: publishing to it never touches the real platform. */
     mock: isPracticeAccount(a),
+    /** R1401: a LinkedIn company page, not the member's own profile. */
+    companyPage: a.platform === "linkedin" && a.platformUserId.startsWith("urn:li:organization:"),
     connectedAt: a.createdAt.toISOString(),
   };
 }

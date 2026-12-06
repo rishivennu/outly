@@ -3,7 +3,7 @@ import { creds } from "./keys";
 import { commonMediaChecks, httpFailure, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 
-export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string }
+export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string }
 
 const YT_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
@@ -19,6 +19,9 @@ export async function googleIdentity(accessToken: string) {
   if (!r.ok) throw await httpFailure(r, "google userinfo");
   return (await r.json()) as { sub: string; email?: string; email_verified?: boolean; name?: string; picture?: string };
 }
+
+/** R1401: Google lists every granted scope in the token answer; an answer without the list is not judged. */
+export const uploadGranted = (scope: string | undefined) => scope === undefined || scope.split(/\s+/).includes("https://www.googleapis.com/auth/youtube.upload");
 
 // YouTube Data API v3. A Short is a vertical video ≤ 3 min; "#Shorts" in title/description helps classification.
 export class YouTubePublisher implements SocialPublisher {
@@ -43,6 +46,8 @@ export class YouTubePublisher implements SocialPublisher {
 
   async completeConnect(code: string, redirectUri: string) {
     const tok = await this.exchange(code, redirectUri);
+    // R1401: Google shows the YouTube permissions as checkboxes. Without upload the channel would connect and every post fail.
+    if (!uploadGranted(tok.scope)) throw Object.assign(new Error("The YouTube permissions were left unticked on Google's screen."), { code: "YT_SCOPES" });
     const prof = await this.channelProfile(tok);
     if (!prof) throw Object.assign(new Error("This Google account has no YouTube channel yet."), { code: "NO_CHANNEL" });
     return prof;

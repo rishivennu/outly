@@ -3,7 +3,7 @@ import { fmtHandle } from "@/lib/handle";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeftRight, ArrowRight, BarChart3, Check, CircleAlert, History, KeyRound, Lock, RefreshCw, Unplug } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, BarChart3, Building2, Check, CircleAlert, History, KeyRound, Lock, RefreshCw, Unplug } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { PLATFORM_HALO } from "@/components/shared/PlatformIcon";
@@ -22,6 +22,7 @@ import type { ChoiceView } from "@/lib/connect-choice";
 import { connectHref, SWITCH_HELP } from "@/lib/social/switch-help";
 import { REVOCABLE_PLATFORMS } from "@/lib/social/revocable";
 import { ConnectChoiceDialog, SwitchGuideDialog } from "./ConnectChoiceDialog";
+import { AccountAvatar } from "./AccountAvatar";
 
 /** A disconnected account (1095): only its name, so the page can offer to bring it back. */
 export interface PreviousAccount {
@@ -45,6 +46,9 @@ const BLURB: Record<Platform, string> = {
   linkedin: "Native video posts for your network.",
 };
 
+/** R1401: "Threads' own page", not "Threads's". */
+export const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
+
 export type ConnectSetup = Record<Platform, { oauth: boolean; token: boolean; practice?: boolean }>;
 
 const ERRORS: Record<string, (name: string) => string> = {
@@ -63,9 +67,11 @@ const ERRORS: Record<string, (name: string) => string> = {
   owner_only: (n) => `Only the workspace owner can connect ${n}. Ask them to connect it, or switch to your own studio.`,
   replace_needed: (n) => `Another ${n} account is connected, and your plan has room for one. Nothing was replaced. Connect again and choose Replace if that's what you want.`,
   denied: (n) => `You closed the ${n} sign-in before it finished, so nothing changed.`,
+  no_org: () => "That LinkedIn login isn't an admin of any company page. Ask a page admin to add you, or sign in with the admin's account.",
+  yt_scopes: () => "Google connected, but the YouTube boxes were left unticked, so Outlly can't post. Connect again and tick the YouTube permissions.",
 };
 
-export function AccountsView({ initial, previous: initialPrevious = [], setup, accountLimit = 0, brands = 0, platformLimit = 0 }: { initial: AccountView[]; previous?: PreviousAccount[]; setup: ConnectSetup; accountLimit?: number; brands?: number; platformLimit?: number }) {
+export function AccountsView({ initial, previous: initialPrevious = [], setup, accountLimit = 0, brands = 0, platformLimit = 0, linkedinPages = false }: { initial: AccountView[]; previous?: PreviousAccount[]; setup: ConnectSetup; accountLimit?: number; brands?: number; platformLimit?: number; linkedinPages?: boolean }) {
   const [accounts, setAccounts] = useState(initial);
   const [previous, setPrevious] = useState(initialPrevious);
   // 1095: the question after a sign-in that found a known account (or one that would replace the current one).
@@ -127,22 +133,23 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
     else setGuide({ platform: p, href });
   };
 
-  const answer = async (action: "save" | "discard") => {
+  const answer = async (body: { action: "save" | "discard" | "pick"; id?: string }) => {
     if (!choice) return null;
     setChoiceBusy(true);
     try {
-      return await api<{ account?: AccountView; replaced?: string[]; choice?: ChoiceView }>(`/api/accounts/choice/${choice.id}`, { method: "POST", json: { action } });
+      return await api<{ account?: AccountView; replaced?: string[]; choice?: ChoiceView }>(`/api/accounts/choice/${choice.id}`, { method: "POST", json: body });
     } catch (x) {
       toast(x instanceof ApiError ? x.message : "Something got in the way. Connect again.", "error");
       return null;
     } finally {
       setChoiceBusy(false);
-      setChoice(null);
     }
   };
-  const onChoiceSave = async () => {
-    const r = await answer("save");
+  // R1401: close the dialog in the same update that puts the saved account on its card, never before it.
+  const onChoiceSave = async (pickId?: string) => {
+    const r = await answer(pickId ? { action: "pick", id: pickId } : { action: "save" });
     if (r?.choice) return setChoice(r.choice); // something changed while the question was open: ask again
+    setChoice(null);
     if (!r?.account) return;
     const acc = r.account;
     const gone = new Set(r.replaced ?? []);
@@ -155,7 +162,8 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
   const onChoiceOther = async () => {
     const c = choice;
     if (!c) return;
-    await answer("discard");
+    await answer({ action: "discard" });
+    setChoice(null);
     const d = c.decision;
     if (d.kind === "replace") return toast(`Nothing changed. ${PLATFORM_META[c.platform].name} stays connected as before.`, "info");
     // Mismatch: they wanted the account they pressed Reconnect on. Otherwise: a different one.
@@ -222,6 +230,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                 <div className="min-w-0">
                   <h2 className="text-2xl font-semibold tracking-tight">{PLATFORM_META[p].name}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">{BLURB[p]}</p>
+                  {p === "linkedin" && !linkedinPages && <p className="mt-1 text-xs text-muted-foreground">Connects your personal profile. Company pages are coming soon.</p>}
                 </div>
                 <Icon3D name={STATE_ICON[ok ? "connected" : a ? "needs_reconnect" : "disconnected"]} size={52} className="shrink-0" />
               </div>
@@ -234,11 +243,12 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                       const xok = x.status === "connected";
                       return (
                         <li key={x.id} className="flex items-center gap-3 rounded-2xl bg-secondary/50 p-3">
-                          <span className="lime-bg grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold" aria-hidden="true">
-                            {x.username.replace(/^@/, "").slice(0, 1).toUpperCase()}
-                          </span>
+                          <AccountAvatar src={x.avatar} name={x.username} />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium">{fmtHandle(x.username)}</p>
+                            <p className="truncate text-sm font-medium">
+                              {fmtHandle(x.username)}
+                              {x.companyPage && <span className="ml-2 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Company page</span>}
+                            </p>
                             <p className={cn("flex items-center gap-1 text-xs", xok ? "text-success-ink" : "text-warning-ink")}>
                               {xok ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />}
                               {xok ? "Ready to publish" : `${PLATFORM_META[p].name} needs you to reconnect.`}
@@ -312,7 +322,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   {p === "youtube"
                     ? "You sign in on Google's own page and pick the channel. Outlly never sees your password."
-                    : `You log in on ${PLATFORM_META[p].name}'s own page. Outlly never sees your password.`}
+                    : `You log in on ${possessive(PLATFORM_META[p].name)} own page. Outlly never sees your password.`}
                 </p>
               )}
               {!ok && p === "instagram" && !setup.instagram.oauth && setup.instagram.token && (
@@ -354,6 +364,13 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                     </Link>
                   </Button>
                 )}
+                {p === "linkedin" && linkedinPages && setup.linkedin.oauth && (
+                  <Button asChild variant="ghost">
+                    <a href={connectHref("linkedin", { kind: "page" })}>
+                      <Building2 className="h-4 w-4" /> Connect a company page
+                    </a>
+                  </Button>
+                )}
                 {a && list.length === 1 && (
                   <Button variant="ghost" onClick={() => setConfirm({ platform: p, name: PLATFORM_META[p].name })}>
                     <Unplug className="h-4 w-4" /> Disconnect
@@ -382,10 +399,12 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       <ConnectChoiceDialog
         choice={choice}
         busy={choiceBusy}
-        onSave={onChoiceSave}
+        onSave={() => void onChoiceSave()}
         onOther={onChoiceOther}
+        onPick={(id) => void onChoiceSave(id)}
         onClose={() => {
-          void answer("discard");
+          void answer({ action: "discard" });
+          setChoice(null);
         }}
       />
       <SwitchGuideDialog platform={guide?.platform ?? null} href={guide?.href ?? "#"} onClose={() => setGuide(null)} />

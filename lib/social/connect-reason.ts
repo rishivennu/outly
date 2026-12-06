@@ -5,6 +5,8 @@
  */
 export function connectReason(e: unknown) {
   if ((e as { code?: string })?.code === "NO_CHANNEL") return "no_channel";
+  if ((e as { code?: string })?.code === "NO_ORG") return "no_org"; // R1401: LinkedIn login that runs no company page
+  if ((e as { code?: string })?.code === "YT_SCOPES") return "yt_scopes"; // R1401: YouTube boxes left unticked
   if ((e as { code?: string })?.code === "PLAN_LIMIT") {
     // 1096: platform and brand caps name themselves; anything else is the 1037 account total.
     const f = (e as { extra?: { feature?: string } })?.extra?.feature;

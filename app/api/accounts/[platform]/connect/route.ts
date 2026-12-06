@@ -3,7 +3,9 @@ import { getCurrentUser } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { isPlatform } from "@/lib/domain";
 import { getPublisher, hasCredentials, loadKeys, practiceAllowed } from "@/lib/social/registry";
-import { insightsOn, instagramIdLooksLikeMetaAppId } from "@/lib/social/keys";
+import { insightsOn, instagramIdLooksLikeMetaAppId, linkedinPagesReady } from "@/lib/social/keys";
+import { isOrgAccount } from "@/lib/social/linkedin";
+import { db } from "@/lib/db";
 import { getAdmin } from "@/lib/admin/auth";
 import { safeReturnTo, saveOAuthState } from "@/lib/oauth-state";
 import { isNativeUA } from "@/lib/app-mode";
@@ -53,10 +55,21 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
   const sp = req.nextUrl.searchParams;
   const intent = parseIntent(sp.get("intent"), sp.get("add"));
   const expect = intent === "reconnect" && ACCOUNT_ID.test(sp.get("expect") ?? "") ? sp.get("expect") : null;
+  // R1401: company pages sign in through the second LinkedIn app, and so does a Reconnect on a page account.
+  const pageAccount = params.platform === "linkedin" && !!expect && isOrgAccount((await db.socialAccount.findFirst({ where: { id: expect, userId: user.id }, select: { platformUserId: true } }))?.platformUserId ?? "");
+  const kind = params.platform === "linkedin" && (sp.get("kind") === "page" || pageAccount) ? ("page" as const) : undefined;
+  if (kind && !linkedinPagesReady()) {
+    const back = new URL(safeReturnTo(sp.get("returnTo")), env.APP_URL);
+    back.searchParams.set("connect_error", "linkedin");
+    back.searchParams.set("reason", "not_configured");
+    return NextResponse.redirect(back);
+  }
+  // R1401: Instagram otherwise continues as whoever is signed in, so a Reconnect on one account lands on another.
+  const fresh = intent === "new" || sp.get("fresh") === "1" || (params.platform === "instagram" && !!expect);
   // R1199: while the insights switch is off, a signed-in super admin is still asked for Instagram insights. Their own
   // account has a role on the Meta app, so the login works for them, and nobody else's login changes.
   const insights = params.platform === "instagram" && !insightsOn() && (await getAdmin())?.role === "super";
-  const start = await getPublisher(params.platform).connect(redirectUri, { fresh: intent === "new" || sp.get("fresh") === "1", ...(insights ? { insights: true } : {}) });
-  await saveOAuthState(params.platform, { state: start.state, verifier: start.codeVerifier, returnTo: safeReturnTo(sp.get("returnTo")), intent, expect });
+  const start = await getPublisher(params.platform).connect(redirectUri, { fresh, ...(insights ? { insights: true } : {}), ...(kind ? { kind } : {}) });
+  await saveOAuthState(params.platform, { state: start.state, verifier: start.codeVerifier, returnTo: safeReturnTo(sp.get("returnTo")), intent, expect, ...(kind ? { kind } : {}) });
   return NextResponse.redirect(start.url);
 }

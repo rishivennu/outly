@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser, isHandoffSession } from "@/lib/auth";
 import { APP_CH_COOKIE, APP_RETURN_PATH, appErrorLink, handoffActive, holdConnect, validChallenge } from "@/lib/app-handoff";
 import { saveConnectedAccount } from "@/lib/accounts";
-import { holdChoice, knownAccounts, resolveConnect } from "@/lib/connect-choice";
+import { holdChoice, holdPick, knownAccounts, resolveConnect } from "@/lib/connect-choice";
 import { googleMayLink } from "@/lib/connect-decision";
 import { entitlements } from "@/lib/billing/entitlements";
 import { isMultiAccount } from "@/lib/billing/plan-rules";
@@ -46,9 +46,14 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
   const code = req.nextUrl.searchParams.get("code");
   if (!code) return back(`connect_error=${p}&reason=${encodeURIComponent(req.nextUrl.searchParams.get("error") ?? "denied")}`);
   try {
-    const raw = await getPublisher(p).completeConnect(code, `${env.APP_URL}/api/accounts/${p}/callback`, pending.verifier);
+    const raw = await getPublisher(p).completeConnect(code, `${env.APP_URL}/api/accounts/${p}/callback`, pending.verifier, pending.kind ? { kind: pending.kind } : undefined);
     const notice = raw.declined?.length ? "&notice=dm_scope" : "";
     const intent = pending.intent ?? "auto";
+    // R1401: a sign-in that runs several Facebook Pages or LinkedIn company pages lets the creator pick one. A Reconnect
+    // on one account already named it, and the app's own finish step still picks by the 1095 rules.
+    if (raw.alternatives?.length && !(intent === "reconnect" && pending.expect) && !(fromApp && validChallenge(ch))) {
+      return back(`choose=${await holdPick({ uid: user.id, platform: p, raw, intent })}${notice}`);
+    }
     // 1095: which account came back, and whether it may be saved without asking. An account seen here before,
     // or one that would replace the current account, waits for the creator's answer on the Accounts page.
     const { prof, decision } = await resolveConnect(user.id, p, raw, intent, pending.expect);
