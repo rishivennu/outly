@@ -64,8 +64,9 @@ shows the rocket + "Admin".
 | `public/brand/rocket/rocket-{ink,white,deep}-{96,256}.webp` | square, transparent | one-colour treatments (buttons, launch art) |
 | `public/brand/rocket/mark-{64,128,256}.webp`, `mark-light-{64..512}.webp` | square tile | `OutlyMark variant="tile"` |
 | `public/brand/rocket/rocket-ink-256.png` | square | invoice PDF (`lib/billing/invoice-art.ts`) |
-| `public/brand/rocket/mark-anim.gif` | 96x96 | email header lockup |
-| `public/brand/email/retro/wordmark.png` | 962x286 | email footer wordmark (`width=250 height=74`) |
+| `public/brand/email/daily/logo-dark.png` | 410x120 transparent | email header lockup on the ink band (`width=116 height=34`), the `full` lockup drawn by `scripts/peeps/email-art.py` |
+| `public/brand/email/daily/logo-light.png` | 410x120 transparent | email footer lockup on white (`width=164 height=48`) |
+| `public/brand/rocket/mark-anim.gif`, `public/brand/email/retro/wordmark.png` | 96x96, 962x286 | the pre-R1405 email header and footer; kept only for emails already in inboxes |
 | `app/icon.png` | 96x96 transparent | favicon (lime rocket) |
 | `app/apple-icon.png` | 180x180 opaque | iOS home screen (white rocket on the lime tile) |
 | `public/brand/app/icon-{192,512}.png`, `icon-512-maskable.png` | square | manifest icons, install prompts |

@@ -198,17 +198,20 @@ describe("assets", () => {
     }
   });
 
-  test("email wordmark keeps its ratio and its alt text", () => {
-    const { w, h } = dims("public/brand/email/retro/wordmark.png");
-    const tag = /<img class="wm"[^>]*>/.exec(src("lib/email/index.ts"))?.[0] ?? "";
-    expect(tag).toContain('alt="Outlly"');
-    expect(tag).toContain("height:auto");
-    const aw = Number(/width="(\d+)"/.exec(tag)?.[1]);
-    const ah = Number(/height="(\d+)"/.exec(tag)?.[1]);
-    expect(Math.abs(aw / ah - w / h) / (w / h)).toBeLessThan(0.01);
-    const mark = /<img src="\$\{appUrl\(\)\}\/brand\/rocket\/mark-anim\.gif"[^>]*>/.exec(src("lib/email/index.ts"))?.[0] ?? "";
-    expect(mark).toContain('width="26" height="26" alt=""');
+  test("email lockups (R1405) keep their ratio and alt text, header on ink, footer on white", () => {
+    const L = src("lib/email/index.ts");
+    for (const [cls, file] of [["logo", "logo-dark.png"], ["wm", "logo-light.png"]]) {
+      const { w, h } = dims(`public/brand/email/daily/${file}`);
+      const tag = new RegExp(`<img class="${cls}" src="\\$\\{art\\("${file.replace(".", "\\.")}"\\)\\}"[^>]*>`).exec(L)?.[0] ?? "";
+      expect(tag).toContain('alt="Outlly"');
+      expect(tag).toContain("height:auto");
+      const aw = Number(/width="(\d+)"/.exec(tag)?.[1]);
+      const ah = Number(/height="(\d+)"/.exec(tag)?.[1]);
+      expect(Math.abs(aw / ah - w / h) / (w / h)).toBeLessThan(0.01);
+    }
+    // The animated tile and the old wordmark stay on the site for emails already sent.
     expect(dims("public/brand/rocket/mark-anim.gif")).toEqual({ w: 96, h: 96 });
+    expect(dims("public/brand/email/retro/wordmark.png")).toEqual({ w: 962, h: 286 });
   });
 
   test("brand doc exists and is linked", () => {

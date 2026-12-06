@@ -52,8 +52,8 @@ describe("email wrapper", () => {
       expect(html, name).toContain('<meta name="color-scheme" content="light only">');
       expect(html, name).toContain('role="presentation"');
       expect(html, name).toContain("max-width:600px");
-      expect(html, name).toContain("/brand/rocket/mark-anim.gif");
-      expect(html, name).toContain(">Outlly<");
+      expect(html, name).toContain("/brand/email/daily/logo-dark.png");
+      expect(html, name).toContain('alt="Outlly"');
       expect(html, name).toContain("@media only screen and (max-width:600px)");
       expect(html.includes("undefined"), name).toBe(false);
       expect(/[\u2014\u2013]/.test(html), name).toBe(false);
@@ -73,38 +73,30 @@ describe("email wrapper", () => {
     }
   });
 
-  test("title is a signed Pacifico image with the words as alt, styled in the display font when images are off", () => {
+  test("title is live caps text in the display font, inside the lime card, escaped (R1405: no title image)", () => {
     const html = templates.refund({ name: "Tej", amount: "$1", number: "INV-9" });
-    expect(html).toMatch(/<h1[^>]+font-family:'Bricolage Grotesque'/);
-    const m = html.match(/<img class="ttl" src="https:\/\/outlly\.test\/api\/email\/title\?t=([^&"]+)&amp;s=([A-Za-z0-9_-]{22})" width="440" height="(\d+)" alt="Your refund is on its way"/);
-    expect(m).not.toBeNull();
-    expect(decodeURIComponent(m![1])).toBe("Your refund is on its way");
+    expect(html).not.toContain("/api/email/title");
+    expect(html).toMatch(/<h1 class="h1" style="margin:0;font-family:'Bricolage Grotesque'[^"]*text-transform:uppercase;color:#131720[^"]*">Your refund is on its way<\/h1>/);
     expect(html).toContain("font-size:16px;line-height:1.6");
-    // Entities are decoded before drawing, and re-escaped in alt.
     const inv = templates.teamInvite({ owner: "Ana & Co", role: "editor", url: "https://outlly.test/invite" });
-    expect(inv).toContain(`t=${encodeURIComponent("Ana & Co invited you to their workspace")}&amp;s=`);
-    expect(inv).toContain('alt="Ana &amp; Co invited you to their workspace"');
+    expect(inv).toContain(">Ana &amp; Co invited you to their workspace</h1>");
+    const hindi = templates.teamInvite({ owner: "\u0905\u0928\u093e", role: "editor", url: "https://outlly.test/invite" });
+    expect(hindi).toContain(">\u0905\u0928\u093e invited you to their workspace</h1>");
   });
 
-  test("the edge route accepts the template's signature and rejects a tampered title", async () => {
-    const { verifyTitleSig, titleLayout } = await import("../lib/email/title-layout");
-    const html = templates.refund({ name: "Tej", amount: "$1", number: "INV-9" });
-    const [, t, sig] = html.match(/\/api\/email\/title\?t=([^&"]+)&amp;s=([A-Za-z0-9_-]+)"/)!;
-    const title = decodeURIComponent(t);
+  test("the title route still verifies signatures for emails already in inboxes", async () => {
+    const { verifyTitleSig, titleSigInput, SIG_LEN, titleLayout } = await import("../lib/email/title-layout");
+    const { hmac } = await import("../lib/crypto");
+    const title = "Your refund is on its way";
+    const sig = hmac(titleSigInput(title)).slice(0, SIG_LEN);
     expect(await verifyTitleSig(title, sig, process.env.AUTH_SECRET)).toBe(true);
     expect(await verifyTitleSig("Your account is locked, call us", sig, process.env.AUTH_SECRET)).toBe(false);
     expect(await verifyTitleSig(title, sig, undefined)).toBe(false);
     expect(await verifyTitleSig(title, sig.slice(0, 10), process.env.AUTH_SECRET)).toBe(false);
-    // Layout: short titles take one line at full size; long ones wrap; text Pacifico lacks is refused.
+    // The route still lays out old titles: short ones take one line; long ones wrap; text Pacifico lacks is refused.
     expect(titleLayout("We're on it")!.lines).toEqual(["We're on it"]);
     expect(titleLayout("Adding WhatsApp to your account")!.lines.length).toBe(2);
     expect(titleLayout("Hi \u{1F680}")).toBeNull();
-  });
-
-  test("a title Pacifico can't draw stays live Bricolage text", () => {
-    const html = templates.teamInvite({ owner: "\u0905\u0928\u093e", role: "editor", url: "https://outlly.test/invite" });
-    expect(html).not.toContain("/api/email/title");
-    expect(html).toMatch(/<h1 class="h1" style="margin:0;font-family:'Bricolage Grotesque'[^>]*>\u0905\u0928\u093e invited you to their workspace<\/h1>/);
   });
 
   test("hidden preheader defaults to the title and can be overridden", () => {
@@ -118,38 +110,41 @@ describe("email wrapper", () => {
     expect(invoice).toContain("Payment received. Thank you!");
   });
 
-  test("bulletproof button is a tomato pill with an ink outline, a dark lip and an ink label", () => {
+  test("bulletproof button is an ink pill with a lime caps label, padding on the cell", () => {
     const html = templates.backOnline({ url: "https://outlly.test/go" });
-    expect(html).toContain('<td bgcolor="#23170f" style="background:#23170f;border-radius:999px;padding:0 0 6px 0">');
-    expect(html).toContain('bgcolor="#f2542d" style="background:#f2542d;border:3px solid #23170f;border-radius:999px');
-    expect(html).toMatch(/<a href="https:\/\/outlly\.test\/go"[^>]+color:#23170f[^>]*>Open Outlly &rarr;<\/a>/);
+    expect(html).toContain('<td align="center" bgcolor="#131720" style="background:#131720;border-radius:999px;padding:17px 36px;');
+    expect(html).toMatch(/<a href="https:\/\/outlly\.test\/go"[^>]+text-transform:uppercase;color:#aef50a[^>]*>Open Outlly<\/a>/);
   });
 
-  test("retro paper: cream card, tomato grid hero with ticket, sticker and yellow pill, scalloped edge, no neon", () => {
+  test("daily cast: ink band with the app lockup, lime card with a cast scene, lavender band of cards, no retro art", () => {
     const html = templates.invoice({ name: "Tej", number: "INV-1", amount: "$19.00", plan: "Pro", url: "https://outlly.test/billing" });
-    expect(html).toContain("background:#efe6cf");
-    expect(html).toContain('bgcolor="#f2542d" style="background-color:#f2542d;background-image:url(\'https://outlly.test/brand/email/retro/grid.png\')');
-    expect(html).toContain("background-image:url('https://outlly.test/brand/email/retro/wave.png')");
-    expect(html).toContain('bgcolor="#ffb800" style="background:#ffb800;border:3px solid #23170f;border-radius:44px');
-    expect(html).toContain("text-transform:uppercase;color:#23170f\">Billing</td>");
-    expect(html).toContain("/brand/email/retro/burst-yay.png");
+    expect(html).toContain("background:#e9ecf1");
+    expect(html).toContain('bgcolor="#131720" style="background-color:#131720;background-image:url(\'https://outlly.test/brand/email/daily/band.png\')');
+    expect(html).toContain('<img class="logo" src="https://outlly.test/brand/email/daily/logo-dark.png" width="116" height="34" alt="Outlly"');
+    expect(html).toContain('class="card" bgcolor="#aef50a" style="background:#aef50a;border:2px solid #131720;border-radius:30px');
+    expect(html).toContain('src="https://outlly.test/brand/email/daily/peep-approved.png" width="508" height="293" alt=""');
+    expect(html).toContain("text-transform:uppercase;color:#5720b6\">Billing</div>");
+    expect(html).toContain("background-image:url('https://outlly.test/brand/email/daily/sky.png')");
+    expect(html).toContain("background-image:url('https://outlly.test/brand/email/daily/swash.png')");
+    expect(html).toContain(">Your receipt</td>");
     expect(html).toContain("$19.00");
     expect(html).toContain('class="stack"');
-    expect(templates.refund({ name: "Tej", amount: "$1", number: "INV-9" })).toContain("/brand/email/retro/burst-psst.png");
+    // Security changes: a quiet lavender card and the reviewing figure, never the celebration.
     const sec = templates.security({ name: "Tej", change: "off", url: "https://outlly.test/settings", at: new Date(0) });
-    expect(sec).not.toContain("burst-");
-    expect(sec).toContain('bgcolor="#2647c8"');
-    expect(templates.otp({ name: "Tej", code: "123456", minutes: 10 })).not.toContain("burst-");
+    expect(sec).toContain('class="card" bgcolor="#ece2fd"');
+    expect(sec).toContain("/brand/email/daily/peep-reviewing.png");
+    expect(templates.backOnline({ url: "https://outlly.test" })).not.toContain("daily/sky.png"); // no cards, no band
     for (const [name, h] of Object.entries(all())) {
-      expect(/hero-(lime|cream|white)\.png/.test(h), name).toBe(false);
-      expect(/#9ff218|#151713|#0b0d08/i.test(h), name).toBe(false);
+      expect(/brand\/email\/retro\/|hero-(lime|cream|white)\.png|mark-anim\.gif|\/api\/email\/title/.test(h), name).toBe(false);
+      expect(/#f2542d|#23170f|#ffb800|#efe6cf/i.test(h), name).toBe(false);
+      expect(/peep-(creator|growing|established|relax|cheers|reviewing|question|approved|working|ended|numbers)\.png/.test(h), name).toBe(true);
     }
   });
 
   test("footer carries the help line, wordmark, tagline, links, reason line and copyright", () => {
     for (const [name, html] of Object.entries(all())) {
       expect(html, name).toContain("Questions? Just reply. A real person from the team reads every one");
-      expect(html, name).toContain('src="https://outlly.test/brand/email/retro/wordmark.png"');
+      expect(html, name).toContain('src="https://outlly.test/brand/email/daily/logo-light.png" width="164" height="48" alt="Outlly"');
       expect(html, name).toContain("Create once. Publish everywhere.");
       expect(html, name).toContain('href="https://outlly.test/help"');
       expect(html, name).toContain('href="https://outlly.test/privacy"');
@@ -157,7 +152,7 @@ describe("email wrapper", () => {
       expect(html, name).toContain('href="https://outlly.test/settings"');
       expect(html, name).toContain("You are receiving this because you have an Outlly account.");
       expect(html, name).toContain(`&copy; ${new Date().getFullYear()} Outlly`);
-      expect(html, name).toContain("border-top:2px dashed #d9ccb2");
+      expect(html, name).toContain("border-top:2px dashed #d9dde3");
     }
   });
 

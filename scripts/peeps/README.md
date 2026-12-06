@@ -15,3 +15,14 @@ cp data.ts ../../components/ui/art/peeps/data.ts
 
 To add or change a figure, edit `cast.mjs` (one entry per job; keep every combination unique) and run the three steps
 again. Ink is `currentColor`, paper areas are `var(--peep-fill)`; the `Peep` component sets both.
+
+## Email art (R1405)
+
+`email-art.py` draws `public/brand/email/daily/*`: one scene per cast member (the figure on a brand tint with a lime
+disc), the ink hero band, the lavender cloud band, the lime swash and the app's full lockup for the email header and
+footer. It reads `data.ts` and the rocket files from the repo, so run it again after changing the cast:
+
+```sh
+cd scripts/peeps
+uv run --with playwright --with pillow python email-art.py   # needs Microsoft Edge
+```
