@@ -83,7 +83,7 @@ function engagement(p: LivePost) {
  *
  * renderedAt: when the server built this page; a copy prefetched on hover (1039) can be a while old.
  */
-export function PlatformDashboardView({ platform, initial, connected, renderedAt, focusAccount = null }: { platform: Platform; initial: PlatformDashboard; connected: Partial<Record<Platform, boolean>>; renderedAt?: number; focusAccount?: string | null }) {
+export function PlatformDashboardView({ platform, initial, connected, renderedAt, focusAccount = null, maxDays = Infinity }: { platform: Platform; initial: PlatformDashboard; connected: Partial<Record<Platform, boolean>>; renderedAt?: number; focusAccount?: string | null; maxDays?: number }) {
   void connected; // the tab bar above (analytics/layout.tsx) shows what is connected
   const [data, setData] = useState(initial);
   // 1140: the accounts you manage on this platform, plus the format and timing breakdowns for the one shown.
@@ -170,7 +170,10 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   }, []);
   void renderedAt; // the first loadProfile above refreshes a prefetched copy regardless of its age
 
-  const options = rangeOptions(platform);
+  // R1388: only the windows the plan's history covers (the API clamps a longer one the same way).
+  const all = rangeOptions(platform);
+  const cap = x?.maxDays ?? maxDays;
+  const options = all.some((d) => d <= cap) ? all.filter((d) => d <= cap) : all.slice(0, 1);
   const picked = x?.accounts.find((a) => a.accountId === acct) ?? null;
   const fetchedAge = now - new Date(data.fetchedAt).getTime();
   const stale = live && fetchedAge > STALE_MS;

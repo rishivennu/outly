@@ -5,6 +5,9 @@ import { platformDashboard } from "@/lib/live";
 import { dashboardAccount } from "@/lib/profiles";
 import { connectedPlatforms } from "@/lib/live/connected";
 import { PlatformDashboardView } from "@/components/analytics/PlatformDashboardView";
+import { entitlements } from "@/lib/billing/entitlements";
+import { analyticsWindow } from "@/lib/billing/plan-rules";
+import { DEFAULT_RANGE_DAYS } from "@/lib/live/ranges";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +22,8 @@ export default async function PlatformAnalyticsPage(props: { params: Promise<{ p
   const user = (await getCurrentUser())!;
   // 1140: ?account= opens one of several accounts on this platform. The API re-checks it belongs to you.
   const asked = typeof search.account === "string" && search.account.length <= 64 ? search.account : null;
-  const [initial, connected] = await Promise.all([dashboardAccount(user, params.platform).then((accountId) => platformDashboard(user.id, params.platform as never, { accountId })), connectedPlatforms(user.id)]);
-  return <PlatformDashboardView key={params.platform} platform={params.platform} initial={initial} connected={connected} renderedAt={Date.now()} focusAccount={asked} />;
+  const [initial, connected, e] = await Promise.all([dashboardAccount(user, params.platform).then((accountId) => platformDashboard(user.id, params.platform as never, { accountId })), connectedPlatforms(user.id), entitlements(user.id)]);
+  // R1388: the range picker only offers windows the plan's history covers.
+  const { maxDays } = analyticsWindow(e, DEFAULT_RANGE_DAYS);
+  return <PlatformDashboardView key={params.platform} platform={params.platform} initial={initial} connected={connected} renderedAt={Date.now()} focusAccount={asked} maxDays={maxDays} />;
 }

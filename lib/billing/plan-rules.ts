@@ -85,6 +85,29 @@ export function analyticsWindow(e: { analyticsDays: number }, requested: number)
   return { days: Math.min(want, max), maxDays: max, capped: want > max };
 }
 
+/**
+ * R1388: the window to read when a page offers fixed `options` (7/28/90 on a platform dashboard or Intelligence):
+ * the one asked for if the plan keeps that much history, else the largest option that fits, else the smallest.
+ */
+export function fitWindow(options: readonly number[], want: number, maxDays: number) {
+  if (options.includes(want) && want <= maxDays) return want;
+  const fit = options.filter((d) => d <= maxDays);
+  return fit.length ? Math.max(...fit) : Math.min(...options);
+}
+
+/**
+ * R1388: Free is the floor every account without a paid plan or grant lands on (lib/billing/access.ts reads it by
+ * slug). Deleting or renaming it would leave those accounts with no plan at all, which entitlements reads as no
+ * limits; "Every perk" on it would hand Free users every paid perk. The admin plan route refuses all three.
+ */
+export function freeFloorBlock(plan: { slug: string }, change: "delete" | { slug?: string; perks?: readonly string[] | null }) {
+  if (plan.slug !== "free") return null;
+  if (change === "delete") return "Free is the plan everyone without a paid plan is on, so it can't be deleted. Edit its limits instead.";
+  if (change.slug !== undefined && change.slug !== "free") return "Free is the plan everyone without a paid plan is on, so its slug stays \"free\".";
+  if (change.perks === null) return "Free can't have every perk. Pick its perks one by one (none is fine).";
+  return null;
+}
+
 /** Range buttons a plan can offer on Analytics. */
 export const analyticsRanges = (maxDays: number) => [7, 30, 90, 180, 365, 730].filter((d) => d <= maxDays);
 

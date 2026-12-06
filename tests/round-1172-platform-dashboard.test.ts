@@ -38,8 +38,9 @@ describe("1172 reporting window", () => {
     expect(live).toContain("outllyDashboard(userId, platform, acct, days)");
     expect(live).toContain('["live-dash-v3", userId, platform, tz, accountId ?? "default", String(days)]');
     expect(live).toContain('${days === DEFAULT_RANGE_DAYS ? "" : `:${days}d`}');
-    expect(platformRoute).toContain('days: pickRangeDays(p, req.nextUrl.searchParams.get("days"))');
-    expect(profileRoute).toContain('days: pickRangeDays(platform, q.get("days"))');
+    expect(platformRoute).toContain('fitWindow(rangeOptions(p), pickRangeDays(p, req.nextUrl.searchParams.get("days")), maxDays)');
+    // R1388: the picked window is then clamped to the plan's analytics history.
+    expect(profileRoute).toContain('fitWindow(rangeOptions(platform), pickRangeDays(platform, q.get("days")), maxDays)');
   });
   test("the page has one picker and says the window every card shares", () => {
     expect(dash).toContain('aria-label="Reporting period"');

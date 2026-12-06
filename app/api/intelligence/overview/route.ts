@@ -4,6 +4,8 @@ import { isObjective } from "@/lib/intelligence/core";
 import { accountIdsForClient, getBrandProfile } from "@/lib/intelligence/memory";
 import { overview } from "@/lib/intelligence/service";
 import { CLIENT_KEY_MAX } from "@/components/intelligence/view-core";
+import { entitlements } from "@/lib/billing/entitlements";
+import { analyticsWindow, fitWindow } from "@/lib/billing/plan-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +23,9 @@ export const GET = route(
     const raw = q.get("days");
     const days = raw === null ? 28 : Number(raw);
     if (!DAYS.includes(days)) throw new HttpError(400, `Pick a window of ${DAYS.join(", ")} days.`, "BAD_DAYS");
+    // R1388: never past the plan's analytics history (Free keeps 30 days, so 90 reads 28), like /api/dashboard.
+    const { maxDays } = analyticsWindow(await entitlements(user.id), days);
+    const span = fitWindow(DAYS, days, maxDays);
     const objective = q.get("objective");
     if (objective !== null && !isObjective(objective)) throw new HttpError(400, "Choose an objective: awareness, engagement, community, traffic, leads or sales.", "BAD_OBJECTIVE");
     // R1243: ?client= reads an agency client's brand profile for its objective. R1246: a client with accounts also
@@ -41,8 +46,8 @@ export const GET = route(
     const own = clientIds?.length ? new Set(clientIds) : null;
     const accountIds = own ? (scoped ? scoped.filter((id) => own.has(id)) : [...own]) : scoped;
     // R1249: a client read stores and reads its recommendations under the client's scopeKey, never the workspace's "".
-    const data = await overview(user, { days, objective: objective ?? clientObjective, accountIds, scopeKey: client ?? "" });
-    const body = clientIds ? { ...data, clientAccounts: clientIds.length } : data;
+    const data = await overview(user, { days: span, objective: objective ?? clientObjective, accountIds, scopeKey: client ?? "" });
+    const body = clientIds ? { ...data, maxDays, clientAccounts: clientIds.length } : { ...data, maxDays };
     return json(body, { headers: { "cache-control": "private, no-store" } });
   },
   { limit: [60, 60_000] },

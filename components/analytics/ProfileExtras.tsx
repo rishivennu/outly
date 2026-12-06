@@ -18,6 +18,8 @@ export interface ProfileExtras extends PlatformDashboard {
   hoursPublished: (Bucket & { hour: number })[];
   timezone: string;
   lastSyncAt: string | null;
+  /** R1388: days of history the plan keeps; the range picker hides longer windows. */
+  maxDays?: number;
 }
 
 /**

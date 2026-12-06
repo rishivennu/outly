@@ -37,7 +37,9 @@ const pill =
 type Listed = { recommendations: { id: string; outcome?: StoredOutcome | null }[] };
 
 /** `personal` (R1334): the server-checked Personal Intelligence access; the client never decides it. */
-export function IntelligenceView({ initial, account, initialOutcomes, personal, workspaceClient = "" }: { initial: Overview | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string }) {
+export function IntelligenceView({ initial, account, initialOutcomes, personal, workspaceClient = "", maxDays = Infinity }: { initial: Overview | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string; maxDays?: number }) {
+  // R1388: only the windows the plan's history covers (the API clamps a longer one the same way).
+  const dayOptions = DAY_OPTIONS.some((d) => d <= maxDays) ? DAY_OPTIONS.filter((d) => d <= maxDays) : DAY_OPTIONS.slice(0, 1);
   const [data, setData] = useState<Overview | null>(initial);
   const [days, setDays] = useState<number>(initial?.period.days ?? 28);
   const [objective, setObjective] = useState<Objective | null>(initial?.objective ?? null);
@@ -143,7 +145,7 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
         <InfoNote label="How this page works" className="mt-1">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
         <div className="mt-5 grid gap-3">
           <div role="radiogroup" aria-label="Time window" className="gseg scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline">
-            {DAY_OPTIONS.map((d) => (
+            {dayOptions.map((d) => (
               <button
                 key={d}
                 type="button"

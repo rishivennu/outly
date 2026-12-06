@@ -4,7 +4,9 @@ import { intelligenceAccess } from "@/lib/intelligence/entitlements";
 import { overview } from "@/lib/intelligence/service";
 import { outcomesFor } from "@/lib/intelligence/outcome";
 import { getBrandProfile } from "@/lib/intelligence/memory";
-import { hasOutcomeLine } from "@/components/intelligence/view-core";
+import { DAY_OPTIONS, hasOutcomeLine } from "@/components/intelligence/view-core";
+import { entitlements } from "@/lib/billing/entitlements";
+import { analyticsWindow, fitWindow } from "@/lib/billing/plan-rules";
 import { IntelligenceView } from "@/components/intelligence/IntelligenceView";
 
 export const dynamic = "force-dynamic";
@@ -27,13 +29,16 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   // reads client profiles) and still sees only the accounts they may work on.
   const preset = user.ws && user.role === "owner" ? await getBrandProfile(user.id, user.ws.key).catch(() => null) : null;
   const client = preset && user.ws ? user.ws.key : "";
+  // R1388: the window picker and the first read stay inside the plan's analytics history.
+  const { maxDays } = analyticsWindow(await entitlements(user.id), 28);
+  const days = fitWindow(DAY_OPTIONS, 28, maxDays);
   const initial = await analyticsScope(user, account)
-    .then((accountIds) => overview(user, client ? { days: 28, accountIds, objective: preset!.objective, scopeKey: client } : { days: 28, accountIds }))
+    .then((accountIds) => overview(user, client ? { days, accountIds, objective: preset!.objective, scopeKey: client } : { days, accountIds }))
     .catch(() => null);
   // R1248: the accepted cards' outcomes come with the first paint (one server read, no client round trip).
   const accepted = initial?.recommendations.filter((r) => hasOutcomeLine(r.status)).map((r) => r.id) ?? [];
   const initialOutcomes = accepted.length ? await outcomesFor(user.id, accepted).catch(() => undefined) : {};
   // R1334: the personal layer is a plan perk, decided here on the server; the view only renders what it is told.
   const access = await intelligenceAccess(user.id);
-  return <IntelligenceView initial={initial} account={account} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} />;
+  return <IntelligenceView initial={initial} account={account} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} maxDays={maxDays} />;
 }

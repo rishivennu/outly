@@ -2,7 +2,9 @@ import { HttpError, json, route } from "@/lib/http";
 import { db } from "@/lib/db";
 import { isPlatform } from "@/lib/domain";
 import { platformDashboard } from "@/lib/live";
-import { pickRangeDays } from "@/lib/live/ranges";
+import { DEFAULT_RANGE_DAYS, pickRangeDays, rangeOptions } from "@/lib/live/ranges";
+import { entitlements } from "@/lib/billing/entitlements";
+import { analyticsWindow, fitWindow } from "@/lib/billing/plan-rules";
 import { dashboardAccount, listProfiles } from "@/lib/profiles";
 import { syncTimes, type SyncTimes } from "@/lib/analytics/sync";
 import { activeDays, activeHours, formatBreakdown } from "@/lib/analytics/profile-core";
@@ -26,7 +28,10 @@ export const GET = route(
     const picked = (asked && profiles.find((p) => p.id === asked)?.id) || (await dashboardAccount(user, platform));
     const accountId = picked === "none" ? null : picked;
     // 1172: the whole page shares one reporting window; ?days= picks it from what the platform offers.
-    const dash = await platformDashboard(user.id, platform, { accountId, fresh: q.get("fresh") === "1", days: pickRangeDays(platform, q.get("days")) });
+    // R1388: never past the plan's analytics history (Free keeps 30 days, so 90 falls back to 28), like /api/dashboard.
+    const { maxDays } = analyticsWindow(await entitlements(user.id), DEFAULT_RANGE_DAYS);
+    const days = fitWindow(rangeOptions(platform), pickRangeDays(platform, q.get("days")), maxDays);
+    const dash = await platformDashboard(user.id, platform, { accountId, fresh: q.get("fresh") === "1", days });
     const tz = (await db.user.findUnique({ where: { id: user.id }, select: { timezone: true } }))?.timezone || "UTC";
     const posts = dash.status === "ok" ? dash.posts.map((p) => ({ format: p.format, publishedAt: p.publishedAt, views: p.views, likes: p.likes, comments: p.comments, shares: p.shares, saves: p.saves })) : [];
     const times: SyncTimes = accountId ? await syncTimes([accountId]).catch((): SyncTimes => ({})) : {};
@@ -40,6 +45,7 @@ export const GET = route(
         hoursPublished: activeHours(posts, tz),
         timezone: tz,
         lastSyncAt: (accountId && times[accountId]?.lastSyncAt) || null,
+        maxDays,
       },
       { headers: { "cache-control": "no-store" } },
     );

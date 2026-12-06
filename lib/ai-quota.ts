@@ -29,6 +29,8 @@ import { activeAiGrant, countFeatureUse, liveAiGrant } from "./ai/entitlements";
 export type AiKind = "ai" | "support";
 
 export const QUOTA_MESSAGE = "You've used today's AI help. It resets at midnight UTC.";
+/** R1388: the plan's AI switch (Plan.aiCaptions) is off. */
+export const aiOffMessage = (plan: string) => `AI isn't part of ${plan}. Upgrade in Billing to turn it on.`;
 export const monthMessage = (n: number, plan: string) => `${plan} includes ${n} AI requests a month and you've used them. Upgrade for more, or they reset on the 1st.`;
 
 /** YYYY-MM-DD in UTC, the key the counter is bucketed by. */
@@ -36,10 +38,10 @@ export const utcDay = (now: Date = new Date()) => now.toISOString().slice(0, 10)
 const utcMonth = (now: Date) => now.toISOString().slice(0, 8); // "YYYY-MM-", a prefix of every day key that month
 
 async function limitsFor(userId: string, kind: AiKind, feature: AiFeature | "all" = "all", now: Date = new Date()) {
-  if (kind === "support") return { day: env.AI_SUPPORT_DAILY_LIMIT, month: 0, plan: "", unlimited: false, expiresAt: null as Date | null };
+  if (kind === "support") return { day: env.AI_SUPPORT_DAILY_LIMIT, month: 0, plan: "", unlimited: false, aiOn: true, expiresAt: null as Date | null };
   const [e, grant] = await Promise.all([entitlements(userId), activeAiGrant(userId, feature, now)]);
-  if (grant) return { day: 0, month: 0, plan: e.planName, unlimited: true, expiresAt: grant.expiresAt };
-  return { day: e.aiDaily > 0 ? e.aiDaily : env.AI_DAILY_LIMIT, month: Math.max(0, e.aiMonthly), plan: e.planName, unlimited: false, expiresAt: null as Date | null };
+  if (grant) return { day: 0, month: 0, plan: e.planName, unlimited: true, aiOn: true, expiresAt: grant.expiresAt };
+  return { day: e.aiDaily > 0 ? e.aiDaily : env.AI_DAILY_LIMIT, month: Math.max(0, e.aiMonthly), plan: e.planName, unlimited: false, aiOn: e.aiCaptions, expiresAt: null as Date | null };
 }
 
 const monthUsed = async (userId: string, kind: AiKind, now: Date) =>
@@ -54,6 +56,10 @@ export async function chargeAi(userId: string, kind: AiKind = "ai", now: Date = 
     if (meter) await recordCost({ userId, ...meter, now });
     return { used: 0, limit: 0, left: Infinity, unlimited: true };
   }
+  // R1388: the admin's AI switch on the plan. Checked here, before the budget and the counter, so every AI route
+  // (hooks, rewrites, adapt, photo and video captions, translate, ideas, replies, reviews) obeys it in one place.
+  // A grant above still opens AI on a plan without it, like the caption and clipper gates already allow.
+  if (kind === "ai" && !lim.aiOn) throw new HttpError(402, aiOffMessage(lim.plan), "PLAN_LIMIT", { feature: "ai", upgrade: "/billing" });
   if (meter) await assertBudget(userId, meter.category, now);
   const counted = () => (kind === "ai" ? countFeatureUse(userId, feature, false, now) : Promise.resolve());
   if (!lim.day && !lim.month) {
