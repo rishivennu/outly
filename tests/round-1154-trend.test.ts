@@ -168,7 +168,7 @@ describe("phone screens (source)", () => {
   test("Pip tucks with the tab bar and the page makes room for it", () => {
     expect(src("components/support/ChatWidget.tsx")).toContain("pc pc-dock fixed");
     expect(src("components/shell/Nav.tsx")).toContain('toggleAttribute("data-tabs-compact", compact)');
-    expect(css).toContain(":is(html[data-tabs-compact], html.mnav-lock) .pc-dock:not([data-open])"); // R1286 widened
+    expect(css).toContain(".pc-dock[data-tuck]:not([data-open]):not([data-aside]):not(:focus-within) {"); // R1403: tucks while the page scrolls
     expect(css).toContain("html:has(.pc-dock[data-lift]:not(.hidden)) .mmain");
   });
 });

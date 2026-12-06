@@ -31,7 +31,7 @@ describe("touch targets", () => {
     expect(read("app/(marketing)/contact/page.tsx")).toContain("inline-flex min-h-11 items-center rounded-full");
     expect(read("components/support/HelpCenter.tsx")).toContain("rounded-full px-4 touch:h-11");
     expect(read("components/inbox/InboxList.tsx")).toContain("text-[14px] touch:h-11");
-    expect(read("components/analytics/LiveStrip.tsx")).toContain("min-w-[44px] touch:h-11");
+    expect(read("components/analytics/LiveCard.tsx")).toContain("inline-flex h-11 w-11 shrink-0"); // R1403: round 44px refresh
     expect(read("components/onboarding/SetupChecklist.tsx")).toContain('aria-label="Hide the setup checklist" className="h-11 w-11 shrink-0"');
   });
   test("switch and avatar button hit areas reach past their visuals", () => {

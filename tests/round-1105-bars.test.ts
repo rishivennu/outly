@@ -150,7 +150,7 @@ describe("1105 tab bar", () => {
   });
   test("safe area at the bottom, page padding clears it, solid when asked", () => {
     expect(rule(".mtab")).toContain("bottom: calc(var(--sa-b) + 12px);");
-    expect(src("app/(studio)/layout.tsx")).toContain("pb-[calc(var(--sa-b)+88px)]");
+    expect(src("app/(studio)/layout.tsx")).toContain("pb-[calc(var(--sa-b)+96px)]") // R1403: 24px clear of the bar;
     expect(css).toContain('html[data-contrast="more"] .mtab { background: hsl(var(--card));');
   });
   test("compacts scrolling down a long page (11-19; it used to hide), back on scroll up, top, end, route change and short pages", () => {

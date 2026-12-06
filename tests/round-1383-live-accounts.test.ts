@@ -11,7 +11,8 @@ import type { Headline, PlatformDashboard } from "../lib/live/types";
 
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const view = src("components/analytics/AnalyticsView.tsx");
-const live = src("components/analytics/LiveStrip.tsx");
+// R1403: the cards moved into LiveCard.tsx; the strip and its card are read as one.
+const live = src("components/analytics/LiveStrip.tsx") + src("components/analytics/LiveCard.tsx");
 const cards = src("components/analytics/live-cards.ts");
 
 const dash = (over: Partial<PlatformDashboard> = {}): PlatformDashboard => ({
@@ -138,7 +139,8 @@ describe("tiles", () => {
     expect(canConnect(slot("x", { status: "not_configured" }))).toBe(false);
     expect(canConnect(slot("x"))).toBe(true);
     expect(canConnect(undefined)).toBe(true);
-    expect(live).toContain("!canConnect(t.slot) ? null :");
+    expect(src("components/analytics/LivePill.tsx")).toContain("can = canConnect(t.slot)");
+    expect(src("components/analytics/LivePill.tsx")).toContain(") : can ? (");
   });
 
   test("links go to the existing dashboard and connect flows", () => {
@@ -147,15 +149,15 @@ describe("tiles", () => {
     expect(connectHref("youtube", slot("youtube", { connect: { oauth: true, token: false } }))).toBe("/api/accounts/youtube/connect?returnTo=/analytics");
     expect(connectHref("x", slot("x"))).toBe("/accounts");
     expect(connectHref("x", undefined)).toBe("/accounts");
-    // R1390: the connect line replaced the short note; it still never shows the server's setup notes.
-    expect(connectLine("X", slot("x"))).toBe("Connect your X account to see live numbers here.");
+    // R1403: the contract's short line; it still never shows the server's setup notes.
+    expect(connectLine("X", slot("x"))).toBe("Not connected");
     expect(connectLine("X", slot("x", { status: "not_configured", message: "needs X_CLIENT_ID" }))).not.toContain("CLIENT_ID");
   });
 });
 
 describe("card layout and behaviour", () => {
-  test("R1390 replaced the flat grid with the 1140 bento again (tests/round-1390-live-bento.test.ts); nothing scrolls sideways", () => {
-    expect(live).toContain('className="lv-grid mt-5"');
+  test("R1403: one uniform grid (tests/round-1403-live-cards.test.ts); nothing scrolls sideways", () => {
+    expect(live).toContain('aria-label="Your accounts" className="lv-grid mt-5"');
     expect(live).not.toContain("lg:grid-cols-3");
     expect(live).not.toContain("blur-2xl");
     expect(live).not.toContain("overflow-x-auto");
@@ -166,23 +168,24 @@ describe("card layout and behaviour", () => {
     expect(live).toContain("/api/analytics/accounts?account=${encodeURIComponent(id)}&fresh=1");
     expect(live).toContain("freshness(card.lastSyncAt)");
     expect(live).toContain("aria-label={`Refresh ${fmtHandle(card.username)} on ${name}`}");
-    expect(live).toContain("/api/accounts/${platform}/connect?returnTo=/analytics");
-    expect(live).toContain("<PlatformOrb platform={p}");
-    expect(live).toContain("Not available");
+    expect(live).toContain("/api/accounts/${t.platform}/connect?returnTo=/analytics");
+    expect(live).toContain("<PlatformOrb platform={t.platform}");
+    expect(live).toContain("missingNote(");
     expect(live).toContain("animate-spin motion-reduce:animate-none");
   });
 
   test("controls are big enough to tap and show a focus ring", () => {
-    expect(live).toContain("min-w-[44px] touch:h-11");
-    // R1390: Connect and Reconnect are the lime Button at size sm, which is 44px tall on touch screens.
-    expect(src("components/ui/button.tsx")).toContain('sm: "h-9 px-3.5 text-[13px] touch:h-11"');
-    expect(live).toContain('<Button asChild size="sm" variant="lime"');
+    // R1403: a 44px round refresh, a 44px full-width Connect, a 44px hit area round the 32px Reconnect pill.
+    expect(live).toContain("inline-flex h-11 w-11 shrink-0");
+    expect(src("components/ui/button.tsx")).toContain('md: "h-11 px-5 text-sm"');
+    expect(src("components/analytics/LivePill.tsx")).toContain('<Button asChild size="sm" variant="lime" className="lv-connect relative shrink-0 px-4">');
+    expect(live).toContain('lv-reconnect inline-flex h-11');
     expect(live).toContain("focus-visible:outline-ring");
   });
 
-  test("the sync status gets its own line when Reconnect shows, so it is never squeezed out", () => {
-    expect(live).toContain('<div className="relative mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/60 pt-3">');
-    expect(live).toContain('needsReconnect && "basis-full"');
+  test("R1403: Reconnect takes the sync text's place in the footer row, so the row never wraps", () => {
+    expect(live).toContain('<div className="lv-foot relative z-[1] mt-auto flex items-center gap-2 border-t border-border/60 pt-2">');
+    expect(live).toContain("{needsReconnect(card) ? (");
   });
 
   test("animated counts are remembered per account", () => {

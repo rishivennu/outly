@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const view = src("components/analytics/AnalyticsView.tsx");
-const live = src("components/analytics/LiveStrip.tsx");
+const live = src("components/analytics/LiveStrip.tsx") + src("components/analytics/LiveCard.tsx"); // R1403: the card is its own file
 const standouts = src("components/analytics/Standouts.tsx");
 const compare = src("components/analytics/Compare.tsx");
 const extras = src("components/analytics/ProfileExtras.tsx");

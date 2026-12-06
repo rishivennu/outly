@@ -94,7 +94,7 @@ describe("R1211 floating pill", () => {
   test("on a phone on its side the pill is 54px, 8px off the edge, and compact only drops to 50px", () => {
     expect(css).toContain(".mtab { height: 54px; padding: 2px 6px; bottom: calc(var(--sa-b) + 8px); }");
     expect(css).toContain(".mtab[data-compact] { height: 50px; transform: none; }");
-    expect(css).toContain(".mmain { padding-bottom: calc(var(--sa-b) + 76px); }");
+    expect(css).toContain(".mmain { padding-bottom: calc(var(--sa-b) + 86px); }");
   });
   test("Nav.tsx: one rAF per scroll burst, cleanup, data-compact on the bar and the html, never hidden", () => {
     const hook = nav.slice(nav.indexOf("function useCompactOnScroll"), nav.indexOf("export function MobileNav"));
@@ -123,7 +123,7 @@ describe("R1211 floating pill", () => {
       expect(src(f)).toContain("var(--sa-float)");
       expect(src(f)).not.toContain("+74px");
     }
-    expect(css).toContain(":is(html[data-tabs-compact], html.mnav-lock) .pc-dock:not([data-open]) {"); // R1286 widened
+    expect(css).toContain("html.mnav-lock .pc-dock:not([data-open]) {"); // R1403: scrolling tucks Pip (data-tuck) instead of the compact flag
     for (const f of ["components/shell/Nav.tsx", "components/shell/NoticesBell.tsx", "components/create/ActionBar.tsx", "app/globals.css"]) {
       expect(src(f)).not.toContain("data-tabs-tucked");
       expect(src(f)).not.toContain("data-hidden");

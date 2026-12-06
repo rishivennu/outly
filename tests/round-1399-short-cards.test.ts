@@ -109,7 +109,7 @@ describe("R1399 short hints", () => {
     expect(read("components/settings/AccountsView.tsx")).toContain("You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.");
     expect(read("components/approvals/ApprovalsBoard.tsx")).toContain("Send a review link; your teammate or client approves or asks for changes, no account needed.");
     expect(read("components/content/MediaLibrary.tsx")).toContain("Everything you upload in Create. Pick one to reuse it in a new post.");
-    expect(read("components/analytics/LiveStrip.tsx")).toContain("One card per account, straight from each platform. Open one for its full dashboard.");
+    expect(read("components/analytics/LiveStrip.tsx")).toContain("Followers and views straight from each platform. Open an account for its full dashboard."); // R1403 spec line
   });
 });
 

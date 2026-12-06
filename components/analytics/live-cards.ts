@@ -1,10 +1,10 @@
 /**
  * R1383: what each "Live from your accounts" card shows, kept free of React so it can be tested on its own.
  * Every number is read from what the platform answered; one it does not report stays null and the card says
- * "Not available", never 0. R1390: the layout is the 1140 bento again (bentoSpans), with the same data rules.
+ * "Not available", never 0. R1403: every card is one cell of a uniform grid (gridColumns), the same size for all.
  */
 import { PLATFORMS, type Platform } from "@/lib/domain";
-import type { Headline, PlatformDashboard, Series } from "@/lib/live/types";
+import type { Headline, PlatformDashboard } from "@/lib/live/types";
 import type { AccountCard, PlatformSlot } from "@/lib/analytics/cards";
 
 export type LiveTile = { key: string; platform: Platform; card?: AccountCard; slot?: PlatformSlot };
@@ -58,22 +58,19 @@ export function metricLabel(h: Headline, rangeDays: number): string {
   return `${h.label}, ${rangeDays} days`;
 }
 
-/** The feature card's trend line: the lead number's own series, else the follower series, else the first with a line to draw. */
-export function trendFor(d: PlatformDashboard, key: string): Series | null {
-  const usable = d.series.filter((s) => s.points.length > 1);
-  return usable.find((s) => s.key === key) ?? usable.find((s) => FOLLOWER_KEYS.includes(s.key)) ?? usable[0] ?? null;
-}
-
 /** A row with no number: the platform's own note when it gave one (YouTube's all-time views), else "Not available". */
 export const missingNote = (h: Headline): string => h.hint?.trim() || "Not available";
 
 /** A platform the server has no keys for cannot be connected from here, so it gets no Connect action. */
 export const canConnect = (slot: PlatformSlot | undefined): boolean => slot?.status !== "not_configured";
 
-/** A platform with nothing linked: one short line, never the server's setup notes (env names and the like). */
+/** A not-connected pill's second line: short, never the server's setup notes (env names and the like). */
 export function connectLine(name: string, slot: PlatformSlot | undefined): string {
-  return canConnect(slot) ? `Connect your ${name} account to see live numbers here.` : `${name} can't be connected right now.`;
+  return canConnect(slot) ? "Not connected" : `${name} can't be connected right now.`;
 }
+
+/** The card link's accessible name: "Instagram, @handle, open dashboard". */
+export const cardName = (platformName: string, handle: string): string => `${platformName}, ${handle}, open dashboard`;
 
 /** The connect flow other Connect buttons use: straight to the platform when it signs in with OAuth, else Accounts. */
 export function connectHref(platform: Platform, slot: PlatformSlot | undefined): string {
@@ -121,40 +118,33 @@ export function splitTiles(opts: {
 }
 
 /**
- * R1391: on a phone (the section under 560px) a platform with nothing linked is a slim pill, not a card: logo, name,
- * "Not connected" and Connect on one row. Never the feature (a section of nothing but slots keeps one real card) and
- * never a "wait:" place, which is an account still loading.
+ * R1403: columns of the card grid, from the section's own width (globals.css .lv-grid container queries say the same).
+ * Under 300px one column, then 2, 3 from 700 and 4 from 1080 (the gutters leave a 768px tablet 709px and a 1280px
+ * window with a scrollbar 1097px).
+ * Every tile is one cell; an odd last row stays short.
  */
-export const pillOnPhone = (t: LiveTile, i: number): boolean => i > 0 && !t.card && !t.key.startsWith("wait:");
+export const LV_BREAKS = [300, 700, 1080] as const;
+export const gridColumns = (width: number): 1 | 2 | 3 | 4 => (width >= LV_BREAKS[2] ? 4 : width >= LV_BREAKS[1] ? 3 : width >= LV_BREAKS[0] ? 2 : 1);
 
-/** With the pills a full row each on a phone, the account cards pair up on their own: an odd last one takes the row. */
-export const loneOnPhone = (i: number, onCount: number): boolean => i > 0 && i === onCount - 1 && (onCount - 1) % 2 === 1;
+/** Cells left empty in the last row: the cards keep their width rather than stretch to fill it. */
+export const emptyCells = (count: number, cols: number): number => (count <= 0 ? 0 : (cols - (count % cols)) % cols);
 
-/** span and tall place a card in the four-column bento; wide = it takes the full row in the two-column layout. */
-export type BentoSpan = { span: 1 | 2 | 4; tall: boolean; wide: boolean };
+/** A place held for a connected platform while its numbers load. */
+export const isWait = (t: LiveTile): boolean => t.key.startsWith("wait:");
+
+export type CardSlots = { lead: Headline; extra: [Headline | null, Headline | null] };
 
 /**
- * R1390: where each card after the feature sits (the 1140 bento, restored). On a wide section the grid has four
- * columns and the feature takes two columns and two rows. The next four cards fill the 2x2 beside it; anything after
- * runs in rows of four, and the last row stretches so no gap is left (two left over = two halves, one = the full row).
- * Fewer than four: one card fills the right half (tall), two stack there, three are one wide over two halves.
- * In the two-column layout every card is a half and they pair up (TikTok beside Threads), as 1140 had it; only an odd
- * last card takes the full row, so no row is left half empty.
+ * What a connected card shows: the lead number (cardNumbers' follower or subscriber lead), then exactly two secondary
+ * places. Those take the platform's next numbers; when it gave fewer, a metric it lists without a value fills in
+ * (shown as "Not available"), and only then a place stays blank (null). Never a made-up 0.
  */
-export function bentoSpans(m: number): BentoSpan[] {
-  const s = (span: 1 | 2 | 4, tall = false) => ({ span, tall });
-  if (m <= 0) return [];
-  let out: { span: 1 | 2 | 4; tall: boolean }[];
-  if (m === 1) out = [s(2, true)];
-  else if (m === 2) out = [s(2), s(2)];
-  else if (m === 3) out = [s(2), s(1), s(1)];
-  else {
-    out = [s(1), s(1), s(1), s(1)];
-    const r = m - 4, last = r % 4 || 4;
-    for (let j = 0; j < r; j++) {
-      const k = j - (r - last);
-      out.push(k < 0 || last === 4 ? s(1) : last === 1 ? s(4) : last === 2 ? s(2) : s(k === 0 ? 2 : 1));
-    }
-  }
-  return out.map((x, j) => ({ ...x, wide: m % 2 === 1 && j === m - 1 }));
+export function cardSlots(d: PlatformDashboard): CardSlots {
+  const [lead, ...rest] = cardNumbers(d, 3);
+  const used = new Set([lead.key, ...rest.map((h) => h.key)]);
+  const blanks = d.headline.filter((h) => !used.has(h.key) && !hasNumber(h));
+  const pick = [...rest, ...blanks];
+  return { lead, extra: [pick[0] ?? null, pick[1] ?? null] };
 }
+
+export const needsReconnect = (card: AccountCard): boolean => card.status === "needs_reconnect" || card.dash?.status === "needs_reconnect";

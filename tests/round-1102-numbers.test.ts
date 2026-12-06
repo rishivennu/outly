@@ -127,9 +127,9 @@ describe("1102 wiring", () => {
     expect(pd).toContain("<AnimatedNumber value={h.value} format={formatOfHeadline(h)}");
     expect(pd).not.toContain("isAnimationActive={false}");
     expect(pd).toContain('className="kpi-in glass');
-    const ls = src("components/analytics/LiveStrip.tsx");
-    // R1383: the follower count is the card's main number, remembered per account rather than per platform.
-    expect(ls).toContain('<Num at={t.key} h={lead} tier="main" />');
+    const ls = src("components/analytics/LiveCard.tsx");
+    // R1383: the follower count is the card's main number, remembered per account rather than per platform (R1403: LiveCard).
+    expect(ls).toContain('<Num at={t.key} h={shown.lead} tier="main" />');
     expect(ls).not.toContain("{fmt(");
     const ad = src("components/analytics/AccountDrill.tsx");
     expect(ad).toContain('srSuffix=" views"');

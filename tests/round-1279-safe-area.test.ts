@@ -131,7 +131,7 @@ describe("R1279 bottom", () => {
     expect(src("components/admin/AdminShell.tsx")).toContain("pb-[calc(var(--sa-float)+1rem)]");
   });
   test("studio column and sheets clear the home indicator", () => {
-    expect(src("app/(studio)/layout.tsx")).toContain("pb-[calc(var(--sa-b)+88px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)]");
+    expect(src("app/(studio)/layout.tsx")).toContain("pb-[calc(var(--sa-b)+96px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)]");
     expect(src("components/shared/Sheet.tsx")).toContain("bottom-0 rounded-t-[32px] pb-[var(--sa-b)]");
   });
 });

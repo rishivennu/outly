@@ -301,6 +301,48 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
     };
   }, [open, path]);
 
+  // R1403: on a phone or tablet Pip tucks toward the right edge while the page scrolls (globals.css data-tuck) and
+  // comes back 700ms after it stops. A touch on the tucked bubble brings it back at once and still opens the chat:
+  // the bubble slides out from under the finger, so when no click reached it, the lifted finger opens it here.
+  const tuckTap = useRef(false);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (open || !el) return;
+    const narrow = matchMedia("(max-width: 1023.98px)");
+    let timer = 0;
+    const untuck = () => { window.clearTimeout(timer); delete el.dataset.tuck; };
+    const onScroll = () => {
+      if (!narrow.matches) return;
+      el.dataset.tuck = "";
+      window.clearTimeout(timer);
+      timer = window.setTimeout(untuck, 700);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (el.dataset.tuck === undefined) return;
+      untuck();
+      tuckTap.current = true;
+      const x = e.clientX, y = e.clientY;
+      const done = () => { window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel); };
+      const cancel = () => { done(); tuckTap.current = false; };
+      const up = (u: PointerEvent) => {
+        done();
+        window.setTimeout(() => {
+          if (tuckTap.current && Math.hypot(u.clientX - x, u.clientY - y) < 12) { setOpen(true); setNudge(false); }
+          tuckTap.current = false;
+        }, 0);
+      };
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cancel);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("pointerdown", onDown, true);
+    return () => {
+      untuck();
+      window.removeEventListener("scroll", onScroll);
+      el.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [open]);
+
   // Follow new messages only if the reader is already at the bottom (or just sent one).
   useEffect(() => {
     const el = listRef.current;
@@ -1075,8 +1117,8 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   // Create has its own writing assistant on the right, so a second bubble there only competes with it.
   // Pip still opens on request (help links fire outly:chat-open) and goes away again when closed.
   return (
-    // 1154 (pc-dock): on a phone Pip steps aside with the tab bar while you scroll down, and the page gets room
-    // below its last card so the bubble never sits on top of it (globals.css).
+    // 1154 (pc-dock): on a phone Pip tucks aside while the page scrolls (R1403, data-tuck above), and the page gets
+    // room below its last card so the bubble never sits on top of it (globals.css).
     <div ref={dockRef} data-open={open ? "" : undefined} data-lift={lift ? "" : undefined} data-aside={aside && !open ? "" : undefined} className={cn(pipFont.variable, "pc pc-dock fixed right-[max(1rem,var(--sa-r))] z-[55] sm:right-[max(1.5rem,var(--sa-r))]", (path.startsWith("/create") || waitTurn) && !open && "hidden", AUTH_SCREEN.test(path) && !open && "max-sm:hidden", lift ? "bottom-[var(--sa-float)] lg:bottom-6" : "bottom-[max(16px,var(--sa-b))] sm:bottom-6")}>
       {open && <div className="pc-scrim fixed inset-0" aria-hidden onClick={close} />}
       {open && (
@@ -1500,7 +1542,7 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
       <button
         ref={bubbleRef}
         type="button"
-        onClick={() => (open ? close() : (setOpen(true), setNudge(false)))}
+        onClick={() => { tuckTap.current = false; if (open) close(); else { setOpen(true); setNudge(false); } }}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={open ? t.close : unread ? `${t.open}. ${lt.unread(unread)}` : t.open}

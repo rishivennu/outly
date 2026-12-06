@@ -824,48 +824,66 @@ html.mnav-lock { overflow: hidden; }
 @keyframes live-ping { 0% { transform: scale(1); opacity: 0.6; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .live-dot::after { animation: none; } }
 
-/* R1390: "Your accounts right now" on Analytics, the 1140 bento restored (R1383 had made it a flat grid of equal cards).
-   The first account is the feature card: two columns wide and two rows tall, beside four compact cards in a 2x2.
-   Anything after runs in rows of four and the last row stretches (bentoSpans in components/analytics/live-cards.ts
-   sets data-span / data-tall / data-wide). Sized by the section's own width, not the viewport, so the studio rail never
-   squeezes it: one column under 360px; two up to 880px (the feature takes the full row, the rest pair up and only an
-   odd last card is full width); the bento from 880px. Compact cards are never stretched to the feature's height:
-   they share its two rows. */
+/* R1403: "Live from your accounts" on Analytics, one uniform card grid (components/analytics/LiveCard.tsx; the
+   column rule is gridColumns in components/analytics/live-cards.ts). Sized by the section's own width, so the studio
+   rail never squeezes it: one column under 300px, two to 700px, three to 1080px, then four; 12px gaps both ways.
+   Every tile is one cell and every row is as tall as the tallest card (grid-auto-rows: 1fr), so all cards share one
+   size; an odd last row stays short instead of stretching a card. A card under 170px wide (a 360px phone) closes up:
+   12px padding, a 24px logo, so platform names still fit. The delta chip needs 180px. */
 .lv-wrap { container: lv / inline-size; }
-.lv-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
-.lv-grid > li { min-width: 0; }
-@container lv (min-width: 360px) {
-  .lv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lv-grid > .lv-lead, .lv-grid > [data-wide] { grid-column: 1 / -1; }
+.lv-grid { --lv-min: 15.25rem; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; }
+.lv-grid > li { min-width: 0; min-height: var(--lv-min); }
+@container lv (min-width: 300px) { .lv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container lv (min-width: 700px) { .lv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container lv (min-width: 1080px) { .lv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.lv-card { container: lvc / inline-size; transition: transform .24s var(--m-ease-out), opacity .18s linear; }
+.lv-in { padding: 16px; }
+.lv-head { gap: 10px; }
+.lv-logo { display: inline-grid; width: 28px; height: 28px; }
+.lv-arrow { width: 16px; height: 16px; }
+/* The card's link is its header; its ::after spreads it over the card, and the footer (z-index 1) sits above it. */
+.lv-link { outline: none; }
+.lv-link::after { content: ""; position: absolute; inset: 0; border-radius: 22px; }
+.lv-card:has(.lv-link:focus-visible) { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+@container lvc (max-width: 179.98px) { .lv-delta { display: none; } }
+@container lvc (max-width: 169.98px) {
+  .lv-in { padding: 12px; }
+  .lv-head { gap: 8px; }
+  .lv-logo { width: 24px; height: 24px; }
+  .lv-arrow { width: 14px; height: 14px; margin-inline-start: -2px; }
 }
-@container lv (min-width: 880px) {
-  .lv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .lv-grid > .lv-lead { grid-column: span 2; grid-row: span 2; }
-  .lv-grid > .lv-lead[data-solo] { grid-column: 1 / -1; grid-row: auto; }
-  .lv-grid > [data-span="1"] { grid-column: auto; }
-  .lv-grid > [data-span="2"] { grid-column: span 2; }
-  .lv-grid > [data-span="4"] { grid-column: 1 / -1; }
-  .lv-grid > [data-tall] { grid-row: span 2; }
+/* Press: 98% and back on .24s; hover (pointer devices): 2px up and the halo brighter. */
+.lv-card:has(.lv-link:active) { transform: scale(.98); transition-duration: .12s; }
+@media (hover: hover) {
+  .lv-card:has(.lv-link:hover):not(:has(.lv-link:active)) { transform: translateY(-2px); }
+  .lv-card:has(.lv-link:hover) > .lv-halo { opacity: 1; }
 }
-/* R1391: on a phone (the section under 560px) a platform with nothing linked is one slim pill (logo, name, "Not
-   connected", Connect) and a full row, not a card: three take about 190px instead of about 590px. The pills sit 8px
-   apart and 20px under the account cards, so they read as their own group. The card form stays for wider sections;
-   whichever is hidden is display: none, so it is out of the tab order and the accessibility tree. */
-.lv-pill { display: none; }
-@container lv (max-width: 559.98px) {
-  .lv-grid > [data-slot], .lv-grid > [data-lone] { grid-column: 1 / -1; }
-  .lv-grid > [data-slot] > .lv-card-form { display: none; }
-  .lv-grid > [data-slot] > .lv-pill { display: flex; }
-  .lv-grid > :not([data-slot]) + [data-slot] { margin-top: 8px; }
-  .lv-grid > [data-slot] + [data-slot] { margin-top: -4px; }
+/* Until the entrance plays (LiveStrip useEntrance sets it only on a grid still below the fold). */
+@media (prefers-reduced-motion: no-preference) { .lv-stage[data-lv-hold] > ul > li { opacity: 0; } }
+
+/* R1403 amendment A: platforms with nothing linked, as slim pills in their own list under the card grid. One column
+   under 560px, two to 1080px, then three; 8px gaps; every pill the same height (56px visual), Connect a 44px target. */
+.lv-pills { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; }
+.lv-pills > li { min-width: 0; min-height: 56px; }
+@container lv (min-width: 560px) { .lv-pills { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container lv (min-width: 1080px) { .lv-pills { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.lv-pill { min-height: 56px; transition: transform .24s var(--m-ease-out); }
+.lv-pill > .lv-halo { top: 50%; left: -16%; right: auto; width: 46%; transform: translateY(-50%); }
+.lv-pill:has(.lv-connect:active) { transform: scale(.98); transition-duration: .12s; }
+
+/* The platform's colour as a soft glow toward the top right, inside the glass: no border, no saturated fill. */
+.lv-halo { --lv-a: .30; position: absolute; pointer-events: none; top: -48%; right: -38%; width: 100%; aspect-ratio: 1; border-radius: 9999px; opacity: .85; background: radial-gradient(closest-side, hsl(var(--lv-h, var(--lv-c)) / var(--lv-a)), hsl(var(--lv-c2, var(--lv-h, var(--lv-c))) / calc(var(--lv-a) * .45)) 62%, hsl(var(--lv-c2, var(--lv-h, var(--lv-c))) / 0)); transition: opacity .3s var(--m-ease-out); }
+.dark .lv-halo { --lv-a: .20; }
+:is(.lv-card, .lv-pill)[data-p="x"] > .lv-halo { --lv-h: 220 9% 46%; }
+.dark :is(.lv-card, .lv-pill)[data-p="x"] > .lv-halo { --lv-h: 220 9% 70%; }
+:is(.lv-card, .lv-pill)[data-p="tiktok"] > .lv-halo { --lv-c2: 349 100% 62%; }
+.lv-card[data-p="linkedin"] > .lv-halo { --lv-a: .24; }
+.dark .lv-card[data-p="linkedin"] > .lv-halo { --lv-a: .16; }
+@media (prefers-reduced-motion: reduce) {
+  .lv-card, .lv-halo { transition: none; }
+  .lv-card:has(.lv-link:active), .lv-card:has(.lv-link:hover) { transform: none !important; }
+  .lv-pill, .lv-pill:has(.lv-connect:active) { transition: none; transform: none !important; }
 }
-/* The platform's colour as a soft glow in a card's top right corner: a radial gradient, no blur filter to repaint. */
-.lv-halo { position: absolute; pointer-events: none; border-radius: 9999px; opacity: .8; background: radial-gradient(closest-side, hsl(var(--lv-c) / .42), hsl(var(--lv-c) / 0)); transition: opacity .3s var(--m-ease-out); }
-.lv-halo-big { background: radial-gradient(closest-side, hsl(var(--lv-c) / .55), hsl(var(--lv-c) / 0)); }
-.group:hover > .lv-halo { opacity: 1; }
-.dark .lv-halo { opacity: .45; }
-.dark .group:hover > .lv-halo { opacity: .6; }
-@media (prefers-reduced-motion: reduce) { .lv-halo { transition: none; } }
 @media (forced-colors: active) { .lv-halo { display: none; } }
 
 /* ---------- Footer ---------- */
@@ -3697,7 +3715,7 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
   .mtab { height: 54px; padding: 2px 6px; bottom: calc(var(--sa-b) + 8px); }
   .mtab[data-compact] { height: 50px; transform: none; }
-  .mmain { padding-bottom: calc(var(--sa-b) + 76px); }
+  .mmain { padding-bottom: calc(var(--sa-b) + 86px); }
 }
 
 /* ---------- R1214: one liquid glass button system on the phone ----------
@@ -4843,15 +4861,20 @@ html:not(.dark) .la-themed:not(.dark *) .la-thumb { box-shadow: inset 0 0 0 1px 
 .edge-fade[data-fade="both"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade-w), #000 calc(100% - var(--fade-w)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fade-w), #000 calc(100% - var(--fade-w)), transparent); }
 
 /* ---------- 1154: Pip on a phone (ChatWidget .pc-dock) ----------
-   It steps off to the right while the tab bar is compact (11-19: Nav.tsx sets html[data-tabs-compact] as you read
-   on; before that, while the bar was tucked away), turning invisible once out of sight so it takes no taps or focus,
-   and the page keeps 64px more room at its foot so the last card scrolls clear of the bubble. An open chat never
-   moves. */
+   R1403: while the page scrolls Pip tucks toward the right edge, about a third of it still showing at 60% opacity,
+   and comes back 700ms after the scroll stops (ChatWidget sets data-tuck); a touch on it brings it back at once and
+   still opens the chat, and keyboard focus brings it back too. It always sits on --sa-float, over the tab bar. The
+   page keeps room at its foot for Pip (60px over --sa-float) plus 24px, so at the end nothing is under it. An open
+   chat never moves. */
 @media (max-width: 1023.98px) {
-  html:has(.pc-dock[data-lift]:not(.hidden)) .mmain { padding-bottom: calc(var(--sa-b) + 152px); }
-  .pc-dock { transition: transform .3s var(--ease-liquid), opacity .3s var(--ease-liquid), visibility 0s; }
-  /* R1286: the same slide-away while the public menu sheet is open (html.mnav-lock), so Pip never sits on the sheet's Theme row. */
-  :is(html[data-tabs-compact], html.mnav-lock) .pc-dock:not([data-open]) {
+  html:has(.pc-dock[data-lift]:not(.hidden)) .mmain { padding-bottom: calc(var(--sa-float) + 84px); }
+  .pc-dock { --pc-r: max(1rem, var(--sa-r)); transition: transform .3s var(--ease-liquid), opacity .3s var(--ease-liquid), visibility 0s; }
+  .pc-dock[data-tuck]:not([data-open]):not([data-aside]):not(:focus-within) {
+    transform: translateX(calc(65% + var(--pc-r))); opacity: .6;
+    transition: transform .22s var(--ease-liquid), opacity .22s var(--ease-liquid);
+  }
+  /* R1286: the slide-away while the public menu sheet is open (html.mnav-lock), so Pip never sits on the sheet's Theme row. */
+  html.mnav-lock .pc-dock:not([data-open]) {
     transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; visibility: hidden;
     transition: transform .3s var(--ease-liquid), opacity .3s var(--ease-liquid), visibility 0s .3s;
   }
@@ -4860,7 +4883,12 @@ html:not(.dark) .la-themed:not(.dark *) .la-thumb { box-shadow: inset 0 0 0 1px 
 }
 /* R1189: the open chat is the whole screen on a phone; the device hint and cookie banner (z-60) step aside until it closes. */
 @media (max-width: 767.98px) { html:has(.pc-dock[data-open]) .consent-in { display: none; } }
-@media (prefers-reduced-motion: reduce) { .pc-dock, :is(html[data-tabs-compact], html.mnav-lock) .pc-dock:not([data-open]) { transition: none; } }
+@media (min-width: 640px) and (max-width: 1023.98px) { .pc-dock { --pc-r: max(1.5rem, var(--sa-r)); } }
+/* Reduced motion: no slides. The tuck is a fade only, the menu-sheet step-aside is instant. */
+@media (prefers-reduced-motion: reduce) {
+  .pc-dock, html.mnav-lock .pc-dock:not([data-open]) { transition: none; }
+  .pc-dock[data-tuck]:not([data-open]):not([data-aside]):not(:focus-within) { transform: none; transition: opacity .22s linear; }
+}
 
 /* ---------- R1398: Pip steps aside (ChatWidget data-aside) ----------
    On every width, while the closed bubble would sit on something the page marks data-pip-avoid (a payment

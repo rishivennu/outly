@@ -98,11 +98,11 @@ export default async function StudioLayout({ children }: { children: React.React
           )}
           <MobileTopBar />
           <AppNavBar />
-          {/* Room for the floating tab bar (62px over the home indicator's safe area, 1105) and 26px of air, so the
-              last card always scrolls clear of it. It was 11rem plus each page's own. A page that opts out of the
+          {/* Room for the floating tab bar (60px, 12px over the home indicator's safe area) and 24px of air (R1403),
+              so the last card always scrolls fully clear of it. It was 11rem plus each page's own. A page that opts out of the
               tab bar (MobileNav renders data-tabbar-off; none does since 11-16) keeps only the safe area. On desktop
               the dock's room comes from the frame's data-nav (DOCK_MAIN_PAD), so a switch needs no server render. */}
-          <main id="main" tabIndex={-1} className={`mmain relative flex-1 outline-none pb-[calc(var(--sa-b)+88px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)] ${DOCK_MAIN_PAD}`}>
+          <main id="main" tabIndex={-1} className={`mmain relative flex-1 outline-none pb-[calc(var(--sa-b)+96px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)] ${DOCK_MAIN_PAD}`}>
             {children}
           </main>
         </div>

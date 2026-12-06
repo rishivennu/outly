@@ -90,7 +90,7 @@ describe("R1290 layout: the server picks rail or dock", () => {
   test("dock pad replaces lg:pb-0 only in dock mode; phone padding untouched", () => {
     expect(DOCK_MAIN_PAD).toBe("lg:pb-0 lg:[[data-nav=dock]_&]:pb-[calc(var(--sa-b)+96px)]");
     expect(layout).toContain("${DOCK_MAIN_PAD}`}");
-    expect(layout).toContain("pb-[calc(var(--sa-b)+88px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)]");
+    expect(layout).toContain("pb-[calc(var(--sa-b)+96px)] max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)]");
     expect(layout).toContain('from "@/lib/nav-config"');
   });
   test("no client swap, no <html> edits for the nav", () => {
