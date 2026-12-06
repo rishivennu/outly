@@ -1,4 +1,4 @@
-import { Card, CardTitle, Empty, Pill, Table, Unavailable, ErrorState, fmtDate, ago } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, ErrorState, fmtDate, MetricGrid, Pill, Table, Unavailable } from "@/components/admin/ui";
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { DESCRIPTION_MAX, TITLE_MAX, type PageResult } from "@/lib/seo/page-check";
 import { missingTypes } from "@/lib/seo/schema-check";
@@ -43,12 +43,12 @@ export function PagesTab({ pages, unchecked, off }: { pages: (PageResult & { lab
   const withProblems = pages.filter((p) => p.problems.length).length;
   return (
     <>
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <MetricGrid className="mb-4">
         <AdminKpi i={0} label="Pages checked" value={n(pages.length)} hint="Static public pages plus the newest published articles, at most 80 a run." />
         <AdminKpi i={1} label="With problems" value={n(withProblems)} hint="Any line in the Problems column." />
         <AdminKpi i={2} label="Not answering 200" value={n(pages.filter((p) => p.status !== 200).length)} />
         <AdminKpi i={3} label="Thin pages" value={n(pages.filter((p) => p.status === 200 && p.words < 300).length)} hint="Under 300 words of visible text in the main area." />
-      </div>
+      </MetricGrid>
       <Card className="mb-4">
         <CardTitle hint={`Titles over ${TITLE_MAX} and descriptions over ${DESCRIPTION_MAX} characters may be cut in results. Editing page text is not part of this tab: static pages stay in code, each row says where.`}>Public pages</CardTitle>
         {pages.length === 0 ? <Empty title="Nothing checked yet" body="Run check reads every public page and stores what it found here." /> : (
@@ -255,12 +255,12 @@ export function SearchTab({ gsc, refs }: { gsc: GscView; refs: RefView }) {
             {gsc.report ? (
               <>
                 <p className="mb-3 text-[12.5px] text-muted-foreground">{gsc.report.range.startDate} to {gsc.report.range.endDate}, read {ago(gsc.fetchedAt)}.</p>
-                <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <MetricGrid className="mb-4">
                   <AdminKpi i={0} label="Clicks" value={n(gsc.report.totals.clicks)} />
                   <AdminKpi i={1} label="Impressions" value={n(gsc.report.totals.impressions)} />
                   <AdminKpi i={2} label="CTR" value={pct(gsc.report.totals.ctr)} />
                   <AdminKpi i={3} label="Average position" value={gsc.report.totals.position ? gsc.report.totals.position.toFixed(1) : "none"} />
-                </div>
+                </MetricGrid>
                 <div className="grid gap-4 lg:grid-cols-2">
                   {(["queries", "pages"] as const).map((k) => (
                     <div key={k}>

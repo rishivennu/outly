@@ -6,7 +6,7 @@ import { parseRange } from "@/lib/analytics/posthog-query";
 import { parseAnalyticsSource } from "@/lib/analytics/outlly-core";
 import { outllyAnalytics } from "@/lib/admin/analytics";
 import { parseWindow, windowLabel, type OutllyAnalytics } from "@/lib/admin/analytics-core";
-import { Card, CardTitle, Empty, ErrorState, Hint, PageHead, Table } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, ErrorState, Hint, MetricGrid, PageHead, Table } from "@/components/admin/ui";
 import { FilterChips } from "@/components/admin/SearchBox";
 import { AdminDateRangePicker, AdminFilterBar, ReportMeta } from "@/components/admin/FilterBar";
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
@@ -64,13 +64,13 @@ function OutllyView({ r }: { r: OutllyAnalytics }) {
   const start = r.funnel[0].count;
   return (
     <>
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5 [&>*]:min-w-0">
+      <MetricGrid className="mb-5">
         <AdminKpi label="New accounts" value={n(t.signups)} sub={span} hint="Accounts created on a UTC day inside the range, both ends included." />
         <AdminKpi label="Waitlist joins" value={n(t.waitlist)} sub={span} hint="Waitlist entries created inside the range. Counted on their own, never as sign-ups." i={1} />
         <AdminKpi label="Active people" value={n(t.active)} sub={`used Outlly ${span}`} hint="Distinct people with at least one active day (they opened the studio) inside the range." i={2} />
         <AdminKpi label="Active today" value={n(t.activeToday)} sub="today, UTC" hint="Distinct people active on today's UTC date, whatever range is picked." i={3} />
         <AdminKpi label="Posts published" value={n(t.postsPublished)} sub={`${n(t.publishes)} platform publishes`} hint="Posts with at least one real publish in the range. A post sent to three platforms is one post and three platform publishes. Practice runs do not count." i={4} />
-      </div>
+      </MetricGrid>
 
       <div className="mb-5 grid gap-5 xl:grid-cols-2 [&>*]:min-w-0">
         <SeriesChart

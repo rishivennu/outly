@@ -7,7 +7,7 @@ import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
-import { Card, CardTitle, Empty, Pill, Table, ago, fmtDate, type Tone } from "./ui";
+import { Card, CardTitle, Empty, MetricGrid, Pill, Table, ago, fmtDate, type Tone } from "./ui";
 
 type Config = { enabled: boolean; rewardPlan: string; rewardDays: number; eligiblePlans: string[] };
 type Totals = { invited: number; registered: number; paid: number; rewarded: number; disqualified: number; flagged: number };
@@ -99,17 +99,17 @@ export function ReferralsPanel({ initial, plans }: { initial: { rows: Row[]; tot
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <Card>
         <CardTitle hint="Rows by stage. Flagged = worth a look before trusting." action={<Pill tone={cfg.enabled ? "ok" : "muted"}>{cfg.enabled ? "On" : "Paused"}</Pill>}>Totals</CardTitle>
-        <dl className="grid grid-cols-3 gap-3">
+        <MetricGrid as="dl">
           {([
             ["Opened", totals.invited], ["Registered", totals.registered], ["Paid", totals.paid],
             ["Rewarded", totals.rewarded], ["Disqualified", totals.disqualified], ["Flagged", totals.flagged],
           ] as const).map(([k, v]) => (
-            <div key={k} className="rounded-2xl bg-secondary/50 p-3">
-              <dt className="text-[12px] font-semibold text-muted-foreground">{k}</dt>
-              <dd className="mt-1 font-display text-[1.6rem] font-bold leading-none tabular">{v}</dd>
+            <div key={k} className="h-full min-w-0 rounded-2xl bg-secondary/50 p-3">
+              <dt className="ad-tile-label text-[12px] font-semibold text-muted-foreground" title={k}>{k}</dt>
+              <dd className="ad-tile-value mt-1 font-display text-[1.6rem] font-bold leading-none tabular">{v}</dd>
             </div>
           ))}
-        </dl>
+        </MetricGrid>
       </Card>
 
       <Card>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/admin/guard";
-import { Card, CardTitle, Empty, ErrorState, PageHead, Pill, Table, Unavailable, ago, fmtDate } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, ErrorState, fmtDate, MetricGrid, PageHead, Pill, Table, Unavailable } from "@/components/admin/ui";
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { GscRefreshButton } from "@/components/admin/seo/SeoActions";
 import { loadBlogSeo } from "@/lib/seo/blog-seo";
@@ -35,12 +35,12 @@ export default async function BlogSeo() {
           {table && gsc.report ? (
             <>
               <p className="mb-3 text-[12.5px] text-muted-foreground">{gsc.report.range.startDate} to {gsc.report.range.endDate}, read {ago(gsc.fetchedAt)}.</p>
-              <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <MetricGrid className="mb-4">
                 <AdminKpi i={0} label="Articles shown in search" value={`${table.totals.inSearch} of ${table.totals.published}`} />
                 <AdminKpi i={1} label="Clicks" value={n(table.totals.clicks)} />
                 <AdminKpi i={2} label="Impressions" value={n(table.totals.impressions)} />
                 <AdminKpi i={3} label="Average position" value={table.totals.position ? table.totals.position.toFixed(1) : "none"} />
-              </div>
+              </MetricGrid>
               {table.articles.length === 0 ? (
                 <Empty title="No published articles yet" body="Articles show here once they are published." />
               ) : (

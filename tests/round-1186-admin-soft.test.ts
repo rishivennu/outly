@@ -68,9 +68,9 @@ describe("1186 soft type", () => {
   test("the two shared headings dropped bold and the -3% tracking", () => {
     const ui = src("components/admin/ui.tsx");
     // R1275: the kit type scale (PageHead 26-30px at 650, body 14-15px), still never bold and never -3%.
-    expect(ui).toContain('<h1 className="text-[26px] font-[650] leading-[1.2] tracking-[-0.01em] sm:text-[28px] lg:text-[30px]">{title}</h1>');
+    expect(ui).toContain('<h1 className="text-[28px] font-[650] leading-[1.2] tracking-[-0.01em] lg:text-[30px]">{title}</h1>');
     expect(ui).not.toContain("tracking-[-0.03em]");
-    expect(ui).toContain('text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]');
+    expect(ui).toContain('text-[14px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-[15px]');
     const kpi = src("components/admin/motion/AdminKpi.tsx");
     expect(kpi).toContain("text-[26px] font-[650] leading-none tabular tabular-nums sm:text-[28px]");
     expect(kpi).not.toContain("font-bold");

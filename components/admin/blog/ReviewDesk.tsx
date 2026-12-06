@@ -10,6 +10,8 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { ChipInput } from "@/components/ui/chip-input";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
+import { ScrollX } from "@/components/ui/scroll-x";
+import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";
 import { countWords, readingMinutes, type BlogJobView, type BlogPostPatch, type BlogPostView } from "@/lib/blog/types";
 import { renderMarkdown } from "@/lib/blog/markdown";
 import { Card, CardTitle, Pill, Tooltip, fmtDate } from "../ui";
@@ -133,7 +135,7 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
             </>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="ad-actions flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={save} disabled={!dirty || !!busy} className="min-h-11">
             {busy === "save" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Save changes
           </Button>
@@ -209,13 +211,18 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card as="div" className="min-w-0">
-          <div role="tablist" aria-label="Article views" className="flex flex-wrap gap-1 rounded-full bg-secondary p-1">
-            {(["write", "preview", "seo", "sources"] as Tab[]).map((t) => (
-              <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)} className={cn("min-h-11 rounded-full px-4 text-[13.5px] font-medium capitalize transition-colors duration-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tab === t ? "bg-card shadow-sm" : "text-muted-foreground")}>
-                {t === "seo" ? "SEO" : t === "sources" ? "Sources & quality" : t}
-              </button>
-            ))}
-          </div>
+          {/* R1404: one row at every width. The tabs share it when they fit and slide inside it when they do not; the
+              chosen tab's pane glides to the pick (the studio's selection pill). */}
+          <ScrollX label="Article views" focusable={false} className="scrollbar-none">
+            <div role="tablist" aria-label="Article views" className="gseg flex w-max min-w-full gap-1 rounded-full bg-secondary p-1">
+              {(["write", "preview", "seo", "sources"] as Tab[]).map((t) => (
+                <button key={t} role="tab" type="button" aria-selected={tab === t} onClick={() => setTab(t)} className={cn("relative min-h-11 flex-1 shrink-0 whitespace-nowrap rounded-full px-4 text-[13.5px] font-medium capitalize transition-colors duration-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex-none", tab === t ? "text-foreground" : "text-muted-foreground")}>
+                  {tab === t && <AnimatedTabIndicator layoutId="review-desk-tab" className="gseg-pane bg-card" />}
+                  <span className="relative">{t === "seo" ? "SEO" : t === "sources" ? "Sources & quality" : t}</span>
+                </button>
+              ))}
+            </div>
+          </ScrollX>
 
           {tab === "write" && (
             <div className="mt-4 grid gap-4">
@@ -229,8 +236,8 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
                 <div className="rounded-2xl bg-secondary/60 p-4">
                   <p className="text-[13.5px] font-semibold">Regenerate one section</p>
                   <p className="mt-1 text-[12.5px] text-muted-foreground">Rewrites only that section, keeping the rest. Unsaved edits are saved first.</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                    <div className="grid min-w-0 gap-1.5">
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <div className="grid min-w-0 flex-[1_1_12rem] gap-1.5">
                       <Label htmlFor="rg-h">Section</Label>
                       <select id="rg-h" value={regen.heading} onChange={(e) => setRegen((r) => ({ ...r, heading: e.target.value }))} className="field min-h-11 w-full min-w-0 truncate rounded-xl border border-border/60 bg-card px-3 text-[14px]">
                         <option value="">Choose a section</option>
@@ -241,11 +248,11 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
                         ))}
                       </select>
                     </div>
-                    <div className="grid min-w-0 gap-1.5">
+                    <div className="grid min-w-0 flex-[1_1_12rem] gap-1.5">
                       <Label htmlFor="rg-n">What should change</Label>
                       <Input id="rg-n" value={regen.note} onChange={(e) => setRegen((r) => ({ ...r, note: e.target.value }))} placeholder="e.g. more concrete, add what to measure" maxLength={600} />
                     </div>
-                    <Button type="button" variant="subtle" disabled={!regen.heading || !!busy} onClick={() => act("regenerate", { heading: regen.heading, note: regen.note })} className="min-h-11">
+                    <Button type="button" variant="subtle" disabled={!regen.heading || !!busy} onClick={() => act("regenerate", { heading: regen.heading, note: regen.note })} className="min-h-11 shrink-0">
                       {busy === "regenerate" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />} Regenerate
                     </Button>
                   </div>

@@ -1,6 +1,5 @@
-import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { Card, CardTitle, Empty, Hint, Pill, Table, type Tone } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, Hint, MetricGrid, Pill, Table, type Tone } from "@/components/admin/ui";
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { ScrollX } from "@/components/ui/scroll-x";
 import type { CohortRow, RetentionRow } from "@/lib/admin/activation";
@@ -14,13 +13,13 @@ export const fmtDur = (s: number) => (s < 60 ? `${Math.round(s)}s` : s < 3600 ? 
 
 export function KpiGrid({ kpis, compare }: { kpis: Kpi[]; compare: string }) {
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 [&>*]:min-w-0" role="list" aria-label="Key numbers">
+    <MetricGrid role="list" aria-label="Key numbers">
       {kpis.map((k, i) => (
         <div key={k.key} role="listitem" className="min-w-0">
           <AdminKpi label={k.label} value={n(k.value)} change={k.change} spark={k.spark.length > 1 ? k.spark : undefined} i={i} compare={compare} hint={k.hint} unavailable={k.unavailable} compareNote={k.prev === null && !k.unavailable ? (k.key === "online" ? "Right now, no comparison" : "Nothing earlier to compare against") : undefined} />
         </div>
       ))}
-    </div>
+    </MetricGrid>
   );
 }
 
@@ -128,9 +127,9 @@ export function ExportLinks({ base, kinds }: { base: string; kinds: { kind: stri
     <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]" role="group" aria-label="Export CSV">
       <span className="text-muted-foreground">CSV:</span>
       {kinds.map((k) => (
-        <Link key={k.kind} href={`${base}${base.includes("?") ? "&" : "?"}export=${k.kind}`} className="inline-flex h-9 items-center rounded-full bg-secondary/60 px-3 font-medium text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] [@media(hover:hover)]:hover:text-foreground touch:h-11" download>
+        <a key={k.kind} href={`${base}${base.includes("?") ? "&" : "?"}export=${k.kind}`} data-press="" className="inline-flex h-9 items-center rounded-full bg-secondary/60 px-3 font-medium text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] [@media(hover:hover)]:hover:text-foreground touch:h-11" download>
           {k.label}
-        </Link>
+        </a>
       ))}
     </div>
   );

@@ -42,7 +42,7 @@ export function TabBar({ tabs, current, label = "Analytics groups" }: { tabs: re
   };
 
   return (
-    <div className="mb-5 -mx-5 flex items-center gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="mb-5 -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <div ref={list} role="tablist" aria-label={label} aria-busy={pending} onKeyDown={onKey} className="inline-flex w-max shrink-0 rounded-full bg-secondary/70 p-1">
         {tabs.map((t) => {
           const on = t.key === current;

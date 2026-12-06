@@ -17,6 +17,7 @@ import { ScrollArea } from "./ScrollArea";
 import { Tooltip } from "./ui";
 import { Button } from "@/components/ui/button";
 import { FX, T } from "@/lib/motion/tokens";
+import { usePressFx } from "@/lib/motion/useFluid";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
 import { AdminTabBar } from "./AdminTabBar";
 import { AdminCommand } from "./AdminCommand";
@@ -257,6 +258,8 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   const [slim, setSlim] = useState(false);
   const slimTip = useSlimTip();
   const reduce = useReducedMotion();
+  // R1404: the studio's delegated GSAP press (StudioDock, PulseRail), once for the whole panel, phone and desk.
+  usePressFx();
   const top = useRef<HTMLElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLElement>(null);

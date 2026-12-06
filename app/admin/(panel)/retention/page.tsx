@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/admin/guard";
 import { atRisk, REASON_ACTION, REASON_LABEL } from "@/lib/admin/retention";
 import { formatMoney } from "@/lib/billing/money";
 import { SAMPLE_DOMAIN } from "@/lib/admin/sample";
-import { Card, CardTitle, Empty, PageHead, Pill, Table, ago, fmtDate, type Tone } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, fmtDate, MetricGrid, PageHead, Pill, Table, type Tone } from "@/components/admin/ui";
 import { DataSwap } from "@/components/shared/DataSwap";
 import { FilterChips } from "@/components/admin/SearchBox";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
@@ -39,7 +39,7 @@ export default async function RetentionPage(props: { searchParams: Promise<{ f?:
       />
 
       <EnterRoot>
-      <div className="mb-3 grid gap-3 sm:grid-cols-3">
+      <MetricGrid className="mb-3">
         <Card data-enter className="!p-5">
           <p className="text-[12.5px] font-semibold text-muted-foreground">High risk</p>
           <RollingNumber value={high.length.toLocaleString("en-IN")} className="mt-1 block font-display text-[2rem] font-bold leading-none tabular" />
@@ -55,7 +55,7 @@ export default async function RetentionPage(props: { searchParams: Promise<{ f?:
           <RollingNumber value={formatMoney(mrr, currency)} className="mt-1 block font-display text-[2rem] font-bold leading-none tabular" />
           <p className="mt-2 text-[12.5px] text-muted-foreground">{paidAtRisk.length} paying creator{paidAtRisk.length === 1 ? "" : "s"}, per billing period</p>
         </Card>
-      </div>
+      </MetricGrid>
 
       <Card data-enter className="mb-5 !p-5">
         <p className="mb-3 text-[12.5px] font-semibold text-muted-foreground">Everyone, by risk</p>
@@ -79,7 +79,7 @@ export default async function RetentionPage(props: { searchParams: Promise<{ f?:
                     <OrbAvatar avatar={r.avatar} seed={r.email} size={32} />
                     <span className="min-w-0">
                       <span className="block font-medium">{r.name}{r.email.endsWith(SAMPLE_DOMAIN) && <Pill className="ml-2" tone="info">sample</Pill>}</span>
-                      <span className="block truncate text-[12px] text-muted-foreground">{r.email}</span>
+                      <span className="block truncate text-[12px] text-muted-foreground max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{r.email}</span>
                     </span>
                   </span>
                 </td>

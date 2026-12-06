@@ -382,7 +382,7 @@ describe("R1378 Users tab: every panel folds, controls line up", () => {
   });
   test("filters: chips share the row evenly on a phone, More filters is the shared outline button", () => {
     expect(search).toContain('className="w-full scrollbar-none sm:w-auto lg:overflow-visible"');
-    expect(search).toMatch(/inline-flex h-11 flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3\.5 text-\[13px\] sm:flex-none/);
+    expect(search).toMatch(/inline-flex h-11 min-w-fit flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3\.5 text-\[13px\] sm:flex-none/);
     expect(search).toContain('wide && "col-span-2"');
     expect(page).toContain("<MoreFilters wide=");
     expect(page).toContain('className="cx-grid mb-5 grid items-start gap-5');

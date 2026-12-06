@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { adminApi } from "@/lib/client/admin-api";
-import { Card, CardTitle, Empty } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, MetricGrid } from "@/components/admin/ui";
 import { useToast } from "@/components/shared/Toast";
 import { pct, Stat } from "./shared";
 
@@ -27,9 +27,9 @@ export function TrialsPanel() {
         return (
           <Card key={k}>
             <CardTitle hint={`Conversion ${pct(f.conversionPct)} of started, ${pct(f.decidedPct)} of trials that ended`}>{label}</CardTitle>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <MetricGrid>
               {steps.map(([name, n]) => <Stat key={name} label={name} value={n.toLocaleString("en-IN")} />)}
-            </div>
+            </MetricGrid>
             <ul className="mt-4 grid gap-2" aria-label={`${label} funnel`}>
               {steps.map(([name, n]) => (
                 <li key={name} className="grid grid-cols-[7rem_1fr_3rem] items-center gap-3 text-[12.5px]">

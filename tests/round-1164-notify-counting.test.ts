@@ -95,7 +95,7 @@ describe("1164 the screen and the test send", () => {
     expect(p).toContain('head={["Group", "Notifications", "Attempts", "Accepted", "Held back", "Failed", "Waiting"]}');
     expect(p).not.toContain("over.categories.map");
     expect(p).not.toContain("Pill");
-    expect(p).toContain("min-[440px]:grid-cols-2 lg:grid-cols-4");
+    expect(p).toContain("<MetricGrid"); // R1404: balanced rows from the grid's own width
   });
   test("the test send reports what each channel said, is audited, and still refuses any other address", () => {
     const r = src("app/api/admin/notifications/route.ts");

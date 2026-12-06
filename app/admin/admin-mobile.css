@@ -1,0 +1,229 @@
+/* R1404: the Admin layout system for phones, tablets and the desk. Every selector is under .admin-root, so the
+   studio and the public site never see these rules. Imported once by app/admin/(panel)/layout.tsx. */
+
+.admin-root {
+  --ad-gap: 12px;
+  --ad-section: 1.25rem;
+  --ad-radius: 24px;
+  --ad-card-pad: 1.25rem;
+  --ad-ctl: 2.75rem;
+  /* The phone tab bar (.mtab in globals.css): 60px tall, 12px above the safe area. The page keeps the bar, its
+     offset, the safe area and 24px free at its foot, so the last row and the last button stay above the glass. */
+  --ad-bar-h: 60px;
+  --ad-bar-gap: 12px;
+  --ad-clear: calc(var(--ad-bar-h) + var(--ad-bar-gap) + var(--sa-b, 0px) + 24px);
+  --ad-tile-min: 168px;
+}
+@media (max-width: 1023.98px) {
+  /* max(): Pip and the other floaters sit on --sa-float, so the foot never gets shorter than it was. */
+  .admin-root .admin-main { padding-bottom: max(var(--ad-clear), calc(var(--sa-float, 0px) + 1rem)); }
+}
+
+/* A grid with no columns of its own gets one auto track, which grows to its widest child: a 720px chart before it
+   measured kept the weekday bars and the heatmap 436px past a 320px phone. Here that track is minmax(0, 1fr), so
+   content wraps or scrolls inside it; zero specificity, so any grid-cols-* class on the element still wins. Column
+   flow grids keep their auto tracks. */
+:where(.admin-root .admin-main) :where(.grid:not([class*="grid-flow-col"], [class*="auto-cols"])) { grid-template-columns: minmax(0, 1fr); }
+
+/* Metric tiles (kit MetricGrid): the columns come from the grid's own width, never the window's. A tile is at least
+   --ad-tile-min wide (two columns from 300px, the compact-metric rule), and a row count that leaves one tile alone
+   is never picked: 6 tiles go 6, 3 or 2 across, 7 go 4 + 3. data-n is the tile count, written on the server, so the
+   first paint already has the final layout. Equal width per row (flex-basis), equal height per row (stretch). */
+.admin-root .ad-tiles { container: ad-tiles / inline-size; min-width: 0; }
+.admin-root .ad-tiles-in { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--ad-gap); }
+/* height: auto, not h-full: a flex item with a set height is never stretched, so a row would keep uneven tiles. */
+.admin-root .ad-tiles-in > * { flex: 0 1 100%; min-width: 0; height: auto; align-self: stretch; container-type: inline-size; }
+/* Inside a tile: the label takes 2 lines at most, the number scales with the tile (text values too) and the line
+   under it takes 2 lines at most; the full text stays in the title. */
+.admin-root .ad-tiles-in .ad-tile-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.admin-root .ad-tiles-in .ad-tile-value { font-size: clamp(22px, 18cqi, 32px); max-width: 100%; overflow-wrap: anywhere; }
+.admin-root .ad-tiles-in .ad-tile-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* Card grids (kit Grid): complex cards (charts, lists, actions, forms) stay one column under 400px of grid width and
+   only go two across from 400px where the grid opts in (data-two); from 720px the page's own md/lg columns apply. */
+.admin-root .ad-grid { container: ad-grid / inline-size; min-width: 0; }
+.admin-root .ad-grid > .ad-grid-in > * { min-width: 0; }
+@container ad-grid (max-width: 719.98px) {
+  .admin-root .ad-grid > .ad-grid-in { grid-template-columns: minmax(0, 1fr); }
+  /* A wide card's col-span would otherwise add an implicit second track and squeeze its neighbours. */
+  .admin-root .ad-grid > .ad-grid-in > [class*="col-span-"] { grid-column: 1 / -1; }
+}
+@container ad-grid (min-width: 400px) and (max-width: 719.98px) {
+  .admin-root .ad-grid[data-two] > .ad-grid-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Date range (kit DateRange): From and To side by side only when each gets 140px, otherwise stacked. iOS Safari
+   keeps a date input's intrinsic width unless its appearance is reset, which pushed To past the card. */
+.admin-root .ad-dates { container: ad-dates / inline-size; min-width: 0; }
+.admin-root .ad-dates-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@container ad-dates (min-width: 290px) {
+  .admin-root .ad-dates-in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 640px) {
+  .admin-root .ad-dates { container-type: normal; }
+  .admin-root .ad-dates-in { display: flex; align-items: flex-end; }
+}
+@media (max-width: 1023.98px) {
+  .admin-root input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
+  .admin-root input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+}
+
+/* Button groups (exports, review actions): balanced rows on phones, two per row, the wide or main action on a row
+   of its own (data-wide); from 640px they wrap as before. */
+@media (max-width: 639.98px) {
+  .admin-root .ad-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+  .admin-root .ad-actions > * { width: 100%; min-width: 0; justify-content: center; text-align: center; white-space: normal; }
+  .admin-root .ad-actions > [data-wide], .admin-root .ad-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* Label / value rows (System Health facts): the value moves under the label when both do not fit, instead of both
+   breaking mid-line. */
+.admin-root .ad-stat { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 0.75rem; row-gap: 0.125rem; }
+.admin-root .ad-stat > dt { min-width: 0; }
+.admin-root .ad-stat > dd { margin-left: auto; min-width: 0; text-align: right; overflow-wrap: anywhere; }
+
+/* Phone table cards (globals.css 1142): two label columns once the card has 300px, one below that, so a 320px
+   phone never squeezes a title, an email or a pill into a 100px column. */
+@media (max-width: 639.98px) {
+  .admin-root .atable--cards { container: ad-table / inline-size; }
+}
+@container ad-table (max-width: 299.98px) {
+  .admin-root .atable--cards > table > tbody > tr { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* A segmented control whose chosen tab carries a sliding pane (.gseg-pane) leaves the fill to the pane, so the glide
+   shows instead of the tab lighting up under it (globals.css .gseg does this for aria-checked only). */
+@media (max-width: 1023.98px) {
+  .admin-root .gseg > [aria-selected="true"]:has(.gseg-pane) { background: transparent; box-shadow: none; }
+}
+
+/* Touch targets: a finger needs 44px. Table-row links, compact selects and fields, and pill links reach it on touch
+   screens only; links inside a sentence keep the text's own height (WCAG target-size inline exception). */
+@media (pointer: coarse) and (max-width: 1023.98px) {
+  .admin-root .admin-main :is(td, th, [role="cell"]) a:not([class*="h-"]) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+  .admin-root .admin-main select, .admin-root .admin-main input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"], .sr-only) { min-height: 44px; }
+  .admin-root .admin-main a.inline-flex[class*="min-h-"] { min-height: 44px; min-width: 44px; }
+  .admin-root .admin-main a.inline-flex[class*="h-11"]:not([class*="min-w-"]) { min-width: 44px; }
+}
+
+@container ad-tiles (max-width: 299.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: 100%; }
+}
+@container ad-tiles (min-width: 300px) and (max-width: 527.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > *:nth-child(n + 3) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > *:nth-child(n + 5) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > *:nth-child(n + 7) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > *:nth-child(n + 9) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 11) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+}
+@container ad-tiles (min-width: 528px) and (max-width: 707.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > *:nth-child(n + 4) { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > *:nth-child(n + 7) { flex-basis: 100%; }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 10) { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+}
+@container ad-tiles (min-width: 708px) and (max-width: 887.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > *:nth-child(n + 4) { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 9) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+}
+@container ad-tiles (min-width: 888px) and (max-width: 1067.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 9) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+}
+@container ad-tiles (min-width: 1068px) and (max-width: 1247.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 7) { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+}
+@container ad-tiles (min-width: 1248px) and (max-width: 1427.98px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 72px) / 7 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 7) { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+}
+@container ad-tiles (min-width: 1428px) {
+  .admin-root .ad-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 72px) / 7 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="8"] > * { flex-basis: calc((100% - 84px) / 8 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="9"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="10"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="11"] > *:nth-child(n + 7) { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .admin-root .ad-tiles-in[data-n="12"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+}

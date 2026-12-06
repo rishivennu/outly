@@ -74,7 +74,7 @@ export function TicketThread({ ticket, messages: initial }: { ticket: T; message
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-mono text-[12px] text-muted-foreground">{t.ref}</p>
-          <h1 className="text-[22px] font-[650] leading-[1.25] sm:text-[26px]">{t.subject}</h1>
+          <h1 className="text-[28px] font-[650] leading-[1.2] [overflow-wrap:anywhere] lg:text-[30px]">{t.subject}</h1>
         </div>
         <div className="flex flex-wrap gap-2">
           <label className="sr-only" htmlFor="tk-status">Status</label>

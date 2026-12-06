@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Activity, AlertTriangle, BellRing, CheckCircle2, Download, Loader2, RefreshCw, Settings2, ShieldAlert, X } from "lucide-react";
 import { useToast } from "@/components/shared/Toast";
-import { Card, CardTitle, ErrorState, LoadingState, Pill, Section, Table, ago, fmtDate, type Tone } from "@/components/admin/ui";
+import { Card, CardTitle, ErrorState, LoadingState, MetricGrid, Pill, Section, Table, ago, fmtDate, type Tone } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Sheet } from "@/components/shared/Sheet";
@@ -102,17 +102,17 @@ function LevelPill({ level, text }: { level: Level; text?: string }) {
 function Kpi({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: Tone }) {
   const edge = tone === "bad" ? "ring-1 ring-inset ring-destructive/40" : tone === "warn" ? "ring-1 ring-inset ring-warning/40" : tone === "ok" ? "ring-1 ring-inset ring-success/30" : undefined;
   return (
-    <Card as="div" className={cn("p-4 sm:p-4", edge)}>
-      <p className="text-[12.5px] font-medium text-muted-foreground">{label}</p>
-      <p className="mt-1.5 font-display text-[1.45rem] font-semibold leading-none tabular-nums">{value}</p>
-      {sub && <p className="mt-1.5 text-[12.5px] text-muted-foreground">{sub}</p>}
+    <Card as="div" className={cn("h-full p-4 sm:p-4", edge)}>
+      <p className="ad-tile-label text-[12.5px] font-medium text-muted-foreground" title={label}>{label}</p>
+      <p className="ad-tile-value mt-1.5 font-display text-[1.45rem] font-semibold leading-none tabular-nums">{value}</p>
+      {sub && <p className="ad-tile-sub mt-1.5 text-[12.5px] text-muted-foreground" title={typeof sub === "string" ? sub : undefined}>{sub}</p>}
     </Card>
   );
 }
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-border/60 py-2 last:border-0">
+    <div className="ad-stat border-b border-border/60 py-2 last:border-0">
       <dt className="text-[13px] text-muted-foreground">
         {label}
         {hint && <span className="sr-only">, {hint}</span>}
@@ -352,14 +352,14 @@ export function SystemHealth({ me, role }: { me: { id: string; name: string }; r
               </div>
               <LevelPill level={overall} />
             </div>
-            <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-6">
+            <MetricGrid className="mt-5">
               <Kpi label="Healthy" value={summary!.counts.ok} sub="of monitored services" tone="ok" />
               <Kpi label="Degraded" value={summary!.counts.warning} sub="warning on last check" tone={summary!.counts.warning ? "warn" : undefined} />
               <Kpi label="Critical incidents" value={summary!.openCritical} sub="open right now" tone={summary!.openCritical ? "bad" : undefined} />
               <Kpi label="Active warnings" value={summary!.openWarnings} sub="open right now" tone={summary!.openWarnings ? "warn" : undefined} />
               <Kpi label="Unknown" value={summary!.counts.unknown + data.services.filter((s) => s.monitored && !s.lastCheckedAt).length} sub="not checked yet" />
               <Kpi label="Worker" value={workerOk ? "Running" : worker?.lastCycle ? "Stalled" : "Never ran"} sub={worker?.model ?? ""} tone={workerOk ? "ok" : "bad"} />
-            </div>
+            </MetricGrid>
             <dl className="mt-4 grid gap-x-8 sm:grid-cols-2">
               <Stat label="Check engine" value={worker?.model ?? "Unknown"} />
               <Stat label="Minute sweep (drives the checks)" value={worker?.sweep.lastAt ? `${worker.sweep.stale ? "Stale, last" : "Last"} ${ago(worker.sweep.lastAt)} (${worker.sweep.source})` : "Never seen"} />
@@ -428,7 +428,7 @@ function ServicesSection({ services, onOpen }: { services: ServiceRow[]; onOpen:
                       <span className="text-muted-foreground">None</span>
                     )}
                   </td>
-                  <td className="max-w-[360px] text-[12.5px] text-muted-foreground">
+                  <td className="max-w-[360px] text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
                     {s.monitored ? s.detail : s.why}
                     {s.monitored && s.covers ? <span className="block text-[11.5px] opacity-80">Checks: {s.covers}</span> : null}
                   </td>

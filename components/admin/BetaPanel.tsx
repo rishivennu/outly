@@ -9,7 +9,7 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { Switch } from "./Switch";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
-import { Card, CardTitle, Empty, StatusBadge, Table, ago } from "./ui";
+import { Card, CardTitle, Empty, MetricGrid, StatusBadge, Table, ago } from "./ui";
 import type { BetaState } from "@/lib/beta";
 
 type R = BetaState & { made?: string | null; given?: number };
@@ -74,18 +74,18 @@ export function BetaPanel({ initial }: { initial: BetaState }) {
 
       <Card>
         <CardTitle hint="Codes handed to members. Revoking an unused one frees its seat.">Seats</CardTitle>
-        <dl className="grid grid-cols-3 gap-3">
+        <MetricGrid as="dl">
           {[
             ["Given", c.issued],
             ["Redeemed", c.redeemed],
             ["Seats left", c.left],
           ].map(([k, v]) => (
-            <div key={k} className="rounded-2xl bg-secondary/50 p-3">
-              <dt className="text-[12px] font-semibold text-muted-foreground">{k}</dt>
-              <dd className="mt-1 font-display text-[1.9rem] font-bold leading-none tabular">{v}</dd>
+            <div key={k} className="h-full min-w-0 rounded-2xl bg-secondary/50 p-3">
+              <dt className="ad-tile-label text-[12px] font-semibold text-muted-foreground" title={String(k)}>{k}</dt>
+              <dd className="ad-tile-value mt-1 font-display text-[1.9rem] font-bold leading-none tabular">{v}</dd>
             </div>
           ))}
-        </dl>
+        </MetricGrid>
         <Button type="button" variant="subtle" className="mt-4 w-full" disabled={!!busy || !on || c.left === 0} title={on ? undefined : "Turn beta on to hand out codes"} onClick={() => setAsk("backfill")}>
           <Users className="h-4 w-4" aria-hidden /> Give codes to existing members, oldest first
         </Button>

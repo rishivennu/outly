@@ -10,16 +10,16 @@ import { PLATFORM_STATUS } from "@/lib/admin/platform-status";
 /** `tight` is for working consoles (1191: Live Assist), where the screen below needs the height more than the title does. */
 /** R1378: `aside` sits on the title's own line (a small status beside the heading) and wraps under it when the line is full. */
 export function PageHead({ eyebrow, greet, title, body, actions, tight, aside }: { eyebrow?: string; greet?: React.ReactNode; title: string; body?: React.ReactNode; actions?: React.ReactNode; tight?: boolean; aside?: React.ReactNode }) {
-  const h1 = <h1 className="text-[26px] font-[650] leading-[1.2] tracking-[-0.01em] sm:text-[28px] lg:text-[30px]">{title}</h1>;
+  const h1 = <h1 className="text-[28px] font-[650] leading-[1.2] tracking-[-0.01em] lg:text-[30px]">{title}</h1>;
   return (
     <header className={cn("flex flex-wrap items-end justify-between gap-4", tight ? "mb-4" : "mb-7")}>
       <div className="min-w-0">
         {greet && <div className="mb-3">{greet}</div>}
         {eyebrow && <p className="eyebrow mb-2 text-[11px]">{eyebrow}</p>}
         {aside ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{h1}{aside}</div> : h1}
-        {body && <p className="mt-1.5 max-w-prose text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]">{body}</p>}
+        {body && <p className="mt-1.5 max-w-prose text-[14px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-[15px]">{body}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 max-sm:w-full">{actions}</div>}
     </header>
   );
 }
@@ -38,9 +38,9 @@ export function Card({ className, children, as: As = "section", tone = "default"
 
 export function CardTitle({ children, hint, action }: { children: React.ReactNode; hint?: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <div className="mb-4 flex items-start justify-between gap-3">
-      <div>
-        <h2 className="text-[16px] font-semibold leading-[1.35]">{children}</h2>
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-[1_1_12rem]">
+        <h2 className="text-[16px] font-semibold leading-[1.35] [overflow-wrap:anywhere]">{children}</h2>
         {hint && <p className="mt-0.5 text-[13px] leading-normal text-muted-foreground">{hint}</p>}
       </div>
       {action}
@@ -211,8 +211,52 @@ export function Section({ title, hint, actions, cols = 1, className, children, i
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      <div className={cn("grid gap-3", grid)}>{children}</div>
+      {cols === 4 ? <MetricGrid>{children}</MetricGrid> : <Grid cols={grid}>{children}</Grid>}
     </section>
+  );
+}
+
+/**
+ * R1404: a row of metric tiles. Columns follow the grid's own width (admin-mobile.css, container queries keyed on
+ * data-n, the tile count), so rows are balanced at every width and the server already renders the final layout.
+ */
+export function MetricGrid({ children, className, as: Inner = "div", ...p }: { children: React.ReactNode; className?: string; as?: "div" | "ul" | "dl" } & React.HTMLAttributes<HTMLElement>) {
+  const n = countTiles(children);
+  return (
+    <div className={cn("ad-tiles", className)}>
+      <Inner className="ad-tiles-in" data-n={n} {...p}>
+        {children}
+      </Inner>
+    </div>
+  );
+}
+
+/** Fragments add no box of their own, so their children are tiles of the grid too. */
+export function countTiles(children: React.ReactNode): number {
+  return React.Children.toArray(children).reduce<number>((t, c) => {
+    if (!React.isValidElement<{ children?: React.ReactNode }>(c)) return t;
+    return t + (c.type === React.Fragment ? countTiles(c.props.children) : 1);
+  }, 0);
+}
+
+/**
+ * R1404: a grid of complex cards. One column under 400px of grid width, two from 400px only with `two`, and the
+ * page's own md/lg columns (`cols`) from 720px.
+ */
+export function Grid({ children, cols, two = false, className }: { children: React.ReactNode; cols?: string; two?: boolean; className?: string }) {
+  return (
+    <div className={cn("ad-grid", className)} data-two={two ? "" : undefined}>
+      <div className={cn("ad-grid-in grid gap-3", cols)}>{children}</div>
+    </div>
+  );
+}
+
+/** R1404: From and To side by side when each field gets 140px, stacked otherwise. */
+export function DateRange({ label = "Date range", children, className }: { label?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <div role="group" aria-label={label} className={cn("ad-dates", className)}>
+      <div className="ad-dates-in">{children}</div>
+    </div>
   );
 }
 

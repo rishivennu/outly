@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowDown, ArrowLeft, BarChart3, BellRing, Check, CheckCheck, Clock, Flag, Headset, Loader2, MessageSquareText, PanelLeftClose, PanelLeftOpen, PanelRight, Plug, RefreshCw, RotateCcw, Send, SlidersHorizontal, StickyNote, UserRound, Volume2, VolumeX, X } from "lucide-react";
 import { useToast } from "@/components/shared/Toast";
-import { Card, LoadingState, Pill, STATUS_LABEL, StatusBadge, Tooltip, ago, fmtDate, type Tone } from "@/components/admin/ui";
+import { Card, LoadingState, MetricGrid, Pill, STATUS_LABEL, StatusBadge, Tooltip, ago, fmtDate, type Tone } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -311,9 +311,9 @@ function QueueList({ rows, sel, onPick, now, meId, loading, compact }: { rows: Q
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="flex h-full flex-col gap-0.5 rounded-2xl bg-secondary/40 px-3.5 py-2.5">
-      <p className="text-[11.5px] leading-tight text-muted-foreground">{label}</p>
-      <p className="font-display text-[1.2rem] font-semibold leading-none tabular-nums">{value}</p>
-      {hint && <p className="mt-auto text-[11px] leading-tight text-muted-foreground">{hint}</p>}
+      <p className="ad-tile-label text-[11.5px] leading-tight text-muted-foreground" title={label}>{label}</p>
+      <p className="ad-tile-value font-display text-[1.2rem] font-semibold leading-none tabular-nums">{value}</p>
+      {hint && <p className="ad-tile-sub mt-auto text-[11px] leading-tight text-muted-foreground" title={hint}>{hint}</p>}
     </div>
   );
 }
@@ -337,7 +337,7 @@ function Reports({ data, days, setDays }: { data: QueueData["analytics"]; days: 
         <LoadingState lines={2} label="Loading the reports" className="p-0 bg-transparent shadow-none sm:p-0" />
       ) : (
         <>
-          <div className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+          <MetricGrid>
             <Stat label="Requests" value={String(data.totals.total)} hint={data.truncated ? "First 5,000 counted" : undefined} />
             <Stat label="Resolved" value={String(data.totals.resolved)} />
             <Stat label="Still open" value={String(data.totals.unresolved)} hint={`${data.totals.waiting} waiting`} />
@@ -345,7 +345,7 @@ function Reports({ data, days, setDays }: { data: QueueData["analytics"]; days: 
             <Stat label="Median first reply" value={fmtDuration(data.firstResponse.median)} hint={`${data.firstResponse.n} answered`} />
             <Stat label="Median to resolve" value={fmtDuration(data.resolution.median)} />
             <Stat label="Helpful" value={data.csat.pct == null ? "No ratings" : `${data.csat.pct}%`} hint={`${data.csat.helpful} of ${data.csat.rated} rated`} />
-          </div>
+          </MetricGrid>
           <p className="mt-2 text-[11.5px] text-muted-foreground">
             Ended early: {data.totals.cancelled} cancelled, {data.totals.returned} handed back to Pip, {data.totals.ticket} left a message.
           </p>

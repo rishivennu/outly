@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { requireAdmin } from "@/lib/admin/guard";
-import { Card, CardTitle, Empty, PageHead, Pill, Table, fmtDate, ago } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, fmtDate, MetricGrid, PageHead, Pill, Table } from "@/components/admin/ui";
 import { EnterRoot } from "@/components/admin/motion/EnterRoot";
 import { StatusPill, fmtDur, n } from "@/components/admin/app-analytics/parts";
 import { userDetail } from "@/lib/admin/app-analytics";
@@ -38,7 +38,7 @@ export default async function AppAnalyticsUserPage(props: { params: Promise<{ id
       </Link>
       <PageHead eyebrow="User activity" title={u.name} body={u.email} actions={<StatusPill status={u.status} />} />
       <EnterRoot>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 [&>*]:min-w-0">
+        <MetricGrid>
           {[
             ["Sessions", n(d.totals.sessions)],
             ["Events", n(d.totals.events)],
@@ -50,7 +50,7 @@ export default async function AppAnalyticsUserPage(props: { params: Promise<{ id
               <p className="mt-2 font-display text-[1.6rem] font-bold leading-none tabular-nums">{value}</p>
             </Card>
           ))}
-        </div>
+        </MetricGrid>
 
         <div className="mt-4 grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
           <Card data-enter as="div">

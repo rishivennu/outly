@@ -27,7 +27,7 @@ export default async function TicketPage(props: { params: Promise<{ id: string }
         <Card className="self-start">
           <CardTitle>Customer</CardTitle>
           <p className="font-medium">{t.name ?? t.user?.name ?? "Guest"}</p>
-          <p className="text-[13px] text-muted-foreground">{t.email}</p>
+          <p className="text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{t.email}</p>
           {t.user ? (
             <dl className="mt-4 grid gap-2 text-[13px]">
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Joined</dt><dd>{fmtDate(t.user.createdAt)}</dd></div>

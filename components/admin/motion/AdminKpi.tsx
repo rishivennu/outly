@@ -17,6 +17,9 @@ export function trendTone(data: number[], invert = false): "up" | "down" | "flat
   return b > a !== invert ? "up" : "down";
 }
 
+// R1404: the digit reel lays each character out as an unbreakable box (spaces collapse to nothing), so words and ids stay plain text that wraps.
+const rolls = (v: string) => /\d/.test(v) && !/\p{L}{3,}/u.test(v);
+
 /**
  * An admin KPI card in the analytics style (1081): the number rolls up when the card enters, and when a
  * series is given a small trend line draws in beside it. Same data and wording as before; the line is
@@ -25,14 +28,15 @@ export function trendTone(data: number[], invert = false): "up" | "down" | "flat
 export function AdminKpi({ label, value, sub, change, invert, tone, spark, i = 0, compare = "the previous 30 days", hint, unavailable, compareNote }: { label: string; value: string; sub?: string; change?: number | null; invert?: boolean; tone?: "bad"; spark?: number[]; i?: number; /** 1163: what `change` compares against, printed beside it. */ compare?: string; /** 1163: how the number is counted, behind an "i". */ hint?: string; /** 1163: the value cannot be known (integration off, role cannot see it): say why instead of showing 0. */ unavailable?: string; /** 1165: what to print when `change` is null (no earlier period); defaults to a sentence built from `compare`. */ compareNote?: string }) {
   const up = (change ?? 0) >= 0;
   const good = invert ? !up : up;
+  const valueCls = cn("ad-tile-value block min-w-0 text-[26px] font-[650] leading-none tabular tabular-nums sm:text-[28px]", tone === "bad" && "text-destructive");
   return (
-    <div data-enter className="admin-card kpi-card flex min-w-0 flex-col rounded-[24px] bg-card p-5">
+    <div data-enter className="admin-card kpi-card flex h-full min-w-0 flex-col rounded-[24px] bg-card p-5">
       <p className="flex items-start gap-1 text-[13px] font-medium leading-snug text-muted-foreground">
-        <span className="min-w-0 break-words">{label}</span>
+        <span className="ad-tile-label min-w-0 break-words" title={label}>{label}</span>
         {hint && <Hint text={hint} label={`How ${label} is counted`} />}
       </p>
       <div className="mt-2 flex min-w-0 items-end justify-between gap-3">
-        {unavailable ? <Unavailable reason={unavailable} /> : <RollingNumber value={value} className={cn("block min-w-0 text-[26px] font-[650] leading-none tabular tabular-nums sm:text-[28px]", tone === "bad" && "text-destructive")} />}
+        {unavailable ? <Unavailable reason={unavailable} /> : rolls(value) ? <RollingNumber value={value} className={valueCls} /> : <span className={cn(valueCls, "leading-[1.15]")}>{value}</span>}
         {!unavailable && spark && spark.length > 1 && (
           <div className="w-[42%] max-w-[110px] shrink-0">
             <Sparkline data={spark} tone={trendTone(spark, invert)} delay={0.1 + i * 0.045} />
@@ -49,7 +53,7 @@ export function AdminKpi({ label, value, sub, change, invert, tone, spark, i = 0
         {!unavailable && change === 0 && <span className="rounded-full bg-secondary px-1.5 py-0.5 font-medium text-muted-foreground" title={`vs ${compare}`}>No change</span>}
         {!unavailable && change !== undefined && change !== null && <span className="text-muted-foreground" aria-hidden>vs {compare}</span>}
         {!unavailable && change === null && <span className="text-muted-foreground">{compareNote ?? `Nothing in ${compare} to compare with`}</span>}
-        {!unavailable && sub && <span className={cn("text-muted-foreground", change !== undefined && change !== null && "basis-full")}>{sub}</span>}
+        {!unavailable && sub && <span title={sub} className={cn("ad-tile-sub text-muted-foreground", change !== undefined && change !== null && "basis-full")}>{sub}</span>}
       </div>
     </div>
   );

@@ -58,7 +58,7 @@ describe("R1280 no hard strokes in the Run and Insights files", () => {
     const s = read("components/admin/health/SystemHealth.tsx");
     expect(s).toContain('tone === "bad" ? "ring-1 ring-inset ring-destructive/40"');
     expect(s).not.toMatch(/"border border-(destructive|warning|success)\//);
-    expect(s).toContain('<Card as="div" className={cn("p-4 sm:p-4", edge)}>');
+    expect(s).toContain('<Card as="div" className={cn("h-full p-4 sm:p-4", edge)}>');
   });
   test("the filter select is a field: border-border/60 at rest, 12px radius", () => {
     // R1342: R1308 split the class list so the toolbar variant (inline) can be a 36px pill; the field look is the default.

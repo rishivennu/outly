@@ -2,7 +2,7 @@
 import { useRef } from "react";
 import type { BehaviorStats } from "@/lib/admin/behavior";
 import { cn } from "@/lib/utils";
-import { Card, CardTitle, Empty, Hint, Pill, Table, ago } from "./ui";
+import { ago, Card, CardTitle, Empty, Hint, MetricGrid, Pill, Table } from "./ui";
 import { ScrollX } from "@/components/ui/scroll-x";
 import { hoursText, pct, pname } from "./behavior-fmt";
 import { ActivationFunnel } from "./ActivationFunnel";
@@ -57,12 +57,12 @@ export function BehaviorBreakdown({ s, active = true }: { s: BehaviorStats; acti
   const people = s.activation.peopleShown;
   return (
     <div ref={ref} className="gs-stage flex flex-col gap-4 [&>*]:min-w-0">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <MetricGrid>
         <Stat label="Active today" value={n(s.totals.dau)} sub={`${n(s.totals.wau)} in 7 days, ${n(s.totals.mau)} in 30 days`} hint="Distinct people with at least one active day today (UTC). The 7 and 30 day figures include today." />
         <Stat label="Stickiness" value={pct(s.totals.stickiness)} sub="Active today as a share of the last 30 days" hint="Active today divided by distinct people active in the last 30 days, both in UTC days." />
         <Stat label={`New sign-ups, ${s.rangeDays} days`} value={n(s.totals.newUsers)} sub={`${n(s.totals.prevNewUsers)} in the ${s.rangeDays} days before`} hint={`Accounts created today or in the ${s.rangeDays - 1} UTC days before.`} />
         <Stat label="Have published" value={pct(published?.pctOfStart ?? 0)} sub={`${n(published?.count ?? 0)} of ${n(s.totals.users)} accounts`} hint="Accounts that connected a platform, uploaded, created a post and saw at least one go live. Practice runs do not count." />
-      </div>
+      </MetricGrid>
 
       <div className="grid gap-4 [&>*]:min-w-0 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <ActivationFunnel a={s.activation} rangeDays={s.rangeDays} />

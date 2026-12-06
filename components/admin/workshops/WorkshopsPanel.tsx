@@ -9,7 +9,7 @@ import { useToast } from "@/components/shared/Toast";
 import { adminApi } from "@/lib/client/admin-api";
 import { STATUS_LABEL, WORKSHOP_STATUSES, fmtWhen, type WorkshopStatus, type WorkshopView } from "@/lib/workshops/core";
 import type { calendarStatus } from "@/lib/google/calendar";
-import { Card, Empty, Pill, StatusBadge, Table, Tooltip, ago, fmtDate } from "@/components/admin/ui";
+import { Card, Empty, MetricGrid, Pill, StatusBadge, Table, Tooltip, ago, fmtDate } from "@/components/admin/ui";
 import { FilterSelect, SearchBox } from "@/components/admin/SearchBox";
 import { WorkshopForm } from "./WorkshopForm";
 import { RegistrationsSheet } from "./Registrations";
@@ -120,15 +120,15 @@ export function WorkshopsPanel({ initial, calendar, now }: { initial: WorkshopVi
     <div className="grid gap-5">
       <CalendarBanner cal={cal} busy={busy === "gcal"} onDisconnect={() => setConfirm({ kind: "disconnect" })} />
 
-      <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Workshop totals">
+      <MetricGrid as="ul" aria-label="Workshop totals">
         {kpis.map((k) => (
           <li key={k.label} className="admin-card min-h-[88px] rounded-[24px] bg-card p-4">
-            <span className="block text-[12px] font-semibold text-muted-foreground">{k.label}</span>
-            <span className="mt-2 block font-display text-[1.6rem] font-bold leading-none tabular-nums">{k.value.toLocaleString("en-IN")}</span>
-            {k.hint && <span className="mt-1.5 block text-[12px] text-muted-foreground">{k.hint}</span>}
+            <span className="ad-tile-label block text-[12px] font-semibold text-muted-foreground" title={k.label}>{k.label}</span>
+            <span className="ad-tile-value mt-2 block font-display text-[1.6rem] font-bold leading-none tabular-nums">{k.value.toLocaleString("en-IN")}</span>
+            {k.hint && <span className="ad-tile-sub mt-1.5 block text-[12px] text-muted-foreground" title={k.hint}>{k.hint}</span>}
           </li>
         ))}
-      </ul>
+      </MetricGrid>
 
       <Card>
         <div role="group" aria-label="Filter workshops" className="mb-5 grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">

@@ -188,9 +188,10 @@ describe("1163 follow-ups from the screenshot pass", () => {
     expect(p).toContain("${k.canceled30} of ${k.churnBase} subscriptions cancelled");
   });
   test("KPI cards go single-column under 440px and labels wrap instead of truncating", () => {
-    expect(read("app/admin/(panel)/page.tsx")).toContain("grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 lg:grid-cols-4");
+    // R1404: the shared MetricGrid picks the columns from the grid's own width (one below 300px, balanced rows above).
+    expect(read("app/admin/(panel)/page.tsx")).toContain("<MetricGrid>");
     const k = read("components/admin/motion/AdminKpi.tsx");
-    expect(k).toContain('<span className="min-w-0 break-words">{label}</span>');
+    expect(k).toContain('<span className="ad-tile-label min-w-0 break-words" title={label}>{label}</span>');
     expect(k).not.toContain("min-w-0 truncate");
     expect(k).toContain("{!unavailable && sub &&");
   });
@@ -213,7 +214,7 @@ describe("1163 horizontal overflow guard", () => {
     expect(css).toContain(".admin-root { overflow-x: clip; }");
     expect(css).toContain(".admin-tipwrap:focus-within > .admin-tip { display: block; opacity: 1; }");
     expect(css).toContain(".admin-tip--fixed { display: block; position: fixed;");
-    expect(read("app/admin/(panel)/page.tsx")).toContain("min-[440px]:grid-cols-2 lg:grid-cols-4");
+    expect(read("app/admin/(panel)/page.tsx")).toContain("<MetricGrid>");
   });
   test("slim toggle persists outside the state updater (strict mode runs updaters twice)", () => {
     const s = read("components/admin/AdminShell.tsx");

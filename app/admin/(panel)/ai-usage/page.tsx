@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/admin/guard";
 import { can } from "@/lib/admin/perms";
 import { AI_FEATURES, AI_FEATURE_LABEL, isAiFeature } from "@/lib/ai/features";
 import { aiMonitoring, type GrantState } from "@/lib/ai/entitlements";
-import { Card, CardTitle, Empty, PageHead, Pill, Table, ago, fmtDate } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, MetricGrid, PageHead, Pill, Table, ago, fmtDate } from "@/components/admin/ui";
 import { DateFilter, FilterSelect, SearchBox } from "@/components/admin/SearchBox";
 import { AiAccessButton } from "@/components/admin/AiAccessPanel";
 import { GRANT_TONE, featuresText } from "@/components/admin/AiAccessFormat";
@@ -51,15 +51,15 @@ export default async function AiUsage(props: { searchParams: Promise<Params> }) 
         </div>
       </Card>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <MetricGrid className="mb-4">
         {stats.map((s) => (
-          <Card key={s.label} className="p-4 sm:p-5">
-            <p className="text-[12px] font-medium text-muted-foreground">{s.label}</p>
-            <p className="mt-1 font-display text-[1.6rem] font-bold tabular-nums">{s.value.toLocaleString("en-IN")}</p>
-            <p className="text-[12px] text-muted-foreground">{s.hint}</p>
+          <Card key={s.label} className="h-full p-4 sm:p-5">
+            <p className="ad-tile-label text-[12px] font-medium text-muted-foreground" title={s.label}>{s.label}</p>
+            <p className="ad-tile-value mt-1 font-display text-[1.6rem] font-bold tabular-nums">{s.value.toLocaleString("en-IN")}</p>
+            <p className="ad-tile-sub text-[12px] text-muted-foreground" title={s.hint}>{s.hint}</p>
           </Card>
         ))}
-      </div>
+      </MetricGrid>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>

@@ -6,7 +6,7 @@ import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { adminApi } from "@/lib/client/admin-api";
 import type { CampaignStatus } from "@/lib/campaigns";
-import { Card, CardTitle, Pill, Table, ago } from "./ui";
+import { Card, CardTitle, MetricGrid, Pill, Table, ago } from "./ui";
 
 const ist = (d: string) => new Date(d).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 const STATUS_WORD: Record<string, string> = { failed: "Failed", bounced: "Bounced", complained: "Marked as spam" };
@@ -121,15 +121,15 @@ export function WaitlistCampaign({ initial }: { initial: CampaignStatus }) {
         {st.subject}
       </p>
 
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <MetricGrid as="dl">
         {stats.map(([k, v, h]) => (
-          <div key={k} className="min-w-0 rounded-2xl bg-secondary/50 p-3">
-            <dt className="truncate text-[12px] font-semibold text-muted-foreground">{k}</dt>
-            <dd className="mt-1 font-display text-[1.6rem] font-bold leading-none tabular">{v}</dd>
-            <dd className="mt-1.5 truncate text-[11.5px] text-muted-foreground" title={h}>{h}</dd>
+          <div key={k} className="h-full min-w-0 rounded-2xl bg-secondary/50 p-3">
+            <dt className="ad-tile-label text-[12px] font-semibold text-muted-foreground" title={k}>{k}</dt>
+            <dd className="ad-tile-value mt-1 font-display text-[1.6rem] font-bold leading-none tabular">{v}</dd>
+            <dd className="ad-tile-sub mt-1.5 text-[11.5px] text-muted-foreground" title={h}>{h}</dd>
           </div>
         ))}
-      </dl>
+      </MetricGrid>
 
       {launched && (
         <div className="mt-4">

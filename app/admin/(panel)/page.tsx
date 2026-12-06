@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/admin/guard";
 import { overview } from "@/lib/admin/metrics";
 import { can } from "@/lib/admin/perms";
 import { formatMoney } from "@/lib/billing/money";
-import { Card, PageHead, Unavailable } from "@/components/admin/ui";
+import { Card, MetricGrid, PageHead, Unavailable } from "@/components/admin/ui";
 import { OverviewCharts } from "@/components/admin/OverviewCharts";
 import { ActiveDaysCard } from "@/components/admin/ActiveDaysCard";
 import { SampleData } from "@/components/admin/SampleData";
@@ -70,7 +70,7 @@ export default async function Overview(props: { searchParams: Promise<{ denied?:
           <p className="text-[14px]"><b>Not much data yet.</b> Load sample data to see the charts filled in. It's flagged, never emailed, and clears with one click.</p>
         </Card>
       )}
-      <EnterRoot className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 lg:grid-cols-4">
+      <EnterRoot><MetricGrid>
         <Kpi i={at()} spark={sp((r) => r.active)} label="Active today" value={String(k.dau)} change={delta(k.dau, k.dauPrev)} compare="all of yesterday" sub={`${k.wau} this week · ${k.mau} this month`} hint="Distinct users who opened the studio since midnight UTC. Today is still filling in, so the comparison is with the whole of yesterday. This week and this month count the last 7 and 30 days the same way." />
         <Kpi i={at()} spark={sp((r) => r.users)} label="Total users" value={k.totalUsers.toLocaleString("en-IN")} change={delta(k.signups30, k.signupsPrev)} compare="the 30 days before" sub={`+${k.signups30} in 30 days`} hint="Every account in the database. The change compares sign-ups in the last 30 days with the 30 days before that." />
         {money ? (
@@ -85,7 +85,7 @@ export default async function Overview(props: { searchParams: Promise<{ denied?:
         {can(admin.role, "tickets") && (
           <Kpi i={at()} label="Open tickets" value={String(k.openTickets)} sub={k.urgentTickets ? `${k.urgentTickets} urgent` : "none urgent"} tone={k.urgentTickets ? "bad" : undefined} hint="Support tickets not yet marked resolved, whatever their age. A count of right now, so there is no earlier period to compare with." />
         )}
-      </EnterRoot>
+      </MetricGrid></EnterRoot>
       {live && <LiveGlobeCard initial={live} />}
       {showLive && !live && (
         <Card className="mt-6">

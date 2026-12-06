@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { adminApi } from "@/lib/client/admin-api";
 import { Input, Label } from "@/components/ui/field";
-import { Card, CardTitle, Empty, Pill, Table } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, MetricGrid, Pill, Table } from "@/components/admin/ui";
 import { useToast } from "@/components/shared/Toast";
 import { inr, MarginBadge, pct, Stat, TIER_LABEL } from "./shared";
 
@@ -42,13 +42,13 @@ export function EconomicsReport() {
         <Empty title={`No paying subscribers in ${r.month}`} body="Rows appear as payments and metered usage are recorded for the month." />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <MetricGrid>
             <Stat label="Subscribers" value={r.totals.subscribers} />
             <Stat label="Net revenue" value={inr(r.totals.revenueMinor)} />
             <Stat label="Fees + cost" value={inr(r.totals.feeMinor + r.totals.costMinor)} />
             <Stat label="Profit" value={inr(r.totals.profitMinor)} />
             <Stat label="Margin" value={pct(r.totals.margin)} hint={`${r.totals.belowTarget} below ${pct(r.target)}`} />
-          </div>
+          </MetricGrid>
           <h3 className="mb-2 mt-6 text-[13px] font-semibold">Per plan</h3>
           <Table label="Economics per plan" head={["Plan", "Subscribers", "Net revenue", "Fees", "Cost", "Profit", "Margin", "Below target"]} minWidth={720}>
             {r.plans.map((p) => (

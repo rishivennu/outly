@@ -12,6 +12,7 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { AuroraShell } from "@/components/admin/aurora/AuroraShell";
 import { ADMIN_DESIGN_COOKIE, readDesign } from "@/lib/admin/design";
 import "@/components/admin/aurora/aurora.css";
+import "@/app/admin/admin-mobile.css";
 import { ToastProvider } from "@/components/shared/Toast";
 import { adminAppMeta } from "@/lib/admin/app-meta";
 import { THEME_COOKIE } from "@/lib/theme/colors";

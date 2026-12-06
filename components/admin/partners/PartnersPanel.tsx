@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Download, Handshake } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, Empty, Table, ago, fmtDate } from "@/components/admin/ui";
+import { Card, Empty, MetricGrid, Table, ago, fmtDate } from "@/components/admin/ui";
 import { DateFilter, FilterSelect, MoreFilters, SearchBox } from "@/components/admin/SearchBox";
 import { Pagination } from "@/components/admin/Pagination";
 import {
@@ -54,7 +54,7 @@ export function PartnersPanel({ rows, total, page, limit, kpis, filters, filtere
 
   return (
     <div className="grid gap-5">
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8" aria-label="Application totals">
+      <MetricGrid as="ul" aria-label="Application totals">
         {KPI.map((k) => {
           const on = k.status ? filters.status === k.status : !filters.status;
           return (
@@ -63,17 +63,17 @@ export function PartnersPanel({ rows, total, page, limit, kpis, filters, filtere
                 href={kpiHref(k.status)}
                 scroll={false}
                 aria-current={on ? "true" : undefined}
-                className="admin-card block min-h-[88px] rounded-[24px] bg-card p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] data-[on=true]:ring-1 data-[on=true]:ring-[hsl(var(--lime)/0.55)]"
+                className="admin-card block h-full min-h-[88px] rounded-[24px] bg-card p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] data-[on=true]:ring-1 data-[on=true]:ring-[hsl(var(--lime)/0.55)]"
                 data-interactive=""
                 data-on={on ? "true" : "false"}
               >
-                <span className="block text-[12px] font-semibold text-muted-foreground">{k.label}</span>
-                <span className="mt-2 block font-display text-[1.6rem] font-bold leading-none tabular-nums">{kpis[k.key].toLocaleString("en-IN")}</span>
+                <span className="ad-tile-label block text-[12px] font-semibold text-muted-foreground" title={k.label}>{k.label}</span>
+                <span className="ad-tile-value mt-2 block font-display text-[1.6rem] font-bold leading-none tabular-nums">{kpis[k.key].toLocaleString("en-IN")}</span>
               </Link>
             </li>
           );
         })}
-      </ul>
+      </MetricGrid>
 
       <Card>
         <div role="group" aria-label="Filter applications" className="mb-5 grid grid-cols-2 items-end gap-2.5 sm:flex sm:flex-wrap">

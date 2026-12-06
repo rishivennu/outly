@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/admin/guard";
-import { Card, CardTitle, Empty, Hint, PageHead, Pill, Section, Table, fmtDate, ago } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, fmtDate, Hint, MetricGrid, PageHead, Pill, Section, Table } from "@/components/admin/ui";
 import { ReportMeta } from "@/components/admin/FilterBar";
 import { FilterSelect, SearchBox } from "@/components/admin/SearchBox";
 import { SeriesChart } from "@/components/admin/SeriesChart";
@@ -205,7 +205,7 @@ export default async function AppAnalyticsPage(props: { searchParams: Promise<Pa
                 <Card data-enter><Empty title={noEvents.title} body={noEvents.body} /></Card>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 [&>*]:min-w-0">
+                  <MetricGrid>
                     {[
                       ["Sessions", n(eng.sessions), DEFINITIONS.find((d) => d.key === "session")?.rule ?? ""],
                       ["Sessions per user", String(eng.perUser), "Sessions in the range divided by the unique people who had one."],
@@ -217,7 +217,7 @@ export default async function AppAnalyticsPage(props: { searchParams: Promise<Pa
                         <p className="mt-2 font-display text-[1.75rem] font-bold leading-none tabular-nums">{value}</p>
                       </Card>
                     ))}
-                  </div>
+                  </MetricGrid>
                   <div className="mt-4 grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
                     <Card data-enter as="div">
                       <CardTitle hint="Share of people active in the range who used the feature at least once.">Feature adoption</CardTitle>

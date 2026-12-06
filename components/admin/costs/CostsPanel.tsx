@@ -109,7 +109,7 @@ export function RecurringCard({ items }: { items: RecurringView[] }) {
     <Card>
       <CardTitle hint={`Subscriptions Outlly pays. Active ones add up to ${fmtInr(monthly)} a month at today's FX; each renewal is booked at the FX of that day.`} action={<Button size="sm" variant="lime" onClick={() => setEdit(null)}>Add expense</Button>}>Recurring expenses</CardTitle>
       {items.length === 0 ? <Empty title="No recurring expenses yet" body="Add the hosting plan, the database plan, domains and any tool with a monthly or yearly bill." /> : (
-        <Table label="Recurring expenses" head={["Name", "Provider", "Amount", "Per month", "Next renewal", "Status", ""]} lead={1} minWidth={760}>
+        <Table label="Recurring expenses" head={["Name", "Provider", "Amount", "Per month", "Next renewal", "Status", ""]} minWidth={760}>
           {items.map((r) => (
             <tr key={r.id}>
               <td><div className="font-medium">{r.name}</div><div className="text-[12.5px] text-muted-foreground">{CATEGORY_LABEL[r.category as CostCategoryId] ?? r.category}</div></td>

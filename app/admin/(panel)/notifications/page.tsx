@@ -3,7 +3,7 @@ import { getAdmin } from "@/lib/admin/auth";
 import { notifyConfig } from "@/lib/notify-config";
 import { failedDeliveries, filtersOn, notifyAudit, notifyOverview, parseQueueFilters, recentDeliveries, searchDeadLetters, searchQueue } from "@/lib/admin/notifications";
 import { MAX_ATTEMPTS } from "@/lib/notify-engine";
-import { Card, CardTitle, Empty, Hint, PageHead, StatusBadge, Table, ago, fmtDate } from "@/components/admin/ui";
+import { ago, Card, CardTitle, Empty, fmtDate, Hint, MetricGrid, PageHead, StatusBadge, Table } from "@/components/admin/ui";
 import { adminEmail, canSeeEmail } from "@/lib/admin/privacy";
 import { EnterRoot } from "@/components/admin/motion/EnterRoot";
 import { RollingNumber } from "@/components/dashboard/RollingNumber";
@@ -53,7 +53,7 @@ export default async function AdminNotificationsPage(props: { searchParams: Prom
       />
 
       <EnterRoot>
-        <div className="mb-3 grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 lg:grid-cols-4">
+        <MetricGrid className="mb-3">
           {[
             { label: "Notifications", v: n.notifications, sub: `to ${plural(n.recipients, "creator")}, ${plural(n.attempts, "channel attempt")}`, hint: "One decision for one creator, however many channels it was tried on. A notification a creator already had is not counted again." },
             { label: "Reached someone", v: n.reached, sub: `${plural(sent, "attempt")} accepted by a channel`, hint: "Notifications where at least one channel accepted the message. Accepted means the bell row was written or the push or email provider said yes. It never means seen or opened." },
@@ -61,15 +61,15 @@ export default async function AdminNotificationsPage(props: { searchParams: Prom
             { label: "Failed or waiting", v: n.failed + n.waiting, sub: `${plural(broke, "failed attempt")}, ${plural(over.queue.pending, "event")} in the queue${over.queue.retrying ? ` (${over.queue.retrying} retrying)` : ""}`, hint: "Notifications nothing accepted because a provider refused (failed) or because the push is still queued (waiting). Queue events are counted separately below." },
           ].map((s) => (
             <Card key={s.label} data-enter className="!p-5">
-              <p className="flex items-center gap-1 text-[12.5px] font-semibold text-muted-foreground">
-                {s.label}
+              <p className="flex items-start gap-1 text-[12.5px] font-semibold text-muted-foreground">
+                <span className="ad-tile-label min-w-0" title={s.label}>{s.label}</span>
                 <Hint text={s.hint} label={`How ${s.label} is counted`} />
               </p>
               <RollingNumber value={s.v.toLocaleString("en-IN")} className="mt-1 block font-display text-[2rem] font-bold leading-none tabular" />
-              <p className="mt-2 text-[12.5px] text-muted-foreground">{s.sub}</p>
+              <p className="ad-tile-sub mt-2 text-[12.5px] text-muted-foreground" title={s.sub}>{s.sub}</p>
             </Card>
           ))}
-        </div>
+        </MetricGrid>
 
         <div className="mb-4 grid gap-3 lg:grid-cols-2">
           <Card data-enter>

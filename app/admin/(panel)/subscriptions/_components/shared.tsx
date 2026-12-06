@@ -51,10 +51,10 @@ export function useDebounced<T>(value: T, ms: number) {
 
 export function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div className="min-w-0 rounded-2xl bg-secondary/40 px-4 py-3">
-      <p className="text-[12.5px] font-medium text-muted-foreground">{label}</p>
-      <p className="mt-1 break-words font-display text-[1.35rem] font-semibold tabular">{value}</p>
-      {hint && <p className="mt-0.5 text-[12px] text-muted-foreground">{hint}</p>}
+    <div className="h-full min-w-0 rounded-2xl bg-secondary/40 px-4 py-3">
+      <p className="ad-tile-label text-[12.5px] font-medium text-muted-foreground" title={label}>{label}</p>
+      <p className="ad-tile-value mt-1 break-words font-display text-[1.35rem] font-semibold tabular">{value}</p>
+      {hint && <p className="ad-tile-sub mt-0.5 text-[12px] text-muted-foreground" title={hint}>{hint}</p>}
     </div>
   );
 }

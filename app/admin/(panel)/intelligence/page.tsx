@@ -1,7 +1,7 @@
 import { requireAdmin } from "@/lib/admin/guard";
 import { ACTIVE_MODEL } from "@/lib/intelligence/model/predict";
 import { intelligenceGovernance } from "@/lib/intelligence/shared";
-import { Card, CardTitle, Empty, PageHead, Pill, Table, fmtDate } from "@/components/admin/ui";
+import { Card, CardTitle, Empty, fmtDate, MetricGrid, PageHead, Pill, Table } from "@/components/admin/ui";
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import Link from "next/link";
 import { RebuildButton, VersionActions } from "@/components/admin/intelligence/IntelligencePanel";
@@ -28,18 +28,18 @@ export default async function Intelligence() {
     <>
       <PageHead eyebrow="Insights" title="Intelligence" body="The forecasting model, its accuracy, and the anonymised cohort baselines it leans on. Aggregates only." actions={<div className="flex flex-wrap items-center gap-2"><Link href="/admin/intelligence/management" className="inline-flex h-9 items-center rounded-full border border-border/60 px-3.5 text-[13px] font-medium hover:bg-secondary touch:h-11">AI Management</Link><RebuildButton /></div>} />
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <MetricGrid className="mb-4">
         <AdminKpi i={0} label="Active model" value={g.modelKey} sub={`${num(g.predictions.total)} forecasts · ${num(g.predictions.evaluated)} evaluated`} hint="Every forecast is written before the outcome is known and filled with the actual after the post's first week." />
         <AdminKpi i={1} label={latest ? `Accuracy, week ${latest.week}` : "Accuracy, latest week"} value={latest ? pct(latest.mape) : "—"} sub={latest ? `MAPE across ${latest.owners} creator${latest.owners === 1 ? "" : "s"}, ${latest.n} posts` : "No evaluated week yet"} hint="Mean absolute percentage error over the forecasts judged that week. Lower is better." />
         <AdminKpi i={2} label="Drift" value={g.drift.deltaPts === null ? "—" : `${g.drift.deltaPts > 0 ? "+" : ""}${g.drift.deltaPts} pts`} sub={g.drift.verdict} hint="The last 4 evaluated weeks against the 4 before them. More than 10 points worse is drifting." />
         <AdminKpi i={3} label="Help improve Outlly AI" value={g.participation.creators ? `${Math.round((participating / g.participation.creators) * 100)}%` : "—"} sub={`${num(participating)} of ${num(g.participation.creators)} creators opted in · ${num(g.participation.withdrawn)} withdrew${g.participation.deletionsOpen ? ` · ${num(g.participation.deletionsOpen)} deletion${g.participation.deletionsOpen === 1 ? "" : "s"} pending` : ""}`} hint="Creators who explicitly said yes (never preselected). Only their measured posts may join the anonymised buckets; everyone else's stay home. Consent never changes anyone's own predictions." />
-      </div>
+      </MetricGrid>
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card>
           <CardTitle hint="One line per ISO week, each forecast filed under the week its outcome became known: the mean absolute percentage error, the share of actuals inside the predicted band, and the mean signed bias (positive = over-predicts).">Accuracy by week</CardTitle>
           {g.accuracy.length === 0 ? <Empty title="No evaluated forecasts yet" body="A forecast is evaluated once its post is a week old and measured. The first evaluated week starts this table." /> : (
-            <Table label="Accuracy by week" head={["Week", "Creators", "Posts", "MAPE", "In band", "Bias"]} lead={1} align={[undefined, "right", "right", "right", "right", "right"]} minWidth={520}>
+            <Table label="Accuracy by week" head={["Week", "Creators", "Posts", "MAPE", "In band", "Bias"]} align={[undefined, "right", "right", "right", "right", "right"]} minWidth={520}>
               {[...g.accuracy].reverse().map((w) => (
                 <tr key={w.week}>
                   <td className="font-medium">{w.week}</td>
@@ -58,7 +58,7 @@ export default async function Intelligence() {
         <Card>
           <CardTitle hint="Forecasts per platform and how many have an actual to compare against.">Forecasts by platform</CardTitle>
           {g.predictions.byPlatform.length === 0 ? <Empty title="No forecasts yet" /> : (
-            <Table label="Forecasts by platform" head={["Platform", "Forecasts", "Evaluated"]} lead={1} align={[undefined, "right", "right"]} minWidth={320}>
+            <Table label="Forecasts by platform" head={["Platform", "Forecasts", "Evaluated"]} align={[undefined, "right", "right"]} minWidth={320}>
               {g.predictions.byPlatform.map((p) => (
                 <tr key={p.platform}>
                   <td className="font-medium capitalize">{p.platform}</td>
@@ -85,7 +85,7 @@ export default async function Intelligence() {
               Built <time dateTime={g.shared.builtAt ?? undefined}>{fmtDate(g.shared.builtAt)}</time> from {num(g.shared.rows)} posts by {num(g.shared.owners)} creators. {num(g.shared.buckets.length)} bucket{g.shared.buckets.length === 1 ? "" : "s"} published, {num(g.shared.dropped)} too thin or too concentrated to publish.{g.shared.truncated ? " The row cap was hit, so the window was not read in full." : ""}
             </p>
             {g.shared.buckets.length === 0 ? <Empty title="No bucket clears the threshold yet" body="Buckets appear as more creators have measured posts of the same format on the same platform." /> : (
-              <Table label="Shared baselines" head={["Bucket", "Creators", "Posts", "Top creator share", "Views / follower (median)", "Views (median)", "Engagement (median)"]} lead={1} align={[undefined, "right", "right", "right", "right", "right", "right"]} minWidth={820}>
+              <Table label="Shared baselines" head={["Bucket", "Creators", "Posts", "Top creator share", "Views / follower (median)", "Views (median)", "Engagement (median)"]} align={[undefined, "right", "right", "right", "right", "right", "right"]} minWidth={820}>
                 {g.shared.buckets.map((b) => (
                   <tr key={b.key}>
                     <td><div className="font-medium capitalize">{b.platform} · {b.format}</div>{b.category && <div className="text-[12px] text-muted-foreground">{b.category}</div>}</td>
@@ -110,7 +110,7 @@ export default async function Intelligence() {
           {g.builds.latest && ` Latest ${g.builds.latest.datasetVersion}: read ${num(g.builds.latest.rowsRead)} rows, kept ${num(g.builds.latest.rowsKept)}; rejected ${num(g.builds.latest.rejected.unmeasured)} unmeasured, ${num(g.builds.latest.rejected.noMetric)} without a metric, ${num(g.builds.latest.rejected.thinBuckets)} thin bucket${g.builds.latest.rejected.thinBuckets === 1 ? "" : "s"}${g.builds.latest.rejected.truncated ? ", row cap hit" : ""}; ${num(g.builds.latest.durationMs)} ms.`}
         </p>
         {g.builds.recent.length === 0 ? <Empty title="No build recorded yet" body="The next hourly sweep, or Rebuild now, writes the first record." /> : (
-          <Table label="Shared model builds" head={["Version", "Built", "Trigger", "Creators", "Posts", "Buckets", "Validation", "Served", "Flag"]} lead={1} align={[undefined, undefined, undefined, "right", "right", "right"]} minWidth={860}>
+          <Table label="Shared model builds" head={["Version", "Built", "Trigger", "Creators", "Posts", "Buckets", "Validation", "Served", "Flag"]} align={[undefined, undefined, undefined, "right", "right", "right"]} minWidth={860}>
             {g.builds.recent.map((b) => (
               <tr key={b.seq}>
                 <td className="font-medium">{b.datasetVersion}</td>
@@ -131,7 +131,7 @@ export default async function Intelligence() {
       <Card>
         <CardTitle hint="Every scorer and shared document the engine has used, newest first. Retiring the shared document stops every creator reading it within a few minutes (live estimates at the next cache turn; a stored calibration that leaned on it is recomputed on its next read); the active scorer stays until a replacement is shipped.">Model versions</CardTitle>
         {g.versions.length === 0 ? <Empty title="No versions recorded yet" body="The first personal-intelligence sweep registers the baseline scorer." /> : (
-          <Table label="Model versions" head={["Key", "Kind", "Features v", "Status", "Notes", "Since"]} lead={1} minWidth={760}>
+          <Table label="Model versions" head={["Key", "Kind", "Features v", "Status", "Notes", "Since"]} minWidth={760}>
             {g.versions.map((v) => (
               <tr key={v.key}>
                 <td className="font-medium">{v.key}</td>

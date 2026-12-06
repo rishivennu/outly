@@ -41,7 +41,7 @@ describe("R1304 preference", () => {
     expect(page).toContain('if (readDesign((await cookies()).get(ADMIN_DESIGN_COOKIE)?.value) === "aurora") {');
     expect(page).toContain("<AuroraOverview admin={{ name: admin.name, role: admin.role }} o={o} live={live} blog={blog} denied={searchParams.denied} />");
     expect(page.indexOf("const [o, live, blog] = await Promise.all(")).toBeLessThan(page.indexOf("<AuroraOverview"));
-    expect(page).toContain("min-[440px]:grid-cols-2 lg:grid-cols-4");
+    expect(page).toContain("<MetricGrid>"); // R1404: balanced rows from the grid's own width
     expect((page.match(/overview\(90\)/g) ?? []).length).toBe(1);
   });
   test("My account carries the picker, and the switch writes cookie + localStorage then cross-fades a refresh", () => {

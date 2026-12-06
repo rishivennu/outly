@@ -59,7 +59,7 @@ export function FilterChips({ param, options, current, glide = false, label = "F
     <ScrollX label={label} focusable={false} className="w-full scrollbar-none sm:w-auto lg:overflow-visible">
       <div className="gseg flex w-max min-w-full gap-0.5 sm:min-w-0 lg:w-auto lg:flex-wrap lg:gap-1.5 lg:py-0.5" role="group" aria-label={label}>
         {options.map((o) => (
-          <Link key={o.value} href={href(o.value)} scroll={false} data-on={current === o.value ? "true" : "false"} aria-current={current === o.value ? "true" : undefined} className={cn("inline-flex h-11 flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3.5 text-[13px] sm:flex-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] sm:h-9 touch:h-11", current === o.value ? "lime-bg font-semibold" : "bg-secondary/60 font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+          <Link key={o.value} href={href(o.value)} scroll={false} data-press="" data-on={current === o.value ? "true" : "false"} aria-current={current === o.value ? "true" : undefined} className={cn("inline-flex h-11 min-w-fit flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-3.5 text-[13px] sm:flex-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))] sm:h-9 touch:h-11", current === o.value ? "lime-bg font-semibold" : "bg-secondary/60 font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
             {o.label}
           </Link>
         ))}
@@ -86,6 +86,7 @@ function GlideChips({ options, current, href }: { options: { value: string; labe
           key={o.value}
           href={href(o.value)}
           scroll={false}
+          data-press=""
           data-on={on === o.value ? "true" : undefined}
           aria-current={current === o.value ? "true" : undefined}
           onClick={(e) => { if (!(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) setPending(o.value); }}

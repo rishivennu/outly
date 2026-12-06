@@ -7,7 +7,7 @@ import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
-import { Card, CardTitle, StatusBadge, ago } from "./ui";
+import { Card, CardTitle, MetricGrid, StatusBadge, ago } from "./ui";
 import { Switch } from "./Switch";
 
 export type WaitlistCounts = { total: number; waiting: number; invited: number; today: number; week: number; month: number; last24h: number; latestAt: string | null };
@@ -98,15 +98,15 @@ export function WaitlistToggle({ initial }: { initial: WaitlistState }) {
             </dd>
           </div>
         </dl>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <MetricGrid as="dl">
           {tiles.map(([k, v, h]) => (
-            <div key={k} className="min-w-0 rounded-2xl bg-secondary/50 p-3">
-              <dt className="truncate text-[12px] font-semibold text-muted-foreground">{k}</dt>
-              <dd className="mt-1 font-display text-[1.75rem] font-bold leading-none tabular">{v.toLocaleString("en-IN")}</dd>
-              <dd className="mt-1.5 truncate text-[11.5px] text-muted-foreground">{h}</dd>
+            <div key={k} className="h-full min-w-0 rounded-2xl bg-secondary/50 p-3">
+              <dt className="ad-tile-label text-[12px] font-semibold text-muted-foreground" title={k}>{k}</dt>
+              <dd className="ad-tile-value mt-1 font-display text-[1.75rem] font-bold leading-none tabular">{v.toLocaleString("en-IN")}</dd>
+              <dd className="ad-tile-sub mt-1.5 text-[11.5px] text-muted-foreground" title={h}>{h}</dd>
             </div>
           ))}
-        </dl>
+        </MetricGrid>
       </Card>
 
       <Card>

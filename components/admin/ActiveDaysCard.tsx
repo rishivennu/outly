@@ -33,7 +33,7 @@ export function ActiveDaysCard({ days }: { days: HeatDay[] }) {
       <CardTitle hint="Distinct people who opened the studio each UTC day, last 12 weeks. Use the arrow keys on the grid to read a day.">
         <span id="ov-active-days">Active users per day</span>
       </CardTitle>
-      <div className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)] md:items-start">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)] md:items-start">
         <ActivityHeatmap
           data={days}
           weeks={12}

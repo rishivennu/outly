@@ -69,8 +69,8 @@ describe("Card", () => {
 describe("kit type scale", () => {
   test("headings: page 26-30px at 650, section 20px, card 16px, empty 15px", () => {
     const head = renderToStaticMarkup(createElement(PageHead, { title: "T", body: "B" }));
-    expect(head).toContain("text-[26px] font-[650] leading-[1.2] tracking-[-0.01em] sm:text-[28px] lg:text-[30px]");
-    expect(head).toContain("max-w-prose text-[14px] leading-relaxed text-muted-foreground sm:text-[15px]");
+    expect(head).toContain("text-[28px] font-[650] leading-[1.2] tracking-[-0.01em] lg:text-[30px]"); // R1404: 28px on phones
+    expect(head).toContain("max-w-prose text-[14px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-[15px]");
     expect(renderToStaticMarkup(createElement(Section, { title: "S", children: null }))).toContain("text-[20px] font-semibold leading-[1.3]");
     const card = renderToStaticMarkup(createElement(CardTitle, { hint: "h", children: "C" }));
     expect(card).toContain("text-[16px] font-semibold");

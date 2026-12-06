@@ -7,7 +7,7 @@ import type { LiveMap } from "@/lib/live-map-core";
 import { formatMoney } from "@/lib/billing/money";
 import { blogReady } from "@/lib/blog/llm";
 import { cn } from "@/lib/utils";
-import { Unavailable } from "@/components/admin/ui";
+import { MetricGrid, Unavailable } from "@/components/admin/ui";
 import { OverviewCharts } from "@/components/admin/OverviewCharts";
 import { ActiveDaysCard } from "@/components/admin/ActiveDaysCard";
 import { SampleData } from "@/components/admin/SampleData";
@@ -23,7 +23,6 @@ function delta(now: number, prev: number) {
   return (now - prev) / prev;
 }
 
-const STAT_COLS: Record<number, string> = { 1: "lg:grid-cols-1", 2: "lg:grid-cols-2", 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
 
 /** The classic KPI set, same order, wording and gates as app/admin/(panel)/page.tsx. */
 function kpis(o: Awaited<ReturnType<typeof overview>>, role: AdminRole): KpiProps[] {
@@ -116,11 +115,11 @@ export function AuroraOverview({ admin, o, live, blog, denied }: { admin: { name
         )}
       </section>
 
-      <div className={cn("grid grid-cols-1 gap-4 min-[440px]:grid-cols-2", STAT_COLS[stats.length] ?? "lg:grid-cols-4")}>
+      <MetricGrid>
         {stats.map((kpi) => (
           <AuroraKpi key={kpi.label} {...kpi} />
         ))}
-      </div>
+      </MetricGrid>
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
         <div className="grid min-w-0 gap-5 lg:col-span-8 [&>*]:mt-0">
