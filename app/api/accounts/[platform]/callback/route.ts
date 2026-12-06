@@ -36,6 +36,9 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
   if (!user && !pending && p === "youtube") return NextResponse.redirect(new URL(`/login?google_error=${req.nextUrl.searchParams.get("error") === "access_denied" ? "access_denied" : "state"}`, env.APP_URL));
   if (!user) return NextResponse.redirect(handoffActive(req) ? appErrorLink("expired", "state") : new URL("/login", env.APP_URL));
   const back = (q: string) => NextResponse.redirect(new URL(`${pending?.returnTo ?? "/accounts"}${(pending?.returnTo ?? "").includes("?") ? "&" : "?"}${q}`, env.APP_URL));
+  // R1402: only the Accounts page can ask "which account?". A connect started on Inbox, Analytics or Create came
+  // back with ?choose= to a page that can't read it, and the sign-in was silently lost. Every question goes there.
+  const ask = (choose: string, notice: string) => NextResponse.redirect(new URL(`/accounts?choose=${choose}${notice}`, env.APP_URL));
   if (!pending) return back(`connect_error=${p}&reason=state`);
   if (user.role !== "owner") return back(`connect_error=${p}&reason=owner_only`);
   // 1086: a browser signed in by an app start link may only connect through the app's own flow, which holds
@@ -52,7 +55,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
     // R1401: a sign-in that runs several Facebook Pages or LinkedIn company pages lets the creator pick one. A Reconnect
     // on one account already named it, and the app's own finish step still picks by the 1095 rules.
     if (raw.alternatives?.length && !(intent === "reconnect" && pending.expect) && !(fromApp && validChallenge(ch))) {
-      return back(`choose=${await holdPick({ uid: user.id, platform: p, raw, intent })}${notice}`);
+      return ask(await holdPick({ uid: user.id, platform: p, raw, intent }), notice);
     }
     // 1095: which account came back, and whether it may be saved without asking. An account seen here before,
     // or one that would replace the current account, waits for the creator's answer on the Accounts page.
@@ -64,7 +67,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
     }
     if (decision.kind !== "save") {
       const choose = await holdChoice({ uid: user.id, platform: p, prof, decision });
-      return back(`choose=${choose}${notice}`);
+      return ask(choose, notice);
     }
     try {
       await saveConnectedAccount(user.id, p, prof);
@@ -73,7 +76,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
       if (!(e instanceof HttpError && e.code === "REPLACE_NEEDED")) throw e;
       const again = await resolveConnect(user.id, p, prof, intent, pending.expect);
       if (again.decision.kind === "save") throw e;
-      return back(`choose=${await holdChoice({ uid: user.id, platform: p, prof: again.prof, decision: again.decision })}${notice}`);
+      return ask(await holdChoice({ uid: user.id, platform: p, prof: again.prof, decision: again.decision }), notice);
     }
     invalidateDashboards(user.id);
     return back(`connected=${p}${notice}`);

@@ -36,9 +36,14 @@ export const POST = route(
   { auth: false, limit: [20, 60_000] },
 );
 
-/** "connected=instagram" becomes "choose=<id>": the Accounts page asks before anything is saved (1095). */
+/**
+ * "connected=instagram" becomes "choose=<id>": the Accounts page asks before anything is saved (1095).
+ * R1402: always on /accounts, whichever screen started the connect (the app's Inbox Reconnect sent /inbox).
+ */
 function askFirst(next: string, choose: string) {
   const u = new URL(next, "http://outlly.invalid");
+  u.pathname = "/accounts";
+  u.searchParams.delete("hold");
   u.searchParams.delete("connected");
   u.searchParams.set("choose", choose);
   return u.pathname + u.search;
