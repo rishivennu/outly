@@ -1,5 +1,6 @@
 import { reviewPackage } from "@/lib/review";
 import { ReviewPage } from "@/components/review/ReviewPage";
+import { MediaRefresh } from "@/components/shell/MediaRefresh";
 
 export const dynamic = "force-dynamic";
 // A review link is a secret. Keep it out of every index.
@@ -18,6 +19,7 @@ export default async function Page(props: { params: Promise<{ token: string }> }
   return (
     <Shell>
       <ReviewPage token={params.token} data={data} />
+      <MediaRefresh />
     </Shell>
   );
 }

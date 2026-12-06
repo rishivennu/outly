@@ -2,6 +2,7 @@ import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { claimFounding, clearFoundingCache, dismissFoundingPromo, myFounding, sendClaimLink } from "@/lib/founding";
 import { HttpError } from "@/lib/http";
+import { assertNotSuspended } from "@/lib/billing/access";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export const POST = route(async (req, { user }) => {
     await dismissFoundingPromo(user.id);
     return json({ ok: true });
   }
+  await assertNotSuspended(user.id); // R1388b: send and claim are refused on hold; dismiss above stays open
   const mine = await myFounding(user.id);
   if (mine?.kind !== "claim")
     throw new HttpError(409, mine?.kind === "member" ? "You're already a founding member." : mine?.kind === "offer" || mine?.kind === "reserved" ? "A founding seat comes with your first paid plan." : "There's no founding seat to claim right now.", mine?.kind === "offer" || mine?.kind === "reserved" ? "UNPAID" : "NO_SEAT");

@@ -2,7 +2,8 @@
  * Pre-launch audit: billing, subscriptions and payments.
  *
  * The rules under test, end to end against the test database with Razorpay faked at the fetch level:
- * - a plan is only ever granted from gateway-verified data (a signed checkout callback or a signed webhook);
+ * - a plan is only ever granted from gateway-verified data (a signed webhook, or Razorpay's own API asked by
+ *   the server); a signed checkout callback only starts verification (R1386);
  * - every one of those paths is idempotent and order-independent (retries, duplicates, failed-then-paid);
  * - the simulated gateway never sells a plan on a production deploy;
  * - plan limits are enforced on the server, not only hidden in the UI;
@@ -97,7 +98,7 @@ const send = (ev: unknown, opts: { sig?: string | null } = {}) => {
 /** The order.paid event Razorpay really sends: the order entity, and the payment entity that paid it. */
 const orderPaid = (orderId: string, payId = `pay_${orderId}`) => {
   const o = orders.get(orderId);
-  return { event: "order.paid", payload: { order: { entity: { id: orderId, amount: o?.amount, currency: o?.currency, notes: o?.notes ?? {} } }, payment: { entity: { id: payId, order_id: orderId, amount: o?.amount, currency: o?.currency, notes: o?.notes ?? {} } } } };
+  return { event: "order.paid", payload: { order: { entity: { id: orderId, amount: o?.amount, currency: o?.currency, status: "paid", notes: o?.notes ?? {} } }, payment: { entity: { id: payId, order_id: orderId, amount: o?.amount, currency: o?.currency, status: "captured", notes: o?.notes ?? {} } } } };
 };
 
 const counts = async (userId: string) => ({
@@ -178,16 +179,27 @@ describe("razorpay checkout callback", () => {
     expect(await counts(mine.u.id)).toEqual({ active: 0, invoices: 0 });
   });
 
-  test("a correctly signed callback grants the plan exactly once, however many times it is replayed", async () => {
+  test("R1386: a correctly signed callback only starts verification; the webhook grants the plan exactly once", async () => {
     const { u, paymentId, orderId } = await started("ok");
     asOwner(u);
     const body = { paymentId, razorpay_order_id: orderId, razorpay_payment_id: "pay_ok1", razorpay_signature: signature(orderId, "pay_ok1") };
     const first = await call(body);
     expect(first.status).toBe(200);
-    expect((await first.json()).invoice).toMatch(INVOICE_NUMBER_RE);
+    expect(await first.json()).toMatchObject({ ok: true, paymentId, state: "pending", invoice: null });
     expect((await call(body)).status).toBe(200);
     expect((await call(body)).status).toBe(200);
-    expect((await db.payment.findUniqueOrThrow({ where: { id: paymentId } })).status).toBe("succeeded");
+    const waiting = await db.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    expect(waiting.status).toBe("pending");
+    expect(waiting.verifyingAt).toBeInstanceOf(Date);
+    expect(await counts(u.id)).toEqual({ active: 0, invoices: 0 });
+    expect((await send(orderPaid(orderId, "pay_ok1"))).status).toBe(200);
+    const done = await db.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    expect(done.status).toBe("succeeded");
+    expect(done.gatewayPaymentId).toBe("pay_ok1");
+    expect(done.confirmedVia).toBe("webhook");
+    const after = await (await call(body)).json();
+    expect(after.state).toBe("paid");
+    expect(after.invoice).toMatch(INVOICE_NUMBER_RE);
     expect(await counts(u.id)).toEqual({ active: 1, invoices: 1 });
   });
 
@@ -195,6 +207,7 @@ describe("razorpay checkout callback", () => {
     const { u, paymentId, orderId } = await started("flip");
     asOwner(u);
     await call({ paymentId, razorpay_order_id: orderId, razorpay_payment_id: "pay_flip", razorpay_signature: signature(orderId, "pay_flip") });
+    await send(orderPaid(orderId, "pay_flip"));
     const res = await call({ paymentId, razorpay_order_id: orderId, failed: "Your card was declined." });
     expect(res.status).toBe(200);
     expect((await db.payment.findUniqueOrThrow({ where: { id: paymentId } })).status).toBe("succeeded");
@@ -313,13 +326,14 @@ describe("razorpay webhook: money going back", () => {
     expect((await counts(u.id)).active).toBe(0);
   });
 
-  test("a dispute leaves the payment alone (it can still be won) but is recorded", async () => {
+  test("a dispute leaves the payment alone (it can still be won) but is recorded, and puts the plan on hold (R1386 D3)", async () => {
     const { u, paymentId, orderId } = await started("dispute");
     await send(orderPaid(orderId));
     await send({ event: "payment.dispute.created", payload: { payment: { entity: { order_id: orderId } }, dispute: { entity: { reason_code: "fraud" } } } });
     expect((await db.payment.findUniqueOrThrow({ where: { id: paymentId } })).status).toBe("succeeded");
     expect(await db.adminEvent.count({ where: { kind: "refund", title: { contains: "Chargeback" } } })).toBeGreaterThan(0);
-    expect((await counts(u.id)).active).toBe(1);
+    expect((await counts(u.id)).active).toBe(0);
+    expect(await db.subscription.findFirstOrThrow({ where: { userId: u.id } })).toMatchObject({ status: "suspended", endReason: "dispute" });
   });
 });
 

@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "./db";
 import { cached } from "./cache";
-import { storage } from "./storage";
+import { fromApp, previewUrl } from "./media/preview";
 import { PLATFORMS, type Platform } from "./domain";
 import { engagementPct, hasStoredReader, resolveRange, type RangeWindow, type StandoutPost } from "./analytics/core";
 import { accountHistory, syncTimes, type SyncTimes } from "./analytics/sync";
@@ -44,15 +44,17 @@ export interface AnalyticsSummary {
 const STANDOUT_ROWS = 24;
 
 /** Metrics only change when the sync job writes them, so a 60 s per-creator copy makes range switches and revisits instant. */
-export function getAnalytics(userId: string, rangeDays = 30, accountIds: string[] | null = null, opts: { from?: string | null; to?: string | null; maxDays?: number } = {}): Promise<AnalyticsSummary> {
+export async function getAnalytics(userId: string, rangeDays = 30, accountIds: string[] | null = null, opts: { from?: string | null; to?: string | null; maxDays?: number } = {}): Promise<AnalyticsSummary> {
   const ids = accountIds ? [...new Set(accountIds)].sort() : null;
   // 1140: a custom range is resolved here, inside the plan's history window, so every caller gets the
   // same clamping and the cache key names the real window rather than the request.
   const w = resolveRange({ days: rangeDays, from: opts.from, to: opts.to }, opts.maxDays ?? rangeDays);
-  return cached(`analytics:${userId}:${w.from}:${w.to}:${ids ? ids.join(",") : "all"}`, 60_000, () => computeAnalytics(userId, w, ids));
+  // R1387: the app gets direct thumbnail links and the web gets preview paths, so each keeps its own copy.
+  const app = await fromApp();
+  return cached(`analytics:${userId}:${w.from}:${w.to}:${ids ? ids.join(",") : "all"}:${app ? "app" : "web"}`, 60_000, () => computeAnalytics(userId, w, ids, app));
 }
 
-async function computeAnalytics(userId: string, w: RangeWindow, accountIds: string[] | null): Promise<AnalyticsSummary> {
+async function computeAnalytics(userId: string, w: RangeWindow, accountIds: string[] | null, app: boolean): Promise<AnalyticsSummary> {
   const since = new Date(w.from);
   const until = new Date(w.to);
   const prevSince = new Date(since.getTime() - w.days * 864e5);
@@ -114,16 +116,13 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
   const targets = topIds.length
     ? await db.postTarget.findMany({
         where: { id: { in: topIds } },
-        select: { id: true, postId: true, platform: true, title: true, platformUrl: true, publishedAt: true, socialAccountId: true, socialAccount: { select: { username: true } }, post: { select: { title: true, hook: true, media: { select: { thumbnailKey: true } } } } },
+        select: { id: true, postId: true, platform: true, title: true, platformUrl: true, publishedAt: true, socialAccountId: true, socialAccount: { select: { username: true } }, post: { select: { title: true, hook: true, media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true } } } } },
       })
     : [];
   const byTargetId = new Map(targets.map((t) => [t.id, t]));
   const thumbs = new Map<string, string | null>();
-  await Promise.all(
-    [...new Set(targets.map((t) => t.post.media?.thumbnailKey).filter((k): k is string => !!k))].map(async (k) => {
-      thumbs.set(k, k.startsWith("/") ? k : await storage.signedUrl(k, 6 * 3600).catch(() => null));
-    }),
-  );
+  const withThumb = new Map(targets.flatMap((t) => (t.post.media?.thumbnailKey ? [[t.post.media.thumbnailKey, t.post.media] as const] : [])));
+  await Promise.all([...withThumb].map(async ([k, m]) => thumbs.set(k, await previewUrl(m, "thumb", { app }))));
   const standouts: StandoutPost[] = topIds.flatMap((id) => {
     const t = byTargetId.get(id);
     const m = perTarget.get(id);

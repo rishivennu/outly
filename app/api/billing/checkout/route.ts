@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { startCheckout } from "@/lib/billing/service";
+import { assertNotSuspended } from "@/lib/billing/access";
 import { CURRENCIES } from "@/lib/billing/money";
 import { requestCurrency } from "@/lib/billing/visitor";
 import { getPolicy } from "@/lib/subscriptions/policy";
@@ -14,6 +15,8 @@ export const POST = route(async (req, { user }) => {
   // the same one the billing cards were priced in, so nobody can pick a cheaper currency at checkout.
   // 1122: `campaign` is a claimed offer; the server re-checks it and works out the price itself.
   const { plan, cycle, campaign } = Body.parse(await req.json());
+  // R1388b: an account an admin put on hold buys nothing, before any signal or price work.
+  await assertNotSuspended(user.id);
   // 1147: with the subscription policy on, checkout is a signal and a risk check; quote() then reads the flag.
   const deviceId = deviceIdFromRequest(req);
   if ((await getPolicy()).enabled) {

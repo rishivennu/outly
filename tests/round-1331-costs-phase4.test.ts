@@ -136,7 +136,8 @@ describe("1331 wiring (source)", () => {
     expect(s).toContain('import { bookRazorpayFee } from "@/lib/costs/fees";');
     expect(s).toContain('const src = Number(ent?.fee) > 0 || typeof ent?.id !== "string" ? ent : ((await razorpay.paymentFor(cfg, ent.id).catch(() => null)) ?? ent);');
     expect(s).toContain('await bookRazorpayFee(src, p.userId, "checkout");');
-    expect(s.indexOf("await completePayment(p.id, orderId)")).toBeLessThan(s.indexOf("await bookRazorpayFee("));
+    expect(s).toContain("await completePayment(p.id, orderId, {");
+    expect(s.indexOf("await completePayment(p.id, orderId, {")).toBeLessThan(s.indexOf("await bookRazorpayFee("));
   });
 
   test("subscription.charged books the renewal fee against whoever the payment row names, stray or not", () => {

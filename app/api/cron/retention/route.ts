@@ -8,6 +8,7 @@ import { pruneOldData } from "@/lib/retention/prune";
 import { sweepSpikes } from "@/lib/retention/alerts";
 import { backfillCreditNotes } from "@/lib/billing/credit-note";
 import { sendRenewalReminders } from "@/lib/billing/autorenew";
+import { reconcilePending } from "@/lib/billing/service";
 import { closeUsageCycles } from "@/lib/storage/lifecycle";
 import { supabaseKeepAlive } from "@/lib/supabase/keepalive";
 
@@ -26,10 +27,12 @@ export async function GET(req: NextRequest) {
   const spikes = await sweepSpikes().catch((e) => (console.error("[retention] spikes", e), null));
   const creditNotes = await backfillCreditNotes().catch((e) => (console.error("[retention] credit notes", e), null));
   const renewals = await sendRenewalReminders().catch((e) => (console.error("[retention] renewal reminders", e), null));
+  // R1386: checkouts whose Razorpay webhook never arrived get settled from Razorpay's own record.
+  const reconciled = await reconcilePending().catch((e) => (console.error("[retention] reconcile", e), null));
   const pruned = await pruneOldData();
   // R1209: write the monthly cycle that just ended into history (idempotent; a new cycle needs no reset step).
   const usageCycles = await closeUsageCycles().catch((e) => (console.error("[retention] usage cycles", e), null));
   // R1349: one Storage call a day keeps the Free Supabase project from pausing (lib/supabase/keepalive.ts).
   const supabase = await supabaseKeepAlive().catch((e) => (console.error("[retention] supabase keep-alive", e), null));
-  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, pruned, usageCycles, supabase });
+  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, reconciled, pruned, usageCycles, supabase });
 }

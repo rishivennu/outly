@@ -10,6 +10,24 @@ import { cn } from "@/lib/utils";
 import { Card, CardTitle, Pill, Tooltip } from "./ui";
 import { ServiceLogo, type Service } from "@/components/brand/ServiceLogo";
 
+const RAZORPAY_EVENTS = [
+  "order.paid",
+  "payment.captured",
+  "payment.failed",
+  "refund.processed",
+  "payment.dispute.created",
+  "payment.dispute.won",
+  "payment.dispute.lost",
+  "payment.dispute.closed",
+  "subscription.authenticated",
+  "subscription.activated",
+  "subscription.charged",
+  "subscription.cancelled",
+  "subscription.halted",
+  "subscription.completed",
+  "subscription.paused",
+] as const;
+
 export type Secret = { set: boolean; last4: string };
 type Pay = {
   provider: "mock" | "stripe" | "razorpay" | "paypal" | "youpi";
@@ -247,7 +265,17 @@ export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay;
                   <SecretField id="rz-sk" label="Key secret" saved={pay.razorpay.keySecret} value={ps["razorpay.keySecret"]} onChange={(v) => setPs((x) => ({ ...x, "razorpay.keySecret": v }))} placeholder="secret" />
                   <SecretField id="rz-wh" label="Webhook secret" saved={pay.razorpay.webhookSecret} value={ps["razorpay.webhookSecret"]} onChange={(v) => setPs((x) => ({ ...x, "razorpay.webhookSecret": v }))} placeholder="the secret you typed in Razorpay" />
                   <div className="sm:col-span-2">
-                    <p className="mb-2 text-[12.5px] text-muted-foreground">In Razorpay → Settings → Webhooks, add this URL with <code>order.paid</code> and <code>payment.failed</code>:</p>
+                    {/* 1386: a plan or pack only switches on from these server to server events, so every one must be ticked. */}
+                    <p className="mb-2 text-[12.5px] text-muted-foreground">
+                      In Razorpay → Settings → Webhooks, add this URL and tick every one of these events:{" "}
+                      {RAZORPAY_EVENTS.map((e, i) => (
+                        <span key={e}>
+                          {i ? ", " : ""}
+                          <code>{e}</code>
+                        </span>
+                      ))}
+                      .
+                    </p>
                     <CopyRow label="Razorpay" value={webhooks.razorpay} />
                   </div>
                 </div>

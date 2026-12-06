@@ -7,6 +7,7 @@ import { env } from "./env";
 import { mediaView, ownedPost, targetView } from "./services";
 import { approvalCurrent } from "./collab-core";
 import { assertPerk } from "./billing/entitlements";
+import { previewKey, type PreviewPart } from "./media/preview-core";
 
 export const REVIEW_TTL_MS = 7 * 24 * 3600 * 1000;
 
@@ -85,12 +86,21 @@ export async function reviewPackage(token: string) {
       hook: post.hook,
       story: post.story,
       scheduledAt: post.scheduledAt?.toISOString() ?? null,
-      media: await mediaView(post.media),
+      // R1387: token-scoped preview paths (app/api/review/[token]/media), so the page holds no storage link.
+      media: await mediaView(post.media, { review: token }),
       targets: post.targets.map(targetView),
     },
   };
 }
 export type ReviewPackage = NonNullable<Awaited<ReturnType<typeof reviewPackage>>>;
+
+/** R1387: the stored file a review link may show: its own post's media, nothing else. Null = no such link or file. */
+export async function reviewMediaKey(token: string, part: PreviewPart) {
+  const review = await findByToken(token);
+  if (!review) return null;
+  const post = await db.post.findUnique({ where: { id: review.postId }, select: { media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true } } } });
+  return post?.media ? previewKey(post.media, part) : null;
+}
 
 /**
  * Records the one decision this token carries. The update is conditional on the row still being

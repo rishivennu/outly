@@ -5,6 +5,7 @@ import { hasIntelligence } from "../intelligence/entitlements";
 import { HttpError } from "../http";
 import { mediaView, ownedMedia } from "../services";
 import { canReachMedia, reachableMedia } from "../media/reach";
+import { PREVIEW_TTL_S } from "../media/preview";
 import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, DEFAULT_SUBTITLE_RULES, findText, type Highlight, type Word } from "../captions/subtitle-engine";
 import { logLearning } from "../intelligence/learning";
@@ -272,8 +273,11 @@ export const clipView = (c: GeneratedClip, post: ClipPostView | null = null, x: 
   };
 };
 
-/** Signed URLs live this long (lib/services safeSignedUrl); the view says when, so a screen can refetch before. */
-const SIGNED_TTL_MS = 6 * 3600_000;
+/**
+ * R1387: the Clipper keeps direct signed links (its canvas reads them) that live MEDIA_PREVIEW_TTL_SEC; the view says
+ * when, so a screen can refetch before (components/clipper/view-core.ts refreshAt).
+ */
+const SIGNED_TTL_MS = PREVIEW_TTL_S * 1000;
 
 /** R1361: what a clip view carries besides its row: its render (fresh signed URLs), its moment and its words. */
 async function clipExtras(ownerId: string, clips: GeneratedClip[], jobCues?: Map<string, Cue[]>): Promise<Map<string, ClipExtra>> {
@@ -292,7 +296,7 @@ async function clipExtras(ownerId: string, clips: GeneratedClip[], jobCues?: Map
   const views = new Map(
     await Promise.all(
       media.map(async (m) => {
-        const v = await mediaView(m);
+        const v = await mediaView(m, { signed: true });
         return [m.id, { id: m.id, url: v.url, thumbnailUrl: v.thumbnailUrl, mimeType: m.mimeType, size: m.size, duration: m.duration, width: m.width, height: m.height, filename: m.originalFilename, urlExpiresAt: expires }] as const;
       }),
     ),
@@ -395,7 +399,7 @@ export interface JobDetail {
 export async function jobDetail(ownerId: string, id: string, opts: { transcript?: boolean } = {}): Promise<JobDetail> {
   const j = await ownedJob(ownerId, id);
   const [media, transcript, candidates, clips] = await Promise.all([
-    j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m) : null)) : null,
+    j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m, { signed: true }) : null)) : null,
     db.clipTranscript.findUnique({ where: { jobId: j.id }, select: { engine: true, language: true, wordCount: true, cues: true } }),
     db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50, include: { clip: { select: { id: true } } } }),
     db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" } }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 50 }),
@@ -934,7 +938,7 @@ async function renderedMedia(ownerId: string, clipId: string) {
 export async function clipDownload(ownerId: string, clipId: string) {
   const { c, m } = await renderedMedia(ownerId, clipId);
   const filename = m.originalFilename || `${c.id}.mp4`;
-  return { clip: clipView(c), media: { ...(await mediaView(m)), url: `/api/clipper/clips/${c.id}/download?file=1`, filename } };
+  return { clip: clipView(c), media: { ...(await mediaView(m, { signed: true })), url: `/api/clipper/clips/${c.id}/download?file=1`, filename } };
 }
 
 /** The rendered file's bytes as a stream, for the attachment download (no driver signs a Content-Disposition). */

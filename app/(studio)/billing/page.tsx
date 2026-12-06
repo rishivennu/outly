@@ -9,13 +9,13 @@ import { hasYearly, priceFor, yearlySaving } from "@/lib/billing/cycle";
 import { normalizeDisplay } from "@/lib/billing/display";
 import { formatMoney } from "@/lib/billing/money";
 import { stripe } from "@/lib/billing/providers";
-import { activeGateway, capturePaypal, completePayment, confirmYoupi, expireSubscriptions, failPayment } from "@/lib/billing/service";
+import { activeGateway, capturePaypal, completePayment, confirmYoupi, expireSubscriptions, failPayment, VERIFYING_HOLD_MS } from "@/lib/billing/service";
 import { BillingView, type ReturnNotice } from "@/components/billing/BillingView";
 import { paymentReceipt } from "@/lib/billing/receipt";
 import type { Receipt } from "@/lib/billing/receipt-core";
 import { captionUsage, entitlements, postUsage, replyUsage, storageUsage, uploadLimitBytes, xPostUsage } from "@/lib/billing/entitlements";
 import { legacyMeter, storageUsageFor } from "@/lib/storage/quota";
-import { accountMeter, billingStatus, historyRows, nextCharge, pickCurrent, type MeterView, type SubView } from "@/lib/billing/overview-core";
+import { accountMeter, billingStatus, historyRows, nextCharge, pickCurrent, type HeldSub, type MeterView, type SubView } from "@/lib/billing/overview-core";
 import { accessFor } from "@/lib/billing/access";
 import { GIFT_PROVIDERS, isGiftProvider, isPaidSub } from "@/lib/billing/access-core";
 import { betaConfig, myBetaCode } from "@/lib/beta";
@@ -91,8 +91,13 @@ async function receiptFor(userId: string, sp: Sp, cancelledId: string | null): P
   else if (sp.checkout === "paypal" && sp.token) id = (await db.payment.findFirst({ where: { provider: "paypal", providerRef: sp.token, userId }, select: { id: true } }))?.id ?? null;
   else if (sp.checkout === "youpi" && sp.p) id = sp.p.slice(0, 64);
   else if (sp.paid) id = (await db.invoice.findFirst({ where: { number: sp.paid.slice(0, 40), userId }, select: { paymentId: true } }))?.paymentId ?? null;
+  // 1386: a Razorpay payment still being confirmed keeps its slip on the page (a refresh or a second tab), for 24 h.
+  if (!id) id = (await verifyingPayment(userId))?.id ?? null;
   return id ? paymentReceipt(userId, id) : null;
 }
+
+const verifyingPayment = (userId: string) =>
+  db.payment.findFirst({ where: { userId, provider: "razorpay", status: "pending", verifyingAt: { gt: new Date(Date.now() - VERIFYING_HOLD_MS) } }, orderBy: { createdAt: "desc" }, select: { id: true } });
 
 export default async function BillingPage(props: { searchParams: Promise<Sp> }) {
   const searchParams = await props.searchParams;
@@ -117,14 +122,18 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
       cancelledId = pending.id;
     }
     notice = { tone: "info", text: "Checkout cancelled. You weren't charged." };
-  } else if (searchParams.paid) notice = { tone: "ok", text: `Payment received. Invoice ${searchParams.paid} is below and on its way to ${user.email}.` };
+  } else if (searchParams.paid) {
+    // 1386: a ?paid= link only says "received" for an invoice this person actually has.
+    const inv = await db.invoice.findFirst({ where: { number: searchParams.paid.slice(0, 40), userId: user.id }, select: { number: true } });
+    if (inv) notice = { tone: "ok", text: `Payment received. Invoice ${inv.number} is below and on its way to ${user.email}.` };
+  }
 
   const receipt = await receiptFor(user.id, searchParams, cancelledId).catch(() => null);
   const now = new Date();
   const aiqP = aiQuota(user.id).catch(() => null); // 1112: runs alongside the batch below
   const quotaP = storageUsageFor(user.id, now).catch((e) => (console.error("[billing] quota", e), null)); // R1209
   const clipsP = clipAllowance(user.id, now).catch((e) => (console.error("[billing] clips", e), null)); // R1366
-  const [plans, subs, invoices, gw, usage, display, replies, captions, upload, beta, betaCfg, founding, badges, storage, access, refund, ent, x, accounts, scheduled, seatsTaken, loose, lastEnded] = await Promise.all([
+  const [plans, subs, invoices, gw, usage, display, replies, captions, upload, beta, betaCfg, founding, badges, storage, access, refund, ent, x, accounts, scheduled, seatsTaken, loose, lastEnded, heldSub, verifying, me] = await Promise.all([
     listPlans(),
     db.subscription.findMany({ where: { userId: user.id, status: "active" }, include: { plan: true }, orderBy: { createdAt: "desc" } }),
     db.invoice.findMany({ where: { userId: user.id }, orderBy: { issuedAt: "desc" }, take: 50, include: { payment: { select: { status: true, planId: true, interval: true, purpose: true } }, creditNote: { select: { number: true } } } }),
@@ -150,6 +159,10 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
     // 1098: failed and UPI-pending payments have no invoice but belong in the history.
     db.payment.findMany({ where: { userId: user.id, status: { in: ["failed", "pending"] }, sample: false, invoice: null, createdAt: { gt: new Date(now.getTime() - 60 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 20 }),
     db.subscription.findFirst({ where: { userId: user.id, priceMinor: { gt: 0 }, provider: { notIn: [...GIFT_PROVIDERS] }, currentPeriodEnd: { lte: now, gt: new Date(now.getTime() - 60 * 86_400_000) } }, include: { plan: true }, orderBy: { currentPeriodEnd: "desc" } }),
+    // 1386: a plan on hold over a dispute, or one a refund or chargeback ended in the last 30 days.
+    db.subscription.findFirst({ where: { userId: user.id, OR: [{ status: "suspended" }, { status: "canceled", endReason: { in: ["refunded", "chargeback"] }, canceledAt: { gt: new Date(now.getTime() - 30 * 86_400_000) } }] }, include: { plan: { select: { name: true } } }, orderBy: { createdAt: "desc" } }),
+    verifyingPayment(user.id),
+    db.user.findUnique({ where: { id: user.id }, select: { suspendedAt: true } }),
   ]);
   // The plan card is about money: a paid subscription wins over a gift month running alongside it.
   // 1098: only one still in its period counts; a lapsed one (no cancel, no renewal) shows as Expired instead.
@@ -279,7 +292,8 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   const currentView: SubView | null = sub
     ? { planSlug: sub.plan.slug, planName: sub.plan.name, priceMinor: sub.priceMinor, currency: sub.currency, interval: sub.interval, periodEnd: sub.currentPeriodEnd.toISOString(), cancelAtPeriodEnd: sub.cancelAtPeriodEnd, pausedUntil: sub.pausedUntil && sub.pausedUntil > now ? sub.pausedUntil.toISOString() : null, provider: sub.provider, autoRenew: sub.autoRenew, gift: !isPaidSub(sub) }
     : null;
-  const status = billingStatus({ current: currentView, grant: extra ? { planName: extra.planName, endsAt: extra.endsAt } : null, ended }, now);
+  const held: HeldSub | null = heldSub ? { kind: heldSub.status === "suspended" ? "suspended" : "refunded", planName: heldSub.plan.name, at: (heldSub.canceledAt ?? heldSub.createdAt).toISOString() } : null;
+  const status = billingStatus({ current: currentView, grant: extra ? { planName: extra.planName, endsAt: extra.endsAt } : null, ended, held, verifying: !!verifying, accountHeld: !!me?.suspendedAt }, now);
 
   // 1098: the usage grid, in the plan's own terms. Unlimited = no bar; not on the plan = "Not included".
   const acc = accountMeter(ent, accounts);

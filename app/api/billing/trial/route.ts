@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { json, route } from "@/lib/http";
+import { assertNotSuspended } from "@/lib/billing/access";
 import { cancelTrial, startTrial, trialState, type TrialRefusal } from "@/lib/subscriptions/trial";
 
 const Body = z.object({ action: z.enum(["start", "cancel"]), source: z.enum(["billing", "welcome"]).optional() }).strict();
@@ -25,6 +26,7 @@ export const POST = route(
       revalidatePath("/billing");
       return json({ ok: true, trial: (await trialState(user.id)).trial });
     }
+    await assertNotSuspended(user.id); // R1388b: cancelling a trial stays open, starting one does not
     const r = await startTrial({ userId: user.id, req, source: body.source ?? "billing" });
     if (!r.ok) {
       const m = REFUSAL[r.reason];

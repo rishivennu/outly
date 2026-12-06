@@ -247,15 +247,27 @@ async function rzpGet(cfg: PaymentConfig, path: string) {
   if (!r.ok) throw new Error(j?.error?.description ?? `Razorpay ${r.status}`);
   return j;
 }
+/** Razorpay's per-order capture settings: captured within 12 minutes of authorization; uncaptured money is refunded. */
+const AUTO_CAPTURE = { capture: "automatic", capture_options: { automatic_expiry_period: 12, manual_expiry_period: 7200, refund_speed: "normal" } };
+
 export const razorpay = {
   async start(cfg: PaymentConfig, a: StartArgs): Promise<CheckoutStart> {
-    const r = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: { authorization: basic(cfg), "content-type": "application/json" },
-      body: JSON.stringify({ amount: a.amountMinor, currency: a.currency, receipt: a.paymentId.slice(0, 40), notes: { paymentId: a.paymentId } }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const j: any = await r.json().catch(() => ({}));
+    const order = (capture: boolean) =>
+      fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: { authorization: basic(cfg), "content-type": "application/json" },
+        body: JSON.stringify({ amount: a.amountMinor, currency: a.currency, receipt: a.paymentId.slice(0, 40), notes: { paymentId: a.paymentId }, ...(capture ? { payment: AUTO_CAPTURE } : {}) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    // R1386: ask for automatic capture on the order itself, whatever the dashboard says (an authorized payment
+    // never switches a plan on). An account that refuses the option still gets its order; reconcileRazorpay
+    // captures what is left authorized.
+    let r = await order(true);
+    let j: any = await r.json().catch(() => ({}));
+    if (r.status === 400 && /capture/i.test(String(j?.error?.description ?? ""))) {
+      r = await order(false);
+      j = await r.json().catch(() => ({}));
+    }
     if (!r.ok) throw new Error(j?.error?.description ?? `Razorpay ${r.status}`);
     return { kind: "razorpay", orderId: j.id, keyId: cfg.razorpay.keyId, amount: a.amountMinor, currency: a.currency, name: a.user.name, email: a.user.email, description: `Outlly ${a.planName}`, providerRef: j.id, ...(a.customerId ? { customerId: a.customerId } : {}) };
   },
@@ -317,6 +329,17 @@ export const razorpay = {
   /** 1098: read-only lookups for the Billing page's payment method card. */
   async fetchSubscription(cfg: PaymentConfig, subId: string): Promise<{ status?: string; payment_method?: string; charge_at?: number; short_url?: string } | null> {
     return rzpGet(cfg, `/v1/subscriptions/${encodeURIComponent(subId)}`);
+  },
+  /** R1386: an order and every payment attempted on it, read with the server key (never from the browser). */
+  async orderWithPayments(cfg: PaymentConfig, orderId: string): Promise<{ order: any | null; payments: any[] }> {
+    const order = await rzpGet(cfg, `/v1/orders/${encodeURIComponent(orderId)}`);
+    if (!order) return { order: null, payments: [] };
+    const list = await rzpGet(cfg, `/v1/orders/${encodeURIComponent(orderId)}/payments`);
+    return { order, payments: Array.isArray(list?.items) ? list.items : [] };
+  },
+  /** R1386: capture an authorized payment for exactly the amount and currency on our payment row. */
+  async capture(cfg: PaymentConfig, paymentId: string, amountMinor: number, currency: string): Promise<any> {
+    return rzp(cfg, `/v1/payments/${encodeURIComponent(paymentId)}/capture`, { amount: amountMinor, currency });
   },
   /** The captured payment behind one of our refs: an order (checkout) or a payment id (renewal charge), card expanded. */
   async paymentFor(cfg: PaymentConfig, ref: string): Promise<any | null> {

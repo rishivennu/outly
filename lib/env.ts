@@ -40,6 +40,10 @@ const schema = z.object({
   UPLOAD_PART_MB: z.coerce.number().int().min(5).max(100).default(16),
   /** R1193: how long a presigned part or file URL stays valid, in seconds. The browser signs again when one runs out. */
   UPLOAD_URL_TTL_SEC: z.coerce.number().int().min(60).max(21_600).default(900),
+  /** R1387: seconds a signed preview link (an image or video shown in the studio) stays valid. Each load signs a new one. */
+  MEDIA_PREVIEW_TTL_SEC: z.coerce.number().int().min(60).max(3600).default(900),
+  /** R1387: the Outlly app's players have no session cookie, so they still get direct signed links, valid this long. */
+  MEDIA_NATIVE_URL_TTL_SEC: z.coerce.number().int().min(60).max(21_600).default(21_600),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().max(4096).default(500),
   FFMPEG_PATH: z.string().optional().default(""),
   FFPROBE_PATH: z.string().optional().default(""),

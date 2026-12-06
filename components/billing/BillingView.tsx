@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
 import { Pip } from "@/components/brand/Pip";
-import { api } from "@/lib/client/api";
+import { api, type ApiError } from "@/lib/client/api";
 import { formatMoney, intervalLabel, planFeatures, priceLabel, type PublicPlan } from "@/lib/billing/money";
 import type { CurrencySource } from "@/lib/billing/currency";
 import { CycleSwitch } from "./CycleSwitch";
@@ -36,6 +36,7 @@ import { TidelineCta } from "./TidelineCta";
 import { tideFor } from "@/lib/billing/tide-core";
 import { checkoutSummary, offerLine, type BudgetView, type QuoteView, type TrialView } from "./offer-core";
 import { track } from "@/lib/analytics/track";
+import { SUPPORT_EMAIL } from "@/lib/support";
 
 export type ReturnNotice = { tone: "ok" | "info" | "error"; text: string };
 type Current = { planSlug: string; planName: string; priceMinor: number; currency: string; interval: string; periodEnd: string; cancelAtPeriodEnd: boolean; pausedUntil?: string | null; provider?: string; autoRenew?: boolean } | null;
@@ -151,12 +152,14 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
         prefill: { name: r.name, email: r.email }, theme: { color: "#9ff218" },
         // 1118: with a customer, Checkout lists this person's saved cards; remember_customer lets it offer to save a new one.
         ...(r.customerId ? { customer_id: r.customerId, remember_customer: saveCard } : {}),
+        // 1386: the popup's callback only starts verification; the slip shows what the server has confirmed.
         handler: async (resp: any) => {
           try {
-            const v = await api<{ ok: boolean; invoice?: string }>("/api/billing/razorpay/verify", { method: "POST", json: { paymentId: r.paymentId, ...resp } });
-            router.replace(`/billing?paid=${v.invoice ?? ""}`);
+            await api("/api/billing/razorpay/verify", { method: "POST", json: { paymentId: r.paymentId, ...resp } });
             router.refresh();
           } catch (e) { setNotice({ tone: "error", text: (e as Error).message }); }
+          await showReceipt(r.paymentId);
+          setBusy(null);
         },
         modal: { ondismiss: () => setBusy(null) },
       });
@@ -170,7 +173,13 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
       });
       rz.open();
     } catch (e) {
-      setNotice({ tone: "error", text: (e as Error).message });
+      // 1386: a payment still being confirmed (or just confirmed) shows its slip instead of a second checkout.
+      const err = e as ApiError;
+      const held = (err.code === "PAYMENT_VERIFYING" || err.code === "PAYMENT_CONFIRMED") && typeof err.data?.paymentId === "string" ? err.data.paymentId : null;
+      if (held) {
+        await showReceipt(held);
+        if (err.code === "PAYMENT_CONFIRMED") router.refresh();
+      } else setNotice({ tone: "error", text: err.message });
       setBusy(null);
     }
   }
@@ -206,7 +215,7 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
   };
   const s = props.status;
   const due = props.nextCharge ?? s.date;
-  const dueLabel = props.nextCharge ? "Next billing date" : s.key === "paused" ? "Resumes" : s.key === "cancelled" ? "Ends on" : s.key === "expired" ? "Ended on" : s.key === "renewing" ? "Renewal due" : s.key === "gift" ? "Free access until" : paid ? "Paid through" : "Next billing date";
+  const dueLabel = props.nextCharge ? "Next billing date" : s.key === "paused" ? "Resumes" : s.key === "cancelled" ? "Ends on" : s.key === "expired" || s.key === "refunded" ? "Ended on" : s.key === "renewing" ? "Renewal due" : s.key === "gift" ? "Free access until" : paid ? "Paid through" : "Next billing date";
   const planName = current ? current.planName : props.access ? props.access.planName : props.ended ? props.ended.planName : "Free";
   // R1398: the closing call to action, only on plain Free and only when a Free limit is at least half used.
   const tide = !current && !props.access ? tideFor(props.meters) : null;
@@ -286,14 +295,22 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
             </div>
           </dl>
           <p className="mt-4 text-sm text-muted-foreground">
-            {!current
-              ? props.ended
-                ? s.key === "renewing"
-                  ? <>Your {props.ended.planName} renewal is being processed. This usually clears within a day; you'll get the invoice by email.</>
-                  : <>Your {props.ended.planName} plan ended on <b className="text-foreground">{day(props.ended.endedAt)}</b>. You're on Free limits now; your posts and media are safe. Pick a plan to continue.</>
-                : props.access
-                  ? <>Paid plan features are on until <b className="text-foreground">{day(props.access.endsAt)}</b>, then you move to Free. No card needed.</>
-                  : "No card on file. Upgrade any time; you'll get an invoice by email straight away."
+            {s.hold === "account"
+              ? <>Your account is on hold, so Free limits apply for now; your posts and media are safe. To restore it, write to <a className="font-medium text-foreground underline underline-offset-2" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>
+              : !current
+              ? s.key === "suspended"
+                ? <>Your {s.planName} plan is on hold while your bank reviews a dispute on its payment. Free limits apply until it's settled; your posts and media are safe. Questions? Write to <a className="font-medium text-foreground underline underline-offset-2" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>
+                : s.key === "pending"
+                  ? <>We're verifying your last payment. Your plan switches on as soon as it's confirmed, so you don't need to pay again.</>
+                  : s.key === "refunded"
+                    ? <>Your {s.planName} payment was refunded, so that plan has ended. You're on Free limits now; your posts and media are safe.</>
+                    : props.ended
+                      ? s.key === "renewing"
+                        ? <>Your {props.ended.planName} renewal is being processed. This usually clears within a day; you'll get the invoice by email.</>
+                        : <>Your {props.ended.planName} plan ended on <b className="text-foreground">{day(props.ended.endedAt)}</b>. You're on Free limits now; your posts and media are safe. Pick a plan to continue.</>
+                      : props.access
+                        ? <>Paid plan features are on until <b className="text-foreground">{day(props.access.endsAt)}</b>, then you move to Free. No card needed.</>
+                        : "No card on file. Upgrade any time; you'll get an invoice by email straight away."
               : current.pausedUntil ? <>Paused until <b className="text-foreground">{day(current.pausedUntil)}</b>. Free limits apply until then, and your paid days run again after, to <b className="text-foreground">{day(current.periodEnd)}</b>.</>
               : current.cancelAtPeriodEnd ? <>Ends on <b className="text-foreground">{day(current.periodEnd)}</b>, then you move to Free. Nothing else will be charged.</>
               : current.priceMinor <= 0 ? <>Free access runs until <b className="text-foreground">{day(current.periodEnd)}</b>. Nothing is charged.</>

@@ -748,7 +748,7 @@ describe("R1373 the lock on lists and side doors", () => {
   test("these readers go through the lock", () => {
     const jobs = read("lib/clipper/jobs.ts");
     expect(jobs).toContain(".then((rows) => reachableMedia(ownerId, rows)) : [],");
-    expect(jobs).toContain(".then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m) : null)) : null,");
+    expect(jobs).toContain(".then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m, { signed: true }) : null)) : null,"); // R1387: the Clipper keeps direct signed links
     expect(jobs).toContain('if (!m || m.deletedAt || !(await canReachMedia(ownerId, m))) throw new HttpError(404, "The rendered file is gone. Render the clip again.", "NO_MEDIA");');
     expect(read("lib/clipper/publish.ts")).toContain('canReachMedia(ownerId, m))) throw new HttpError(404, "The rendered file is gone. Export the clip again.", "NO_MEDIA");');
     expect(read("lib/storage/manager.ts")).toContain("const [media, scope] = await Promise.all([reachableMedia(userId, every), requestScope(userId)]);");

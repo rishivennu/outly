@@ -1,4 +1,6 @@
 "use client";
+import { directSrc } from "@/lib/client/media-src";
+
 /** Reads real metadata and a poster frame from a local file, entirely in the browser. */
 export function readVideo(url: string): Promise<{ duration: number; width: number; height: number; poster: Blob | null }> {
   return new Promise((resolve, reject) => {
@@ -97,6 +99,7 @@ export function laterPosterTime(duration: number, now: number): number | null {
  * unreadable video gives none. Stops early on `signal`.
  */
 export async function readFrames(url: string, count = 4, signal?: AbortSignal): Promise<{ frames: string[]; duration: number }> {
+  const src = await directSrc(url, signal); // R1387: a canvas needs the signed link itself, not the preview path
   const v = document.createElement("video");
   v.muted = true;
   v.playsInline = true;
@@ -117,7 +120,7 @@ export async function readFrames(url: string, count = 4, signal?: AbortSignal): 
       v.addEventListener("error", onErr, { once: true });
     });
   const meta = once("loadedmetadata", 15_000);
-  v.src = url;
+  v.src = src;
   if (!(await meta) || !Number.isFinite(v.duration) || v.duration <= 0) return { frames: [], duration: 0 };
   const d = v.duration;
   const n = d < 2 ? 1 : d < 6 ? Math.min(count, 2) : count;

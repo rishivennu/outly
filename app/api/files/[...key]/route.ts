@@ -20,7 +20,8 @@ export async function GET(req: NextRequest, props: { params: Promise<{ key: stri
   const st = await storage.stat(key).catch(() => null);
   if (!st) return new NextResponse("Not found", { status: 404 });
   const type = TYPES[key.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
-  const headers: Record<string, string> = { "content-type": type, "accept-ranges": "bytes", "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" };
+  const headers: Record<string, string> = { "content-type": type, "accept-ranges": "bytes", "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+  // R1387: no-store, so a signed link that has lapsed is never answered from a cache.
   // A file opened straight from this origin must never run script (an SVG can carry <script>).
   headers["content-security-policy"] = "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox";
 

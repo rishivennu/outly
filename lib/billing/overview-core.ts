@@ -22,9 +22,11 @@ export type SubView = {
 export type EndedSub = { planName: string; endedAt: string; autoRenew: boolean };
 export type GrantView = { planName: string; endsAt: string };
 
-export type StatusKey = "active" | "cancelled" | "paused" | "expired" | "renewing" | "gift" | "free";
+export type StatusKey = "active" | "cancelled" | "paused" | "expired" | "renewing" | "gift" | "free" | "pending" | "refunded" | "suspended";
 export type StatusTone = "ok" | "warn" | "info" | "bad" | "muted";
-export type BillingStatus = { key: StatusKey; label: string; tone: StatusTone; date: string | null; dateLabel: string | null };
+export type BillingStatus = { key: StatusKey; label: string; tone: StatusTone; date: string | null; dateLabel: string | null; planName?: string; hold?: "account" };
+/** 1386: a plan on hold over a dispute, or one that ended because its payment was refunded or charged back. */
+export type HeldSub = { kind: "suspended" | "refunded"; planName: string; at: string };
 
 /** A renewal charge lands at the period end; the gateway's webhook can trail it. This long, we say "processing". */
 export const RENEWAL_GRACE_MS = 3 * 86_400_000;
@@ -33,15 +35,23 @@ export const RENEWAL_GRACE_MS = 3 * 86_400_000;
  * One word for where the subscription stands. Outlly has no trial: a beta code, referral month or admin grant
  * is "Free access". A paid period that ran out (status still active, end in the past) is "Expired".
  */
-export function billingStatus(a: { current: SubView | null; grant?: GrantView | null; ended?: EndedSub | null }, now = new Date()): BillingStatus {
+export function billingStatus(a: { current: SubView | null; grant?: GrantView | null; ended?: EndedSub | null; held?: HeldSub | null; verifying?: boolean; accountHeld?: boolean }, now = new Date()): BillingStatus {
   const c = a.current;
+  // R1388b: an account the team put on hold has no paid access, whatever its subscription row still says.
+  if (a.accountHeld) {
+    const planName = c?.planName ?? a.held?.planName;
+    return { key: "suspended", label: "On hold", tone: "bad", date: null, dateLabel: null, hold: "account", ...(planName ? { planName } : {}) };
+  }
   if (c && !c.gift) {
     if (c.pausedUntil && new Date(c.pausedUntil) > now) return { key: "paused", label: "Paused", tone: "warn", date: c.pausedUntil, dateLabel: "Resumes" };
     if (c.cancelAtPeriodEnd) return { key: "cancelled", label: "Cancelled", tone: "warn", date: c.periodEnd, dateLabel: "Ends" };
     return { key: "active", label: "Active", tone: "ok", date: c.periodEnd, dateLabel: c.autoRenew ? "Renews" : "Paid through" };
   }
+  if (a.held?.kind === "suspended") return { key: "suspended", label: "On hold", tone: "bad", date: null, dateLabel: null, planName: a.held.planName };
+  if (a.verifying) return { key: "pending", label: "Verifying payment", tone: "info", date: null, dateLabel: null };
   if (c) return { key: "gift", label: "Free access", tone: "info", date: c.periodEnd, dateLabel: "Until" };
   if (a.grant) return { key: "gift", label: "Free access", tone: "info", date: a.grant.endsAt, dateLabel: "Until" };
+  if (a.held?.kind === "refunded") return { key: "refunded", label: "Refunded", tone: "muted", date: a.held.at, dateLabel: "Ended", planName: a.held.planName };
   if (a.ended) {
     const since = now.getTime() - new Date(a.ended.endedAt).getTime();
     if (a.ended.autoRenew && since >= 0 && since < RENEWAL_GRACE_MS) return { key: "renewing", label: "Renewal processing", tone: "info", date: a.ended.endedAt, dateLabel: "Due" };

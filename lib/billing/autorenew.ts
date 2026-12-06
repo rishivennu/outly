@@ -15,6 +15,7 @@ import { reminderDue, reminderKey, renewedEnd } from "./renewal-core";
 import { onPaymentSucceeded } from "../subscriptions/lifecycle";
 import { paymentKeyFromRazorpay } from "../subscriptions/keys";
 import { bookRazorpayFee } from "../costs/fees";
+import { renewalVerdict } from "./razorpay-verify-core";
 
 /**
  * 1096 auto-renew. Off by default for everyone; the customer turns it on in Billing.
@@ -157,8 +158,10 @@ export async function dropMandates(subIds: string[]) {
  * 1098: a charge on a mandate that is no longer the plan's (stopped, replaced, a cancel that didn't reach
  * Razorpay) is still money taken: it is recorded and invoiced, never extends the plan or turns auto-renew
  * back on, and is flagged for a refund. `hint` = the subscription id we put in the mandate's notes.
+ * R1386: `status` is the gateway's own payment status. When it is given (the webhook), the charge must be captured
+ * at the subscription's price and currency; anything else never extends the plan.
  */
-export async function renewFromCharge(providerSubId: string, charge: { id: string; amount: number; currency: string; paymentKey?: string | null }, now = new Date(), hint?: string | null) {
+export async function renewFromCharge(providerSubId: string, charge: { id: string; amount: number; currency: string; paymentKey?: string | null; status?: string }, now = new Date(), hint?: string | null) {
   const inc = { plan: true, user: { select: { name: true } } } as const;
   let s = await db.subscription.findUnique({ where: { providerSubId }, include: inc });
   let stray = false;
@@ -172,14 +175,21 @@ export async function renewFromCharge(providerSubId: string, charge: { id: strin
     await adminEvent("payment_review", "Razorpay charged a mandate Outlly doesn't know", `${formatMoney(charge.amount, charge.currency)} on ${providerSubId} (payment ${charge.id}). Refund it in Razorpay.`, "/admin/payments");
     return null;
   }
-  if (s.status === "canceled") stray = true;
+  if (s.status === "canceled" || s.status === "suspended") stray = true;
   if (await db.payment.findFirst({ where: { provider: "razorpay", providerRef: charge.id }, select: { id: true } })) return null;
+  const check = charge.status === undefined ? null : renewalVerdict(s, { amount: charge.amount, currency: charge.currency, status: charge.status });
+  if (check && !check.ok && charge.status !== "captured") {
+    await adminEvent("payment_review", "A Razorpay renewal charge that isn't captured", `${formatMoney(charge.amount, charge.currency)} on ${providerSubId} (payment ${charge.id}): ${check.reason}. The plan was not extended.`, "/admin/payments");
+    return null;
+  }
+  const mismatch = !stray && check && !check.ok ? check.reason : null; // a stopped mandate keeps its own message
+  if (mismatch) stray = true;
   const end = stray ? s.currentPeriodEnd : renewedEnd(s.currentPeriodEnd, s.interval, now);
   const sub = s;
   let paymentId: string;
   try {
     paymentId = await db.$transaction(async (tx) => {
-      const p = await tx.payment.create({ data: { userId: sub.userId, subscriptionId: sub.id, planId: sub.planId, amountMinor: charge.amount, currency: charge.currency, interval: sub.interval, provider: "razorpay", providerRef: charge.id, status: "succeeded", purpose: "renewal", ...(sub.priceTier !== "legacy" ? { priceTier: sub.priceTier } : {}) } });
+      const p = await tx.payment.create({ data: { userId: sub.userId, subscriptionId: sub.id, planId: sub.planId, amountMinor: charge.amount, currency: charge.currency, interval: sub.interval, provider: "razorpay", providerRef: charge.id, gatewayPaymentId: charge.id, confirmedVia: "webhook", status: "succeeded", purpose: "renewal", ...(sub.priceTier !== "legacy" ? { priceTier: sub.priceTier } : {}) } });
       if (!stray) await tx.subscription.update({ where: { id: sub.id }, data: { currentPeriodStart: s.currentPeriodEnd < now ? now : s.currentPeriodEnd, currentPeriodEnd: end, status: "active", autoRenew: true, cancelAtPeriodEnd: false } });
       return p.id;
     });
@@ -188,6 +198,10 @@ export async function renewFromCharge(providerSubId: string, charge: { id: strin
     throw e;
   }
   await issueInvoice(paymentId).catch((e) => console.error("[autorenew] invoice", paymentId, e));
+  if (mismatch) {
+    await adminEvent("payment_review", `Check ${s.user.name}'s renewal: ${mismatch}`, `${formatMoney(charge.amount, charge.currency)} on ${providerSubId}. Their plan was not extended. Refund it, or extend the plan by hand if the amount is right.`, "/admin/payments");
+    return { paymentId, currentPeriodEnd: end, stray: true };
+  }
   if (stray) {
     await adminEvent("payment_review", `Refund ${s.user.name}: charged on a stopped mandate`, `${formatMoney(charge.amount, charge.currency)} on ${providerSubId}. Their plan was not extended. Refund this payment.`, "/admin/payments");
     return { paymentId, currentPeriodEnd: end, stray: true };
@@ -210,7 +224,7 @@ export async function onRazorpaySubscription(ev: { event?: string; payload?: any
   else if (kind === "subscription.charged") {
     const pay = ev.payload?.payment?.entity;
     if (pay?.id) {
-      await renewFromCharge(sub.id, { id: pay.id, amount: Number(pay.amount), currency: String(pay.currency ?? "INR"), paymentKey: paymentKeyFromRazorpay(pay) }, new Date(), typeof sub.notes?.subscriptionId === "string" ? sub.notes.subscriptionId : null);
+      await renewFromCharge(sub.id, { id: pay.id, amount: Number(pay.amount), currency: String(pay.currency ?? "INR"), paymentKey: paymentKeyFromRazorpay(pay), status: String(pay.status ?? "") }, new Date(), typeof sub.notes?.subscriptionId === "string" ? sub.notes.subscriptionId : null);
       // R1331: Razorpay charged its fee whether or not the mandate was ours to honour; book it once against the payer.
       const payer = await db.payment.findFirst({ where: { provider: "razorpay", providerRef: pay.id }, select: { userId: true } });
       await bookRazorpayFee(pay, payer?.userId ?? null, "renewal");

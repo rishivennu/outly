@@ -2,7 +2,6 @@ import "server-only";
 import type { Media, Post, PostMedia, PostTarget, ReviewRequest, SocialAccount } from "@prisma/client";
 import { db } from "./db";
 import { HttpError } from "./http";
-import { storage } from "./storage";
 import { isPlatform, PLATFORMS, REMOVAL, STOPPABLE, type Platform, type RemoveMode } from "./domain";
 import { enqueue } from "./queue";
 import { spendPost, spendXPosts } from "./billing/entitlements";
@@ -16,28 +15,18 @@ import { canReachMedia } from "./media/reach";
 import { pickAccount, type Scope } from "./profiles-core";
 import { approvalCurrent } from "./collab-core";
 import { lifecycleOf, type VerifyState } from "./posts/lifecycle";
+import { coverPreviewUrl, previewUrl, type PreviewOpts } from "./media/preview";
 
 /* ---------- client-safe shapes (no tokens, no storage keys) ---------- */
 
 export type MediaView = Awaited<ReturnType<typeof mediaView>>;
-/** A missing or unreachable object should show a placeholder, not crash the page. */
-export async function safeSignedUrl(key: string) {
-  try {
-    return await storage.signedUrl(key, 6 * 3600);
-  } catch (e) {
-    console.warn(`[media] no signed URL for ${key}: ${(e as Error).message}`);
-    return null;
-  }
-}
 
-export async function mediaView(m: Media) {
-  // both signatures in parallel (and batched with every other view on the page)
-  const [url, thumbnailUrl] = await Promise.all([
-    m.storageKey.startsWith("sample/") ? null : safeSignedUrl(m.storageKey),
-    m.thumbnailKey ? (m.thumbnailKey.startsWith("/") ? m.thumbnailKey : safeSignedUrl(m.thumbnailKey)) : null,
-  ]);
+/** R1387: `url` and `thumbnailUrl` are preview paths on the web (lib/media/preview.ts); `opts.signed` gives direct links. */
+export async function mediaView(m: Media, opts: PreviewOpts = {}) {
   // 1131: a photo is its own thumbnail (no second file to keep or clean up).
   const image = m.mimeType.startsWith("image/");
+  // both in parallel (and, for direct links, batched with every other view on the page)
+  const [url, thumbnailUrl] = await Promise.all([previewUrl(m, "file", opts), m.thumbnailKey ? previewUrl(m, "thumb", opts) : null]);
   return {
     id: m.id,
     filename: m.originalFilename,
@@ -126,7 +115,7 @@ export async function postView(p: Post & { targets: PostTarget[]; media: Media; 
     /** 1131: the slides in order (empty for a video post, or when the loader didn't include them). */
     items: p.items ? await Promise.all([...p.items].sort((a, b) => a.position - b.position).map(async (i) => ({ ...(await mediaView(i.media)), altText: i.altText }))) : [],
     /** 1083: the creator's own cover image, if they added one. */
-    coverUrl: p.coverKey ? await safeSignedUrl(p.coverKey) : null,
+    coverUrl: await coverPreviewUrl(p.id, p.coverKey),
     targets: [...p.targets].sort((a, b) => PLATFORMS.indexOf(a.platform as Platform) - PLATFORMS.indexOf(b.platform as Platform)).map(targetView),
   };
 }

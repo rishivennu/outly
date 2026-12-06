@@ -17,6 +17,7 @@ export async function paymentReceipt(userId: string, paymentId: string, opts: { 
   }
   return {
     paymentId: p.id,
+    kind: p.purpose === "topup" ? "topup" : "plan",
     state,
     amountMinor: p.amountMinor,
     currency: p.currency,

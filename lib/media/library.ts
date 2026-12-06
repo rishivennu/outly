@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { HttpError } from "../http";
-import { safeSignedUrl } from "../services";
+import { previewUrl } from "./preview";
 import { mediaBytes } from "../storage/quota";
 import { checkPerkOn, entitlements } from "../billing/entitlements";
 import { hasPerk } from "../billing/plan-rules";
@@ -72,7 +72,7 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
     page.map(async (m) => {
       const image = m.mimeType.startsWith("image/");
       // A photo is its own thumbnail (1131). A video without one shows an icon rather than loading the whole file.
-      const thumb = m.thumbnailKey ? (m.thumbnailKey.startsWith("/") ? m.thumbnailKey : await safeSignedUrl(m.thumbnailKey)) : image ? await safeSignedUrl(m.storageKey) : null;
+      const thumb = await previewUrl(m, "thumb");
       return {
         id: m.id,
         name: m.originalFilename,

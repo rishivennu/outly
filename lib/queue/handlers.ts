@@ -47,6 +47,8 @@ const MAX_UPLOAD_RESTARTS = 3;
 const UPLOAD_HEARTBEAT_MS = 60_000;
 /** The sweeper refreshes tokens that expire within this window (was 24 h, so 1-hour YouTube tokens refreshed every minute). */
 export const REFRESH_WINDOW_MS = 30 * 60_000;
+/** R1387: the platforms fetch the file on their own schedule, so publishing keeps a longer link than any preview. */
+export const PUBLISH_URL_TTL_S = 6 * 3600;
 
 export async function runJob<N extends JobName>(name: N, data: JobPayloads[N]): Promise<void> {
   await loadKeys();
@@ -168,7 +170,7 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     width: m.width,
     height: m.height,
     altText: altText ?? null,
-    publicUrl: async () => absolute(await storage.signedUrl(m.storageKey, 6 * 3600)),
+    publicUrl: async () => absolute(await storage.signedUrl(m.storageKey, PUBLISH_URL_TTL_S)),
     open: async () => storage.read(m.storageKey),
     readAll: () => readKey(m.storageKey),
   });
@@ -183,7 +185,7 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     content: { title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags },
     // 1083: Instagram and LinkedIn take the cover with the upload; YouTube and Facebook get it once live (SET_COVER).
     cover: coverKey && supportsCover(t.platform) && !COVER_AFTER_LIVE.includes(t.platform)
-      ? { url: async () => absolute(await storage.signedUrl(coverKey, 6 * 3600)), bytes: () => readKey(coverKey) }
+      ? { url: async () => absolute(await storage.signedUrl(coverKey, PUBLISH_URL_TTL_S)), bytes: () => readKey(coverKey) }
       : null,
     noteCover: async (error: string | null) => {
       await db.postTarget.update({ where: { id: t.id }, data: error ? { coverError: error, coverSetAt: null } : { coverSetAt: new Date(), coverError: null } });

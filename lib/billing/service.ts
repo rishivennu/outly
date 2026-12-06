@@ -33,6 +33,11 @@ import { hashKey } from "../subscriptions/keys";
 import { quoteDetailed, type Quote } from "../subscriptions/eligibility";
 import { onChargeback, onPaymentSucceeded, onRefunded, onSubscriptionCanceled } from "../subscriptions/lifecycle";
 import { track } from "../analytics/activity";
+import { notePaymentKey } from "../subscriptions/lifecycle";
+import { paymentKeyFromRazorpay } from "../subscriptions/keys";
+import { bookRazorpayFee } from "../costs/fees";
+import { verdictForRazorpay } from "./razorpay-verify-core";
+import { claimEvent, settleEvent } from "./gateway-events";
 
 /** Which gateway serves checkout right now. Falls back to mock if the chosen one is missing keys, and says so. */
 export async function activeGateway() {
@@ -124,6 +129,7 @@ export async function startCheckout(userId: string, planSlug: string, wanted?: C
   const plan = await db.plan.findUnique({ where: { slug: planSlug } });
   if (!plan || plan.state !== "available") throw new HttpError(404, "That plan isn't available right now.", "PLAN_UNAVAILABLE");
   if (plan.priceMinor <= 0) throw new HttpError(400, "That plan is free, there's nothing to pay.", "FREE_PLAN");
+  await refuseWhileVerifying(userId, "plan");
   const display = normalizeDisplay(await getConfig("pricing"));
   const want: Cycle = cycle === "year" && (plan.interval === "year" || hasYearly(plan, display.yearly)) ? "year" : plan.interval === "year" ? "year" : "month";
   // Same plan on the other cycle (monthly -> yearly) is a real change, so only the exact same plan + cycle is refused.
@@ -180,6 +186,25 @@ export async function startCheckout(userId: string, planSlug: string, wanted?: C
   return { ...start, paymentId: payment.id };
 }
 
+/** R1386: how long a payment the checkout reported as paid holds off a second checkout while Razorpay confirms it. */
+export const VERIFYING_HOLD_MS = 24 * 3_600_000;
+
+/**
+ * R1386: Checkout.js said this person paid and the server is still waiting for Razorpay to confirm it. Starting a
+ * second payment now is how buyers get charged twice, so we ask Razorpay first and otherwise point at that payment.
+ */
+async function refuseWhileVerifying(userId: string, kind: "plan" | "topup") {
+  const v = await db.payment.findFirst({
+    where: { userId, provider: "razorpay", status: "pending", verifyingAt: { gt: new Date(Date.now() - VERIFYING_HOLD_MS) }, purpose: kind === "topup" ? "topup" : { not: "topup" } },
+    orderBy: { verifyingAt: "desc" },
+    select: { id: true },
+  });
+  if (!v) return;
+  const r = await reconcileRazorpay(v.id).catch((e) => (console.error("[billing] reconcile", (e as Error).message), "pending" as const));
+  if (r === "paid") throw new HttpError(409, "Your last payment just went through. Its receipt is on this page.", "PAYMENT_CONFIRMED", { paymentId: v.id });
+  throw new HttpError(409, "We're still confirming your last payment. You don't need to pay again.", "PAYMENT_VERIFYING", { paymentId: v.id });
+}
+
 /** 1096: the packs on sale, and whether this person may buy them. */
 export async function topUpOffer(userId: string) {
   const cfg = normalizeTopups(await getConfig("topups"));
@@ -197,6 +222,7 @@ export async function startTopUp(userId: string, packId: string, wanted?: Curren
   const pack = offer.cfg.packs.find((p) => p.id === packId);
   const block = packBlock(offer.cfg, pack, offer.planSlug, offer.paid, offer.limits);
   if (block || !pack) throw new HttpError(409, block ?? "That pack isn't on sale.", "TOPUP_UNAVAILABLE");
+  await refuseWhileVerifying(userId, "topup");
   const { cfg, provider } = await activeGateway();
   if (provider === "mock" && !mockAllowed()) throw new HttpError(503, "Payments are being set up. Top-ups open shortly.", "GATEWAY");
   const price = packPrice(pack, chargeCurrency(provider, wanted ?? "INR", "INR"));
@@ -225,14 +251,14 @@ export async function startTopUp(userId: string, packId: string, wanted?: Curren
 }
 
 /** Paid top-up: flip the payment once, then exactly one pack (paymentId is unique, so a retry finds it). */
-async function completeTopUp(p: { id: string; userId: string; meta: string | null; amountMinor: number; currency: string; sample: boolean }, providerRef?: string) {
+async function completeTopUp(p: { id: string; userId: string; meta: string | null; amountMinor: number; currency: string; sample: boolean }, providerRef?: string, opts: ConfirmedBy = {}) {
   let m: { pack?: string; kind?: string; units?: number; days?: number; label?: string } = {};
   try { m = JSON.parse(p.meta ?? "{}"); } catch { /* checked below */ }
   if (!m.pack || !m.kind || !m.units) throw new Error("Top-up payment has no pack");
   const pack = { kind: m.kind, pack: m.pack, units: m.units, days: m.days ?? 90 };
   // Flip and pack in one transaction: the money is never marked in without the pack (and a racing webhook sees count 0).
   const flipped = await db.$transaction(async (tx) => {
-    const r = await tx.payment.updateMany({ where: { id: p.id, status: { in: ["pending", "failed"] } }, data: { status: "succeeded", failureReason: null, ...(providerRef ? { providerRef } : {}) } });
+    const r = await tx.payment.updateMany({ where: { id: p.id, status: { in: ["pending", "failed"] } }, data: { status: "succeeded", failureReason: null, ...(providerRef ? { providerRef } : {}), ...confirmedData(opts) } });
     if (r.count === 1) await tx.topUp.create({ data: { userId: p.userId, kind: pack.kind, pack: pack.pack, units: pack.units, remaining: pack.units, paymentId: p.id, expiresAt: packExpiry({ days: pack.days }) } });
     return r;
   });
@@ -271,13 +297,17 @@ async function invoiceFor(p: { id: string; sample: boolean }) {
   });
 }
 
-/** Idempotent. Safe to call from the return URL, the client callback and the webhook for the same payment. */
-export async function completePayment(paymentId: string, providerRef?: string) {
+/** R1386: what confirmed a payment. Razorpay payments are only ever confirmed by its webhook or by reconcileRazorpay. */
+export type ConfirmedBy = { gatewayPaymentId?: string; via?: "webhook" | "reconcile" | "return" | "mock" };
+const confirmedData = (o: ConfirmedBy) => ({ ...(o.gatewayPaymentId ? { gatewayPaymentId: o.gatewayPaymentId } : {}), ...(o.via ? { confirmedVia: o.via } : {}) });
+
+/** Idempotent. Safe to call from a return URL and the webhook for the same payment. */
+export async function completePayment(paymentId: string, providerRef?: string, opts: ConfirmedBy = {}) {
   const p = await db.payment.findUnique({ where: { id: paymentId } });
   if (!p) throw new HttpError(404, "Payment not found", "NOT_FOUND");
   // Already paid. If its invoice failed last time, this repeat (webhook retry, return URL) issues it now.
   if (p.status === "succeeded") return { payment: p, invoice: (await db.invoice.findUnique({ where: { paymentId } })) ?? (p.subscriptionId || p.purpose === "topup" ? await invoiceFor(p) : null) };
-  if (p.purpose === "topup") return completeTopUp(p, providerRef);
+  if (p.purpose === "topup") return completeTopUp(p, providerRef, opts);
   if (!p.planId) throw new Error("Payment has no plan");
   const plan = await db.plan.findUniqueOrThrow({ where: { id: p.planId } });
   const now = new Date();
@@ -285,18 +315,18 @@ export async function completePayment(paymentId: string, providerRef?: string) {
   let replaced: string[] = []; // 1096: a replaced plan's auto-renew mandate must stop, or it would charge again
   const sub = await db.$transaction(async (tx) => {
     // flip pending -> succeeded only once (a racing webhook sees count 0 and stops)
-    const flipped = await tx.payment.updateMany({ where: { id: p.id, status: { in: ["pending", "failed"] } }, data: { status: "succeeded", failureReason: null, ...(providerRef ? { providerRef } : {}) } });
+    const flipped = await tx.payment.updateMany({ where: { id: p.id, status: { in: ["pending", "failed"] } }, data: { status: "succeeded", failureReason: null, ...(providerRef ? { providerRef } : {}), ...confirmedData(opts) } });
     if (flipped.count === 0) return null;
     const interval = p.interval === "year" || plan.interval === "year" ? "year" : "month";
     // 1052: only the plan being paid for is replaced. Gift subscriptions, admin grants and referral months
     // keep their own clocks (lib/billing/access.ts picks the best live one), so nothing is lost on overlap.
-    const open = await tx.subscription.findMany({ where: { userId: p.userId, status: { in: ["active", "past_due"] } } });
+    const open = await tx.subscription.findMany({ where: { userId: p.userId, status: { in: ["active", "past_due", "suspended"] } } });
     const paid = open.filter(isPaidSub);
     const previous = paid.filter((s) => s.status === "active" && s.currentPeriodEnd > now).sort((a, b) => b.currentPeriodEnd.getTime() - a.currentPeriodEnd.getTime())[0] ?? null;
     // 1122: an offer is for this payment only; the subscription renews (and values carried-over time) at the regular price.
     const renew = renewPriceOf(p.meta, p.amountMinor);
     const carry = carryOverMs(previous, { priceMinor: renew, currency: p.currency, interval, sample: p.sample }, now);
-    if (paid.length) await tx.subscription.updateMany({ where: { id: { in: paid.map((s) => s.id) } }, data: { status: "canceled", canceledAt: now } });
+    if (paid.length) await tx.subscription.updateMany({ where: { id: { in: paid.map((s) => s.id) } }, data: { status: "canceled", canceledAt: now, endReason: "replaced" } });
     replaced = paid.filter((s) => s.providerSubId).map((s) => s.id);
     const s = await tx.subscription.create({
       data: {
@@ -338,6 +368,92 @@ export async function completePayment(paymentId: string, providerRef?: string) {
   track("payment_succeeded", p.userId, { plan: plan.slug });
   track("subscription_started", p.userId, { plan: plan.slug });
   return { payment: fresh, invoice };
+}
+
+/**
+ * R1386 (D1): Razorpay asked server to server about a payment, with the same verdict as the webhook, so a webhook
+ * that is late, lost or not set up never leaves a buyer waiting. A payment left "authorized" (manual capture on
+ * the account) is captured here, but only when its order, amount and currency are exactly ours; a mismatch is
+ * never captured or granted, only flagged once for a person to check.
+ */
+export async function reconcileRazorpay(paymentId: string): Promise<"paid" | "pending" | "mismatch" | "skipped"> {
+  const p = await db.payment.findUnique({ where: { id: paymentId } });
+  if (!p || p.provider !== "razorpay") return "skipped";
+  if (p.status === "succeeded") return "paid";
+  if (p.status !== "pending" && p.status !== "failed") return "skipped";
+  const orderId = p.providerRef;
+  if (!orderId?.startsWith("order_")) return "skipped";
+  const cfg = await getConfig("payments");
+  if (!cfg.razorpay.keyId || !cfg.razorpay.keySecret) return "skipped";
+  const { order, payments } = await razorpay.orderWithPayments(cfg, orderId);
+  const pay = payments.find((x) => x?.status === "captured") ?? payments.find((x) => x?.status === "authorized");
+  if (!order || !pay) return "pending";
+  let v = verdictForRazorpay(p, orderId, pay, order);
+  let settled = pay;
+  if (!v.ok && v.capturable) {
+    settled = await razorpay.capture(cfg, String(pay.id), p.amountMinor, p.currency);
+    // The capture is what turns the order "paid"; everything else about it was checked above.
+    v = verdictForRazorpay(p, orderId, settled, { ...order, status: undefined });
+  }
+  const ev = await claimEvent("razorpay", `reconcile:${String(pay.id).slice(0, 40)}`, "reconcile", orderId);
+  if (!v.ok) {
+    if (ev) {
+      await settleEvent(ev, "mismatch", { paymentId: p.id, note: v.reason });
+      await adminEvent("payment_review", `Check a Razorpay payment by hand: ${p.id}`, `${formatMoney(p.amountMinor, p.currency)} on ${orderId}: ${v.reason}. Nothing was granted or captured.`, "/admin/payments");
+    }
+    return "mismatch";
+  }
+  await completePayment(p.id, orderId, { gatewayPaymentId: v.gatewayPaymentId, via: "reconcile" });
+  await notePaymentKey(p.userId, paymentKeyFromRazorpay(settled));
+  await bookRazorpayFee(settled, p.userId, "checkout");
+  if (ev) await settleEvent(ev, "processed", { paymentId: p.id });
+  return "paid";
+}
+
+/**
+ * R1386 (D1): the daily cron asks Razorpay about every checkout of the last 72 h that is still pending, so a
+ * lost webhook can't strand a buyer. One still verifying after 30 min is flagged to the team once.
+ */
+export async function reconcilePending(now = new Date()) {
+  const rows = await db.payment.findMany({
+    where: { provider: "razorpay", status: "pending", sample: false, providerRef: { startsWith: "order_" }, createdAt: { gt: new Date(now.getTime() - 72 * 3_600_000) } },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, verifyingAt: true, amountMinor: true, currency: true, providerRef: true },
+  });
+  const out = { checked: rows.length, paid: 0, mismatch: 0, flagged: 0 };
+  for (const r of rows) {
+    const res = await reconcileRazorpay(r.id).catch((e) => (console.error("[billing] reconcile", r.id, e), "pending" as const));
+    if (res === "paid") out.paid++;
+    else if (res === "mismatch") out.mismatch++;
+    else if (res === "pending" && r.verifyingAt && now.getTime() - r.verifyingAt.getTime() > 30 * 60_000) {
+      const ev = await claimEvent("razorpay", `stuck:${r.id}`, "verifying_stuck", r.providerRef);
+      if (!ev) continue;
+      await adminEvent("payment_review", `A Razorpay payment is still unconfirmed: ${r.id}`, `${formatMoney(r.amountMinor, r.currency)} on ${r.providerRef}: the buyer finished checkout over 30 minutes ago and Razorpay has not reported it paid. Check the order in the Razorpay dashboard.`, "/admin/payments");
+      await settleEvent(ev, "processed", { paymentId: r.id });
+      out.flagged++;
+    }
+  }
+  return out;
+}
+
+/**
+ * R1386 (D3): an open chargeback puts the plan that payment paid for on hold: no paid features and no more
+ * auto-renew charges while the bank decides. Won: liftDispute puts it back. Lost: markExternalRefund "chargeback_lost".
+ */
+export async function suspendForDispute(paymentId: string) {
+  const p = await db.payment.findUnique({ where: { id: paymentId }, select: { subscriptionId: true, sample: true } });
+  if (!p?.subscriptionId || p.sample) return false;
+  const r = await db.subscription.updateMany({ where: { id: p.subscriptionId, status: "active" }, data: { status: "suspended", endReason: "dispute" } });
+  if (r.count === 1) await dropMandates([p.subscriptionId]);
+  return r.count === 1;
+}
+
+export async function liftDispute(paymentId: string) {
+  const p = await db.payment.findUnique({ where: { id: paymentId }, select: { subscriptionId: true } });
+  if (!p?.subscriptionId) return false;
+  const r = await db.subscription.updateMany({ where: { id: p.subscriptionId, status: "suspended", endReason: "dispute" }, data: { status: "active", endReason: null } });
+  return r.count === 1;
 }
 
 /**
@@ -441,7 +557,7 @@ export async function unpauseSubscription(userId: string, now = new Date()) {
 export async function expireSubscriptions(userId?: string) {
   await db.subscription.updateMany({
     where: { ...(userId ? { userId } : {}), status: "active", cancelAtPeriodEnd: true, currentPeriodEnd: { lt: new Date() } },
-    data: { status: "canceled", canceledAt: new Date() },
+    data: { status: "canceled", canceledAt: new Date(), endReason: "cancelled" },
   });
   await expireGrants(userId ? { userId } : {});
 }
@@ -472,7 +588,7 @@ export async function refundPayment(paymentId: string, by: string, reason: strin
   // or an admin refunding while the customer does). The loser stops here: no second credit note, email or revoke.
   const [flip] = await db.$transaction([
     db.payment.updateMany({ where: { id: p.id, status: "succeeded" }, data: { status: "refunded", failureReason: `Refunded by ${by}${reason ? `: ${reason}` : ""} (${ref})`.slice(0, 300) } }),
-    ...(p.subscriptionId ? [db.subscription.updateMany({ where: { id: p.subscriptionId, status: "active" }, data: { status: "canceled", canceledAt: new Date() } })] : []),
+    ...(p.subscriptionId ? [db.subscription.updateMany({ where: { id: p.subscriptionId, status: { in: ["active", "suspended"] } }, data: { status: "canceled", canceledAt: new Date(), endReason: "refunded" } })] : []),
   ]);
   if (flip.count === 0) return;
   if (p.purpose === "topup") await refundTopUp(p.id); // 1096: what's left in the pack is gone
@@ -505,14 +621,22 @@ export async function refundPayment(paymentId: string, by: string, reason: strin
  * daily credit-note cron issues the note). A dispute leaves the payment alone (it can still be won).
  * Safe to repeat: webhooks retry, and an admin refund from here triggers the same event afterwards.
  */
-export async function markExternalRefund(paymentId: string, kind: "refund" | "chargeback", detail = "") {
+export async function markExternalRefund(paymentId: string, kind: "refund" | "chargeback" | "chargeback_lost", detail = "") {
   const p = await db.payment.findUnique({ where: { id: paymentId }, include: { user: { select: { name: true } } } });
   if (!p || p.sample) return false;
+  const refunding = kind !== "chargeback"; // a lost chargeback is money gone for good, like a refund
+  // R1386: the refund overtook order.paid (webhooks arrive in any order). Nothing was granted yet, and once this
+  // is "refunded" the late order.paid finds nothing to switch on.
+  if (refunding && (p.status === "pending" || p.status === "failed")) {
+    const early = await db.payment.updateMany({ where: { id: p.id, status: { in: ["pending", "failed"] } }, data: { status: "refunded", failureReason: `Refunded at ${p.provider} before it was confirmed${detail ? `: ${detail}` : ""}`.slice(0, 300) } });
+    if (early.count === 1) await adminEvent("refund", `Refunded before it was confirmed: ${p.user.name}`, `${formatMoney(p.amountMinor, p.currency)}. Nothing was granted.`, "/admin/payments?status=refunded").catch(() => {});
+    return early.count === 1;
+  }
   let refunded = false;
-  if (kind === "refund" && p.status === "succeeded") {
-    const won = await db.payment.updateMany({ where: { id: p.id, status: "succeeded" }, data: { status: "refunded", failureReason: `Refunded at ${p.provider}${detail ? `: ${detail}` : ""}`.slice(0, 300) } });
+  if (refunding && p.status === "succeeded") {
+    const won = await db.payment.updateMany({ where: { id: p.id, status: "succeeded" }, data: { status: "refunded", failureReason: `${kind === "chargeback_lost" ? "Chargeback lost" : "Refunded"} at ${p.provider}${detail ? `: ${detail}` : ""}`.slice(0, 300) } });
     refunded = won.count === 1;
-    if (refunded && p.subscriptionId) await db.subscription.updateMany({ where: { id: p.subscriptionId, status: "active" }, data: { status: "canceled", canceledAt: new Date() } });
+    if (refunded && p.subscriptionId) await db.subscription.updateMany({ where: { id: p.subscriptionId, status: { in: ["active", "suspended"] } }, data: { status: "canceled", canceledAt: new Date(), endReason: kind === "chargeback_lost" ? "chargeback" : "refunded" } });
     if (refunded && p.purpose === "topup") await refundTopUp(p.id);
     if (refunded && p.subscriptionId) await dropMandates([p.subscriptionId]);
   }
@@ -520,12 +644,13 @@ export async function markExternalRefund(paymentId: string, kind: "refund" | "ch
   if (refunded || kind === "chargeback") await releaseCampaign(p.id);
   if (refunded) await onRefunded(p); // 1147 (never throws)
   if (kind === "chargeback") await onChargeback(p, detail); // 1147: medium risk flag, once per payment
-  const revoked = await revokeReferralForPayment(p.id, "system", kind);
+  const revoked = await revokeReferralForPayment(p.id, "system", kind === "refund" ? "refund" : "chargeback");
   if (refunded && !revoked) await revokeReferralReward(p.userId, p.createdAt).catch((e) => console.error("[refund] referral revoke", e));
   if (refunded) await releaseUnpaidFounding(p.userId);
   if (refunded || kind === "chargeback") {
     const amount = formatMoney(p.amountMinor, p.currency);
-    await adminEvent("refund", kind === "chargeback" ? `Chargeback opened: ${p.user.name}` : `Refunded at ${p.provider}: ${p.user.name}`, `${amount}${revoked ? ", Refer & Earn month ended" : ""}`, "/admin/payments?status=refunded").catch(() => {});
+    const title = kind === "chargeback" ? `Chargeback opened: ${p.user.name}` : kind === "chargeback_lost" ? `Chargeback lost: ${p.user.name}` : `Refunded at ${p.provider}: ${p.user.name}`;
+    await adminEvent("refund", title, `${amount}${revoked ? ", Refer & Earn month ended" : ""}`, "/admin/payments?status=refunded").catch(() => {});
   }
   return refunded || revoked;
 }

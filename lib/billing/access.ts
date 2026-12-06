@@ -23,7 +23,7 @@ const SYSTEM: Actor = { login: "system", role: null };
 const snap = (v: unknown) => (v == null ? null : JSON.stringify(v).slice(0, 4000));
 
 /** Append-only trail of every change to someone's access. Never throws: the change itself already happened. */
-export async function audit(e: { actor: Actor; action: string; targetType: "grant" | "referral" | "config" | "storage"; targetId?: string | null; email?: string | null; before?: unknown; after?: unknown; note?: string }) {
+export async function audit(e: { actor: Actor; action: string; targetType: "grant" | "referral" | "config" | "storage" | "user"; targetId?: string | null; email?: string | null; before?: unknown; after?: unknown; note?: string }) {
   await db.auditLog
     .create({
       data: { actor: e.actor.login.slice(0, 120), actorRole: e.actor.role ?? null, action: e.action, targetType: e.targetType, targetId: e.targetId ?? null, email: e.email?.toLowerCase() ?? null, before: snap(e.before), after: snap(e.after), note: (e.note ?? "").slice(0, 500) },
@@ -31,13 +31,38 @@ export async function audit(e: { actor: Actor; action: string; targetType: "gran
     .catch((err) => console.error("[audit]", err));
 }
 
+export const SUSPENDED_MESSAGE = "Your account is on hold. Contact support to restore it.";
+
+/** R1388b: new purchases (plans, top-ups) are refused while an admin has the account suspended. */
+export async function assertNotSuspended(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { suspendedAt: true } });
+  if (u?.suspendedAt) throw new HttpError(403, SUSPENDED_MESSAGE, "ACCOUNT_SUSPENDED");
+}
+
+/**
+ * R1388b: an admin puts an account on hold, or restores it. While suspended, accessFor sees no subscription and no
+ * grant, so the account gets the Free floor; nothing is cancelled, so restoring brings the same plan straight back.
+ * Audited with the admin's login and the reason. Repeating the same state changes nothing and writes nothing.
+ */
+export async function setSuspended(userId: string, suspend: boolean, actor: Actor, reason = "", now = new Date()) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, email: true, suspendedAt: true } });
+  if (!u) throw new HttpError(404, "We couldn't find that account.", "NOT_FOUND");
+  const after = suspend ? now : null;
+  const moved = await db.user.updateMany({ where: { id: userId, suspendedAt: suspend ? null : { not: null } }, data: { suspendedAt: after } });
+  if (moved.count === 1)
+    await audit({ actor, action: suspend ? "account.suspend" : "account.restore", targetType: "user", targetId: userId, email: u.email, before: { suspendedAt: u.suspendedAt }, after: { suspendedAt: after }, note: reason.trim().slice(0, 300) });
+  return { email: u.email, changed: moved.count === 1, suspendedAt: moved.count === 1 ? after : u.suspendedAt };
+}
+
 /** Everything live for this account right now, and the winner. */
 export async function accessFor(userId: string, now = new Date()) {
-  const [subs, grants] = await Promise.all([
+  const [subs, grants, who] = await Promise.all([
     db.subscription.findMany({ where: { userId, status: "active", currentPeriodEnd: { gt: now }, OR: [{ pausedUntil: null }, { pausedUntil: { lte: now } }] }, include: { plan: true } }),
     db.planGrant.findMany({ where: { userId, status: "active", startsAt: { lte: now }, endsAt: { gt: now } }, include: { plan: true } }),
+    // R1388b: one more cheap keyed read. A suspended account has no live source at all, so it falls to the Free floor below.
+    db.user.findUnique({ where: { id: userId }, select: { suspendedAt: true } }),
   ]);
-  const live: Access[] = [
+  const live: Access[] = who?.suspendedAt ? [] : [
     ...subs.map((s) => ({ plan: s.plan, source: (isPaidSub(s) ? "paid" : "gift") as AccessSource, endsAt: s.currentPeriodEnd, id: s.id })),
     ...grants.map((g) => ({ plan: g.plan, source: (g.source === "referral" ? "referral" : "admin") as AccessSource, endsAt: g.endsAt, id: g.id })),
   ];
@@ -234,7 +259,7 @@ export async function accessByEmail(raw: string, now = new Date()) {
   const email = cleanEmail(raw);
   if (!email) throw new HttpError(400, "That email doesn't look right.", "BAD_EMAIL");
   await expireGrants({ email }, now);
-  const user = await db.user.findUnique({ where: { email }, select: { id: true, name: true, email: true, createdAt: true, emailVerifiedAt: true, emailVerifiedFor: true } });
+  const user = await db.user.findUnique({ where: { email }, select: { id: true, name: true, email: true, createdAt: true, emailVerifiedAt: true, emailVerifiedFor: true, suspendedAt: true } });
   if (user) await expireGrants({ userId: user.id }, now);
   const [grants, subs, history, current] = await Promise.all([
     db.planGrant.findMany({ where: { OR: [{ email }, ...(user ? [{ userId: user.id }] : [])] }, include: { plan: { select: { slug: true, name: true } } }, orderBy: { createdAt: "desc" }, take: 50 }),
@@ -244,7 +269,7 @@ export async function accessByEmail(raw: string, now = new Date()) {
   ]);
   return {
     email,
-    user: user ? { id: user.id, name: user.name, createdAt: user.createdAt, verified: isProven(user) } : null,
+    user: user ? { id: user.id, name: user.name, createdAt: user.createdAt, verified: isProven(user), suspendedAt: user.suspendedAt } : null,
     current: current?.best ? { plan: current.best.plan.slug, planName: current.best.plan.name, source: current.best.source, endsAt: current.best.endsAt } : null,
     grants: grants.map((g) => ({ ...view(g), planName: g.plan.name, state: grantState(g, now), grantedBy: g.grantedBy, revokedBy: g.revokedBy, revokeReason: g.revokeReason, createdAt: g.createdAt })),
     subscriptions: subs.map((s) => ({ id: s.id, plan: s.plan.slug, planName: s.plan.name, status: s.status, provider: s.provider, paid: isPaidSub(s), endsAt: s.currentPeriodEnd, pausedUntil: s.pausedUntil, createdAt: s.createdAt })),

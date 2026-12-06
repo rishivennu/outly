@@ -2,6 +2,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { HttpError, json, route } from "@/lib/http";
 import { setAutoRenew } from "@/lib/billing/autorenew";
+import { assertNotSuspended } from "@/lib/billing/access";
 
 const Body = z.object({ on: z.boolean(), replace: z.boolean().optional() }).strict();
 
@@ -13,6 +14,8 @@ const Body = z.object({ on: z.boolean(), replace: z.boolean().optional() }).stri
 export const POST = route(async (req, { user }) => {
   if (user.actor) throw new HttpError(403, "Only the workspace owner can change billing.", "OWNER_ONLY");
   const { on, replace } = Body.parse(await req.json());
+  // R1388b: an account on hold can turn auto-renew off, never on.
+  if (on) await assertNotSuspended(user.id);
   const r = await setAutoRenew(user.id, on, { replace });
   revalidatePath("/billing");
   return json(r);

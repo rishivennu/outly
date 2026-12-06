@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { startTopUp, topUpOffer } from "@/lib/billing/service";
+import { assertNotSuspended } from "@/lib/billing/access";
 import { topUpsFor } from "@/lib/billing/topups";
 import { packPrice } from "@/lib/billing/topups-core";
 import { formatMoney } from "@/lib/billing/money";
@@ -25,5 +26,7 @@ const Body = z.object({ pack: z.string().trim().min(2).max(30) });
 
 export const POST = route(async (req, { user }) => {
   const { pack } = Body.parse(await req.json());
+  // R1388b: no new packs while an admin has the account on hold.
+  await assertNotSuspended(user.id);
   return json(await startTopUp(user.id, pack, requestCurrency(req).currency));
 }, { limit: [10, 60_000] });

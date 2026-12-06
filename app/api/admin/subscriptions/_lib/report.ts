@@ -53,7 +53,7 @@ export async function listSubscribers(f: { q?: string; tier?: string; status?: s
   const where = {
     sample: false,
     ...(f.tier && (TIERS as readonly string[]).includes(f.tier) ? { priceTier: f.tier } : {}),
-    ...(f.status && ["active", "past_due", "canceled"].includes(f.status) ? { status: f.status } : {}),
+    ...(f.status && ["active", "past_due", "suspended", "canceled"].includes(f.status) ? { status: f.status } : {}),
     ...(f.q?.trim() ? { user: { email: { contains: f.q.trim().toLowerCase() } } } : {}),
   };
   const [rows, total] = await Promise.all([

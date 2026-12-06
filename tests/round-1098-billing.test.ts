@@ -259,7 +259,7 @@ const link = (newId: string, s: { id: string; currentPeriodEnd: Date }) =>
   db.setting.create({ data: { key: renew.replaceKey(newId), value: `${s.id}|${s.currentPeriodEnd.toISOString()}` } });
 const approved = (id: string) => renew.onRazorpaySubscription({ event: "subscription.authenticated", payload: { subscription: { entity: { id } } } });
 const charged = (id: string, pay: string, notes?: Record<string, string>) =>
-  renew.onRazorpaySubscription({ event: "subscription.charged", payload: { subscription: { entity: { id, notes } }, payment: { entity: { id: pay, amount: 100, currency: "INR" } } } });
+  renew.onRazorpaySubscription({ event: "subscription.charged", payload: { subscription: { entity: { id, notes } }, payment: { entity: { id: pay, amount: 100, currency: "INR", status: "captured" } } } }); // R1386: only a captured charge counts
 const row = (id: string) => db.subscription.findUniqueOrThrow({ where: { id } });
 
 beforeAll(async () => {

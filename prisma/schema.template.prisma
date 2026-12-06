@@ -38,6 +38,7 @@ model User {
   referredById String? // who invited this user (1052: the friend, not the sharer, earns a Creator month on their first payment)
   weeklyReport Boolean   @default(true) // Monday summary email
   shareLearning Boolean  @default(false) // R1335: mirror of the current "Help improve Outlly AI" consent (AiDataConsent); written only by lib/intelligence/consent.ts, never preselected
+  suspendedAt  DateTime? // R1388b: an admin suspended this account; while set, access falls to the Free floor (lib/billing/access.ts). Null = not suspended
   lastReportAt DateTime?
   postingGoal  Int       @default(3) // posts per week the creator aims for (0 = no goal)
   nudgeAt      DateTime? // last "you're behind this week" nudge
@@ -557,7 +558,8 @@ model Subscription {
   id               String    @id @default(cuid())
   userId           String
   planId           String
-  status           String    @default("active") // active | past_due | canceled
+  status           String    @default("active") // active | past_due | canceled | suspended (R1386: a dispute is open; no access until it is won)
+  endReason        String? // R1386: why it ended or is on hold: cancelled | replaced | refunded | chargeback | dispute. Null on older rows
   priceMinor       Int
   currency         String
   interval         String
@@ -601,6 +603,9 @@ model Payment {
   meta           String? // 1096: JSON, e.g. { pack, kind, units } for a top-up
   variant        String? // 1096: price-test variant this checkout was priced with
   priceTier      String? // 1147: intro | standard | legacy | founding the amount was quoted at
+  gatewayPaymentId String? // R1386: the gateway's own payment id (Razorpay pay_...), set when a server-verified event confirms it
+  verifyingAt    DateTime? // R1386: the checkout callback reported back; waiting for the webhook or reconciliation. Never grants anything
+  confirmedVia   String? // R1386: webhook | reconcile | return | mock: which server-side path confirmed the payment
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -609,8 +614,29 @@ model Payment {
   invoice      Invoice?
 
   @@unique([provider, providerRef])
+  @@unique([provider, gatewayPaymentId])
   @@index([status, createdAt])
   @@index([userId])
+}
+
+/// R1386: every gateway webhook we received, keyed by the gateway's event id (or a body hash), so each one is
+/// processed once and leaves an audit trail. paymentId is a plain id (no FK) so the record outlives the payment.
+model GatewayEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  eventId     String
+  event       String
+  entityId    String?
+  paymentId   String?
+  status      String    @default("processing") // processing | processed | ignored | mismatch | failed
+  note        String?
+  attempts    Int       @default(1)
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, eventId])
+  @@index([paymentId])
+  @@index([status, createdAt])
 }
 
 /// Tax law needs invoices kept after the customer leaves, so deleting an account (or its payment row)

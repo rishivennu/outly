@@ -7,6 +7,7 @@ import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
+import { SuspendControl } from "./SuspendControl";
 import { Card, CardTitle, Empty, Pill, StatusBadge, Table, ago, fmtDate, type Tone } from "./ui";
 
 type PlanOpt = { slug: string; name: string };
@@ -17,7 +18,7 @@ type Grant = {
 };
 type Access = {
   email: string;
-  user: { id: string; name: string; createdAt: string; verified: boolean } | null;
+  user: { id: string; name: string; createdAt: string; verified: boolean; suspendedAt: string | null } | null;
   current: { plan: string; planName: string; source: string; endsAt: string | null } | null;
   grants: Grant[];
   subscriptions: { id: string; plan: string; planName: string; status: string; provider: string; paid: boolean; endsAt: string; pausedUntil: string | null; createdAt: string }[];
@@ -28,7 +29,7 @@ const STATE_TONE: Record<string, Tone> = { active: "ok", scheduled: "info", pend
 const SOURCE_LABEL: Record<string, string> = { paid: "Paid plan", admin: "Admin grant", referral: "Referral reward", gift: "Gift (beta code)", free: "Free" };
 const ACTION_LABEL: Record<string, string> = {
   "grant.create": "Granted", "grant.extend": "Extended", "grant.upgrade": "Upgraded", "grant.downgrade": "Downgraded",
-  "grant.revoke": "Revoked", "grant.activate": "Activated on verify", "referral.reward": "Referral reward", "referral.revoke": "Referral disqualified", "referral.config": "Refer & Earn settings",
+  "grant.revoke": "Revoked", "grant.activate": "Activated on verify", "referral.reward": "Referral reward", "referral.revoke": "Referral disqualified", "referral.config": "Refer & Earn settings", "account.suspend": "Put on hold", "account.restore": "Restored",
 };
 const PRESETS = [30, 90, 180, 365];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -156,6 +157,7 @@ export function PlanGrantsPanel({ plans, initialList, initialEmail }: { plans: P
                 </ul>
               </div>
             )}
+            {acc.user && <SuspendControl userId={acc.user.id} suspendedAt={acc.user.suspendedAt} onChanged={() => void lookup(acc.email)} />}
           </Card>
 
           <Card>

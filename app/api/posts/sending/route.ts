@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import { json, route } from "@/lib/http";
-import { storage } from "@/lib/storage";
+import { previewUrl } from "@/lib/media/preview";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +25,8 @@ const SELECT = {
   status: true,
   format: true,
   updatedAt: true,
-  media: { select: { thumbnailKey: true, storageKey: true, mimeType: true } },
-  items: { orderBy: { position: "asc" }, take: 1, select: { media: { select: { thumbnailKey: true, storageKey: true, mimeType: true } } } },
+  media: { select: { id: true, thumbnailKey: true, storageKey: true, mimeType: true } },
+  items: { orderBy: { position: "asc" }, take: 1, select: { media: { select: { id: true, thumbnailKey: true, storageKey: true, mimeType: true } } } },
   targets: {
     orderBy: { platform: "asc" },
     select: {
@@ -44,19 +44,10 @@ const SELECT = {
   },
 } as const;
 
-type Thumb = { thumbnailKey: string | null; storageKey: string; mimeType: string } | null | undefined;
+type Thumb = { id: string; thumbnailKey: string | null; storageKey: string; mimeType: string } | null | undefined;
 
-/** The picture to show: the video's frame, or the photo itself. A missing or unreachable object shows nothing. */
-async function thumbUrl(m: Thumb) {
-  const key = m?.thumbnailKey ?? (m?.mimeType.startsWith("image/") ? m.storageKey : null);
-  if (!key || key.startsWith("sample/")) return null;
-  if (key.startsWith("/")) return key;
-  try {
-    return await storage.signedUrl(key, 6 * 3600);
-  } catch {
-    return null;
-  }
-}
+/** The picture to show: the video's frame, or the photo itself (R1387: through the owner-checked preview path). */
+const thumbUrl = (m: Thumb) => (m ? previewUrl(m, "thumb") : null);
 
 const line = (s: string | null | undefined, max: number) => {
   const first = (s ?? "").split("\n").find((x) => x.trim()) ?? "";

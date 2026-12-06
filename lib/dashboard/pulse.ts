@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cachedStale } from "../cache";
-import { storage } from "../storage";
+import { fromApp, previewUrl } from "../media/preview";
 import { PLATFORMS } from "../domain";
 import { bucket, type Pulse, type PulseRange, type TopPost } from "./pulse-core";
 import type { Coverage } from "../analytics/trend";
@@ -13,12 +13,14 @@ import type { Coverage } from "../analytics/trend";
  */
 export const PULSE_FRESH_MS = 60_000;
 export const PULSE_STALE_MS = 15 * 60_000;
-export function getPulse(userId: string, days: PulseRange, accountIds: string[] | null): Promise<Pulse> {
+export async function getPulse(userId: string, days: PulseRange, accountIds: string[] | null): Promise<Pulse> {
   const ids = accountIds ? [...new Set(accountIds)].sort() : null;
-  return cachedStale(`pulse:${userId}:${days}:${ids ? ids.join(",") : "all"}`, PULSE_FRESH_MS, PULSE_STALE_MS, () => compute(userId, days, ids));
+  // R1387: decided here, inside the request, because a stale copy refreshes after the response has gone.
+  const app = await fromApp();
+  return cachedStale(`pulse:${userId}:${days}:${ids ? ids.join(",") : "all"}:${app ? "app" : "web"}`, PULSE_FRESH_MS, PULSE_STALE_MS, () => compute(userId, days, ids, app));
 }
 
-async function compute(userId: string, days: PulseRange, accountIds: string[] | null): Promise<Pulse> {
+async function compute(userId: string, days: PulseRange, accountIds: string[] | null, app: boolean): Promise<Pulse> {
   const now = Date.now();
   const since = new Date(now - 2 * days * 864e5 - 864e5); // a day of slack: the oldest day key starts before `since`
   const acct = accountIds ? { socialAccountId: { in: accountIds } } : {};
@@ -73,13 +75,12 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
   for (const p of platforms) lists[p] = b.ranked.filter((r) => r.platform === p).slice(0, 5);
   const postIds = [...new Set(Object.values(lists).flat().map((r) => r.postId))];
   const posts = postIds.length
-    ? await db.post.findMany({ where: { id: { in: postIds }, userId }, select: { id: true, title: true, hook: true, media: { select: { thumbnailKey: true } } } })
+    ? await db.post.findMany({ where: { id: { in: postIds }, userId }, select: { id: true, title: true, hook: true, media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true } } } })
     : [];
   const thumbs = new Map(
     await Promise.all(
       posts.map(async (p) => {
-        const k = p.media?.thumbnailKey;
-        const url = !k ? null : k.startsWith("/") ? k : await storage.signedUrl(k, 6 * 3600).catch(() => null);
+        const url = p.media?.thumbnailKey ? await previewUrl(p.media, "thumb", { app }) : null;
         return [p.id, url] as const;
       }),
     ),

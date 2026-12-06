@@ -5,6 +5,7 @@
 export type ReceiptState = "paid" | "pending" | "failed" | "cancelled";
 export type Receipt = {
   paymentId: string;
+  kind: "plan" | "topup";
   state: ReceiptState;
   amountMinor: number;
   currency: string;

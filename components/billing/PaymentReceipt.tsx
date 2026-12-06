@@ -15,9 +15,20 @@ const POLL_MS = 4_000;
 const noSub = () => () => {};
 const POLL_MAX = 30; // two minutes, then hand over to email
 
+// 1386: a slip only says paid once the gateway confirmed it server to server (webhook or reconcile).
+const SETTLING: Record<Receipt["kind"], Record<"paid" | "pending", string>> = {
+  plan: {
+    paid: "Payment successful! Your Outlly plan is now active.",
+    pending: "Verifying your payment. Your subscription will activate once confirmation is received.",
+  },
+  topup: {
+    paid: "Payment successful! Your pack is ready to use.",
+    pending: "Verifying your payment. Your pack will be added once confirmation is received.",
+  },
+};
 const COPY: Record<ReceiptState, { stamp: string; title: string; line: string }> = {
-  paid: { stamp: "Paid", title: "Payment received", line: "Your plan is on. The invoice is in your inbox too." },
-  pending: { stamp: "Processing", title: "Confirming your payment", line: "Your bank is still confirming. This slip updates by itself." },
+  paid: { stamp: "Paid", title: "Payment successful!", line: SETTLING.plan.paid },
+  pending: { stamp: "Verifying", title: "Verifying your payment", line: SETTLING.plan.pending },
   failed: { stamp: "Failed", title: "Payment didn't go through", line: "Nothing was charged. Try again, or pick another way to pay." },
   cancelled: { stamp: "Cancelled", title: "Checkout cancelled", line: "You left checkout before paying, so nothing was charged." },
 };
@@ -85,7 +96,7 @@ export function PaymentReceipt({ initial, onClose, onRetry }: { initial: Receipt
     return () => window.clearTimeout(t);
   }, [r.state, tries, tick, check]);
 
-  const c = COPY[r.state];
+  const c = r.state === "paid" || r.state === "pending" ? { ...COPY[r.state], line: SETTLING[r.kind ?? "plan"][r.state] } : COPY[r.state];
   const gaveUp = r.state === "pending" && tries >= POLL_MAX;
   const animate = quiet === false;
   // The server runs in UTC, so its HTML and the hydrating render print the time in India's zone (the same

@@ -11,6 +11,7 @@ import { CHUNK_STEP, planChunks, type ChunkPlan } from "@/lib/captions/timing";
 import { ChunkFailure } from "@/lib/captions/run";
 import type { Word } from "@/lib/captions/subtitle-engine";
 import type { LineRules } from "@/lib/ai/transcribe";
+import { directSrc } from "@/lib/client/media-src";
 
 const RATE = 16_000;
 export const CHUNK_SECONDS = CHUNK_STEP;
@@ -61,7 +62,8 @@ export async function audioChunks(src: string | Blob, signal?: AbortSignal): Pro
   const unreadable = "We couldn't read this video back to transcribe it. Reload the page and try again, or type your captions instead.";
   let data: ArrayBuffer;
   if (typeof src === "string") {
-    const res = await fetch(src, { signal }).catch((e) => {
+    // R1387: a fetch that follows the preview redirect to the bucket is refused there; read the signed link itself.
+    const res = await fetch(await directSrc(src, signal), { signal }).catch((e) => {
       if ((e as Error)?.name === "AbortError") throw e;
       throw new Error(unreadable);
     });
@@ -182,7 +184,7 @@ export async function burnCaptions(
   if (!type) throw new Error("This browser can't record MP4 video. Use the latest Chrome, Edge or Safari, or download the .srt file instead.");
   await readyFont(opts.font, sampleText(cues));
   const video = document.createElement("video");
-  video.src = src;
+  video.src = await directSrc(src, opts.signal);
   video.crossOrigin = "anonymous";
   video.playsInline = true;
   video.preload = "auto";
@@ -270,7 +272,7 @@ export async function cutClips(
   const total = keep.reduce((t, r) => t + r.end - r.start, 0);
 
   const video = document.createElement("video");
-  video.src = src;
+  video.src = await directSrc(src, opts.signal);
   video.crossOrigin = "anonymous";
   video.playsInline = true;
   video.preload = "auto";
