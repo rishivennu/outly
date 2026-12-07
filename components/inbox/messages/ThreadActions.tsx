@@ -59,7 +59,7 @@ export function ThreadActions({ name, unread, archived, onRead, onArchive, class
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className={cn("grid h-11 w-11 place-items-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 active:scale-[0.96] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", ring)}
+        className={cn("grid h-11 w-11 place-items-center rounded-full text-muted-foreground transition-[background-color,color,transform] duration-150 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", ring)}
       >
         <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
       </button>

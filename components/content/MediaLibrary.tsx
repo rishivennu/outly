@@ -128,7 +128,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
     return (
       <div className="page-frame pb-16 pt-8 lg:pt-14">
         <p className="eyebrow mb-3">Media library</p>
-        <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Not on this plan yet.</h1>
+        <h1 className="display st-title max-w-3xl">Not on this plan yet.</h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">{blocked ?? "The library didn't load. Refresh the page to try again."}</p>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">You can still upload in Create and use the files on your own posts.</p>
         <div className="mt-6">
@@ -150,7 +150,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Content
       </Link>
       <p className="eyebrow mb-3">Media library</p>
-      <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Every file, ready to use again.</h1>
+      <h1 className="display st-title max-w-3xl">Every file, ready to use again.</h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
         Everything you upload in Create. Pick one to reuse it in a new post.
         {view.shared ? " Shared with your team." : ""}
@@ -180,7 +180,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
         </div>
         <div role="group" aria-label="Kind of file" className="flex gap-1 rounded-full bg-secondary/50 p-1 hairline">
           {MEDIA_KINDS.map((k) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={cn("min-h-[36px] rounded-full px-4 text-sm transition-colors", FOCUS, kind === k ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={cn("min-h-[36px] touch:min-h-11 rounded-full px-4 text-sm transition-colors", FOCUS, kind === k ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
               {KIND_LABEL[k]}
             </button>
           ))}

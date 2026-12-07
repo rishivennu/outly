@@ -127,13 +127,13 @@ function useClip(src: string | null): Clip {
   };
 }
 
-const CTL = "grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-[background-color,transform] duration-press ease-out active:scale-[0.96] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
+const CTL = "grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm transition-[background-color,transform] duration-press ease-out motion-reduce:transition-none [@media(hover:hover)]:hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
 
 function ClipControls({ clip, label, className }: { clip: Clip; label: string; className?: string }) {
   return (
     <>
       {!clip.playing && (
-        <button type="button" onClick={clip.toggle} aria-label={`Play ${label}`} className={cn(CTL, "absolute left-1/2 top-1/2 z-10 h-14 w-14 -translate-x-1/2 -translate-y-1/2 active:scale-[0.96]")}>
+        <button type="button" onClick={clip.toggle} aria-label={`Play ${label}`} className={cn(CTL, "absolute left-1/2 top-1/2 z-10 h-14 w-14 -translate-x-1/2 -translate-y-1/2")}>
           <Play className="h-6 w-6 translate-x-[1px] fill-current" aria-hidden="true" />
         </button>
       )}

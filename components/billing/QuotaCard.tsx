@@ -70,11 +70,13 @@ export function QuotaCard({ q, onUpgrade, manageHref = "/settings#storage", clas
             <StatePill state={stateOf(m.percent, m.remainingBytes)} />
           </div>
           <Bar id="quota-monthly" pct={m.percent} state={stateOf(m.percent, m.remainingBytes)} text={`${fmtBytes(m.usedBytes + m.reservedBytes)} of ${fmtBytes(m.allowanceBytes)} used this month`} />
-          <dl className="mt-3 grid grid-cols-3 gap-3">
+          <div className="st-tiles mt-3">
+          <dl className="st-tiles-in" data-n="3">
             <Fact label="Used this month" value={fmtBytes(m.usedBytes + m.reservedBytes)} />
             <Fact label="Remaining" value={fmtBytes(m.remainingBytes)} />
             <Fact label="Renews on" value={fmtDay(m.resetAt)} />
           </dl>
+          </div>
           <p className="mt-3 text-[12.5px] leading-snug text-muted-foreground">Every upload counts once this month. Deleting a file does not give the allowance back; it starts again on the renewal date.</p>
         </section>
       )}
@@ -85,11 +87,13 @@ export function QuotaCard({ q, onUpgrade, manageHref = "/settings#storage", clas
             <StatePill state={stateOf(s.percent, s.availableBytes)} />
           </div>
           <Bar id="quota-storage" pct={s.percent} state={stateOf(s.percent, s.availableBytes)} text={`${fmtBytes(s.usedBytes)} used of ${fmtBytes(s.capacityBytes)}`} />
-          <dl className="mt-3 grid grid-cols-3 gap-3">
+          <div className="st-tiles mt-3">
+          <dl className="st-tiles-in" data-n="3">
             <Fact label="Used" value={`${fmtBytes(s.usedBytes)} of ${fmtBytes(s.capacityBytes)}`} />
             <Fact label="Available" value={fmtBytes(s.availableBytes)} />
             <Fact label="Full" value={`${s.percent}%`} />
           </dl>
+          </div>
           <p className="mt-3 text-[12.5px] leading-snug text-muted-foreground">
             Files you keep count here{s.trashBytes > 0 ? `, including ${fmtBytes(s.trashBytes)} in Trash until it is emptied` : ""}. Deleting a file for good frees its space.
           </p>

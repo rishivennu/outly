@@ -287,7 +287,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div>
           <p className="eyebrow mb-3">Calendar · {tzShort(tz)}</p>
-          <h1 className="display text-[clamp(2.6rem,6vw,4.6rem)]">{/* 1114: the count runs up when the Calendar is opened, and moves on as you change week. */}
+          <h1 className="display st-title">{/* 1114: the count runs up when the Calendar is opened, and moves on as you change week. */}
             {counted ? (
               <>
                 <AnimatedNumber value={weekCount} format="int" tier="main" id="calendar:week" /> {suffix}

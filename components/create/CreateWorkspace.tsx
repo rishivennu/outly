@@ -1763,7 +1763,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 {/* 1170: a compact heading, the kind switch under it, then the card. Nothing competes with the upload.
                     R1364: on Step 1 the draft controls sit quietly above the heading at every width, never squeezed into the stepper. */}
                 <div className="-mt-1 mb-1 flex justify-end">{railStatus}</div>
-                <h1 id="drop-title" className="text-balance text-[clamp(1.6rem,1.25rem+1.1vw,2.25rem)] font-semibold leading-[1.1] tracking-[-0.03em]">
+                <h1 id="drop-title" className="st-title text-balance font-semibold leading-[1.1] tracking-[-0.03em]">
                   Let&apos;s start with <span className="accent-serif energy-text">your video.</span>
                 </h1>
                 <p className="mt-1.5 max-w-[62ch] text-pretty text-[15px] leading-relaxed text-muted-foreground">

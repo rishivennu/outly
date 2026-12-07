@@ -183,7 +183,8 @@ function TargetBlock({ t }: { t: TargetInsights }) {
           {shown.length === 0 ? (
             <p className="mt-2 text-sm text-muted-foreground">{name} returned no numbers for this post yet.</p>
           ) : (
-            <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="st-tiles mt-3">
+            <dl className="st-tiles-in" data-n={shown.length}>
               {shown.map((k) => (
                 <div key={k} className="rounded-2xl bg-card/70 px-3 py-2.5 hairline">
                   <dt className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{METRIC_LABEL[k]}</dt>
@@ -191,6 +192,7 @@ function TargetBlock({ t }: { t: TargetInsights }) {
                 </div>
               ))}
             </dl>
+            </div>
           )}
           {missing.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Not available for this post: {missing.map((k) => METRIC_LABEL[k].toLowerCase()).join(", ")}.</p>}
           {t.notes.length > 0 && (
@@ -212,10 +214,12 @@ function Skeleton({ count }: { count: number }) {
       {Array.from({ length: Math.min(count, 3) }).map((_, i) => (
         <div key={i} className="rounded-[22px] bg-secondary/40 p-4 hairline">
           <div className="h-4 w-32 animate-pulse rounded-full bg-foreground/10 motion-reduce:animate-none" />
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="st-tiles mt-3">
+          <div className="st-tiles-in" data-n="6">
             {Array.from({ length: 6 }).map((__, j) => (
               <div key={j} className="h-[58px] animate-pulse rounded-2xl bg-foreground/[0.07] motion-reduce:animate-none" />
             ))}
+          </div>
           </div>
         </div>
       ))}

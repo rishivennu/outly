@@ -354,7 +354,7 @@ export function VideoStage({ src, poster, filename, meta, upload, onReplace, onR
           <div className={cn("absolute inset-x-0 bottom-0 flex flex-col gap-1 px-3 pb-2.5 pt-10 text-white transition-opacity duration-300", playing ? "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" : "opacity-100")}>
             {volCtl && !roomy && volOpen && (
               <div className="flex items-center gap-1 rounded-full bg-black/55 py-0.5 pl-0.5 pr-3 backdrop-blur-md">
-                <button type="button" onClick={() => changePrefs(toggleMute(prefs))} aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} className="grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-[0.96] [@media(hover:hover)]:hover:bg-white/15">
+                <button type="button" onClick={() => changePrefs(toggleMute(prefs))} aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} className="grid h-11 w-11 shrink-0 place-items-center rounded-full [@media(hover:hover)]:hover:bg-white/15">
                   {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
                 </button>
                 <VolumeSlider id={volId} className="min-w-0 flex-1" prefs={prefs} onChange={changePrefs} />
@@ -376,7 +376,7 @@ export function VideoStage({ src, poster, filename, meta, upload, onReplace, onR
                 {playing ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current" />}
               </button>
               {volCtl && !roomy ? (
-                <button type="button" onClick={() => setVolOpen((o) => !o)} aria-label={`Volume, ${muted ? "muted" : `${Math.round(prefs.volume * 100)}%`}`} aria-expanded={volOpen} aria-controls={volId} className="grid h-11 w-11 place-items-center rounded-full active:scale-[0.96] [@media(hover:hover)]:hover:bg-white/15">
+                <button type="button" onClick={() => setVolOpen((o) => !o)} aria-label={`Volume, ${muted ? "muted" : `${Math.round(prefs.volume * 100)}%`}`} aria-expanded={volOpen} aria-controls={volId} className="grid h-11 w-11 place-items-center rounded-full [@media(hover:hover)]:hover:bg-white/15">
                   {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
                 </button>
               ) : (

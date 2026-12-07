@@ -99,7 +99,7 @@ describe("R1364 wiring", () => {
     const tips = card.slice(card.indexOf("export function UploadTips("));
     expect(tips).toContain("onToggle={(e) => setOpen(e.currentTarget.open)}");
     expect(tips).toContain("<summary aria-expanded={open}");
-    expect(card).toMatch(/href="\/create\/bulk" className="inline-flex min-h-11 [^"]*sm:min-h-0"/);
+    expect(card).toMatch(/href="\/create\/bulk" className="inline-flex min-h-11 [^"]*sm:min-h-0 touch:min-h-11"/);
   });
   test("copy rules: no dashes in the files this round touched", () => {
     for (const f of ["components/create/step1/upload-view.ts", "components/create/UploadCard.tsx", "components/create/ActionBar.tsx", "components/create/PostKindSwitch.tsx", "components/create/StepProgress.tsx"]) expect(src(f), f).not.toMatch(/[\u2013\u2014]/);

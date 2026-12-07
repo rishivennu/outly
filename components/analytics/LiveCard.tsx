@@ -92,7 +92,7 @@ function Connected({ t, busy, onRefresh }: { t: LiveTile; busy: boolean; onRefre
   const d = card.dash;
   return (
     <>
-      <Link href={dashboardHref(t)} aria-label={cardName(name, handle)} className="lv-link rounded-xl">
+      <Link href={dashboardHref(t)} aria-label={cardName(name, handle)} className="lv-link rounded-xl touch:block touch:min-h-11">
         <Head t={t} sub={handle} arrow />
       </Link>
       {shown ? (

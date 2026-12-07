@@ -768,7 +768,7 @@ function Notes({ notes }: { notes: PlatformDashboard["notes"] }) {
           </p>
           {x.detail && (
             <details className="mt-1 pl-6">
-              <summary className="min-h-[28px] cursor-pointer text-xs text-muted-foreground">Technical detail</summary>
+              <summary className="min-h-[28px] cursor-pointer touch:min-h-11 touch:content-center text-xs text-muted-foreground">Technical detail</summary>
               <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs text-muted-foreground">{x.detail}</pre>
             </details>
           )}

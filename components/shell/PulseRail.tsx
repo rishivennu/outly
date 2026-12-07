@@ -17,7 +17,7 @@ import { openPalette } from "./CommandPalette";
 import { AccountMenu, useWho } from "./AccountMenu";
 import { ANIM, MAIN, RAIL_KEY, TOUR, isActive, workspaceItems } from "./nav-items";
 import { T } from "@/lib/motion/tokens";
-import { useHoverPill, usePressFx } from "@/lib/motion/useFluid";
+import { useHoverPill } from "@/lib/motion/useFluid";
 
 /** R1255: the rows the shared hover pill flows between (the logo, the profile and New post keep their own hover). */
 const HOVER_ITEMS = ".rail-row:not(.rail-logo, .rail-me, .rail-new), .rail-bell";
@@ -126,8 +126,6 @@ export function PulseRail() {
   const aside = useRef<HTMLElement>(null);
   const hoverPill = useRef<HTMLSpanElement>(null);
   useHoverPill(aside, hoverPill, { items: HOVER_ITEMS, clip: ".rail-mid" });
-  // The shared press for the whole studio: the rail is mounted on every studio page (CSS hides it on phones).
-  usePressFx();
   // Before paint (the head script already set the width), so the toggle icon and tooltips never lag a frame.
   useLayoutEffect(() => setOpen(document.documentElement.getAttribute("data-rail") === "open"), []);
   useEffect(() => () => window.clearTimeout(settle.current), []);

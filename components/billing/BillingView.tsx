@@ -225,7 +225,7 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
       <header>
         <p className="eyebrow mb-3">Billing</p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <h1 className="display text-[clamp(2.1rem,4.6vw,3.4rem)]">Billing &amp; Subscription</h1>
+          <h1 className="display st-title">Billing &amp; Subscription</h1>
           <StatusPill s={s} />
         </div>
         <p className="mt-2 max-w-2xl text-[15px] text-muted-foreground">Your plan, what you've used this period, how you pay and every invoice, in one place.</p>
@@ -280,7 +280,8 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
               </p>
             </div>
           </div>
-          <dl className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <div className="st-tiles mt-5">
+          <dl className="st-tiles-in" data-n="3">
             <div className="rounded-[18px] bg-secondary/40 p-3 hairline">
               <dt className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground"><Repeat className="h-3.5 w-3.5" aria-hidden />Billing cycle</dt>
               <dd className="mt-1 text-[15px] font-semibold">{cycleLabel(current?.interval, current?.priceMinor ?? 0)}</dd>
@@ -289,11 +290,12 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
               <dt className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground"><CalendarClock className="h-3.5 w-3.5" aria-hidden />{dueLabel}</dt>
               <dd className="mt-1 text-[15px] font-semibold tabular">{due ? day(due) : "Nothing due"}</dd>
             </div>
-            <div className="col-span-2 rounded-[18px] bg-secondary/40 p-3 hairline sm:col-span-1">
+            <div className="rounded-[18px] bg-secondary/40 p-3 hairline">
               <dt className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground"><ShieldCheck className="h-3.5 w-3.5" aria-hidden />Renewal</dt>
-              <dd className="mt-1 text-[15px] font-semibold">{!paid ? "Not needed" : current!.pausedUntil ? "On hold" : current!.cancelAtPeriodEnd ? "Won't renew" : current!.autoRenew ? "Automatic" : "Manual"}</dd>
+              <dd className="mt-1 text-[15px] font-semibold">{!paid ? "Not needed" : s.key === "suspended" || current!.pausedUntil ? "On hold" : current!.cancelAtPeriodEnd ? "Won't renew" : current!.autoRenew ? "Automatic" : "Manual"}</dd>
             </div>
           </dl>
+          </div>
           <p className="mt-4 text-sm text-muted-foreground">
             {s.hold === "account"
               ? <>Your account is on hold, so Free limits apply for now; your posts and media are safe. To restore it, write to <a className="font-medium text-foreground underline underline-offset-2" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>

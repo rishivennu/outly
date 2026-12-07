@@ -15,7 +15,7 @@ export default async function PartnershipsPage(props: { searchParams: Promise<{ 
   return (
     <div className="page-frame pb-20 pt-6 lg:pt-10">
       <header className="max-w-2xl">
-        <h1 className="display text-[clamp(1.9rem,4.5vw,2.8rem)] leading-tight">Your Creator Partnerships</h1>
+        <h1 className="display st-title leading-tight">Your Creator Partnerships</h1>
         <p className="mt-2 text-pretty text-[15px] leading-relaxed text-muted-foreground">Track your applications, review partnership offers, and manage your collaborations with Outlly.</p>
       </header>
       <div className="mt-6">

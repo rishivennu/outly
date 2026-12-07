@@ -84,7 +84,7 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
   return (
     <div className="flex flex-col gap-3 px-4 pt-3 sm:px-6 lg:h-[100dvh] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="font-display text-[26px] font-bold leading-none tracking-[-0.02em] lg:text-[30px]">Inbox</h1>
+        <h1 className="font-display st-title font-bold leading-none tracking-[-0.02em]">Inbox</h1>
         <p className="min-w-0 truncate pt-1 text-[13px] text-muted-foreground" aria-live="polite">
           {total > 0 ? (
             <>
@@ -438,7 +438,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                 {view === "unread" && unreadCount > 0 && (
                   <div className="flex items-center gap-2 border-b border-border/70 px-4 py-1 text-[13px] text-muted-foreground">
                     <span className="tabular-nums">{unreadCount} unread</span>
-                    <button type="button" onClick={markAllRead} className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 font-medium text-foreground [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.96]">
+                    <button type="button" onClick={markAllRead} className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 font-medium text-foreground [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                       <MailOpen className="h-4 w-4" aria-hidden="true" /> Mark all as read
                     </button>
                   </div>
@@ -488,7 +488,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                 </ul>
                 {visible.length > shown.length && (
                   <div className="p-3 text-center">
-                    <button type="button" onClick={() => setLimit((n) => n + COMMENT_PAGE)} className="inline-flex min-h-11 items-center rounded-full bg-card px-5 text-sm font-medium text-foreground hairline [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.96]">
+                    <button type="button" onClick={() => setLimit((n) => n + COMMENT_PAGE)} className="inline-flex min-h-11 items-center rounded-full bg-card px-5 text-sm font-medium text-foreground hairline [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                       Show more <span className="ml-1 tabular-nums text-muted-foreground">({visible.length - shown.length} left)</span>
                     </button>
                   </div>
@@ -637,7 +637,7 @@ function CommentProblems({ errors, busy, onRetry }: { errors: InboxProblem[]; bu
                   <p className="mt-0.5 text-foreground/80">{inboxReason(g.platform, g.code)}</p>
                   {g.items[0].hint && <p className="mt-1 text-foreground/85">{g.items[0].hint}</p>}
                   {copy.kind === "reconnect" && (
-                    <a href={`/api/accounts/${g.platform}/connect?returnTo=${encodeURIComponent("/inbox")}`} className="mt-2 inline-flex h-11 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-semibold text-background transition-transform active:scale-[0.97]">
+                    <a data-press="" href={`/api/accounts/${g.platform}/connect?returnTo=${encodeURIComponent("/inbox")}`} className="mt-2 inline-flex h-11 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-semibold text-background transition-transform">
                       <Link2 className="h-4 w-4" aria-hidden="true" /> {copy.action}
                     </a>
                   )}
@@ -839,7 +839,7 @@ function CommentDetail({
 
   const iconBtn = "gbtn-icon ripple-host grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
   const wideBtn = "lg:flex lg:h-11 lg:w-auto lg:items-center lg:gap-1.5 lg:rounded-xl lg:px-3.5 lg:text-[13px] lg:font-medium lg:hairline";
-  const actBtn = "gbtn ripple-host inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring active:scale-[0.96]";
+  const actBtn = "gbtn ripple-host inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
 
   return (
     <section aria-label={`Comment from ${comment.authorName}`} className="flex min-h-0 flex-1 flex-col">

@@ -125,7 +125,7 @@ export function HelpCenter({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="eyebrow mb-3">{t.eyebrow}</p>
-            <h1 className="display max-w-3xl text-[clamp(2.4rem,5.5vw,4.2rem)]">{t.title}</h1>
+            <h1 className="display st-title max-w-3xl">{t.title}</h1>
           </div>
           <a href="/help" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
             Open the public help centre <ArrowUpRight className="h-4 w-4" aria-hidden="true" />

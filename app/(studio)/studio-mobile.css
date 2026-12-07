@@ -1,0 +1,99 @@
+/* R1406: the studio layout system for phones, tablets and the desk. Every selector is under .studio-root (the NavFrame
+   wrapper), so Admin and the public site never see these rules. Imported once by app/(studio)/layout.tsx. */
+
+.studio-root {
+  --st-gap: 12px;
+}
+
+/* One title scale for every studio page: 28px on phones, 30px on tablets, 34px on the desk. Display headlines keep
+   their font, weight and tracking; only the size is shared. */
+.studio-root .st-title { font-size: 28px; }
+@media (min-width: 768px) { .studio-root .st-title { font-size: 30px; } }
+@media (min-width: 1024px) { .studio-root .st-title { font-size: 34px; } }
+
+/* The camera button over the profile picture shrinks with the card; its hit area grows to stay 44px on touch. */
+@media (pointer: coarse) and (max-width: 1023.98px) {
+  .studio-root .pcard-avatar-btn::before { inset: min(-4px, calc(50% - 22px)); }
+}
+
+/* Metric tiles: the columns come from the row's own width, never the window's, the same table as Admin (R1404). A tile
+   is at least 168px wide, and a half-empty last row is never picked: 5 tiles go 2 + 2 + one full row, 3 + 2, or 5
+   across. data-n is the tile count, written with the markup, so the first paint is final. */
+.studio-root .st-tiles { container: st-tiles / inline-size; min-width: 0; }
+.studio-root .st-tiles-in { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--st-gap); }
+.studio-root .st-tiles-in > * { flex: 0 1 100%; min-width: 0; height: auto; align-self: stretch; }
+.studio-root .st-tiles-in dd { overflow-wrap: anywhere; }
+
+@container st-tiles (max-width: 299.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: 100%; }
+}
+@container st-tiles (min-width: 300px) and (max-width: 527.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > *:nth-child(n + 3) { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > *:nth-child(n + 5) { flex-basis: 100%; }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > *:nth-child(n + 7) { flex-basis: 100%; }
+}
+@container st-tiles (min-width: 528px) and (max-width: 707.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > *:nth-child(n + 4) { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > *:nth-child(n + 7) { flex-basis: 100%; }
+}
+@container st-tiles (min-width: 708px) and (max-width: 887.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > *:nth-child(n + 4) { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+}
+@container st-tiles (min-width: 888px) and (max-width: 1067.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+}
+@container st-tiles (min-width: 1068px) and (max-width: 1247.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > *:nth-child(n + 5) { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+}
+@container st-tiles (min-width: 1248px) and (max-width: 1427.98px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 72px) / 7 - 0.1px); }
+}
+@container st-tiles (min-width: 1428px) {
+  .studio-root .st-tiles-in[data-n="2"] > * { flex-basis: calc((100% - 12px) / 2 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="3"] > * { flex-basis: calc((100% - 24px) / 3 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="4"] > * { flex-basis: calc((100% - 36px) / 4 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="5"] > * { flex-basis: calc((100% - 48px) / 5 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="6"] > * { flex-basis: calc((100% - 60px) / 6 - 0.1px); }
+  .studio-root .st-tiles-in[data-n="7"] > * { flex-basis: calc((100% - 72px) / 7 - 0.1px); }
+}

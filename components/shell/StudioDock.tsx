@@ -9,7 +9,6 @@ import { NavStyleSwitch } from "./NavStyleSwitch";
 import { openPalette } from "./CommandPalette";
 import { AccountMenu, useWho } from "./AccountMenu";
 import { MAIN, TOUR, isActive, workspaceItems } from "./nav-items";
-import { usePressFx } from "@/lib/motion/useFluid";
 
 export { DOCK_MAIN_PAD } from "@/lib/nav-config";
 
@@ -27,8 +26,6 @@ function Slot({ children }: { children: React.ReactNode }) {
 export function StudioDock() {
   const path = usePathname();
   const who = useWho();
-  // The shared press for the whole studio, which the rail mounts when it is the one on screen.
-  usePressFx();
   const lower = workspaceItems(who.teammate);
   return (
     <div className="studio-dock pointer-events-none fixed inset-x-0 bottom-[max(16px,var(--sa-b))] z-40 hidden justify-center px-3 lg:flex">

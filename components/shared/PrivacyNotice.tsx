@@ -208,14 +208,15 @@ export function PrivacyNotice() {
                   </ul>
                   <div className="relative mt-5 flex flex-wrap-reverse gap-2">
                     <Link
+                      data-press=""
                       href="/privacy"
                       onClick={close}
-                      className="wn-btn-ghost inline-flex h-12 min-w-[10rem] flex-1 items-center justify-center whitespace-nowrap rounded-full px-5 text-sm font-semibold transition-transform active:scale-[0.97]"
+                      className="wn-btn-ghost inline-flex h-12 min-w-[10rem] flex-1 items-center justify-center whitespace-nowrap rounded-full px-5 text-sm font-semibold transition-transform"
                     >
                       Read the full policy
                     </Link>
                     <Dialog.Close asChild>
-                      <button type="button" autoFocus className="lime-bg lime-glow inline-flex h-12 min-w-[7rem] flex-1 items-center justify-center rounded-full px-5 text-sm font-semibold transition-transform active:scale-[0.97]">
+                      <button type="button" autoFocus className="lime-bg lime-glow inline-flex h-12 min-w-[7rem] flex-1 items-center justify-center rounded-full px-5 text-sm font-semibold transition-transform">
                         Got it
                       </button>
                     </Dialog.Close>

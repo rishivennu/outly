@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { DM_VIEWS, type DmFilter } from "./status";
 
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-const seg = cn("inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none", ring);
+const seg = cn("inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none", ring);
 
 /**
  * Phase 2 (1155): which conversations to list. Platform chips only for platforms that are connected and whose

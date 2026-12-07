@@ -128,7 +128,8 @@ describe("R1290 StudioDock", () => {
   test("Create is lime (R1292: outlined, solid only on /create), tour targets kept, the studio press effect still mounts", () => {
     expect(dock).toContain('className={create ? "dock-new" : undefined}');
     expect(dock).toContain('"data-tour": TOUR[href]');
-    expect(dock).toContain("usePressFx();");
+    expect(dock).not.toContain("usePressFx");
+    expect(read("components/shell/NavStyleProvider.tsx")).toContain("usePressFx();");
   });
   test("bell panel opens above the dock; account menu opens upward", () => {
     const bell = read("components/shell/NoticesBell.tsx");

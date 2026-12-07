@@ -319,6 +319,16 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
         {detectNote && screen === "review" && detail && detail.job.id === job?.id && (
           <p role="status" className="rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground">{detectNote}</p>
         )}
+        {(screen === "review" || screen === "done" || screen === "cancelled") && job && detail?.job.id !== job.id && run.kind !== "error" && (
+          // R1406: the opened video's clips load after the first paint; this holds their place, so the list beside
+          // (under it on a phone) does not jump down when they land.
+          <div role="status" aria-busy="true" data-clipper-loading="" className="glass min-h-[640px] rounded-[28px] p-5 sm:p-6">
+            <span className="sr-only">Loading this video's clips</span>
+            <span aria-hidden="true" className="skeleton block h-6 w-48 rounded-lg" />
+            <span aria-hidden="true" className="skeleton mt-3 block h-4 w-full max-w-md rounded-lg" />
+            <span aria-hidden="true" className="skeleton mt-6 block aspect-[9/16] w-full max-w-[220px] rounded-2xl" />
+          </div>
+        )}
         {(screen === "review" || screen === "done" || screen === "cancelled") && detail && detail.job.id === job?.id && (
           <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={apply} onNew={() => setCurrent(null)} onReread={reread} />
         )}

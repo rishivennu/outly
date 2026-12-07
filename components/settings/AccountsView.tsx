@@ -189,7 +189,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
       <p className="eyebrow mb-3">Connected accounts</p>
-      <h1 className="display max-w-3xl text-[clamp(2.6rem,6vw,4.6rem)]">Where should we send your content?</h1>
+      <h1 className="display st-title max-w-3xl">Where should we send your content?</h1>
       <p className="mt-4 max-w-xl text-muted-foreground">
         You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.
       </p>
@@ -221,7 +221,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
           const a = list.find((x) => x.status === "connected") ?? list[0];
           const ok = a?.status === "connected";
           return (
-            <motion.li key={p} id={p} data-guide={i === 0 ? "acct-first" : undefined} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }} {...tilt} className={cn("glass relative flex flex-col overflow-hidden rounded-[32px] p-6", ok && "neon-rim")} style={{ ["--halo" as string]: PLATFORM_HALO[p], ["--rim" as string]: RIM[p] }}>
+            <motion.li key={p} id={p} data-guide={i === 0 ? "acct-first" : undefined} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }} {...tilt} className={cn("glass relative flex flex-col overflow-hidden rounded-[32px] p-6 md:max-lg:p-5", ok && "neon-rim")} style={{ ["--halo" as string]: PLATFORM_HALO[p], ["--rim" as string]: RIM[p] }}>
               <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full opacity-20 blur-3xl" style={{ background: PLATFORM_HALO[p] }} aria-hidden="true" />
               <div className="relative -ml-2 -mt-2 h-[150px]">
                 <Collectible platform={p} size={112} state={ok ? "ready" : a ? "reconnect" : "sealed"} />

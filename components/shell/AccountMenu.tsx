@@ -98,7 +98,7 @@ export function WhoCard({ size = 40, className, href, onPick }: { size?: number;
   );
   if (!href) return <div className={cn("flex min-w-0 items-center gap-3", className)}>{inner}</div>;
   return (
-    <HoverLink href={href} data-mi="" onClick={onPick} className={cn("group flex min-h-14 min-w-0 items-center gap-3 rounded-2xl px-2 outline-none transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:scale-[0.96] active:bg-foreground/[0.09] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-foreground/[0.06]", className)}>
+    <HoverLink data-press="" href={href} data-mi="" onClick={onPick} className={cn("group flex min-h-14 min-w-0 items-center gap-3 rounded-2xl px-2 outline-none transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-foreground/[0.09] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-foreground/[0.06]", className)}>
       {inner}
       <span className="sr-only">, open My profile</span>
       <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />

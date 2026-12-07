@@ -38,6 +38,7 @@ import { ActivityTracker } from "@/components/shared/ActivityTracker";
 import { InstallPrompt } from "@/components/shell/InstallPrompt";
 import { normalizeInstall } from "@/lib/pwa-core";
 import { PwaWelcome } from "@/components/shell/PwaWelcome";
+import "@/app/(studio)/studio-mobile.css";
 import { normalizeWelcome } from "@/lib/pwa-welcome";
 import { PromoSheet } from "@/components/promo/PromoSheet";
 import { PostHogIdentify } from "@/components/analytics/PostHogIdentify";

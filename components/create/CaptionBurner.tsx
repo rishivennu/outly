@@ -433,10 +433,10 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
                       </button>
                       <span className="flex-1 sm:hidden" aria-hidden />
                       <div className="flex shrink-0 items-center">
-                        <button type="button" onClick={() => { setTiming(open ? null : i); setHint(null); }} aria-expanded={open} aria-controls={`cap-timing-${i}`} className={cn("grid h-11 w-11 place-items-center rounded-xl text-muted-foreground active:scale-[0.96] [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", open && "bg-secondary text-foreground")} aria-label={`Edit timing of caption ${i + 1}`}>
+                        <button type="button" onClick={() => { setTiming(open ? null : i); setHint(null); }} aria-expanded={open} aria-controls={`cap-timing-${i}`} className={cn("grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", open && "bg-secondary text-foreground")} aria-label={`Edit timing of caption ${i + 1}`}>
                           <Clock className="h-4 w-4" aria-hidden />
                         </button>
-                        <button type="button" onClick={() => remove(i)} className="grid h-11 w-11 place-items-center rounded-xl text-muted-foreground active:scale-[0.96] [@media(hover:hover)]:hover:bg-destructive/15 [@media(hover:hover)]:hover:text-[hsl(0_72%_38%)] dark:[@media(hover:hover)]:hover:text-destructive" aria-label={`Delete caption ${i + 1}`}>
+                        <button type="button" onClick={() => remove(i)} className="grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-destructive/15 [@media(hover:hover)]:hover:text-[hsl(0_72%_38%)] dark:[@media(hover:hover)]:hover:text-destructive" aria-label={`Delete caption ${i + 1}`}>
                           <Trash2 className="h-4 w-4" aria-hidden />
                         </button>
                       </div>
@@ -452,10 +452,10 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
                           {hint?.i === i && <p className="text-[12px] text-muted-foreground">{hint.text}</p>}
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="mr-1 text-[12px] text-muted-foreground">Swap words with the line</span>
-                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground active:scale-[0.96] [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} up`}>
+                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} up`}>
                               <ArrowUp className="h-4 w-4" aria-hidden /> Before
                             </button>
-                            <button type="button" onClick={() => move(i, 1)} disabled={i === cues.length - 1} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground active:scale-[0.96] [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} down`}>
+                            <button type="button" onClick={() => move(i, 1)} disabled={i === cues.length - 1} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} down`}>
                               <ArrowDown className="h-4 w-4" aria-hidden /> After
                             </button>
                           </div>

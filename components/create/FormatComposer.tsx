@@ -476,7 +476,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           <PlatformOrb platform="instagram" size={18} />
           Instagram
         </p>
-        <h1 className="create-title font-create text-balance text-center">
+        <h1 className="create-title st-title font-create text-balance text-center">
           Post a{" "}
           <span className="create-title-accent">
             <span className="accent-serif energy-text">{label}</span>

@@ -86,7 +86,7 @@ export function SnippetBar({ caption, hashtags, showTags, onCaption, onTags }: {
             <ul className="flex flex-wrap gap-2" aria-label="Insert a snippet">
               {usable.map((s) => (
                 <li key={s.id}>
-                  <button type="button" onClick={() => insert(s)} title={s.body} className="inline-flex min-h-11 max-w-[240px] items-center gap-1.5 rounded-full bg-background/70 px-3.5 text-[13px] font-medium hairline transition-[background-color,transform] duration-press ease-out active:scale-[0.96] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground [@media(hover:hover)]:hover:bg-background">
+                  <button type="button" onClick={() => insert(s)} title={s.body} className="inline-flex min-h-11 max-w-[240px] items-center gap-1.5 rounded-full bg-background/70 px-3.5 text-[13px] font-medium hairline transition-[background-color,transform] duration-press ease-out motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground [@media(hover:hover)]:hover:bg-background">
                     {s.kind === "hashtags" ? <Hash className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Quote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                     <span className="truncate">{s.name}</span>
                     <span className="sr-only">, {s.kind === "hashtags" ? "hashtag set" : "caption preset"}. Add it.</span>

@@ -201,7 +201,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
     <div ref={root} data-enter-root className="page-frame pb-16 pt-6 lg:pt-8">
       <header data-enter className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h1 className="font-display truncate text-[24px] font-bold tracking-tight min-[400px]:text-[26px] sm:text-[32px]">Welcome back, {firstName || "there"}</h1>
+          <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground sm:mt-1">
             <span className="pulse-status"><span className="pulse-status-dot" aria-hidden="true" />{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span>
           </p>
@@ -212,7 +212,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
           <button type="button" onClick={replay} {...replayIc.handlers} className="gbtn-icon ripple-host pulse-icon-btn max-sm:!hidden" aria-label="Replay the dashboard animation" title="Replay">
             <AnimIcon name="replay" size={18} iconRef={replayIc.ref} />
           </button>
-          <Link href="/create" {...newIc.handlers} className="lime-glow inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] [@media(hover:hover)]:hover:-translate-y-px">
+          <Link data-press="" href="/create" {...newIc.handlers} className="lime-glow inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] [@media(hover:hover)]:hover:-translate-y-px">
             <AnimIcon name="plus" size={18} iconRef={newIc.ref} /> New post
           </Link>
         </div>
@@ -232,7 +232,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
           <div ref={rangeS.box} role="radiogroup" aria-label="Date range" onKeyDown={onRangeKey} className="pulse-seg gseg relative">
             <span ref={rangeS.bar} aria-hidden="true" className="pulse-seg-pill gseg-pane" />
             {RANGES.map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={r === range} tabIndex={r === range ? 0 : -1} onClick={() => void pickRange(r)} className={cn("relative z-[1] h-11 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 active:scale-[0.96] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+              <button key={r} type="button" role="radio" aria-checked={r === range} tabIndex={r === range ? 0 : -1} onClick={() => void pickRange(r)} className={cn("relative z-[1] h-11 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
                 {r}D
               </button>
             ))}
@@ -323,7 +323,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
                   <span className="block h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]">
                     <span className="block h-full rounded-full transition-[width] duration-700 ease-out motion-reduce:transition-none" style={{ width: `${share}%`, background: pcolor(s.pl) }} />
                   </span>
-                  <span className="grid grid-cols-3 gap-2 text-[13px] text-muted-foreground">
+                  <span className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted-foreground">
                     <span>Views<b className="block text-[14px] font-semibold text-foreground tabular-nums">{compact(s.views)}</b></span>
                     <span>Posts<b className="block text-[14px] font-semibold text-foreground tabular-nums">{s.posts}</b></span>
                     <span>Engagement<b className="block text-[14px] font-semibold text-foreground tabular-nums">{rate(s.inter, s.views).toFixed(1)}%</b></span>

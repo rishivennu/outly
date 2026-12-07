@@ -84,7 +84,9 @@ describe("R1255 source rules", () => {
   });
 
   test("one shared press, mounted once by the studio shell, skipping disabled and self-pressing controls", () => {
-    expect(read("components/shell/PulseRail.tsx").match(/usePressFx\(\);/g)?.length).toBe(1);
+    // R1406: NavFrame mounts it for both navigation styles; the rail and dock no longer do
+    expect(read("components/shell/NavStyleProvider.tsx").match(/usePressFx\(\);/g)?.length).toBe(1);
+    expect(read("components/shell/PulseRail.tsx")).not.toContain("usePressFx");
     expect(hooks).toContain(`const OFF = ':disabled, [aria-disabled="true"], [data-disabled]';`);
     expect(hooks).toContain(".btn-lift");
     expect(css).toContain("[data-pressing] { scale: var(--press, 1); }");

@@ -14,7 +14,7 @@ export function PulseSkeleton({ firstName, nextPost }: { firstName: string; next
     <div className="page-frame pb-16 pt-6 lg:pt-8" aria-busy="true" aria-label="Loading your numbers" data-pulse-skeleton="">
       <header className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h1 className="font-display truncate text-[24px] font-bold tracking-tight min-[400px]:text-[26px] sm:text-[32px]">Welcome back, {firstName || "there"}</h1>
+          <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground sm:mt-1">
             <span className="pulse-status"><span className="pulse-status-dot" aria-hidden="true" />{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span>
           </p>

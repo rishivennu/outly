@@ -18,10 +18,11 @@ export function QuickActions({ className }: { className?: string }) {
     <nav aria-label="Quick actions" className={cn("grid grid-cols-2 gap-2 sm:flex sm:flex-wrap", className)}>
       {ACTIONS.map(({ href, label, icon: I, ...a }) => (
         <Link
+          data-press=""
           key={href}
           href={href}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             "lime" in a ? "lime-bg font-semibold [@media(hover:hover)]:hover:brightness-[1.06]" : "bg-secondary text-secondary-foreground hairline [@media(hover:hover)]:hover:bg-secondary/70",
           )}
         >

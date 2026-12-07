@@ -33,7 +33,7 @@ export function ViewSwitch({ value, onChange, className }: { value: CalView; onC
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(v)}
             className={cn(
-              "relative min-h-11 flex-1 rounded-full px-3 text-sm font-medium transition-colors duration-200 active:scale-[0.96] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-none sm:px-4",
+              "relative min-h-11 flex-1 rounded-full px-3 text-sm font-medium transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-none sm:px-4",
               on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
             )}
           >

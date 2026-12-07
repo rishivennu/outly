@@ -101,7 +101,7 @@ export function PartnershipDetail({ app }: { app: MineApplication }) {
       <header className="mt-3 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[13px] text-muted-foreground">Application ID</p>
-          <h1 className="font-mono text-[clamp(1.6rem,4vw,2.2rem)] font-semibold leading-tight">{app.ref}</h1>
+          <h1 className="font-mono st-title font-semibold leading-tight">{app.ref}</h1>
           <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">
             Submitted {dayLabel(app.createdAt)}. Last update {dayLabel(app.lastStatusAt || app.updatedAt)}.
           </p>

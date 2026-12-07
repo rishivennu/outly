@@ -3,8 +3,8 @@ import { analyticsScope } from "@/lib/profiles";
 import { intelligenceAccess } from "@/lib/intelligence/entitlements";
 import { overview } from "@/lib/intelligence/service";
 import { outcomesFor } from "@/lib/intelligence/outcome";
-import { getBrandProfile } from "@/lib/intelligence/memory";
-import { DAY_OPTIONS, hasOutcomeLine } from "@/components/intelligence/view-core";
+import { getBrandProfile, listBrandProfiles } from "@/lib/intelligence/memory";
+import { DAY_OPTIONS, hasOutcomeLine, type ClientProfile } from "@/components/intelligence/view-core";
 import { entitlements } from "@/lib/billing/entitlements";
 import { analyticsWindow, fitWindow } from "@/lib/billing/plan-rules";
 import { IntelligenceView } from "@/components/intelligence/IntelligenceView";
@@ -29,6 +29,11 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   // reads client profiles) and still sees only the accounts they may work on.
   const preset = user.ws && user.role === "owner" ? await getBrandProfile(user.id, user.ws.key).catch(() => null) : null;
   const client = preset && user.ws ? user.ws.key : "";
+  // R1406: the owner's client list comes with the page, so the Client picker is there at first paint instead of
+  // arriving later and pushing every card down (a cold layout shift). null = the switcher reads it itself.
+  const profilesP: Promise<ClientProfile[] | null> = !user.actor && !client
+    ? listBrandProfiles(user.id).then((ps) => ps.map((p) => ({ scopeKey: p.scopeKey, name: p.name, objective: p.objective, accountIds: p.accountIds }))).catch(() => null)
+    : Promise.resolve(null);
   // R1388: the window picker and the first read stay inside the plan's analytics history.
   const { maxDays } = analyticsWindow(await entitlements(user.id), 28);
   const days = fitWindow(DAY_OPTIONS, 28, maxDays);
@@ -40,5 +45,6 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   const initialOutcomes = accepted.length ? await outcomesFor(user.id, accepted).catch(() => undefined) : {};
   // R1334: the personal layer is a plan perk, decided here on the server; the view only renders what it is told.
   const access = await intelligenceAccess(user.id);
-  return <IntelligenceView initial={initial} account={account} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} maxDays={maxDays} />;
+  const profiles = await profilesP;
+  return <IntelligenceView initial={initial} initialProfiles={profiles} account={account} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} maxDays={maxDays} />;
 }

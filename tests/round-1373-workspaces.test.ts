@@ -484,7 +484,7 @@ describe("R1373 the studio shows it", () => {
 
   test("inside a workspace, Content Intelligence opens on that client and does not offer another", () => {
     expect(read("app/(studio)/intelligence/page.tsx")).toContain("workspaceClient={client}");
-    expect(read("components/intelligence/IntelligenceView.tsx")).toContain("<ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} />");
+    expect(read("components/intelligence/IntelligenceView.tsx")).toContain("<ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} initial={initialProfiles} />");
     expect(read("components/intelligence/ClientSwitcher.tsx")).toContain("data-intel-workspace");
   });
 

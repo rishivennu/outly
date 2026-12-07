@@ -258,7 +258,7 @@ export function LaunchPanel(p: Props) {
                 aria-checked={p.mode === m}
                 disabled={p.busy}
                 onClick={() => p.onMode(m)}
-                className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.96]", ease, p.mode === m ? "text-background" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+                className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
               >
                 {p.mode === m && <motion.span layoutId="launch-mode" className="absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
                 <span className="relative inline-flex items-center gap-2">
@@ -328,7 +328,7 @@ export function LaunchPanel(p: Props) {
                     {slots.map((s) => {
                       const on = Math.abs(new Date(s.at).getTime() - p.when.getTime()) < 60_000;
                       return (
-                        <button key={s.at} type="button" aria-pressed={on} onClick={() => p.onWhen(new Date(s.at))} className={cn("h-11 rounded-full px-4 text-sm font-semibold tabular-nums outline-none transition-[background-color,color] duration-200 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.96] hairline", ease, on ? "bg-foreground text-background" : "[@media(hover:hover)]:hover:bg-secondary/70")}>
+                        <button key={s.at} type="button" aria-pressed={on} onClick={() => p.onWhen(new Date(s.at))} className={cn("h-11 rounded-full px-4 text-sm font-semibold tabular-nums outline-none transition-[background-color,color] duration-200 focus-visible:ring-2 focus-visible:ring-ring hairline", ease, on ? "bg-foreground text-background" : "[@media(hover:hover)]:hover:bg-secondary/70")}>
                           {s.label}
                         </button>
                       );

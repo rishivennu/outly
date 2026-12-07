@@ -216,7 +216,7 @@ export function InstallPrompt({ config: given }: { config: InstallConfig }) {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/brand/app/icon-192.png" alt="" width={44} height={44} className="h-11 w-11 shrink-0 rounded-[12px] shadow-sm ring-1 ring-foreground/10" />
               <p id="install-card-d" className="min-w-0 flex-1 pt-0.5 text-[14px] font-medium leading-snug">{INSTALL_TEXT}</p>
-              <button type="button" onClick={later} aria-label="Not now" className="-mr-1 -mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-[background-color,transform] duration-200 hover:bg-foreground/[0.06] hover:text-foreground active:scale-90 motion-reduce:transition-none">
+              <button type="button" onClick={later} aria-label="Not now" className="-mr-1 -mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-[background-color,transform] duration-200 hover:bg-foreground/[0.06] hover:text-foreground motion-reduce:transition-none">
                 <X className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>
             </div>

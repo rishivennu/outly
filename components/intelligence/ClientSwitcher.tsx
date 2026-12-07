@@ -8,14 +8,14 @@ import { clientAccountCount, clientNote, clientOptions, pickClient, type ClientO
  * R1243: agency client views. Owner only (members never see the owner's client list, and the profiles route is
  * owner-only too). Hidden when the owner has no client profiles, so a creator never sees an empty control.
  */
-export function ClientSwitcher({ value, onChange, locked = false }: { value: string; onChange: (key: string) => void; locked?: boolean }) {
+export function ClientSwitcher({ value, onChange, locked = false, initial = null }: { value: string; onChange: (key: string) => void; locked?: boolean; initial?: ClientProfile[] | null }) {
   const { workspace, ws } = useUser();
   const owner = !workspace;
-  const [options, setOptions] = useState<ClientOption[] | null>(null);
-  const [profiles, setProfiles] = useState<ClientProfile[] | null>(null);
+  const [options, setOptions] = useState<ClientOption[] | null>(() => clientOptions(initial));
+  const [profiles, setProfiles] = useState<ClientProfile[] | null>(initial);
 
   useEffect(() => {
-    if (!owner || locked) return;
+    if (!owner || locked || initial) return;
     let live = true;
     api<{ profiles: ClientProfile[] }>("/api/settings/brand/profiles")
       .then((r) => {
@@ -27,7 +27,7 @@ export function ClientSwitcher({ value, onChange, locked = false }: { value: str
     return () => {
       live = false;
     };
-  }, [owner, locked]);
+  }, [owner, locked, initial]);
 
   // R1373: the studio is switched into a workspace, so this view follows it. Two pickers that could disagree would
   // leave nobody sure whose numbers are on screen.

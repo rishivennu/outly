@@ -259,7 +259,7 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
               {meter.tight && !full && (
                 <>
                   {" "}
-                  <Link href="/billing" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0">
+                  <Link href="/billing" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0 touch:min-h-11">
                     Upgrade
                   </Link>
                 </>
@@ -273,7 +273,7 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
             <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               Several videos? Drop up to {batchMax} and{" "}
-              <Link href="/create/bulk" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0">
+              <Link href="/create/bulk" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0 touch:min-h-11">
                 plan them as a batch
               </Link>
               .

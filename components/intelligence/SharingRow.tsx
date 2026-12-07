@@ -102,7 +102,7 @@ export function SharingRow({ source = "intelligence" }: { source?: ConsentSource
           {contribution?.deleted && <span> The record of which of your posts were used has been cleared.</span>}
         </p>
         <details className="mt-2 text-[13px] text-muted-foreground">
-          <summary className="cursor-pointer select-none py-2 font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">What this covers</summary>
+          <summary className="cursor-pointer select-none py-2 touch:min-h-11 touch:content-center font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">What this covers</summary>
           <ul className="mt-1.5 space-y-1">
             {categories.map((c) => (
               <li key={c.key}>

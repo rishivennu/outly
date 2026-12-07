@@ -238,7 +238,7 @@ export function BulkPlanner({ accounts, tz }: { accounts: AccountView[]; tz: str
         <ChevronLeft className="h-4 w-4" /> One video instead
       </Link>
       <p className="eyebrow mb-3 mt-4">Plan a batch · {tzShort(tz)}</p>
-      <h1 className="display text-[clamp(2.4rem,5.5vw,4rem)]">{rows.length ? `${rows.length} video${rows.length === 1 ? "" : "s"}, one go.` : "A week of posts, one go."}</h1>
+      <h1 className="display st-title">{rows.length ? `${rows.length} video${rows.length === 1 ? "" : "s"}, one go.` : "A week of posts, one go."}</h1>
       <p className="mt-4 max-w-lg text-muted-foreground">Drop up to {BULK_MAX} videos. We space them over the days ahead at your best times, and you can change any time before booking, or drag them on the Calendar later.</p>
 
       {connected.length === 0 ? (
@@ -267,12 +267,13 @@ export function BulkPlanner({ accounts, tz }: { accounts: AccountView[]; tz: str
                       type="button"
                       aria-pressed={on}
                       onClick={() => toggleAcct(a.id)}
-                      className={cn("inline-flex min-h-[44px] items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-sm font-medium transition hairline", on ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
+                      title={fmtHandle(a.username)}
+                      className={cn("inline-flex min-h-[44px] min-w-0 max-w-full items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-sm font-medium transition hairline", on ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
                     >
                       <PlatformOrb platform={a.platform} size={30} surface={on ? "inverse" : undefined} />
-                      {fmtHandle(a.username)}
+                      <span className="min-w-0 truncate">{fmtHandle(a.username)}</span>
                       <span className="sr-only"> on {PLATFORM_META[a.platform].name}</span>
-                      {on && <Check className="h-4 w-4" aria-hidden />}
+                      {on && <Check className="h-4 w-4 shrink-0" aria-hidden />}
                     </button>
                   );
                 })}
@@ -442,7 +443,7 @@ function Booked({ done, rows, when }: { done: Done; rows: Row[]; when: (iso: str
   return (
     <div className="page-frame max-w-2xl pb-20 pt-10 lg:pt-16">
       <p className="eyebrow mb-3">Batch booked</p>
-      <h1 className="display text-[clamp(2.4rem,5.5vw,4rem)]">{ok.length === done.posts.length ? `All ${ok.length} are booked.` : `${ok.length} of ${done.posts.length} booked.`}</h1>
+      <h1 className="display st-title">{ok.length === done.posts.length ? `All ${ok.length} are booked.` : `${ok.length} of ${done.posts.length} booked.`}</h1>
       <ul className="mt-8 space-y-2">
         {done.posts.map((p, i) => {
           const fail = done.failed.find((f) => (f.postId ? f.postId === p.id : f.index === i));

@@ -146,7 +146,8 @@ export function ReferralCard() {
           <p className="mt-2 text-sm italic text-muted-foreground">Share your link, invite a friend, and unlock your free {unit} when they become a paying customer.</p>
 
           {s && (
-            <dl className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="st-tiles mt-5">
+            <dl className="st-tiles-in" data-n={tiles.length}>
               {tiles.map(([k, v]) => (
                 <div key={k} className="rounded-2xl bg-secondary/60 px-4 py-3">
                   <dt className="text-xs text-muted-foreground">{k}</dt>
@@ -154,6 +155,7 @@ export function ReferralCard() {
                 </div>
               ))}
             </dl>
+            </div>
           )}
 
           {s && (

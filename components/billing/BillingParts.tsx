@@ -239,11 +239,11 @@ function Downloads({ r }: { r: HistoryRow }) {
   if (!r.number) return <span className="text-[12.5px] text-muted-foreground">No invoice</span>;
   return (
     <span className="flex flex-wrap justify-end gap-1.5">
-      <a href={`/api/billing/invoices/${r.number}`} className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium hairline transition-colors hover:bg-secondary sm:h-9" aria-label={`Download invoice ${r.number} (PDF)`}>
+      <a href={`/api/billing/invoices/${r.number}`} className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium hairline transition-colors hover:bg-secondary sm:h-9 touch:h-11" aria-label={`Download invoice ${r.number} (PDF)`}>
         <Download className="h-4 w-4" aria-hidden /> PDF
       </a>
       {r.creditNote && (
-        <a href={`/api/billing/credit-notes/${r.creditNote}`} className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium hairline transition-colors hover:bg-secondary sm:h-9" aria-label={`Download credit note ${r.creditNote} for invoice ${r.number} (PDF)`}>
+        <a href={`/api/billing/credit-notes/${r.creditNote}`} className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium hairline transition-colors hover:bg-secondary sm:h-9 touch:h-11" aria-label={`Download credit note ${r.creditNote} for invoice ${r.number} (PDF)`}>
           <Download className="h-4 w-4" aria-hidden /> Credit note
         </a>
       )}

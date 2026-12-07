@@ -17,7 +17,7 @@ import { PlatformComparison } from "./PlatformComparison";
 import { WhatIsWorking, WhatNeedsAttention } from "./SignalSection";
 import { TopicInsights } from "./TopicInsights";
 import { WeeklyReport } from "./WeeklyReport";
-import { DAY_OPTIONS, emptyStateText, hasEnoughPosts, hasOutcomeLine, overviewUrl } from "./view-core";
+import { DAY_OPTIONS, emptyStateText, hasEnoughPosts, hasOutcomeLine, overviewUrl, type ClientProfile } from "./view-core";
 import { FoldProvider } from "./Fold";
 import { defaultFolds, foldFromHash, foldOpen, setAllFolds, toggleFold, type Folds } from "./fold-core";
 import type { Objective, Overview, StoredOutcome } from "./types";
@@ -37,7 +37,7 @@ const pill =
 type Listed = { recommendations: { id: string; outcome?: StoredOutcome | null }[] };
 
 /** `personal` (R1334): the server-checked Personal Intelligence access; the client never decides it. */
-export function IntelligenceView({ initial, account, initialOutcomes, personal, workspaceClient = "", maxDays = Infinity }: { initial: Overview | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string; maxDays?: number }) {
+export function IntelligenceView({ initial, initialProfiles = null, account, initialOutcomes, personal, workspaceClient = "", maxDays = Infinity }: { initial: Overview | null; initialProfiles?: ClientProfile[] | null; account?: string | null; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string; maxDays?: number }) {
   // R1388: only the windows the plan's history covers (the API clamps a longer one the same way).
   const dayOptions = DAY_OPTIONS.some((d) => d <= maxDays) ? DAY_OPTIONS.filter((d) => d <= maxDays) : DAY_OPTIONS.slice(0, 1);
   const [data, setData] = useState<Overview | null>(initial);
@@ -139,7 +139,7 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
     <div className={cn("page-frame pb-20", loading && "opacity-60")} aria-busy={loading}>
       <header className="mt-8 lg:mt-12">
         <p className="text-sm font-semibold text-muted-foreground">Outlly Intelligence</p>
-        <h1 className="display mt-2 text-[clamp(1.9rem,4vw,3rem)]">Content Intelligence</h1>
+        <h1 className="display st-title mt-2">Content Intelligence</h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">What your published posts actually did, compared like with like.</p>
         {/* R1399: the honesty promise behind a tap; the page opens on one line. */}
         <InfoNote label="How this page works" className="mt-1">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
@@ -178,7 +178,7 @@ export function IntelligenceView({ initial, account, initialOutcomes, personal, 
             })}
           </div>
           <p className="text-[13px] text-muted-foreground">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
-          <ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} />
+          <ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} initial={initialProfiles} />
         </div>
       </header>
 

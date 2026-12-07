@@ -67,11 +67,11 @@ export function WhatsNewCard({ notice, onClose, onTell, preview }: { notice: Pic
           </>
         ) : (
           <>
-            <a href={TELL_US} onClick={(e) => { e.preventDefault(); onTell?.(); }} className="wn-btn-ghost inline-flex h-12 min-w-[9rem] whitespace-nowrap flex-1 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-transform active:scale-[0.97]">
+            <a data-press="" href={TELL_US} onClick={(e) => { e.preventDefault(); onTell?.(); }} className="wn-btn-ghost inline-flex h-12 min-w-[9rem] whitespace-nowrap flex-1 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-transform">
               <MessageCircle className="h-4 w-4" aria-hidden />Tell us what&apos;s off
             </a>
             <Dialog.Close asChild>
-              <button type="button" autoFocus className="lime-bg lime-glow inline-flex h-12 min-w-[7rem] flex-1 items-center justify-center rounded-full px-5 text-sm font-semibold transition-transform active:scale-[0.97]">
+              <button type="button" autoFocus className="lime-bg lime-glow inline-flex h-12 min-w-[7rem] flex-1 items-center justify-center rounded-full px-5 text-sm font-semibold transition-transform">
                 Got it
               </button>
             </Dialog.Close>

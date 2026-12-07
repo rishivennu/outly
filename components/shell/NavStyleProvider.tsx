@@ -5,6 +5,7 @@ import { track } from "@/lib/analytics/track";
 import type { NavIntroState, NavSource, NavStyle } from "@/lib/nav-config";
 import type { NavState } from "@/lib/nav-style";
 import { Sidebar } from "./Nav";
+import { usePressFx } from "@/lib/motion/useFluid";
 
 export interface NavStyleCtx {
   style: NavStyle;
@@ -111,8 +112,10 @@ export function useNavStyle(): NavStyleCtx {
  */
 export function NavFrame({ children }: { children: React.ReactNode }) {
   const { style } = useNavStyle();
+  // R1406: one press listener for the whole studio, whichever navigation is on screen.
+  usePressFx();
   return (
-    <div className="flex min-h-dvh" data-nav={style}>
+    <div className="studio-root flex min-h-dvh" data-nav={style}>
       <Sidebar style={style} />
       {children}
     </div>

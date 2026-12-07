@@ -134,7 +134,7 @@ export function SettingsShell({ title, intro, categories, initialTab }: { title:
     <DirtyCtx.Provider value={dirtyApi}>
       <div className="page-frame pb-16 pt-8 lg:pt-14">
         <p className="eyebrow mb-3">Settings</p>
-        <h1 className="display max-w-3xl text-[clamp(2.4rem,5.5vw,4.2rem)]">{title}</h1>
+        <h1 className="display st-title max-w-3xl">{title}</h1>
         <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted-foreground">{intro}</p>
 
         <div className="mt-8 grid max-w-6xl gap-6 lg:mt-10 lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:gap-10">

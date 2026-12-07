@@ -81,7 +81,7 @@ function Header({ status }: { status: keyof typeof STATUS | null }) {
         <span className="nf-bell" aria-hidden="true">
           <Bell className="h-6 w-6" />
         </span>
-        <h1 className="display text-[clamp(2.1rem,5vw,3.4rem)]">Notifications</h1>
+        <h1 className="display st-title">Notifications</h1>
         {s && (
           <span role="status" className={cn("nf-status", s.cls)}>
             <span className="nf-dot" aria-hidden="true" />
