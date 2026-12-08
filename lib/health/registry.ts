@@ -95,7 +95,7 @@ export const SERVICES: ServiceDef[] = [
   m("blog", "Daily blog generation", "AI", "normal", 600, "blog", "Today's scheduled job ran / is running / failed, posts waiting for approval, publish-after-approval backlog"),
   n("video-analysis", "Video analysis", "AI", "Runs inside caption jobs through the same models; no separate job record exists to measure."),
   // Publishing
-  ...PLATFORMS.map((p) => m(`publish:${p}`, `${PLATFORM_NAME[p]} publishing`, "Publishing", "high", 300, "publish", "Published vs failed targets in the last 24 h, queued targets waiting over 10 minutes, accounts needing reconnect or with tokens expiring within 24 h", p)),
+  ...PLATFORMS.map((p) => m(`publish:${p}`, `${PLATFORM_NAME[p]} publishing`, "Publishing", "high", 300, "publish", "Published vs failed targets in the last 24 h, queued targets waiting over 10 minutes, accounts needing reconnect or with tokens expiring within 24 h, API credit refusals (HTTP 402)", p)),
   m("platform-api", "Platform APIs reachable", "Publishing", "normal", 300, "platform-api", "Network reachability of each platform's public API host from this deployment (any HTTP answer counts; no user calls)"),
   n("webhooks", "Platform webhooks", "Publishing", "Outlly polls the platforms for comments and metrics; no inbound platform webhook exists to monitor."),
   n("rate-limits", "Platform rate limits", "Publishing", "Rate-limit answers are recorded on the failed target (errorCode) and count in each platform's failure rate; there is no separate quota feed."),

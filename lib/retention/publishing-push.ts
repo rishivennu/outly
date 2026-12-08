@@ -79,6 +79,8 @@ export function failureCopy(platform: string, code: string | null | undefined) {
     case "NETWORK":
     case "PLATFORM_DOWN":
       return { body: `We couldn't reach ${name} for long enough that we stopped. Open it and send it again.`, action: "Open and retry" };
+    case "OUT_OF_CREDITS":
+      return { body: `${name} paused posts from Outlly: the ${name} app behind your connection ran out of API credit. We've been alerted; send it again once it's back.`, action: "Open the post" };
     default:
       return { body: `${name} turned the post down. Open it to see why and send it again.`, action: "Open and retry" };
   }

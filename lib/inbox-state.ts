@@ -125,6 +125,8 @@ export function replyFailure(e: PublisherError): HttpError {
       return new HttpError(403, "The platform isn't letting Outlly reply to this comment. It may have replies turned off.", "FORBIDDEN");
     case "MEDIA_REJECTED":
       return new HttpError(422, "The platform turned this reply down. The comment may have been deleted, or the text broke one of its rules.", "REJECTED");
+    case "OUT_OF_CREDITS":
+      return new HttpError(503, "The platform paused Outlly: the app behind your connection ran out of API credit. Your reply wasn't sent; try again later.", "OUT_OF_CREDITS");
     case "NETWORK":
     case "PLATFORM_DOWN":
       return new HttpError(502, "We couldn't reach the platform. Your reply wasn't sent. Try again in a minute.", "PLATFORM_DOWN");

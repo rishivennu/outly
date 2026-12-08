@@ -553,6 +553,8 @@ export function inboxReason(platform: Platform, code: string) {
       return `${n} wouldn't share comments for this post. It may have been deleted, archived or made private.`;
     case "FORBIDDEN":
       return `${n} isn't letting Outlly read these comments yet.`;
+    case "OUT_OF_CREDITS":
+      return `${n} paused Outlly: the ${n} app behind your connection ran out of API credit, so new comments can't load yet.`;
     case "NETWORK":
     case "PLATFORM_DOWN":
       return `We couldn't reach ${n}. Try again in a minute.`;

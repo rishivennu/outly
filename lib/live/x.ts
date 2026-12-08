@@ -1,10 +1,22 @@
 import { fmtHandle } from "@/lib/handle";
 import "server-only";
-import { httpFailure } from "../social/types";
+import { httpFailure, type PublisherError } from "../social/types";
 import type { AccountContext } from "../social/types";
 import type { LivePost, PlatformDashboard } from "./types";
 
 const API = "https://api.x.com/2";
+
+/** R1407: the dashboard note per refusal. X has no tiers for new apps any more (pay-per-use), so no "paid tier" claim. */
+export function xPostsNote(code: string | undefined): string {
+  if (code === "OUT_OF_CREDITS") return "X paused Outlly: the X app behind your connection ran out of API credit, so your recent posts can't load. We've been alerted; they come back once it's topped up.";
+  if (code === "FORBIDDEN") return "X didn't let the X app behind your connection read your recent posts.";
+  return "X didn't return your recent posts just now. Try Refresh in a minute.";
+}
+
+/** Best effort: a failed write here never breaks the dashboard. */
+async function credits(out: boolean, detail?: string) {
+  await import("../social/credits").then((m) => m.noteCredits("x", out, detail)).catch(() => {});
+}
 
 async function x<T>(path: string, token: string, what: string): Promise<T> {
   const r = await fetch(`${API}${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12_000), cache: "no-store" });
@@ -25,8 +37,12 @@ export async function xDashboard(acct: AccountContext, rangeDays = 28): Promise<
   let tweets: { data?: Tweet[]; includes?: { media?: { media_key: string; preview_image_url?: string; url?: string; type: string }[] } } | null = null;
   try {
     tweets = await x(`/users/${u.id}/tweets?max_results=20&exclude=retweets,replies&tweet.fields=public_metrics,created_at,attachments&expansions=attachments.media_keys&media.fields=preview_image_url,url,type`, acct.accessToken, "x posts");
+    // A posts read is billed: it going through proves the credit is back.
+    await credits(false);
   } catch (e) {
-    notes.push({ level: "warning", text: "X didn't return your recent posts. Reading posts needs a paid X API tier.", detail: (e as { technical?: string }).technical });
+    const pe = e as Partial<PublisherError>;
+    notes.push({ level: "warning", text: xPostsNote(pe.code), detail: pe.technical });
+    if (pe.code === "OUT_OF_CREDITS") await credits(true, pe.technical);
   }
   const media = new Map((tweets?.includes?.media ?? []).map((m) => [m.media_key, m]));
   const posts: LivePost[] = (tweets?.data ?? []).map((t) => {

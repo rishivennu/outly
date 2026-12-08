@@ -224,6 +224,9 @@ export async function httpFailure(res: Response, what: string): Promise<Publishe
   // Meta marks a temporary fault on its side with is_transient (often code 1 or 2 on a 400/500).
   if (meta && /"is_transient"\s*:\s*true/.test(body)) return withWait(new PublisherError("PLATFORM_DOWN", "Platform unavailable", technical), res);
   if (res.status === 401) return new PublisherError("AUTH_EXPIRED", "Authorization expired", technical, false);
+  // R1407: 402 Payment Required. X is pay-per-use: with no credit left it refuses every billed call
+  // ("credits-depleted"). Not the creator's doing and not a blip, so no automatic retry; they can send it again later.
+  if (res.status === 402) return new PublisherError("OUT_OF_CREDITS", "API credits ran out", technical, false);
   if (res.status === 403) {
     // 403 is usually a permission/tier problem, not an expired token. Only treat OAuth-ish bodies as reconnect.
     if (/token|oauth|expired|revoked|unauthori[sz]ed/i.test(body)) return new PublisherError("AUTH_EXPIRED", "Authorization expired", technical, false);

@@ -216,6 +216,8 @@ export async function setTarget(id: string, postId: string, status: TargetStatus
   if (!t) return true;
   // R1308: a live copy is one post_published for its owner (platform = the social network it went out on).
   if (status === "published" && t.post?.userId) track("post_published", t.post.userId, { platform: t.platform, format: t.post.format ?? "video" });
+  // R1407: a post that went live proves the platform's API credit is there again.
+  if (status === "published" && isPlatform(t.platform)) await import("../social/credits").then((m) => m.noteCredits(t.platform as Platform, false)).catch(() => {});
   // Live with a first comment waiting: post it a few seconds later (a brand-new video can refuse comments for a moment).
   if (status === "published" && t.firstComment?.trim() && !t.firstCommentId && isPlatform(t.platform))
     await enqueue("FIRST_COMMENT", { targetId: id, platform: t.platform }, { delayMs: 5000, jobId: `fc-${id}` });
@@ -332,6 +334,11 @@ async function failTarget(targetId: string, postId: string, err: unknown) {
   if (pe.code === "AUTH_EXPIRED") {
     const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { socialAccountId: true } });
     if (t?.socialAccountId) await db.socialAccount.update({ where: { id: t.socialAccountId }, data: { status: "needs_reconnect" } });
+  }
+  // R1407: the app behind the connection has no API credit (X pay-per-use). System Health raises it for the admins.
+  if (pe.code === "OUT_OF_CREDITS") {
+    const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { platform: true } });
+    if (t && isPlatform(t.platform)) await import("../social/credits").then((m) => m.noteCredits(t.platform as Platform, true, pe.technical)).catch(() => {});
   }
   // Tell the creator in the app (and by email once per post). A notice failure never hides the real one.
   const { noticeFailedTarget } = await import("../retention/notices");

@@ -7,6 +7,7 @@ import { modelStats } from "../ai/llm";
 import { whisperBenched } from "../ai/transcribe";
 import { transcriptionAvailable } from "../captions/availability";
 import { renderModeOf } from "../clipper/render-core";
+import { creditsOut } from "../social/credits";
 import { redact, type CheckResult } from "./core";
 import { PLATFORM_NAME, PLATFORM_PROBE, PLATFORMS, type CheckKind, type PlatformId } from "./registry";
 
@@ -293,7 +294,7 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   async publish(ctx) {
     const p = (ctx.arg ?? "") as PlatformId;
     const day = ago(ctx, 24 * HOUR);
-    const [published, failed, delayed, reconnect, expiring, accounts, lastFail] = await Promise.all([
+    const [published, failed, delayed, reconnect, expiring, accounts, lastFail, credit, creditFails] = await Promise.all([
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "published", updatedAt: { gte: day } } }),
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "failed", updatedAt: { gte: day } } }),
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "queued", updatedAt: { lt: ago(ctx, 10 * 60_000) } } }),
@@ -301,9 +302,20 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
       db.socialAccount.count({ where: { platform: p, status: "connected", tokenExpiresAt: { lt: new Date(ctx.now.getTime() + 24 * HOUR), gt: ctx.now } } }),
       db.socialAccount.count({ where: { platform: p, status: "connected" } }),
       db.postTarget.findFirst({ where: { platform: p, practice: false, platformStatus: "failed", updatedAt: { gte: day } }, orderBy: { updatedAt: "desc" }, select: { errorCode: true, errorMessage: true } }),
+      creditsOut(p),
+      db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "failed", errorCode: "OUT_OF_CREDITS", updatedAt: { gte: day } } }),
     ]);
-    const metrics = { published24h: published, failed24h: failed, failRatePct: pct(failed, published + failed), delayedQueued: delayed, needsReconnect: reconnect, tokensExpiring24h: expiring, connectedAccounts: accounts };
+    const metrics = { published24h: published, failed24h: failed, failRatePct: pct(failed, published + failed), delayedQueued: delayed, needsReconnect: reconnect, tokensExpiring24h: expiring, connectedAccounts: accounts, creditsOut: credit ? 1 : 0, creditRefusals24h: creditFails };
     const name = PLATFORM_NAME[p] ?? p;
+    // R1407: the platform refused for API credit (HTTP 402; X is pay-per-use). Every post to it fails until someone
+    // tops the developer account up, so it is critical from the first refusal. The marker (lib/social/credits.ts)
+    // goes away on the next billed call that goes through, which closes the incident after two passing checks.
+    if (credit) {
+      const mins = Math.max(0, Math.round((ctx.now.getTime() - credit.at) / 60_000));
+      const when = mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`;
+      const fix = p === "x" ? "Buy credits at console.x.com (Billing > Credits). " : "";
+      return { level: "critical", detail: `${name} refused Outlly's API calls for lack of credit (HTTP 402), last ${when} ago${creditFails ? `; ${creditFails} posts failed in 24 h` : ""}. ${fix}Clears on the next ${name} call that goes through.`, metrics, affected: creditFails, cause: `The ${name} developer account's prepaid API balance is at zero (estimated)` };
+    }
     const last = lastFail ? ` (last: ${lastFail.errorCode ?? "?"} ${redact(lastFail.errorMessage ?? "", 80)})` : "";
     if (failed >= 5 && published === 0) return { level: "critical", detail: `${failed} ${name} posts failed and none succeeded in the last 24 h${last}`, metrics, affected: failed, cause: `${name} API outage, app review / permission change, or revoked tokens (estimated)` };
     if ((failed >= 3 && failed >= published) || delayed >= 5) return { level: "warning", detail: `${failed} failed / ${published} published in 24 h, ${delayed} queued over 10 min${last}`, metrics, affected: failed + delayed, cause: `${name} rate limits or intermittent API errors (estimated)` };

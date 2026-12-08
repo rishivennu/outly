@@ -28,6 +28,7 @@ export function recoveryActions(t: { platform: string; status: string; errorCode
       // The same file would be refused again: change it first.
       return [edit("Edit and retry")];
     case "RATE_LIMITED":
+    case "OUT_OF_CREDITS":
       return [reschedule, retry("Try again")];
     case "NETWORK":
     case "PLATFORM_DOWN":

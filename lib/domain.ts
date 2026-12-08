@@ -25,6 +25,7 @@ export type ErrorCode =
   | "FORBIDDEN"
   | "NEEDS_APPROVAL"
   | "CANCELED"
+  | "OUT_OF_CREDITS"
   | "UNKNOWN";
 
 export interface PlatformMeta {
@@ -154,6 +155,9 @@ export function humanError(platform: Platform, code: ErrorCode | string | null |
       return { title: `We couldn't reach ${name} just now.`, action: "Let's try again", kind: "retry" as const };
     case "CANCELED":
       return { title: `You stopped this one before it reached ${name}.`, action: "Send it again", kind: "retry" as const };
+    case "OUT_OF_CREDITS":
+      // R1407: HTTP 402. X is pay-per-use: the app behind the connection had no API credit left.
+      return { title: `${name} paused posts from Outlly: the ${name} app behind your connection ran out of API credit. We've been alerted.`, action: "Try again", kind: "retry" as const };
     default:
       return { title: "Something got in the way.", action: "Let's try again", kind: "retry" as const };
   }
