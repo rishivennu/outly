@@ -100,9 +100,9 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     source: "lib/ai/video-caption.ts, lib/ai/creative.ts, app/api/ai/caption",
   },
   {
-    id: "photo-captions", name: "Photo captions with alt text", pillar: "create", status: "live", plans: EVERY_PLAN, platforms: "Instagram",
-    summary: "For Instagram photos and carousels, Outlly drafts the caption and hashtags, and an alt text for each photo.",
-    limits: ["Photos, carousels and Stories go to Instagram only."],
+    id: "photo-captions", name: "Photo captions with alt text", pillar: "create", status: "live", plans: EVERY_PLAN, platforms: "Instagram, Threads, Facebook, LinkedIn and X",
+    summary: "For photos and carousels, Outlly drafts the caption and hashtags to fit the places the post goes, and an alt text for each photo.",
+    limits: ["The alt text goes with the photos on Instagram, Facebook, LinkedIn and X.", "Stories go to Instagram only, without a caption."],
     source: "lib/ai/photo-caption.ts, lib/formats.ts",
   },
   {
@@ -126,13 +126,13 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   {
     id: "platform-versions", name: "A version for each platform", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
     summary: "One upload gets separate copy for each destination, shaped to that platform's fields and limits: an Instagram caption of up to 2,200 characters with up to 30 hashtags, a YouTube title and description, an X post of up to 280 characters, a Threads post of up to 500 and a LinkedIn post with its own title.",
-    limits: ["X video can be up to 140 seconds.", "There are no text-only posts: a post always carries a video or, on Instagram, photos."],
+    limits: ["X video can be up to 140 seconds.", "There are no text-only posts: a post always carries a video or photos."],
     source: "components/create/format-gate.ts, lib/social/x.ts, lib/ai/adapt.ts",
   },
   {
-    id: "formats", name: "Videos, photos, carousels and Stories", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: "Video: Instagram Reels, YouTube Shorts, X, Threads, Facebook Reels and LinkedIn. Photos, carousels and Stories: Instagram",
-    summary: "Upload MP4 or MOV video for Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. For Instagram you can also post a photo, a carousel of 2 to 20 slides or a Story (JPEG, PNG or WebP images).",
-    limits: ["File size and storage depend on the plan; the pricing page shows the current limits."],
+    id: "formats", name: "Videos, photos, carousels and Stories", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: "Video: Instagram Reels, YouTube Shorts, X, Threads, Facebook Reels and LinkedIn. Photos and carousels: Instagram, Threads, Facebook, LinkedIn and X. Stories: Instagram",
+    summary: "Upload MP4 or MOV video for Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. A photo or a carousel of 2 to 20 slides (JPEG, PNG or WebP images) goes to Instagram, Threads, Facebook, LinkedIn and X in one post, and Instagram also takes a Story.",
+    limits: ["Outlly sends up to 4 photos in one X post.", "Facebook, LinkedIn and X can't mix a video into a post with several photos; Instagram and Threads carousels can.", "File size and storage depend on the plan; the pricing page shows the current limits."],
     source: "lib/formats.ts, lib/social/instagram.ts",
   },
   {
@@ -268,8 +268,8 @@ export const LIMITATIONS: readonly string[] = [
   `Publishing is supported to ${CORE_DESTINATIONS}. ${TIKTOK_PENDING} Pinterest, Bluesky, Snapchat and other networks are not supported; the integrations page shows what is open today.`,
   "Instagram publishing needs a professional account (Business or Creator). Personal Instagram accounts cannot be published to through Meta's API.",
   "Facebook publishing goes to Pages you manage, not personal profiles, and LinkedIn publishing goes to your personal profile, not company Pages.",
-  "X is on paid plans only, with a monthly number of X posts. X posts always carry a video, and X gives Outlly no post analytics.",
-  "There are no text-only posts. Photos, carousels and Stories are for Instagram only.",
+  "X is on paid plans only, with a monthly number of X posts. X posts carry a video or up to 4 photos, and X gives Outlly no post analytics.",
+  "There are no text-only posts. Photos and carousels go to Instagram, Threads, Facebook, LinkedIn and X; Stories are for Instagram only.",
   "The inbox covers comments on Instagram, YouTube, X and Threads, and direct messages for Instagram only. Messages, and comments on Facebook and LinkedIn, stay in their apps.",
   "The Clipper works from a file you upload. It does not import from a link, and it does not score or predict virality.",
   "AI drafts are suggestions you review. Outlly never posts or replies on its own.",

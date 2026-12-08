@@ -4,7 +4,15 @@ import { formPost, newState } from "./oauth";
 import { creds } from "./keys";
 
 // Threads API: container (media_type=VIDEO, video_url) -> poll status -> threads_publish. Same shape as Instagram Reels.
+// R1408: a photo is media_type=IMAGE; a carousel is a child container per slide (is_carousel_item), then one
+// CAROUSEL container with children, polled and published like the rest.
 const GRAPH = "https://graph.threads.net/v1.0";
+/** Upload ref while carousel slides are still processing: "kids:<id>,<id>,...". The parent is made once all are FINISHED. */
+const KIDS = "kids:";
+/** Checkpoint while slide containers are being created, so a crash resumes instead of making them again. */
+const KIDS_SESSION = "session:thkids:";
+const isImage = (m: { mimeType: string }) => m.mimeType.startsWith("image/");
+const textOf = (ctx: PublishContext) => [ctx.content.caption, ctx.content.hashtags].filter(Boolean).join("\n\n").slice(0, 500);
 
 export class ThreadsPublisher implements SocialPublisher {
   readonly platform = "threads" as const;
@@ -42,13 +50,50 @@ export class ThreadsPublisher implements SocialPublisher {
   }
 
   async upload(ctx: PublishContext) {
-    if (ctx.resumeRef) return ctx.resumeRef;
-    const text = [ctx.content.caption, ctx.content.hashtags].filter(Boolean).join("\n\n").slice(0, 500);
-    const r = await formPost(`${GRAPH}/${ctx.account.platformUserId}/threads`, { media_type: "VIDEO", video_url: await ctx.media.publicUrl(), text, access_token: ctx.account.accessToken });
-    if (!r.ok) throw await httpFailure(r, "threads create container");
-    const id = ((await r.json()) as { id: string }).id;
+    const format = ctx.format ?? "video";
+    if (format === "carousel") return this.carouselKids(ctx);
+    if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
+    const media: Record<string, string> = format === "photo" ? { media_type: "IMAGE", image_url: await ctx.media.publicUrl() } : { media_type: "VIDEO", video_url: await ctx.media.publicUrl() };
+    const id = await this.container(ctx, { ...media, text: textOf(ctx) }, format === "photo" ? "threads create image container" : "threads create container");
     await ctx.checkpoint?.(id);
     return id;
+  }
+
+  private async container(ctx: PublishContext, f: Record<string, string>, what: string) {
+    const r = await formPost(`${GRAPH}/${ctx.account.platformUserId}/threads`, { ...f, access_token: ctx.account.accessToken });
+    if (!r.ok) throw await httpFailure(r, what);
+    return ((await r.json()) as { id: string }).id;
+  }
+
+  /** R1408: a child container for every slide, in order, each one checkpointed so a crash picks up at the next. */
+  private async carouselKids(ctx: PublishContext) {
+    const items = ctx.items ?? [ctx.media];
+    const done = ctx.resumeRef?.startsWith(KIDS_SESSION) ? ctx.resumeRef.slice(KIDS_SESSION.length).split(",").filter(Boolean) : [];
+    for (let i = done.length; i < items.length; i++) {
+      const s = items[i];
+      const f: Record<string, string> = isImage(s) ? { media_type: "IMAGE", image_url: await s.publicUrl() } : { media_type: "VIDEO", video_url: await s.publicUrl() };
+      done.push(await this.container(ctx, { ...f, is_carousel_item: "true" }, `threads create carousel slide ${i + 1}`));
+      await ctx.checkpoint?.(`${KIDS_SESSION}${done.join(",")}`);
+    }
+    return `${KIDS}${done.join(",")}`;
+  }
+
+  /** R1408: wait for every slide (videos take a while), then make the CAROUSEL container; its id becomes the ref. */
+  private async carouselStep(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    const kids = ref.slice(KIDS.length).split(",").filter(Boolean);
+    for (const [i, id] of kids.entries()) {
+      const s = await this.containerStatus(ctx, id);
+      if (s.status === "ERROR" || s.status === "EXPIRED") return { state: "failed", code: "MEDIA_REJECTED", message: s.error_message ?? `Threads couldn't use slide ${i + 1} (${s.status}).` };
+      if (s.status !== "FINISHED") return { state: "processing", ref };
+    }
+    const parent = await this.container(ctx, { media_type: "CAROUSEL", children: kids.join(","), text: textOf(ctx) }, "threads create carousel container");
+    return { state: "processing", ref: parent };
+  }
+
+  private async containerStatus(ctx: PublishContext, id: string) {
+    const r = await fetch(`${GRAPH}/${id}?fields=status,error_message&access_token=${ctx.account.accessToken}`);
+    if (!r.ok) throw await httpFailure(r, "threads container status");
+    return (await r.json()) as { status: string; error_message?: string };
   }
 
   async publish(ctx: PublishContext, containerId: string) {
@@ -56,16 +101,17 @@ export class ThreadsPublisher implements SocialPublisher {
   }
 
   async getStatus(ctx: PublishContext, ref: string): Promise<RemoteState> {
-    const r = await fetch(`${GRAPH}/${ref}?fields=status,error_message&access_token=${ctx.account.accessToken}`);
-    if (!r.ok) throw await httpFailure(r, "threads container status");
-    const j = (await r.json()) as { status: string; error_message?: string };
+    if (ref.startsWith(KIDS)) return this.carouselStep(ctx, ref);
+    const j = await this.containerStatus(ctx, ref);
     if (j.status === "ERROR" || j.status === "EXPIRED") return { state: "failed", code: "MEDIA_REJECTED", message: j.error_message ?? `Container ${j.status}` };
     if (j.status === "PUBLISHED") return { state: "failed", code: "UNKNOWN", message: "Threads says this container was already published. Check your profile before retrying." };
     if (j.status !== "FINISHED") return { state: "processing", ref };
     const p = await formPost(`${GRAPH}/${ctx.account.platformUserId}/threads_publish`, { creation_id: ref, access_token: ctx.account.accessToken });
     if (!p.ok) throw await httpFailure(p, "threads publish");
     const id = ((await p.json()) as { id: string }).id;
-    const link = await fetch(`${GRAPH}/${id}?fields=permalink&access_token=${ctx.account.accessToken}`).then((x) => (x.ok ? x.json() : {}));
+    const link = await fetch(`${GRAPH}/${id}?fields=permalink&access_token=${ctx.account.accessToken}`)
+      .then((x) => (x.ok ? x.json() : {}))
+      .catch(() => ({})); // the post is out; a lost link read must not turn it into a failure (and a second post)
     return { state: "published", platformPostId: id, url: (link as { permalink?: string }).permalink };
   }
 

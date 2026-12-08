@@ -6,6 +6,13 @@ import { formPost, newState, pkce } from "./oauth";
 // X API v2: OAuth 2.0 PKCE, chunked media upload (initialize → append → finalize → status), then POST /2/tweets.
 const API = "https://api.x.com/2";
 const CHUNK = 4 * 1024 * 1024;
+// R1408: a photo post or one with up to 4 photos: each image goes up the same chunked way (media_category
+// tweet_image), with its alt text when the creator wrote one, then one POST /2/tweets carries them all.
+const PHOTOS = "ximg:";
+/** Checkpoint while the photos are going up, so a crash resumes at the next one. */
+const PHOTOS_SESSION = "session:ximg:";
+/** The media ids behind an upload ref: "ximg:<id>,<id>" for photos, the bare id for a video. */
+export const xMediaIds = (ref: string) => (ref.startsWith(PHOTOS) ? ref.slice(PHOTOS.length).split(",").filter(Boolean) : [ref]);
 
 function basic() {
   return "Basic " + Buffer.from(`${creds("x").clientId}:${creds("x").clientSecret}`).toString("base64");
@@ -68,15 +75,40 @@ export class XPublisher implements SocialPublisher {
   }
 
   async upload(ctx: PublishContext) {
+    const format = ctx.format ?? "video";
+    if (format === "photo" || format === "carousel") return this.photos(ctx);
+    return this.send(ctx, ctx.media, "tweet_video");
+  }
+
+  /** R1408: every photo up in order, alt text set on each (never fails the post), checkpointed as it goes. */
+  private async photos(ctx: PublishContext) {
+    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const done = ctx.resumeRef?.startsWith(PHOTOS_SESSION) ? ctx.resumeRef.slice(PHOTOS_SESSION.length).split(",").filter(Boolean) : [];
+    for (let i = done.length; i < items.length; i++) {
+      const id = await this.send(ctx, items[i], "tweet_image");
+      const alt = items[i].altText?.trim();
+      if (alt)
+        await fetch(`${API}/media/metadata`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ctx.account.accessToken}`, "content-type": "application/json" },
+          body: JSON.stringify({ id, metadata: { alt_text: { text: alt.slice(0, 1000) } } }),
+        }).catch(() => null);
+      done.push(id);
+      await ctx.checkpoint?.(`${PHOTOS_SESSION}${done.join(",")}`);
+    }
+    return `${PHOTOS}${done.join(",")}`;
+  }
+
+  private async send(ctx: PublishContext, media: PublishContext["media"], category: "tweet_video" | "tweet_image") {
     const auth = { authorization: `Bearer ${ctx.account.accessToken}` };
     const init = await fetch(`${API}/media/upload/initialize`, {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },
-      body: JSON.stringify({ media_type: ctx.media.mimeType, total_bytes: ctx.media.size, media_category: "tweet_video" }),
+      body: JSON.stringify({ media_type: media.mimeType, total_bytes: media.size, media_category: category }),
     });
     if (!init.ok) throw await httpFailure(init, "x media initialize");
     const id = ((await init.json()) as { data: { id: string } }).data.id;
-    const bytes = await ctx.media.readAll();
+    const bytes = await media.readAll();
     for (let i = 0, seg = 0; i < bytes.length; i += CHUNK, seg++) {
       const fd = new FormData();
       fd.append("segment_index", String(seg));
@@ -90,13 +122,21 @@ export class XPublisher implements SocialPublisher {
   }
 
   async publish(ctx: PublishContext, mediaId: string): Promise<RemoteState> {
+    // Photos need no processing on X: they are ready once finalized, so they skip the status check.
+    if (mediaId.startsWith(PHOTOS)) return this.tweet(ctx, xMediaIds(mediaId));
     const s = await this.mediaState(ctx, mediaId);
     if (s === "failed") return { state: "failed", code: "MEDIA_REJECTED", message: "X could not process the video" };
     if (s !== "succeeded") return { state: "processing", ref: mediaId };
-    return this.tweet(ctx, mediaId);
+    return this.tweet(ctx, [mediaId]);
   }
 
-  async getStatus(ctx: PublishContext, ref: string) {
+  async getStatus(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    // R1408: photos never wait on X, so a status check on them only follows a publish whose answer was lost.
+    // Look for the post; never send it a second time from here.
+    if (ref.startsWith(PHOTOS)) {
+      const hit = await this.findExisting(ctx, { since: new Date(Date.now() - 24 * 3600_000), uploadRef: ref });
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : { state: "failed", code: "UNKNOWN", message: "X didn't confirm the post. Check your profile before you send it again." };
+    }
     return this.publish(ctx, ref);
   }
 
@@ -109,11 +149,11 @@ export class XPublisher implements SocialPublisher {
     return j.data?.processing_info?.state ?? "succeeded";
   }
 
-  private async tweet(ctx: PublishContext, mediaId: string): Promise<RemoteState> {
+  private async tweet(ctx: PublishContext, mediaIds: string[]): Promise<RemoteState> {
     const r = await fetch(`${API}/tweets`, {
       method: "POST",
       headers: { authorization: `Bearer ${ctx.account.accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ text: ctx.content.caption ?? "", media: { media_ids: [mediaId] } }),
+      body: JSON.stringify({ text: ctx.content.caption ?? "", media: { media_ids: mediaIds } }),
     });
     if (!r.ok) throw await httpFailure(r, "x create post");
     const id = ((await r.json()) as { data: { id: string } }).data.id;
@@ -122,12 +162,13 @@ export class XPublisher implements SocialPublisher {
 
   /** A post carrying our media id already exists on the timeline -> that's ours. Media keys look like "7_<media id>". */
   async findExisting(ctx: PublishContext, hint: { since: Date; uploadRef?: string | null }) {
-    if (!hint.uploadRef) return null;
+    if (!hint.uploadRef || hint.uploadRef.startsWith("session:")) return null;
+    const ids = xMediaIds(hint.uploadRef);
     const q = new URLSearchParams({ max_results: "10", "tweet.fields": "attachments,created_at", expansions: "attachments.media_keys", start_time: hint.since.toISOString() });
     const r = await fetch(`${API}/users/${ctx.account.platformUserId}/tweets?${q}`, { headers: { authorization: `Bearer ${ctx.account.accessToken}` } });
     if (!r.ok) throw await httpFailure(r, "x timeline lookup");
     const j = (await r.json()) as { data?: { id: string; attachments?: { media_keys?: string[] } }[] };
-    const hit = j.data?.find((t) => t.attachments?.media_keys?.some((k) => k.endsWith(`_${hint.uploadRef}`)));
+    const hit = j.data?.find((t) => t.attachments?.media_keys?.some((k) => ids.some((id) => k.endsWith(`_${id}`))));
     return hit ? { platformPostId: hit.id, url: `https://x.com/${ctx.account.username.replace("@", "")}/status/${hit.id}` } : null;
   }
 

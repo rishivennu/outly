@@ -135,7 +135,22 @@ async function youtube(acct: AccountContext, videoId: string): Promise<Fetched> 
 
 type FbIns = { data?: { name: string; values?: { value: number | Record<string, number> }[] }[] };
 type FbObj = { likes?: { summary?: { total_count?: number } }; comments?: { summary?: { total_count?: number } } };
+type FbPost = { reactions?: { summary?: { total_count?: number } }; comments?: { summary?: { total_count?: number } }; shares?: { count?: number } };
+/** R1408: a photo post's id is "<page>_<post>" (a Reel's is the bare video id): reactions, comments and shares. */
+async function facebookPost(acct: AccountContext, postId: string): Promise<Fetched> {
+  const G = "https://graph.facebook.com/v21.0";
+  const p = await getJson<FbPost>(`${G}/${encodeURIComponent(postId)}?fields=reactions.summary(true).limit(0),comments.summary(true).limit(0),shares&${tok(acct.accessToken)}`, "facebook post");
+  const m: Metrics = {};
+  const l = num(p.reactions?.summary?.total_count);
+  const c = num(p.comments?.summary?.total_count);
+  const s = num(p.shares?.count ?? 0);
+  if (l !== null) m.likes = l;
+  if (c !== null) m.comments = c;
+  if (s !== null) m.shares = s;
+  return { metrics: m, notes: ["Likes count every reaction. Facebook's API doesn't give views or reach for a single photo post."] };
+}
 async function facebook(acct: AccountContext, videoId: string): Promise<Fetched> {
+  if (videoId.includes("_")) return facebookPost(acct, videoId);
   const G = "https://graph.facebook.com/v21.0";
   const id = encodeURIComponent(videoId);
   const [insR, objR] = await Promise.allSettled([

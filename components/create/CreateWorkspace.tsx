@@ -1420,7 +1420,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // Leaving the page kills an upload in flight, so let it land and save first.
     if (!media && upload.kind === "uploading") toast("Finishing your upload first, then we'll connect.", "info");
     const id = await save({ force: !!(media || mediaReady.current) });
-    window.location.href = `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}&connected=${p}` : "/create")}`;
+    // R1408: no "connected" in the way back. The callback adds it once the account is saved; sent twice it was
+    // read as a list and the place just connected came back switched off.
+    window.location.href = `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}` : "/create")}`;
   };
 
   /* ================= launch ================= */

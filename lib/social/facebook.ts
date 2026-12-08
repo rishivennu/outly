@@ -16,6 +16,14 @@ export const facebookScopes = (dms: boolean) => (dms ? FACEBOOK_SCOPES : FB_BASE
 
 type FbPage = { id: string; name: string; access_token: string; picture?: { data?: { url?: string } } };
 
+// R1408: photo posts and multi-photo posts. Each photo goes up unpublished (POST /{page}/photos published=false),
+// then one POST /{page}/feed with attached_media makes the post. Upload ref "fbphotos:<id>,<id>".
+const PHOTOS = "fbphotos:";
+/** Checkpoint while the photos are going up, so a crash resumes at the next one instead of uploading them again. */
+const PHOTOS_SESSION = "session:fbphotos:";
+const permalink = (u?: string) => (u ? (u.startsWith("http") ? u : `https://www.facebook.com${u}`) : undefined);
+const messageOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
+
 /**
  * R1201: the Pages this login granted, read from the token's granular scopes (debug_token with the app token).
  * Pages the person can post to come first; each Page is then read directly, which also returns its own token.
@@ -87,7 +95,9 @@ export class FacebookPublisher implements SocialPublisher {
   }
 
   async upload(ctx: PublishContext) {
-    if (ctx.resumeRef) return ctx.resumeRef;
+    const format = ctx.format ?? "video";
+    if (format === "photo" || format === "carousel") return this.photos(ctx);
+    if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
     const page = ctx.account.platformUserId;
     const tok = ctx.account.accessToken;
     const start = await fetch(`${GRAPH}/${page}/video_reels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ upload_phase: "start", access_token: tok }) });
@@ -99,8 +109,61 @@ export class FacebookPublisher implements SocialPublisher {
     return video_id;
   }
 
+  /** R1408: every photo up as an unpublished Page photo, in order. Alt text goes with it when the creator wrote one. */
+  private async photos(ctx: PublishContext) {
+    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const done = ctx.resumeRef?.startsWith(PHOTOS_SESSION) ? ctx.resumeRef.slice(PHOTOS_SESSION.length).split(",").filter(Boolean) : [];
+    for (let i = done.length; i < items.length; i++) {
+      const s = items[i];
+      const base = { url: await s.publicUrl(), published: false, access_token: ctx.account.accessToken };
+      const alt = s.altText?.trim();
+      const send = (body: Record<string, unknown>) => fetch(`${GRAPH}/${ctx.account.platformUserId}/photos`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      let r = await send(alt ? { ...base, alt_text_custom: alt.slice(0, 1000) } : base);
+      // The photo matters more than its description: if Facebook refuses it with alt text, try once without.
+      if (!r.ok && alt) r = await send(base);
+      if (!r.ok) throw await httpFailure(r, `facebook upload photo ${i + 1}`);
+      done.push(((await r.json()) as { id: string }).id);
+      await ctx.checkpoint?.(`${PHOTOS_SESSION}${done.join(",")}`);
+    }
+    return `${PHOTOS}${done.join(",")}`;
+  }
+
+  /** R1408: one Page post with every uploaded photo attached. */
+  private async photoPost(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    const ids = ref.slice(PHOTOS.length).split(",").filter(Boolean);
+    const message = messageOf(ctx);
+    const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/feed`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...(message ? { message } : {}), attached_media: ids.map((media_fbid) => ({ media_fbid })), published: true, access_token: ctx.account.accessToken }),
+    });
+    if (!r.ok) throw await httpFailure(r, "facebook create photo post");
+    const id = ((await r.json()) as { id: string }).id;
+    const link: { permalink_url?: string } = await fetch(`${GRAPH}/${id}?fields=permalink_url&access_token=${ctx.account.accessToken}`)
+      .then((x) => (x.ok ? (x.json() as Promise<{ permalink_url?: string }>) : {}))
+      .catch(() => ({}));
+    return { state: "published", platformPostId: id, url: permalink(link.permalink_url) ?? `https://www.facebook.com/${id}` };
+  }
+
+  /**
+   * R1408: a photo post made from these photos since we asked, the proof a lost answer went out. Video posts have no
+   * lookup (null), as before.
+   */
+  async findExisting(ctx: PublishContext, hint: { since: Date; uploadRef?: string | null }) {
+    if (!hint.uploadRef?.startsWith(PHOTOS)) return null;
+    const ids = new Set(hint.uploadRef.slice(PHOTOS.length).split(",").filter(Boolean));
+    type Att = { target?: { id?: string }; subattachments?: { data?: { target?: { id?: string } }[] } };
+    const since = Math.floor(hint.since.getTime() / 1000);
+    const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/published_posts?fields=id,permalink_url,attachments{target,subattachments}&since=${since}&limit=25&access_token=${ctx.account.accessToken}`);
+    if (!r.ok) throw await httpFailure(r, "facebook posts lookup");
+    const j = (await r.json()) as { data?: { id: string; permalink_url?: string; attachments?: { data?: Att[] } }[] };
+    const hit = (j.data ?? []).find((p) => (p.attachments?.data ?? []).some((a) => ids.has(a.target?.id ?? "") || (a.subattachments?.data ?? []).some((x) => ids.has(x.target?.id ?? ""))));
+    return hit ? { platformPostId: hit.id, url: permalink(hit.permalink_url) } : null;
+  }
+
   async publish(ctx: PublishContext, videoId: string): Promise<RemoteState> {
-    const description = [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
+    if (videoId.startsWith(PHOTOS)) return this.photoPost(ctx, videoId);
+    const description = messageOf(ctx);
     const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/video_reels`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -111,6 +174,11 @@ export class FacebookPublisher implements SocialPublisher {
   }
 
   async getStatus(ctx: PublishContext, videoId: string): Promise<RemoteState> {
+    if (videoId.startsWith(PHOTOS)) {
+      // Only reached when a publish lost its answer: look for the post, and never make it a second time from here.
+      const hit = await this.findExisting(ctx, { since: new Date(Date.now() - 24 * 3600_000), uploadRef: videoId });
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : { state: "failed", code: "UNKNOWN", message: "Facebook didn't confirm the post. Check your Page before you send it again." };
+    }
     const r = await fetch(`${GRAPH}/${videoId}?fields=status,permalink_url&access_token=${ctx.account.accessToken}`);
     if (!r.ok) throw await httpFailure(r, "facebook video status");
     const j = (await r.json()) as { status?: { video_status?: string; publishing_phase?: { status?: string }; processing_phase?: { status?: string; error?: { message?: string } } }; permalink_url?: string };

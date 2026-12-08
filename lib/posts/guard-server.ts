@@ -130,6 +130,24 @@ export async function checkPostSchedule(userId: string, postId: string, at: Date
   return { issues: [...early, ...r.issues], conflicts: r.conflicts };
 }
 
+/**
+ * R1408: "send it now" for a photo, carousel or Story is held to the same format and text rules as booking a
+ * time (no clock, clash or cap checks: those are about a time), so a post the composer would refuse is refused
+ * here too instead of failing later in the worker. A video keeps its own path: the worker checks the file.
+ */
+export async function assertPostSendable(userId: string, postId: string) {
+  const post = await ownedPost(userId, postId);
+  const format: PostFormat = isPostFormat(post.format) ? post.format : "video";
+  if (format === "video") return;
+  const slides = post.items.length ? post.items.map((i) => i.media) : [post.media];
+  for (const t of post.targets) {
+    if (t.platformStatus === "published" || !isPlatform(t.platform)) continue;
+    const copy = t as unknown as TargetCopy;
+    const limits = [...copyLimitIssues({ platform: t.platform, title: copy.title, caption: copy.caption, description: copy.description, hashtags: copy.hashtags, firstComment: copy.firstComment }, format), ...mediaLimitIssues(t.platform, formatIssues(t.platform, format, slides))];
+    if (limits[0]) throw new HttpError(422, limits[0].message, "platform_limit", { platform: limits[0].platform });
+  }
+}
+
 export async function assertPostSchedulable(userId: string, postId: string, at: Date, copy?: Partial<TargetCopy & { platform: string }>[]) {
   throwGuard(await checkPostSchedule(userId, postId, at, copy));
 }

@@ -151,9 +151,9 @@ export const GUIDES: Guide[] = [
     searches: ["how to schedule tweets", "schedule posts on x", "post to x automatically", "x scheduler with video"],
     intro: [
       "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel, the Short and the other posts made from the same video, so one upload covers them all.",
-      "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly always carries a video of up to 140 seconds.",
+      "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly carries a video of up to 140 seconds or up to 4 photos.",
     ],
-    needs: ["An X account.", "A video of up to 140 seconds. A post to X from Outlly always carries a video; the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
+    needs: ["An X account.", "A video of up to 140 seconds, or up to 4 photos. A post to X from Outlly always carries one or the other; the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
     steps: [
       { name: "Connect X", text: "Open Connected accounts (Workspace, in the sidebar), choose X, sign in on X and approve the connection. X has no account picker: it connects whichever account is signed in on X in this browser, so sign out of X first if you need a different one." },
       { name: "Create the post", text: "Open Create. Upload a video and let Outlly draft a short post, or write the text yourself." },

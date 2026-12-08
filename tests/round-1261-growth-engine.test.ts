@@ -44,13 +44,15 @@ describe("R1261 accuracy", () => {
     const tags = (html.slice(0, html.indexOf("ge-stage")).match(/class="lt-soon[^"]*">Coming soon</g) ?? []).length; // R1278: before the lg stage copy
     expect(tags).toBe(soon.length + 1); // the bullet and the Text chip in the adaptation example
   });
-  test("text posts are not a post format today, photos and carousels are Instagram only", () => {
+  test("text posts are not a post format today; photos and carousels go everywhere but YouTube (R1408)", () => {
     expect(supportsFormat("instagram", "photo")).toBe(true);
     expect(supportsFormat("instagram", "carousel")).toBe(true);
     expect(supportsFormat("youtube", "carousel")).toBe(false);
     const adapt = GROWTH_BLOCKS.find((b) => b.id === "adapt")!;
-    expect(adapt.bullets.find((x) => x.label === "Image posts")?.note).toBe("Instagram today");
-    expect(adapt.bullets.find((x) => x.label === "Carousel content")?.note).toBe("Instagram today");
+    expect(supportsFormat("x", "carousel")).toBe(true);
+    expect(supportsFormat("youtube", "photo")).toBe(false);
+    expect(adapt.bullets.find((x) => x.label === "Image posts")?.note).toBe("Every platform but YouTube");
+    expect(adapt.bullets.find((x) => x.label === "Carousel content")?.note).toBe("Every platform but YouTube");
     expect(adapt.body).not.toContain("text posts");
   });
   test("topic insights and per-platform numbers are qualified", () => {

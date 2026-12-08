@@ -34,8 +34,9 @@ describe("format rules", () => {
     expect(takesCaption("story")).toBe(false);
     expect(takesCaption("carousel")).toBe(true);
   });
-  test("Stories, photos and carousels are Instagram only; video goes everywhere", () => {
-    for (const f of ["story", "photo", "carousel"] as const) expect(platformsFor(f, PLATFORMS)).toEqual(["instagram"]);
+  test("Stories are Instagram only; photos and carousels also go to X, Threads, Facebook and LinkedIn (R1408); video goes everywhere", () => {
+    expect(platformsFor("story", PLATFORMS)).toEqual(["instagram"]);
+    for (const f of ["photo", "carousel"] as const) expect(platformsFor(f, PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin"]);
     expect(PLATFORMS.every((p) => supportsFormat(p, "video"))).toBe(true);
     expect(errors(formatIssues("tiktok", "story", [vid()]))[0]).toContain("can't take a story");
   });
@@ -427,6 +428,27 @@ describe("saving and sending", () => {
     expect(t.errorMessage ?? "").toContain("60s");
   });
 
+  test("R1408: sending now is refused up front for a rule the composer would refuse; a good carousel and a video go on", async () => {
+    const { assertPostSendable } = await import("../lib/posts/guard-server");
+    const user = await who();
+    const long = await video(user.id, 90);
+    const { post: story } = await (await save({ mediaId: long.id, title: "S", format: "story", items: [{ mediaId: long.id }], targets: [{ platform: "instagram" }] })).json();
+    const refused = await assertPostSendable(user.id, story.id).then(() => null, (e: unknown) => e as { status?: number; code?: string; message?: string });
+    expect(refused).toMatchObject({ status: 422, code: "platform_limit" });
+    expect(refused!.message ?? "").toContain("60s");
+    const a = (await (await uploadPhoto(jpeg(1080, 1350))).json()).media;
+    const b = (await (await uploadPhoto(jpeg(1080, 1350))).json()).media;
+    const { post: good } = await (await save({ mediaId: a.id, title: "C", format: "carousel", items: [{ mediaId: a.id }, { mediaId: b.id }], targets: [{ platform: "instagram", caption: "two" }] })).json();
+    await assertPostSendable(user.id, good.id);
+    // A caption over the platform's limit is caught here as well.
+    await db.postTarget.updateMany({ where: { postId: good.id }, data: { caption: "x".repeat(2300) } });
+    expect(await assertPostSendable(user.id, good.id).then(() => null, (e: unknown) => e)).toMatchObject({ status: 422, code: "platform_limit" });
+    // A video is left to the worker, which checks the file per platform.
+    const v = await video(user.id, 5000);
+    const { post: clip } = await (await save({ mediaId: v.id, title: "V", targets: [{ platform: "instagram", caption: "x" }] })).json();
+    await assertPostSendable(user.id, clip.id);
+  });
+
   test("refuses formats a platform can't take, photos posted as video, and slides that aren't yours", async () => {
     const user = await who();
     const a = (await (await uploadPhoto(jpeg(1080, 1080))).json()).media;
@@ -439,6 +461,19 @@ describe("saving and sending", () => {
     const theirs = await video((await db.user.create({ data: { name: "O", email: `o${Date.now()}@test.dev`, passwordHash: "x" } })).id);
     g.__fmtUser = { ...user, role: "owner", joinedAt: user.createdAt };
     expect((await save({ mediaId: a.id, title: "P", format: "carousel", items: [{ mediaId: a.id }, { mediaId: theirs.id }], targets: [{ platform: "instagram" }] })).status).toBe(404);
+  });
+
+  test("R1408: a photo or carousel saves for X, Threads, Facebook and LinkedIn too; a Story stays Instagram's", async () => {
+    const a = (await (await uploadPhoto(jpeg(1080, 1080))).json()).media;
+    const b = (await (await uploadPhoto(jpeg(1080, 1350))).json()).media;
+    const r = await save({ mediaId: a.id, title: "C", format: "carousel", items: [{ mediaId: a.id }, { mediaId: b.id }], targets: [{ platform: "x", caption: "hi #a" }, { platform: "threads", caption: "hi" }, { platform: "facebook" }, { platform: "linkedin" }] });
+    expect(r.status).toBe(200);
+    const { post } = await r.json();
+    expect(post.format).toBe("carousel");
+    expect(post.targets.map((t: { platform: string }) => t.platform)).toEqual(["x", "threads", "facebook", "linkedin"]);
+    const story = await save({ mediaId: a.id, title: "S", format: "story", items: [{ mediaId: a.id }], targets: [{ platform: "threads" }] });
+    expect(story.status).toBe(400);
+    expect((await story.json()).code).toBe("FORMAT_UNSUPPORTED");
   });
 
   // R1209: drafts are no longer pruned by age; deleting one with its media (Start Over) is what takes the slides.

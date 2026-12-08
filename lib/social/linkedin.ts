@@ -35,6 +35,13 @@ export function adminOrgs(body: unknown): string[] {
 
 const app = (page: boolean) => creds(page ? "linkedin_pages" : "linkedin");
 
+// R1408: photo posts and multi-photo posts. images?action=initializeUpload -> PUT the bytes -> wait until AVAILABLE
+// -> POST /rest/posts with content.media (one) or content.multiImage (2 to 20). Upload ref "liimg:<urn>,<urn>".
+const IMAGES = "liimg:";
+/** Checkpoint while the images are going up, so a crash resumes at the next one. */
+const IMAGES_SESSION = "session:liimg:";
+const textOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n").slice(0, 3000);
+
 export class LinkedInPublisher implements SocialPublisher {
   readonly platform = "linkedin" as const;
 
@@ -99,7 +106,9 @@ export class LinkedInPublisher implements SocialPublisher {
   }
 
   async upload(ctx: PublishContext) {
-    if (ctx.resumeRef) return ctx.resumeRef;
+    const format = ctx.format ?? "video";
+    if (format === "photo" || format === "carousel") return this.images(ctx);
+    if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
     const tok = ctx.account.accessToken;
     const init = await fetch(`${REST}/videos?action=initializeUpload`, {
       method: "POST",
@@ -129,28 +138,54 @@ export class LinkedInPublisher implements SocialPublisher {
     return v.video;
   }
 
-  async publish(ctx: PublishContext, videoUrn: string) {
-    return this.getStatus(ctx, videoUrn);
+  /** R1408: every image up, in order, owned by the member or the company page the post goes out as. */
+  private async images(ctx: PublishContext) {
+    const tok = ctx.account.accessToken;
+    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const done = ctx.resumeRef?.startsWith(IMAGES_SESSION) ? ctx.resumeRef.slice(IMAGES_SESSION.length).split(",").filter(Boolean) : [];
+    for (let i = done.length; i < items.length; i++) {
+      const init = await fetch(`${REST}/images?action=initializeUpload`, { method: "POST", headers: h(tok), body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx) } }) });
+      if (!init.ok) throw await httpFailure(init, `linkedin image ${i + 1} initializeUpload`);
+      const v = ((await init.json()) as { value: { uploadUrl: string; image: string } }).value;
+      const put = await fetch(v.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${tok}`, "content-type": "application/octet-stream" }, body: new Uint8Array(await items[i].readAll()) });
+      if (!put.ok) throw await httpFailure(put, `linkedin image ${i + 1} upload`);
+      done.push(v.image);
+      await ctx.checkpoint?.(`${IMAGES_SESSION}${done.join(",")}`);
+    }
+    return `${IMAGES}${done.join(",")}`;
   }
 
-  async getStatus(ctx: PublishContext, ref: string): Promise<RemoteState> {
-    if (ref.startsWith("urn:li:share:") || ref.startsWith("urn:li:ugcPost:")) return { state: "published", platformPostId: ref, url: `https://www.linkedin.com/feed/update/${ref}` };
+  /** R1408: once LinkedIn has every image ready, the post with them (alt text from the slides, in order). */
+  private async imagePost(ctx: PublishContext, ref: string): Promise<RemoteState> {
     const tok = ctx.account.accessToken;
-    const s = await fetch(`${REST}/videos/${encodeURIComponent(ref)}`, { headers: h(tok, false) });
-    if (!s.ok) throw await httpFailure(s, "linkedin video status");
-    const status = ((await s.json()) as { status?: string }).status;
-    if (status === "PROCESSING_FAILED") return { state: "failed", code: "MEDIA_REJECTED", message: "LinkedIn couldn't process the video" };
-    if (status !== "AVAILABLE") return { state: "processing", ref };
-    const text = [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n").slice(0, 3000);
+    const urns = ref.slice(IMAGES.length).split(",").filter(Boolean);
+    for (const [i, urn] of urns.entries()) {
+      const s = await fetch(`${REST}/images/${encodeURIComponent(urn)}`, { headers: h(tok, false) });
+      // A personal profile's token (w_member_social alone) may not read an image back: LinkedIn answers 401, 403
+      // or 404 there although the upload went through. Not a reason to stop: go on to the post, where LinkedIn
+      // itself refuses an image it can't use (and an expired token gets its own answer).
+      if (s.status === 401 || s.status === 403 || s.status === 404) continue;
+      if (!s.ok) throw await httpFailure(s, "linkedin image status");
+      const status = ((await s.json()) as { status?: string }).status;
+      if (status === "PROCESSING_FAILED") return { state: "failed", code: "MEDIA_REJECTED", message: urns.length > 1 ? `LinkedIn couldn't use photo ${i + 1}.` : "LinkedIn couldn't use the photo." };
+      if (status !== "AVAILABLE") return { state: "processing", ref };
+    }
+    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const image = (id: string, i: number) => ({ id, ...(items[i]?.altText?.trim() ? { altText: items[i].altText!.trim().slice(0, 4086) } : {}) });
+    const content = urns.length > 1 ? { multiImage: { images: urns.map(image) } } : { media: image(urns[0], 0) };
+    return this.createPost(ctx, content, ref);
+  }
+
+  private async createPost(ctx: PublishContext, content: Record<string, unknown>, ref: string): Promise<RemoteState> {
     const post = await fetch(`${REST}/posts`, {
       method: "POST",
-      headers: h(tok),
+      headers: h(ctx.account.accessToken),
       body: JSON.stringify({
         author: this.owner(ctx),
-        commentary: escapeLittleText(text),
+        commentary: escapeLittleText(textOf(ctx)),
         visibility: "PUBLIC",
         distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-        content: { media: { title: (ctx.content.title ?? "").slice(0, 200) || undefined, id: ref } },
+        content,
         lifecycleState: "PUBLISHED",
         isReshareDisabledByAuthor: false,
       }),
@@ -158,6 +193,22 @@ export class LinkedInPublisher implements SocialPublisher {
     if (!post.ok) throw await httpFailure(post, "linkedin create post");
     const urn = post.headers.get("x-restli-id") ?? post.headers.get("x-linkedin-id") ?? "";
     return { state: "published", platformPostId: urn || ref, url: urn ? `https://www.linkedin.com/feed/update/${urn}` : undefined };
+  }
+
+  async publish(ctx: PublishContext, videoUrn: string) {
+    return this.getStatus(ctx, videoUrn);
+  }
+
+  async getStatus(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    if (ref.startsWith("urn:li:share:") || ref.startsWith("urn:li:ugcPost:")) return { state: "published", platformPostId: ref, url: `https://www.linkedin.com/feed/update/${ref}` };
+    if (ref.startsWith(IMAGES)) return this.imagePost(ctx, ref);
+    const tok = ctx.account.accessToken;
+    const s = await fetch(`${REST}/videos/${encodeURIComponent(ref)}`, { headers: h(tok, false) });
+    if (!s.ok) throw await httpFailure(s, "linkedin video status");
+    const status = ((await s.json()) as { status?: string }).status;
+    if (status === "PROCESSING_FAILED") return { state: "failed", code: "MEDIA_REJECTED", message: "LinkedIn couldn't process the video" };
+    if (status !== "AVAILABLE") return { state: "processing", ref };
+    return this.createPost(ctx, { media: { title: (ctx.content.title ?? "").slice(0, 200) || undefined, id: ref } }, ref);
   }
 
   async delete(account: { accessToken: string }, id: string) {

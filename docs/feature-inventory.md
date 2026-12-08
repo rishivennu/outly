@@ -40,12 +40,12 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 | Feature | Status | Platforms | Limits a visitor is told | Code checked |
 |---|---|---|---|---|
 | AI captions, hooks and hashtags | live | Instagram, YouTube, X | Reads still frames and the transcript, not every second; monthly AI allowance; nothing posts without review | `lib/ai/video-caption.ts`, `lib/ai/creative.ts` |
-| Photo captions with alt text | live | Instagram | Photos, carousels and Stories are Instagram only | `lib/ai/photo-caption.ts`, `lib/formats.ts` |
+| Photo captions with alt text | live | Instagram, Threads, Facebook, LinkedIn and X | Caption sized to the tightest limit of the places it goes (R1408); alt text sent to Instagram, Facebook, LinkedIn and X; Stories are Instagram only | `lib/ai/photo-caption.ts`, `lib/formats.ts` |
 | Subtitles (Caption Studio) | limited | Any uploaded video | Burning subtitles into the file runs in the browser and is on paid plans | `lib/captions/cues.ts`, `lib/client/captions.ts`, `lib/billing/entitlements.ts` |
 | Subtitle translation | live | Any uploaded video | Text only, the audio is not dubbed | `lib/captions/translate-core.ts`, `lib/ai/translate.ts` |
 | Voice memory | gated (`voice-memory`) | Instagram, YouTube, X | A style note from up to eight past captions; no model is trained | `lib/ai/voice.ts`, `lib/ai/voice-core.ts` |
 | A version for each platform | live | Instagram, YouTube, X | Instagram 2,200 characters and 30 hashtags; X 280 characters, video up to 140 seconds; no text-only posts | `components/create/format-gate.ts`, `lib/social/x.ts` |
-| Videos, photos, carousels, Stories | live | Video: Reels, Shorts, X. Images: Instagram | MP4 or MOV; carousel 2 to 20 slides; JPEG, PNG or WebP | `lib/formats.ts`, `lib/social/instagram.ts` |
+| Videos, photos, carousels, Stories | live | Video: Reels, Shorts, X, Threads, Facebook, LinkedIn. Photos and carousels: Instagram, Threads, Facebook, LinkedIn and X (R1408). Stories: Instagram | MP4 or MOV; carousel 2 to 20 slides, X up to 4 photos (Outlly's own cap); Facebook, LinkedIn and X can't mix a video into a multi-photo post; JPEG, PNG or WebP | `lib/formats.ts`, `lib/social/instagram.ts`, `lib/social/threads.ts`, `lib/social/facebook.ts`, `lib/social/linkedin.ts`, `lib/social/x.ts` |
 | Media library | live | All | Private storage, signed links that expire; a page that lists every upload (search, kind filter, "Use in a post"); owner on every plan, team members with the shared library | `lib/storage/index.ts`, `lib/media/library.ts`, `app/(studio)/content/library` |
 | Shared media library | gated (`shared-library`) | All | Team members open the library, files show who uploaded them, "Only my uploads", a file can be filed under one workspace; names start with files added from R1373. A member limited to some accounts cannot open, change or delete a file filed under a workspace they are not in, by any route, and is not shown it in Settings, Storage, the assistant's uploads list or a clipper job | `lib/media/library.ts`, `lib/media/library-core.ts`, `lib/media/reach.ts`, `app/api/library` |
 | Direct publishing | live | Instagram Reels, YouTube Shorts, X | Instagram needs a professional account; X is on paid plans with a monthly number of X posts | `lib/social/*.ts`, `lib/billing/entitlements.ts` |
@@ -76,8 +76,9 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 |---|---|---|
 | Instagram (Reels, photos, carousels, Stories) | Supported | Always offered; professional accounts only |
 | YouTube (Shorts) | Supported | Always offered |
-| X (video posts) | Supported on paid plans | Always offered; monthly cap per plan; no X analytics |
-| TikTok, Threads, Facebook, LinkedIn | Rolling out | The publishing code exists and the admin can switch each one on, but a platform is only called supported once its app review is confirmed. Add it to `CONFIRMED_EXTRA` in `product.ts` when it is |
+| X (video posts, up to 4 photos) | Supported on paid plans | Always offered; monthly cap per plan; no X analytics |
+| Threads, Facebook Pages, LinkedIn profiles (video, photos, carousels) | Supported | In `CONFIRMED_EXTRA` in `product.ts` |
+| TikTok | Rolling out | The publishing code exists and the admin can switch it on, but it is only called supported once its app review is confirmed. Add it to `CONFIRMED_EXTRA` in `product.ts` when it is |
 
 ## 5. What the site does not claim
 

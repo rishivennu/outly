@@ -149,7 +149,7 @@ const CREATION: ProductPage[] = [
         points: [
           { title: "Instagram", text: "A caption of up to 2,200 characters with up to 30 hashtags. Instagram shows only the start of a caption in the feed, so the hook goes in the first line." },
           { title: "YouTube Shorts", text: "A title and a description. The title carries the words a viewer would search for; the description has room for context." },
-          { title: "X", text: "A post of up to 280 characters that goes out with the video, which can be up to 140 seconds long. Every X post from Outlly carries a video, and X is on paid plans." },
+          { title: "X", text: "A post of up to 280 characters that goes out with the video, which can be up to 140 seconds long. A photo post to X can carry up to 4 photos instead, and X is on paid plans." },
         ],
       },
       {
@@ -163,7 +163,7 @@ const CREATION: ProductPage[] = [
       {
         heading: "Photos and carousels",
         paragraphs: [
-          "For an Instagram photo or a carousel of up to 20 slides, the same generator drafts the caption and hashtags and adds alt text for each image. Photos, carousels and Stories go to Instagram only.",
+          "For a photo or a carousel of up to 20 slides, the same generator drafts the caption and hashtags, sized to the shortest limit among the places it goes, and adds alt text for each image. Photos and carousels go to Instagram, Threads, Facebook, LinkedIn and X; Stories go to Instagram only.",
         ],
       },
       {
@@ -190,7 +190,7 @@ const CREATION: ProductPage[] = [
     plans: "AI captions are on every plan, within each plan's monthly number of AI requests and of videos that get AI captions. Posting to X is on paid plans, and voice memory is on higher paid plans. The pricing page lists the current numbers.",
     goodToKnow: [
       "The generator reads frames and the transcript, not every second of footage, so check the draft against the video.",
-      "A caption never goes out on its own: every post carries a video or, on Instagram, photos.",
+      "A caption never goes out on its own: every post carries a video or photos.",
       "Each draft counts toward your plan's monthly AI requests.",
     ],
     faq: [
@@ -249,7 +249,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "What the scheduler does not do",
         paragraphs: [
-          "It does not schedule text-only updates: every post carries a video or, on Instagram, photos. It schedules only to the destinations Outlly supports: Instagram Reels on a Business or Creator account, YouTube Shorts, X, Threads, Reels on a Facebook Page and LinkedIn video posts. X is on paid plans, with a monthly number of X posts.",
+          "It does not schedule text-only updates: every post carries a video or photos. It schedules only to the destinations Outlly supports: Instagram on a Business or Creator account, YouTube Shorts, X, Threads, a Facebook Page and LinkedIn. Photos and carousels go to all of them except YouTube. X is on paid plans, with a monthly number of X posts.",
         ],
       },
     ],
@@ -294,13 +294,13 @@ const PUBLISHING: ProductPage[] = [
         points: [
           { title: "Instagram", text: "A professional account, Business or Creator. Meta's API does not publish to personal profiles, and switching is free in Instagram's settings. You connect by signing in with Instagram." },
           { title: "YouTube", text: "A YouTube channel. You sign in with Google and allow uploads to your channel, and the videos go out as Shorts." },
-          { title: "X", text: "An X account and a paid Outlly plan. The connection goes through Outlly's own X app, so you do not need a developer account. Each post carries a video of up to 140 seconds and text of up to 280 characters." },
+          { title: "X", text: "An X account and a paid Outlly plan. The connection goes through Outlly's own X app, so you do not need a developer account. Each post carries a video of up to 140 seconds, or up to 4 photos, and text of up to 280 characters." },
         ],
       },
       {
         heading: "Formats",
         paragraphs: [
-          "Video in MP4 or MOV goes to Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. Instagram also takes a single photo, a carousel of 2 to 20 slides, or a Story, made from JPEG, PNG or WebP images. Photos, carousels and Stories are for Instagram only, and there are no text-only posts on any destination. File size and storage depend on your plan.",
+          "Video in MP4 or MOV goes to Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. A single photo or a carousel of 2 to 20 slides, made from JPEG, PNG or WebP images, goes to Instagram, Threads, Facebook, LinkedIn and X. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only, and there are no text-only posts on any destination. File size and storage depend on your plan.",
         ],
       },
       {
@@ -339,7 +339,7 @@ const PUBLISHING: ProductPage[] = [
     faq: [
       { q: "Can I post the same video to Reels, Shorts, X, Threads, Facebook and LinkedIn in one go?", a: "Yes. Upload it once in Create, tick the destinations you want and publish or schedule. Each destination gets its own copy and reports its own result." },
       { q: "What happens if one platform rejects my post?", a: "The others stay published. The destination that failed shows the platform's own error in plain words, and you retry just that one once the problem is fixed." },
-      { q: "Can I publish photos and carousels with Outlly?", a: "On Instagram, yes: a single photo, a carousel of 2 to 20 slides, or a Story. Posts to YouTube, X, Threads, Facebook and LinkedIn from Outlly carry a video." },
+      { q: "Can I publish photos and carousels with Outlly?", a: "Yes. A single photo or a carousel of 2 to 20 slides goes to Instagram, Threads, Facebook, LinkedIn and X, all from one post. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only, and YouTube takes video." },
       { q: "Do I need an X developer account to post to X?", a: "No. X connects through Outlly's own app when you sign in with X. Posting to X is on paid plans, with a monthly number of X posts." },
     ],
     related: ["/integrations", "/guides/post-to-instagram-youtube-x-at-once", "/guides/schedule-x-posts", "/features/social-media-scheduler"],
@@ -785,13 +785,13 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "What Outlly does not do for a business",
         paragraphs: [
-          "It does not run ads or boost posts; it publishes and measures organic posts. It does not post text-only updates, so every post needs a video or, on Instagram, photos. Instagram has to be a professional account, Business or Creator. The interface is in English, and Outlly does not make the video or the product photos for you.",
+          "It does not run ads or boost posts; it publishes and measures organic posts. It does not post text-only updates, so every post needs a video or photos. Instagram has to be a professional account, Business or Creator. The interface is in English, and Outlly does not make the video or the product photos for you.",
         ],
       },
     ],
     plans: "The free plan covers any three platforms except X, the calendar, the inbox and analytics within its limits. Paid plans add X and higher limits; team seats come with the plans that include them.",
     goodToKnow: [
-      "Every post needs a video or, on Instagram, photos.",
+      "Every post needs a video or photos.",
       "Outlly publishes organic posts; it does not manage ads.",
       "The free plan has a weekly number of comment replies.",
     ],

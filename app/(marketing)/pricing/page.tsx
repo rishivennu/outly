@@ -50,8 +50,8 @@ function pricingFaq(plans: readonly PublicPlan[]): QA[] {
 
   const withX = paid.filter((p) => p.xPostLimit >= 0);
   const xA = withX.length
-    ? `Yes. ${and(withX.map((p) => (p.xPostLimit > 0 ? `${p.name} includes ${p.xPostLimit} posts to X a month` : `${p.name} includes X with no monthly cap`)))}.${free && free.xPostLimit === -1 ? ` ${free.name} does not include X.` : ""} An X post always carries a video.`
-    : "Yes. X is on paid plans, each with a monthly number of posts to X. The free plan does not include X. An X post always carries a video.";
+    ? `Yes. ${and(withX.map((p) => (p.xPostLimit > 0 ? `${p.name} includes ${p.xPostLimit} posts to X a month` : `${p.name} includes X with no monthly cap`)))}.${free && free.xPostLimit === -1 ? ` ${free.name} does not include X.` : ""} An X post carries a video or photos.`
+    : "Yes. X is on paid plans, each with a monthly number of posts to X. The free plan does not include X. An X post carries a video or photos.";
 
   const clipA = clipAnswer(plans) || (known ? "" : CLIPS_PLAN_LINE);
 

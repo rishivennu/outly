@@ -191,12 +191,12 @@ export const GROWTH_BLOCKS: GrowthBlock[] = [
     id: "adapt",
     name: "Smart Content Adaptation",
     title: "One idea. Multiple ways to connect.",
-    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts work on Instagram today.",
+    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts go to Instagram, Threads, Facebook, LinkedIn and X.",
     icon: "auto-format",
     bullets: [
       { label: "Video adaptations" },
-      { label: "Image posts", note: "Instagram today" },
-      { label: "Carousel content", note: "Instagram today" },
+      { label: "Image posts", note: "Every platform but YouTube" },
+      { label: "Carousel content", note: "Every platform but YouTube" },
       { label: "Text posts", soon: true },
       { label: "Platform-specific variations" },
     ],
@@ -326,7 +326,7 @@ export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a l
 export const PUBLISH_FAQ_A_1367 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts and X are supported today. Other platforms open as each one approves the Outlly app, and the integrations page shows what is open.";
 export const PUBLISH_FAQ_A = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn are supported today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.";
 export const INSTAGRAM_FAQ_A = "A professional Instagram account: Business or Creator. Switching is free in Instagram's settings. You connect it by signing in with Instagram, and no Facebook Page is needed. Meta's API does not publish to personal profiles, so a personal account cannot be a destination.";
-export const X_FAQ_A = "X is on paid plans, with a monthly number of X posts that the pricing page shows for each plan. You connect by signing in with X. A post to X always carries a video of up to 140 seconds, and X gives Outlly no post numbers, so X posts show no analytics.";
+export const X_FAQ_A = "X is on paid plans, with a monthly number of X posts that the pricing page shows for each plan. You connect by signing in with X. A post to X carries a video of up to 140 seconds or up to 4 photos, and X gives Outlly no post numbers, so X posts show no analytics.";
 
 export const FAQS: Faq[] = [
   // R1367: the definition first, word for word the one in lib/marketing/product.ts, so the home page says what Outlly is in text a crawler can quote.

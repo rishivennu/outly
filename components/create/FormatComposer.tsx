@@ -15,7 +15,8 @@ import { track } from "@/lib/analytics/track";
 import { uploadVideo } from "@/lib/client/upload";
 import { validateVideoFile } from "@/lib/client/handoff";
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
-import { FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, MAX_SLIDES, SLIDE_FORMATS, takesCaption, type SlideFormat } from "@/lib/formats";
+import { carouselMaxFor, carouselTakesVideo, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type SlideFormat } from "@/lib/formats";
+import { isPlatform, PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { T } from "@/lib/motion/tokens";
 import { createFont } from "./font";
@@ -25,13 +26,15 @@ import { PublishingView } from "./PublishingView";
 import { ScheduledView } from "./LaunchPanel";
 import { SaveDraft } from "./SaveDraft";
 import { PostKindSwitch } from "./PostKindSwitch";
-import { formatGate, hashtagCount, IG_CAPTION_MAX, shapeOk } from "./format-gate";
+import { useLivePlatforms } from "@/components/shell/LivePlatforms";
+import { formatGate, hashtagCount, IG_CAPTION_MAX, shapeOk, slideCopy } from "./format-gate";
 import type { AccountView, MediaView, PostView } from "./types";
 
 /**
- * 1131: the Instagram composer for Stories, photo posts and carousels. Separate from the video journey on
+ * 1131: the composer for Stories, photo posts and carousels. Separate from the video journey on
  * purpose: no story, hooks or per-platform copy, just the files, the caption (not for a Story) and when.
  * Photos become Instagram-ready JPEGs in the browser; videos use the same upload as the video composer.
+ * R1408: a photo or carousel can go to Instagram, Threads, Facebook, LinkedIn and X at once; a Story stays Instagram's.
  */
 export type { SlideFormat };
 
@@ -120,10 +123,26 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const many = options.length > 1;
   const [igId, setIgId] = useState<string | null>(first?.id ?? options[0]?.id ?? null);
   const ig = options.find((a) => a.id === igId) ?? first;
-  const igReady = ig?.status === "connected";
-  const target = initialPost?.targets.find((t) => t.platform === "instagram");
+  // X keeps the hashtags inside its text (it has no hashtags field), so its saved copy is read last.
+  const target = initialPost?.targets.find((t) => t.platform === "instagram") ?? initialPost?.targets.find((t) => t.platform !== "x") ?? initialPost?.targets[0];
 
   const [format, setFormat] = useState<SlideFormat>(() => (initialPost && initialPost.format !== "video" ? (initialPost.format as SlideFormat) : initialFormat));
+  // R1408: where it goes. A saved post keeps its places; a new one starts on Instagram when it is connected, else
+  // the first connected account that takes the format. Coming back from connecting an account switches it on.
+  const live = useLivePlatforms();
+  const accountFor = (p: Platform) => (p === "instagram" ? ig : (accounts.find((a) => a.platform === p) ?? null));
+  const [dest, setDest] = useState<Platform[]>(() => {
+    const back = connected && isPlatform(connected) ? [connected] : [];
+    if (initialPost?.targets.length) return PLATFORMS.filter((p) => initialPost.targets.some((t) => t.platform === p) || back.includes(p));
+    const ready = (p: Platform) => (p === "instagram" ? options.some((a) => a.status === "connected") : accounts.some((a) => a.platform === p && a.status === "connected"));
+    const start = ready("instagram") ? "instagram" : (platformsFor(initialFormat, live).find(ready) ?? "instagram");
+    return PLATFORMS.filter((p) => p === start || back.includes(p));
+  });
+  // Only places the studio offers right now (an admin can switch a platform off); a saved post keeps its own.
+  const places = platformsFor(format, PLATFORMS).filter((p) => live.includes(p) || !!initialPost?.targets.some((t) => t.platform === p));
+  const on = format === "story" ? (["instagram"] as Platform[]) : dest.filter((p) => places.includes(p));
+  const toggle = (p: Platform) => setDest((d) => (d.includes(p) ? d.filter((x) => x !== p) : PLATFORMS.filter((x) => x === p || d.includes(x))));
+  const igOn = on.includes("instagram");
   const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost ? [fromMedia(initialPost.media)] : initialMedia ? [fromMedia(initialMedia)] : []));
   // R1373: the library's ?media= is used once; a reload should not add the file to a post that has moved on.
   useEffect(() => {
@@ -159,7 +178,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const [scheduledPost, setScheduledPost] = useState<PostView | null>(null);
 
   useEffect(() => {
-    if (connected === "instagram") toast("Instagram is connected.");
+    if (connected && isPlatform(connected)) toast(`${PLATFORM_META[connected].name} is connected.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -287,7 +306,11 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   }, [uploading]);
 
   /* ================= checks ================= */
-  const gate = useMemo(() => formatGate(format, slides, { caption, hashtags }, { connected: igReady }), [format, slides, caption, hashtags, igReady]);
+  const readyKey = on.map((p) => `${p}:${accountFor(p)?.status === "connected" ? 1 : 0}`).join(",");
+  const gate = useMemo(
+    () => formatGate(format, slides, { caption, hashtags }, readyKey ? readyKey.split(",").map((x) => ({ platform: x.split(":")[0] as Platform, connected: x.endsWith(":1") })) : []),
+    [format, slides, caption, hashtags, readyKey],
+  );
   const done = useMemo(() => slides.filter((s) => s.media && s.status === "done"), [slides]);
   const savable = shapeOk(format, done.length) && done.length === slides.length;
 
@@ -306,15 +329,25 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         try {
           const items = done.map((s) => ({ mediaId: s.media!.id, altText: s.kind === "image" ? s.altText.trim() || null : null }));
           const words = takesCaption(format) ? caption.trim() : "";
+          const tags = takesCaption(format) ? hashtags.trim() : "";
+          // A place with no account yet is left off the saved post (a workspace member can't save one); it is
+          // added once its account is connected. With none at all, the post is still saved as before.
+          const withAccount = on.filter((p) => accountFor(p));
+          const to = withAccount.length ? withAccount : on.length ? on : (["instagram"] as Platform[]);
           const r = await api<{ post: PostView }>("/api/posts", {
             method: "POST",
             json: {
               postId: postIdRef.current ?? undefined,
               mediaId: items[0].mediaId,
-              title: (words.split("\n")[0] || `Instagram ${FORMAT_LABEL[format].toLowerCase()}`).slice(0, 120),
+              title: (words.split("\n")[0] || (to.length === 1 ? `${PLATFORM_META[to[0]].name} ${FORMAT_LABEL[format].toLowerCase()}` : `${FORMAT_LABEL[format]} post`)).slice(0, 120),
               format,
               items,
-              targets: [{ platform: "instagram", ...(many && ig ? { accountId: ig.id } : {}), caption: words || null, hashtags: takesCaption(format) ? hashtags.trim() || null : null }],
+              targets: to.map((p) => ({
+                platform: p,
+                ...(p === "instagram" && many && ig ? { accountId: ig.id } : {}),
+                caption: (p === "x" ? slideCopy({ caption: words, hashtags: tags }) : words) || null,
+                hashtags: p === "x" ? null : tags || null,
+              })),
             },
           });
           if (!postIdRef.current) {
@@ -335,11 +368,12 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       chain.current = next;
       return next as Promise<string | null>;
     },
-    [savable, uploading, gate.errors, done, format, caption, hashtags, toast, many, ig],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [savable, uploading, gate.errors, done, format, caption, hashtags, toast, many, ig, on.join(",")],
   );
 
   // Save as you go once the files are up and the post has its shape.
-  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, many ? ig?.id : null]);
+  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, many ? ig?.id : null, on]);
   const lastSaved = useRef<string | null>(initialPost ? fingerprint : null);
   useEffect(() => {
     if (phase !== "edit" || !savable || lastSaved.current === fingerprint) return;
@@ -363,6 +397,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const photoKey = photoIds.join(",");
   const canWrite = takesCaption(format) && photoIds.length > 0;
 
+  // R1408: the assistant writes to the tightest caption limit of the places it goes (X 280, hashtags included).
+  const aiMax = on.length ? Math.min(...on.map(limitOf)) : IG_CAPTION_MAX;
   const writeWithAi = useCallback(
     async (auto: boolean) => {
       const ids = photoKey ? photoKey.split(",") : [];
@@ -375,7 +411,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       try {
         const r = await api<{ caption?: string; hashtags?: string; slides?: { mediaId: string; altText: string }[]; skipped?: string }>("/api/ai/photo-caption", {
           method: "POST",
-          json: { mediaIds: ids, format, auto },
+          json: { mediaIds: ids, format, auto, maxChars: aiMax },
           signal: ctrl.signal,
         });
         if (ctrl.signal.aborted) return;
@@ -403,7 +439,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         if (aiCtrl.current === ctrl) aiCtrl.current = null;
       }
     },
-    [photoKey, format, toast],
+    [photoKey, format, aiMax, toast],
   );
 
   // On its own once uploads settle, for photos it hasn't seen yet.
@@ -414,9 +450,11 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     return () => clearTimeout(t);
   }, [photoKey, uploading, phase, canWrite, writeWithAi]);
 
-  const connect = async () => {
+  const connect = async (p: Platform) => {
     const id = savable ? await save({ force: true }) : postIdRef.current;
-    window.location.href = `/api/accounts/instagram/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}&connected=instagram` : `/create?format=${format}&connected=instagram`)}`;
+    // The way back carries no "connected": the callback adds it once the account is really saved. Sent here as
+    // well it arrived twice, read as a list, and the place just connected came back switched off.
+    window.location.href = `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}` : `/create?format=${format}`)}`;
   };
 
   const launch = async () => {
@@ -466,15 +504,21 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const label = FORMAT_LABEL[format].toLowerCase();
   const full = slides.length >= MAX_SLIDES;
   const pick = () => fileInput.current?.click();
-  const total = [caption.trim(), hashtags.trim()].filter(Boolean).join("\n\n").length;
+  const total = slideCopy({ caption, hashtags }).length;
+  // The tightest caption limit among the places it goes (X 280, Threads 500, Instagram 2200...).
+  const capBy = on.reduce<Platform | null>((a, p) => (a && limitOf(a) <= limitOf(p) ? a : p), null);
+  const capMax = capBy ? limitOf(capBy) : IG_CAPTION_MAX;
+  const slideMax = on.length ? Math.min(...on.map(carouselMaxFor)) : MAX_SLIDES;
+  const photosOnly = format === "carousel" && on.some((p) => !carouselTakesVideo(p));
+  const where = on.length === 1 ? PLATFORM_META[on[0]].name : on.length ? "your accounts" : "";
 
   return (
     <div className="relative px-4 pb-16 pt-6 sm:px-8 lg:pt-10">
       <div className={cn("mx-auto w-full max-w-3xl", createFont.variable)}>
         {!initialPost && <PostKindSwitch value="photo" className="mb-7" />}
         <p className="step-pill mx-auto mb-5 w-fit">
-          <PlatformOrb platform="instagram" size={18} />
-          Instagram
+          {on.map((p) => <PlatformOrb key={p} platform={p} size={18} />)}
+          {on.length === 1 ? PLATFORM_META[on[0]].name : on.length ? `${on.length} places` : "Pick where it goes"}
         </p>
         <h1 className="create-title st-title font-create text-balance text-center">
           Post a{" "}
@@ -510,7 +554,11 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
               <span className="grid h-14 w-14 place-items-center rounded-2xl bg-secondary"><ImagePlus className="h-6 w-6" aria-hidden="true" /></span>
               <span className="text-lg font-semibold">{format === "photo" ? "Pick a photo" : format === "story" ? "Pick a photo or video" : "Pick your photos and videos"}</span>
               <span className="max-w-sm text-sm text-muted-foreground">
-                {format === "photo" ? "JPEG, PNG or WebP. We crop it into Instagram's 4:5 to 1.91:1 frame." : format === "story" ? "Tall 9:16 looks best. Videos up to 60 seconds." : `Up to ${MAX_SLIDES}. Every slide takes the shape of the first one.`}
+                {format === "photo"
+                  ? "JPEG, PNG or WebP. We crop it to between 4:5 tall and 1.91:1 wide, so it shows in full in the feed."
+                  : format === "story"
+                    ? "Tall 9:16 looks best. Videos up to 60 seconds."
+                    : `Up to ${slideMax}${slideMax < MAX_SLIDES ? ` with ${PLATFORM_META[on.find((p) => carouselMaxFor(p) === slideMax)!].name} on` : ""}.${photosOnly ? " Photos only for " + on.filter((p) => !carouselTakesVideo(p)).map((p) => PLATFORM_META[p].name).join(", ") + "." : igOn ? " Every slide takes the shape of the first one." : ""}`}
               </span>
             </button>
           ) : format === "carousel" ? (
@@ -540,7 +588,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
                   </li>
                 )}
               </ol>
-              <p className="text-sm text-muted-foreground">{slides.length} of {MAX_SLIDES} slides, shown the way Instagram will crop them.</p>
+              <p className="text-sm text-muted-foreground">{slides.length} of {slideMax} slides{igOn ? ", shown the way Instagram will crop them" : ""}.</p>
               {sel?.kind === "image" && <AltText key={sel.key} value={sel.altText} onChange={(v) => patch(sel.key, { altText: v })} label={`Describe slide ${selIndex + 1} for people who can't see it`} />}
             </div>
           ) : (
@@ -590,8 +638,9 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
             <label htmlFor="ig-tags" className="mt-3 block text-sm font-medium">Hashtags</label>
             <input id="ig-tags" value={hashtags} onChange={(e) => setHashtags(e.target.value)} placeholder="#travel #food"
               className="mt-1.5 h-11 w-full rounded-2xl bg-background/60 px-3 text-base hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-            <p className={cn("mt-2 text-xs tabular", total > IG_CAPTION_MAX ? "text-destructive" : "text-muted-foreground")}>
-              {total} / {IG_CAPTION_MAX} characters · {hashtagCount(`${caption} ${hashtags}`)} / 30 hashtags
+            <p className={cn("mt-2 text-xs tabular", total > capMax ? "text-destructive" : "text-muted-foreground")}>
+              {total} / {capMax} characters{capBy && on.length > 1 ? ` (${PLATFORM_META[capBy].name}'s limit)` : ""}
+              {igOn ? ` · ${hashtagCount(`${caption} ${hashtags}`)} / 30 hashtags` : ""}
             </p>
           </section>
         ) : (
@@ -602,15 +651,38 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
 
         <section aria-labelledby="where-title" className="glass mt-6 rounded-[28px] p-5">
           <h2 id="where-title" className="sr-only">Where and when</h2>
-          <div className="flex items-center gap-3">
-            <PlatformOrb platform="instagram" size={36} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold">{ig ? (many ? `Posting to ${handle(ig.username)}` : ig.username) : "Instagram"}</p>
-              <p className="text-sm text-muted-foreground">{igReady ? (ig?.mock ? "Practice account: nothing reaches Instagram" : `Goes up as a ${label}`) : ig ? "Needs you to reconnect" : "Not connected yet"}</p>
-            </div>
-            {!igReady && <Button variant="primary" onClick={() => void connect()}>{ig ? "Reconnect" : "Connect"}</Button>}
-          </div>
-          {many && ig && (
+          <ul className="space-y-2" aria-label="Where it goes">
+            {places.map((p) => {
+              const a = accountFor(p);
+              const ready = a?.status === "connected";
+              const checked = on.includes(p);
+              const name = PLATFORM_META[p].name;
+              const info = (
+                <>
+                  <PlatformOrb platform={p} size={32} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{a ? (p === "instagram" && many ? `Posting to ${handle(a.username)}` : a.username) : name}</span>
+                    <span className="block text-sm text-muted-foreground">{ready ? (a?.mock ? `Practice account: nothing reaches ${name}` : goesUpAs(p, format)) : a ? "Needs you to reconnect" : "Not connected yet"}</span>
+                  </span>
+                </>
+              );
+              return (
+                <li key={p} className="flex items-center gap-2">
+                  {places.length > 1 ? (
+                    <button type="button" role="checkbox" aria-checked={checked} onClick={() => toggle(p)} aria-label={`Post to ${name}`}
+                      className={cn("flex min-h-[56px] min-w-0 flex-1 items-center gap-3 rounded-[18px] px-3 text-left transition hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", checked ? "bg-secondary/70" : "opacity-70 hover:opacity-100")}>
+                      <span aria-hidden="true" className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-md transition", checked ? "bg-foreground text-background" : "hairline")}>{checked && <Check className="h-3.5 w-3.5" />}</span>
+                      {info}
+                    </button>
+                  ) : (
+                    <div className="flex min-h-[56px] min-w-0 flex-1 items-center gap-3 px-1">{info}</div>
+                  )}
+                  {!ready && (checked || places.length === 1) && <Button variant="primary" onClick={() => void connect(p)}>{a ? "Reconnect" : "Connect"}</Button>}
+                </li>
+              );
+            })}
+          </ul>
+          {igOn && many && ig && (
             <div role="radiogroup" aria-label="Which Instagram account should this go to?" onKeyDown={radioKeys(options.map((a) => a.id), ig.id, setIgId)} className="mt-4 grid gap-2 sm:grid-cols-2">
               {options.map((a) => {
                 const on = a.id === ig.id;
@@ -663,7 +735,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         <div className="mt-8 flex flex-col items-center gap-3">
           <Button variant="lime" size="xl" className="w-full sm:w-auto sm:min-w-[320px]" disabled={launching || !gate.ready} onClick={() => void launch()}>
             {mode === "now" ? (
-              <><Rocket className="h-5 w-5" aria-hidden="true" /> {launching ? "Sending it to Instagram…" : format === "story" ? "Share the Story" : `Post the ${label}`}</>
+              <><Rocket className="h-5 w-5" aria-hidden="true" /> {launching ? `Sending it to ${where || "Instagram"}…` : format === "story" ? "Share the Story" : `Post the ${label}`}</>
             ) : (
               <><CalendarClock className="h-5 w-5" aria-hidden="true" /> {launching ? "Putting it on the calendar…" : "Schedule it"}</>
             )}
@@ -684,6 +756,16 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       </Sheet>
     </div>
   );
+}
+
+/** R1408: the caption limit the composer counts against for one place (Instagram's own 2200, else the platform's). */
+const limitOf = (p: Platform) => (p === "instagram" ? IG_CAPTION_MAX : PLATFORM_META[p].captionLimit);
+
+/** R1408: what the post becomes on each place, in the row's second line. */
+function goesUpAs(p: Platform, format: SlideFormat) {
+  if (format !== "carousel") return `Goes up as a ${FORMAT_LABEL[format].toLowerCase()}`;
+  if (p === "instagram" || p === "threads") return "Goes up as a carousel to swipe";
+  return p === "x" ? "Up to 4 photos in one post" : "Goes up as one post with every photo";
 }
 
 function SlideArt({ s, contain, play }: { s: Slide; contain?: boolean; play?: boolean }) {
