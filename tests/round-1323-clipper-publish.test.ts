@@ -240,7 +240,7 @@ describe("R1323 wiring", () => {
   });
 
   test("the posts route links the clip after a create, as a Content Memory item of origin clipper", () => {
-    const r = read("app/api/posts/route.ts");
+    const r = read("lib/posts/compose.ts"); // R1424: the draft save moved out of the posts route
     expect(r).toContain('fromClip ? { origin: "clipper" } : {}');
     expect(r).toContain("const fromClip = !existing && !!body.clipId && (await attachClipToPost(user.id, body.clipId, id).then((r) => r.ok)");
     expect(r.indexOf("const fromClip")).toBeLessThan(r.indexOf("await lineageAfterCreate("));

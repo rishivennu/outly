@@ -152,6 +152,8 @@ export interface CommentTarget {
   platformPostId: string;
   /** Platform-specific extra the publisher needs (X needs the conversation id, which is the tweet id). */
   practice?: boolean;
+  /** R1423: also read comments held back from public view (YouTube), where a comment hidden from Outlly goes. */
+  held?: boolean;
 }
 
 export interface PlatformComment {
@@ -165,6 +167,8 @@ export interface PlatformComment {
   replies?: PlatformComment[];
   /** Rehearsal data from MockPublisher. Never shown as if it came from a real audience. */
   practice?: boolean;
+  /** R1423: the platform itself reports it as not public (YouTube held for review). */
+  hidden?: boolean;
 }
 
 export interface SocialPublisher {

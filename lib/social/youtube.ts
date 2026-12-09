@@ -190,7 +190,9 @@ export class YouTubePublisher implements SocialPublisher {
       const j = (await r.json()) as { items?: YtThread[]; nextPageToken?: string };
       return { items: j.items ?? [], next: j.nextPageToken || null };
     }, COMMENT_PAGES.youtube);
-    return items.map((t) => ({
+    const held = target.held ? (await youtubeHeld<YtThread>(account.accessToken, account.platformUserId)).filter((t) => t.snippet.videoId === target.platformPostId) : [];
+    const all = held.length ? foldHeld(items, held) : items;
+    return all.map((t) => ({
       ...ytComment(t.snippet.topLevelComment),
       replies: (t.replies?.comments ?? []).map(ytComment),
     }));
@@ -257,10 +259,10 @@ export class YouTubePublisher implements SocialPublisher {
 
 interface YtComment {
   id: string;
-  snippet: { textDisplay?: string; textOriginal?: string; authorDisplayName?: string; publishedAt?: string; likeCount?: number; parentId?: string };
+  snippet: { textDisplay?: string; textOriginal?: string; authorDisplayName?: string; publishedAt?: string; likeCount?: number; parentId?: string; moderationStatus?: string };
 }
 interface YtThread {
-  snippet: { topLevelComment: YtComment };
+  snippet: { videoId?: string; topLevelComment: YtComment };
   replies?: { comments?: YtComment[] };
 }
 
@@ -272,5 +274,59 @@ function ytComment(c: YtComment): PlatformComment {
     createdAt: c.snippet.publishedAt ?? new Date().toISOString(),
     likeCount: c.snippet.likeCount,
     parentId: c.snippet.parentId ?? null,
+    ...heldBack(c.snippet.moderationStatus),
   };
+}
+
+/** R1423: moderationStatus is only sent to the channel owner; anything but published is not public. */
+export const heldBack = (status: string | undefined) => (status && status !== "published" ? { hidden: true as const } : {});
+
+type ThreadIds = { snippet: { videoId?: string; topLevelComment: { id: string } }; replies?: { comments?: { id: string }[] } };
+
+export const HELD_CACHE_MS = 5 * 60_000;
+const gh = globalThis as unknown as { __ytHeld?: Map<string, { at: number; items: unknown[] }> };
+const heldCache = (gh.__ytHeld ??= new Map());
+
+/** After a hide or unhide on the channel, so the next read sees it. */
+export const forgetHeld = (channelId: string) => void heldCache.delete(channelId);
+
+/**
+ * R1423: a comment hidden from Outlly is held for review, and commentThreads lists only published ones unless asked.
+ * One page of held threads for the whole channel, read only once something on the account was hidden, and kept per
+ * channel for a few minutes so every video and every inbox load share one call (1 quota unit). Best effort: a
+ * refusal here never takes the published comments down with it.
+ */
+export async function youtubeHeld<T extends ThreadIds>(token: string, channelId: string, now = Date.now()): Promise<T[]> {
+  const hit = heldCache.get(channelId);
+  if (hit && now - hit.at < HELD_CACHE_MS) return hit.items as T[];
+  const q = new URLSearchParams({ part: "snippet,replies", allThreadsRelatedToChannelId: channelId, moderationStatus: "heldForReview", maxResults: "100" });
+  let items: T[] = [];
+  try {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/commentThreads?${q}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12_000), cache: "no-store" });
+    if (r.ok) items = ((await r.json()) as { items?: T[] }).items ?? [];
+    else console.warn("[youtube] held comments", r.status, (await r.text().catch(() => "")).slice(0, 300));
+  } catch (e) {
+    console.warn("[youtube] held comments", e);
+  }
+  // A refusal is kept too, so a channel that can't list held comments isn't asked again on every load.
+  heldCache.set(channelId, { at: now, items });
+  return items;
+}
+
+/** Held threads folded into the published ones: a published comment can carry a held reply, so nothing shows twice. */
+export function foldHeld<T extends ThreadIds>(published: T[], held: T[]): T[] {
+  const byId = new Map(published.map((t) => [t.snippet.topLevelComment.id, t]));
+  const out = [...published];
+  for (const h of held) {
+    const cur = byId.get(h.snippet.topLevelComment.id);
+    if (!cur) {
+      byId.set(h.snippet.topLevelComment.id, h);
+      out.push(h);
+      continue;
+    }
+    const have = new Set((cur.replies?.comments ?? []).map((c) => c.id));
+    const extra = (h.replies?.comments ?? []).filter((c) => !have.has(c.id));
+    if (extra.length) cur.replies = { comments: [...(cur.replies?.comments ?? []), ...extra] };
+  }
+  return out;
 }

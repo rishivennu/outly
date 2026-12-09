@@ -30,6 +30,8 @@ export function memberBlock(role: WorkspaceRole, method: string, path: string): 
     if (/^\/api\/targets\/[^/]+\/retry$/.test(path)) return "Editors can't publish. Send a review link, or ask the owner or a manager to retry it.";
     // Comment replies speak for the brand in public, the same as a direct message does in private (1031).
     if (path === "/api/inbox/reply") return "Editors can't reply from the Inbox. Ask the owner or a manager to answer.";
+    // R1423: hiding or deleting a comment also acts for the brand in public.
+    if (path === "/api/inbox/moderate") return "Editors can't hide or delete comments. Ask the owner or a manager.";
     // Direct messages speak for the brand in private (1031): editors can read them, managers and the owner answer.
     if (/^\/api\/messages\/[^/]+$/.test(path)) return "Editors can't send direct messages. Ask the owner or a manager to reply.";
   }

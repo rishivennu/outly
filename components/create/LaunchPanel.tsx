@@ -9,6 +9,7 @@ import { Pip } from "@/components/brand/Pip";
 import { Sheet } from "@/components/shared/Sheet";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { DateTimePicker } from "@/components/shared/DateTimePicker";
+import { NextSlotButton } from "@/components/shared/NextSlotButton";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
@@ -258,9 +259,9 @@ export function LaunchPanel(p: Props) {
                 aria-checked={p.mode === m}
                 disabled={p.busy}
                 onClick={() => p.onMode(m)}
-                className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+                className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background max-lg:text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
               >
-                {p.mode === m && <motion.span layoutId="launch-mode" className="absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
+                {p.mode === m && <motion.span layoutId="launch-mode" className="gseg-pane absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
                 <span className="relative inline-flex items-center gap-2">
                   {m === "now" ? <Send className="h-4 w-4" aria-hidden="true" /> : <CalendarClock className="h-4 w-4" aria-hidden="true" />}
                   {m === "now" ? "Publish now" : "Schedule for later"}
@@ -288,6 +289,8 @@ export function LaunchPanel(p: Props) {
                 </span>
                 <span className="text-sm font-medium text-muted-foreground">Change</span>
               </button>
+
+              <NextSlotButton onPick={p.onWhen} value={p.when} exclude={p.postId} />
 
               {deviceTz && deviceTz !== p.tz && tzShort(deviceTz) !== tzShort(p.tz) && (
                 <p className="px-1 text-xs leading-relaxed text-muted-foreground">

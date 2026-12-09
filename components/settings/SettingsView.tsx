@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, CalendarClock, Compass, CreditCard, Eye, Gift, HardDrive, Lock, Mail, Palette, ShieldCheck, Sparkles, Target, Trophy, UserRound, Users } from "lucide-react";
+import { Bell, CalendarClock, Code2, Compass, CreditCard, Eye, Gift, HardDrive, Lock, Mail, Palette, ShieldCheck, Sparkles, Target, Trophy, UserRound, Users } from "lucide-react";
 import { startTour } from "@/components/onboarding/Tour";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
@@ -16,6 +16,7 @@ import { ReferralCard } from "./ReferralCard";
 import { AvatarPicker } from "./AvatarPicker";
 import { CreatorProfileCard, type ProfileIdentity } from "@/components/profile/CreatorProfileCard";
 import { SnippetsCard } from "./SnippetsCard";
+import { QueueSlotsCard } from "./QueueSlotsCard";
 import { VoiceMemoryCard } from "@/components/billing/PlanExtras";
 import { TwoStepCard } from "./TwoStepCard";
 import { PhoneCard } from "./PhoneCard";
@@ -31,6 +32,7 @@ import { ALERT_DEFAULTS, type AlertPrefs } from "@/lib/alerts-core";
 import { SettingsShell, Disclosure, useUnsaved, type SettingsCategory } from "./SettingsShell";
 import { RememberedDevicesCard, SessionsCard } from "./SecurityCards";
 import { ActiveSessionsCard } from "./ActiveSessionsCard";
+import { ApiCard } from "./ApiCard";
 import { ConnectedAccountsCard, LocationCard } from "./PrivacyCards";
 import { SavedCardsSection } from "@/components/billing/SavedCards";
 import { BillingDetailsSection, HistorySection, InvoicesSection, MemberBillingNote, MethodsSection, PaymentsBento, PlanSection, type BillingSummary } from "./BillingCards";
@@ -279,6 +281,7 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
         </>
       ),
     },
+    { id: "schedule", label: "Queue slots", icon: CalendarClock, blurb: "The times you post each week, for Next queue slot in Create.", content: <QueueSlotsCard /> },
     {
       id: "brand",
       label: "Brand",
@@ -331,6 +334,7 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
         <MemberBillingNote owner={owner} />
       ),
     },
+    { id: "api", label: "API and webhooks", icon: Code2, blurb: "Personal API keys, and webhooks that tell your tools when posts change.", content: <ApiCard /> },
     { id: "storage", label: "Storage", icon: HardDrive, blurb: "Your uploaded files and drafts, what they take up, and Trash.", content: <StorageManager /> },
     {
       id: "privacy",

@@ -623,7 +623,7 @@ describe("R1373 the lock on one file", () => {
   test("every way a file is asked for by id goes through the lock", () => {
     expect(read("lib/services.ts")).toContain("if (!m || !(await canReachMedia(userId, m))) throw new HttpError(404, \"We couldn't find that video.\");");
     expect(read("lib/storage/lifecycle.ts")).toContain('if (m?.workspaceKey && !(await (await import("../media/reach")).canReachMedia(userId, m))) return null;');
-    expect(read("app/api/posts/route.ts")).toContain("const owned = await reachableMedia(user.id, await db.media.findMany(");
+    expect(read("lib/posts/compose.ts")).toContain("const owned = await reachableMedia(user.id, await db.media.findMany("); // R1424: the draft save moved out of the posts route
     expect(read("app/api/ai/photo-caption/route.ts")).toContain("const rows = await reachableMedia(user.id, await db.media.findMany(");
     // An unfiled file costs nothing: no cookie read, no query.
     expect(read("lib/media/reach.ts")).toContain("if (!files.some((f) => f.workspaceKey)) return [...files];");

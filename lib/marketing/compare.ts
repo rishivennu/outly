@@ -183,14 +183,14 @@ export const COMPARE_PAGES: ComparePage[] = [
     title: "Publer alternative for short video: Outlly vs Publer",
     description: "Outlly and Publer compared row by row: publishing to Reels, Shorts, X, Threads, Facebook and LinkedIn, AI captions, analytics, inbox and free plans.",
     searches: ["publer alternative", "publer alternative for reels", "outlly vs publer", "publer for youtube shorts"],
-    lead: "Publer reaches more networks and adds bulk CSV scheduling, post recycling and a link in bio page. Outlly does one job: one upload becomes posts on Instagram, YouTube, X, Threads, Facebook and LinkedIn, each with its own caption and its own result.",
+    lead: "Publer reaches more networks and adds post recycling, posting from RSS feeds and a link in bio page. Outlly does one job: one upload becomes posts on Instagram, YouTube, X, Threads, Facebook and LinkedIn, each with its own caption and its own result.",
     answer: [
       "Publer is the wider scheduler. Besides Instagram, YouTube, X, Threads, Facebook and LinkedIn, which both tools publish to, it reaches TikTok, Pinterest, Bluesky, Mastodon, Google Business, Telegram and WordPress. It schedules in bulk from a CSV file, recycles posts, reads RSS feeds, adds first comments and has a link in bio page. Its AI Assist drafts text and images, customises a post for each platform and reads your post analytics to suggest what to try next.",
       "On the rows below the two are closer than that list suggests. Neither free plan includes X: Publer connects X accounts on its paid plans, and X is on Outlly's paid plans, with a monthly limit on X posts. Both customise a post per platform, both have a calendar, and both keep approvals for paid plans. Outlly's AI drafting has a monthly allowance on every plan, and its analytics are per post, where the platform shares them; Publer keeps its insights and reports for the Business plan. Outlly keeps your source files in a media library on every plan, where Publer lists its media library among its paid features.",
     ],
     pickThem: [
       "You also post to TikTok, Pinterest, Bluesky or Mastodon. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
-      "You schedule in bulk from a spreadsheet, recycle posts on a timer or post from RSS feeds. Publer lists all three.",
+      "You recycle posts on a timer or post from RSS feeds. Publer lists both, and Outlly does neither; its bulk planner reads a CSV file for up to ten videos at a time.",
       "You want a link in bio page from the same tool. Outlly does not have one.",
       "You want AI Assist without a monthly allowance. Publer lists unlimited AI prompts on its Business plan; Outlly meters AI drafting on every plan.",
     ],

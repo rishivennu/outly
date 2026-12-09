@@ -13,6 +13,8 @@ export function startSweeper(intervalMs = 15_000) {
       // R1361 cycle 4: a clip left "rendering" by a process that died is re-queued on the first tick after a restart,
       // not only when the outside cron calls /api/cron/sweep (local dev has no cron).
       await import("../clipper/render-sweep").then((m) => m.sweepRenders()).catch((e) => console.error("[sweeper] clip renders", e));
+      // R1424: webhook retries further out than the in-process queue holds a timer.
+      await import("../webhooks").then((m) => m.sweepWebhooks()).catch((e) => console.error("[sweeper] webhooks", e));
       const { recordSweep } = await import("./health");
       await recordSweep("inproc");
       const { maybeSendWeeklyReports } = await import("../reports/weekly");

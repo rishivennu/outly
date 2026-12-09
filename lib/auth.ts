@@ -12,6 +12,7 @@ import { parseScope, type Scope } from "./profiles-core";
 import { WSP_COOKIE, narrowScope } from "./workspaces-core";
 import { deviceLabel, ipPlace, placeLabel } from "./geo";
 import { NATIVE_CLIENT_HEADER, parseNativeClient } from "./native-client";
+import { apiPrincipal } from "./api-principal";
 export { SESSION_COOKIE };
 const secret = new TextEncoder().encode(env.AUTH_SECRET);
 const MAX_AGE = 60 * 60 * 24 * 14; // 14 days
@@ -174,7 +175,7 @@ const USER_SELECT = { id: true, name: true, email: true, avatar: true, timezone:
  * Inside a team workspace (cookie ol_ws + an active seat) this IS the workspace owner, so every existing query
  * scoped by user.id just works; `actor` is the real person signed in and `role` what they may do.
  */
-export const getCurrentUser = cache(async () => {
+const cookieUser = cache(async () => {
   const claims = await readSessionClaims();
   if (!claims) return null;
   const id = claims.id;
@@ -195,6 +196,22 @@ export const getCurrentUser = cache(async () => {
   // scope (1037): the accounts this person may work on in this workspace; null = all of them (always for the owner)
   return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope }, picked);
 });
+
+/** R1424: an /api/v1 request acts as its API key's person (lib/api-principal.ts) and never reads a cookie. */
+export const getCurrentUser = async (): Promise<SessionUser | null> => apiPrincipal() ?? cookieUser();
+
+/**
+ * R1424: the user an API key acts as. `ownerId` is the studio the key was made in: the person's own, or one where they
+ * hold an active seat, which gives them exactly that seat's role and accounts. Null when the seat has ended.
+ */
+export async function apiKeyUser(userId: string, ownerId: string): Promise<SessionUser | null> {
+  const me = await db.user.findUnique({ where: { id: userId }, select: USER_SELECT });
+  if (!me) return null;
+  if (ownerId === userId) return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope }, undefined);
+  const seat = await db.teamMember.findFirst({ where: { ownerId, userId, status: "active" }, select: { role: true, accountIds: true, owner: { select: USER_SELECT } } });
+  if (!seat || !(TEAM_ROLES as readonly string[]).includes(seat.role)) return null;
+  return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds) }, undefined);
+}
 
 /**
  * R1373: the workspace picked in the studio's top bar (cookie ol_wsp, one client or brand of this owner). Inside one,
@@ -222,4 +239,4 @@ export type Actor = { id: string; name: string; email: string };
 /** The person actually signed in, whichever workspace they're in. */
 export const realUserId = (u: { id: string; actor: Actor | null }) => u.actor?.id ?? u.id;
 
-export type SessionUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+export type SessionUser = NonNullable<Awaited<ReturnType<typeof cookieUser>>>;

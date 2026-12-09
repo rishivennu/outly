@@ -149,9 +149,9 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "scheduling", name: "Scheduling and calendar", pillar: "publish", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
-    summary: "Pick a date and time in your own time zone and the post goes out then, with the laptop closed. The calendar shows Day, Week, Month and Upcoming views, a drafts tray, and lets you move a post to another slot.",
-    limits: [],
-    source: "lib/calendar/range.ts, components/calendar, lib/queue",
+    summary: "Pick a date and time in your own time zone and the post goes out then, with the laptop closed. The calendar shows Day, Week, Month and Upcoming views, a drafts tray, and lets you move a post to another slot. Set your weekly posting times once in Settings, and Next queue slot in Create books the first free one.",
+    limits: ["Queue slots are weekly times in your profile's time zone, up to fifty of them. Next queue slot looks up to eight weeks ahead, and the owner and managers set the times."],
+    source: "lib/calendar/range.ts, components/calendar, lib/queue, lib/slots.ts",
   },
   {
     id: "best-time", name: "Best time to post", pillar: "publish", status: "limited", plans: EVERY_PLAN, platforms: CORE_NAMES,
@@ -161,9 +161,9 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "bulk-planner", name: "Bulk planner", pillar: "publish", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
-    summary: "Drop in up to ten videos, pick the accounts, and Outlly spreads them over the coming days. You can change each time before saving.",
-    limits: ["Videos only (MP4 or MOV). The plan's post limits still apply."],
-    source: "lib/posts/bulk.ts, components/create/BulkPlanner.tsx",
+    summary: "Drop in up to ten videos, pick the accounts, and Outlly spreads them over the coming days. You can change each time before saving, or import a CSV file that sets each video's caption, hashtags, time and places.",
+    limits: ["Videos only (MP4 or MOV). The plan's post limits still apply.", "A CSV row is matched to a video by its file name, from the planner or your library. Dates are written as YYYY-MM-DD and read in your profile's time zone."],
+    source: "lib/posts/bulk.ts, lib/posts/csv.ts, components/create/BulkPlanner.tsx",
   },
   {
     id: "status-retry", name: "Status and retry for each destination", pillar: "publish", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
@@ -179,9 +179,9 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "inbox", name: "Comment inbox", pillar: "workflow", status: "limited", plans: "Every plan; the free plan has a weekly number of replies", platforms: COMMENT_NAMES,
-    summary: "Read and answer the comments on your Instagram, YouTube, X and Threads posts from one inbox. Direct messages sent to a connected Instagram account appear there too.",
-    limits: ["Direct messages are for Instagram only, and Meta allows a reply for 24 hours after the person last wrote.", "Reading comments on X depends on what X's API allows.", "Comments on Facebook and LinkedIn posts stay in those apps for now."],
-    source: "lib/inbox-state.ts, lib/social/instagram.ts, lib/social/x.ts, app/(studio)/inbox",
+    summary: "Read and answer the comments on your Instagram, YouTube, X and Threads posts from one inbox. Direct messages sent to a connected Instagram account appear there too. You can hide a comment on Instagram, Threads or YouTube, or delete one on Instagram or YouTube, without leaving the inbox.",
+    limits: ["Direct messages are for Instagram only, and Meta allows a reply for 24 hours after the person last wrote.", "Reading comments on X depends on what X's API allows.", "Comments on Facebook and LinkedIn posts stay in those apps for now.", "Hiding and deleting are for the owner and managers, and are not offered on X. On Threads only a top-level reply can be hidden. On YouTube, hiding holds the comment for review and deleting rejects it for good."],
+    source: "lib/inbox-state.ts, lib/inbox-moderate.ts, lib/social/instagram.ts, lib/social/x.ts, app/(studio)/inbox",
   },
   {
     id: "ai-replies", name: "AI reply suggestions", pillar: "workflow", status: "gated", perk: "ai-replies", plans: HIGHER, platforms: COMMENT_NAMES,
@@ -260,6 +260,12 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     summary: "Outlly runs in the browser and can be installed to the home screen. Installed on Android, it also appears in the share menu, so a video can be sent from the phone straight into Outlly.",
     limits: [],
     source: "app/manifest.ts, app/share-target/route.ts",
+  },
+  {
+    id: "api", name: "API and webhooks", pillar: "workflow", status: "limited", plans: "Paid plans", platforms: "All",
+    summary: "A personal API key lets your own scripts and tools list accounts, media and posts, save drafts, and schedule or cancel posts, under the same rules as the composer. Webhooks send a signed message to your own address when a post is scheduled, published or fails. The same key also connects an AI assistant over MCP (setup steps for Claude Code, Cursor and VS Code are in Settings), so it can read your library and calendar, save a draft, and book or cancel a post.",
+    limits: ["A key acts with the role of the person who made it, inside that studio.", "Posts made through the API use files already in your library; the API does not upload media.", "A webhook needs an https address, and is paused after ten failed deliveries in a row.", "Over MCP an assistant saves drafts and books times. There is no publish-now tool, and plan limits, platform rules and team roles apply as in the app."],
+    source: "lib/api-v1.ts, lib/api-keys.ts, lib/webhooks.ts, lib/mcp, docs/api.md, docs/mcp.md",
   },
 ];
 

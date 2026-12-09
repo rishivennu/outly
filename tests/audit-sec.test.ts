@@ -18,16 +18,18 @@ const routes = walk("app/api");
 const apiPath = (f: string) => "/" + f.replace(/^app\//, "").replace(/\/route\.ts$/, "");
 
 describe("sec: publishing routes refuse editor seats", () => {
-  const publishers = routes.filter((f) => /\b(launchPost|bookBatch)\(/.test(src(f)));
+  // R1424: launch moved into lib/posts/compose.ts schedulePost (shared with the public API), so a route that calls it
+  // publishes too (the blog's own schedulePost(admin, ...) is not this one). /api/v1/posts schedules when scheduledAt is set and asks memberBlock with the launch path.
+  const publishers = routes.filter((f) => /\b(launchPost\(|bookBatch\(|schedulePost\(user\b)/.test(src(f)));
 
-  test("the publishing routes are the three we know about", () => {
-    expect(publishers.sort()).toEqual(["app/api/posts/[id]/launch/route.ts", "app/api/posts/[id]/route.ts", "app/api/posts/bulk/route.ts"]);
+  test("the publishing routes are the four we know about", () => {
+    expect(publishers.sort()).toEqual(["app/api/posts/[id]/launch/route.ts", "app/api/posts/[id]/route.ts", "app/api/posts/bulk/route.ts", "app/api/v1/posts/route.ts"]);
   });
 
   for (const f of publishers)
     test(`${apiPath(f)} blocks editors, in middleware rules or in the handler`, () => {
       const byRules = memberBlock("editor", "POST", apiPath(f).replace(/\[id\]/, "abc")) !== null;
-      const byHandler = src(f).includes('user.role === "editor"');
+      const byHandler = src(f).includes('user.role === "editor"') || src(f).includes('memberBlock(user.role, "POST", "/api/posts/new/launch")');
       expect(byRules || byHandler).toBe(true);
     });
 
@@ -96,7 +98,9 @@ describe("sec: every write handler is CSRF protected", () => {
   for (const f of writers)
     test(`${apiPath(f)} goes through route()/adminRoute or verifies a signature`, () => {
       const s = src(f);
-      const wrapped = /\broute[(<]/.test(s) || /\badminRoute[(<]/.test(s);
+      // R1424: apiRoute (app/api/v1) takes a bearer API key only and never reads a cookie, so a cross-site page has no
+      // ambient credential to ride on: there is no CSRF to guard against.
+      const wrapped = /\broute[(<]/.test(s) || /\badminRoute[(<]/.test(s) || /\bapiRoute[(<]/.test(s);
       const explicit = s.includes("assertSameOrigin");
       const signed = /verifySignature|safeEqual|timingSafeEqual|createHmac|CRON_SECRET|unsubToken/.test(s);
       expect(wrapped || explicit || signed).toBe(true);

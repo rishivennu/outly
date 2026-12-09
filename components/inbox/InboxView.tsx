@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, Image as ImageIcon, Lightbulb, Link2, Mail, MailOpen, MessagesSquare, Play, RefreshCw, Search, Send, Sparkles, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, Eye, EyeOff, Image as ImageIcon, Lightbulb, Link2, Mail, MailOpen, MessagesSquare, Play, RefreshCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { targetErrorCopy } from "@/components/shared/errorCopy";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { api, ApiError } from "@/lib/client/api";
@@ -145,13 +146,37 @@ const hasOwnReply = (c: InboxComment, mine: Set<string>) => (c.replies ?? []).so
 const isOwn = (c: InboxComment, mine: Set<string>) => mine.has(norm(c.authorName));
 function commentsWaiting(comments: InboxComment[]) {
   const mine = ownNames(comments);
-  return comments.filter((c) => !c.archived && !hasOwnReply(c, mine) && !isOwn(c, mine)).length;
+  return comments.filter((c) => !c.archived && !c.hidden && !hasOwnReply(c, mine) && !isOwn(c, mine)).length;
+}
+
+/** R1423: what the moderation route does. Hidden comments don't wait for a reply. */
+export type ModerateAction = "hide" | "unhide" | "delete";
+
+/** The list after one moderation step on a comment or on one of its replies (parentKey set). */
+export function moderated(comments: InboxComment[], key: string, replyId: string | null, action: ModerateAction): InboxComment[] {
+  const hidden = action === "hide";
+  if (replyId === null) return action === "delete" ? comments.filter((c) => keyOf(c) !== key) : comments.map((c) => (keyOf(c) === key ? { ...c, hidden } : c));
+  return comments.map((c) => {
+    if (keyOf(c) !== key) return c;
+    const replies = (c.replies ?? []) as InboxComment[];
+    return { ...c, replies: action === "delete" ? replies.filter((r) => r.id !== replyId) : replies.map((r) => (r.id === replyId ? { ...r, hidden } : r)) };
+  });
+}
+
+/** Put one comment back as it was before a step the server refused (at its old place if it had been removed). */
+export function restored(comments: InboxComment[], before: InboxComment, index: number): InboxComment[] {
+  const key = keyOf(before);
+  if (comments.some((c) => keyOf(c) === key)) return comments.map((c) => (keyOf(c) === key ? before : c));
+  const out = comments.slice();
+  out.splice(Math.min(Math.max(index, 0), out.length), 0, before);
+  return out;
 }
 
 /** Phase 2: the four views of the filter row. Archived ones only show under Archived. */
 export type CommentView = "reply" | "unread" | "all" | "archived";
 export const COMMENT_VIEWS: readonly CommentView[] = ["reply", "unread", "all", "archived"];
 const VIEW_LABEL: Record<CommentView, string> = { reply: "Needs reply", unread: "Unread", all: "All", archived: "Archived" };
+const ACTIVE_VIEW = 'section[aria-label="Comments"] [aria-label="Which to show"] button[aria-pressed="true"]';
 
 /** Marked by hand wins; a comment never opened is unread until it is answered. */
 export const isUnread = (c: Pick<InboxComment, "read">, replied: boolean) => c.read === "unread" || (c.read === null && !replied);
@@ -240,15 +265,17 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
 
   const mine = useMemo(() => ownNames(data.comments), [data.comments]);
   const replied = useCallback((c: InboxComment) => answered.has(keyOf(c)) || hasOwnReply(c, mine) || isOwn(c, mine), [answered, mine]);
-  const waitingList = data.comments.filter((c) => !c.archived && !replied(c));
-  const unreadCount = data.comments.filter((c) => !c.archived && isUnread(c, replied(c))).length;
+  // R1423: a hidden comment is dealt with: it leaves Needs reply and Unread, and stays under All.
+  const settled = useCallback((c: InboxComment) => replied(c) || c.hidden, [replied]);
+  const waitingList = data.comments.filter((c) => !c.archived && !settled(c));
+  const unreadCount = data.comments.filter((c) => !c.archived && isUnread(c, settled(c))).length;
   const archivedCount = data.comments.filter((c) => c.archived).length;
   useEffect(() => onWaiting(waitingList.length), [waitingList.length, onWaiting]);
   useEffect(() => onBusy(loading), [loading, onBusy]);
 
   const q = query.trim().toLowerCase();
   // The open comment stays in the list after it is answered, read or archived, so it doesn't vanish under you.
-  const visible = data.comments.filter((c) => (inView(view, c, replied(c)) || keyOf(c) === openKey) && matchesQuery(c, q));
+  const visible = data.comments.filter((c) => (inView(view, c, settled(c)) || keyOf(c) === openKey) && matchesQuery(c, q));
   const shown = visible.slice(0, limit);
   const open = data.comments.find((c) => keyOf(c) === openKey) ?? null;
   const views: ScopeView[] = COMMENT_VIEWS.map((v) => ({ id: v, label: VIEW_LABEL[v], count: v === "reply" ? waitingList.length : v === "unread" ? unreadCount : undefined }));
@@ -275,10 +302,10 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
     [toast],
   );
   const markRead = useCallback((c: InboxComment | null | undefined) => {
-    if (c && isUnread(c, replied(c))) void patchState([c], { read: true }, true);
-  }, [patchState, replied]);
+    if (c && isUnread(c, settled(c))) void patchState([c], { read: true }, true);
+  }, [patchState, settled]);
   const toggleRead = (c: InboxComment) => {
-    const unread = isUnread(c, replied(c));
+    const unread = isUnread(c, settled(c));
     void patchState([c], { read: unread }).then((ok) => ok && toast(unread ? "Marked as read." : "Marked as unread.", "ok"));
   };
   const toggleArchive = (c: InboxComment) => {
@@ -289,8 +316,57 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
     });
   };
   const markAllRead = () => {
-    const list = visible.filter((c) => !c.archived && isUnread(c, replied(c)));
+    const list = visible.filter((c) => !c.archived && isUnread(c, settled(c)));
     void patchState(list, { read: true }).then((ok) => ok && toast(`${list.length} marked as read.`, "ok"));
+  };
+
+  // R1423: hide, unhide and delete on the platform. Shown at once, put back with a toast if the platform says no.
+  const latest = useRef(data);
+  latest.current = data;
+  const [askDelete, setAskDelete] = useState<{ comment: InboxComment; parent: InboxComment | null } | null>(null);
+  // The dialog has no trigger of its own, so nothing puts focus back when it closes: the Delete button that opened it does.
+  const deleteFrom = useRef<HTMLElement | null>(null);
+  const askToDelete = (comment: InboxComment, parent: InboxComment | null) => {
+    deleteFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setAskDelete({ comment, parent });
+  };
+  // One moderation step per comment at a time: the ref answers a double click at once, the state disables the buttons.
+  const inFlight = useRef(new Set<string>());
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const moderate = async (c: InboxComment, parent: InboxComment | null, action: ModerateAction) => {
+    const top = parent ?? c;
+    const key = keyOf(top);
+    const index = latest.current.comments.findIndex((x) => keyOf(x) === key);
+    const before = latest.current.comments[index];
+    const busyKey = keyOf(c);
+    if (!before || inFlight.current.has(busyKey)) return;
+    inFlight.current.add(busyKey);
+    setPending(new Set(inFlight.current));
+    const pname = PLATFORM_META[c.platform].name;
+    if (action === "delete" && !parent && openKey === key) {
+      const rest = visible.filter((x) => keyOf(x) !== key);
+      const next = rest[Math.min(Math.max(visible.findIndex((x) => keyOf(x) === key), 0), rest.length - 1)];
+      // A phone goes back to the list, so focus lands on the row that took the deleted one's place.
+      // The view's last comment leaves no row: the active view button (Needs reply, All...) takes focus.
+      setOpenKey(next && isWide() ? keyOf(next) : null);
+      requestAnimationFrame(() => (next ? rows.current.get(keyOf(next)) : document.querySelector<HTMLElement>(ACTIVE_VIEW))?.focus());
+    }
+    setData((d) => ({ ...d, comments: moderated(d.comments, key, parent ? c.id : null, action) }));
+    try {
+      const r = await api<{ practice?: boolean; stateSaved?: boolean }>("/api/inbox/moderate", { method: "POST", json: { targetId: c.targetId, commentId: c.id, action } });
+      const said = action === "hide" ? `Hidden on ${pname}` : action === "unhide" ? `Showing on ${pname} again` : `Deleted from ${pname}`;
+      if (r.stateSaved === false) toast(`${said}, but Outlly couldn't save the label. It may show again after a refresh.`, "info");
+      else {
+        const note = r.practice ? ` This is a practice account, so ${pname} wasn't told.` : "";
+        toast(`${said}.${note}`, "ok", action === "hide" ? { action: { label: "Undo", onClick: () => void moderate({ ...c, hidden: true }, parent, "unhide") } } : undefined);
+      }
+    } catch (e) {
+      setData((d) => ({ ...d, comments: restored(d.comments, before, index) }));
+      toast(e instanceof ApiError ? e.message : `We couldn't tell if that reached ${pname}. Check the comment on ${pname}, then refresh the inbox.`, "error");
+    } finally {
+      inFlight.current.delete(busyKey);
+      setPending(new Set(inFlight.current));
+    }
   };
 
   const seq = useRef(0);
@@ -357,17 +433,33 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
     requestAnimationFrame(() => rows.current.get(k)?.focus());
   }, [openByUser]);
 
+  // Escape closes one layer at a time. A dialog closes itself on Escape before the listener below runs, and by
+  // then the state already says "closed". So what was open is noted at the very start of the key press.
+  const layerOpen = useRef(false);
+  layerOpen.current = !!askDelete || !!preview.open;
+  const layerAtKey = useRef(false);
+  useEffect(() => {
+    const mark = (e: KeyboardEvent) => {
+      if (e.key === "Escape") layerAtKey.current = layerOpen.current;
+    };
+    window.addEventListener("keydown", mark, true);
+    return () => window.removeEventListener("keydown", mark, true);
+  }, []);
+
   // J / K walk the list; Escape closes the full-screen comment on a phone.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape" && open && !isWide() && !preview.open) {
+      // The delete dialog's Escape only closes the dialog.
+      if (e.key === "Escape" && open && !isWide() && !preview.open && !layerAtKey.current) {
         // In the reply box, the first Escape only leaves the box; the draft stays.
         if (isTyping(e.target)) {
           (e.target as HTMLElement).blur();
           return;
         }
+        const k = keyOf(open);
         setOpenKey(null);
+        requestAnimationFrame(() => rows.current.get(k)?.focus());
         return;
       }
       if (isTyping(e.target) || (e.key !== "j" && e.key !== "k") || !visible.length) return;
@@ -447,7 +539,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                   {shown.map((c) => {
                     const k = keyOf(c);
                     const done = replied(c);
-                    const unread = !c.archived && isUnread(c, done);
+                    const unread = !c.archived && isUnread(c, done || c.hidden);
                     const pname = PLATFORM_META[c.platform].name;
                     return (
                       <InboxRow
@@ -458,11 +550,12 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                           else rows.current.delete(k);
                         }}
                         selected={k === openKey}
-                        needsReply={!done}
+                        needsReply={!done && !c.hidden}
                         unread={unread}
+                        muted={c.hidden}
                         name={c.authorName}
                         avatar={<PersonAvatar name={c.authorName} platform={c.platform} />}
-                        tag={c.practice ? <Tag>Practice</Tag> : c.archived ? <Tag>Archived</Tag> : c.text.includes("?") ? <Tag tone="question">Question</Tag> : null}
+                        tag={c.hidden ? <Tag>Hidden</Tag> : c.practice ? <Tag>Practice</Tag> : c.archived ? <Tag>Archived</Tag> : c.text.includes("?") ? <Tag tone="question">Question</Tag> : null}
                         time={ago(c.createdAt)}
                         preview={c.text}
                         context={
@@ -480,7 +573,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                             </span>
                           )
                         }
-                        label={`${c.authorName} on ${pname}, ${unread ? "unread, " : ""}${done ? "replied" : "needs a reply"}, on ${titleOf(c)}: ${c.text.slice(0, 90)}`}
+                        label={`${c.authorName} on ${pname}, ${c.hidden ? "hidden, " : ""}${unread ? "unread, " : ""}${done ? "replied" : c.hidden ? "no reply needed" : "needs a reply"}, on ${titleOf(c)}: ${c.text.slice(0, 90)}`}
                         onOpen={() => openByUser(k)}
                       />
                     );
@@ -519,9 +612,11 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
               mine={mine}
               readOnly={readOnly}
               position={pos >= 0 ? `${pos + 1} of ${waitingList.length} waiting` : null}
-              unread={!open.archived && isUnread(open, replied(open))}
+              unread={!open.archived && isUnread(open, settled(open))}
               onToggleRead={() => toggleRead(open)}
               onToggleArchive={() => toggleArchive(open)}
+              onModerate={(c, parent, action) => (action === "delete" ? askToDelete(c, parent) : void moderate(c, parent, action))}
+              pending={pending}
               onBack={() => {
                 const k = keyOf(open);
                 setOpenKey(null);
@@ -536,6 +631,26 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
         </div>
       </div>
       <VideoPreview state={preview.open} all={data.comments} onSelect={preview.select} onClose={preview.close} onClosed={preview.restore} />
+      <ConfirmDialog
+        open={!!askDelete}
+        onOpenChange={(o) => {
+          if (o) return;
+          setAskDelete(null);
+          const from = deleteFrom.current;
+          requestAnimationFrame(() => from?.isConnected && from.focus());
+        }}
+        title={askDelete?.parent ? "Delete this reply?" : "Delete this comment?"}
+        body={askDelete ? `It comes off ${PLATFORM_META[askDelete.comment.platform].name} for everyone. This can't be undone.` : ""}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          const a = askDelete;
+          setAskDelete(null);
+          if (!a) return;
+          void moderate(a.comment, a.parent, "delete");
+          // A deleted reply takes its button with it; the comment's own actions are the nearest place to land.
+          if (a.parent) requestAnimationFrame(() => document.getElementById("comment-actions")?.focus());
+        }}
+      />
     </>
   );
 }
@@ -732,6 +847,8 @@ function CommentDetail({
   unread,
   onToggleRead,
   onToggleArchive,
+  onModerate,
+  pending,
   onBack,
   onReplied,
   onPreview,
@@ -744,6 +861,8 @@ function CommentDetail({
   unread: boolean;
   onToggleRead: () => void;
   onToggleArchive: () => void;
+  onModerate: (c: InboxComment, parent: InboxComment | null, action: ModerateAction) => void;
+  pending: ReadonlySet<string>;
   onBack: () => void;
   onReplied: (c: InboxComment, reply: InboxComment) => void;
   onPreview: (from: string) => void;
@@ -879,14 +998,15 @@ function CommentDetail({
                     {when(comment.createdAt)}
                   </span>
                 </p>
-                <p className="mt-1 whitespace-pre-wrap break-words text-base leading-relaxed">{comment.text}</p>
+                <p className={cn("mt-1 whitespace-pre-wrap break-words text-base leading-relaxed", comment.hidden && "text-muted-foreground")}>{comment.text}</p>
                 <p className="mt-2 flex flex-wrap gap-1.5">
+                  {comment.hidden && <Tag>Hidden on {pname}</Tag>}
                   {comment.text.includes("?") && <Tag tone="question">Question</Tag>}
                   {comment.practice && <Tag>Practice</Tag>}
                   {replied && <Tag>Replied</Tag>}
                   {comment.archived && <Tag>Archived</Tag>}
                 </p>
-                <div role="group" aria-label="Comment actions" className="-ml-3 mt-2 flex flex-wrap items-center gap-1">
+                <div id="comment-actions" tabIndex={-1} role="group" aria-label="Comment actions" className="-ml-3 mt-2 flex flex-wrap items-center gap-1 outline-none">
                   <button type="button" onClick={onToggleRead} className={actBtn}>
                     {unread ? <MailOpen className="h-4 w-4" aria-hidden="true" /> : <Mail className="h-4 w-4" aria-hidden="true" />}
                     {unread ? "Mark as read" : "Mark as unread"}
@@ -899,12 +1019,13 @@ function CommentDetail({
                     {saved ? <Check className="h-4 w-4" aria-hidden="true" /> : <Lightbulb className="h-4 w-4" aria-hidden="true" />}
                     {saved ? "Saved" : "Save as idea"}
                   </button>
+                  {!readOnly && !isOwn(comment, mine) && <ModerationButtons comment={comment} parent={null} className={actBtn} busy={pending.has(keyOf(comment))} onModerate={onModerate} />}
                 </div>
               </div>
             </div>
             {(comment.replies ?? []).length > 0 && (
               <ul aria-label="Replies" className="ml-[52px] mt-4 space-y-3 border-l-2 border-border pl-3.5">
-                {comment.replies!.map((r) => {
+                {(comment.replies as InboxComment[]).map((r) => {
                   const me = mine.has(norm(r.authorName));
                   return (
                     <li key={r.id} className="flex gap-2.5">
@@ -913,8 +1034,14 @@ function CommentDetail({
                         <p className="text-[14px]">
                           <span className="font-semibold">{r.authorName}</span>
                           {me && <span className="ml-1.5 rounded-full bg-lime/25 px-1.5 py-px text-xs font-semibold text-lime-ink">You</span>}
+                          {r.hidden && <span className="ml-1.5"><Tag>Hidden</Tag></span>}
                         </p>
-                        <p className="whitespace-pre-wrap break-words text-[14px]">{r.text}</p>
+                        <p className={cn("whitespace-pre-wrap break-words text-[14px]", r.hidden && "text-muted-foreground")}>{r.text}</p>
+                        {!readOnly && !me && (
+                          <div role="group" aria-label={`Actions for ${r.authorName}'s reply`} className="-ml-3 flex flex-wrap items-center gap-1">
+                            <ModerationButtons comment={r} parent={comment} className={actBtn} busy={pending.has(keyOf(r))} onModerate={onModerate} />
+                          </div>
+                        )}
                       </div>
                     </li>
                   );
@@ -1035,6 +1162,30 @@ function CommentDetail({
         </p>
       </div>
     </section>
+  );
+}
+
+/** R1423: Hide / Unhide and Delete, only where the platform's API lets Outlly do it. Delete is confirmed by the pane. */
+function ModerationButtons({ comment, parent, className, busy, onModerate }: { comment: InboxComment; parent: InboxComment | null; className: string; busy: boolean; onModerate: (c: InboxComment, parent: InboxComment | null, action: ModerateAction) => void }) {
+  const pname = PLATFORM_META[comment.platform].name;
+  const what = parent ? "reply" : "comment";
+  // aria-disabled, not disabled: disabling the focused button drops keyboard focus on <body> (QA). The ref guard ignores the click.
+  const cls = cn(className, "aria-disabled:cursor-wait aria-disabled:text-muted-foreground");
+  return (
+    <>
+      {comment.canHide && (
+        <button type="button" onClick={() => !busy && onModerate(comment, parent, comment.hidden ? "unhide" : "hide")} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-label={`${comment.hidden ? "Unhide" : "Hide"} this ${what} on ${pname}`} className={cls}>
+          {comment.hidden ? <Eye className="h-4 w-4" aria-hidden="true" /> : <EyeOff className="h-4 w-4" aria-hidden="true" />}
+          {comment.hidden ? "Unhide" : "Hide"}
+        </button>
+      )}
+      {comment.canDelete && (
+        <button type="button" onClick={() => !busy && onModerate(comment, parent, "delete")} aria-disabled={busy || undefined} aria-busy={busy || undefined} aria-haspopup="dialog" aria-label={`Delete this ${what} from ${pname}`} className={cn(cls, "text-destructive")}>
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          Delete
+        </button>
+      )}
+    </>
   );
 }
 

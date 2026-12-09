@@ -237,6 +237,7 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
       ),
     ]);
     await enqueue("SCHEDULED_POST", { postId: post.id }, { delayMs: scheduledAt.getTime() - Date.now(), jobId: `sched-${post.id}-${scheduledAt.getTime()}` });
+    await import("./webhooks").then((m) => m.emitPostEvent("post.scheduled", post.id)).catch(() => {}); // R1424, never throws
     return;
   }
 

@@ -94,6 +94,7 @@ model User {
   notifyEvents     NotifyEvent[]
   notifyDeliveries NotifyDelivery[]
   snippets       Snippet[]
+  queueSlots     QueueSlot[]
   ideas          Idea[]
   featureUses FeatureUse[]
   pushDevices PushDevice[]
@@ -111,6 +112,8 @@ model User {
   referral      Referral?  @relation("ReferralReceived")
   trustedDevices TrustedDevice[]
   sessions       UserSession[]
+  apiKeys        ApiKey[]          @relation("ApiKeyUser") // R1424
+  webhooks       Webhook[]         @relation("WebhookUser") // R1424
   topUps         TopUp[]
   experimentEvents ExperimentEvent[]
   surveyResponses SurveyResponse[]
@@ -1139,6 +1142,20 @@ model Snippet {
   @@index([userId, kind])
 }
 
+/// R1421: weekly posting slots (the queue). A weekday and a wall-clock time in the owner's User.timezone, so a
+/// slot keeps its local time across DST. Create's "Next queue slot" picks the earliest one no scheduled post takes.
+model QueueSlot {
+  id        String   @id @default(cuid())
+  userId    String
+  day       Int // 0 = Sunday ... 6 = Saturday
+  minute    Int // minutes after local midnight, a multiple of 5
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, day, minute])
+}
+
 /// Idea bank. Ideas come from the creator or from a comment in the inbox.
 model Idea {
   id        String    @id @default(cuid())
@@ -1334,6 +1351,8 @@ model InboxItemState {
   itemId     String // the platform's comment id
   readAt     DateTime?
   archivedAt DateTime?
+  hiddenAt   DateTime? // R1423: hidden on the platform from Outlly
+  deletedAt  DateTime? // R1423: deleted on the platform from Outlly (YouTube: rejected)
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
@@ -3099,4 +3118,67 @@ model AiVisibilityRun {
 
   @@index([question, engine, testedAt])
   @@index([testedAt])
+}
+
+/// R1424: personal API keys for /api/v1. Only the SHA-256 of the key is kept; `prefix` (its first characters) names it in
+/// Settings. `userId` is the person who made it; `ownerId` the studio it works in (their own, or one they hold a team seat in).
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  ownerId    String
+  name       String
+  prefix     String
+  hash       String    @unique
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation("ApiKeyUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, ownerId])
+}
+
+/// R1424: outgoing webhooks of a studio (owner only). `secret` is encrypted like platform tokens (lib/crypto encrypt).
+/// `failures` counts failed delivery attempts in a row; past the limit the webhook is switched off (disabledAt).
+model Webhook {
+  id         String    @id @default(cuid())
+  userId     String
+  url        String
+  secret     String
+  events     String // JSON string[]: post.published | post.failed | post.scheduled
+  active     Boolean   @default(true)
+  failures   Int       @default(0)
+  disabledAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user       User              @relation("WebhookUser", fields: [userId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([userId])
+}
+
+/// R1424: one event sent to one webhook, with its retries. status: pending | delivered | failed.
+model WebhookDelivery {
+  id            String    @id @default(cuid())
+  webhookId     String
+  eventId       String
+  event         String
+  payload       String
+  status        String    @default("pending")
+  statusCode    Int?
+  error         String?
+  attempt       Int       @default(0)
+  nextAttemptAt DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  // R1424: one delivery per event per webhook, so two jobs settling the same post at once send it once.
+  @@unique([webhookId, eventId])
+  @@index([webhookId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
 }

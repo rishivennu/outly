@@ -4,6 +4,7 @@ import { httpFailure, type AccountContext, type PlatformComment } from "../socia
 import { instagramMedia, threadsMedia, youtubeEmbed, youtubeThumb, type CommentMedia } from "../inbox-media";
 import { threadsConversation } from "../social/threads";
 import { collectPages, COMMENT_PAGES } from "../social/paging";
+import { foldHeld, heldBack, youtubeHeld } from "../social/youtube";
 
 /** A post on the creator's own account that has comments, whether or not it went out through Outlly. */
 export interface AccountThread {
@@ -64,7 +65,7 @@ export async function instagramThreads(acct: AccountContext, skip: Set<string>, 
   return threads;
 }
 
-type YtC = { id: string; snippet: { textOriginal?: string; textDisplay?: string; authorDisplayName?: string; publishedAt?: string; likeCount?: number; parentId?: string } };
+type YtC = { id: string; snippet: { textOriginal?: string; textDisplay?: string; authorDisplayName?: string; publishedAt?: string; likeCount?: number; parentId?: string; moderationStatus?: string } };
 const ytC = (c: YtC): PlatformComment => ({
   id: c.id,
   text: c.snippet.textOriginal ?? c.snippet.textDisplay ?? "",
@@ -72,10 +73,11 @@ const ytC = (c: YtC): PlatformComment => ({
   createdAt: c.snippet.publishedAt ?? new Date().toISOString(),
   likeCount: c.snippet.likeCount,
   parentId: c.snippet.parentId ?? null,
+  ...heldBack(c.snippet.moderationStatus),
 });
 
-/** Every recent comment across the channel in one call, grouped back into videos. */
-export async function youtubeThreads(acct: AccountContext, skip: Set<string>): Promise<AccountThread[]> {
+/** Every recent comment across the channel in one call, grouped back into videos. held (R1423): held-for-review ones too. */
+export async function youtubeThreads(acct: AccountContext, skip: Set<string>, held = false): Promise<AccountThread[]> {
   const h = { authorization: `Bearer ${acct.accessToken}` };
   type YtT = { snippet: { videoId: string; topLevelComment: YtC }; replies?: { comments?: YtC[] } };
   // P2: 100 a page and follow nextPageToken, so a channel with a busy week is not cut at the newest 50.
@@ -86,8 +88,9 @@ export async function youtubeThreads(acct: AccountContext, skip: Set<string>): P
     const j = (await r.json()) as { items?: YtT[]; nextPageToken?: string };
     return { items: j.items ?? [], next: j.nextPageToken || null };
   }, COMMENT_PAGES.youtubeChannel);
+  const all = held ? foldHeld(items, await youtubeHeld<YtT>(acct.accessToken, acct.platformUserId)) : items;
   const byVideo = new Map<string, PlatformComment[]>();
-  for (const it of items) {
+  for (const it of all) {
     if (skip.has(it.snippet.videoId)) continue;
     const list = byVideo.get(it.snippet.videoId) ?? [];
     list.push({ ...ytC(it.snippet.topLevelComment), replies: (it.replies?.comments ?? []).map(ytC) });

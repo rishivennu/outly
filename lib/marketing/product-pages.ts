@@ -632,7 +632,7 @@ const MEASURING: ProductPage[] = [
       { q: "Can I keep each client's accounts apart?", a: "Yes, on plans with workspaces. Group a client's connected accounts into a workspace and switch the studio into it. The calendar, the posts, the inbox and the analytics then show that client's accounts only." },
     ],
     related: ["/for/agencies", "/guides/reply-to-comments-one-inbox", "/features/social-media-scheduler", "/compare/outlly-vs-hootsuite"],
-    features: ["inbox", "ai-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install"],
+    features: ["inbox", "ai-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install", "api"],
     updated: UPDATED,
   },
 ];
@@ -751,7 +751,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       { q: "Does Outlly suit a large agency with several layers of sign-off?", a: "It is built for small teams. Approval is a single step by the owner or a manager and seats are limited by plan, so a large team with multi-level sign-off may outgrow it." },
     ],
     related: ["/features/social-media-management", "/features/social-media-analytics", "/compare/outlly-vs-hootsuite", "/pricing"],
-    features: ["team", "workspaces", "shared-library", "approvals", "review-links", "client-reports", "csv-export", "bulk-planner"],
+    features: ["team", "workspaces", "shared-library", "approvals", "review-links", "client-reports", "csv-export", "bulk-planner", "api"],
     updated: UPDATED,
   },
   {

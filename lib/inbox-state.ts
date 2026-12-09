@@ -109,6 +109,54 @@ export async function setCommentStates(userId: string, patch: InboxStatePatch, s
   return rows.map((r) => ({ accountId: r.accountId, itemId: r.itemId, ...toState(r) }));
 }
 
+/** R1423: what the creator did to a comment on the platform from Outlly (lib/inbox-moderate.ts). */
+export interface ModerationMark {
+  hidden: boolean;
+  deleted: boolean;
+}
+
+/**
+ * Every hidden or deleted mark for this user, and the accounts with a hidden one (YouTube then also reads its
+ * held-for-review comments, where a hidden comment goes). Best effort, like loadCommentStates.
+ */
+export async function loadModeration(userId: string) {
+  const marks = new Map<string, ModerationMark>();
+  const hiddenOn = new Set<string>();
+  try {
+    const rows = await db.inboxItemState.findMany({
+      where: { userId, kind: "comment", OR: [{ hiddenAt: { not: null } }, { deletedAt: { not: null } }] },
+      select: { accountId: true, itemId: true, hiddenAt: true, deletedAt: true },
+      orderBy: { updatedAt: "desc" },
+      take: 5000,
+    });
+    for (const r of rows) {
+      marks.set(stateKey(r.accountId, r.itemId), { hidden: !!r.hiddenAt, deleted: !!r.deletedAt });
+      if (r.hiddenAt) hiddenOn.add(r.accountId);
+    }
+  } catch (e) {
+    console.error("[inbox] moderation state", e);
+  }
+  return { marks, hiddenOn };
+}
+
+/** The caller has already checked the account is this user's. Dealing with a comment counts as having seen it. */
+export async function setModeration(userId: string, accountId: string, itemId: string, action: "hide" | "unhide" | "delete", now = new Date()) {
+  const update = action === "delete" ? { deletedAt: now } : { hiddenAt: action === "hide" ? now : null };
+  const where = { userId_accountId_kind_itemId: { userId, accountId, kind: "comment", itemId } };
+  const write = () =>
+    db.inboxItemState.upsert({
+      where,
+      update,
+      create: { userId, accountId, kind: "comment", itemId, readAt: now, ...update },
+      select: { hiddenAt: true, deletedAt: true },
+    });
+  const row = await write().catch((e: unknown) => {
+    if ((e as { code?: string } | null)?.code !== "P2002") throw e;
+    return write();
+  });
+  return { hidden: !!row.hiddenAt, deleted: !!row.deletedAt };
+}
+
 /**
  * Phase 2: what the platform said, in plain words, with the status that matches it. Before this a platform refusal
  * (a rate limit, a deleted comment) reached the creator as "Something got in the way".

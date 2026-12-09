@@ -77,6 +77,8 @@ async function dispatch<N extends JobName>(name: N, data: JobPayloads[N]) {
       return setCover(data as JobPayloads["SET_COVER"]);
     case "CLIP_RENDER":
       return clipRender(data as JobPayloads["CLIP_RENDER"]);
+    case "WEBHOOK_DELIVER":
+      return import("../webhooks").then((m) => m.deliverWebhook((data as JobPayloads["WEBHOOK_DELIVER"]).deliveryId));
   }
 }
 
@@ -297,6 +299,10 @@ export async function syncPost(postId: string) {
     where: { id: postId },
     data: { status, ...(allDone && !post.publishedAt ? { publishedAt: new Date() } : {}) },
   });
+  // R1424 webhooks: one post.published or post.failed per outcome, when the whole post settles (never per destination
+  // or per retry: a retried target stays "queued", so only its final failure lands here). Never throws.
+  if (post.status !== status && (status === "published" || status === "partial" || status === "failed"))
+    await import("../webhooks").then((m) => m.emitPostSettled(postId, post.updatedAt)).catch(() => {});
   // 1139: the publishing tracker's lock-screen notification for this post (started, live, failed, needs
   // action). It decides from the rows themselves and is keyed per stage, so calling it on every change is safe.
   const { publishingPush } = await import("../retention/publishing-push");

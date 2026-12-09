@@ -273,11 +273,13 @@ export type RowProps = {
   onOpen: () => void;
   /** Phase 2: when given, the dot and the bold text mean "unread" instead of "needs a reply". */
   unread?: boolean;
+  /** Hidden on the platform: greyed text plus the tag the caller passes, never colour alone. */
+  muted?: boolean;
 };
 
 /** One dense row. Waiting rows carry a lime dot AND bold text AND a spoken "needs a reply", never colour alone. */
-export const InboxRow = forwardRef<HTMLButtonElement, RowProps>(function InboxRow({ id, selected, needsReply, name, avatar, time, preview, context, tag, label, onOpen, unread }, ref) {
-  const strong = unread ?? needsReply;
+export const InboxRow = forwardRef<HTMLButtonElement, RowProps>(function InboxRow({ id, selected, needsReply, name, avatar, time, preview, context, tag, label, onOpen, unread, muted }, ref) {
+  const strong = !muted && (unread ?? needsReply);
   return (
     <li>
       <button
@@ -295,12 +297,12 @@ export const InboxRow = forwardRef<HTMLButtonElement, RowProps>(function InboxRo
         {avatar}
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
-            <span className={cn("truncate text-[14px]", strong ? "font-semibold text-foreground" : "font-medium text-foreground/90")}>{name}</span>
+            <span className={cn("truncate text-[14px]", strong ? "font-semibold text-foreground" : muted ? "font-medium text-muted-foreground" : "font-medium text-foreground/90")}>{name}</span>
             {tag}
             <span className="ml-auto shrink-0 text-[12px] tabular-nums text-muted-foreground">{time}</span>
             {strong && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-lime" />}
           </span>
-          <span className={cn("mt-0.5 block truncate text-[14px]", strong ? "text-foreground" : "text-muted-foreground")}>{preview}</span>
+          <span className={cn("mt-0.5 block truncate text-[14px]", strong ? "text-foreground" : "text-muted-foreground", muted && "italic")}>{preview}</span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] text-muted-foreground">{context}</span>
         </span>
       </button>

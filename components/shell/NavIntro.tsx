@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Sparkles, X } from "lucide-react";
 import { track } from "@/lib/analytics/track";
+import { raise, useClearSpot } from "@/lib/client/clear-spot";
 import { NAV_INTRO_VERSION } from "@/lib/nav-config";
 import { PANEL } from "@/lib/motion/fluid";
 import { usePanelPresence } from "@/lib/motion/useFluid";
+import { cn } from "@/lib/utils";
 import { useToast } from "@/components/shared/Toast";
 import { useNavStyle } from "./NavStyleProvider";
 
@@ -47,28 +49,41 @@ export function NavIntro() {
   const card = useRef<HTMLDivElement>(null);
   const showing = open && eligible;
   const shown = usePanelPresence(showing, card, PANEL.rise, "100% 100%");
+  // R1429: something pressable arrived under the open card and there is no clear spot above it: step aside. Not a
+  // dismissal (no introDone), and the session key is already set, so the card comes back on a later visit.
+  const spot = useClearSpot(card, showing, () => setOpen(false));
+  const { probe } = spot;
 
   useEffect(() => {
     if (!eligible || decided.current || seen()) return;
     const start = Date.now();
+    let live = true;
     let timer: ReturnType<typeof setTimeout>;
+    const retry = () => {
+      // Give up quietly for this visit; no session key, so the next visit asks again.
+      if (Date.now() - start + RETRY_EVERY <= GIVE_UP_AFTER) timer = setTimeout(attempt, RETRY_EVERY);
+      else decided.current = true;
+    };
     const attempt = () => {
       if (!window.matchMedia("(min-width: 1024px)").matches) return void (decided.current = true);
       if (seen()) return void (decided.current = true);
-      if (popupUp()) {
-        // Give up quietly for this visit; no session key, so the next visit asks again.
-        if (Date.now() - start + RETRY_EVERY <= GIVE_UP_AFTER) timer = setTimeout(attempt, RETRY_EVERY);
-        else decided.current = true;
-        return;
-      }
-      decided.current = true;
-      markSeen();
-      setOpen(true);
-      track("nav_intro_shown", { style });
+      if (popupUp()) return retry();
+      // R1429: a button, field or bottom bar where the card would land waits the same way a popup does.
+      probe((rise) => {
+        if (!live) return;
+        if (rise === null) return retry();
+        decided.current = true;
+        markSeen();
+        setOpen(true);
+        track("nav_intro_shown", { style });
+      });
     };
     timer = setTimeout(attempt, FIRST_WAIT);
-    return () => clearTimeout(timer);
-  }, [eligible, style]);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [eligible, style, probe]);
 
   const later = () => {
     track("nav_intro_later", {});
@@ -88,7 +103,7 @@ export function NavIntro() {
     }
   };
 
-  if (!shown) return null;
+  if (!shown && !spot.probing) return null;
   return createPortal(
     <div className="hidden lg:block">
       <div
@@ -101,7 +116,11 @@ export function NavIntro() {
             later();
           }
         }}
-        className="glass-strong fixed bottom-[max(24px,var(--sa-b))] right-6 z-[60] w-[340px] max-w-[calc(100vw-48px)] rounded-[24px] p-5 shadow-2xl"
+        style={raise("max(24px, var(--sa-b))", spot.rise)}
+        className={cn(
+          "glass-strong fixed bottom-[max(24px,var(--sa-b))] right-6 z-[60] w-[340px] max-w-[calc(100vw-48px)] rounded-[24px] p-5 shadow-2xl motion-safe:transition-[bottom] motion-safe:duration-300",
+          !shown && "invisible",
+        )}
       >
         <div className="flex items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-lime/15 text-lime">

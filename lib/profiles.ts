@@ -9,6 +9,7 @@ import { isPlatform, type Platform } from "./domain";
 import { isPracticeAccount } from "./social/registry";
 import { inScope, pickAccount, postAccountWhere, postInScope, profileOnline, type Scope } from "./profiles-core";
 import { baseScopeOf } from "./workspaces-core";
+import { apiPrincipal } from "./api-principal";
 
 /**
  * Pro Multi-Account Manager (1037). A "profile" is one connected account. The one picked on Home lives in
@@ -58,6 +59,7 @@ export const listProfiles = cache(async (ownerId: string, scope: Scope): Promise
 
 /** The picked profile, if it is still one this person may see. Null = all profiles. */
 export async function activeProfile(user: Pick<SessionUser, "id" | "scope">, list?: ProfileView[]) {
+  if (apiPrincipal()) return null; // R1424: an API call has no picked profile
   const id = (await cookies()).get(ACCT_COOKIE)?.value;
   if (!id) return null;
   const all = list ?? (await listProfiles(user.id, user.scope));
@@ -79,6 +81,10 @@ export async function postFilter(user: Pick<SessionUser, "id" | "scope">) {
  * cookie there is no lookup at all.
  */
 export async function requestScope(ownerId: string): Promise<Scope> {
+  // R1424: an API call carries its key's person instead of the workspace cookie. Asked about another studio, it
+  // reaches no account there ([]), never every account (null).
+  const p = apiPrincipal();
+  if (p) return p.id === ownerId ? baseScopeOf(p) : [];
   let ws: string | undefined;
   try {
     ws = (await cookies()).get(WS_COOKIE)?.value;

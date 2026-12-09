@@ -11,9 +11,11 @@ import { isPracticeAccount, publisherForAccount } from "./social/registry";
 import { asPublisherError, type AccountContext, type PlatformComment, type SocialPublisher } from "./social/types";
 import { mediaView } from "./services";
 import { youtubeEmbed, type CommentMedia } from "./inbox-media";
-import { commentCapable, loadCommentStates, NO_STATE, stateKey, type ReadMark } from "./inbox-state";
+import { commentCapable, loadCommentStates, loadModeration, NO_STATE, stateKey, type ModerationMark, type ReadMark } from "./inbox-state";
+import { canModerate, moderateOnPlatform, moderationFailure, moderationFor, moderationUnavailable, type ModAction } from "./inbox-moderate";
 import type { Media } from "@prisma/client";
 import { meterXReads } from "./costs/x-reads";
+import { forgetHeld } from "./social/youtube";
 
 /** Inbox ids for comments on the creator's own account (not published through Outlly): a:<accountId>:<mediaId>. */
 export const accountTargetId = (accountId: string, mediaId: string) => `a:${accountId}:${mediaId}`;
@@ -39,6 +41,11 @@ export interface InboxComment extends PlatformComment {
   /** Phase 2: what the creator did with it in Outlly (lib/inbox-state.ts). */
   read: ReadMark;
   archived: boolean;
+  /** R1423: hidden on the platform (from Outlly, or YouTube holding it for review). */
+  hidden: boolean;
+  /** R1423: what lib/inbox-moderate.ts can do to it with the account's current permissions. */
+  canHide: boolean;
+  canDelete: boolean;
 }
 
 export interface InboxProblem {
@@ -166,6 +173,8 @@ function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMed
     accountId: l.target.accountId,
     canReply: !!l.publisher.replyToComment,
     ...NO_STATE,
+    hidden: !!c.hidden,
+    ...moderationFor(l.target.platform, !!c.parentId),
   });
   return comments.map((c) => ({ ...decorate(c), media, replies: (c.replies ?? []).map(decorate) }));
 }
@@ -175,7 +184,7 @@ function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMed
  * never as an empty thread: a real account must never be shown invented comments.
  */
 export async function inbox(userId: string, platform?: Platform, scope: Scope = null) {
-  const { targets, problems } = await publishedTargets(userId, platform, scope);
+  const [{ targets, problems }, mod] = await Promise.all([publishedTargets(userId, platform, scope), loadModeration(userId)]);
   const comments: InboxComment[] = [];
   const errors = [...problems];
   // Fetch every destination at once; results are folded back in the original order.
@@ -183,7 +192,7 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
     targets.map((l) =>
       l.publisher.listComments
         ? cachedComments(l.target.id, () =>
-            l.publisher.listComments!({ platformPostId: l.target.platformPostId, practice: l.target.practice }, l.account).then(async (c) => {
+            l.publisher.listComments!({ platformPostId: l.target.platformPostId, practice: l.target.practice, held: mod.hiddenOn.has(l.target.accountId) }, l.account).then(async (c) => {
               await meterXReads(userId, l.target.platform, c.length, l.target.practice); // R1331: only on a cache miss, so a real X read
               return c;
             }),
@@ -205,14 +214,22 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   });
   // Then everything else on the creator's own accounts: comments on posts made outside Outlly.
   const skip = new Set(targets.map((l) => l.target.platformPostId));
-  const own = await accountComments(userId, skip, platform, scope);
+  const own = await accountComments(userId, skip, platform, scope, mod.hiddenOn);
   comments.push(...own.comments);
   errors.push(...own.errors);
   comments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const [states, platforms] = await Promise.all([loadCommentStates(userId, comments.map((c) => c.accountId)), commentPlatforms(userId, scope)]);
   for (const c of comments) Object.assign(c, states.get(stateKey(c.accountId, c.id)) ?? NO_STATE);
   for (const c of comments) if (!platforms.includes(c.platform)) platforms.push(c.platform);
-  return { comments, errors, targets: targets.length + own.threads, platforms };
+  return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms };
+}
+
+/** R1423: deleted from Outlly never shows again, even while the platform's copy catches up; hidden says so. */
+export function applyModeration(comments: InboxComment[], marks: Map<string, ModerationMark>) {
+  if (!marks.size) return comments;
+  const keep = (c: InboxComment) => !marks.get(stateKey(c.accountId, c.id))?.deleted;
+  const mark = (c: InboxComment) => (marks.get(stateKey(c.accountId, c.id))?.hidden ? { ...c, hidden: true } : c);
+  return comments.filter(keep).map((c) => ({ ...mark(c), replies: (c.replies as InboxComment[] | undefined)?.filter(keep).map(mark) }));
 }
 
 /** Phase 2: the filter chips. Connected accounts on a platform whose API lists comments, whatever filter is on. */
@@ -232,7 +249,7 @@ const OWN_LOADERS: Partial<Record<Platform, (a: AccountContext, skip: Set<string
   threads: threadsThreads,
 };
 
-async function accountComments(userId: string, skip: Set<string>, platform?: Platform, scope: Scope = null) {
+async function accountComments(userId: string, skip: Set<string>, platform?: Platform, scope: Scope = null, hiddenOn: Set<string> = new Set()) {
   const accts = await db.socialAccount.findMany({ where: { userId, status: "connected", ...(platform ? { platform } : {}), ...(scope ? { id: { in: scope } } : {}) } });
   const comments: InboxComment[] = [];
   const errors: InboxProblem[] = [];
@@ -247,7 +264,7 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
         const ctx = await liveAccount(a);
         const key = `own:${a.id}`;
         const hit = ownCache.get(key);
-        const list: AccountThread[] = hit && Date.now() - hit.at < COMMENT_CACHE_MS ? hit.threads : await load(ctx, skip);
+        const list: AccountThread[] = hit && Date.now() - hit.at < COMMENT_CACHE_MS ? hit.threads : await (p === "youtube" ? youtubeThreads(ctx, skip, hiddenOn.has(a.id)) : load(ctx, skip));
         if (!hit || hit.threads !== list) ownCache.set(key, { at: Date.now(), threads: list });
         const hidden = list.filter((th) => !th.comments.length && (th.expected ?? 0) > 0);
         if (hidden.length && hidden.length === list.length) {
@@ -264,7 +281,7 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
           if (!th.comments.length) continue;
           threads++;
           const canReply = !!publisherForAccount(p, a).replyToComment;
-          const decorate = (c: PlatformComment): InboxComment => ({ ...c, practice: false, targetId: accountTargetId(a.id, th.mediaId), postId: "", platform: p, postTitle: th.title, postUrl: th.url, accountId: a.id, canReply, ...NO_STATE });
+          const decorate = (c: PlatformComment): InboxComment => ({ ...c, practice: false, targetId: accountTargetId(a.id, th.mediaId), postId: "", platform: p, postTitle: th.title, postUrl: th.url, accountId: a.id, canReply, ...NO_STATE, hidden: !!c.hidden, ...moderationFor(p, !!c.parentId) });
           comments.push(...th.comments.map((c) => ({ ...decorate(c), media: th.media ?? null, replies: (c.replies ?? []).map(decorate) })));
         }
       } catch (e) {
@@ -299,4 +316,43 @@ export async function replyToComment(userId: string, targetId: string, commentId
   // The thread changed, so the cached copy is stale.
   invalidateComments(targetId);
   return { ...reply, practice: reply.practice ?? isPracticeAccount(acct), accountId: acct.id };
+}
+
+/** R1423: the account behind an inbox target, checked the same way a reply is (owner, member scope, still connected). */
+async function targetAccount(userId: string, targetId: string, scope: Scope) {
+  const own = parseAccountTarget(targetId);
+  if (own) {
+    const acct = await db.socialAccount.findFirst({ where: { id: own.accountId, userId } });
+    if (!acct || !isPlatform(acct.platform) || !inScope(scope, acct.id)) throw new HttpError(404, "We couldn't find that account.");
+    if (acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+    return { acct, platform: acct.platform };
+  }
+  const t = await db.postTarget.findFirst({ where: { id: targetId, post: { userId } }, include: { socialAccount: true } });
+  if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
+  const acct = t.socialAccount;
+  if (!acct || acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  return { acct, platform: t.platform };
+}
+
+/**
+ * R1423: hide, unhide or delete a comment on the platform with the account's own token. The platform only lets
+ * that token act on comments under the account's own posts, so the account check is what keeps it to this person.
+ * Practice accounts rehearse: nothing is sent. Throws HttpError with plain words when the platform says no.
+ */
+export async function moderateComment(userId: string, targetId: string, commentId: string, action: ModAction, scope: Scope = null) {
+  const { acct, platform } = await targetAccount(userId, targetId, scope);
+  if (!canModerate(platform, action)) throw new HttpError(409, moderationUnavailable(platform, action), "FORBIDDEN");
+  const practice = isPracticeAccount(acct);
+  try {
+    if (!practice) await moderateOnPlatform(platform, await liveAccount(acct), commentId, action);
+  } catch (e) {
+    const pe = asPublisherError(e);
+    console.error("[inbox] moderation refused", platform, action, pe.code, pe.technical ?? pe.message);
+    throw moderationFailure(pe, platform, action);
+  } finally {
+    // Done or refused, the next load reads the platform again rather than an old copy.
+    forgetComments(acct.id, targetId);
+    if (platform === "youtube") forgetHeld(acct.platformUserId);
+  }
+  return { accountId: acct.id, platform, practice };
 }

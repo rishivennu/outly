@@ -12,6 +12,7 @@ export const JOBS = {
   FIRST_COMMENT: "FIRST_COMMENT",
   SET_COVER: "SET_COVER",
   CLIP_RENDER: "CLIP_RENDER",
+  WEBHOOK_DELIVER: "WEBHOOK_DELIVER",
 } as const;
 export type JobName = keyof typeof JOBS;
 
@@ -27,6 +28,8 @@ export interface JobPayloads {
   SET_COVER: { targetId: string; platform: Platform; attempt?: number };
   /** R1361: render one Shorts Clipper clip with ffmpeg on the server. */
   CLIP_RENDER: { clipId: string };
+  /** R1424: send one outgoing webhook delivery (lib/webhooks.ts). */
+  WEBHOOK_DELIVER: { deliveryId: string };
 }
 
 /** Queue topology: one queue per platform so a slow YouTube upload never blocks an X post. */

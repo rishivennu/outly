@@ -258,7 +258,8 @@ describe("R1308 wiring pins", () => {
     expect(read("lib/auth.ts")).toMatch(/track\("login", /);
     expect(read("app/api/auth/signup/route.ts")).toContain('track("signup"');
     expect(read("app/api/auth/logout/route.ts")).toContain("endSessions");
-    expect(read("app/api/posts/[id]/launch/route.ts")).toContain('track("post_scheduled"');
+    // R1424: the launch body (and its track call) moved to lib/posts/compose.ts, shared by the launch route and /api/v1.
+    expect(read("lib/posts/compose.ts")).toContain('track("post_scheduled"');
     expect(read("lib/queue/handlers.ts")).toContain('track("post_published"');
     expect(read("lib/billing/service.ts")).toContain('track("subscription_started"');
     expect(read("lib/push/fcm.ts")).toContain("markUninstalled");

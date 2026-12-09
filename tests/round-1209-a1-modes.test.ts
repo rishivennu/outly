@@ -160,7 +160,7 @@ describe("R1209 A1: the page", () => {
   });
   test("the meta is saved with the draft, on Outlly and on the device", () => {
     expect(w.match(/storyMeta: metaJson/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
-    expect(src("app/api/posts/route.ts").match(/storyMeta: body\.storyMeta/g)?.length).toBe(2);
+    expect(src("lib/posts/compose.ts").match(/storyMeta: body\.storyMeta/g)?.length).toBe(2); // R1424: the draft save moved out of the posts route
     expect(src("lib/services.ts")).toContain("storyMeta: p.storyMeta ?? null,");
     expect(src("lib/client/device-drafts.ts")).toContain("storyMeta?: string;");
     expect(src("prisma/schema.prisma")).toMatch(/storyMeta\s+String\?/);

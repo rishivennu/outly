@@ -7,6 +7,7 @@ import { CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Film, Ga
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { DateTimePicker, defaultSchedule } from "@/components/shared/DateTimePicker";
+import { NextSlotButton } from "@/components/shared/NextSlotButton";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { fmt, tzShort } from "@/components/shell/UserContext";
@@ -703,13 +704,14 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
 
           <div role="radiogroup" aria-label="When should this go live?" onKeyDown={radioKeys(["now", "schedule"] as const, mode, setMode)} className="gseg mt-5 grid grid-cols-2 gap-2 rounded-full bg-secondary/60 p-1.5 hairline">
             {(["now", "schedule"] as const).map((m) => (
-              <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} onClick={() => setMode(m)} className={cn("relative h-12 rounded-full text-sm font-semibold transition", mode === m ? "text-background" : "text-muted-foreground hover:text-foreground")}>
-                {mode === m && <motion.span layoutId="fmt-launch-mode" className="absolute inset-0 rounded-full bg-foreground" transition={T.glide} />}
+              <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} onClick={() => setMode(m)} className={cn("relative h-12 rounded-full text-sm font-semibold transition", mode === m ? "text-background max-lg:text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                {mode === m && <motion.span layoutId="fmt-launch-mode" className="gseg-pane absolute inset-0 rounded-full bg-foreground" transition={T.glide} />}
                 <span className="relative inline-flex items-center gap-2">{m === "now" ? <Send className="h-4 w-4" aria-hidden="true" /> : <CalendarClock className="h-4 w-4" aria-hidden="true" />}{m === "now" ? "Post it now" : "Schedule it"}</span>
               </button>
             ))}
           </div>
           {mode === "schedule" && (
+            <>
             <button type="button" onClick={() => setPicking(true)} className="mt-3 flex min-h-[56px] w-full items-center gap-3 rounded-[20px] p-3 text-left transition hairline hover:bg-secondary/60">
               <CalendarDays className="h-5 w-5 text-warning" aria-hidden="true" />
               <span className="flex-1 font-semibold">
@@ -718,6 +720,9 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
               </span>
               <span className="text-sm text-muted-foreground">Change</span>
             </button>
+            {/* R1421: the earliest free weekly slot, same as the video composer. */}
+            <NextSlotButton onPick={setWhen} value={when} exclude={initialPost?.id ?? null} className="mt-3" />
+            </>
           )}
         </section>
 
