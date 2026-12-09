@@ -22,6 +22,7 @@ import { GIFT_PROVIDERS, isPaidSub } from "./access-core";
 import { isPaused, pausePlan, resumePlan } from "./pause";
 import { parseVariantTag, recordExperiment, variantTag } from "./experiments";
 import { normalizeTopups, packBlock, packExpiry, packPrice } from "./topups-core";
+import { hasPerk, parsePerks } from "./plan-rules";
 import { refundTopUp } from "./topups";
 import { dropMandate, dropMandates } from "./autorenew";
 import { ensureRzpCustomer } from "./saved-cards";
@@ -211,7 +212,9 @@ export async function topUpOffer(userId: string) {
   const { best } = await accessFor(userId);
   const planSlug = best?.plan.slug ?? "free";
   const paid = !!best && best.plan.priceMinor > 0;
-  const limits = best ? { xPostLimit: best.plan.xPostLimit ?? 0, captionVideos: best.plan.captionVideos, aiCaptions: best.plan.aiCaptions, brandLimit: best.plan.brandLimit ?? 0 } : undefined;
+  // R1440: agent packs need the agent on the plan: the perk ("" = every perk) and a monthly task allowance.
+  const agent = best ? (best.plan.agentRuns ?? 0) > 0 && hasPerk({ perks: parsePerks(best.plan.perks) }, "agent") : false;
+  const limits = best ? { xPostLimit: best.plan.xPostLimit ?? 0, captionVideos: best.plan.captionVideos, aiCaptions: best.plan.aiCaptions, brandLimit: best.plan.brandLimit ?? 0, agent } : undefined;
   return { cfg, planSlug, paid, limits, packs: cfg.packs.map((p) => ({ ...p, block: packBlock(cfg, p, planSlug, paid, limits) })) };
 }
 

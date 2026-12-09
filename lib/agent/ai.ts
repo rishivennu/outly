@@ -17,6 +17,11 @@ export type AgentAiOpts = {
   runId?: string | null;
   cacheKey?: string;
   maxTokens?: number;
+  /**
+   * R1440: told what this call counted against the plan's AI allowance, only when the model answered (a call that
+   * gave nothing is refunded here). `used` is 0 on an uncapped plan or grant; pass it to refundAi with the same `at`.
+   */
+  onCharged?: (c: { used: number; at: Date }) => void;
 };
 
 export async function agentModel<T>(ownerId: string, system: string, prompt: string, opts: AgentAiOpts = {}): Promise<T | null> {
@@ -32,6 +37,7 @@ export async function agentModel<T>(ownerId: string, system: string, prompt: str
     meter: { feature: "agent", userId: ownerId },
   }).catch(() => null);
   if (out === null) await refundAi(ownerId, charged, "ai", now);
+  else opts.onCharged?.({ used: charged.used, at: now });
   if (opts.runId) await db.agentRun.updateMany({ where: { id: opts.runId, ownerId }, data: { aiCalls: { increment: 1 } } }).catch(() => {});
   return out;
 }

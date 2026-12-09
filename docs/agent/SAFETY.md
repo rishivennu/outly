@@ -77,8 +77,8 @@ Off by default. `suggest` is the default mode. Autopilot sends a reply on its ow
 - The reply passes `validateReply`: within the platform's length, no link that is not in the brand knowledge, no
   price, discount, refund or promise that is not word for word in the brand knowledge, none of the creator's
   prohibited terms, no personal data, no mention of other people, not the same as a reply already sent there.
-- Inside the operating hours, under the daily reply cap, with automatic replies left on the plan and the weekly
-  reply allowance.
+- Inside the operating hours, under the daily reply cap, with automatic replies left on the plan (or in an agent
+  top-up pack, R1440) and the weekly reply allowance.
 - For direct messages also: Instagram or Facebook only, the creator switched on automatic message replies, and the
   platform's 24 hour window is open.
 
@@ -126,6 +126,10 @@ The admin has the same power for everyone: the switch in Admin > Agent.
 
 - Every model call goes through `agentModel`: the creator's AI allowance is charged first and refunded if the model
   returns nothing usable. Cost is recorded under the feature `agent`.
+- R1440: the agent's X comment checks are booked under `agent` too (category X), so Admin > Infrastructure & Costs
+  shows its whole cost on one line and in the Outlly Agent card. An automatic reply paid from an agent top-up pack
+  gives back the AI request its draft counted in that same pass, once it is sent: the pack pays for that reply's
+  AI. Nothing goes back for a canned or knowledge reply, a draft written earlier, or an uncapped AI allowance.
 - An inbox pass makes at most 6 model calls and handles at most 30 items. A plan has at most 20 steps.
 - The background sweep advances at most 2 runs for 6 seconds per tick (the admin can change both) and does nothing
   when the server is shedding load.

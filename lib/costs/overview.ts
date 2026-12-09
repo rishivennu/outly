@@ -84,6 +84,53 @@ export async function budgetViews(now = new Date()): Promise<BudgetView[]> {
   }));
 }
 
+/** R1440: what the Outlly Agent cost in a range (ledger feature "agent": its model tokens and its X comment reads) and what it did for it. */
+export interface AgentCostView {
+  totalMinor: number;
+  aiMinor: number;
+  xMinor: number;
+  otherMinor: number;
+  tasks: number;
+  modelCalls: number;
+  autoReplies: number;
+  /** Automatic replies paid from agent top-up packs. */
+  packReplies: number;
+  perTaskMinor: number | null;
+  perCallMinor: number | null;
+  /** What the cost model prices one AI request at (Economics.rates.ai), which each agent model call spends. */
+  pricedPerCallMinor: number;
+}
+
+export async function agentCosts(range: { from: string; to: string }): Promise<AgentCostView> {
+  const start = new Date(`${range.from}T00:00:00Z`), end = new Date(new Date(`${range.to}T00:00:00Z`).getTime() + 86400_000);
+  const at = { gte: start, lt: end };
+  // Four queries, one batch: the pool has 5 connections.
+  const [rows, tasks, calls, replies] = await Promise.all([
+    db.costDaily.findMany({ where: { feature: "agent", day: { gte: range.from, lte: range.to } }, select: { category: true, inrMinor: true } }),
+    db.agentRun.count({ where: { createdAt: at } }),
+    // Model calls from the ledger itself (one token-in row per call, as in aiBreakdown), so calls outside a run count too.
+    db.costEvent.count({ where: { feature: "agent", category: "ai", unit: "token-in", day: { gte: range.from, lte: range.to } } }),
+    db.featureUse.groupBy({ by: ["topUpId"], where: { feature: "agent_reply", createdAt: at }, _count: { _all: true } }),
+  ]);
+  const sum = (pick: (c: string) => boolean) => rows.filter((r) => pick(r.category)).reduce((s, r) => s + r.inrMinor, 0);
+  const aiMinor = sum((c) => c === "ai"), xMinor = sum((c) => c === "x"), totalMinor = sum(() => true);
+  const modelCalls = calls;
+  const econ = await import("../subscriptions/policy").then((m) => m.getEconomics());
+  return {
+    totalMinor,
+    aiMinor,
+    xMinor,
+    otherMinor: totalMinor - aiMinor - xMinor,
+    tasks,
+    modelCalls,
+    autoReplies: replies.reduce((s, r) => s + r._count._all, 0),
+    packReplies: replies.filter((r) => r.topUpId).reduce((s, r) => s + r._count._all, 0),
+    perTaskMinor: tasks > 0 ? Math.round(totalMinor / tasks) : null,
+    perCallMinor: modelCalls > 0 ? Math.round((aiMinor / modelCalls) * 100) / 100 : null,
+    pricedPerCallMinor: Math.round((econ.rates.ai ?? 0) * 100),
+  };
+}
+
 export async function overview(o: { from?: string; to?: string; now?: Date } = {}): Promise<Overview> {
   const now = o.now ?? new Date();
   const to = o.to && /^\d{4}-\d{2}-\d{2}$/.test(o.to) ? o.to : dayKey(now);

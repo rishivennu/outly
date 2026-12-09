@@ -216,7 +216,8 @@ export type UsageView = {
   /** YYYY-MM in the creator's timezone. */
   month: string;
   runs: { used: number; limit: number };
-  replies: { used: number; limit: number };
+  /** `extra` (R1440): this month's top-up replies, sent and still left, on top of the plan's `limit` (`used` counts both). */
+  replies: { used: number; limit: number; extra?: number };
   stepsDone: number;
   aiCalls: number;
   /** Estimated cost in paise (CostEvent.inrMinor summed for feature "agent"), rounded. */

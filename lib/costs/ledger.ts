@@ -89,14 +89,15 @@ export const ECON_MAP: Record<CostCategory, { provider: string; category: CostCa
 
 /** Books a 1147 metered use at the economics rate (INR) as an estimate. Runs whether or not the 1147 policy is on. */
 const TOKEN_METERED: CostCategory[] = ["ai", "ai_reply", "ai_assist"];
-export async function recordEconomicsUse(o: { userId: string; category: CostCategory; units: number; now?: Date }) {
+/** `feature` (R1440) overrides the category's default feature, so a caller's cost lands on its own line (the agent's X reads). */
+export async function recordEconomicsUse(o: { userId: string; category: CostCategory; units: number; now?: Date; feature?: string }) {
   try {
     if (TOKEN_METERED.includes(o.category)) return null; // R1315: text models are booked per token from the provider's own usage report (lib/costs/tokens.ts)
     const econ = await getEconomics();
     const inr = costMinor(o.category, o.units, econ);
     if (inr <= 0) return null;
     const m = ECON_MAP[o.category];
-    return recordCostEvent({ provider: m.provider, category: m.category, feature: m.feature, userId: o.userId, units: o.units, unit: m.unit, amountMinor: inr, currency: "INR", source: "estimate", at: o.now, meta: { econ: o.category, rate: econ.rates[o.category] } });
+    return recordCostEvent({ provider: m.provider, category: m.category, feature: o.feature ?? m.feature, userId: o.userId, units: o.units, unit: m.unit, amountMinor: inr, currency: "INR", source: "estimate", at: o.now, meta: { econ: o.category, rate: econ.rates[o.category] } });
   } catch (e) {
     console.error("[costs] economics use", o.category, e);
     return null;

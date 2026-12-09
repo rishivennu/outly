@@ -403,12 +403,13 @@ export function platformsLine(live: readonly Platform[], confirmed: readonly Pla
 
 /* ---------- Plans ---------- */
 
-type PerkPlan = { name: string; state: string; perks: readonly Perk[] | null; priceMinor: number };
+type PerkPlan = { name: string; state: string; perks: readonly Perk[] | null; priceMinor: number; agentRuns?: number };
 
 /** The names of the plans on sale that include a perk, from the live rows: "Creator, Studio and Agency". "" when none. */
 export function plansWithPerk(plans: readonly PerkPlan[], perk: Perk): string {
   // A null perk list means "every perk" on a paid plan; a free plan never gets a perk-gated feature that way.
-  return and(plans.filter((p) => p.state === "available" && (p.perks == null ? p.priceMinor > 0 : hasPerk(p, perk))).map((p) => p.name));
+  // R1440: the agent also needs a monthly task allowance (Plan.agentRuns > 0), the same rule lib/agent/access.ts applies.
+  return and(plans.filter((p) => p.state === "available" && (p.perks == null ? p.priceMinor > 0 : hasPerk(p, perk)) && (perk !== "agent" || (p.agentRuns ?? 0) > 0)).map((p) => p.name));
 }
 
 /** A feature's plan line, with the live plan names filled in when the feature hangs on a perk. */

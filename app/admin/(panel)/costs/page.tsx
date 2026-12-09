@@ -1,5 +1,5 @@
 import { requireAdmin } from "@/lib/admin/guard";
-import { aiBreakdown, overview, topUsers, type AiBreakdown, type UsersBreakdown } from "@/lib/costs/overview";
+import { agentCosts, aiBreakdown, overview, topUsers, type AgentCostView, type AiBreakdown, type UsersBreakdown } from "@/lib/costs/overview";
 import { recommendationsFor } from "@/lib/costs/insights";
 import type { Recommendation } from "@/lib/costs/insights-core";
 import { COST_SOURCES, SOURCE_BLURB, SOURCE_LABEL, fmtInr, pctOf, providerLabel, type CostSource } from "@/lib/costs/core";
@@ -25,10 +25,11 @@ export default async function Costs(props: { searchParams: Promise<Params> }) {
   await requireAdmin("costs");
   const view = sp.view === "ai" || sp.view === "users" ? sp.view : "";
   const o = await overview({ from: sp.from, to: sp.to });
-  const [ai, people, recs] = await Promise.all([
+  const [ai, people, recs, agent] = await Promise.all([
     view === "ai" ? aiBreakdown({ from: o.range.from, to: o.range.to }) : null,
     view === "users" ? topUsers({ from: o.range.from, to: o.range.to, limit: 50 }) : null,
     view === "" ? recommendationsFor(o).catch(() => [] as Recommendation[]) : ([] as Recommendation[]),
+    view === "" ? agentCosts(o.range).catch(() => null) : null,
   ]);
   const change = o.previousMinor != null && o.previousMinor > 0 ? Math.round(((o.totalMinor - o.previousMinor) / o.previousMinor) * 100) : null;
   const open = o.alerts.filter((a) => a.status === "open");
@@ -69,6 +70,8 @@ export default async function Costs(props: { searchParams: Promise<Params> }) {
         <Breakdown title="By feature" rows={o.byFeature} unitLabel="events" hint="Attribution from the usage record that caused the cost (which feature, which person). Platform-level bills are 'Platform'." />
       </div>
 
+      {agent && <AgentCard a={agent} totalMinor={o.totalMinor} />}
+
       <Card className="mb-4">
         <CardTitle hint="Where each number came from. Billed is a real invoice; estimates are Outlly's own calculation from usage and the unit price on file.">How sure are these numbers?</CardTitle>
         {sourceTotal === 0 ? <Empty title="No rows in this range" /> : (
@@ -99,6 +102,31 @@ export default async function Costs(props: { searchParams: Promise<Params> }) {
       </div>
       </>)}
     </>
+  );
+}
+
+/** R1440: what the Outlly Agent cost in the range, split by where it went, against the work it did. */
+function AgentCard({ a, totalMinor }: { a: AgentCostView; totalMinor: number }) {
+  const stats = [
+    { label: "Agent spend", value: fmtInr(a.totalMinor), sub: `${pctOf(a.totalMinor, totalMinor)}% of all spend in range` },
+    { label: "Per task", value: a.perTaskMinor == null ? "No tasks yet" : fmtInr(a.perTaskMinor), sub: `${a.tasks.toLocaleString("en-IN")} task${a.tasks === 1 ? "" : "s"}, ${a.modelCalls.toLocaleString("en-IN")} model call${a.modelCalls === 1 ? "" : "s"}` },
+    { label: "Per model call", value: a.perCallMinor == null ? "No calls yet" : fmtInr(a.perCallMinor), sub: `Plans price one AI request at ${fmtInr(a.pricedPerCallMinor)}` },
+    { label: "Automatic replies", value: a.autoReplies.toLocaleString("en-IN"), sub: a.packReplies ? `${a.packReplies.toLocaleString("en-IN")} paid from top-ups` : "None from top-ups" },
+  ];
+  return (
+    <Card className="mb-4">
+      <CardTitle hint="Ledger rows tagged Outlly Agent: model tokens as the provider reported them, and the agent's X comment checks at the X read rate. Each agent model call also spends one of the plan's AI requests, which the plan prices cover.">Outlly Agent</CardTitle>
+      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {stats.map((s) => (
+          <li key={s.label} className="rounded-2xl bg-secondary/40 p-3">
+            <div className="text-[13px] text-muted-foreground">{s.label}</div>
+            <div className="mt-1 text-lg font-semibold tabular-nums">{s.value}</div>
+            <p className="text-[12px] text-muted-foreground">{s.sub}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-[12.5px] text-muted-foreground">Model calls {fmtInr(a.aiMinor)} · X comment reads {fmtInr(a.xMinor)}{a.otherMinor > 0 ? ` · Other ${fmtInr(a.otherMinor)}` : ""}</p>
+    </Card>
   );
 }
 

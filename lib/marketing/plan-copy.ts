@@ -23,7 +23,7 @@ export type CopyPlan = Pick<
   | "storageMb" | "maxUploadMb" | "postLimit" | "postPeriod" | "replyLimit" | "aiCaptions" | "captionVideos"
   | "burnCaptions" | "aiMonthly" | "xPostLimit" | "platformLimit" | "analyticsDays" | "uploadMonthlyMb" | "quotaPolicy"
   | "clipMinutes"
->;
+> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>;
 
 /** "1 GB", "1.5 GB", "100 MB": binary megabytes, the same label the storage meter shows (fmtBytes). */
 export const sizeLabel = (mb: number) => fmtBytes(Math.max(0, mb) * MB);
@@ -160,6 +160,16 @@ export function faqsFor<T extends Faq>(faqs: readonly T[], plans: readonly CopyP
 export const publicLimit = (line: string) => line.replace(/^unlimited (.+)$/, (_, what: string) => `no set limit on ${what}`);
 
 /** Every limit a plan enforces, in words: what Pip may quote. The card text alone can be out of date or leave a number out. */
+/** R1440: the Outlly Agent's enforced allowance (lib/agent/usage.ts); "" when the agent isn't on the plan. */
+function agentLimit(p: CopyPlan): string {
+  const runs = p.agentRuns ?? 0;
+  if (runs <= 0 || (p.perks != null && !p.perks.includes("agent"))) return "";
+  const replies = p.agentReplies ?? 0;
+  return replies > 0
+    ? `Outlly Agent: ${runs} tasks and ${replies} automatic replies a month (it uses the plan's AI requests)`
+    : `Outlly Agent: ${runs} tasks a month (it uses the plan's AI requests; replies wait for your approval)`;
+}
+
 export function planLimits(p: CopyPlan, clips = false): string[] {
   const l = uploadLimits(p);
   return [
@@ -170,6 +180,7 @@ export function planLimits(p: CopyPlan, clips = false): string[] {
     p.aiCaptions && !p.burnCaptions ? "captions cannot be burned into the video on this plan" : "",
     p.aiMonthly > 0 ? `${p.aiMonthly} AI requests a month` : "",
     p.replyLimit > 0 ? `${p.replyLimit} inbox replies a week` : "unlimited inbox replies",
+    agentLimit(p),
     l.fileMb > 0 ? `one file up to ${sizeLabel(l.fileMb)}` : "",
     usesMonthly(l.policy) ? (l.monthlyMb > 0 ? `${sizeLabel(l.monthlyMb)} of uploads a month (deleting a file does not give it back; the allowance starts again each month)` : "no monthly upload cap") : "",
     usesStorage(l.policy) ? (l.storageMb > 0 ? `${sizeLabel(l.storageMb)} of storage in total` : "no storage cap")

@@ -53,7 +53,7 @@ export function UsageExtras({ onBuy, busy, packsOnly }: { onBuy: (packId: string
       {p && p.held.length > 0 && (
         <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Your top-ups">
           {p.held.map((h) => (
-            <li key={h.id}>{h.remaining} of {h.units} {h.kind === "ai" ? "AI-captioned videos" : h.kind === "x" ? "X posts" : h.kind === "brand" ? "extra brand" : "extra seat"} left, until {day(h.expiresAt)}</li>
+            <li key={h.id}>{h.remaining} of {h.units} {h.kind === "ai" ? "AI-captioned videos" : h.kind === "x" ? "X posts" : h.kind === "brand" ? "extra brand" : h.kind === "agent" ? "automatic agent replies" : "extra seat"} left, until {day(h.expiresAt)}</li>
           ))}
         </ul>
       )}

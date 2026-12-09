@@ -1,9 +1,10 @@
 import { Check } from "lucide-react";
 import type { CardStyle } from "@/lib/billing/display";
 import { cn } from "@/lib/utils";
+import { CARD_FEATURES } from "@/lib/billing/money";
 
-/** Lines shown on a card before the rest fold under "+N more" (1038), so every card stays about the same height. */
-export const CARD_FEATURES = 5;
+/** Lines shown on a card before the rest fold under "+N more" (1038), so every card stays about the same height. R1440: the number lives next to planFeatures. */
+export { CARD_FEATURES };
 
 /**
  * One pricing card, shared by the landing page and the admin live preview, so what the admin sees is

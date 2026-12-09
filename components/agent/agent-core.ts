@@ -80,7 +80,7 @@ export type AgentPill = { label: string; tone: Tone };
 export function agentPill(o: { settings: Pick<SettingsView, "enabled" | "stoppedAt">; access: Pick<AccessView, "ok" | "code">; run: Pick<RunView, "status"> | null }): AgentPill {
   if (o.settings.stoppedAt || o.access.code === "stopped") return { label: "Stopped", tone: "bad" };
   if (!o.access.ok) {
-    const label = o.access.code === "not_on_plan" ? "Not on your plan" : o.access.code === "runs_used_up" ? "Runs used up" : o.access.code === "suspended" ? "Account on hold" : o.access.code === "admin_off" ? "Paused by Outlly" : "Off";
+    const label = o.access.code === "not_on_plan" ? "Not on your plan" : o.access.code === "runs_used_up" ? "Tasks used up" : o.access.code === "suspended" ? "Account on hold" : o.access.code === "admin_off" ? "Paused by Outlly" : "Off";
     return { label, tone: o.access.code === "runs_used_up" ? "warn" : "idle" };
   }
   if (!o.settings.enabled) return { label: "Off", tone: "idle" };

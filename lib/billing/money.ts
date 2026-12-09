@@ -87,17 +87,39 @@ export interface PublicPlan {
   agentReplies?: number;
 }
 
+/** Lines a plan card shows before the rest fold under "+N more" (1038; R1440: 6, so the agent line fits). */
+export const CARD_FEATURES = 6;
+
+type CardPlan = Pick<PublicPlan, "features" | "accountLimit"> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>;
+
+/** R1440: the agent's card line, from the plan's own allowances. null = the agent isn't on the plan. */
+export function agentLine(p: Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>): string | null {
+  const runs = p.agentRuns ?? 0;
+  if (runs <= 0 || (p.perks != null && !p.perks.includes("agent"))) return null;
+  const replies = p.agentReplies ?? 0;
+  return `Outlly Agent: ${runs} tasks${replies > 0 ? ` and ${replies} auto-replies` : ""} a month`;
+}
+
 /**
  * The feature list a card shows. A multi-account plan always states its account limit, even when the admin's
  * feature text doesn't mention it (or mentions an old number), so the card can never promise the wrong count.
+ * R1440: the same for the Outlly Agent. Its line comes from Plan.agentRuns / agentReplies and takes the last slot
+ * a card shows before "+N more"; an admin line that names the agent is dropped, so a card never promises it wrongly.
  */
-export function planFeatures(p: Pick<PublicPlan, "features" | "accountLimit">): string[] {
-  const n = p.accountLimit ?? 0;
-  if (n <= 0) return p.features;
+export function planFeatures(p: CardPlan): string[] {
+  const agent = agentLine(p);
+  const lines = withAccounts(p.features.filter((f) => !/\boutlly agent\b/i.test(f)), p.accountLimit ?? 0);
+  if (!agent) return lines;
+  const at = Math.min(lines.length, CARD_FEATURES - 1);
+  return [...lines.slice(0, at), agent, ...lines.slice(at)];
+}
+
+function withAccounts(features: string[], n: number): string[] {
+  if (n <= 0) return features;
   const line = `Up to ${n} connected accounts`;
   // A line that leads with the account count ("10 accounts, 5 team seats") keeps only the rest, so the card
   // never says the number twice (1096).
-  const rest = p.features
+  const rest = features
     .filter((f) => !/\bconnected accounts?\b/i.test(f))
     .map((f) => f.replace(/^\s*(up to\s+)?\d+\s+accounts?\s*(,|and|\+|·)\s*/i, ""))
     .map((f) => (f ? f[0].toUpperCase() + f.slice(1) : f))

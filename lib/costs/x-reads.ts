@@ -8,7 +8,8 @@ import { recordEconomicsUse } from "./ledger";
  * recordCost) on purpose: the Inbox and the live dashboard read on the user's behalf and they cannot ration it;
  * posting is what the budget meters. Nothing for other platforms, practice accounts or empty answers.
  */
-export async function meterXReads(userId: string, platform: string, posts: number, practice = false, now?: Date) {
+export async function meterXReads(userId: string, platform: string, posts: number, practice = false, now?: Date, feature?: string) {
   if (platform !== "x" || practice || !(posts > 0)) return null;
-  return recordEconomicsUse({ userId, category: "x_read", units: Math.floor(posts), now });
+  // R1440 `feature`: who read (the Outlly Agent books its comment checks as "agent"); default "x-read".
+  return recordEconomicsUse({ userId, category: "x_read", units: Math.floor(posts), now, feature });
 }

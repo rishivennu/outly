@@ -89,9 +89,11 @@ export function ApprovalsList({ initial, canDecide, now, onDecided }: { initial:
 }
 
 export function UsageStrip({ usage }: { usage: UsageView }) {
+  // R1440: replies from a top-up pack count on top of the plan's own, and are named under the bar.
+  const extra = usage.replies.extra ?? 0;
   const rows = [
-    { label: "Runs this month", used: usage.runs.used, limit: usage.runs.limit },
-    { label: "Automatic replies", used: usage.replies.used, limit: usage.replies.limit },
+    { label: "Tasks this month", used: usage.runs.used, limit: usage.runs.limit, note: null as string | null },
+    { label: "Automatic replies", used: usage.replies.used, limit: usage.replies.limit + extra, note: extra > 0 ? `Includes ${extra} from a top-up` : null },
   ];
   return (
     <section className={CARD} aria-labelledby="agent-usage">
@@ -108,6 +110,7 @@ export function UsageStrip({ usage }: { usage: UsageView }) {
                 <div className={cn("h-full rounded-full", usagePct(r.used, r.limit) >= 100 ? "bg-warning" : "bg-lime")} style={{ width: `${usagePct(r.used, r.limit)}%` }} />
               </div>
             )}
+            {r.note && <dd className="mt-1 text-[12px] text-muted-foreground">{r.note}</dd>}
           </div>
         ))}
         <div className="flex justify-between gap-3 text-[13px]">

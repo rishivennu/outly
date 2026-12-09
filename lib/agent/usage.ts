@@ -3,6 +3,9 @@ import { db } from "../db";
 import { entitlements, periodKey, monthStart } from "../billing/entitlements";
 import { hasPerk } from "../billing/plan-rules";
 import { fxToInr } from "../costs/ledger";
+import { getConfig } from "../settings";
+import { consumeCredit, creditsLeft, refundCredit } from "../billing/topups";
+import { normalizeTopups, type TopUpKind } from "../billing/topups-core";
 import { zoneParts } from "../retention/core";
 import type { UsageView } from "./views";
 
@@ -33,11 +36,25 @@ const month = (now: Date) => periodKey("month", now);
 export const countRuns = (ownerId: string, now = new Date()) => db.featureUse.count({ where: { userId: ownerId, feature: RUN_FEATURE, period: month(now) } });
 export const countReplies = (ownerId: string, now = new Date()) => db.featureUse.count({ where: { userId: ownerId, feature: REPLY_FEATURE, period: month(now) } });
 
-export type Reservation = { ok: boolean; reason?: string; release(): Promise<void> };
+/** R1440: this month's automatic replies by who paid for them: the plan's own allowance, or a top-up pack (FeatureUse.topUpId). */
+export async function replyCounts(ownerId: string, now = new Date()) {
+  const where = { userId: ownerId, feature: REPLY_FEATURE, period: month(now) };
+  const [all, byPack] = await Promise.all([db.featureUse.count({ where }), db.featureUse.count({ where: { ...where, topUpId: { not: null } } })]);
+  return { all, byPack, byPlan: Math.max(0, all - byPack) };
+}
+
+/** `byPack` (R1440): this use was paid from a top-up pack, not the plan's own allowance. */
+export type Reservation = { ok: boolean; reason?: string; byPack?: boolean; release(): Promise<void> };
 const noop = async () => {};
 
-/** Insert-then-count, like the reply and caption meters: the row is the claim, the same ref is counted once. */
-async function reserve(ownerId: string, feature: string, ref: string, max: number, full: string, now: Date): Promise<Reservation> {
+/**
+ * Insert-then-count, like the reply and caption meters: the row is the claim, the same ref is counted once.
+ * R1440 `credit`: over the plan's allowance, one unit of that top-up kind pays for this use (FeatureUse.topUpId)
+ * and goes back to the pack on release, the same way lib/billing/entitlements.ts spends ai and x packs.
+ * Only the plan's own rows count against the plan, so a plan slot that came back (a failed send) is used
+ * before another pack unit is.
+ */
+async function reserve(ownerId: string, feature: string, ref: string, max: number, full: string, now: Date, credit?: TopUpKind): Promise<Reservation> {
   const period = month(now);
   const key = ref.slice(0, 120);
   if (await db.featureUse.findFirst({ where: { userId: ownerId, feature, period, ref: key }, select: { id: true } })) return { ok: true, release: noop };
@@ -52,12 +69,37 @@ async function reserve(ownerId: string, feature: string, ref: string, max: numbe
   const release = async () => {
     await db.featureUse.deleteMany({ where: { id } }).catch(() => {});
   };
-  const n = await db.featureUse.count({ where: { userId: ownerId, feature, period } });
+  const n = await db.featureUse.count({ where: { userId: ownerId, feature, period, ...(credit ? { topUpId: null } : {}) } });
   if (n > max) {
-    await release();
-    return { ok: false, reason: full, release: noop };
+    const pack = credit ? await consumeCredit(ownerId, credit, now) : null;
+    if (!pack) {
+      await release();
+      return { ok: false, reason: full, release: noop };
+    }
+    try {
+      await db.featureUse.update({ where: { id }, data: { topUpId: pack } });
+    } catch {
+      // The row could not be tied to its pack: give both back, never a paid unit counted against the plan.
+      await release();
+      await refundCredit(pack).catch(() => {});
+      return { ok: false, reason: "Couldn't hold a slot. Try again.", release: noop };
+    }
+    return { ok: true, byPack: true, release: async () => { await release(); await refundCredit(pack); } };
   }
   return { ok: true, release };
+}
+
+/** R1440: automatic replies left in agent top-up packs (live, unexpired). */
+export const agentReplyCredits = (ownerId: string, now = new Date()) => creditsLeft(ownerId, "agent", now).catch(() => 0);
+
+/** R1440: limit messages offer a pack only when one is on sale. */
+async function agentPackOnSale() {
+  try {
+    const c = normalizeTopups(await getConfig("topups"));
+    return c.enabled && c.packs.some((p) => p.kind === "agent");
+  } catch {
+    return false;
+  }
 }
 
 export async function reserveAgentRun(ownerId: string, runId: string, now = new Date()): Promise<Reservation> {
@@ -66,10 +108,29 @@ export async function reserveAgentRun(ownerId: string, runId: string, now = new 
   return reserve(ownerId, RUN_FEATURE, runId, l.runsLimit, `You've used all ${l.runsLimit} agent tasks on ${l.planName} this month. They come back on the 1st.`, now);
 }
 
+/** The plan's monthly automatic replies first, then agent top-up packs (R1440). */
 export async function reserveAgentReply(ownerId: string, itemId: string, now = new Date()): Promise<Reservation> {
   const l = await agentLimits(ownerId);
-  if (l.repliesLimit <= 0) return { ok: false, reason: `Automatic replies aren't part of ${l.planName}. The agent can still draft replies for you to send.`, release: noop };
-  return reserve(ownerId, REPLY_FEATURE, itemId, l.repliesLimit, `You've used all ${l.repliesLimit} automatic replies on ${l.planName} this month. The agent drafts them for you until the 1st.`, now);
+  if (!l.perk || l.runsLimit <= 0) return { ok: false, reason: `The Outlly Agent isn't part of ${l.planName}. Upgrade in Billing to turn it on.`, release: noop };
+  if (l.repliesLimit <= 0 && (await agentReplyCredits(ownerId, now)) <= 0) return { ok: false, reason: `Automatic replies aren't part of ${l.planName}. The agent can still draft replies for you to send.`, release: noop };
+  const used = l.repliesLimit > 0 ? `You've used all ${l.repliesLimit} automatic replies on ${l.planName} this month` : "You've used the automatic replies from your top-up";
+  const next = (await agentPackOnSale()) ? "Add a pack of automatic replies in Billing, or the agent drafts them for you to send" : "The agent drafts them for you to send";
+  return reserve(ownerId, REPLY_FEATURE, itemId, l.repliesLimit, `${used}. ${next}${l.repliesLimit > 0 ? " until the 1st" : ""}.`, now, "agent");
+}
+
+/**
+ * `replies.used` counts every automatic reply this month. `extra` is this month's top-up replies, sent and still
+ * left, so `used` of `limit + extra` always adds up; `packUsed` is the part of `used` a pack paid for.
+ */
+export type AgentAllowance = { on: boolean; planName: string; runs: { used: number; limit: number }; replies: { used: number; limit: number; extra: number; packUsed: number } };
+
+/** R1440: the billing page's agent meters (tasks, then automatic replies with top-up units on top). */
+export async function agentAllowance(ownerId: string, now = new Date()): Promise<AgentAllowance> {
+  const l = await agentLimits(ownerId);
+  const on = l.perk && l.runsLimit > 0;
+  if (!on) return { on, planName: l.planName, runs: { used: 0, limit: 0 }, replies: { used: 0, limit: 0, extra: 0, packUsed: 0 } };
+  const [runs, replies, left] = await Promise.all([countRuns(ownerId, now), replyCounts(ownerId, now), agentReplyCredits(ownerId, now)]);
+  return { on, planName: l.planName, runs: { used: runs, limit: l.runsLimit }, replies: { used: replies.all, limit: l.repliesLimit, extra: left + replies.byPack, packUsed: replies.byPack } };
 }
 
 /** Midnight in the creator's timezone, as an instant. */
@@ -102,18 +163,20 @@ async function costThisMonth(ownerId: string, now: Date): Promise<number> {
 
 export async function agentUsage(ownerId: string, _tz: string, now = new Date()): Promise<UsageView> {
   const from = monthStart(now);
-  const [l, runs, replies, stepsDone, ai, costMinor] = await Promise.all([
+  const [l, runs, replies, stepsDone, ai, costMinor, left] = await Promise.all([
     agentLimits(ownerId),
     countRuns(ownerId, now),
-    countReplies(ownerId, now),
+    replyCounts(ownerId, now),
     db.agentStep.count({ where: { ownerId, status: "done", finishedAt: { gte: from } } }),
     db.agentRun.aggregate({ where: { ownerId, createdAt: { gte: from } }, _sum: { aiCalls: true } }),
     costThisMonth(ownerId, now),
+    agentReplyCredits(ownerId, now),
   ]);
   return {
     month: month(now),
     runs: { used: runs, limit: l.perk ? l.runsLimit : 0 },
-    replies: { used: replies, limit: l.repliesLimit },
+    // A plan with no replies of its own shows the packs alone: only what they sent counts against them.
+    replies: { used: l.repliesLimit > 0 ? replies.all : replies.byPack, limit: l.repliesLimit, extra: left + replies.byPack },
     stepsDone,
     aiCalls: ai._sum.aiCalls ?? 0,
     costMinor,

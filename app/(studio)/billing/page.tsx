@@ -28,6 +28,7 @@ import { AI_FEATURE_LABEL, type AiFeature } from "@/lib/ai/features";
 import { featureUsageMonth } from "@/lib/ai/entitlements";
 import { clipAllowance } from "@/lib/clipper/allowance";
 import { clipsMeter } from "@/lib/billing/overview-core";
+import { agentAllowance } from "@/lib/agent/usage";
 import { campaignWho, quoteOffer } from "@/lib/campaign";
 import { offerLabel, savingLabel } from "@/lib/campaign-core";
 import { budgetState, getPolicy, quote, trialState, type Quote } from "@/lib/subscriptions";
@@ -303,6 +304,18 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   // With no monthly cap aiQuota skips counting, so the unlimited meter reads every AI call made this month.
   const clipM = clipsMeter(await clipsP, plans);
   const aiCalls = aiq?.unlimited ? (await featureUsageMonth(user.id, now).catch(() => [])).reduce((s, r) => s + r.count, 0) : 0;
+  // R1440: the Outlly Agent's tasks and automatic replies (top-up replies on top); a plan without it shows it locked.
+  const agentA = await agentAllowance(user.id, now).catch(() => null);
+  const agentMeters: MeterView[] = !agentA ? [] : !agentA.on
+    ? [{ key: "agent", label: "Outlly Agent", used: 0, limit: 0, unit: "", locked: true, note: `Not on ${ent.planName}` }]
+    : [
+        { key: "agent", label: "Agent tasks", used: agentA.runs.used, limit: agentA.runs.limit, unit: "tasks", note: "This month", href: "/agent" },
+        ...(agentA.replies.limit > 0
+          ? [{ key: "agent-replies", label: "Automatic agent replies", used: agentA.replies.used, limit: agentA.replies.limit, extra: agentA.replies.extra || undefined, unit: "replies", note: "This month", href: "/agent" }]
+          : agentA.replies.extra > 0
+          ? [{ key: "agent-replies", label: "Automatic agent replies", used: agentA.replies.packUsed, limit: agentA.replies.extra, unit: "replies", note: "From your top-up", href: "/agent" }]
+          : []),
+      ];
   const meters: MeterView[] = [
     { key: "posts", label: usage.postPeriod === "week" ? "Posts this week" : "Posts this month", used: usage.used, limit: usage.postLimit, unit: "posts", href: "/content" },
     { key: "scheduled", label: "Scheduled posts", used: scheduled, limit: 0, unit: "in the queue", note: scheduled ? "Waiting to publish" : "Nothing queued", href: "/calendar" },
@@ -324,6 +337,7 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
     ...(aiq?.unlimited ? [{ key: "ai-requests", label: "AI requests", used: aiCalls, limit: 0, unit: "requests", note: unlimitedNote(aiq.expiresAt) }] : []),
     ...(aiq && !aiq.unlimited && aiq.monthLimit > 0 ? [{ key: "ai-requests", label: "AI requests", used: aiq.monthUsed, limit: aiq.monthLimit, unit: "requests", note: aiq.grant ? `This month. Unlimited AI Access for ${grantText(aiq.grant.features)}` : aiq.limit ? `This month, up to ${aiq.limit} a day` : "This month" }] : []),
     ...(replies.replyLimit > 0 ? [{ key: "replies", label: "Replies this week", used: replies.used, limit: replies.replyLimit, unit: "replies", href: "/inbox" }] : []),
+    ...agentMeters,
     ...(clipM ? [clipM] : []),
   ];
   const history = historyRows(

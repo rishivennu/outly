@@ -13,7 +13,7 @@ import { CANCEL_REASON_LABEL, type CancelReason, type ExperimentsConfig } from "
 import { TOPUP_KINDS, type TopUpConfig, type TopUpKind, type TopUpPack } from "@/lib/billing/topups-core";
 
 const FX = ["USD", "EUR", "GBP"] as const;
-const KIND_LABEL: Record<TopUpKind, string> = { ai: "AI captions (videos)", x: "X posts", brand: "Extra brand", seat: "Extra seat" };
+const KIND_LABEL: Record<TopUpKind, string> = { ai: "AI captions (videos)", x: "X posts", brand: "Extra brand", seat: "Extra seat", agent: "Agent auto-replies" };
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 const money = (minor: number | null, cur: string) => (minor == null ? "n/a" : formatMoney(minor, cur));

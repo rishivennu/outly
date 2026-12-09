@@ -15,6 +15,7 @@ import { asPublisherError, PublisherError, type PlatformComment } from "../socia
 import { creditsOut } from "../social/credits";
 import { meterXReads } from "../costs/x-reads";
 import { replyUsage, reserveReply } from "../billing/entitlements";
+import { refundAi } from "../ai-quota";
 import { voiceFor } from "../ai/voice";
 import { getBrandProfile } from "../intelligence/memory";
 import type { WorkspaceRole } from "../team/roles";
@@ -25,7 +26,7 @@ import { agentConfig } from "./config";
 import { agentEvent } from "./audit";
 import { notifyAgent } from "./notify";
 import { getAgentSettings, ownerTimezone, withinHours } from "./settings";
-import { agentLimits, countReplies, repliesToday, reserveAgentReply } from "./usage";
+import { agentLimits, agentReplyCredits, replyCounts, repliesToday, reserveAgentReply } from "./usage";
 import { UNTRUSTED_RULE, wrapUntrusted } from "./untrusted";
 import { loadFacts } from "./knowledge";
 import {
@@ -207,7 +208,7 @@ export async function readTargetComments(ownerId: string, targetId: string, scop
       const publisher = publisherForAccount(platform, acct);
       if (!publisher.listComments) return { ok: false, targetId, platform, outcome: "not_supported", message: `${name}'s API doesn't let Outlly read comments.` };
       list = await publisher.listComments({ platformPostId: t.platformPostId, practice }, await liveAccount(acct));
-      await meterXReads(ownerId, platform, list.length, practice);
+      await meterXReads(ownerId, platform, list.length, practice, undefined, "agent"); // R1440: booked as the agent's cost
       commentCache.set(targetId, { at: now, comments: list });
     }
     const own = handleKey(acct.username);
@@ -350,7 +351,8 @@ export async function previousReplies(ownerId: string, item: Pick<AgentInboxItem
   return out;
 }
 
-export type Draft = { text: string | null; source: "knowledge" | "canned" | "model" | "none"; matched: KnowledgeFact | null; validation: { ok: boolean; problems: string[] } };
+/** `ai` (R1440): the plan AI request this draft's model call counted, when it counted one (never for canned or knowledge replies). */
+export type Draft = { text: string | null; source: "knowledge" | "canned" | "model" | "none"; matched: KnowledgeFact | null; validation: { ok: boolean; problems: string[] }; ai?: { used: number; at: Date } };
 
 export async function draftReply(
   ownerId: string,
@@ -363,10 +365,11 @@ export async function draftReply(
   if (canned) return { text: canned, source: matched ? "knowledge" : "canned", matched, validation: validateReply(canned, vctx) };
   const system = replySystemPrompt({ voice: ctx.voice, tone: ctx.tone, avoid: prohibitedTerms(ctx.facts, ctx.avoid), facts: ctx.facts, untrustedRule: UNTRUSTED_RULE, platform: input.platform, kind: input.kind });
   const prompt = `Category: ${input.classification.category}\nLanguage: ${input.classification.language ?? "match the message"}\nFrom: ${wrapUntrusted("author", input.author ?? "", 60)}\n${wrapUntrusted(input.kind === "dm" ? "message" : "comment", input.text)}`;
-  const raw = await spendModel(input.budget, () => agentModel<unknown>(ownerId, system, prompt, { temperature: 0.5, timeoutMs: 12_000, signal: input.signal, runId: input.runId ?? null, maxTokens: 300 }));
+  const charge: { ai?: { used: number; at: Date } } = {};
+  const raw = await spendModel(input.budget, () => agentModel<unknown>(ownerId, system, prompt, { temperature: 0.5, timeoutMs: 12_000, signal: input.signal, runId: input.runId ?? null, maxTokens: 300, onCharged: (c) => { charge.ai = c; } }));
   const text = parseModelReply(raw, input.platform, input.kind);
   if (!text) return { text: null, source: "none", matched, validation: { ok: false, problems: ["The agent couldn't draft a reply right now."] } };
-  return { text, source: "model", matched, validation: validateReply(text, vctx) };
+  return { text, source: "model", matched, validation: validateReply(text, vctx), ai: charge.ai };
 }
 
 /* ------------------------------------------------------------------ approvals */
@@ -496,6 +499,11 @@ export async function sendInboxReply(a: {
   now?: Date;
   /** Creator only: they checked the platform after an unconfirmed send and want it sent again. */
   confirmResend?: boolean;
+  /**
+   * R1440, autopilot only: the plan AI request this reply's draft counted in the same pass (Draft.ai). A reply
+   * paid from a top-up pack gives exactly that one back. Never set for a canned, knowledge or stored draft.
+   */
+  aiCharge?: { used: number; at: Date } | null;
 }): Promise<SendResult> {
   const now = a.now ?? new Date();
   const text = String(a.text ?? "").trim();
@@ -541,7 +549,7 @@ export async function sendInboxReply(a: {
     await unclaim();
     return { ...failure(err), practice: false };
   }
-  let agentSlot: { release(): Promise<void> } | null = null;
+  let agentSlot: { byPack?: boolean; release(): Promise<void> } | null = null;
   if (a.source === "autopilot") {
     const r = await reserveAgentReply(a.ownerId, item.id, now);
     if (!r.ok) {
@@ -593,6 +601,8 @@ export async function sendInboxReply(a: {
     return { ...f, practice: false };
   }
   if (practice) await releaseAll();
+  // R1440: a reply paid from an agent top-up pack carries its own AI: the AI request its draft counted goes back to the plan.
+  else if (agentSlot?.byPack && a.aiCharge?.used) await refundAi(a.ownerId, a.aiCharge, "ai", a.aiCharge.at).catch(() => {});
   await db.agentInboxItem.updateMany({
     where: { id: item.id, ownerId: a.ownerId },
     data: { status: "replied", platformReplyId: String(replyId).slice(0, 200), replyText: encrypt(text), repliedAt: now, draft: null, ...(a.approvalId ? { approvalId: a.approvalId } : {}) },
@@ -641,14 +651,15 @@ export type PassCtx = {
 /** Settings, knowledge and allowances read once per pass, not per message. */
 export async function passContext(base: { ownerId: string; actorId: string; scope: Scope; now?: Date; runId?: string | null; signal?: AbortSignal; budget?: PassBudget; settings?: AgentSettingsView; tz?: string }): Promise<PassCtx> {
   const now = base.now ?? new Date();
-  const [settings, tz, cfg, limits, usedMonth, weekly, reply] = await Promise.all([
+  const [settings, tz, cfg, limits, usedMonth, weekly, reply, packReplies] = await Promise.all([
     base.settings ?? getAgentSettings(base.ownerId),
     base.tz ?? ownerTimezone(base.ownerId),
     agentConfig(),
     agentLimits(base.ownerId),
-    countReplies(base.ownerId, now),
+    replyCounts(base.ownerId, now).then((r) => r.byPlan),
     replyUsage(base.ownerId, now),
     replyContext(base.ownerId),
+    agentReplyCredits(base.ownerId, now),
   ]);
   const today = await repliesToday(base.ownerId, tz, now);
   return {
@@ -665,7 +676,8 @@ export async function passContext(base: { ownerId: string; actorId: string; scop
     caps: {
       globalAutopilot: cfg.enabled && cfg.autopilot,
       repliesToday: today,
-      agentRepliesLeft: Math.max(0, limits.repliesLimit - usedMonth),
+      // R1440: the plan's own automatic replies, then what is left in agent top-up packs.
+      agentRepliesLeft: Math.max(0, limits.repliesLimit - usedMonth) + packReplies,
       weeklyRepliesLeft: weekly.left,
     },
   };
@@ -771,7 +783,7 @@ export async function processItem(c: PassCtx, item: AgentInboxItem, m: { text: s
   const decision = decideAutopilot({ ...gates, knowledgeMatched: !!draft.matched, validation: draft.validation });
   if (decision.action === "send" && c.held) return { ...base, action: "draft", status: "drafted", reasons: [c.held] };
   if (decision.action === "send") {
-    const send = await sendInboxReply({ ownerId: c.ownerId, actorId: c.ownerId, scope: c.scope, inboxItemId: item.id, text: draft.text, source: "autopilot", runId: c.runId ?? null, now: c.now });
+    const send = await sendInboxReply({ ownerId: c.ownerId, actorId: c.ownerId, scope: c.scope, inboxItemId: item.id, text: draft.text, source: "autopilot", runId: c.runId ?? null, now: c.now, aiCharge: draft.ai ?? null });
     if (send.outcome === "ok") {
       if (!send.practice) {
         c.caps.repliesToday++;
