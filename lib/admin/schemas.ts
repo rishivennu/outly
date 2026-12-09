@@ -63,6 +63,10 @@ export const PlanInput = z.object({
   cycleAnchor: z.enum(CYCLE_ANCHORS).optional(),
   /** R1366. Source minutes a month the server Clipper renders; 0 = not in this plan. */
   clipMinutes: z.number().int().min(0, "Clip minutes can't be negative").max(100_000).optional(),
+  /** R1410. Agent workflows a month; 0 = the agent is not on this plan. */
+  agentRuns: z.number().int().min(0, "Agent workflows can't be negative").max(100_000).optional(),
+  /** R1410. Automatic agent replies a month; 0 = no automatic replies. */
+  agentReplies: z.number().int().min(0, "Agent replies can't be negative").max(100_000).optional(),
 });
 
 export const FaqInput = z.object({

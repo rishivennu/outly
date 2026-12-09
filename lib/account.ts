@@ -108,6 +108,7 @@ export async function exportUser(id: string) {
     createdAt: t.createdAt,
     messages: t.messages.map((m) => ({ direction: m.direction, text: plain(m.text), attachments: m.attachments ? (JSON.parse(m.attachments) as unknown) : [], sentAt: m.sentAt })),
   }));
+  const agent = await exportAgent(id);
   const { notifyPrefs, ...rest } = profile;
   const prefs = (() => {
     if (!notifyPrefs) return null;
@@ -133,7 +134,33 @@ export async function exportUser(id: string) {
     pipChats,
     supportTickets: tickets,
     notices,
+    agent,
   };
+}
+
+/**
+ * R1410 Outlly Agent tables. Inbox items keep only what the agent did (no incoming text, drafts or reply text of
+ * other people's conversations); approvals list the summary without the payload.
+ */
+async function exportAgent(id: string) {
+  const [settings, knowledge, conversations, runs, approvals, inbox, events] = await Promise.all([
+    db.agentSettings.findUnique({ where: { ownerId: id }, select: { enabled: true, replyMode: true, permissions: true, hours: true, maxActionsDay: true, maxRepliesDay: true, stoppedAt: true, stopReason: true, updatedAt: true } }),
+    db.agentKnowledge.findMany({ where: { ownerId: id, deletedAt: null }, select: { kind: true, title: true, body: true, language: true, source: true, verifiedAt: true, active: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
+    db.agentConversation.findMany({
+      where: { ownerId: id },
+      select: { title: true, createdAt: true, messages: { select: { role: true, text: true, createdAt: true }, orderBy: { createdAt: "asc" } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.agentRun.findMany({
+      where: { ownerId: id },
+      select: { instruction: true, type: true, status: true, outcome: true, createdAt: true, completedAt: true, steps: { select: { title: true, tool: true, status: true, outcome: true, message: true }, orderBy: { idx: "asc" } } },
+      orderBy: { createdAt: "asc" },
+    }),
+    db.agentApproval.findMany({ where: { ownerId: id }, select: { kind: true, platform: true, summary: true, status: true, risk: true, decidedAt: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
+    db.agentInboxItem.findMany({ where: { ownerId: id }, select: { platform: true, kind: true, category: true, risk: true, status: true, repliedAt: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
+    db.agentEvent.findMany({ where: { ownerId: id }, select: { actor: true, type: true, level: true, summary: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
+  ]);
+  return { settings, knowledge, conversations, runs, approvals, inbox, events };
 }
 
 /**

@@ -45,7 +45,9 @@ type Draft = { name: string; slug: string; price: string; currency: string; inte
   yearlyPrices: Record<string, string>; platformLimit: number; brandLimit: number; xPostLimit: number; analyticsDays: number; fairUsePosts: number; perks: Perk[] | null; aiMonthly: number; aiDaily: number;
   // R1209: "" = the server default allowance
   uploadMonthly: string; quotaPolicy: QuotaPolicySetting; cycleAnchor: CycleAnchor;
-  clipMinutes: number };
+  clipMinutes: number;
+  // R1410: 0 = off
+  agentRuns: number; agentReplies: number };
 
 const toDraft = (p: Plan): Draft => ({
   name: p.name, slug: p.slug, price: String(p.priceMinor / 100), currency: p.currency, interval: p.interval, note: p.note, features: p.features.join("\n"), state: p.state, highlight: p.highlight, sortOrder: p.sortOrder,
@@ -57,8 +59,9 @@ const toDraft = (p: Plan): Draft => ({
   platformLimit: p.platformLimit ?? 0, brandLimit: p.brandLimit ?? 0, xPostLimit: p.xPostLimit ?? 0, analyticsDays: p.analyticsDays ?? 0, fairUsePosts: p.fairUsePosts ?? 0, perks: p.perks ?? null, aiMonthly: p.aiMonthly ?? 0, aiDaily: p.aiDaily ?? 0,
   uploadMonthly: p.uploadMonthlyMb == null ? "" : String(p.uploadMonthlyMb), quotaPolicy: (QUOTA_POLICIES as readonly string[]).includes(p.quotaPolicy ?? "") ? (p.quotaPolicy as QuotaPolicySetting) : "auto", cycleAnchor: (CYCLE_ANCHORS as readonly string[]).includes(p.cycleAnchor ?? "") ? (p.cycleAnchor as CycleAnchor) : "billing",
   clipMinutes: p.clipMinutes ?? 0,
+  agentRuns: p.agentRuns ?? 0, agentReplies: p.agentReplies ?? 0,
 });
-const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing", clipMinutes: 0 };
+const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing", clipMinutes: 0, agentRuns: 0, agentReplies: 0 };
 
 const toMinor = (s: string) => {
   const n = Number(s.replace(/,/g, ""));
@@ -107,6 +110,8 @@ function parse(d: Draft) {
     quotaPolicy: d.quotaPolicy,
     cycleAnchor: d.cycleAnchor,
     clipMinutes: d.clipMinutes,
+    agentRuns: d.agentRuns,
+    agentReplies: d.agentReplies,
   };
 }
 
@@ -628,6 +633,16 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
                 <Label htmlFor="pl-clipmin">Clip minutes a month</Label>
                 <Input id="pl-clipmin" type="number" min={0} max={100000} value={draft.clipMinutes} onChange={(e) => set("clipMinutes", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-clipmin-hint" />
                 <p id="pl-clipmin-hint" className="mt-1 text-[12px] text-muted-foreground">Minutes of source video turned into ready-to-post clips on the server. 0 = not in this plan.</p>
+              </div>
+              <div>
+                <Label htmlFor="pl-agentruns">Agent workflows a month (0 = off)</Label>
+                <Input id="pl-agentruns" type="number" min={0} max={100000} value={draft.agentRuns} onChange={(e) => set("agentRuns", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-agentruns-hint" />
+                <p id="pl-agentruns-hint" className="mt-1 text-[12px] text-muted-foreground">Tasks a creator can give the Outlly Agent each month. 0 = the agent is not in this plan.</p>
+              </div>
+              <div>
+                <Label htmlFor="pl-agentreplies">Agent automatic replies a month (0 = off)</Label>
+                <Input id="pl-agentreplies" type="number" min={0} max={100000} value={draft.agentReplies} onChange={(e) => set("agentReplies", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-agentreplies-hint" />
+                <p id="pl-agentreplies-hint" className="mt-1 text-[12px] text-muted-foreground">Replies the agent may send on its own. 0 = it only drafts replies for approval.</p>
               </div>
               <div>
                 <Label htmlFor="pl-seats">Team seats</Label>

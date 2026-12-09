@@ -45,7 +45,7 @@ export function appNavKind(from: string | null, to: string, back: boolean): AppN
 
 const TITLES: Record<string, string> = {
   home: "Home", calendar: "Calendar", inbox: "Inbox", analytics: "Analytics", intelligence: "Intelligence", "profile-review": "Profile Review", content: "Content",
-  approvals: "Approvals", accounts: "Accounts", settings: "Settings", support: "Help", billing: "Plan", mascot: "Pip", create: "New post",
+  approvals: "Approvals", agent: "Agent", accounts: "Accounts", settings: "Settings", support: "Help", billing: "Plan", mascot: "Pip", create: "New post",
 };
 
 const PLATFORM_NAMES: Record<string, string> = {

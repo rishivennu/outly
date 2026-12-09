@@ -57,6 +57,7 @@ export async function pruneOldData(now: Date = new Date()) {
   ]);
   // Deletion status records (1053): kept 30 days after the files are gone, for the person's status link.
   const deletions = await pruneDeletions(now).catch(() => 0);
+  const agent = await pruneAgent(now).catch((e) => (console.error("[prune] agent", e), null));
   // R1209: orphan uploads to Trash, then Trash past its 30 days deleted for good. Never fatal for the rest.
   const trashed = await trashOrphanMedia(now).catch((e) => (console.error("[prune] trash", e), 0));
   const trash = await purgeTrash(now).catch((e) => (console.error("[prune] purge", e), { purged: 0, restored: 0, queued: 0 }));
@@ -76,5 +77,21 @@ export async function pruneOldData(now: Date = new Date()) {
     pipChats: pipChats.count,
     captionRuns: captionRuns.count,
     deletions,
+    agent,
   };
+}
+
+/** R1410 Outlly Agent: the timeline and finished tasks (steps cascade) after 180 days; handled inbox items and decided requests after 90. */
+export const AGENT_KEEP_DAYS = 180;
+export const AGENT_INBOX_KEEP_DAYS = 90;
+
+export async function pruneAgent(now: Date = new Date()) {
+  const before = (days: number) => new Date(now.getTime() - days * DAY);
+  const [events, runs, inbox, approvals] = await Promise.all([
+    db.agentEvent.deleteMany({ where: { createdAt: { lt: before(AGENT_KEEP_DAYS) } } }),
+    db.agentRun.deleteMany({ where: { status: { in: ["completed", "failed", "cancelled", "partial"] }, updatedAt: { lt: before(AGENT_KEEP_DAYS) } } }),
+    db.agentInboxItem.deleteMany({ where: { status: { in: ["resolved", "ignored", "replied"] }, updatedAt: { lt: before(AGENT_INBOX_KEEP_DAYS) } } }),
+    db.agentApproval.deleteMany({ where: { status: { notIn: ["pending", "approved"] }, updatedAt: { lt: before(AGENT_INBOX_KEEP_DAYS) } } }),
+  ]);
+  return { events: events.count, runs: runs.count, inbox: inbox.count, approvals: approvals.count };
 }

@@ -46,6 +46,8 @@ export interface Entitlements {
   cycleAnchor: CycleAnchor;
   accessId: string | null; // the subscription or grant row the plan comes from
   clipMinutes: number; // R1366: source minutes a month the server Clipper renders; 0 = not in this plan (lib/clipper/allowance.ts)
+  agentRuns: number; // R1410: Outlly Agent workflows a month; 0 = the agent is not on this plan (lib/agent/access.ts)
+  agentReplies: number; // R1410: automatic agent replies a month; 0 = no automatic replies
 }
 
 /** Which limit a 402 is about, so the upgrade popup can say the right thing. */
@@ -53,7 +55,7 @@ export type LimitFeature = "posts" | "upload" | "replies" | "captions" | "burn" 
 
 const limit = (message: string, feature: LimitFeature) => new HttpError(402, message, "PLAN_LIMIT", { feature, upgrade: "/billing" });
 
-const UNLIMITED: Omit<Entitlements, "planSlug" | "planName"> = { postLimit: 0, postPeriod: "month", aiCaptions: true, seats: 0, maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 0, source: "free", accessEndsAt: null, platformLimit: 0, brandLimit: 0, extraBrands: 0, extraSeats: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthlyMb: 0, quotaPolicy: "storage", cycleAnchor: "billing", accessId: null, clipMinutes: 0 };
+const UNLIMITED: Omit<Entitlements, "planSlug" | "planName"> = { postLimit: 0, postPeriod: "month", aiCaptions: true, seats: 0, maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 0, source: "free", accessEndsAt: null, platformLimit: 0, brandLimit: 0, extraBrands: 0, extraSeats: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthlyMb: 0, quotaPolicy: "storage", cycleAnchor: "billing", accessId: null, clipMinutes: 0, agentRuns: 0, agentReplies: 0 };
 
 /**
  * What this account may do (1052): the best plan live right now across paid and gift subscriptions, admin
@@ -76,6 +78,7 @@ async function entitlementsNow(userId: string): Promise<Entitlements> {
     aiMonthly: plan.aiMonthly ?? 0, aiDaily: plan.aiDaily ?? 0,
     uploadMonthlyMb: plan.uploadMonthlyMb ?? null, quotaPolicy: resolvePolicy(plan.quotaPolicy, plan.priceMinor > 0), cycleAnchor: resolveAnchor(plan.cycleAnchor), accessId: best.id ?? null,
     clipMinutes: plan.clipMinutes ?? 0,
+    agentRuns: plan.agentRuns ?? 0, agentReplies: plan.agentReplies ?? 0,
   };
 }
 

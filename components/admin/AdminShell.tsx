@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Activity, Award, BarChart3, BadgePercent, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch } from "lucide-react";
+import { Activity, Award, BarChart3, BadgePercent, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch, Bot } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
 import { OutllyBrand, OutlyMark } from "@/components/brand/Logo";
@@ -41,6 +41,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; area: Admin
   { href: "/admin/partners", label: "Creator Partnerships", icon: Handshake, area: "partners", group: "Run" },
   { href: "/admin/health", label: "System Health", icon: ShieldAlert, area: "health", group: "Run" },
   { href: "/admin/costs", label: "Infrastructure & Costs", icon: Wallet, area: "costs", group: "Run" },
+  { href: "/admin/agent", label: "Agent", icon: Bot, area: "agent", group: "Run" },
   { href: "/admin/behavior", label: "User behavior", icon: Activity, area: "insights", group: "Insights" },
   { href: "/admin/retention", label: "At risk", icon: HeartPulse, area: "retention", group: "Insights" },
   { href: "/admin/growth", label: "Growth", icon: Rocket, area: "growth", group: "Insights" },

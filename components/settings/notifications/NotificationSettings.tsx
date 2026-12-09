@@ -19,7 +19,7 @@ import { Choice, Expand, Switch, SwitchRow, ago } from "./parts";
 type Initial = { prefs: NotifyPrefs; tz: string; publicKey: string; devices: Device[] };
 type Notice = { id: string; kind: string; tone: "danger" | "warn" | "info"; title: string; body: string; href: string | null; action: string | null; read: boolean; createdAt: string };
 
-const CAT_ICON: Record<CategoryId, typeof Bell> = { publishing: Rocket, schedule: CalendarClock, account: UserRoundCheck, engagement: MessageCircle, billing: CreditCard, partnerships: Handshake };
+const CAT_ICON: Record<CategoryId, typeof Bell> = { publishing: Rocket, schedule: CalendarClock, account: UserRoundCheck, engagement: MessageCircle, billing: CreditCard, partnerships: Handshake, agent: Sparkles };
 const SECTIONS = [
   { id: "nf-device", label: "This device", icon: BellRing },
   { id: "nf-types", label: "What to notify", icon: Bell },

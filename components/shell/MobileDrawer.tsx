@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, ArrowUpRight, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, Search, Settings, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUpRight, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -27,6 +27,7 @@ export function drawerItems(teammate: boolean, tabsHidden = false): NavItem[] {
     { href: "/intelligence", label: "Intelligence", icon: Sparkles },
     { href: "/profile-review", label: "Profile Review", icon: Activity },
     { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
+    { href: "/agent", label: "Agent", icon: Bot },
     ...(teammate ? [] : [{ href: "/accounts", label: "Connected accounts", icon: Link2 }]),
     { href: "/settings", label: "Settings", icon: Settings },
   ];

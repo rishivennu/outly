@@ -38,7 +38,13 @@ export interface NoticeInput {
     | "summary"
     | "partner_update"
     | "partner_offer"
-    | "partner_deadline";
+    | "partner_deadline"
+    | "agent_approval"
+    | "agent_done"
+    | "agent_failed"
+    | "agent_escalation"
+    | "agent_stopped"
+    | "agent_needs_info";
   tone: "danger" | "warn" | "info";
   title: string;
   body: string;

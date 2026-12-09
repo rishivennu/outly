@@ -317,7 +317,7 @@ async function migrateProRename() {
   invalidate("plans:");
 }
 
-type PlanRow = { id: string; slug: string; name: string; priceMinor: number; currency: string; interval: string; note: string; features: string; state: string; highlight: boolean; sortOrder: number; prices: string; yearlyMinor: number; postLimit: number; aiCaptions: boolean; seats: number; postPeriod: string; maxUploadMb: number; replyLimit: number; captionVideos: number; burnCaptions: boolean; accountLimit?: number; storageMb?: number; yearlyPrices?: string; platformLimit?: number; brandLimit?: number; xPostLimit?: number; analyticsDays?: number; fairUsePosts?: number; perks?: string; aiMonthly?: number; aiDaily?: number; uploadMonthlyMb?: number | null; quotaPolicy?: string; cycleAnchor?: string; clipMinutes?: number };
+type PlanRow = { id: string; slug: string; name: string; priceMinor: number; currency: string; interval: string; note: string; features: string; state: string; highlight: boolean; sortOrder: number; prices: string; yearlyMinor: number; postLimit: number; aiCaptions: boolean; seats: number; postPeriod: string; maxUploadMb: number; replyLimit: number; captionVideos: number; burnCaptions: boolean; accountLimit?: number; storageMb?: number; yearlyPrices?: string; platformLimit?: number; brandLimit?: number; xPostLimit?: number; analyticsDays?: number; fairUsePosts?: number; perks?: string; aiMonthly?: number; aiDaily?: number; uploadMonthlyMb?: number | null; quotaPolicy?: string; cycleAnchor?: string; clipMinutes?: number; agentRuns?: number; agentReplies?: number };
 
 export function toPublic(p: PlanRow): PublicPlan {
   let features: string[] = [];
@@ -337,6 +337,7 @@ export function toPublic(p: PlanRow): PublicPlan {
     aiMonthly: p.aiMonthly ?? 0, aiDaily: p.aiDaily ?? 0,
     uploadMonthlyMb: p.uploadMonthlyMb ?? null, quotaPolicy: p.quotaPolicy ?? "auto", cycleAnchor: p.cycleAnchor ?? "billing",
     clipMinutes: p.clipMinutes ?? 0,
+    agentRuns: p.agentRuns ?? 0, agentReplies: p.agentReplies ?? 0,
     state: (["available", "soon", "hidden"].includes(p.state) ? p.state : "available") as PublicPlan["state"],
   };
 }

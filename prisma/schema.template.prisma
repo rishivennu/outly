@@ -125,6 +125,13 @@ model User {
   @@index([lastSeenAt])
   partnerApplications PartnerApplication[] // R1282
   workshopRegistrations WorkshopRegistration[] // R1309
+  agentSettings      AgentSettings? // R1410
+  agentKnowledge     AgentKnowledge[]
+  agentConversations AgentConversation[]
+  agentRuns          AgentRun[]
+  agentApprovals     AgentApproval[]
+  agentInbox         AgentInboxItem[]
+  agentEvents        AgentEvent[]
 }
 
 /// A browser the person chose to remember at sign-in (1053). The cookie holds `id.secret`; only a hash of
@@ -226,6 +233,7 @@ model Media {
   uploadedById     String?
   /// R1373: the workspace it is filed under (this owner's BrandProfile.scopeKey). Null = shared with every workspace.
   workspaceKey     String?
+  analysis         String? // R1410: JSON { story, seen?, model, at } from the agent's analysis, so a file is analysed once
 
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   posts     Post[]
@@ -548,6 +556,8 @@ model Plan {
   perks      String   @default("") // 1096: JSON string[] of gated features; "" = every perk (plans made before 1096 keep everything)
   aiMonthly  Int      @default(0) // 1112: AI requests (hooks, ideas, rewrites, replies, reviews) per calendar month (UTC), 0 = no monthly cap
   clipMinutes Int     @default(0) // R1366: minutes of source video the Clipper server clips per month; 0 = server clips are not part of this plan
+  agentRuns   Int     @default(0) // R1410: Outlly Agent workflows per calendar month (UTC); 0 = the agent is not part of this plan
+  agentReplies Int    @default(0) // R1410: automatic (autopilot) agent replies per calendar month; 0 = no automatic replies
   aiDaily    Int      @default(0) // 1112: AI requests per UTC day, 0 = the server default (AI_DAILY_LIMIT)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -3118,6 +3128,240 @@ model AiVisibilityRun {
 
   @@index([question, engine, testedAt])
   @@index([testedAt])
+}
+
+/// R1410 Outlly Agent: one row per workspace owner. How far the agent may act on its own, its limits, and the
+/// emergency stop (stoppedAt set = no agent step runs until the creator reactivates it explicitly).
+model AgentSettings {
+  id            String    @id @default(cuid())
+  ownerId       String    @unique
+  enabled       Boolean   @default(true)
+  replyMode     String    @default("suggest") // suggest | approval | autopilot
+  /// JSON AgentPermissions (lib/agent/types.ts): accounts, platforms, prepare, schedule, publishAuto, replyCategories, dmReplies
+  permissions   String    @default("{}")
+  /// JSON { start: "09:00", end: "21:00" } in the owner's timezone; null = any time
+  hours         String?
+  maxActionsDay Int       @default(20)
+  maxRepliesDay Int       @default(20)
+  stoppedAt     DateTime?
+  stoppedById   String?
+  stopReason    String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+}
+
+/// R1410: facts the creator gave the agent to answer from (FAQs, business details, products, prices, policies, hours,
+/// prohibited claims, templates, topics to avoid, escalation contacts). Brand voice itself stays in BrandProfile.
+model AgentKnowledge {
+  id          String    @id @default(cuid())
+  ownerId     String
+  scopeKey    String    @default("") // "" = whole workspace; else a BrandProfile client key
+  kind        String // faq | fact | product | price | policy | hours | prohibited | template | avoid | escalation | greeting | signoff
+  title       String
+  body        String
+  language    String?
+  source      String    @default("creator") // creator | import
+  verifiedAt  DateTime?
+  active      Boolean   @default(true)
+  createdById String?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, kind])
+  @@index([ownerId, updatedAt])
+}
+
+/// R1410: a conversation between the creator and the agent. Each instruction in it can start a run.
+model AgentConversation {
+  id         String    @id @default(cuid())
+  ownerId    String
+  actorId    String?
+  title      String    @default("")
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user     User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  messages AgentMessage[]
+  runs     AgentRun[]
+
+  @@index([ownerId, updatedAt])
+}
+
+model AgentMessage {
+  id             String   @id @default(cuid())
+  conversationId String
+  ownerId        String
+  role           String // user | agent | system
+  text           String
+  runId          String?
+  mediaIds       String? // JSON string[]
+  clientKey      String?
+  createdAt      DateTime @default(now())
+
+  conversation AgentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, clientKey])
+  @@index([conversationId, createdAt])
+}
+
+/// R1410: one workflow. The plan is validated against the tool registry before any step exists; steps carry their
+/// own state so a run survives restarts and resumes from the last finished step.
+model AgentRun {
+  id             String    @id @default(cuid())
+  ownerId        String
+  actorId        String?
+  conversationId String?
+  clientKey      String?
+  instruction    String
+  intent         String    @default("{}") // JSON AgentIntent
+  type           String    @default("custom") // publish | content | community | growth | custom
+  status         String    @default("planning") // draft | planning | awaiting_info | awaiting_approval | queued | running | paused | partial | completed | failed | cancelled
+  plan           String    @default("{}") // JSON validated plan (what the planner proposed, after validation)
+  question       String? // awaiting_info: what the agent needs to know
+  outcome        String?
+  error          String?
+  mediaIds       String? // JSON string[]
+  accountIds     String? // JSON string[]; null = every account the creator allowed
+  planVersion    Int       @default(1)
+  aiCalls        Int       @default(0)
+  costMinor      Int       @default(0)
+  leaseUntil     DateTime?
+  nextAt         DateTime?
+  heartbeatAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  completedAt    DateTime?
+
+  user         User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  conversation AgentConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  steps        AgentStep[]
+
+  @@unique([ownerId, clientKey])
+  @@index([ownerId, createdAt])
+  @@index([status, nextAt])
+  @@index([createdAt]) // admin window counts
+}
+
+model AgentStep {
+  id          String    @id @default(cuid())
+  runId       String
+  ownerId     String
+  idx         Int
+  key         String
+  tool        String
+  title       String
+  input       String    @default("{}")
+  output      String?
+  dependsOn   String    @default("[]") // JSON step keys
+  status      String    @default("pending") // pending | ready | running | waiting | waiting_approval | done | failed | skipped | cancelled | blocked
+  outcome     String? // ok | waiting | needs_approval | needs_info | needs_client | not_supported | permission_required | rate_limited | out_of_credits | failed | unknown
+  message     String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  nextAt      DateTime?
+  leaseUntil  DateTime?
+  idemKey     String    @unique
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, key])
+  @@index([status, nextAt])
+  @@index([updatedAt]) // admin window counts
+  @@index([ownerId, updatedAt])
+}
+
+/// R1410: one decision the creator has to make, bound to the exact action: actionHash covers the account, platform
+/// and content, so a change after approval invalidates it (lib/agent/approval-core.ts).
+model AgentApproval {
+  id          String    @id @default(cuid())
+  ownerId     String
+  runId       String?
+  stepId      String?
+  kind        String // publish | schedule | caption | clip | comment_reply | dm_reply | escalation | decision
+  platform    String?
+  accountId   String?
+  summary     String
+  payload     String // JSON: the exact action
+  actionHash  String
+  version     Int       @default(1)
+  risk        String    @default("low") // low | medium | high
+  reason      String?
+  context     String? // JSON
+  status      String    @default("pending") // pending | approved | rejected | changes_requested | expired | superseded | executed
+  note        String?
+  decidedById String?
+  decidedAt   DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, status, createdAt])
+  @@index([stepId])
+}
+
+/// R1410: a comment or DM the agent has looked at. The unique key is what stops a second reply to the same message.
+/// Draft and reply text are AES-256-GCM encrypted like DmMessage.text; pruned with DMs (DM_KEEP_DAYS).
+model AgentInboxItem {
+  id              String    @id @default(cuid())
+  ownerId         String
+  accountId       String
+  platform        String
+  kind            String // comment | dm
+  itemId          String // the platform's comment id, or the DmMessage id
+  threadRef       String? // PostTarget id, a:<accountId>:<mediaId>, or DmThread id
+  runId           String?
+  category        String?
+  risk            String?
+  language        String?
+  status          String    @default("new") // new | drafted | awaiting_approval | replied | escalated | ignored | resolved | failed
+  draft           String?
+  replyText       String?
+  platformReplyId String?
+  approvalId      String?
+  textHash        String?
+  incoming        String? // the comment or message being answered, encrypt()ed and clipped to 2000 chars; pruned with the row
+  author          String? // public handle or display name of who wrote it
+  repliedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, platform, kind, itemId])
+  @@index([ownerId, status, updatedAt])
+}
+
+/// R1410: append-only audit trail and activity timeline. Summaries never hold message bodies or tokens.
+model AgentEvent {
+  id        String   @id @default(cuid())
+  ownerId   String
+  runId     String?
+  stepId    String?
+  actorId   String?
+  actor     String   @default("agent") // creator | agent | system | admin
+  type      String
+  level     String   @default("info") // info | warn | error
+  summary   String
+  data      String? // small JSON
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@index([runId, createdAt])
 }
 
 /// R1424: personal API keys for /api/v1. Only the SHA-256 of the key is kept; `prefix` (its first characters) names it in

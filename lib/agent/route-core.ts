@@ -1,0 +1,44 @@
+/** R1410: request bodies of the /api/agent routes (pure, shared by the routes and the tests). */
+import { z } from "zod";
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "That id isn't valid.");
+const idList = z.array(id).max(20).optional();
+const clientKey = z.string().regex(/^[A-Za-z0-9_:.-]{8,100}$/, "Missing request key.");
+
+export const SendBody = z.object({ text: z.string().trim().min(1, "Tell the agent what to do.").max(4000), mediaIds: idList, accountIds: idList, clientKey });
+export const RunBody = z.object({ instruction: z.string().trim().min(1, "Tell the agent what to do.").max(4000), mediaIds: idList, accountIds: idList, clientKey });
+export const AnswerBody = z.object({ text: z.string().trim().min(1, "Type an answer first.").max(2000) });
+export const RetryBody = z.object({ stepId: id });
+
+export const version = z.number().int().min(1).max(10_000);
+export const ApproveBody = z.object({ version, note: z.string().max(1000).nullish() });
+export const ChangesBody = z.object({ version, note: z.string().trim().min(1, "Say what to change.").max(1000) });
+/** `changes` stays unknown here on purpose: only the tool's edit hook decides which text fields it takes. */
+export const EditBody = z.object({ version, changes: z.unknown() });
+
+/** Same frame rules as /api/ai/video-caption: base64 JPEG (a data URL prefix is dropped), at most 6, 3 MB in total. */
+export const FRAME_BUDGET = 3 * 1024 * 1024;
+const frame = z
+  .string()
+  .max(600_100)
+  .transform((s) => s.replace(/^data:image\/jpeg;base64,/, ""))
+  .pipe(z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/, "Each frame is a base64 JPEG.").min(200).max(600_000));
+export const FramesBody = z.object({
+  kind: z.literal("frames"),
+  frames: z.array(frame).min(1, "Add a video first.").max(6),
+  duration: z.number().positive().max(24 * 3600).optional(),
+  transcript: z.string().max(20_000).optional(),
+});
+
+export function pickFrames(frames: string[], budget = FRAME_BUDGET): string[] {
+  const out: string[] = [];
+  let total = 0;
+  for (const f of frames) {
+    if (total + f.length > budget) break;
+    total += f.length;
+    out.push(f);
+  }
+  return out;
+}
+
+export const APPROVAL_FILTER = ["pending", "approved", "rejected", "changes_requested", "expired", "superseded", "executed"] as const;

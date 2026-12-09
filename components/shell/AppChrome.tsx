@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
-import { BarChart3, Bell, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, Monitor, Moon, Plus, Settings, Sun, X } from "lucide-react";
+import { BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, Monitor, Moon, Plus, Settings, Sun, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { APP_SELLS_PLANS, appTitle } from "@/lib/app-mode";
 import { APP_MORE_EVENT, haptic, markBack, useAppMode } from "@/lib/client/app-mode";
@@ -267,6 +267,7 @@ export function AppMoreSheet() {
     [
       { href: "/content", label: "Content", icon: LayoutGrid, tint: "#5e5ce6" },
       { href: "/approvals", label: "Approvals", icon: ClipboardCheck, tint: "#ff9f0a" },
+      { href: "/agent", label: "Agent", icon: Bot, tint: "#bf5af2" },
       ...(owner ? [{ href: "/accounts", label: "Connected accounts", icon: Link2, tint: "#0a84ff" }] : []),
     ],
     [

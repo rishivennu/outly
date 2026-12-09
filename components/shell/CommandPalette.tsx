@@ -98,6 +98,7 @@ export function CommandPalette() {
       { id: "profile-review", group: "Go to", label: "Profile Review", keywords: "score review pip growth strengths", href: "/profile-review" },
       { id: "inbox", group: "Go to", label: "Inbox", keywords: "comments messages replies", href: "/inbox" },
       { id: "approvals", group: "Go to", label: "Approvals", keywords: "review client", href: "/approvals" },
+      { id: "agent", group: "Go to", label: "Agent", keywords: "assistant automate workflow replies tasks", href: "/agent" },
       ...(own ? [
         { id: "accounts", group: "Go to" as const, label: "Connected accounts", keywords: "instagram youtube connect reconnect", href: "/accounts" },
         { id: "billing", group: "Go to" as const, label: "Billing", keywords: "plan upgrade invoice", href: "/billing" },

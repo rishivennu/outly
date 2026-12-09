@@ -81,6 +81,10 @@ export interface PublicPlan {
   cycleAnchor?: string;
   /** R1366. Minutes of source video the server Clipper renders a month; 0 = not in this plan. */
   clipMinutes: number;
+  /** R1410. Outlly Agent workflows a month; 0 = the agent is not on this plan. Optional so older fixtures stay valid. */
+  agentRuns?: number;
+  /** R1410. Automatic (autopilot) agent replies a month; 0 = no automatic replies. */
+  agentReplies?: number;
 }
 
 /**

@@ -26,10 +26,17 @@ export const EVENTS = [
   "partner_update",
   "partner_offer",
   "partner_deadline",
+  // R1410 Outlly Agent
+  "agent_approval",
+  "agent_done",
+  "agent_failed",
+  "agent_escalation",
+  "agent_stopped",
+  "agent_needs_info",
 ] as const;
 export type EventKey = (typeof EVENTS)[number];
 
-export type CategoryId = "publishing" | "schedule" | "account" | "engagement" | "billing" | "partnerships";
+export type CategoryId = "publishing" | "schedule" | "account" | "engagement" | "billing" | "partnerships" | "agent";
 
 export interface EventInfo {
   label: string;
@@ -62,6 +69,12 @@ export const EVENT_INFO: Record<EventKey, EventInfo> = {
   partner_update: { label: "Application updates", hint: "When your application is received, reviewed, needs more info or gets a decision." },
   partner_offer: { label: "Partnership offers", hint: "When an offer is waiting for you, and when your answer or benefit is confirmed." },
   partner_deadline: { label: "Deliverable deadlines", hint: "A reminder two days before an agreed deliverable is due." },
+  agent_approval: { label: "Agent needs your approval", hint: "When the agent has a post, schedule or reply ready and waits for your yes." },
+  agent_done: { label: "Agent task finished", hint: "When a task you gave the agent is done or partly done, with what happened." },
+  agent_failed: { label: "Agent task failed", hint: "When a task the agent was working on could not be finished.", urgent: true },
+  agent_escalation: { label: "Agent escalations", hint: "When a comment or message needs you personally (a complaint, a refund, anything risky).", urgent: true },
+  agent_stopped: { label: "Agent stopped", hint: "When someone presses Stop on the agent.", essential: true },
+  agent_needs_info: { label: "Agent has a question", hint: "When the agent needs an answer from you before it can go on." },
 };
 
 export interface Category {
@@ -86,6 +99,7 @@ export const CATEGORIES: Category[] = [
   },
   { id: "billing", title: "Billing & subscription", blurb: "Important subscription and payment updates.", events: ["payment_ok", "payment_failed", "renewal", "usage_limit", "plan_update"] },
   { id: "partnerships", title: "Creator partnerships", blurb: "Updates about your partnership applications and offers.", events: ["partner_update", "partner_offer", "partner_deadline"] },
+  { id: "agent", title: "Agent", blurb: "What the Outlly Agent needs from you and what it finished.", events: ["agent_approval", "agent_needs_info", "agent_escalation", "agent_done", "agent_failed", "agent_stopped"] },
 ];
 
 export const categoryOf = (e: string): CategoryId | null => CATEGORIES.find((c) => (c.events as string[]).includes(e))?.id ?? null;
@@ -124,6 +138,12 @@ export const PRIORITY: Record<string, 1 | 2 | 3 | 4> = {
   post_failed: 1,
   reconnect: 1,
   payment_failed: 1,
+  agent_failed: 1,
+  agent_stopped: 1,
+  agent_approval: 2,
+  agent_needs_info: 2,
+  agent_escalation: 2,
+  agent_done: 3,
   new_message: 2,
   new_comment: 2,
   remind: 2,
@@ -154,7 +174,7 @@ export const priorityOf = (kind: string): 1 | 2 | 3 | 4 => PRIORITY[kind] ?? 3;
  * rule already (a comment's own 2-minute gap per post, a reminder's one-per-scheduled-time key).
  * The admin can raise any of these (lib/notify-config.ts); it can never silence an essential alert.
  */
-export const COOLDOWN_MIN: Record<CategoryId | "assist", number> = { publishing: 0, schedule: 0, account: 30, engagement: 2, billing: 0, partnerships: 0, assist: 120 };
+export const COOLDOWN_MIN: Record<CategoryId | "assist", number> = { publishing: 0, schedule: 0, account: 30, engagement: 2, billing: 0, partnerships: 0, agent: 10, assist: 120 };
 export const cooldownFor = (kind: string, over: Partial<Record<CategoryId | "assist", number>> = {}) => {
   const bucket = ASSIST_KIND[kind] ? "assist" : categoryOf(KIND_EVENT[kind] ?? kind);
   if (!bucket) return 0;
@@ -208,6 +228,12 @@ export const KIND_EVENT: Record<string, EventKey> = {
   partner_update: "partner_update",
   partner_offer: "partner_offer",
   partner_deadline: "partner_deadline",
+  agent_approval: "agent_approval",
+  agent_done: "agent_done",
+  agent_failed: "agent_failed",
+  agent_escalation: "agent_escalation",
+  agent_stopped: "agent_stopped",
+  agent_needs_info: "agent_needs_info",
 };
 
 export const LEADS = [5, 15, 30, 60] as const;

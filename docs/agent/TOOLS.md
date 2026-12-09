@@ -1,0 +1,87 @@
+# Outlly Agent: tool registry
+
+A tool is one named thing the agent can do. The planner can only pick from this list, the engine checks every input
+with the tool's own schema, and every tool calls existing Outlly code. The registry is `lib/agent/registry.ts`; the
+tools are in `lib/agent/tools/`.
+
+Each tool declares:
+
+- `risk`: none, low, medium or high.
+- `sideEffect`: none (reads), internal (changes inside Outlly, such as a draft) or external (something leaves Outlly).
+- `approval`: `never`, `always`, or `settings` (the creator's settings decide).
+- `timeoutMs`, `maxAttempts`, whether it is safe to repeat, and whether an emergency stop can cancel it while it waits.
+- `available(ctx)`: a check that the plan, the settings and the platform allow it right now.
+
+An external tool does nothing without `ctx.approved`, which only the engine can set after a matching approval. The
+engine also refuses a result that claims an external action without it.
+
+## Content
+
+| Tool | What it does | Risk | Approval |
+|---|---|---|---|
+| `analyze_uploaded_video` | Looks at frames of the video (the open tab reads them) and writes what it is about. Stored on the file and reused | none | never |
+| `analyze_uploaded_image` | Looks at a photo; first caption, hashtags and alt text. Stored and reused | none | never |
+| `generate_hook` | Three opening lines | none | never |
+| `generate_caption` | A caption per platform in the creator's voice and brand rules | none | never |
+| `adapt_caption_for_platform` | Rewrites one caption for each platform without changing what it says | none | never |
+| `generate_hashtags` | Takes hashtags from the captions already written. No extra model call | none | never |
+| `generate_subtitles` | Not done by the agent. Answers `not_supported` and points to the caption editor in Create | none | never |
+| `generate_thumbnail` | Not done by the agent (Outlly does not generate images). Points to the cover picker in Create | none | never |
+| `detect_video_moments`, `generate_short_clips` | Creates a Clipper job and links to it. The Clipper page does the work in the browser | none | never |
+
+## Publishing
+
+| Tool | What it does | Risk | Approval |
+|---|---|---|---|
+| `list_connected_accounts` | The accounts the agent may use, practice accounts marked | none | never |
+| `check_platform_capabilities` | What the agent can do per account, and why not | none | never |
+| `validate_content_for_platform` | Outlly's own checks: text limits, file format and size, booking clashes | none | never |
+| `create_post_draft` | Saves the post as a draft in Create. Nothing is sent | low | settings |
+| `schedule_post` | Asks for approval of the exact captions, destinations and time, then books the post | high | always |
+| `publish_approved_post` | Asks for approval of the exact captions and destinations, then hands the post to the publisher | high | always |
+| `get_post_status` | Waits until every destination has settled, then reports each one: live with its link, failed with the reason, or practice | none | never |
+| `cancel_scheduled_post` | Takes a booked post off the schedule. Live posts stay live | low | never |
+
+`publish_approved_post` reports "handed to the publisher", not "published". Only `get_post_status` reports a post as
+live, and only for destinations the platform confirmed.
+
+## Community
+
+| Tool | What it does | Risk | Approval |
+|---|---|---|---|
+| `retrieve_comments` | Reads new comments on published posts into the agent inbox | none | never |
+| `retrieve_inbox_messages` | Reads the latest message of each open Instagram and Facebook conversation | none | never |
+| `classify_message` | Category and risk: rules first, the model only for what the rules cannot tell | none | never |
+| `retrieve_conversation_context` | Earlier replies in the same conversation and the verified brand knowledge | none | never |
+| `generate_reply` | Drafts a reply from verified knowledge, then validates it. Nothing is sent | none | never |
+| `validate_reply` | Length, links, prices, promises, prohibited terms, repeats | none | never |
+| `send_approved_reply` | Sends a reply after approval; on autopilot only when every gate passes | medium | settings |
+| `mark_conversation_status` | Resolved, ignored or new, inside Outlly | none | never |
+| `escalate_conversation` | Leaves it for the creator and notifies them. Nothing is sent | none | never |
+| `monitor_comments` | Checks a post's comments every 15 minutes for up to 72 hours | low | never |
+
+## Analytics
+
+| Tool | What it does | Risk | Approval |
+|---|---|---|---|
+| `retrieve_post_analytics` | Views, likes, comments, shares per platform, from the platforms. Practice posts have none | none | never |
+| `compare_content_performance` | How the creator's posts did per platform over a period | none | never |
+| `retrieve_creator_insights` | Overview, best times, formats, top posts, trend | none | never |
+| `generate_growth_recommendation` | The creator's current recommendations from Outlly Intelligence | none | never |
+| `update_creator_learning_profile` | Records counts from the run for Outlly Intelligence. Never caption or message text | none | never |
+
+Analytics tools read real numbers or say there are none. They never fill gaps.
+
+## Engine-internal
+
+Asking for approval, sending a notification and writing an activity event are done by the engine itself. They are not
+tools the planner can pick.
+
+## Adding a tool
+
+1. Add the name to `TOOL_NAMES` in `lib/agent/types.ts`.
+2. Write the tool in `lib/agent/tools/` with a zod input, an honest `available()` and a `run()` that calls existing
+   service code and returns one outcome.
+3. If it sends anything outside Outlly: `sideEffect: "external"`, `approval: "always"` or `"settings"`, and write
+   `current()` (rebuild the exact action from the database) and, if the creator may edit the text, `edit()`.
+4. Add it to the list in `registry.ts` and to the tests.

@@ -89,6 +89,8 @@ async function sweep(req: NextRequest) {
   const clipRenders = await import("@/lib/clipper/render-sweep").then((m) => m.sweepRenders(now)).catch((e) => (console.error("[sweep] clip renders", e), null));
   // R1424 webhooks every tick: due retries sent (25 a run); the 30-day delivery log pruned on the housekeeping slot (never fatal).
   const webhooks = await import("@/lib/webhooks").then((m) => m.sweepWebhooks(now, { prune: plan.housekeeping })).catch((e) => (console.error("[sweep] webhooks", e), null));
+  // R1410 Outlly Agent: a few due agent runs (at most agent:config maxRunsPerTick within sweepBudgetMs); skipped when shed (never fatal).
+  const agents = shed ? null : await import("@/lib/agent/engine").then((m) => m.sweepAgents(now)).catch((e) => (console.error("[sweep] agents", e), null));
   // R1329 app crash reports: rows older than 90 days pruned on the housekeeping slot (never fatal).
   const crashes = plan.housekeeping ? await import("@/lib/crash/server").then((m) => m.sweepCrashes(now)).catch((e) => (console.error("[sweep] crashes", e), null)) : null;
   // R1309 workshops: the 24 h reminder emails and marking finished sessions completed, on the housekeeping slot (never fatal).
@@ -115,7 +117,7 @@ async function sweep(req: NextRequest) {
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
   // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
   const after = readHeap();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, agents }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

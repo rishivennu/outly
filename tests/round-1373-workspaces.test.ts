@@ -147,7 +147,7 @@ describe("R1373 the two perks", () => {
   test("both exist, with the same words the Studio card has always shown", () => {
     expect(PERKS).toContain("workspaces");
     expect(PERKS).toContain("shared-library");
-    expect(PERKS).toHaveLength(12);
+    expect(PERKS).toHaveLength(13); // R1410 added "agent"
     expect(PERK_LABEL.workspaces).toBe("Multiple workspaces");
     expect(PERK_LABEL["shared-library"]).toBe("Shared media library");
     const cards = read("lib/billing/plans.ts");
