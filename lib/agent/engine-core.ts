@@ -38,7 +38,7 @@ export function buildStepRows(runId: string, plan: AgentPlan, maxAttemptsOf: (to
 export type RunType = "publish" | "content" | "community" | "growth" | "custom";
 
 const PUBLISH: AgentToolName[] = ["create_post_draft", "schedule_post", "publish_approved_post"];
-const COMMUNITY: AgentToolName[] = ["retrieve_comments", "retrieve_inbox_messages", "generate_reply", "send_approved_reply", "monitor_comments"];
+const COMMUNITY: AgentToolName[] = ["retrieve_comments", "retrieve_inbox_messages", "generate_reply", "send_approved_reply", "monitor_comments", "reply_to_comments"];
 const GROWTH: AgentToolName[] = ["retrieve_post_analytics", "compare_content_performance", "retrieve_creator_insights", "generate_growth_recommendation"];
 const CONTENT: AgentToolName[] = ["generate_caption", "generate_hook", "adapt_caption_for_platform", "analyze_uploaded_video", "analyze_uploaded_image", "generate_short_clips"];
 

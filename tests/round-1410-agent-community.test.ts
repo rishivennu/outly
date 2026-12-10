@@ -403,7 +403,7 @@ describe("R1410 fix-back: cross-owner ids", () => {
     const { communityTools } = await import("../lib/agent/tools/community");
     const { DEFAULT_SETTINGS } = await import("../lib/agent/settings-core");
     const ctx = { ownerId: bo, actorId: bo, scope: null, tz: "UTC", now: new Date(), runId: "r", stepId: "", idemKey: "k", settings: DEFAULT_SETTINGS, deps: {}, log: async () => {} };
-    for (const t of communityTools.filter((t) => !["retrieve_comments", "retrieve_inbox_messages", "monitor_comments"].includes(t.name))) {
+    for (const t of communityTools.filter((t) => !["retrieve_comments", "retrieve_inbox_messages", "monitor_comments", "reply_to_comments"].includes(t.name))) {
       const r = await t.run(ctx, { inboxItemId: item.id, status: "resolved", text: "x" });
       expect([t.name, r.outcome]).toEqual([t.name, "failed"]);
     }

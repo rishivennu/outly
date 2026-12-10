@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowRight, BookOpen, LayoutDashboard, Presentation, Send, Sparkles, Tag, Workflow } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, LayoutDashboard, Presentation, Send, Sparkles, Tag, Workflow } from "lucide-react";
 import { LiquidNavbar, NimbusIcons, type LiquidNavItem } from "@/components/ui/liquid-glass-navbar";
 import { OutlyLogo } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
@@ -37,10 +37,14 @@ import { useHiddenSections } from "./useHiddenSections";
  * the brand slides over to sit beside the menu pill on the right.
  *
  * Links: the landing sections glide through the one scroll engine (lib/motion/smooth.ts, Lenis) and keep the hash in
- * the URL; Resources and Contact are routes. The active item follows the section whose top has crossed 40% of the
- * viewport (Home above the first one) and, off the landing page, the route. Admin-hidden sections (useHiddenSections)
+ * the URL; Agent (R1452, the public /features/agent page), Resources and Contact are routes. The active item
+ * follows the section whose top has crossed 40% of the viewport (Home above the first one) and, off the landing
+ * page, the route. Admin-hidden sections (useHiddenSections)
  * drop out of the pill. Waitlist mode relabels the call to action (useWaitlist, joinHref); a signed-in visitor gets
  * Dashboard instead of Log in + Get started (useSignedIn). components/marketing/Nav.tsx is the bar this replaced.
+ *
+ * R1452: the header carries data-items (how many links the pill shows). Eight, which is every page switched on, get
+ * their own spacing rules in globals.css so the row still fits a 1280px screen.
  */
 type NavEntry = LiquidNavItem & { href: string; sec?: string; routes?: RegExp; gate?: string };
 
@@ -50,6 +54,7 @@ export const NAV: NavEntry[] = [
   { label: "Home", href: "/", icon: NimbusIcons.home, fx: "glow" },
   { label: "How it works", href: "/#how", sec: "how", icon: ico(Workflow), fx: "spin" },
   { label: "Features", href: "/#features", sec: "features", icon: ico(Sparkles), fx: "pop" },
+  { label: "Agent", href: "/features/agent", routes: /^\/features\/agent(\/|$)/, icon: ico(Bot), fx: "wave" }, // R1452
   { label: "Pricing", href: "/#pricing", sec: "pricing", icon: ico(Tag), fx: "drop" },
   { label: "Resources", href: "/help", routes: /^\/(help|blog|changelog)(\/|$)/, icon: ico(BookOpen), fx: "wave", gate: "resources" },
   { label: "Workshops", href: "/workshops", routes: /^\/workshops(\/|$)/, icon: ico(Presentation), fx: "pop", gate: "workshops" },
@@ -293,6 +298,7 @@ export function LiquidNav({ hide }: { hide?: readonly string[] } = {}) {
       ref={headerRef}
       className="lnav sticky top-0 z-50 pl-[max(0.75rem,var(--sa-l))] pr-[max(0.75rem,var(--sa-r))] pt-[calc(var(--sa-t)+0.75rem)] sm:pl-[max(1.5rem,var(--sa-l))] sm:pr-[max(1.5rem,var(--sa-r))]"
       data-split={split}
+      data-items={items.length}
     >
       <div ref={rowRef} className="relative mx-auto grid max-w-[1180px] grid-cols-[1fr_auto_1fr] items-center gap-3 xl:max-w-[1240px]">
         <div ref={brandRef} className="lnav-pill col-start-1 flex items-center justify-self-start px-1.5">

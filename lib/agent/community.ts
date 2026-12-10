@@ -1,12 +1,12 @@
 import "server-only";
-import type { AgentInboxItem } from "@prisma/client";
+import type { AgentInboxItem, Prisma } from "@prisma/client";
 import { db } from "../db";
 import { decrypt, encrypt, sha256 } from "../crypto";
 import { HttpError } from "../http";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { inScope, type Scope } from "../profiles-core";
 import { replyToComment } from "../inbox";
-import { commentCapable, replyFailure, setCommentStates } from "../inbox-state";
+import { COMMENT_PLATFORMS, commentCapable, replyFailure, setCommentStates } from "../inbox-state";
 import { replyToThread, syncAll } from "../messages/service";
 import { isDmPlatform } from "../messages/meta";
 import { liveAccount } from "../live/account";
@@ -30,6 +30,8 @@ import { agentLimits, agentReplyCredits, replyCounts, repliesToday, reserveAgent
 import { UNTRUSTED_RULE, wrapUntrusted } from "./untrusted";
 import { loadFacts } from "./knowledge";
 import {
+  ACCOUNT_OFF,
+  agentMayUse,
   cannedReply,
   classifyRules,
   CLASSIFY_SYSTEM,
@@ -44,6 +46,7 @@ import {
   replySystemPrompt,
   validateReply,
   withKnowledge,
+  type AccountLimits,
   type AutopilotDecision,
   type Classification,
   type KnowledgeFact,
@@ -63,6 +66,8 @@ const INCOMING_MAX = 2000;
 const SNIPPET_MAX = 280;
 /** Model calls (classification + drafts) one sync or monitor tick may spend. */
 export const MODEL_CALLS_PER_PASS = 6;
+/** R1451: the same budget when the creator asked for replies in so many words (reply_to_comments): twice a pass. */
+export const REPLY_ASK_MODEL_CALLS = 12;
 export const SYNC_TARGETS = 10;
 export const MONITOR_TARGETS_PER_TICK = 5;
 const COMMENTS_PER_TARGET = 20;
@@ -185,16 +190,21 @@ const CACHE_MS = 60_000;
 
 const handleKey = (s: string | null | undefined) => String(s ?? "").replace(/^@/, "").trim().toLowerCase();
 
+/** R1451: said when a step names a post Outlly has no record of for this creator (a plan can't know post ids). */
+export const POST_NOT_FOUND = "The agent couldn't find that post in your account. Ask again and it uses your newest post.";
+
 /**
  * Comments on one published PostTarget, read the way the inbox reads them (same publisher call, X reads metered,
  * practice comments labelled). Checks owner, member scope, connection and X credits first. Never throws.
+ * `limits` (R1451) = the agent settings' accounts and platforms: an account left out of them is not read.
  */
-export async function readTargetComments(ownerId: string, targetId: string, scope: Scope, now = Date.now()): Promise<TargetRead> {
+export async function readTargetComments(ownerId: string, targetId: string, scope: Scope, now = Date.now(), limits: AccountLimits | null = null): Promise<TargetRead> {
   const t = await db.postTarget.findFirst({ where: { id: targetId, post: { userId: ownerId } }, include: { socialAccount: true } });
-  if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) return { ok: false, targetId, platform: null, outcome: "failed", message: "That post isn't one of yours." };
+  if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) return { ok: false, targetId, platform: null, outcome: "failed", message: POST_NOT_FOUND };
   const platform = t.platform;
   const name = PLATFORM_META[platform].name;
   if (!commentCapable(platform)) return { ok: false, targetId, platform, outcome: "not_supported", message: `${name}'s API doesn't let Outlly read comments. Read them in the ${name} app.` };
+  if (limits && !agentMayUse(null, limits, { id: t.socialAccountId, platform })) return { ok: false, targetId, platform, outcome: "permission_required", message: ACCOUNT_OFF };
   if (t.platformStatus !== "published" || !t.platformPostId) return { ok: false, targetId, platform, outcome: "waiting", message: `The ${name} post isn't published yet.` };
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") return { ok: false, targetId, platform, outcome: "permission_required", message: `Reconnect ${name} to read its comments.` };
@@ -228,10 +238,21 @@ export async function readTargetComments(ownerId: string, targetId: string, scop
   }
 }
 
-/** The newest published targets of the owner on comment platforms (member scope applied). */
-export async function recentTargets(ownerId: string, scope: Scope, take = SYNC_TARGETS) {
+/** Account ids both the member's scope and the agent settings allow; null = no account filter. */
+const accountFilter = (scope: Scope, limits?: AccountLimits | null): string[] | null =>
+  limits?.accounts.length ? (scope ? scope.filter((id) => limits.accounts.includes(id)) : limits.accounts) : scope;
+
+/** Published targets on comment platforms, inside the member's scope and (R1451) the agent settings. */
+function commentTargetsWhere(ownerId: string, scope: Scope, limits?: AccountLimits | null, platforms?: readonly Platform[] | null): Prisma.PostTargetWhereInput {
+  const on = COMMENT_PLATFORMS.filter((p) => (!limits?.platforms.length || limits.platforms.includes(p)) && (!platforms?.length || platforms.includes(p)));
+  const accounts = accountFilter(scope, limits);
+  return { post: { userId: ownerId }, platformStatus: "published", platformPostId: { not: null }, platform: { in: [...on] }, ...(accounts ? { socialAccountId: { in: accounts } } : {}) };
+}
+
+/** The newest published targets of the owner on comment platforms (member scope and agent settings applied). */
+export async function recentTargets(ownerId: string, scope: Scope, take = SYNC_TARGETS, limits: AccountLimits | null = null) {
   const rows = await db.postTarget.findMany({
-    where: { post: { userId: ownerId }, platformStatus: "published", platformPostId: { not: null }, platform: { in: ["instagram", "youtube", "x", "threads"] }, ...(scope ? { socialAccountId: { in: scope } } : {}) },
+    where: commentTargetsWhere(ownerId, scope, limits),
     orderBy: { publishedAt: "desc" },
     take: Math.min(take, 50),
     select: { id: true },
@@ -239,10 +260,35 @@ export async function recentTargets(ownerId: string, scope: Scope, take = SYNC_T
   return rows.map((r) => r.id);
 }
 
+export type LastPost = { postId: string | null; targetIds: string[]; platforms: Platform[]; /** A post exists, but only on accounts the agent settings leave out. */ limited: boolean };
+
+/**
+ * R1451: "my last post" for the agent. The newest post published through Outlly that is still up on an account the
+ * agent may use, as every comment-capable target of that post. A plan never names a post: this finds it.
+ */
+export async function lastPostTargets(ownerId: string, scope: Scope, limits: AccountLimits | null = null, platforms: readonly Platform[] | null = null): Promise<LastPost> {
+  const where: Prisma.PostTargetWhereInput = { ...commentTargetsWhere(ownerId, scope, limits, platforms), removedAt: null };
+  const newest = await db.postTarget.findFirst({ where, orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }], select: { postId: true } });
+  if (!newest) {
+    const hidden = limits ? await db.postTarget.findFirst({ where: { ...commentTargetsWhere(ownerId, scope, null, platforms), removedAt: null }, select: { id: true } }) : null;
+    return { postId: null, targetIds: [], platforms: [], limited: !!hidden };
+  }
+  const rows = await db.postTarget.findMany({ where: { ...where, postId: newest.postId }, orderBy: { id: "asc" }, take: MONITOR_TARGETS_PER_TICK, select: { id: true, platform: true } });
+  return { postId: newest.postId, targetIds: rows.map((r) => r.id), platforms: [...new Set(rows.map((r) => r.platform).filter(isPlatform))], limited: false };
+}
+
 /** Latest inbound DM per open conversation (Meta's 24 h window still open), newest first. */
-async function openDms(ownerId: string, scope: Scope, now: Date, take = 20) {
+async function openDms(ownerId: string, scope: Scope, now: Date, take = 20, limits: AccountLimits | null = null) {
+  const accounts = accountFilter(scope, limits);
   const threads = await db.dmThread.findMany({
-    where: { userId: ownerId, archivedAt: null, account: { status: "connected" }, lastInboundAt: { gt: new Date(now.getTime() - 24 * 3600_000) }, ...(scope ? { accountId: { in: scope } } : {}) },
+    where: {
+      userId: ownerId,
+      archivedAt: null,
+      account: { status: "connected" },
+      lastInboundAt: { gt: new Date(now.getTime() - 24 * 3600_000) },
+      ...(accounts ? { accountId: { in: accounts } } : {}),
+      ...(limits?.platforms.length ? { platform: { in: limits.platforms } } : {}),
+    },
     orderBy: { lastInboundAt: "desc" },
     take: Math.min(take, 50),
     include: { account: { select: { platformUserId: true } } },
@@ -684,7 +730,7 @@ export async function passContext(base: { ownerId: string; actorId: string; scop
 }
 
 /** Every autopilot gate except the draft's own (knowledge match, validation), from one pass's context. */
-export function autopilotGates(c: PassCtx, item: Pick<AgentInboxItem, "kind" | "platform">, cls: Pick<Classification, "category" | "risk">, lastInboundAt: Date | null) {
+export function autopilotGates(c: PassCtx, item: Pick<AgentInboxItem, "kind" | "platform" | "accountId">, cls: Pick<Classification, "category" | "risk">, lastInboundAt: Date | null) {
   const kind = item.kind as MessageKind;
   return {
     replyMode: c.settings.replyMode,
@@ -702,6 +748,7 @@ export function autopilotGates(c: PassCtx, item: Pick<AgentInboxItem, "kind" | "
     agentRepliesLeft: c.caps.agentRepliesLeft,
     weeklyRepliesLeft: c.caps.weeklyRepliesLeft,
     dmWindowOpen: kind === "dm" ? dmWindowOpen(lastInboundAt, c.now) : undefined,
+    accountAllowed: agentMayUse(null, c.settings.permissions, { id: item.accountId, platform: item.platform }), // R1451
   };
 }
 
@@ -837,11 +884,15 @@ function tally(s: SyncSummary, r: ProcessResult) {
 
 const needsWork = (item: AgentInboxItem, created: boolean) => created || (item.status === "new" && !item.category);
 
-/** Reads comments on the given targets, stores new ones and runs each through the policy. */
-export async function syncTargets(c: PassCtx, targetIds: string[], summary: SyncSummary = emptySummary(), results: ProcessResult[] = []) {
+/**
+ * Reads comments on the given targets, stores new ones and runs each through the policy.
+ * retryNew (R1451, reply_to_comments): a comment an earlier pass read but left without a draft (still "new", still
+ * unanswered on the platform) gets another go, because the creator asked for replies now. Spam stays left alone.
+ */
+export async function syncTargets(c: PassCtx, targetIds: string[], summary: SyncSummary = emptySummary(), results: ProcessResult[] = [], opts: { retryNew?: boolean } = {}) {
   for (const targetId of targetIds) {
     if (c.signal?.aborted || c.held) break;
-    const read = await readTargetComments(c.ownerId, targetId, c.scope, c.now.getTime());
+    const read = await readTargetComments(c.ownerId, targetId, c.scope, c.now.getTime(), c.settings.permissions);
     if (!read.ok) {
       if (read.outcome !== "not_supported" && read.outcome !== "waiting") summary.problems.push({ platform: read.platform ?? "unknown", message: read.message });
       continue;
@@ -850,7 +901,8 @@ export async function syncTargets(c: PassCtx, targetIds: string[], summary: Sync
       if (results.length >= ITEMS_PER_PASS || c.signal?.aborted || c.held) break;
       const { item, created } = await ingestItem(c.ownerId, { accountId: read.accountId, platform: read.platform, kind: "comment", itemId: cm.id, threadRef: targetId, runId: c.runId ?? null, text: cm.text, author: cm.author || null });
       if (created) summary.added++;
-      if (!needsWork(item, created)) continue;
+      const again = !!opts.retryNew && item.status === "new" && !item.platformReplyId && item.category !== "spam";
+      if (!needsWork(item, created) && !again) continue;
       const r = await processItem(c, item, { text: cm.text, author: cm.author || null, practice: cm.practice || read.practice });
       results.push(r);
       tally(summary, r);
@@ -865,7 +917,7 @@ export async function syncDms(c: PassCtx, summary: SyncSummary = emptySummary(),
     const problems = await syncAll(c.ownerId, undefined, c.scope).catch(() => [] as { platform: string; message: string }[]);
     for (const p of problems) summary.problems.push({ platform: p.platform, message: p.message });
   }
-  const dms = await openDms(c.ownerId, c.scope, c.now);
+  const dms = await openDms(c.ownerId, c.scope, c.now, 20, c.settings.permissions);
   for (const d of dms) {
     if (results.length >= ITEMS_PER_PASS || c.signal?.aborted || c.held) break;
     if (!isDmPlatform(d.thread.platform)) continue;
@@ -884,7 +936,7 @@ export async function syncInbox(a: { ownerId: string; actorId: string; scope: Sc
   const c = await passContext(a);
   const summary = emptySummary();
   const results: ProcessResult[] = [];
-  await syncTargets(c, await recentTargets(c.ownerId, c.scope), summary, results);
+  await syncTargets(c, await recentTargets(c.ownerId, c.scope, SYNC_TARGETS, c.settings.permissions), summary, results);
   if (!c.held) await syncDms(c, summary, { refresh: true }, results);
   if (summary.added || summary.sent || summary.escalated)
     await agentEvent(c.ownerId, {

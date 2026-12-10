@@ -4,6 +4,7 @@ import type { AgentInboxItem } from "@prisma/client";
 import { db } from "../../db";
 import { encrypt } from "../../crypto";
 import { PLATFORM_META, type Platform } from "../../domain";
+import { COMMENT_PLATFORMS } from "../../inbox-state";
 import {
   autopilotGates,
   classifyMessage,
@@ -12,6 +13,7 @@ import {
   escalateItem,
   incomingText,
   ingestItem,
+  lastPostTargets,
   MONITOR_TARGETS_PER_TICK,
   newBudget,
   passContext,
@@ -20,6 +22,7 @@ import {
   recentTargets,
   replyAction,
   replyContext,
+  REPLY_ASK_MODEL_CALLS,
   safeDecrypt,
   sendInboxReply,
   setInboxStatus,
@@ -28,7 +31,7 @@ import {
   type ReplyPayload,
   type SendResult,
 } from "../community";
-import { decideAutopilot, DM_WINDOW_MS, dmWindowOpen, matchKnowledge, replyLimit, validateReply, withKnowledge, type MessageKind } from "../policy-core";
+import { ACCOUNT_OFF, agentMayUse, decideAutopilot, DM_WINDOW_MS, dmWindowOpen, matchKnowledge, replyLimit, validateReply, withKnowledge, type MessageKind } from "../policy-core";
 import { MESSAGE_CATEGORIES, type AgentTool, type ApprovalRequest, type MessageCategory, type ToolCtx, type ToolResult } from "../types";
 import { always, depPostId, fromError, idInput } from "./common";
 
@@ -55,6 +58,11 @@ async function loadItem(ctx: Pick<ToolCtx, "ownerId" | "scope">, id: string): Pr
 
 const missing = (): ToolResult => ({ outcome: "failed", message: "That message isn't in your inbox any more." });
 
+/** R1451: a message on an account the agent settings leave out. The one-message tools stop there, like the reads do. */
+const accountOff = (ctx: Pick<ToolCtx, "settings">, item: Pick<AgentInboxItem, "accountId" | "platform">) =>
+  !agentMayUse(null, ctx.settings.permissions, { id: item.accountId, platform: item.platform });
+const leftAlone = (): ToolResult => ({ outcome: "permission_required", message: ACCOUNT_OFF });
+
 async function lastInbound(ownerId: string, item: Pick<AgentInboxItem, "kind" | "threadRef">): Promise<Date | null> {
   if (item.kind !== "dm" || !item.threadRef) return null;
   const t = await db.dmThread.findFirst({ where: { id: item.threadRef, userId: ownerId }, select: { lastInboundAt: true } });
@@ -74,7 +82,7 @@ async function targetsFor(ctx: ToolCtx, input: { postId?: string; targetIds?: st
     const rows = await db.postTarget.findMany({ where: { postId, post: { userId: ctx.ownerId } }, orderBy: { id: "asc" }, take: 20, select: { id: true } });
     return rows.map((r) => r.id).slice(0, take);
   }
-  return recentTargets(ctx.ownerId, ctx.scope, take);
+  return recentTargets(ctx.ownerId, ctx.scope, take, ctx.settings.permissions);
 }
 
 const fromSend = (r: SendResult, inboxItemId: string): ToolResult => ({
@@ -104,7 +112,7 @@ const retrieveComments: AgentTool<{ postId?: string; targetIds?: string[] }, unk
   name: "retrieve_comments",
   category: "community",
   title: "Read new comments",
-  description: "Reads new comments on a published post (or your newest posts) and adds them to the agent inbox. X reads use paid API credit.",
+  description: "Reads new comments on the post from an earlier step, or on your newest posts, and adds them to the agent inbox. It only reads: to answer them use reply_to_comments. X reads use paid API credit.",
   input: z.object({ postId: idInput.optional(), targetIds: z.array(idInput).max(10).optional() }),
   risk: "none",
   sideEffect: "internal",
@@ -121,7 +129,7 @@ const retrieveComments: AgentTool<{ postId?: string; targetIds?: string[] }, unk
     const problems: string[] = [];
     let practice = false;
     for (const t of targets) {
-      const r = await readTargetComments(ctx.ownerId, t, ctx.scope, ctx.now.getTime());
+      const r = await readTargetComments(ctx.ownerId, t, ctx.scope, ctx.now.getTime(), ctx.settings.permissions);
       if (!r.ok) {
         problems.push(r.message);
         continue;
@@ -198,6 +206,7 @@ const classifyTool: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     const text = incomingText(item);
     const facts = (await replyContext(ctx.ownerId)).facts;
     const cls = withKnowledge(await classifyMessage(ctx.ownerId, text, item.platform as Platform, { runId: ctx.runId, signal: ctx.signal, budget: newBudget(1) }), matchKnowledge(text, facts));
@@ -227,6 +236,7 @@ const contextTool: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     const [prev, rc, inbound] = await Promise.all([previousReplies(ctx.ownerId, item), replyContext(ctx.ownerId), lastInbound(ctx.ownerId, item)]);
     const matched = matchKnowledge(incomingText(item), rc.facts);
     const windowOpen = item.kind === "dm" ? dmWindowOpen(inbound, ctx.now) : null;
@@ -266,6 +276,7 @@ const generateReply: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     if (["replied", "ignored", "resolved"].includes(item.status)) return { outcome: "ok", output: { inboxItemId: item.id, draft: null, status: item.status }, message: `This ${kindWord(item.kind)} is already ${item.status}.` };
     const text = incomingText(item);
     const rc = await replyContext(ctx.ownerId);
@@ -303,6 +314,7 @@ const validateTool: AgentTool<ItemInput & { text?: string }, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     const text = input.text ?? safeDecrypt(item.draft) ?? "";
     const rc = await replyContext(ctx.ownerId);
     const kind = item.kind as MessageKind;
@@ -336,6 +348,7 @@ const sendReply: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     if (item.status === "replied") return { outcome: "ok", output: { inboxItemId: item.id, sent: true, practice: false, code: "ALREADY_ANSWERED" }, message: "This was already answered." };
     if (item.status === "ignored" || item.status === "resolved") return { outcome: "ok", output: { inboxItemId: item.id, sent: false }, message: `Not sent: you marked it ${item.status}.` };
 
@@ -445,6 +458,7 @@ const escalateTool: AgentTool<ItemInput & { reason?: string }, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
+    if (accountOff(ctx, item)) return leftAlone();
     if (item.status === "escalated") return { outcome: "ok", output: { inboxItemId: item.id, status: item.status }, message: "It is already waiting for you." };
     if (item.status === "replied" || item.platformReplyId) return { outcome: "ok", output: { inboxItemId: item.id, status: item.status }, message: "This was already answered." };
     const inbound = await lastInbound(ctx.ownerId, item);
@@ -511,6 +525,108 @@ const monitorComments: AgentTool<z.infer<typeof monitorInput>, unknown> = {
   },
 };
 
+/* ------------------------------------------------------------------ reply to the newest post */
+
+const replyInput = z.object({ platforms: z.array(z.enum(COMMENT_PLATFORMS)).min(1).max(COMMENT_PLATFORMS.length).optional() });
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const listOf = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * R1451: "reply to the comments on my last post" as ONE step. A plan can't name a post or a comment (their ids only
+ * exist once they are read), so this finds the newest post itself, reads its comments and puts each through the
+ * same policy as monitoring: a draft (suggest), an approval request (approval) or, on autopilot, a sent reply for
+ * simple low-risk comments. A comment an earlier pass left without a draft gets another go. The output and the
+ * message carry counts, never other people's text.
+ */
+const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
+  name: "reply_to_comments",
+  category: "community",
+  title: "Reply to new comments",
+  description:
+    "Reads the new comments on your newest published post and handles each by your reply settings: a draft in your inbox, a reply waiting for your approval, or on autopilot a sent reply for simple low-risk comments. One step does all of it. Takes no post or comment id.",
+  input: replyInput,
+  risk: "low",
+  sideEffect: "internal",
+  approval: "never",
+  timeoutMs: 45_000,
+  maxAttempts: 2,
+  idempotent: true,
+  cancellable: true,
+  available: always,
+  async run(ctx, input) {
+    const perms = ctx.settings.permissions;
+    if (!perms.commentReplies) return { outcome: "permission_required", message: "Comment replies are switched off in your agent settings. Switch them on, then ask again." };
+    const last = await lastPostTargets(ctx.ownerId, ctx.scope, perms, input.platforms ?? null);
+    if (!last.targetIds.length) {
+      if (last.limited) return { outcome: "permission_required", message: "Your published posts are on accounts your agent settings leave out. Add the account in the agent settings, then ask again." };
+      const on = input.platforms?.length ? listOf(input.platforms.map(nameOf)) : "Instagram, YouTube, X or Threads";
+      return { outcome: "failed", message: `There is no post published through Outlly on ${on} yet, so there are no comments to answer.` };
+    }
+    const c = await passContext({ ownerId: ctx.ownerId, actorId: ctx.actorId, scope: ctx.scope, now: ctx.now, runId: ctx.runId, signal: ctx.signal, settings: ctx.settings, tz: ctx.tz, budget: newBudget(REPLY_ASK_MODEL_CALLS) });
+    const { summary, results } = await syncTargets(c, last.targetIds, undefined, undefined, { retryNew: true });
+    if (!results.length && !summary.added && summary.problems.length) return { outcome: "failed", message: summary.problems[0].message };
+
+    const where = `your newest post on ${listOf(last.platforms.map(nameOf))}`;
+    // Still "new" after the pass: spam the agent leaves alone, or a comment it could not draft for (asked again later).
+    const spam = results.filter((r) => r.status === "new" && r.category === "spam").length;
+    const left = results.filter((r) => r.status === "new").length - spam;
+    const unsent = results.filter((r) => r.status === "failed").length;
+    const mode = ctx.settings.replyMode;
+    const output = {
+      postId: last.postId,
+      targets: last.targetIds.length,
+      platforms: last.platforms,
+      looked: results.length,
+      added: summary.added,
+      drafted: summary.drafted,
+      awaiting: summary.awaiting,
+      escalated: summary.escalated,
+      sent: summary.sent,
+      left,
+      spam,
+      practice: summary.practice,
+      problems: summary.problems,
+      replyMode: mode,
+    };
+    const tail = `${summary.practice ? " These are practice comments, so nothing reaches a real account." : ""}${summary.problems.length ? ` ${summary.problems[0].message}` : ""}${c.held ? ` ${c.held}` : ""}`;
+    if (!results.length) {
+      const open = await db.agentInboxItem.count({ where: { ownerId: ctx.ownerId, kind: "comment", threadRef: { in: last.targetIds }, status: { in: ["drafted", "awaiting_approval", "escalated"] } } });
+      return { outcome: "ok", output: { ...output, open }, message: `No new comments on ${where}.${open ? ` ${count(open, "earlier comment")} still ${open === 1 ? "waits" : "wait"} for you in the inbox.` : ""}${tail}` };
+    }
+    const parts = [
+      summary.sent ? `${summary.sent} answered` : "",
+      summary.awaiting ? `${count(summary.awaiting, "reply", "replies")} waiting for your approval` : "",
+      summary.drafted ? `${count(summary.drafted, "reply", "replies")} drafted in your inbox` : "",
+      summary.escalated ? `${summary.escalated} passed to you` : "",
+      unsent ? `${unsent} not sent` : "",
+      left ? `${left} with no draft yet` : "",
+      spam ? `${spam} left alone as spam` : "",
+    ].filter(Boolean);
+    // Why nothing went out, in the creator's own settings' words: they asked for replies and should not have to guess.
+    const why =
+      summary.sent || !(summary.drafted + summary.awaiting)
+        ? ""
+        : mode === "suggest"
+          ? " Nothing was sent: automation is set to suggest replies only, so send them from your inbox."
+          : mode === "approval"
+            ? " Nothing was sent: each reply waits for your approval."
+            : " Nothing was sent on its own: autopilot only answers simple, low-risk comments inside your limits. The rest wait for you.";
+    const more = !left ? "" : c.budget.modelCalls <= 0 ? " Ask again to draft the rest." : " The agent couldn't draft those right now. Ask again in a little while.";
+    await ctx.log("comments_replied", `Comments on the newest post: ${results.length} looked at, ${summary.sent} answered, ${summary.awaiting} waiting for approval, ${summary.drafted} drafted, ${summary.escalated} passed to you.`, {
+      looked: results.length,
+      added: summary.added,
+      sent: summary.sent,
+      awaiting: summary.awaiting,
+      drafted: summary.drafted,
+      escalated: summary.escalated,
+      left,
+      spam,
+    });
+    return { outcome: "ok", output, message: `Looked at ${count(results.length, "comment")} on ${where}: ${listOf(parts)}.${why}${more}${tail}` };
+  },
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const communityTools: AgentTool<any, any>[] = [
   retrieveComments,
@@ -523,4 +639,5 @@ export const communityTools: AgentTool<any, any>[] = [
   markStatus,
   escalateTool,
   monitorComments,
+  replyToComments,
 ];

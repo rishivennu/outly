@@ -32,8 +32,24 @@ moment it matters.
 
 ## Design choices worth knowing
 
-- Comments and messages are read when the creator presses Sync, or by a `monitor_comments` step of a run (every 15
-  minutes for up to 72 hours). There is no constant background scan of every account.
+- Comments and messages are read when the creator presses Sync, when they ask the agent to reply to comments
+  (`reply_to_comments`), or by a `monitor_comments` step of a run (every 15 minutes for up to 72 hours). There is no
+  constant background scan of every account.
+- "My last post" means the newest post published through Outlly on an account the agent settings allow (Instagram,
+  YouTube, X or Threads). A post made in the platform's own app is not seen by the agent.
+- One "reply to comments" ask reads up to 20 comments per platform and spends at most 12 model calls on sorting and
+  drafting (a sync or a monitoring check spends 6). Comments past that stay in the inbox with no draft; the step says
+  how many, and asking again drafts them.
+- An account or platform left out of the agent settings is not read, drafted for or answered by the agent. The
+  creator can still reply there by hand.
+- The agent cannot change its own settings from a task. "Stop replying to comments" starts nothing and answers with
+  where the switch is: Agent settings, Draft comment replies (or Automation mode set to Suggest, to keep the drafts
+  and send nothing). The task then waits as a question; cancel it once the switch is set. The planner knows the
+  usual ways of saying no replies; unusual wording is left to the model, which follows the same rule, so the switch
+  is the sure way.
+- Only a plain order to reply ("reply to the comments on my last post") skips the model. One with any other word
+  in it ("in Hindi", a typo, "the post about Goa") is planned by the model. Without a model key the keyword plan runs
+  the plain reply step and that extra detail is not used.
 - Analysing a video needs the Agent tab open once, because frames are read in the browser. The step waits and says so.
 - A reply whose result could not be confirmed is never re-sent automatically. The item says "we couldn't confirm" and
   the creator confirms before sending again.

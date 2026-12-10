@@ -71,6 +71,8 @@ and given back if planning fails.
 Off by default. `suggest` is the default mode. Autopilot sends a reply on its own only when all of these hold:
 
 - The admin's autopilot switch is on, the agent is on and not stopped (re-read right before each send).
+- The account is one the agent settings allow. An account or platform left out is not read, drafted for or answered
+  by the agent at all (R1451); the creator can still reply there by hand.
 - The category is one the creator allowed (default: greeting, thanks, FAQ).
 - Risk is low. The higher of the rule risk and the model risk wins; a model can never lower a risk.
 - It is a greeting or thanks, or a verified brand knowledge entry answers it.
@@ -85,6 +87,12 @@ Off by default. `suggest` is the default mode. Autopilot sends a reply on its ow
 Anything that fails a gate becomes a draft or an approval request. These always go to the creator and are never
 answered automatically: complaints, refunds, legal, medical, financial, personal data, security, collaboration and
 sponsorship offers, anger and threats. Spam is left alone.
+
+The planner knows the usual ways of asking for no replies ("stop replying to comments", "don't answer comments",
+"hold off on replies", "turn auto replies off"). For those it drops every step that answers comments
+(`reply_to_comments`, `monitor_comments`) from the plan, whoever wrote it, and tells the creator where the switch is
+in Agent settings (R1451). Wording it does not know goes to the model, which has the same rule. The sure way to stop
+replies is the switch itself: Draft comment replies off, or Automation mode set to Suggest.
 
 ## Emergency stop
 

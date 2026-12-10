@@ -410,6 +410,23 @@ export function validateReply(raw: string, ctx: ValidateCtx): { ok: boolean; pro
   return { ok: problems.length === 0, problems };
 }
 
+/* ------------------------------------------------------------------ accounts */
+
+export type AccountLimits = Pick<AgentPermissions, "accounts" | "platforms">;
+
+/**
+ * R1451: the one rule for which accounts the agent may act on. Inside the member's scope (null = the owner, every
+ * account), then inside the creator's agent settings, where an empty list means every account or every platform.
+ * Posting already followed it; reading comments, drafting and automatic replies now follow it too.
+ */
+export function agentMayUse(scope: readonly string[] | null | undefined, limits: AccountLimits | null | undefined, a: { id: string | null | undefined; platform: string }): boolean {
+  if (scope && !(a.id && scope.includes(a.id))) return false;
+  if (!limits) return true;
+  if (limits.accounts.length && !(a.id && limits.accounts.includes(a.id))) return false;
+  if (limits.platforms.length && !(limits.platforms as readonly string[]).includes(a.platform)) return false;
+  return true;
+}
+
 /* ------------------------------------------------------------------ decide */
 
 export type AutopilotInput = {
@@ -437,7 +454,12 @@ export type AutopilotInput = {
   weeklyRepliesLeft: number;
   /** DMs only: inside Meta's 24 h window. */
   dmWindowOpen?: boolean;
+  /** R1451: false when the creator left this account out of the agent settings (agentMayUse). Unset = allowed. */
+  accountAllowed?: boolean;
 };
+
+/** R1451: said wherever the agent skips an account the creator left out of the agent settings. */
+export const ACCOUNT_OFF = "Your agent settings don't include this account, so the agent left it alone.";
 
 export type AutopilotDecision = {
   action: "send" | "draft" | "approval" | "escalate" | "none";
@@ -448,8 +470,10 @@ export type AutopilotDecision = {
 /**
  * What happens to one message. High risk always escalates. Spam is left alone. suggest = draft, approval = the
  * creator approves each reply, autopilot = sent only when every gate passes, otherwise it waits for approval.
+ * An account the creator left out of the agent settings is left alone entirely (R1451).
  */
 export function decideAutopilot(i: AutopilotInput): AutopilotDecision {
+  if (i.accountAllowed === false) return { action: "none", reasons: [ACCOUNT_OFF] };
   if (i.risk === "high" || CATEGORY_RISK[i.category] === "high") return { action: "escalate", reasons: ["This needs you: it is a sensitive topic."] };
   if (i.category === "spam") return { action: "none", reasons: ["This looks like spam, so the agent leaves it alone."] };
   if (i.kind === "comment" && !i.permissions.commentReplies) return { action: "none", reasons: ["Comment replies are switched off in the agent settings."] };

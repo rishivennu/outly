@@ -59,6 +59,22 @@ live, and only for destinations the platform confirmed.
 | `mark_conversation_status` | Resolved, ignored or new, inside Outlly | none | never |
 | `escalate_conversation` | Leaves it for the creator and notifies them. Nothing is sent | none | never |
 | `monitor_comments` | Checks a post's comments every 15 minutes for up to 72 hours | low | never |
+| `reply_to_comments` | Finds the newest post published through Outlly, reads its comments and handles each by the reply mode: a draft, an approval request, or on autopilot a sent reply when every gate passes. Takes no ids (R1451) | low | never |
+
+The planner is offered `retrieve_comments`, `retrieve_inbox_messages`, `monitor_comments` and `reply_to_comments`.
+The tools that work on one inbox item (`classify_message` to `escalate_conversation`) need an id that only exists
+once the comments were read, so a plan can never name one. The engine still runs them for the inbox, for approvals
+and for runs planned earlier. A plain "reply to the comments on my last post" plans the single `reply_to_comments`
+step without a model call. That shortcut is taken only when the ask reads as an order ("reply to...", "can you
+answer...", "draft replies...") and every word of it is on a short list of plain reply words; a reply ask with
+anything else in it ("in Hindi", a typo, "an older post") is planned by the model. An ask to make something about
+replying ("write a post about replying to comments"), a question or a statement about it ("I will reply to the
+comments"), another job on the comments (hide, delete, translate) and standing work ("always reply") are not reply
+asks at all: they go to the model. "Stop replying to comments" and the usual other ways of saying no replies plan
+nothing: `validatePlan` drops `reply_to_comments` and `monitor_comments` from any plan for such an ask, and the
+creator is told where the switch is in Agent settings. Every community tool
+that reads, drafts or sends follows the accounts and platforms in the agent settings, the one-item tools included;
+`mark_conversation_status` only changes a status inside Outlly.
 
 ## Analytics
 

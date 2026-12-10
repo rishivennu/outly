@@ -4492,6 +4492,17 @@ html.dark .lnav-pill :focus-visible { outline-color: hsl(var(--lime)); }
 @media (min-width: 1280px) and (max-width: 1535px) {
   html .lnav .nimbus-nav .nimbus-item { padding: 0 10px; gap: 6px; font-size: 13px; }
 }
+/* R1452: an eighth item (Agent). With Resources and Workshops both switched on, the tightened pill is 803px and no
+   longer fits a 1280px row beside the other two pills. With eight items the row grows to 1300px, the icons-only band
+   runs to 1365px and the labels keep the tightened size above it. Seven or fewer items keep the rules above. */
+@media (min-width: 1280px) {
+  html .lnav[data-items="8"] > div { max-width: 1300px; }
+  html .lnav[data-items="8"] .nimbus-nav .nimbus-item { padding: 0 10px; gap: 6px; font-size: 13px; }
+}
+@media (min-width: 1280px) and (max-width: 1365px) {
+  html .lnav[data-items="8"] .nimbus-nav .nimbus-item { padding: 0 13px; }
+  html .lnav[data-items="8"] .nimbus-nav .nimbus-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* The phone drawer (Radix Dialog): a glass card hanging under the pills over a dimmed page. Radix keeps it mounted
    while the exit plays (it waits for animationend). */
 .lnav-dim { background: hsl(var(--background) / .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }

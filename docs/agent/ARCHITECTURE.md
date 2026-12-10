@@ -110,8 +110,14 @@ a new version and marks the old one superseded. Rejecting skips the step and eve
 
 `suggest` drafts only. `approval` drafts and asks. `autopilot` sends on its own only when every gate in
 [SAFETY.md](SAFETY.md) passes; everything else is drafted or escalated. There is no global sweep over all accounts:
-comments and messages are read when the creator presses Sync in the Agent inbox, or by a `monitor_comments` step of
-a run (every 15 minutes for up to 72 hours, at most 5 posts per tick).
+comments and messages are read when the creator presses Sync in the Agent inbox, by a `reply_to_comments` step (the
+newest post, once), or by a `monitor_comments` step of a run (every 15 minutes for up to 72 hours, at most 5 posts
+per tick). All three use the same pass (`syncTargets`), and all of them skip accounts and platforms the agent
+settings leave out (`agentMayUse` in `policy-core.ts`, the rule posting already followed).
+
+A plan never carries a post, comment or message id: `validatePlan` drops `postId` and `targetIds` from a model's
+steps, the per-item reply tools are not offered to the planner, and a plain "reply to the comments on my last post"
+is planned from keywords as the one `reply_to_comments` step (R1451).
 
 ## Data
 

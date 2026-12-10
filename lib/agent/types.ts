@@ -85,6 +85,7 @@ export const TOOL_NAMES = [
   "mark_conversation_status",
   "escalate_conversation",
   "monitor_comments",
+  "reply_to_comments",
   // analytics
   "retrieve_post_analytics",
   "compare_content_performance",

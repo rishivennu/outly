@@ -6,6 +6,7 @@ import { chargeAi, refundAi } from "../../ai-quota";
 import { db } from "../../db";
 import { HttpError } from "../../http";
 import { isCredentialPlatform, PLATFORMS, type Platform } from "../../domain";
+import { agentMayUse } from "../policy-core";
 import type { Availability, Outcome, ToolCtx, ToolResult } from "../types";
 
 /** R1410: what every agent tool shares: inputs, the creator's session for existing services, honest error mapping. */
@@ -112,9 +113,5 @@ export async function chargedAi<T>(ctx: Pick<ToolCtx, "ownerId" | "runId" | "now
 
 /** Accounts the agent may act on for this run: in the actor's scope and in the creator's agent settings. */
 export function allowedAccount(ctx: Pick<ToolCtx, "scope" | "settings">, a: { id: string; platform: string }) {
-  if (ctx.scope && !ctx.scope.includes(a.id)) return false;
-  const p = ctx.settings.permissions;
-  if (p.accounts.length && !p.accounts.includes(a.id)) return false;
-  if (p.platforms.length && !(p.platforms as string[]).includes(a.platform)) return false;
-  return true;
+  return agentMayUse(ctx.scope, ctx.settings.permissions, a); // R1451: one rule, shared with the community pipeline
 }
