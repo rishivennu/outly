@@ -1,0 +1,82 @@
+/* R1450: the moving parts of the Lightswind-derived pieces. Keyframes live here so app/globals.css stays as it is. */
+
+/* Border Beam: a short streak of light that runs once around a card's edge, again and again, while the card is the
+   one at work. Drawn on the border only (the mask keeps the padding box empty). */
+.beam {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid transparent;
+  -webkit-mask: linear-gradient(transparent, transparent), linear-gradient(#000, #000);
+  mask: linear-gradient(transparent, transparent), linear-gradient(#000, #000);
+  -webkit-mask-clip: padding-box, border-box;
+  mask-clip: padding-box, border-box;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.beam > span {
+  position: absolute;
+  aspect-ratio: 1;
+  width: var(--beam-size, 90px);
+  background: linear-gradient(to left, var(--beam-from, #b5ff00), var(--beam-to, #173a24), transparent);
+  offset-path: rect(0 auto auto 0 round var(--beam-size, 90px));
+  offset-distance: 0%;
+  animation: beam var(--beam-dur, 7s) linear infinite;
+}
+@keyframes beam {
+  to {
+    offset-distance: 100%;
+  }
+}
+@supports not (offset-path: rect(0 auto auto 0)) {
+  .beam {
+    display: none;
+  }
+}
+
+/* Shiny Text: a band of light crossing the words. */
+.shine {
+  background-image: linear-gradient(100deg, var(--shine-base, rgba(255, 255, 255, 0.62)) 40%, var(--shine-hi, #fff) 50%, var(--shine-base, rgba(255, 255, 255, 0.62)) 60%);
+  background-size: 220% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine var(--shine-dur, 2.4s) linear infinite;
+}
+@keyframes shine {
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* Typing Text: the caret. */
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: -0.16em;
+  background: currentColor;
+  animation: caret 1s steps(2, start) infinite;
+}
+@keyframes caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beam {
+    display: none;
+  }
+  .shine {
+    animation: none;
+    background: none;
+    color: var(--shine-hi, #fff);
+  }
+  .caret {
+    display: none;
+  }
+}

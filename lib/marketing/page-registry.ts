@@ -2,6 +2,7 @@ import { COMPARE_PAGES, compareUpdated } from "./compare";
 import { GUIDES } from "./guides";
 import { CHANGELOG } from "../changelog";
 import { pageOn, type LandingConfig, type PublicPage as PageSwitch } from "../landing";
+import { AGENT_PAGE } from "./agent-page";
 import { ogKey } from "./meta";
 import { FEATURES_HUB, FEATURE_PAGES, SOLUTION_PAGES, productPagePath, productPagesUpdated, type ProductPage } from "./product-pages";
 
@@ -57,6 +58,8 @@ export const PRODUCT_COPY_UPDATED = "2026-12-04";
 const CORE: PublicPageEntry[] = [
   { path: "/", label: "Home", group: "core", schema: with_("SoftwareApplication", "FAQPage"), note: "What Outlly is, what it does, the plans and the common questions", card: "The Content Growth Engine", updated: PRODUCT_COPY_UPDATED, changefreq: "weekly", priority: 1 },
   { path: FEATURES_HUB.path, label: "Features", group: "core", schema: with_("WebPage", "ItemList", "BreadcrumbList"), note: "Every feature that works today, grouped by what it is for, with the plans it is on and its limits", card: "Everything Outlly does", updated: productPagesUpdated(), changefreq: "monthly", priority: 0.9 },
+  // R1450: the public page about Outlly Agent. A core page, not one of the eight feature pages: it is a showcase with a guided demo.
+  { path: AGENT_PAGE.path, label: AGENT_PAGE.name, group: "core", schema: with_("WebPage", "FAQPage", "BreadcrumbList"), note: AGENT_PAGE.note, card: AGENT_PAGE.card, updated: AGENT_PAGE.updated, changefreq: "monthly", priority: 0.8 },
   { path: "/pricing", label: "Pricing", group: "core", schema: with_("WebPage", "SoftwareApplication", "FAQPage", "BreadcrumbList"), note: "The plans, their current prices and what each one includes", card: "Plans and pricing", changefreq: "weekly", priority: 0.9 },
   { path: "/integrations", label: "Integrations", group: "core", schema: with_("WebPage", "FAQPage", "BreadcrumbList"), note: "The platforms Outlly publishes to, what each one needs and how a connection works", card: "Platforms Outlly publishes to", changefreq: "weekly", priority: 0.8 },
 ];
