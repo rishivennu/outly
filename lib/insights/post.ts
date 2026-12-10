@@ -6,7 +6,10 @@ import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { liveAccount } from "../live/account";
 import { asPublisherError, httpFailure, PublisherError } from "../social/types";
 import type { AccountContext } from "../social/types";
+import { blueskyPostNumbers } from "../social/bluesky";
+import { credentialPlatformUsable } from "../social/keys";
 import { engagementNote, engagementRate, type MetricKey, type PostInsights, type TargetInsights } from "./post-core";
+import { X_CAN, xNumbersConfig, xTargetInsights } from "./x-numbers";
 
 /**
  * 1088: live numbers for ONE post, per destination, straight from the platform APIs.
@@ -19,7 +22,8 @@ export const REFRESH_MIN_AGE_MS = 30_000; // a manual refresh younger than this 
 const SNAPSHOT_EVERY_MS = 30 * 60_000;
 const T = () => AbortSignal.timeout(10_000);
 
-const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok"];
+// R1432: X only while the admin switch "X post numbers" is on (lib/insights/x-numbers.ts).
+const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x"];
 
 /** Per platform, what its API can ever give for a single video. Used to label the rest "not available". */
 export const CAN: Record<string, MetricKey[]> = {
@@ -28,6 +32,8 @@ export const CAN: Record<string, MetricKey[]> = {
   facebook: ["views", "reach", "likes", "comments", "avgWatchSec", "watchTimeMin", "engagementRate"],
   threads: ["views", "likes", "comments", "shares", "engagementRate"],
   tiktok: ["views", "likes", "comments", "shares", "engagementRate"],
+  bluesky: ["likes", "comments", "shares"],
+  x: X_CAN,
 };
 const ALL: MetricKey[] = ["views", "reach", "impressions", "likes", "comments", "shares", "saves", "engagementRate", "watchTimeMin", "avgWatchSec"];
 
@@ -244,7 +250,17 @@ async function tiktok(acct: AccountContext, videoId: string): Promise<Fetched> {
   return { metrics: m, notes: [engagementNote(m, "views"), "TikTok does not report reach, saves or watch time for a video."].filter((x): x is string => !!x) };
 }
 
-const FETCH: Partial<Record<Platform, (a: AccountContext, id: string) => Promise<Fetched>>> = { instagram, youtube, facebook, threads, tiktok };
+/* ------------------------------------------------------------ Bluesky */
+
+/** R1426: the public AppView's counts. Replies are its comments; reposts and quotes together are its shares. */
+async function bluesky(_acct: AccountContext, uri: string): Promise<Fetched> {
+  const n = (await blueskyPostNumbers([uri])).get(uri);
+  // getPosts leaves out a post that no longer exists.
+  if (!n) throw Object.assign(new Error("bluesky post not returned"), { gone: true });
+  return { metrics: { likes: n.likes, comments: n.replies, shares: n.reposts + n.quotes }, notes: ["Bluesky does not report views, reach or saves for a post."] };
+}
+
+const FETCH: Partial<Record<Platform, (a: AccountContext, id: string) => Promise<Fetched>>> = { instagram, youtube, facebook, threads, tiktok, bluesky };
 
 /* ------------------------------------------------------------ one destination */
 
@@ -257,7 +273,7 @@ async function loadTargets(userId: string, postId: string) {
 }
 
 /** Live numbers for ONE destination, or the reason there are none. The only place a platform is called. */
-export async function targetInsights(t: Row): Promise<TargetInsights> {
+export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): Promise<TargetInsights> {
   const platform = t.platform as Platform;
   const name = isPlatform(platform) ? PLATFORM_META[platform].name : t.platform;
   const base: TargetInsights = {
@@ -277,12 +293,18 @@ export async function targetInsights(t: Row): Promise<TargetInsights> {
   if (t.removeMode === "deleted") return { ...base, status: "removed", message: `Deleted from ${name}. Its numbers went with it.` };
   if (t.practice) return { ...base, status: "practice", message: "Practice post: it never reached a real platform, so there are no live numbers." };
   const run = FETCH[platform];
-  if (!run || !SUPPORTED.includes(platform)) return { ...base, status: "unavailable", message: `Outlly can't read per-post analytics from ${name} yet. Open the post on ${name} to see them.` };
+  // X has no live fetcher: every read is billed, so xTargetInsights below rations them.
+  const xOff = platform === "x" && !(await xNumbersConfig()).enabled;
+  if ((!run && platform !== "x") || !SUPPORTED.includes(platform) || xOff) return { ...base, status: "unavailable", message: `Outlly can't read per-post analytics from ${name} yet. Open the post on ${name} to see them.` };
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") return { ...base, status: "error", code: "NOT_CONNECTED", message: `Reconnect ${name} in Accounts to see this post's numbers.` };
+  // R1426/R1427: switched off: no call, no error, so the sync and reconcile pass over it quietly.
+  if (!(await credentialPlatformUsable(platform, acct.userId))) return { ...base, status: "unavailable", message: `${name} is switched off on Outlly right now, so there are no live numbers.` };
+  // Every X read is billed: the sheet shows stored numbers and reads X itself at most once a day per post.
+  if (platform === "x") return xTargetInsights(t, base, opts);
   try {
     const ctx = await liveAccount(acct);
-    const { metrics, notes } = await run(ctx, t.platformPostId);
+    const { metrics, notes } = await run!(ctx, t.platformPostId);
     const can = CAN[platform] ?? [];
     const unavailable = ALL.filter((k) => metrics[k] === undefined);
     return { ...base, status: "live", metrics, notes, unavailable, fetchedAt: new Date().toISOString(), supported: can };
@@ -311,18 +333,22 @@ export async function targetInsights(t: Row): Promise<TargetInsights> {
  * Exported since 1140: the background sync writes history the same way, so there is one definition of
  * "what a stored delta means" whether the numbers came from a popup or from the sweeper.
  */
-export async function snapshotTarget(r: TargetInsights) {
+export async function snapshotTarget(r: TargetInsights, opts: { always?: boolean } = {}) {
   if (r.status !== "live") return;
   // 1140: saves ride along. Only Instagram reports them, so everywhere else the delta stays 0.
   const keys = ["views", "likes", "comments", "shares", "saves"] as const;
   if (!keys.some((k) => r.metrics[k] !== undefined)) return;
   const last = await db.targetMetric.findFirst({ where: { targetId: r.targetId }, orderBy: { capturedAt: "desc" }, select: { capturedAt: true } });
-  if (last && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
+  // R1432: `always` for a billed X read: numbers that were just paid for are never dropped by the 30 minute rule.
+  if (last && !opts.always && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
   const sum = await db.targetMetric.aggregate({ where: { targetId: r.targetId }, _sum: { views: true, likes: true, comments: true, shares: true, saves: true } });
   const delta = Object.fromEntries(keys.map((k) => [k, Math.round((r.metrics[k] ?? 0) - (sum._sum[k] ?? 0))])) as Record<(typeof keys)[number], number>;
   // Signed: when a platform corrects a count downwards (removed spam views), the stored total follows it.
   // Metrics this answer didn't include stay as they are rather than dropping to zero.
   for (const k of keys) if (r.metrics[k] === undefined) delta[k] = 0;
+  // R1432: X never stores a negative increment (readers that take one row would show negative views). The stored
+  // total then stays at the highest count X sent until X passes it again.
+  if (r.platform === "x") for (const k of keys) delta[k] = Math.max(0, delta[k]);
   if (last && !keys.some((k) => delta[k] !== 0)) return;
   await db.targetMetric.create({ data: { targetId: r.targetId, ...delta } });
   // 1118: passed 1K / 10K / 100K / 1M views on this platform since the last snapshot (each one notified once).
@@ -335,17 +361,17 @@ const key = (userId: string, postId: string) => `insights:${userId}:${postId}`;
 export async function postInsights(userId: string, postId: string, opts: { fresh?: boolean } = {}): Promise<PostInsights & { cached: boolean }> {
   const k = key(userId, postId);
   let hit = true;
-  const load = async (): Promise<PostInsights> => {
+  const load = async (refresh: boolean): Promise<PostInsights> => {
     hit = false;
     const targets = await loadTargets(userId, postId);
-    const results = await Promise.all(targets.map(targetInsights));
+    const results = await Promise.all(targets.map((t) => targetInsights(t, { refresh })));
     await Promise.all(results.map((r) => snapshotTarget(r).catch((e) => console.warn(`[insights] snapshot ${r.targetId}: ${(e as Error).message}`))));
     return { postId, fetchedAt: new Date().toISOString(), targets: results };
   };
-  let v = await cached(k, INSIGHTS_TTL_MS, load);
+  let v = await cached(k, INSIGHTS_TTL_MS, () => load(!!opts.fresh));
   // A refresh fetches again only when what we hold is older than 30 s: double clicks and several tabs share one call.
   if (opts.fresh && hit && Date.now() - Date.parse(v.fetchedAt) >= REFRESH_MIN_AGE_MS) {
-    v = await cached(k, 0, load);
+    v = await cached(k, 0, () => load(true));
   }
   return { ...v, cached: hit };
 }

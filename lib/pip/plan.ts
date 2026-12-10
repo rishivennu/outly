@@ -37,7 +37,7 @@ const CLIP_STATE = /\b(jobs?|running|ready|rendered|waiting|in review|queued?|do
 /** True for a question about what the clipper accepts or produces (help), never for one about the creator's queue. */
 export const clipperLimitQuestion = (t: string) => CLIPPER_NAMED.test(t) && CLIPPER_LIMIT.test(t) && !CLIP_STATE.test(t);
 /** "Instagram vs YouTube this month": a comparison with no "my". A how-to ("how do I post to Instagram and YouTube?") still isn't. */
-const PAIR = /\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter)\b.*\b(vs\.?|versus|and|or|with)\b.*\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter)\b/i;
+const PAIR = /\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter|bluesky|telegram)\b.*\b(vs\.?|versus|and|or|with)\b.*\b(instagram|youtube|tiktok|facebook|linkedin|threads|twitter|bluesky|telegram)\b/i;
 /** "Why did my post fail?" / "why was I charged twice?" are help questions, not performance analysis. */
 const TROUBLE = /\b(fail\w*|errors?|declined|rejected|stuck|bounced|didn'?t (post|publish|go|upload|work|send)|won'?t|can'?t|cannot|not (posting|publishing|uploading|working)|charged|refunds?|payments?|invoices?|billing)\b/i;
 const ACTION = /\b(cancel|upgrade|downgrade|change|switch|delete|remove|edit|connect|disconnect|reset|refund me|get a refund|want a refund|request a refund|pause|resume|reschedule|retry|publish now|post this(?! (week|month|year|quarter|morning|evening|weekend))|post it)\b/i;
@@ -75,6 +75,8 @@ const PLATFORM_WORDS: [RegExp, string][] = [
   [/\bthreads\b/i, "threads"],
   [/\b(facebook|fb)\b/i, "facebook"],
   [/\blinkedin\b/i, "linkedin"],
+  [/\b(bluesky|bsky)\b/i, "bluesky"],
+  [/\btelegram\b/i, "telegram"],
 ];
 const platformOf = (t: string) => PLATFORM_WORDS.find(([re]) => re.test(t))?.[1] ?? null;
 const platformsIn = (t: string) => PLATFORM_WORDS.filter(([re]) => re.test(t)).length;

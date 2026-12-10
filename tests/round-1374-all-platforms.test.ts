@@ -46,7 +46,8 @@ const text = (html: string) =>
   html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const groupsOf = (html: string) =>
   [...html.matchAll(/data-group="([a-z-]+)"[\s\S]*?<\/ul>/g)].map((m) => ({ status: m[1], ids: [...m[0].matchAll(/<li id="([a-z]+)"/g)].map((x) => x[1]) }));
-const ALL7 = [...PLATFORMS] as Platform[];
+// R1426/R1427: Bluesky and Telegram ship switched off and are not part of the seven this round is about.
+const ALL7 = PLATFORMS.filter((p) => p !== "bluesky" && p !== "telegram") as Platform[];
 const SIX = ALL7.filter((p) => p !== "tiktok");
 const NAME = Object.fromEntries(product.INTEGRATIONS.map((i) => [i.platform, i.name])) as Record<Platform, string>;
 const and = (xs: string[]) => `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;

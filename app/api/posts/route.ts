@@ -4,6 +4,7 @@ import { json, route } from "@/lib/http";
 import { postView } from "@/lib/services";
 import { postFilter } from "@/lib/profiles";
 import { savePost } from "@/lib/posts/compose";
+import { nativeClient } from "@/lib/native-client";
 
 export const dynamic = "force-dynamic";
 
@@ -41,4 +42,4 @@ export const GET = route(async (req, { user }) => {
 });
 
 /** Create or update a draft. Content is saved; nothing is sent until /launch with confirmed=true. R1424: lib/posts/compose.ts. */
-export const POST = route(async (req, { user }) => json(await savePost(user, await req.json())));
+export const POST = route(async (req, { user }) => json(await savePost(user, await req.json(), { native: nativeClient(req) })));

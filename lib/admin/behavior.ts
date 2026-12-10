@@ -115,7 +115,7 @@ export function computeBehavior(input: BehaviorInput, days: number, now = new Da
   const steps: [string, string, Set<string> | null][] = [
     ["signup", "Signed up", null],
     ["connect", "Connected a platform", connected],
-    ["upload", "Uploaded a video", uploaded],
+    ["upload", "Uploaded a file or wrote a text post", uploaded],
     ["post", "Created a post", created],
     ["publish", "Published", published],
     ["paid", "Paying", new Set(paidSet.keys())],
@@ -290,11 +290,12 @@ async function load(days: number): Promise<BehaviorInput> {
   const rangeStart = subDays(now, days);
   // 1166: the waitlist stage and the funnel's range cohort start at midnight UTC of the range's first day.
   const rangeDay0 = new Date(dayKey(subDays(now, days - 1)) + "T00:00:00Z");
-  const [users, activity, accounts, media, postCounts, firstPublish, posts, targets, subs, publishers, waitlist] = await Promise.all([
+  const [users, activity, accounts, media, texters, postCounts, firstPublish, posts, targets, subs, publishers, waitlist] = await Promise.all([
     db.user.findMany({ select: { id: true, name: true, email: true, createdAt: true, lastActiveAt: true, weeklyReport: true } }),
     db.userActivityDay.findMany({ where: { day: { gte: dayKey(since) } }, select: { userId: true, day: true } }),
     db.socialAccount.findMany({ select: { userId: true, platform: true, status: true } }),
     db.media.groupBy({ by: ["userId"], _count: true }),
+    db.post.groupBy({ by: ["userId"], where: { format: "text" }, _count: true }),
     db.post.groupBy({ by: ["userId", "status"], _count: true }),
     db.post.groupBy({ by: ["userId"], _min: { publishedAt: true }, where: { publishedAt: { not: null } } }),
     db.post.findMany({ where: { OR: [{ createdAt: { gte: rangeStart } }, { publishedAt: { gte: rangeStart } }] }, select: { userId: true, status: true, createdAt: true, publishedAt: true, scheduledAt: true, requireApproval: true } }),
@@ -307,7 +308,8 @@ async function load(days: number): Promise<BehaviorInput> {
     users,
     activity,
     accounts,
-    mediaUsers: media.map((m) => m.userId),
+    // R1425: a text post has no file, so whoever wrote one has done the upload step too.
+    mediaUsers: [...new Set([...media, ...texters].map((m) => m.userId))],
     postCounts: postCounts.map((p) => ({ userId: p.userId, status: p.status, count: p._count })),
     firstPublish: firstPublish.filter((f) => f._min.publishedAt).map((f) => ({ userId: f.userId, at: f._min.publishedAt! })),
     posts,

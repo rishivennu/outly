@@ -8,6 +8,7 @@ import { saveWatchdogConfig, watchdogConfig, WatchdogConfig } from "@/lib/health
 import { adminDevices, webPushToAdmins } from "@/lib/health/admin-push";
 import { MONITORED } from "@/lib/health/registry";
 import { vapidKeys } from "@/lib/push/vapid";
+import { xNumbersStatus } from "@/lib/insights/x-numbers";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
  */
 export const GET = adminRoute("health", async (req, { admin }) => {
   const range = req.nextUrl.searchParams.get("range") ?? "24h";
-  const [overview, devices, cfg, vapid] = await Promise.all([healthOverview(new Date(), range), adminDevices(admin.id), watchdogConfig(), vapidKeys().catch(() => null)]);
+  const [overview, devices, cfg, vapid, xNumbers] = await Promise.all([healthOverview(new Date(), range), adminDevices(admin.id), watchdogConfig(), vapidKeys().catch(() => null), xNumbersStatus().catch(() => null)]);
   return json({
     ...overview,
     role: admin.role,
@@ -27,6 +28,8 @@ export const GET = adminRoute("health", async (req, { admin }) => {
     // The editable settings, super admins only (the overview already carries the masked email for everyone).
     config: admin.role === "super" ? cfg : null,
     intervalsDefault: Object.fromEntries(MONITORED.map((s) => [s.id, s.intervalSec])),
+    // R1432: only while the "X post numbers" switch is on.
+    ...(xNumbers ? { xNumbers } : {}),
   });
 });
 

@@ -4,6 +4,7 @@ import type { Lift, Level } from "./profile-core";
 import { LEVEL_LABEL, LIFT_MIN_EACH, LIFT_MIN_PCT } from "./profile-core";
 import type { ModelState } from "./model/predict";
 import { FORMAT_LABEL, type PostFormat } from "../formats";
+import { formatNoun } from "./format-words";
 import { PLATFORM_META, type Platform } from "../domain";
 
 /**
@@ -108,11 +109,11 @@ function formatDraft(state: ModelState, window: PersonalInput["window"]): Recomm
   const gap = Math.round(((best.predicted - next.predicted) / next.predicted) * 100);
   if (gap < FORMAT_GAP_PCT) return null;
   const name = platformName(state.platform);
-  const bf = formatName(best.format).toLowerCase();
-  const nf = formatName(next.format).toLowerCase();
+  const bf = formatNoun(best.format);
+  const nf = formatNoun(next.format);
   const title = `Make your next ${name} post a ${bf}`;
   const concept = `On ${name}, a typical ${bf} of yours is heading for ${num("views", best.predicted)} views, a ${nf} for ${num("views", next.predicted)}. Put the next idea into a ${bf}.`;
-  const why = `Your own baselines, ${window.label}: ${plural(best.n, `measured ${bf} post`)} against ${plural(next.n, `measured ${nf} post`)}, ${gap}% apart. An estimate from your history, not a promise.`;
+  const why = `Your own baselines, ${window.label}: ${plural(best.n, `measured ${formatName(best.format).toLowerCase()} post`)} against ${plural(next.n, `measured ${formatName(next.format).toLowerCase()} post`)}, ${gap}% apart. An estimate from your history, not a promise.`;
   const evidence: Evidence = { metric: "views", value: best.predicted, baseline: next.predicted, unit: "count", lift: gap, n: best.n, baselineN: next.n, period: window.label };
   return {
     id: personalId("format", best.format, state.platform),

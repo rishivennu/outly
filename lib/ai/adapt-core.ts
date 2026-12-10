@@ -5,7 +5,7 @@
  * ("Use my text as is", and the fallback when every model is busy). Nothing here adds a fact, a number,
  * a promise or an event the creator did not write.
  */
-import { PLATFORM_META, type Platform } from "@/lib/domain";
+import { PLATFORM_META, platformCut, platformLength, type Platform } from "@/lib/domain";
 import { composedCopy } from "@/lib/client/checks";
 import { DEFAULT_RULES, type EngineRules } from "@/lib/ai/caption-engine";
 import type { PlatformCopy } from "@/components/create/types";
@@ -119,11 +119,11 @@ export function firstSentence(text: string, max = 120) {
   return fit(one, max);
 }
 
-/** Cut on a word, never mid-word, with an ellipsis only when something was cut. */
-export function fit(s: string, max: number) {
+/** Cut on a word, never mid-word, with an ellipsis only when something was cut. With a platform, `max` is in its count. */
+export function fit(s: string, max: number, p?: Platform) {
   const t = s.trim();
-  if (t.length <= max) return t;
-  const c = t.slice(0, Math.max(1, max - 1));
+  if ((p ? platformLength(p, t) : t.length) <= max) return t;
+  const c = p ? platformCut(p, t, Math.max(1, max - 1)) : t.slice(0, Math.max(1, max - 1));
   const sp = c.lastIndexOf(" ");
   return (sp > max * 0.6 ? c.slice(0, sp) : c).replace(/[\s,;:.-]+$/, "") + "…";
 }
@@ -215,10 +215,10 @@ const NAME = (p: Platform) => PLATFORM_META[p].name;
 function inLimit(p: Platform, c: PlatformCopy): PlatformCopy {
   const lim = PLATFORM_META[p].captionLimit;
   const d = { caption: c.caption, description: c.description ?? "", hashtags: c.hashtags };
-  const over = composedCopy(p, d).length - lim;
+  const over = platformLength(p, composedCopy(p, d)) - lim;
   if (over <= 0) return c;
   if (p === "youtube") return { ...c, description: fit(c.description ?? "", Math.max(0, (c.description ?? "").length - over - 1)) };
-  return { ...c, caption: fit(c.caption, Math.max(0, c.caption.length - over - 1)) };
+  return { ...c, caption: fit(c.caption, Math.max(0, platformLength(p, c.caption) - over - 1), p) };
 }
 
 /**

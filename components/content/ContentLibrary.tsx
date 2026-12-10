@@ -7,6 +7,7 @@ import { ListChecks, Loader2, Plus, RefreshCw, Search, Trash2, X } from "lucide-
 import { Button } from "@/components/ui/button";
 import { Icon3D, type IconName } from "@/components/brand/Icon3D";
 import { Thumb } from "@/components/shared/Thumb";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { CardWall } from "@/components/shared/CardWall";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
@@ -348,7 +349,7 @@ export function ContentLibrary({
         <p className="glass relative mt-4 inline-flex rounded-full px-4 py-1.5 text-sm text-muted-foreground">
           {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
         </p>
-        {posts.length >= 4 && <CardWall images={posts.map((p) => p.media.thumbnailUrl)} className="mt-4 hidden sm:flex" height={330} />}
+        {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} className="mt-4 hidden sm:flex" height={330} />}
         <div className={cn("relative flex justify-center", posts.length >= 4 ? "mt-8 sm:-mt-10" : "mt-8")}>
           <Button asChild variant="lime" size="lg">
             <Link href="/create">
@@ -455,11 +456,15 @@ export function ContentLibrary({
                   className="group block w-full text-left"
                   aria-label={`${p.title ?? "Untitled"}, ${p.status}. ${hasLive(p) ? "Open analytics" : "Open details"}`}
                 >
-                  <div className={cn("relative aspect-[9/16] overflow-hidden rounded-[24px] hairline transition duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_30px_60px_-30px_hsl(var(--energy-b)/0.6)]", selected.has(p.id) && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}>
-                    <Thumb src={p.media.thumbnailUrl} video={p.media.kind === "image" ? null : p.media.url} alt="" className="absolute inset-0" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/30" />
+                  <div className={cn("relative aspect-[9/16] overflow-hidden rounded-[24px] hairline transition", p.format === "text" && "bg-muted", "duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_30px_60px_-30px_hsl(var(--energy-b)/0.6)]", selected.has(p.id) && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}>
+                    {p.format === "text" ? (
+                      <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-[3.6rem]" />
+                    ) : (
+                      <Thumb src={p.media?.thumbnailUrl ?? null} video={!p.media || p.media.kind === "image" ? null : p.media.url} alt="" className="absolute inset-0" />
+                    )}
+                    <div className={cn("absolute inset-0 bg-gradient-to-t", p.format === "text" ? "from-black/85 via-black/25 to-transparent" : "from-black/85 via-black/10 to-black/30")} />
                     <StatusBadge status={LIFECYCLE_TABS.includes(cycle(p)) || cycle(p) === "unavailable" ? cycle(p) : p.status} className={cn("absolute left-3", picking ? "top-[3.6rem]" : "top-3")} />
-                    {p.media.duration ? <span className={cn("tabular absolute right-3 rounded-full bg-black/50 px-2 py-0.5 text-xs text-white backdrop-blur", isFailedPost(p) ? "top-[3.6rem]" : "top-3")}>{formatDuration(p.media.duration)}</span> : null}
+                    {p.media?.duration ? <span className={cn("tabular absolute right-3 rounded-full bg-black/50 px-2 py-0.5 text-xs text-white backdrop-blur", isFailedPost(p) ? "top-[3.6rem]" : "top-3")}>{formatDuration(p.media.duration)}</span> : null}
                     <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
                       <p className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.title ?? "Untitled idea"}</p>
                       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-white/80">

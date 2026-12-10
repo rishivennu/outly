@@ -167,7 +167,7 @@ type Art = "creator" | "growing" | "established" | "relax" | "cheers" | "reviewi
 const art = (f: string) => `${appUrl()}/brand/email/daily/${f}`;
 
 /** Platform ids arrive lower-case ("youtube"); emails show the brand spelling. Unknown ids pass through escaped. */
-const PLATFORM: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", x: "X", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads" };
+const PLATFORM: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", x: "X", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", bluesky: "Bluesky", telegram: "Telegram" };
 const platformName = (id: string) => PLATFORM[id.toLowerCase()] ?? esc(id);
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

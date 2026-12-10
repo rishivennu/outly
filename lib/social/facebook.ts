@@ -1,4 +1,4 @@
-import { commonMediaChecks, httpFailure, PublisherError, type AccountContext, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { newState } from "./oauth";
 import { creds, dmsOn } from "./keys";
 
@@ -21,6 +21,8 @@ type FbPage = { id: string; name: string; access_token: string; picture?: { data
 const PHOTOS = "fbphotos:";
 /** Checkpoint while the photos are going up, so a crash resumes at the next one instead of uploading them again. */
 const PHOTOS_SESSION = "session:fbphotos:";
+// R1425: a text post is one POST /{page}/feed with the message alone. Nothing goes up first, so its ref is made here.
+const TEXT = "fbtext:";
 const permalink = (u?: string) => (u ? (u.startsWith("http") ? u : `https://www.facebook.com${u}`) : undefined);
 const messageOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
 
@@ -96,6 +98,7 @@ export class FacebookPublisher implements SocialPublisher {
 
   async upload(ctx: PublishContext) {
     const format = ctx.format ?? "video";
+    if (format === "text") return textRef(TEXT, messageOf(ctx));
     if (format === "photo" || format === "carousel") return this.photos(ctx);
     if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
     const page = ctx.account.platformUserId;
@@ -103,7 +106,7 @@ export class FacebookPublisher implements SocialPublisher {
     const start = await fetch(`${GRAPH}/${page}/video_reels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ upload_phase: "start", access_token: tok }) });
     if (!start.ok) throw await httpFailure(start, "facebook reels start");
     const { video_id } = (await start.json()) as { video_id: string };
-    const up = await fetch(`https://rupload.facebook.com/video-upload/${V}/${video_id}`, { method: "POST", headers: { authorization: `OAuth ${tok}`, file_url: await ctx.media.publicUrl() } });
+    const up = await fetch(`https://rupload.facebook.com/video-upload/${V}/${video_id}`, { method: "POST", headers: { authorization: `OAuth ${tok}`, file_url: await mainMedia(ctx).publicUrl() } });
     if (!up.ok) throw await httpFailure(up, "facebook reels upload");
     await ctx.checkpoint?.(video_id);
     return video_id;
@@ -111,7 +114,7 @@ export class FacebookPublisher implements SocialPublisher {
 
   /** R1408: every photo up as an unpublished Page photo, in order. Alt text goes with it when the creator wrote one. */
   private async photos(ctx: PublishContext) {
-    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const items = ctx.format === "photo" ? [mainMedia(ctx)] : (ctx.items ?? [mainMedia(ctx)]);
     const done = ctx.resumeRef?.startsWith(PHOTOS_SESSION) ? ctx.resumeRef.slice(PHOTOS_SESSION.length).split(",").filter(Boolean) : [];
     for (let i = done.length; i < items.length; i++) {
       const s = items[i];
@@ -145,11 +148,49 @@ export class FacebookPublisher implements SocialPublisher {
     return { state: "published", platformPostId: id, url: permalink(link.permalink_url) ?? `https://www.facebook.com/${id}` };
   }
 
+  /** R1425: the Page post with the words alone. */
+  private async textPost(ctx: PublishContext): Promise<RemoteState> {
+    const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/feed`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: messageOf(ctx), access_token: ctx.account.accessToken }),
+    });
+    if (!r.ok) {
+      const e = await httpFailure(r, "facebook create text post");
+      // R1425: code 506, Graph API error table: "Duplicate posts cannot be published consecutively". The worker looks
+      // for the post first; these words are for when it finds none of this post's own.
+      if (e.code === "DUPLICATE") throw new PublisherError("DUPLICATE", e.message, `Facebook turned this down because the Page's last post has the same words, and it won't take the same words twice in a row. Change the text, then send it again.\n\n${e.technical ?? ""}`, false);
+      throw e;
+    }
+    const id = ((await r.json()) as { id: string }).id;
+    const link: { permalink_url?: string } = await fetch(`${GRAPH}/${id}?fields=permalink_url&access_token=${ctx.account.accessToken}`)
+      .then((x) => (x.ok ? (x.json() as Promise<{ permalink_url?: string }>) : {}))
+      .catch(() => ({}));
+    return { state: "published", platformPostId: id, url: permalink(link.permalink_url) ?? `https://www.facebook.com/${id}` };
+  }
+
+  /** R1425: a Page post with these words made since `since` (published_posts, pages_read_engagement). */
+  private async findText(ctx: PublishContext, since: Date) {
+    const q = new URLSearchParams({ fields: "id,permalink_url,message,created_time", since: String(Math.floor(since.getTime() / 1000)), limit: "25", access_token: ctx.account.accessToken });
+    const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/published_posts?${q}`);
+    if (!r.ok) {
+      const e = await httpFailure(r, "facebook posts lookup");
+      // A Page connected without pages_read_engagement (code 283, or 200 for a missing permission) can't be read:
+      // that says nothing about the post, so the creator is told to check the Page, not to reconnect.
+      if ((r.status === 400 || r.status === 403) && /"code"\s*:\s*(283|200)\b/.test(e.technical ?? "")) return null;
+      throw e;
+    }
+    const j = (await r.json()) as { data?: { id: string; permalink_url?: string; message?: string; created_time?: string }[] };
+    const hit = (j.data ?? []).find((p) => sameText(messageOf(ctx), p.message) && !!p.created_time && Date.parse(p.created_time) >= since.getTime());
+    return hit ? { platformPostId: hit.id, url: permalink(hit.permalink_url) } : null;
+  }
+
   /**
    * R1408: a photo post made from these photos since we asked, the proof a lost answer went out. Video posts have no
    * lookup (null), as before.
    */
   async findExisting(ctx: PublishContext, hint: { since: Date; uploadRef?: string | null }) {
+    if (hint.uploadRef?.startsWith(TEXT)) return this.findText(ctx, hint.since);
     if (!hint.uploadRef?.startsWith(PHOTOS)) return null;
     const ids = new Set(hint.uploadRef.slice(PHOTOS.length).split(",").filter(Boolean));
     type Att = { target?: { id?: string }; subattachments?: { data?: { target?: { id?: string } }[] } };
@@ -162,6 +203,9 @@ export class FacebookPublisher implements SocialPublisher {
   }
 
   async publish(ctx: PublishContext, videoId: string): Promise<RemoteState> {
+    // R1425: after a lost answer the worker's lookup is the last word. Facebook refuses the same words only twice in a
+    // row (code 506), not a repeat of an older post, so sending again could post twice.
+    if (videoId.startsWith(TEXT)) return ctx.publishUnconfirmed ? notConfirmed("Facebook", "Page") : this.textPost(ctx);
     if (videoId.startsWith(PHOTOS)) return this.photoPost(ctx, videoId);
     const description = messageOf(ctx);
     const r = await fetch(`${GRAPH}/${ctx.account.platformUserId}/video_reels`, {
@@ -177,7 +221,12 @@ export class FacebookPublisher implements SocialPublisher {
     if (videoId.startsWith(PHOTOS)) {
       // Only reached when a publish lost its answer: look for the post, and never make it a second time from here.
       const hit = await this.findExisting(ctx, { since: new Date(Date.now() - 24 * 3600_000), uploadRef: videoId });
-      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : { state: "failed", code: "UNKNOWN", message: "Facebook didn't confirm the post. Check your Page before you send it again." };
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : notConfirmed("Facebook", "Page");
+    }
+    if (videoId.startsWith(TEXT)) {
+      // R1425: the same for text, looking only from the first publish request on, so older posts with the same words never count.
+      const hit = await this.findText(ctx, textSince(ctx));
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : notConfirmed("Facebook", "Page");
     }
     const r = await fetch(`${GRAPH}/${videoId}?fields=status,permalink_url&access_token=${ctx.account.accessToken}`);
     if (!r.ok) throw await httpFailure(r, "facebook video status");

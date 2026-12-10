@@ -1,5 +1,6 @@
-import type { Post, PostMedia, PostTarget } from "@prisma/client";
+import type { Media, Post, PostMedia, PostTarget } from "@prisma/client";
 import { PLATFORMS, type Platform, type PostStatus } from "./domain";
+import { viewOptions } from "./target-options";
 
 /*
  * R1424: the shapes the public API and the webhooks send. Pure and stable on purpose: they are a contract with code
@@ -20,6 +21,8 @@ export function apiTarget(t: PostTarget) {
     description: t.description,
     hashtags: t.hashtags,
     firstComment: t.firstComment,
+    /** R1438: the choices that differ from the platform's defaults ({} when none), null for a platform without options. */
+    options: viewOptions(t.platform, t.options),
     url: t.platformUrl,
     platformPostId: t.platformPostId,
     publishedAt: iso(t.publishedAt),
@@ -44,6 +47,28 @@ export function apiPost(p: Post & { targets: PostTarget[]; items?: PostMedia[] }
   };
 }
 export type ApiPost = ReturnType<typeof apiPost>;
+
+/** R1431: what a "schedule": "queue" booking answers next to the post: the slot it got, and the zone slots are read in. */
+export type QueueAnswer = { at: string; timezone: string };
+export const apiQueue = (q: QueueAnswer): QueueAnswer => ({ at: q.at, timezone: q.timezone });
+
+/** R1433: one library file. `status` is uploading, processing, ready or failed: a file can go in a post once it is ready. */
+export function apiMedia(m: Media) {
+  return {
+    id: m.id,
+    name: m.originalFilename,
+    kind: m.mimeType.startsWith("image/") ? ("image" as const) : ("video" as const),
+    mimeType: m.mimeType,
+    bytes: Number(m.sizeBytes ?? m.size),
+    status: m.status === "uploaded" ? "ready" : m.status,
+    duration: m.duration,
+    width: m.width,
+    height: m.height,
+    createdAt: m.createdAt.toISOString(),
+    inTrash: m.deletedAt != null,
+  };
+}
+export type ApiMedia = ReturnType<typeof apiMedia>;
 
 /** Stable lower-case error codes: the app's own code when it has one, else one named for the status. */
 const BY_STATUS: Record<number, string> = { 400: "bad_request", 401: "unauthorized", 402: "plan_limit", 403: "forbidden", 404: "not_found", 409: "conflict", 413: "too_large", 422: "unprocessable", 429: "rate_limited", 503: "unavailable" };

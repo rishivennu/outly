@@ -342,9 +342,11 @@ const FEED_LOOK: Partial<Record<Platform, { card: string; muted: string; tag: st
   threads: { card: "bg-background text-foreground", muted: "text-muted-foreground", tag: "text-[#0095f6]", action: ["Like", "Reply", "Repost", "Share"] },
   facebook: { card: "bg-background text-foreground", muted: "text-muted-foreground", tag: "text-[#1877f2]", action: ["Like", "Comment", "Share"] },
   linkedin: { card: "bg-background text-foreground", muted: "text-muted-foreground", tag: "text-[#0a66c2] font-semibold", action: ["Like", "Comment", "Repost", "Send"] },
+  bluesky: { card: "bg-background text-foreground", muted: "text-muted-foreground", tag: "text-[hsl(var(--bluesky))]", action: ["Reply", "Repost", "Like"] },
+  telegram: { card: "bg-background text-foreground", muted: "text-muted-foreground", tag: "text-[hsl(var(--telegram))]", action: ["Share"] },
 };
 
-/** Threads, Facebook and LinkedIn: the post as it shows in the feed, with the title where that platform sends one. */
+/** Threads, Facebook, LinkedIn, Bluesky and Telegram: the post as it shows in the feed, with the title where that platform sends one. */
 function FeedPost({ platform, draft, src, poster, handle, name, avatar, aspect, interactive, className }: PreviewProps & { platform: Platform }) {
   const clip = useClip(interactive ? src : null);
   const [more, setMore] = useState(false);
@@ -358,7 +360,7 @@ function FeedPost({ platform, draft, src, poster, handle, name, avatar, aspect, 
         <Avatar name={name} src={avatar} className="h-10 w-10 shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold">{platform === "threads" ? handle.replace(/^@/, "") : name}</p>
-          <p className={cn("truncate text-xs", look.muted)}>{platform === "linkedin" ? handle : platform === "threads" ? "now" : "Just now"}</p>
+          <p className={cn("truncate text-xs", look.muted)}>{platform === "linkedin" || platform === "bluesky" ? handle : platform === "threads" ? "now" : "Just now"}</p>
         </div>
         <MoreHorizontal className={cn("h-4 w-4 shrink-0", look.muted)} />
       </div>

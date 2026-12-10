@@ -1,6 +1,10 @@
-import { FIRST_COMMENT_LIMIT, PLATFORM_META, supportsFirstComment, type Platform } from "../domain";
-import { composedCopy } from "../client/checks";
+import { charactersOver, countNote, FIRST_COMMENT_LIMIT, firstCommentLabel, PLATFORM_META, platformLength, supportsFirstComment, type Platform } from "../domain";
+import { composedCopy, mediaCaptionLimit } from "../client/checks";
+import { BSKY_MAX_BYTES, utf8Length } from "../social/bluesky-text";
 import { takesCaption, type PostFormat } from "../formats";
+export { platformLength };
+/** R1436: the X count is lib/domain.ts (R1435, never under X's own count); wave 2's own X counter file is no longer imported. */
+export const xWeightedLength = (s: string) => platformLength("x", s);
 
 /**
  * Phase 2: hard platform rules checked when a time is set, so a post is refused at booking instead of failing at
@@ -38,20 +42,32 @@ export interface TargetCopy {
 
 const issue = (platform: Platform, message: string): LimitIssue => ({ code: "platform_limit", platform, message });
 
+/** R1425: the most a post's words can be on this platform (a text post's whole body: X 280, Bluesky 300, Threads 500, LinkedIn 3000, Telegram 4096, Facebook 5000). */
+export const textLimit = (p: Platform) => PLATFORM_META[p].captionLimit;
+
 /** Text over a platform's cap: the platform refuses it, or the publisher has to cut the end off. */
 export function copyLimitIssues(t: TargetCopy, format: PostFormat = "video"): LimitIssue[] {
   const meta = PLATFORM_META[t.platform];
   const out: LimitIssue[] = [];
   if (meta.titleLimit && (t.title ?? "").length > meta.titleLimit)
-    out.push(issue(t.platform, `The ${meta.name} title is ${(t.title ?? "").length - meta.titleLimit} characters over its ${meta.titleLimit} character limit.`));
+    out.push(issue(t.platform, `The ${meta.name} title is ${charactersOver((t.title ?? "").length - meta.titleLimit)} its ${meta.titleLimit} character limit.`));
+  // R1425: a text post is its words, so a place with none would get an empty post (the platforms refuse those).
+  if (format === "text" && !(t.caption ?? "").trim()) out.push(issue(t.platform, `The ${meta.name} post has no words yet. Write something for it.`));
   if (takesCaption(format)) {
-    const full = composedCopy(t.platform, { caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "" });
-    if (full.length > meta.captionLimit) out.push(issue(t.platform, `The ${meta.name} ${t.platform === "youtube" ? "description" : "caption"} is ${full.length - meta.captionLimit} characters over its ${meta.captionLimit} character limit.`));
+    const words = composedCopy(t.platform, { caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "" });
+    const full = platformLength(t.platform, words);
+    // R1427: Telegram takes 4096 in a text post but only 1024 under a photo or video.
+    const lim = format === "text" ? textLimit(t.platform) : mediaCaptionLimit(t.platform);
+    const what = format === "text" ? "post" : t.platform === "youtube" ? "description" : "caption";
+    if (full > lim) out.push(issue(t.platform, `The ${meta.name} ${what} is ${charactersOver(full - lim)} its ${lim} character limit.${countNote(t.platform, words)}`));
+    // R1426: Bluesky also caps the bytes, so a post heavy in emoji can be under 300 characters and still too long.
+    else if (t.platform === "bluesky" && utf8Length(words) > BSKY_MAX_BYTES) out.push(issue(t.platform, `The ${meta.name} ${what} is too long once its emoji and symbols are counted. Shorten it.`));
   }
   const fc = (t.firstComment ?? "").trim();
   if (fc && supportsFirstComment(t.platform)) {
     const lim = FIRST_COMMENT_LIMIT[t.platform] ?? Infinity;
-    if (fc.length > lim) out.push(issue(t.platform, `The first comment on ${meta.name} is ${fc.length - lim} characters over its ${lim} character limit.`));
+    const n = platformLength(t.platform, fc);
+    if (n > lim) out.push(issue(t.platform, `The ${firstCommentLabel(t.platform).toLowerCase()} on ${meta.name} is ${charactersOver(n - lim)} its ${lim} character limit.${countNote(t.platform, fc)}`));
   }
   return out;
 }

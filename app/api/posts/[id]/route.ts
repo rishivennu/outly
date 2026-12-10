@@ -14,6 +14,7 @@ import { assertPostSchedulable } from "@/lib/posts/guard-server";
 import { deleteDraftWithMedia } from "@/lib/storage/lifecycle";
 import { track } from "@/lib/analytics/activity";
 import { realUserId } from "@/lib/auth";
+import { mergeOptions } from "@/lib/target-options";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,12 @@ export const PATCH = route(async (req, { user, params }) => {
   const post = await ownedPost(user.id, params.id);
   const body = updatePostSchema.parse(await req.json());
   if (["publishing", "published"].includes(post.status)) throw new HttpError(409, "This one has already gone out.");
-  const edit = { title: body.title, story: body.story, hook: body.hook, targets: body.targets };
+  // R1425: a text post is its words; clearing them would leave a place with an empty post.
+  if (post.format === "text" && body.targets?.some((t) => typeof t.caption === "string" && !t.caption.trim())) throw new HttpError(400, "Write something for the post.");
+  // R1438: options sent are merged onto the stored ones key by key; a target that leaves them out keeps them.
+  const stored = new Map(post.targets.map((t) => [t.platform, t.options]));
+  const targets = body.targets?.map((t) => ({ ...t, options: t.options === undefined ? undefined : t.options === null ? null : mergeOptions(t.platform, stored.get(t.platform), t.options) }));
+  const edit = { title: body.title, story: body.story, hook: body.hook, targets };
   // Phase 2: an edit made on an older copy than the one stored, that would overwrite a different change, changes nothing.
   const theirs = draftConflict(post, edit, body.baseUpdatedAt);
   if (theirs) throw new HttpError(409, DRAFT_CONFLICT_MESSAGE, "draft_conflict", { server: theirs });
@@ -48,7 +54,7 @@ export const PATCH = route(async (req, { user, params }) => {
         const n = await tx.post.updateMany({ where: { id: post.id, ...(body.baseUpdatedAt ? { updatedAt: post.updatedAt } : {}) }, data: words ? { title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook } : { updatedAt: new Date() } });
         if (!n.count) throw new StaleDraftError();
       }
-      for (const t of body.targets ?? []) {
+      for (const t of targets ?? []) {
         await tx.postTarget.updateMany({
           where: { postId: post.id, platform: t.platform },
           data: {
@@ -58,6 +64,7 @@ export const PATCH = route(async (req, { user, params }) => {
             description: t.description ?? undefined,
             hashtags: t.hashtags ?? undefined,
             ...(t.firstComment !== undefined && supportsFirstComment(t.platform) ? { firstComment: t.firstComment?.trim() || null } : {}),
+            ...(t.options !== undefined ? { options: t.options } : {}),
           },
         });
       }

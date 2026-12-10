@@ -2,8 +2,9 @@ import { z } from "zod";
 import { HttpError, json } from "@/lib/http";
 import { adminRoute, adminEvent } from "@/lib/admin/route";
 import { getConfig, redact, saveConfig, KEYED_PLATFORMS } from "@/lib/settings";
-import { PLATFORM_META, PLATFORMS, isCorePlatform } from "@/lib/domain";
+import { CREDENTIAL_PLATFORMS, PLATFORM_META, PLATFORMS, isCorePlatform } from "@/lib/domain";
 import { hasCredentials, livePlatforms, loadKeys } from "@/lib/social/registry";
+import { credentialPlatformOn } from "@/lib/social/keys";
 import { PLATFORM_STATUS, platformStatus } from "@/lib/admin/platform-status";
 
 const secret = z.union([z.string().trim().max(600), z.null()]).optional();
@@ -16,17 +17,30 @@ const Body = z.object({
   /** Instagram only (R1199): true = ask every creator for the insights permission. */
   insights: z.boolean().optional(),
 });
+/** R1426/R1427: Bluesky and Telegram have no app keys, only an on or off switch (off by default). */
+const Switch = z.object({ platform: z.enum(CREDENTIAL_PLATFORMS), on: z.boolean() }).strict();
 
 /** `live` is what the studio offers (core platforms always); `ready` is which platforms creators can actually connect. */
 const readyPlatforms = () => PLATFORMS.filter(hasCredentials);
+const switches = () => Object.fromEntries(CREDENTIAL_PLATFORMS.map((p) => [p, credentialPlatformOn(p)]));
 
 export const GET = adminRoute("platforms", async () => {
   await loadKeys();
-  return json({ platforms: redact("platforms", await getConfig("platforms")), live: livePlatforms(), ready: readyPlatforms() });
+  return json({ platforms: redact("platforms", await getConfig("platforms")), live: livePlatforms(), ready: readyPlatforms(), switches: switches() });
 });
 
 export const PUT = adminRoute("platforms", async (req, { admin }) => {
-  const b = Body.parse(await req.json());
+  const raw = await req.json();
+  const sw = Switch.safeParse(raw);
+  if (sw.success) {
+    const { platform, on } = sw.data;
+    const v = await saveConfig("platforms", { [platform]: { on } });
+    await loadKeys();
+    const name = PLATFORM_META[platform].name;
+    await adminEvent("integration", `${admin.name} switched ${name} ${on ? "on" : "off"}`, `${name}: ${on ? "creators can connect it" : "only super admins can connect it"}`, "/admin/platforms");
+    return json({ platforms: redact("platforms", v), live: livePlatforms(), ready: readyPlatforms(), switches: switches() });
+  }
+  const b = Body.parse(raw);
   if ((b.platform === "instagram" || b.platform === "facebook") && b.clientId) {
     const other = (await getConfig("platforms"))[b.platform === "instagram" ? "facebook" : "instagram"]?.clientId?.trim();
     if (other && other === b.clientId)
@@ -47,7 +61,7 @@ export const PUT = adminRoute("platforms", async (req, { admin }) => {
   const saved = v[b.platform];
   const status = platformStatus({ core: isCorePlatform(b.platform), ready: ready.includes(b.platform), idSet: !!saved?.clientId, secretSet: !!saved?.clientSecret });
   await adminEvent("integration", `${admin.name} updated ${name} keys`, `${name}: ${PLATFORM_STATUS[status].label}${dmCapable && b.dms !== undefined ? `, direct messages ${b.dms ? "on" : "off"}` : ""}${storeInsights ? `, insights ${b.insights ? "on" : "off"}` : ""}`, "/admin/platforms");
-  return json({ platforms: redact("platforms", v), live, ready });
+  return json({ platforms: redact("platforms", v), live, ready, switches: switches() });
 }, [30, 60_000]);
 
 export const dynamic = "force-dynamic";

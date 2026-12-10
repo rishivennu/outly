@@ -40,11 +40,13 @@ describe("R1261 render", () => {
 describe("R1261 accuracy", () => {
   test("every not-yet-built bullet carries a Coming soon tag, and only those", () => {
     const soon = GROWTH_BLOCKS.flatMap((b) => b.bullets.filter((x) => x.soon));
-    expect(soon.map((x) => x.label)).toEqual(["Text posts"]);
+    expect(soon.map((x) => x.label)).toEqual([]); // R1425: text posts shipped, so nothing is Coming soon
     const tags = (html.slice(0, html.indexOf("ge-stage")).match(/class="lt-soon[^"]*">Coming soon</g) ?? []).length; // R1278: before the lg stage copy
-    expect(tags).toBe(soon.length + 1); // the bullet and the Text chip in the adaptation example
+    expect(tags).toBe(soon.length);
+    const adapt = GROWTH_BLOCKS.find((b) => b.id === "adapt")!;
+    expect(adapt.bullets.find((x) => x.label === "Text posts")?.note).toBe("X, Threads, Facebook and LinkedIn");
   });
-  test("text posts are not a post format today; photos and carousels go everywhere but YouTube (R1408)", () => {
+  test("photos and carousels go everywhere but YouTube (R1408); text posts go to X, Threads, Facebook and LinkedIn (R1425)", () => {
     expect(supportsFormat("instagram", "photo")).toBe(true);
     expect(supportsFormat("instagram", "carousel")).toBe(true);
     expect(supportsFormat("youtube", "carousel")).toBe(false);
@@ -54,6 +56,8 @@ describe("R1261 accuracy", () => {
     expect(adapt.bullets.find((x) => x.label === "Image posts")?.note).toBe("Every platform but YouTube");
     expect(adapt.bullets.find((x) => x.label === "Carousel content")?.note).toBe("Every platform but YouTube");
     expect(adapt.body).not.toContain("text posts");
+    for (const p of ["x", "threads", "facebook", "linkedin"] as const) expect(supportsFormat(p, "text")).toBe(true);
+    for (const p of ["instagram", "youtube", "tiktok"] as const) expect(supportsFormat(p, "text")).toBe(false);
   });
   test("topic insights and per-platform numbers are qualified", () => {
     const intel = GROWTH_BLOCKS.find((b) => b.id === "intelligence")!;

@@ -7,10 +7,11 @@ import { formatIssues, isPostFormat, type PostFormat } from "../formats";
 import { accountForTarget, connectedAccounts, ownedPost } from "../services";
 import { requestScope } from "../profiles";
 import { publisherForAccount } from "../social/registry";
-import { CONFLICT_WINDOW_MS, conflictMessage, scheduleConflicts, type ScheduleConflict } from "./conflicts";
+import { assertPlatformsOpen } from "../social/switch";
+import { CONFLICT_WINDOW_MS, SAME_TEXT_WINDOW_MS, conflictMessage, sameTextClashes, sameTextMessage, scheduleConflicts, type ScheduleConflict } from "./conflicts";
 import { PUBLISH_CAPS, capIssue, copyLimitIssues, mediaLimitIssues, overMovingCap, type LimitIssue, type TargetCopy } from "./limits";
 
-export type GuardCode = "schedule_conflict" | "platform_limit" | "too_soon" | "already_sent" | "no_targets" | "not_connected";
+export type GuardCode = "schedule_conflict" | "platform_limit" | "too_soon" | "already_sent" | "no_targets" | "not_connected" | "same_text";
 export interface GuardIssue {
   code: GuardCode;
   message: string;
@@ -19,6 +20,8 @@ export interface GuardIssue {
 export interface GuardResult {
   issues: GuardIssue[];
   conflicts: ScheduleConflict[];
+  /** R1425: worth a look, never a block (same_text). */
+  warnings: GuardIssue[];
 }
 
 type MediaFacts = Pick<Media, "mimeType" | "size" | "duration" | "width" | "height">;
@@ -26,16 +29,24 @@ export interface BookingTarget extends TargetCopy {
   account: SocialAccount | null;
 }
 
+/** Booked or already out on these accounts between `lo` and `hi` (not counting `postId`). */
+const busyNear = (accountIds: string[], postId: string | null, lo: Date, hi: Date) => ({
+  socialAccountId: { in: accountIds },
+  ...(postId ? { postId: { not: postId } } : {}),
+  OR: [{ platformStatus: "published", publishedAt: { gte: lo, lte: hi } }, { platformStatus: { not: "published" }, post: { status: "scheduled", scheduledAt: { gte: lo, lte: hi } } }],
+});
+
 /**
  * One booking of `mediaId` at `at`, checked against what is already booked: same media on the same account
  * within 10 minutes, the platform's own media and text rules, and publishing caps. `alsoBooked` = times on each
  * account that are not in the database yet (the rest of a batch being booked in the same request).
+ * R1425: a text post has no media (null): no double-booking check, a same-words warning instead.
  */
 export async function bookingIssues(input: {
   userId: string;
   postId: string | null;
-  mediaId: string;
-  media: MediaFacts;
+  mediaId: string | null;
+  media: MediaFacts | null;
   format: PostFormat;
   slides?: MediaFacts[];
   at: Date;
@@ -46,7 +57,7 @@ export async function bookingIssues(input: {
   const want = input.targets.filter((t) => t.account).map((t) => ({ accountId: t.account!.id, platform: t.platform }));
   const from = new Date(at.getTime() - CONFLICT_WINDOW_MS);
   const to = new Date(at.getTime() + CONFLICT_WINDOW_MS);
-  const near = want.length
+  const near = want.length && input.mediaId
     ? await db.postTarget.findMany({
         where: { socialAccountId: { in: want.map((w) => w.accountId) }, post: { userId, status: "scheduled", mediaId: input.mediaId, scheduledAt: { gte: from, lte: to }, ...(postId ? { id: { not: postId } } : {}) } },
         select: { platform: true, socialAccountId: true, post: { select: { id: true, title: true, hook: true, mediaId: true, scheduledAt: true } } },
@@ -72,7 +83,8 @@ export async function bookingIssues(input: {
       publisher = null; // a real account without app keys: launch reports that itself
     }
     if (publisher) {
-      const checks = input.format === "video" ? publisher.validateMedia(input.media) : formatIssues(t.platform, input.format, input.slides?.length ? input.slides : [input.media]);
+      const slides = input.slides?.length ? input.slides : input.media ? [input.media] : [];
+      const checks = input.format === "video" ? (input.media ? publisher.validateMedia(input.media) : []) : formatIssues(t.platform, input.format, slides);
       limits.push(...mediaLimitIssues(t.platform, checks));
     }
     const cap = PUBLISH_CAPS[t.platform];
@@ -80,11 +92,7 @@ export async function bookingIssues(input: {
       const lo = new Date(at.getTime() - cap.windowMs);
       const hi = new Date(at.getTime() + cap.windowMs);
       const rows = await db.postTarget.findMany({
-        where: {
-          socialAccountId: t.account.id,
-          ...(postId ? { postId: { not: postId } } : {}),
-          OR: [{ platformStatus: "published", publishedAt: { gte: lo, lte: hi } }, { platformStatus: { not: "published" }, post: { status: "scheduled", scheduledAt: { gte: lo, lte: hi } } }],
-        },
+        where: busyNear([t.account.id], postId, lo, hi),
         select: { platformStatus: true, publishedAt: true, post: { select: { scheduledAt: true } } },
       });
       const times = rows.map((r) => (r.platformStatus === "published" ? r.publishedAt! : r.post.scheduledAt!));
@@ -95,7 +103,20 @@ export async function bookingIssues(input: {
   const issues: GuardIssue[] = [];
   if (conflicts.length) issues.push({ code: "schedule_conflict", message: conflictMessage(conflicts.length) });
   for (const l of limits) issues.push({ code: l.code, message: l.message, platform: l.platform });
-  return { issues, conflicts };
+  return { issues, conflicts, warnings: input.format === "text" ? await sameTextWarnings(input.userId, postId, at, input.targets) : [] };
+}
+
+async function sameTextWarnings(userId: string, postId: string | null, at: Date, targets: BookingTarget[]): Promise<GuardIssue[]> {
+  const want = targets.filter((t) => t.account && (t.caption ?? "").trim()).map((t) => ({ accountId: t.account!.id, platform: t.platform, text: t.caption }));
+  if (!want.length) return [];
+  const lo = new Date(at.getTime() - SAME_TEXT_WINDOW_MS);
+  const hi = new Date(at.getTime() + SAME_TEXT_WINDOW_MS);
+  const rows = await db.postTarget.findMany({
+    where: { ...busyNear(want.map((w) => w.accountId), postId, lo, hi), post: { userId }, caption: { in: [...new Set(want.map((w) => w.text!))] } },
+    select: { postId: true, socialAccountId: true, caption: true },
+    take: 50,
+  });
+  return sameTextClashes(postId, want, rows.map((r) => ({ postId: r.postId, accountId: r.socialAccountId!, text: r.caption }))).map((p) => ({ code: "same_text", message: sameTextMessage(p), platform: p as Platform }));
 }
 
 /** Throws the contract's 409 schedule_conflict or 422 platform_limit for the first problem found. */
@@ -127,7 +148,7 @@ export async function checkPostSchedule(userId: string, postId: string, at: Date
   });
   const format: PostFormat = isPostFormat(post.format) ? post.format : "video";
   const r = await bookingIssues({ userId, postId: post.id, mediaId: post.mediaId, media: post.media, format, slides: post.items.map((i) => i.media), at, targets });
-  return { issues: [...early, ...r.issues], conflicts: r.conflicts };
+  return { issues: [...early, ...r.issues], conflicts: r.conflicts, warnings: r.warnings };
 }
 
 /**
@@ -139,7 +160,7 @@ export async function assertPostSendable(userId: string, postId: string) {
   const post = await ownedPost(userId, postId);
   const format: PostFormat = isPostFormat(post.format) ? post.format : "video";
   if (format === "video") return;
-  const slides = post.items.length ? post.items.map((i) => i.media) : [post.media];
+  const slides = post.items.length ? post.items.map((i) => i.media) : post.media ? [post.media] : [];
   for (const t of post.targets) {
     if (t.platformStatus === "published" || !isPlatform(t.platform)) continue;
     const copy = t as unknown as TargetCopy;
@@ -149,5 +170,9 @@ export async function assertPostSendable(userId: string, postId: string) {
 }
 
 export async function assertPostSchedulable(userId: string, postId: string, at: Date, copy?: Partial<TargetCopy & { platform: string }>[]) {
-  throwGuard(await checkPostSchedule(userId, postId, at, copy));
+  const r = await checkPostSchedule(userId, postId, at, copy);
+  // R1426/R1427: after the ownership check inside checkPostSchedule, before the PATCH writes a new time.
+  const open = await db.postTarget.findMany({ where: { postId, platformStatus: { not: "published" } }, select: { platform: true } });
+  await assertPlatformsOpen(userId, open.map((t) => t.platform));
+  throwGuard(r);
 }

@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { env } from "@/lib/env";
-import { isPlatform } from "@/lib/domain";
-import { getPublisher, hasCredentials, loadKeys, practiceAllowed } from "@/lib/social/registry";
+import { isCredentialPlatform, isPlatform } from "@/lib/domain";
+import { formConnectAllowed, getPublisher, hasCredentials, loadKeys, practiceAllowed } from "@/lib/social/registry";
 import { insightsOn, instagramIdLooksLikeMetaAppId, linkedinPagesReady } from "@/lib/social/keys";
 import { isOrgAccount } from "@/lib/social/linkedin";
 import { db } from "@/lib/db";
@@ -29,6 +29,18 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
     return NextResponse.redirect(back);
   }
   await loadKeys();
+  // R1426/R1427: Bluesky and Telegram connect with a form on the Accounts page. Rehearsal mode doesn't open a switched-off one.
+  if (isCredentialPlatform(params.platform)) {
+    if (!formConnectAllowed(params.platform, (await getAdmin())?.role === "super")) {
+      const back = new URL(safeReturnTo(req.nextUrl.searchParams.get("returnTo")), env.APP_URL);
+      back.searchParams.set("connect_error", params.platform);
+      back.searchParams.set("reason", "not_configured");
+      return NextResponse.redirect(back);
+    }
+    const form = new URL("/accounts", env.APP_URL);
+    form.searchParams.set("connect", params.platform);
+    return NextResponse.redirect(form);
+  }
   // No keys and not in rehearsal mode: say so plainly instead of handing out a pretend account.
   if (!hasCredentials(params.platform) && !practiceAllowed()) {
     const back = new URL(safeReturnTo(req.nextUrl.searchParams.get("returnTo")), env.APP_URL);

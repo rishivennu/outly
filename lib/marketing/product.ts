@@ -126,7 +126,7 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   {
     id: "platform-versions", name: "A version for each platform", pillar: "adapt", status: "live", plans: EVERY_PLAN, platforms: CORE_NAMES,
     summary: "One upload gets separate copy for each destination, shaped to that platform's fields and limits: an Instagram caption of up to 2,200 characters with up to 30 hashtags, a YouTube title and description, an X post of up to 280 characters, a Threads post of up to 500 and a LinkedIn post with its own title.",
-    limits: ["X video can be up to 140 seconds.", "There are no text-only posts: a post always carries a video or photos."],
+    limits: ["X video can be up to 140 seconds.", "Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video."],
     source: "components/create/format-gate.ts, lib/social/x.ts, lib/ai/adapt.ts",
   },
   {
@@ -134,6 +134,12 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     summary: "Upload MP4 or MOV video for Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. A photo or a carousel of 2 to 20 slides (JPEG, PNG or WebP images) goes to Instagram, Threads, Facebook, LinkedIn and X in one post, and Instagram also takes a Story.",
     limits: ["Outlly sends up to 4 photos in one X post.", "Facebook, LinkedIn and X can't mix a video into a post with several photos; Instagram and Threads carousels can.", "File size and storage depend on the plan; the pricing page shows the current limits."],
     source: "lib/formats.ts, lib/social/instagram.ts",
+  },
+  {
+    id: "text-posts", name: "Text posts", pillar: "adapt", status: "live", plans: "Threads, Facebook and LinkedIn on every plan; X on paid plans", platforms: "X, Threads, Facebook and LinkedIn",
+    summary: "Write a post with no file and send it to X, Threads, Facebook and LinkedIn. Each place gets a counter that counts the way that place does, and AI can tighten or rewrite your words to fit each one.",
+    limits: ["Instagram and YouTube need a photo or a video.", "X takes up to 280 characters as X counts them, Threads 500, LinkedIn 3,000 and a Facebook Page 5,000.", "A text post is one post in each place, not a thread of several.", "Text posts are written one at a time in Create; the bulk planner and CSV import are for videos."],
+    source: "lib/formats.ts, lib/posts/limits.ts, lib/domain.ts, lib/social/x.ts, lib/social/threads.ts, lib/social/facebook.ts, lib/social/linkedin.ts, components/create/FormatComposer.tsx, lib/ai/adapt.ts",
   },
   {
     id: "media-library", name: "Media library", pillar: "workflow", status: "live", plans: EVERY_PLAN, platforms: "All",
@@ -264,7 +270,7 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   {
     id: "api", name: "API and webhooks", pillar: "workflow", status: "limited", plans: "Paid plans", platforms: "All",
     summary: "A personal API key lets your own scripts and tools list accounts, media and posts, save drafts, and schedule or cancel posts, under the same rules as the composer. Webhooks send a signed message to your own address when a post is scheduled, published or fails. The same key also connects an AI assistant over MCP (setup steps for Claude Code, Cursor and VS Code are in Settings), so it can read your library and calendar, save a draft, and book or cancel a post.",
-    limits: ["A key acts with the role of the person who made it, inside that studio.", "Posts made through the API use files already in your library; the API does not upload media.", "A webhook needs an https address, and is paused after ten failed deliveries in a row.", "Over MCP an assistant saves drafts and books times. There is no publish-now tool, and plan limits, platform rules and team roles apply as in the app."],
+    limits: ["A key acts with the role of the person who made it, inside that studio.", "Files sent over the API go into your library first; a post uses a file once it is ready.", "A webhook needs an https address, and is paused after ten failed deliveries in a row.", "Over MCP an assistant saves drafts and books times. There is no publish-now tool, and plan limits, platform rules and team roles apply as in the app."],
     source: "lib/api-v1.ts, lib/api-keys.ts, lib/webhooks.ts, lib/mcp, docs/api.md, docs/mcp.md",
   },
 ];
@@ -274,8 +280,8 @@ export const LIMITATIONS: readonly string[] = [
   `Publishing is supported to ${CORE_DESTINATIONS}. ${TIKTOK_PENDING} Pinterest, Bluesky, Snapchat and other networks are not supported; the integrations page shows what is open today.`,
   "Instagram publishing needs a professional account (Business or Creator). Personal Instagram accounts cannot be published to through Meta's API.",
   "Facebook publishing goes to Pages you manage, not personal profiles, and LinkedIn publishing goes to your personal profile, not company Pages.",
-  "X is on paid plans only, with a monthly number of X posts. X posts carry a video or up to 4 photos, and X gives Outlly no post analytics.",
-  "There are no text-only posts. Photos and carousels go to Instagram, Threads, Facebook, LinkedIn and X; Stories are for Instagram only.",
+  "X is on paid plans only, with a monthly number of X posts. An X post is text alone, a video or up to 4 photos, and X gives Outlly no post analytics.",
+  "Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. Photos and carousels go to Instagram, Threads, Facebook, LinkedIn and X; Stories are for Instagram only. A text post is one post in each place, not a thread of several.",
   "The inbox covers comments on Instagram, YouTube, X and Threads, and direct messages for Instagram only. Messages, and comments on Facebook and LinkedIn, stay in their apps.",
   "The Clipper works from a file you upload. It does not import from a link, and it does not score or predict virality.",
   "AI drafts are suggestions you review. Outlly never posts or replies on its own.",

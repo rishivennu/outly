@@ -383,9 +383,11 @@ export function segment(rows: ReturnType<typeof relative>, keyOf: (p: StatPost) 
 export const captionBucket = (n: number) => (n === 0 ? "No caption" : n < 50 ? "Short caption (under 50 characters)" : n < 150 ? "Medium caption (50 to 150)" : n < 300 ? "Long caption (150 to 300)" : "Very long caption (300+)");
 export const hashtagBucket = (n: number) => (n === 0 ? "No hashtags" : n <= 3 ? "1 to 3 hashtags" : n <= 10 ? "4 to 10 hashtags" : "11+ hashtags");
 
-/** "Short video (60s or less)" etc., from the uploaded file. */
-export function formatOf(mime: string, duration: number | null) {
-  if (mime.startsWith("image/")) return "Image";
+/** "Short video (60s or less)" etc., from the uploaded file. R1425: a text post has no file, so it is "Text". */
+export const TEXT_FORMAT = "Text";
+export function formatOf(mime: string | null | undefined, duration: number | null, postFormat?: string | null) {
+  if (postFormat === "text") return TEXT_FORMAT;
+  if (mime?.startsWith("image/")) return "Image";
   if (duration == null || !Number.isFinite(duration)) return "Video (length unknown)";
   if (duration <= 60) return "Short video (60s or less)";
   if (duration <= 180) return "Mid-length video (1 to 3 min)";
@@ -482,7 +484,8 @@ export function explainPost(p: PostLike, peers: PostLike[], tz: string): { facto
   const fmts = new Map<string, number>();
   for (const x of others) fmts.set(x.format, (fmts.get(x.format) ?? 0) + 1);
   const common = [...fmts].sort((a, b) => b[1] - a[1])[0];
-  if (common && common[0] !== p.format) out.push({ label: "Format", post: p.format, usual: `${common[0]} (most of your posts)`, note: "a different format from usual", strength: 2.5 });
+  // R1425: a text post is not "a different format" from someone's videos, it is a different kind of post.
+  if (common && common[0] !== p.format && p.format !== TEXT_FORMAT) out.push({ label: "Format", post: p.format, usual: `${common[0]} (most of your posts)`, note: "a different format from usual", strength: 2.5 });
   if (p.duration != null) {
     const ds = others.map((x) => x.duration).filter((x): x is number => x != null);
     if (ds.length >= 3) {

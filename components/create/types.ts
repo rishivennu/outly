@@ -63,4 +63,6 @@ export const NOTES: Record<Platform, string> = {
   threads: "Threads likes it conversational.",
   facebook: "Facebook is ready for the feed.",
   linkedin: "LinkedIn wants the lesson up front.",
+  bluesky: "Bluesky wants it under 300 characters.",
+  telegram: "Telegram is ready for your channel.",
 };

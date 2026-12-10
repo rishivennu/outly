@@ -14,6 +14,8 @@ export const SWITCH_HELP: Record<Platform, { picker: boolean; how: string; signO
   x: { picker: false, how: "X has no account picker for apps: it connects whichever account is signed in on X in this browser.", signOutUrl: "https://x.com/logout" },
   threads: { picker: false, how: "Threads has no account picker for apps: it connects whichever account is signed in on Threads in this browser.", signOutUrl: "https://www.threads.net" },
   linkedin: { picker: false, how: "LinkedIn connects whoever is signed in to LinkedIn in this browser.", signOutUrl: "https://www.linkedin.com/m/logout/" },
+  bluesky: { picker: true, how: "Bluesky connects the account whose handle and app password you enter, so any account works." },
+  telegram: { picker: true, how: "Telegram connects the channel you name, through your own bot, so any channel where the bot can post works." },
 };
 
 /** Where each Connect button goes. One builder, so every button sends the same intent the callback expects. */

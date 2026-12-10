@@ -78,10 +78,10 @@ describe("platform limits", () => {
     expect(copyLimitIssues({ platform: "x", caption: "a".repeat(280), hashtags: "#tag" })).toEqual([]);
     expect(copyLimitIssues({ platform: "x", caption: "a".repeat(281) })[0].platform).toBe("x");
     const yt = copyLimitIssues({ platform: "youtube", title: "t".repeat(101), description: "d".repeat(5001) });
-    expect(yt.map((i) => i.message)).toEqual(["The YouTube title is 1 characters over its 100 character limit.", "The YouTube description is 1 characters over its 5000 character limit."]);
+    expect(yt.map((i) => i.message)).toEqual(["The YouTube title is 1 character over its 100 character limit.", "The YouTube description is 1 character over its 5000 character limit."]);
   });
   test("first comment over its limit; a Story has no caption to check", () => {
-    expect(copyLimitIssues({ platform: "x", caption: "hi", firstComment: "c".repeat(281) })[0].message).toContain("first comment");
+    expect(copyLimitIssues({ platform: "x", caption: "hi", firstComment: "c".repeat(281) })[0].message).toContain("first reply");
     expect(copyLimitIssues({ platform: "instagram", caption: "a".repeat(3000) }, "story")).toEqual([]);
   });
   test("media errors block, warnings never do", () => {

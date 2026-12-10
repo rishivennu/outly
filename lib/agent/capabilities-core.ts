@@ -14,8 +14,14 @@ const yes = (note = ""): CapSupport => ({ level: "yes", note });
 const partial = (note: string): CapSupport => ({ level: "partial", note });
 const no = (note: string): CapSupport => ({ level: "no", note });
 
-const NO_TEXT = no("Outlly posts need a photo or a video. Text-only posts are not supported.");
+// R1436: text posts exist in New post (R1425); the agent still prepares posts only from a file in the library.
+const NO_TEXT = no("The agent prepares posts from a photo or a video. Write a text post in New post.");
 const OUTLLY_SCHEDULE = partial("Outlly holds the post and publishes it at the time you pick.");
+/** R1436: Bluesky and Telegram (R1426/R1427) came after the agent; it does nothing there. */
+const agentAbsent = (name: string): Record<Capability, CapSupport> => {
+  const n = no(`The agent doesn't work on ${name} yet. Post there from New post.`);
+  return { publish_video: n, publish_image: n, publish_text: n, schedule: n, read_comments: n, reply_comments: n, read_dms: n, reply_dms: n, analytics: n };
+};
 
 export const PLATFORM_CAPS: Record<Platform, Record<Capability, CapSupport>> = {
   instagram: {
@@ -95,6 +101,8 @@ export const PLATFORM_CAPS: Record<Platform, Record<Capability, CapSupport>> = {
     reply_dms: no("Outlly doesn't send LinkedIn messages."),
     analytics: partial("Only what Outlly recorded itself. LinkedIn doesn't share post numbers with Outlly."),
   },
+  bluesky: agentAbsent("Bluesky"),
+  telegram: agentAbsent("Telegram"),
 };
 
 const PUBLISHING: readonly Capability[] = ["publish_video", "publish_image", "publish_text", "schedule"];

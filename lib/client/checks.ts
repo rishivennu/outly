@@ -1,4 +1,6 @@
-import { FIRST_COMMENT_LIMIT, PLATFORM_META, supportsFirstComment, type Platform } from "@/lib/domain";
+import { charactersOver, countNote, FIRST_COMMENT_LIMIT, firstCommentLabel, PLATFORM_META, platformLength, supportsFirstComment, type Platform } from "@/lib/domain";
+import { TG_CAPTION_MAX } from "@/lib/social/telegram-text";
+import { optionProblems } from "@/lib/target-options";
 
 export interface Draft {
   enabled: boolean;
@@ -6,7 +8,7 @@ export interface Draft {
   caption: string;
   description: string;
   hashtags: string;
-  /** Posted as the first comment (a reply on X) a few seconds after the post goes live. */
+  /** Posted as the first comment (a reply on X and Threads) a few seconds after the post goes live. */
   firstComment: string;
   note: string;
   /** Caption engine line for the card, e.g. "Myth Buster · Curiosity hook · optimised for saves". */
@@ -20,10 +22,12 @@ export interface Draft {
   reopened?: boolean;
   /** 1162: the account this place goes to when the creator has more than one there. Unset = the pinned or default one. */
   accountId?: string | null;
+  /** R1438: this place's platform choices (lib/target-options.ts). Unset = never loaded here, so a save leaves the stored ones. */
+  options?: Record<string, unknown> | null;
 }
 
 /** Which field a check is about, so the deck can show it right under that field. */
-export type CheckField = "title" | "body" | "hashtags" | "firstComment" | "media" | "account";
+export type CheckField = "title" | "body" | "hashtags" | "firstComment" | "media" | "account" | "options";
 
 export interface Check {
   level: "ok" | "warning" | "error";
@@ -50,22 +54,34 @@ export function composedCopy(p: Platform, d: Pick<Draft, "caption" | "descriptio
   return [body, d.hashtags].filter(Boolean).join("\n\n");
 }
 
+// R1436: one counter, lib/domain.ts platformLength (X R1435, Threads R1434, Bluesky graphemes, LinkedIn escapes R1425).
+export { platformLength };
+/** The longest caption under a photo or video. Telegram takes 4096 in a text post but only 1024 under a file. */
+export const mediaCaptionLimit = (p: Platform) => (p === "telegram" ? TG_CAPTION_MAX : PLATFORM_META[p].captionLimit);
+/** The number the body counter shows and the limit checks: the composed post, counted the way the platform counts. */
+export const bodyCount = (p: Platform, d: Pick<Draft, "caption" | "description" | "hashtags">) => platformLength(p, composedCopy(p, d));
+
 export function checksFor(p: Platform, d: Draft, media: { duration?: number | null; width?: number | null; height?: number | null } | null): Check[] {
   const meta = PLATFORM_META[p];
   const out: Check[] = [];
+  for (const text of optionProblems(p, d.options)) out.push({ level: "error", text, field: "options" });
   if (p === "youtube" && !d.title.trim()) out.push({ level: "error", text: "Add a title. Shorts need one to be found.", field: "title" });
   // LinkedIn also sends the title (up to 200), so its limit is checked the same way.
-  if (meta.titleLimit && d.title.length > meta.titleLimit) out.push({ level: "error", text: `Title is ${d.title.length - meta.titleLimit} characters over.`, field: "title" });
+  if (meta.titleLimit && d.title.length > meta.titleLimit) out.push({ level: "error", text: `Title is ${charactersOver(d.title.length - meta.titleLimit)}.`, field: "title" });
   if (p !== "youtube" && !d.caption.trim()) out.push({ level: "error", text: p === "x" ? "Write something for the post." : "Add a caption.", field: "body" });
+  // R1425: X counts the way it bills the 280 (links 23, emoji and CJK 2), so the gate matches what X accepts.
   const full = composedCopy(p, d);
-  if (full.length > meta.captionLimit) out.push({ level: "error", text: `${full.length - meta.captionLimit} characters over ${meta.name}'s limit.`, field: "body" });
+  const used = platformLength(p, full);
+  const lim = mediaCaptionLimit(p);
+  if (used > lim) out.push({ level: "error", text: `${charactersOver(used - lim)} ${meta.name}'s limit.${countNote(p, full)}`, field: "body" });
   const cap = HASHTAG_CAP[p];
   const tags = cap && meta.hashtagStyle !== "none" ? countHashtags(d.hashtags) + countHashtags(p === "youtube" ? d.description : d.caption) : 0;
   if (cap && tags > cap.max) out.push({ level: cap.level, text: `${cap.text} This has ${tags}.`, field: "hashtags" });
   const fc = (d.firstComment ?? "").trim();
   if (fc && supportsFirstComment(p)) {
     const lim = FIRST_COMMENT_LIMIT[p] ?? Infinity;
-    if (fc.length > lim) out.push({ level: "error", text: `First comment is ${fc.length - lim} characters over ${meta.name}'s limit.`, field: "firstComment" });
+    const n = platformLength(p, fc);
+    if (n > lim) out.push({ level: "error", text: `${firstCommentLabel(p)} is ${charactersOver(n - lim)} ${meta.name}'s limit.${countNote(p, fc)}`, field: "firstComment" });
   }
   if (media?.duration && media.duration > meta.maxDurationSec) out.push({ level: "error", text: `${meta.name} takes up to ${meta.maxDurationSec}s. This video is ${Math.round(media.duration)}s.`, field: "media" });
   if (p !== "x" && media?.width && media?.height && media.width >= media.height) out.push({ level: "warning", text: "Horizontal video. It will show with bars on a vertical screen.", field: "media" });

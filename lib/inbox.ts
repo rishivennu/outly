@@ -8,6 +8,7 @@ import { liveAccount } from "./live/account";
 import { instagramThreads, threadsThreads, youtubeThreads, type AccountThread } from "./live/comments";
 import { isPlatform, type ErrorCode, type Platform } from "./domain";
 import { isPracticeAccount, publisherForAccount } from "./social/registry";
+import { credentialPlatformUsable } from "./social/keys";
 import { asPublisherError, type AccountContext, type PlatformComment, type SocialPublisher } from "./social/types";
 import { mediaView } from "./services";
 import { youtubeEmbed, type CommentMedia } from "./inbox-media";
@@ -90,7 +91,7 @@ type LoadedTarget = {
   account: AccountContext;
   publisher: SocialPublisher;
   /** Raw pieces for the preview; only signed when the post actually has comments. */
-  source: { media: Media; caption: string | null; postedAt: Date | null; account: string | null };
+  source: { media: Media | null; caption: string | null; postedAt: Date | null; account: string | null };
 };
 
 /** Every published destination that still has a connected account behind it. */
@@ -113,6 +114,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
       problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED" });
       continue;
     }
+    if (!(await credentialPlatformUsable(t.platform, acct.userId))) continue; // R1426/R1427: switched off, left out quietly
     let publisher: SocialPublisher;
     try {
       publisher = publisherForAccount(t.platform, acct);
@@ -143,9 +145,13 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
   return { targets: out, problems };
 }
 
-/** The file we uploaded is the original, so it plays first; YouTube's own player is the fallback. */
-async function targetMedia(l: LoadedTarget): Promise<CommentMedia> {
+/**
+ * The file we uploaded is the original, so it plays first; YouTube's own player is the fallback.
+ * R1425: a text post has no file, so it has no preview; the comment shows the post's title instead.
+ */
+async function targetMedia(l: LoadedTarget): Promise<CommentMedia | null> {
   const { media: m, caption, postedAt, account } = l.source;
+  if (!m) return null;
   const v = await mediaView(m);
   const image = m.mimeType.startsWith("image/");
   return {

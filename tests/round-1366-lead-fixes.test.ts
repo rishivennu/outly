@@ -45,8 +45,9 @@ describe("R1366 lead fixes", () => {
 
   test("both upload routes only reach processing after the whole file is stored", () => {
     // The fix leans on this: "processing" must never mean a partly uploaded file.
-    expect(src("app/api/media/route.ts")).toMatch(/where: \{ id: held\.id, status: "uploading" \}, data: \{ \.\.\.sizeColumns\(size\), status: "processing" \}/);
-    expect(src("app/api/media/direct/complete/route.ts")).toMatch(/where: \{ id: m\.id, status: "uploading" \}, data: \{ status: "processing"/);
+    // R1433: both pipelines live in lib/media/upload-server.ts now (storeVideoStream, completeDirectUpload).
+    expect(src("lib/media/upload-server.ts")).toMatch(/where: \{ id: held\.id, status: "uploading" \}, data: \{ \.\.\.sizeColumns\(size\), status: "processing" \}/);
+    expect(src("lib/media/upload-server.ts")).toMatch(/where: \{ id: m\.id, status: "uploading" \}, data: \{ status: "processing"/);
   });
 
   test("a new clip can be exported in the tab without touching Framing first", () => {

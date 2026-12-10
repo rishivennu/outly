@@ -1,7 +1,8 @@
 import { collectPages, COMMENT_PAGES } from "./paging";
 import { creds } from "./keys";
-import { commonMediaChecks, httpFailure, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type CommentTarget, type MediaContext, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState, pkce } from "./oauth";
+import { platformCut } from "../domain";
 
 // X API v2: OAuth 2.0 PKCE, chunked media upload (initialize → append → finalize → status), then POST /2/tweets.
 const API = "https://api.x.com/2";
@@ -11,8 +12,17 @@ const CHUNK = 4 * 1024 * 1024;
 const PHOTOS = "ximg:";
 /** Checkpoint while the photos are going up, so a crash resumes at the next one. */
 const PHOTOS_SESSION = "session:ximg:";
+// R1425: a text post has nothing to upload; its ref is made without a call and the post is POST /2/tweets with text alone.
+const TEXT = "xtext:";
 /** The media ids behind an upload ref: "ximg:<id>,<id>" for photos, the bare id for a video. */
 export const xMediaIds = (ref: string) => (ref.startsWith(PHOTOS) ? ref.slice(PHOTOS.length).split(",").filter(Boolean) : [ref]);
+
+/** The text cut to X's 280 as X counts it. A text with words in it that cuts to nothing is never sent as an empty post. */
+export function xText(text: string, what: string) {
+  const cut = platformCut("x", text, 280);
+  if (text.trim() && !cut.trim()) throw new PublisherError("TOO_LONG", "Too long for X", `${what}: no start of the text fits 280 as X counts it`, false);
+  return cut;
+}
 
 function basic() {
   return "Basic " + Buffer.from(`${creds("x").clientId}:${creds("x").clientSecret}`).toString("base64");
@@ -75,14 +85,17 @@ export class XPublisher implements SocialPublisher {
   }
 
   async upload(ctx: PublishContext) {
+    // Checked before any media goes up, so a post that can only fail doesn't spend the upload.
+    xText(ctx.content.caption ?? "", "x create post");
     const format = ctx.format ?? "video";
+    if (format === "text") return textRef(TEXT, ctx.content.caption ?? "");
     if (format === "photo" || format === "carousel") return this.photos(ctx);
-    return this.send(ctx, ctx.media, "tweet_video");
+    return this.send(ctx, mainMedia(ctx), "tweet_video");
   }
 
   /** R1408: every photo up in order, alt text set on each (never fails the post), checkpointed as it goes. */
   private async photos(ctx: PublishContext) {
-    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const items = ctx.format === "photo" ? [mainMedia(ctx)] : (ctx.items ?? [mainMedia(ctx)]);
     const done = ctx.resumeRef?.startsWith(PHOTOS_SESSION) ? ctx.resumeRef.slice(PHOTOS_SESSION.length).split(",").filter(Boolean) : [];
     for (let i = done.length; i < items.length; i++) {
       const id = await this.send(ctx, items[i], "tweet_image");
@@ -99,7 +112,7 @@ export class XPublisher implements SocialPublisher {
     return `${PHOTOS}${done.join(",")}`;
   }
 
-  private async send(ctx: PublishContext, media: PublishContext["media"], category: "tweet_video" | "tweet_image") {
+  private async send(ctx: PublishContext, media: MediaContext, category: "tweet_video" | "tweet_image") {
     const auth = { authorization: `Bearer ${ctx.account.accessToken}` };
     const init = await fetch(`${API}/media/upload/initialize`, {
       method: "POST",
@@ -122,6 +135,7 @@ export class XPublisher implements SocialPublisher {
   }
 
   async publish(ctx: PublishContext, mediaId: string): Promise<RemoteState> {
+    if (mediaId.startsWith(TEXT)) return this.tweet(ctx, []);
     // Photos need no processing on X: they are ready once finalized, so they skip the status check.
     if (mediaId.startsWith(PHOTOS)) return this.tweet(ctx, xMediaIds(mediaId));
     const s = await this.mediaState(ctx, mediaId);
@@ -135,7 +149,12 @@ export class XPublisher implements SocialPublisher {
     // Look for the post; never send it a second time from here.
     if (ref.startsWith(PHOTOS)) {
       const hit = await this.findExisting(ctx, { since: new Date(Date.now() - 24 * 3600_000), uploadRef: ref });
-      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : { state: "failed", code: "UNKNOWN", message: "X didn't confirm the post. Check your profile before you send it again." };
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : notConfirmed("X");
+    }
+    // R1425: the same for text, looking only from the first publish request on, so older posts with the same words never count.
+    if (ref.startsWith(TEXT)) {
+      const hit = await this.findExisting(ctx, { since: textSince(ctx), uploadRef: ref });
+      return hit ? { state: "published", platformPostId: hit.platformPostId, url: hit.url } : notConfirmed("X");
     }
     return this.publish(ctx, ref);
   }
@@ -153,7 +172,7 @@ export class XPublisher implements SocialPublisher {
     const r = await fetch(`${API}/tweets`, {
       method: "POST",
       headers: { authorization: `Bearer ${ctx.account.accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ text: ctx.content.caption ?? "", media: { media_ids: mediaIds } }),
+      body: JSON.stringify({ text: xText(ctx.content.caption ?? "", "x create post"), ...(mediaIds.length ? { media: { media_ids: mediaIds } } : {}) }),
     });
     if (!r.ok) throw await httpFailure(r, "x create post");
     const id = ((await r.json()) as { data: { id: string } }).data.id;
@@ -163,12 +182,32 @@ export class XPublisher implements SocialPublisher {
   /** A post carrying our media id already exists on the timeline -> that's ours. Media keys look like "7_<media id>". */
   async findExisting(ctx: PublishContext, hint: { since: Date; uploadRef?: string | null }) {
     if (!hint.uploadRef || hint.uploadRef.startsWith("session:")) return null;
+    if (hint.uploadRef.startsWith(TEXT)) return this.findText(ctx, hint.since);
     const ids = xMediaIds(hint.uploadRef);
     const q = new URLSearchParams({ max_results: "10", "tweet.fields": "attachments,created_at", expansions: "attachments.media_keys", start_time: hint.since.toISOString() });
     const r = await fetch(`${API}/users/${ctx.account.platformUserId}/tweets?${q}`, { headers: { authorization: `Bearer ${ctx.account.accessToken}` } });
     if (!r.ok) throw await httpFailure(r, "x timeline lookup");
     const j = (await r.json()) as { data?: { id: string; attachments?: { media_keys?: string[] } }[] };
     const hit = j.data?.find((t) => t.attachments?.media_keys?.some((k) => ids.some((id) => k.endsWith(`_${id}`))));
+    return hit ? { platformPostId: hit.id, url: `https://x.com/${ctx.account.username.replace("@", "")}/status/${hit.id}` } : null;
+  }
+
+  /**
+   * R1425: a post with these words made since `since` (GET /2/users/:id/tweets, tweet.read). Every read costs X API
+   * credit, so it only runs after a lost answer. Out of credit (402) it can't tell either way: the error says to look.
+   */
+  private async findText(ctx: PublishContext, since: Date) {
+    const q = new URLSearchParams({ max_results: "10", "tweet.fields": "created_at", start_time: since.toISOString() });
+    const r = await fetch(`${API}/users/${ctx.account.platformUserId}/tweets?${q}`, { headers: { authorization: `Bearer ${ctx.account.accessToken}` } });
+    if (!r.ok) {
+      const e = await httpFailure(r, "x timeline lookup");
+      if (e.code === "OUT_OF_CREDITS") throw new PublisherError("OUT_OF_CREDITS", e.message, `${notConfirmed("X").message}\n\n${e.technical ?? ""}`, false);
+      throw e;
+    }
+    const j = (await r.json()) as { data?: { id: string; text?: string; created_at?: string }[] };
+    // R1436: compared with what was sent (cut to 280 as X counts it, R1435), so a post that was cut is still found.
+    const sent = platformCut("x", ctx.content.caption ?? "", 280);
+    const hit = j.data?.find((t) => sameText(sent, t.text) && (!t.created_at || Date.parse(t.created_at) >= since.getTime()));
     return hit ? { platformPostId: hit.id, url: `https://x.com/${ctx.account.username.replace("@", "")}/status/${hit.id}` } : null;
   }
 
@@ -207,16 +246,18 @@ export class XPublisher implements SocialPublisher {
   }
 
   async replyToComment(account: AccountContext, commentId: string, text: string): Promise<PlatformComment> {
+    // The inbox takes up to 1000 characters for every platform; X keeps the first 280 as it counts them (R1435), cut between whole emoji and never inside a link.
     const r = await fetch(`${API}/tweets`, {
       method: "POST",
       headers: { authorization: `Bearer ${account.accessToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ text, reply: { in_reply_to_tweet_id: commentId } }),
+      body: JSON.stringify({ text: xText(text, "x reply"), reply: { in_reply_to_tweet_id: commentId } }),
     });
     if (!r.ok) throw await httpFailure(r, "x reply");
     const id = ((await r.json()) as { data: { id: string } }).data.id;
     return { id, text, authorName: account.username, createdAt: new Date().toISOString(), parentId: commentId };
   }
 
+  /** R1434: the creator's first reply on their own just-published post. Never cut: the editor and server hold it to 280 as X counts it. */
   async postComment(account: AccountContext, tweetId: string, text: string) {
     const r = await fetch(`${API}/tweets`, {
       method: "POST",

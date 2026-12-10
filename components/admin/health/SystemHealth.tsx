@@ -13,6 +13,8 @@ import { ADMIN_DEVICES_URL, adminPushFlag, enableAdminPush, setAdminPushFlag, sy
 import type { AdminRole } from "@/lib/admin/perms";
 import type { healthOverview, incidentRow } from "@/lib/health/overview";
 import type { WatchdogConfig } from "@/lib/health/config";
+import type { XNumbersStatus } from "@/lib/insights/x-numbers";
+import { XNumbersLines } from "@/components/admin/XNumbersCard";
 import { CYCLE_STALE_SEC } from "@/lib/health/core";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +33,7 @@ type Level = "ok" | "warning" | "critical" | "unknown";
 type Overview = Awaited<ReturnType<typeof healthOverview>>;
 type Incident = ReturnType<typeof incidentRow>;
 type Device = { id: string; platform: string; device: string; client: string; failures: number; createdAt: string; lastSeenAt: string; lastPushAt: string | null };
-type Data = Overview & { role: AdminRole; devices: Device[]; vapidPublicKey: string | null; config: WatchdogConfig | null; intervalsDefault: Record<string, number> };
+type Data = Overview & { role: AdminRole; devices: Device[]; vapidPublicKey: string | null; config: WatchdogConfig | null; intervalsDefault: Record<string, number>; xNumbers?: XNumbersStatus };
 type Detail = {
   incident: Incident & { errorDetail: string; ackAt: string | null; escalatedAt: string | null; notifiedAt: string | null; recoveryNotifiedAt: string | null; assigneeId: string | null; okStreak: number };
   notes: { id: string; kind: string; text: string; by: string; at: string }[];
@@ -368,6 +370,12 @@ export function SystemHealth({ me, role }: { me: { id: string; name: string }; r
             </dl>
           </Card>
 
+          {data.xNumbers && (
+            <Card className={cn(data.xNumbers.budgetReached || data.xNumbers.pausedUntil || data.xNumbers.blocked ? "ring-1 ring-inset ring-warning/40" : "")}>
+              <CardTitle hint="Billed reads of each X post's numbers. Change the switch and ceiling in Social platforms.">X post numbers</CardTitle>
+              <XNumbersLines status={data.xNumbers} />
+            </Card>
+          )}
           <ServicesSection services={services} onOpen={openIncident} />
           <IncidentsSection incidents={data.incidents} onOpen={openIncident} />
           <PerfSection perf={data.perf} />

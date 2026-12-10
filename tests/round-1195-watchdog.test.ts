@@ -435,7 +435,7 @@ describe("engine: cooldown, mute, off switch", () => {
     expect(core.severityFor("critical", registry.MONITORED.find((x) => x.id === "db")!)).toBe("critical");
     expect(a.description).toContain("No platform API host answered");
     const check = (await db.healthCheck.findFirst({ where: { service: "platform-api" }, orderBy: { checkedAt: "desc" } }))!;
-    expect(JSON.parse(check.metrics).unreachable).toBe(6);
+    expect(JSON.parse(check.metrics).unreachable).toBe(8);
     expect(sig(await deliveries(a.id))).toEqual(["warning/bell/sent", "warning/push/sent"]);
     await db.healthIncident.update({ where: { id: a.id }, data: { status: "resolved", resolvedAt: N0, resolvedBy: "wd-super" } });
     const pushes = pushScript.calls.length;

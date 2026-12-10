@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, SIZE_FAQ_A, X_FAQ_A } from "../marketing/content";
+import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 
@@ -137,6 +137,18 @@ async function fixPlatformAnswers() {
   for (const f of OLD_PLATFORM_ANSWERS) await db.faqItem.updateMany({ where: { answer: f.old }, data: { answer: f.answer } });
 }
 
+/**
+ * R1425: a post to X can be text alone now. A row still holding the R1374 X answer gets today's, once; an answer an
+ * admin wrote stays. Rows on the older wording were moved by fixConnectAnswers, which writes today's answer directly.
+ */
+export const OLD_X_ANSWERS: readonly { old: string; answer: string }[] = [{ old: X_FAQ_A_1374, answer: X_FAQ_A }];
+async function fixXTextAnswer() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-x-text-1425" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-x-text-1425", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  for (const f of OLD_X_ANSWERS) await db.faqItem.updateMany({ where: { answer: f.old }, data: { answer: f.answer } });
+}
+
 /** P4: tables seeded before the music entry existed get it once. If an admin deletes it later, it stays deleted. */
 async function addMusicFaq() {
   if (await db.setting.findUnique({ where: { key: "migrate:faq-music-p4" }, select: { key: true } })) return;
@@ -154,6 +166,7 @@ export async function ensureFaq() {
     await fixSizeAnswer();
     await fixConnectAnswers();
     await fixPlatformAnswers();
+    await fixXTextAnswer();
     await addMusicFaq();
     return fixDeleteAnswer1016();
   }

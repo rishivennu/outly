@@ -15,6 +15,8 @@ const HANDLES: Record<Platform, { username: string; displayName: string }> = {
   threads: { username: "@maya.makes", displayName: "Maya Makes" },
   facebook: { username: "Maya Makes", displayName: "Maya Makes" },
   linkedin: { username: "Maya Rao", displayName: "Maya Rao" },
+  bluesky: { username: "@mayamakes.bsky.social", displayName: "Maya Makes" },
+  telegram: { username: "@mayamakes", displayName: "Maya Makes" },
 };
 
 // Per-platform pacing so the three destinations visibly update independently.
@@ -26,6 +28,8 @@ const PACE: Record<Platform, { upload: [number, number]; process: [number, numbe
   threads: { upload: [1400, 2400], process: [1000, 2000] },
   facebook: { upload: [2200, 3600], process: [1800, 3000] },
   linkedin: { upload: [2400, 3800], process: [2000, 3200] },
+  bluesky: { upload: [1200, 2200], process: [900, 1800] },
+  telegram: { upload: [1000, 2000], process: [600, 1200] },
 };
 
 /**
@@ -74,6 +78,9 @@ export class MockPublisher implements SocialPublisher {
       throw new PublisherError("AUTH_EXPIRED", "Token expired", 'HTTP 401 Unauthorized\n{"error":{"message":"Error validating access token: Session has expired.","type":"OAuthException","code":190}}', false);
     if (sim === "youtube-flaky" && this.platform === "youtube" && stage === "upload" && ctx.attempt < 2)
       throw new PublisherError("NETWORK", "Connection reset", "ECONNRESET while streaming chunk 3/7 to upload.youtube.com");
+    // R1425: a text post has no video to refuse; X's usual refusal of words is a repeat of a recent post.
+    if (sim === "x-rejects" && this.platform === "x" && stage === "publish" && ctx.format === "text")
+      throw new PublisherError("DUPLICATE", "Already posted", 'HTTP 403 Forbidden\n{"detail":"You are not allowed to create a Tweet with duplicate content.","type":"about:blank","title":"Forbidden","status":403}', false);
     if (sim === "x-rejects" && this.platform === "x" && stage === "publish")
       throw new PublisherError("MEDIA_REJECTED", "Media rejected", 'HTTP 400\n{"errors":[{"message":"Video duration exceeds the limit for this account tier."}]}', false);
     if (sim === "realistic" && ctx.attempt === 0 && Math.random() < env.MOCK_FAILURE_RATE / 2)

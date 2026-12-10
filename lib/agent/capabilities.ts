@@ -5,6 +5,7 @@ import { entitlements } from "../billing/entitlements";
 import { creditsOut } from "../social/credits";
 import { dmsOn, loadKeys } from "../social/keys";
 import { isPracticeAccount } from "../social/registry";
+import { switchedOffFor } from "../social/switch";
 import { capabilityRow, type CapAccount, type CapEnv } from "./capabilities-core";
 import type { AgentSettingsView } from "./types";
 import type { AccountCapsView } from "./views";
@@ -20,9 +21,11 @@ export async function accountCapabilities(ownerId: string, scope: string[] | nul
     take: 50,
     select: { id: true, platform: true, platformUserId: true, username: true, displayName: true, avatar: true, status: true, tokenExpiresAt: true, refreshToken: true },
   });
-  const accts = rows.filter((a) => isPlatform(a.platform));
-  if (!accts.length) return [];
   await loadKeys();
+  // R1436: a switched-off platform (Bluesky, Telegram) is not offered in the agent at all.
+  const off: string[] = await switchedOffFor(ownerId);
+  const accts = rows.filter((a) => isPlatform(a.platform) && !off.includes(a.platform));
+  if (!accts.length) return [];
   const platforms = [...new Set(accts.map((a) => a.platform))];
   const [ent, credits] = await Promise.all([
     entitlements(ownerId).catch(() => null),

@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { postView } from "@/lib/services";
 import { HomeHero } from "@/components/shared/HomeHero";
 import { Thumb } from "@/components/shared/Thumb";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import type { Platform } from "@/lib/domain";
 import { connectedPlatforms } from "@/lib/live/connected";
@@ -314,10 +315,10 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
                 {dv.map((p) => (
                   <li key={p.id}>
                     <Link href={`/create?post=${p.id}`} className="group flex items-center gap-4 rounded-2xl p-2 transition hover:bg-secondary">
-                      <Thumb src={p.media.thumbnailUrl} alt="" className="h-16 w-12 shrink-0 rounded-xl" playOnHover={false} />
+                      {p.format === "text" ? <TextTile text={postText(p)} className="h-16 w-12 shrink-0 rounded-xl" /> : <Thumb src={p.media?.thumbnailUrl ?? null} alt="" className="h-16 w-12 shrink-0 rounded-xl" playOnHover={false} />}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{p.title ?? "Untitled idea"}</span>
-                        <span className="block truncate text-sm text-muted-foreground">{p.story ?? "No story yet"}</span>
+                        <span className="block truncate text-sm text-muted-foreground">{p.format === "text" ? postText(p) || "No words yet" : (p.story ?? "No story yet")}</span>
                       </span>
                       <ArrowUpRight className="h-4 w-4 text-muted-foreground transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden="true" />
                     </Link>
@@ -328,7 +329,11 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
           )}
           {nv && (
             <Link href="/calendar" className="group relative flex min-h-[180px] flex-col justify-end overflow-hidden rounded-[32px] p-6 hairline">
-              <Thumb src={nv.media.thumbnailUrl} alt="" className="absolute inset-0 opacity-45 transition duration-500 group-hover:scale-105 dark:opacity-60" playOnHover={false} />
+              {nv.format === "text" ? (
+                <TextTile text={postText(nv)} className="absolute inset-0 opacity-45 dark:opacity-60" />
+              ) : (
+                <Thumb src={nv.media?.thumbnailUrl ?? null} alt="" className="absolute inset-0 opacity-45 transition duration-500 group-hover:scale-105 dark:opacity-60" playOnHover={false} />
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-background via-background/60 to-transparent" />
               <div className="relative">
                 <p className="eyebrow mb-2 flex items-center gap-2"><CalendarClock className="h-3.5 w-3.5" aria-hidden="true" /> Coming up</p>

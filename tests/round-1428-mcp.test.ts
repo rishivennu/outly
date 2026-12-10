@@ -247,7 +247,7 @@ describe("the endpoint", () => {
     const { key } = await rawKey(user.id);
     const { body } = await rpc(req("tools/list"), { key });
     const tools = body.result!.tools as { name: string; description: string; inputSchema: Record<string, unknown>; annotations: Record<string, unknown> }[];
-    expect(tools.map((t) => t.name)).toEqual(["list_accounts", "list_media", "list_posts", "get_post", "create_post", "cancel_post", "next_queue_slot"]);
+    expect(tools.map((t) => t.name)).toEqual(["list_accounts", "list_media", "list_posts", "get_post", "create_post", "cancel_post", "start_upload", "finish_upload", "next_queue_slot"]);
     expect(body.result).toMatchObject({ resultType: "complete", cacheScope: "private" });
     for (const t of tools) {
       expect(t.description.length).toBeGreaterThan(30);
@@ -261,12 +261,13 @@ describe("the endpoint", () => {
     expect(tools.find((t) => t.name === "cancel_post")!.annotations.destructiveHint).toBe(true);
     const create = tools.find((t) => t.name === "create_post")!;
     expect(create.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true });
-    expect(((create.inputSchema.properties as Record<string, { enum?: string[] }>).send).enum).toEqual(["draft", "schedule"]);
+    expect(((create.inputSchema.properties as Record<string, { enum?: string[] }>).send).enum).toEqual(["draft", "schedule", "queue"]);
     // Refinements don't reach the JSON Schema, so the description carries them.
     expect(create.description).toContain("scheduledAt and idempotencyKey are both required");
     expect(create.description).toContain("confirm the account, the time and the caption");
     for (const t of tools) expect(t.description.toLowerCase()).not.toMatch(/\bnow\b|straight away|right away|immediately/);
-    expect(create.inputSchema.required).toContain("mediaId");
+    // R1436 phase 2: a text post has no file, so mediaId is optional (savePost holds every other format to it).
+    expect(create.inputSchema.required).not.toContain("mediaId");
     // A client on the older revision gets the same list without the cache fields.
     const legacy = await rpc(req("tools/list"), { key, version: LEGACY });
     expect((legacy.body.result!.tools as unknown[]).length).toBe(tools.length);
@@ -454,7 +455,7 @@ describe("replayed client transcripts", () => {
     const list = await hit(wire({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta26 } }, modernHeaders(key, "tools/list")));
     expect(list.res.status).toBe(200);
     plainJson(list.res);
-    expect((list.body!.result!.tools as unknown[]).length).toBe(7);
+    expect((list.body!.result!.tools as unknown[]).length).toBe(9);
 
     for (const [id, name] of [[2, "list_accounts"], [3, b64("list_accounts")]] as const) {
       const call = await hit(wire({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "list_accounts", arguments: {}, _meta: meta26 } }, modernHeaders(key, "tools/call", name)));

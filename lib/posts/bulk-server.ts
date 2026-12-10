@@ -15,6 +15,7 @@ import { requestScope } from "../profiles";
 import { inScope, pickAccount } from "../profiles-core";
 import { bookingIssues, throwGuard } from "./guard-server";
 import { lineageAfterCreate } from "../intelligence/lineage";
+import { assertPlatformsOpen } from "../social/switch";
 
 /** Suggested times for a batch: best hours, spread over the days ahead, clear of what is already booked. */
 export async function planBatch(userId: string, platforms: Platform[], count: number, tz: string) {
@@ -55,6 +56,7 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
     if (missing) throw new HttpError(409, `${PLATFORM_META[missing].name} needs you to connect it first.`, "NOT_CONNECTED");
     rounds = [platforms.map((platform) => ({ platform, accountId: null }))];
   }
+  await assertPlatformsOpen(userId, rounds.flat().map((r) => r.platform));
   const total = body.items.length * rounds.length;
 
   const usage = await postUsage(userId);

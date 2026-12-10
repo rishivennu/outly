@@ -166,7 +166,7 @@ export class Doc {
   }
 }
 
-const PLATFORM: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", x: "X", threads: "Threads", linkedin: "LinkedIn" };
+const PLATFORM: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", x: "X", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 const plat = (p: string) => PLATFORM[p] ?? p;
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ") : "-");
 const money = (minor: number, cur: string) => `${(cur || "").toUpperCase() === "INR" ? "INR" : (cur || "").toUpperCase()} ${(minor / 100).toFixed(2)}`;

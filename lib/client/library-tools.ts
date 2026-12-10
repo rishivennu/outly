@@ -3,7 +3,8 @@ type Searchable = {
   title: string | null;
   hook: string | null;
   story: string | null;
-  media: { filename: string | null };
+  /** R1425: null for a text post, which has no file. */
+  media: { filename: string | null } | null;
   targets: { title: string | null; caption: string | null; description: string | null; hashtags: string | null }[];
 };
 

@@ -1,0 +1,465 @@
+import "server-only";
+import { extname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Media } from "@prisma/client";
+import { db } from "../db";
+import { env } from "../env";
+import { HttpError } from "../http";
+import { storage, UploadTooLargeError } from "../storage";
+import { ALLOWED_EXT, ALLOWED_VIDEO_MIME, looksLikeIsoBmff } from "./probe";
+import { jpegSize } from "./jpeg";
+import { enqueue } from "../queue";
+import { mediaView, ownedMedia } from "../services";
+import { assertUploadSize, uploadLimitBytes } from "../billing/entitlements";
+import { recordUpload, reserveUpload, sizeColumns } from "../storage/quota";
+import { track } from "../analytics/activity";
+import { realUserId, type SessionUser } from "../auth";
+import { fileOrigin } from "../workspaces-core";
+import { MAX_IMAGE_BYTES } from "../formats";
+import { claimFinalize, legacyPartSize, recordParts, releaseFinalize, sessionClosed, SESSION_TTL_MS } from "./upload-session";
+
+/*
+ * R1433: the studio's upload pipeline, one copy. app/api/media (stream, image, direct + parts/complete/abort) and the
+ * public API (app/api/v1/media) both call these, so types, content checks, plan limits, the storage hold and the
+ * processing that follows are the same wherever a file comes in. Each function throws HttpError; the route wrapper
+ * (route() or apiRoute()) turns it into its own answer shape.
+ */
+
+export const isVideoFile = (mime: string, filename: string) =>
+  (ALLOWED_VIDEO_MIME as readonly string[]).includes(mime) && (ALLOWED_EXT as readonly string[]).includes(extname(filename).toLowerCase());
+const notVideo = () => new HttpError(415, "That one isn't a video we can use yet. Try an MP4 or MOV.");
+
+/** A tighter per-request ceiling than the plan's (the public API's one-call upload), with what to say past it. */
+export type UploadCap = { bytes: number; message: string; code: string; signal?: AbortSignal };
+
+export const uploadTimeout = () => new HttpError(504, "That upload took too long to store, so it wasn't kept. Try it again.", "UPLOAD_TIMEOUT");
+class Abandoned extends Error {}
+/**
+ * Waits for a storage put unless `signal` fires first. An abandoned put may still finish later: `late` runs then
+ * (to remove the object it wrote), and its error is swallowed.
+ */
+async function unlessAborted<T>(put: Promise<T>, signal: AbortSignal | undefined, late: () => Promise<unknown>): Promise<T> {
+  if (!signal) return put;
+  let off = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    const fire = () => reject(new Abandoned());
+    if (signal.aborted) return fire();
+    signal.addEventListener("abort", fire, { once: true });
+    off = () => signal.removeEventListener("abort", fire);
+  });
+  try {
+    return await Promise.race([put, aborted]);
+  } catch (e) {
+    if (e instanceof Abandoned) put.then(late, () => {}).catch(() => {});
+    throw e;
+  } finally {
+    off();
+  }
+}
+
+/**
+ * Streaming upload: raw body (not multipart) so a 500 MB file never sits in memory. With a `cap`, a body over it is
+ * refused before anything is held, and a body that ends short of its Content-Length is refused too (a proxy that cut
+ * it off would otherwise leave a truncated video in the library).
+ */
+export async function storeVideoStream(user: SessionUser, f: { filename: string; mime: string; declared: number; body: ReadableStream<Uint8Array> | null }, cap?: UploadCap): Promise<Media> {
+  const { filename, mime, declared } = f;
+  const ext = extname(filename).toLowerCase();
+  const lim = await uploadLimitBytes(user.id);
+  const max = cap ? Math.min(lim.bytes, cap.bytes) : lim.bytes;
+
+  if (!isVideoFile(mime, filename)) throw notVideo();
+  if (cap && declared > cap.bytes && declared <= lim.bytes) throw new HttpError(413, cap.message, cap.code);
+  // What this upload holds against the plan while it streams. With no length header, hold the most it may
+  // be (the per-file limit): the sweeper treats an object bigger than its hold as abuse and removes it.
+  const hold = declared > 0 ? declared : max;
+  if (!f.body) throw new HttpError(400, "The upload arrived empty.");
+
+  // Peek at the first bytes to confirm it really is an MP4/MOV container.
+  const reader = f.body.getReader();
+  const first = await reader.read();
+  if (first.done || !first.value || !looksLikeIsoBmff(first.value)) {
+    await reader.cancel();
+    throw new HttpError(415, "That file says it's a video, but it doesn't look like one.");
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(first.value!);
+    },
+    async pull(c) {
+      const { done, value } = await reader.read();
+      if (done) c.close();
+      else c.enqueue(value);
+    },
+    cancel() {
+      reader.cancel();
+    },
+  });
+
+  const id = randomUUID();
+  const key = `videos/${user.id}/${id}${ext}`;
+  // R1209: hold the declared size against the monthly allowance and storage while the bytes stream in (checked
+  // and held in one locked step, like the direct route). A dead request leaves an "uploading" row that
+  // sweepDirectUploads clears.
+  let held: Awaited<ReturnType<typeof db.media.create>>;
+  try {
+    held = await reserveUpload(user.id, hold, (tx) => tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: mime, ...sizeColumns(hold), status: "uploading", ...fileOrigin(user) } }));
+  } catch (e) {
+    await reader.cancel().catch(() => {});
+    throw e;
+  }
+  const drop = async (removeFile: boolean) => {
+    if (removeFile) await storage.remove(key).catch(() => {});
+    await db.media.deleteMany({ where: { id: held.id, status: "uploading" } }).catch(() => {});
+  };
+  // With a cap, count the bytes here too: R2 and Supabase buffer the whole body before they look at maxBytes.
+  let over = false;
+  let seen = 0;
+  const body = cap
+    ? stream.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, c) {
+            seen += chunk.byteLength;
+            if (seen <= max) return c.enqueue(chunk);
+            over = true;
+            c.error(new UploadTooLargeError());
+          },
+        }),
+      )
+    : stream;
+  let size: number;
+  try {
+    ({ size } = await unlessAborted(storage.put(key, body, mime, max), cap?.signal, () => storage.remove(key)));
+  } catch (e) {
+    await drop(true);
+    if (e instanceof Abandoned) {
+      await reader.cancel().catch(() => {});
+      throw uploadTimeout();
+    }
+    if (e instanceof UploadTooLargeError || over) {
+      if (cap && max < lim.bytes) throw new HttpError(413, cap.message, cap.code);
+      await assertUploadSize(user.id, max + 1);
+      throw new HttpError(413, `That's a big one. Keep it under ${env.MAX_UPLOAD_MB} MB.`);
+    }
+    throw e;
+  }
+
+  // A body bigger than the length it declared was never held, so it comes back out: usage never passes the plan.
+  if (size > hold) {
+    await drop(true);
+    throw new HttpError(413, "That upload was bigger than it said. Try it again.", "STORAGE_FULL");
+  }
+  if (cap && size !== declared) {
+    await drop(true);
+    throw new HttpError(422, "The upload arrived incomplete. Let's try again.", "SIZE_MISMATCH");
+  }
+  const won = await db.media.updateMany({ where: { id: held.id, status: "uploading" }, data: { ...sizeColumns(size), status: "processing" } });
+  if (won.count !== 1) {
+    await drop(true);
+    throw new HttpError(409, "That upload was cancelled. Try it again.", "UPLOAD_GONE");
+  }
+  await recordUpload(held, size);
+  track("video_uploaded", realUserId(user), { kind: "video" });
+  const media = await db.media.findUniqueOrThrow({ where: { id: held.id } });
+  await enqueue("VIDEO_PROCESS", { mediaId: media.id });
+  return media;
+}
+
+/** Under Vercel's 4.5 MB request cap: the browser sends a resized JPEG (lib/client/image.ts), usually 0.3 to 2 MB. */
+export const JPEG_MAX_BYTES = Math.min(MAX_IMAGE_BYTES, 4 * 1024 * 1024);
+export const photoTooBig = () => new HttpError(413, "That photo is too big. Keep it under 4 MB.");
+
+/**
+ * 1131: one photo for a photo, carousel or story post, read whole by the caller. It is checked (a real JPEG with a
+ * readable size), counted against storage and stored ready to use.
+ */
+export async function storeJpeg(user: SessionUser, f: { filename: string; bytes: Uint8Array; signal?: AbortSignal }): Promise<Media> {
+  const { filename, bytes } = f;
+  if (!bytes.length) throw new HttpError(400, "The upload arrived empty.");
+  if (bytes.length > JPEG_MAX_BYTES) throw photoTooBig();
+  const size = jpegSize(bytes);
+  if (!size) throw new HttpError(415, "That file says it's a photo, but it doesn't look like one.");
+  const key = `images/${user.id}/${randomUUID()}.jpg`;
+  // R1209: checked against the monthly allowance and storage, and held, in one locked step.
+  const held = await reserveUpload(user.id, bytes.length, (tx) =>
+    tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: "image/jpeg", ...sizeColumns(bytes.length), width: size.width, height: size.height, status: "uploading", ...fileOrigin(user) } }),
+  );
+  try {
+    await unlessAborted(storage.put(key, Buffer.from(bytes), "image/jpeg", JPEG_MAX_BYTES), f.signal, () => storage.remove(key));
+  } catch (e) {
+    await db.media.deleteMany({ where: { id: held.id, status: "uploading" } }).catch(() => {});
+    await storage.remove(key).catch(() => {});
+    if (e instanceof Abandoned) throw uploadTimeout();
+    if (e instanceof UploadTooLargeError) throw photoTooBig();
+    throw e;
+  }
+  const media = await db.media.update({ where: { id: held.id }, data: { status: "ready" } });
+  await recordUpload(media, bytes.length);
+  track("video_uploaded", realUserId(user), { kind: "image" });
+  return media;
+}
+
+/* ---------------- direct to the bucket (R1193) ---------------- */
+
+export const noDirect = () => new HttpError(409, "Direct upload isn't available on this storage driver.", "NO_DIRECT");
+
+export const directStartBody = z.object({
+  name: z.string().min(1).max(200),
+  type: z.string().max(100),
+  size: z.number().int().positive(),
+  /** R1193: the browser's identity check for the file, compared again before a resume. */
+  fingerprint: z.string().max(300).optional(),
+});
+export type DirectStart = z.infer<typeof directStartBody>;
+
+/** The mime type a direct upload is stored with: the one given, else what the extension says. */
+export const directMime = (b: Pick<DirectStart, "name" | "type">) => b.type || (extname(b.name).toLowerCase() === ".mov" ? "video/quicktime" : "video/mp4");
+
+/**
+ * Step 1 of a direct upload. Validates the file up front, reserves a private key under the user's
+ * folder and returns a one-time signed upload token for exactly that key. No video bytes touch our server.
+ * R1193: a multipart upload also gets an UploadSession (upload id, part size, expiry), so it can be resumed,
+ * cancelled and swept, and its links are short-lived and signed again on request.
+ */
+export async function startDirectUpload(user: SessionUser, b: DirectStart) {
+  if (!storage.createDirectUpload) throw noDirect();
+  const ext = extname(b.name).toLowerCase();
+  const mime = directMime(b);
+  if (!isVideoFile(mime, b.name)) throw notVideo();
+  const id = randomUUID();
+  const key = `videos/${user.id}/${id}${ext}`;
+  // R1209: per-file cap, monthly allowance and storage are checked and the "uploading" row that holds this size
+  // is made in one locked step, so two uploads started together can't both take the last room. The row holds the
+  // space until the upload lands, is cancelled or is swept.
+  const media = await reserveUpload(user.id, b.size, (tx) =>
+    tx.media.create({ data: { userId: user.id, originalFilename: b.name, storageKey: key, mimeType: mime, ...sizeColumns(b.size), status: "uploading", ...fileOrigin(user) } }),
+  );
+  let up: Awaited<ReturnType<NonNullable<typeof storage.createDirectUpload>>>;
+  try {
+    up = await storage.createDirectUpload(key, { size: b.size, contentType: mime });
+  } catch (e) {
+    await db.media.updateMany({ where: { id: media.id, status: "uploading" }, data: { status: "failed" } });
+    throw e;
+  }
+  const base = { mediaId: media.id, key, mode: up.mode, contentType: mime };
+  if (up.mode === "tus") return { ...base, bucket: env.SUPABASE_BUCKET, token: up.token, uploadUrl: up.url, resumableUrl: up.resumableUrl, chunkSize: 6 * 1024 * 1024 };
+  const ttl = storage.multipart?.urlTtlSec;
+  if (up.mode === "put") return { ...base, uploadUrl: up.url, chunkSize: b.size, ttl };
+  const parts = Math.ceil(b.size / up.partSize);
+  const session = await db.uploadSession.create({
+    data: {
+      userId: user.id,
+      mediaId: media.id,
+      objectKey: key,
+      uploadId: up.uploadId,
+      originalFilename: b.name,
+      fileSize: b.size,
+      contentType: mime,
+      chunkSize: up.partSize,
+      totalParts: parts,
+      fingerprint: b.fingerprint ?? null,
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+    },
+  });
+  return { ...base, uploadId: up.uploadId, partSize: up.partSize, chunkSize: up.partSize, parts, sessionId: session.id, expiresAt: session.expiresAt.getTime(), ttl };
+}
+
+const reportedPart = z.object({ n: z.number().int().min(1).max(10_000), etag: z.string().min(1).max(200), size: z.number().int().positive() });
+export const directPartsBody = z.object({
+  mediaId: z.string().min(1),
+  uploadId: z.string().min(1).max(1024),
+  /** part numbers to presign (at most 24 per call) */
+  parts: z.array(z.number().int().min(1).max(10_000)).max(24).default([]),
+  /** also return the parts the bucket already has (used when resuming) */
+  list: z.boolean().optional(),
+  /** R1193: parts that landed since the last call, with the ETag the bucket answered (recorded, never trusted for the stitch) */
+  done: z.array(reportedPart).max(48).default([]),
+  /** R1193: the browser's identity check for the file; a resume with a different file is refused */
+  fingerprint: z.string().max(300).optional(),
+});
+
+const expired = () => new HttpError(410, "That upload expired. Drop the video again and we'll start fresh.", "EXPIRED");
+
+/**
+ * R2/S3 multipart, step 2: presigned PUT URLs for the next few parts of the caller's own upload.
+ * Each URL is pinned to that part's exact byte size, so the declared file size is the hard ceiling.
+ * R1193: the links last UPLOAD_URL_TTL_SEC (15 minutes by default) and the browser asks again when one runs out.
+ * The part size comes from the upload's own session, so changing UPLOAD_PART_MB never breaks an upload on its way.
+ */
+export async function signDirectParts(user: SessionUser, b: z.infer<typeof directPartsBody>) {
+  const mp = storage.multipart;
+  if (!mp) throw new HttpError(409, "Multipart upload isn't available on this storage driver.", "NO_MULTIPART");
+  const m = await ownedMedia(user.id, b.mediaId);
+  if (m.status !== "uploading") throw new HttpError(409, "That upload is already finished.", "NOT_UPLOADING");
+  const s = await db.uploadSession.findUnique({ where: { mediaId: m.id } });
+  if (s) {
+    if (s.userId !== user.id || s.uploadId !== b.uploadId) throw new HttpError(409, "That upload doesn't match this video. Drop it again to start fresh.", "UPLOAD_MISMATCH");
+    if (sessionClosed(s)) throw expired();
+    if (b.fingerprint && s.fingerprint && b.fingerprint !== s.fingerprint)
+      throw new HttpError(409, "This isn't the same file that started uploading. Drop the video again to start fresh.", "FILE_CHANGED");
+  }
+  let uploaded: { n: number; size: number }[] | undefined;
+  // An upload started before R1193 has no session, so the bucket is asked what it holds every time:
+  // part 1 gives the size it was cut with (see legacyPartSize). Each part link is pinned to its exact size.
+  if (b.list || !s) {
+    try {
+      const have = await mp.list(m.storageKey, b.uploadId);
+      uploaded = have.map((p) => ({ n: p.n, size: p.size }));
+      // The bucket's list is the truth: bring the session's record in line with it.
+      if (s) await recordParts(s, have.map((p) => ({ n: p.n, etag: p.etag, size: p.size })));
+    } catch (e) {
+      if ((e as { code?: string }).code === "NoSuchUpload") throw expired();
+      throw e;
+    }
+  } else if (b.done.length) await recordParts(s, b.done);
+  const partSize = s?.chunkSize ?? legacyPartSize(uploaded, m.size);
+  const total = s?.totalParts ?? Math.ceil(m.size / partSize);
+  const wanted = [...new Set(b.parts)].filter((n) => n <= total);
+  if (!b.list) uploaded = undefined;
+  const urls = await mp.sign(m.storageKey, b.uploadId, m.size, wanted, partSize);
+  return { urls, uploaded, partSize, total, ttl: mp.urlTtlSec };
+}
+
+export const directCompleteBody = z.object({
+  mediaId: z.string().min(1),
+  uploadId: z.string().min(1).max(1024).optional(),
+  /** R1193: the last parts that landed, recorded on the session before the stitch */
+  done: z.array(reportedPart).max(48).default([]),
+});
+
+/** What the bucket holds must be parts 1..N, every one but the last the same size, adding up to the file. */
+function covers(parts: { n: number; size: number }[], size: number, partSize: number) {
+  const total = Math.ceil(size / partSize);
+  if (parts.length !== total || parts.some((p, i) => p.n !== i + 1)) return false;
+  if (parts.slice(0, -1).some((p) => p.size !== partSize)) return false;
+  return parts.reduce((a, p) => a + p.size, 0) === size;
+}
+
+/**
+ * Step 2: the browser says it's done. We verify the object really landed, is the declared size and is an MP4/MOV.
+ * R1193: two completes at once (a retry racing the first, two tabs) can't both stitch and both queue processing:
+ * a multipart session is claimed ("finalizing") before the stitch, and the media row is claimed before the enqueue.
+ */
+export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof directCompleteBody>) {
+  const m = await ownedMedia(user.id, b.mediaId);
+  if (m.status !== "uploading") return { media: await mediaView(m) }; // idempotent
+  const mp = storage.multipart;
+  const s = await db.uploadSession.findUnique({ where: { mediaId: m.id } });
+  if (s && b.uploadId && b.uploadId !== s.uploadId) throw new HttpError(409, "That upload doesn't match this video. Drop it again to start fresh.", "UPLOAD_MISMATCH");
+  if (s && sessionClosed(s)) throw new HttpError(410, "That upload expired. Drop the video again and we'll start fresh.", "EXPIRED");
+  const uploadId = s?.uploadId ?? b.uploadId;
+  if (s) {
+    if (b.done.length) await recordParts(s, b.done);
+    if (!(await claimFinalize(s.id))) {
+      // Another request is stitching this upload right now. The browser asks again in a moment and gets its answer.
+      const now = await db.media.findUnique({ where: { id: m.id } });
+      if (now && now.status !== "uploading") return { media: await mediaView(now) };
+      throw new HttpError(409, "Almost there. We're still putting your video together.", "FINALIZING");
+    }
+  }
+  const fail = async (status: "failed" | "release") => {
+    if (!s) return;
+    if (status === "release") await releaseFinalize(s.id);
+    else await db.uploadSession.update({ where: { id: s.id }, data: { status: "failed" } });
+  };
+
+  let st: { size: number } | null;
+  try {
+    if (uploadId && mp) {
+      // R2/S3 multipart: stitch the parts the bucket actually holds, after checking they cover the file.
+      let parts;
+      try {
+        parts = await mp.list(m.storageKey, uploadId);
+      } catch (e) {
+        // NoSuchUpload after a successful complete (a retried request) is fine: the object is there.
+        if ((e as { code?: string }).code !== "NoSuchUpload") throw e;
+        parts = null;
+      }
+      if (parts) {
+        if (!covers(parts, m.size, s?.chunkSize ?? legacyPartSize(parts, m.size))) {
+          if (s) await recordParts(s, parts.map((p) => ({ n: p.n, etag: p.etag, size: p.size })));
+          throw new HttpError(409, "Some of the video is still missing. Let's finish that upload.", "PARTS_MISSING");
+        }
+        await mp.complete(m.storageKey, uploadId, parts);
+      }
+    }
+    st = await storage.stat(m.storageKey);
+  } catch (e) {
+    await fail("release");
+    throw e;
+  }
+  if (!st) {
+    await fail("release");
+    throw new HttpError(409, "We didn't receive the video yet. Let's try that upload again.", "NOT_UPLOADED");
+  }
+  if (Math.abs(st.size - m.size) > 0) {
+    await storage.remove(m.storageKey).catch(() => {});
+    await db.media.update({ where: { id: m.id }, data: { status: "failed" } });
+    await fail("failed");
+    throw new HttpError(422, "The upload arrived incomplete. Let's try again.", "SIZE_MISMATCH");
+  }
+  const { stream } = await storage.read(m.storageKey, { start: 0, end: 31 });
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(Buffer.from(c as Uint8Array));
+  if (!looksLikeIsoBmff(Buffer.concat(chunks))) {
+    await storage.remove(m.storageKey).catch(() => {});
+    await db.media.update({ where: { id: m.id }, data: { status: "failed" } });
+    await fail("failed");
+    throw new HttpError(415, "That file says it's a video, but it doesn't look like one.", "NOT_VIDEO");
+  }
+  // Claim the row before queueing: only the request that moves it on queues processing (Cancel may have won).
+  const claimed = await db.media.updateMany({ where: { id: m.id, status: "uploading" }, data: { status: "processing", ...sizeColumns(st.size) } });
+  // R1209: counted once, at the size the bucket holds (the ledger is keyed by media, so a retry adds nothing).
+  if (claimed.count === 1) await recordUpload(m, st.size);
+  if (claimed.count === 1) await enqueue("VIDEO_PROCESS", { mediaId: m.id });
+  if (s) await db.uploadSession.update({ where: { id: s.id }, data: { status: claimed.count === 1 ? "completed" : "aborted", completedParts: claimed.count === 1 ? s.totalParts : undefined } });
+  const updated = await db.media.findUniqueOrThrow({ where: { id: m.id } });
+  if (claimed.count !== 1 && updated.status === "failed") {
+    // Cancel (or the sweeper) won while this request was stitching: its remove ran before the object existed,
+    // so the file this stitch just made would be left behind with nothing counting or sweeping it.
+    await storage.remove(m.storageKey).catch(() => {});
+    throw new HttpError(409, "That upload was cancelled.", "CANCELLED");
+  }
+  return { media: await mediaView(updated) };
+}
+
+export const directAbortBody = z.object({
+  mediaId: z.string().min(1),
+  /** Only for multipart uploads started before R1193, which have no session to read the upload id from. */
+  uploadId: z.string().min(1).max(1024).optional(),
+});
+
+/**
+ * R1193: Cancel. Tells the bucket to drop the parts of the caller's own unfinished upload and frees the space it
+ * held against their storage. The row is claimed first, so a completion racing this keeps its file.
+ * A finished upload is left alone (it is a video in the library by then).
+ */
+export async function abortDirectUpload(user: SessionUser, b: z.infer<typeof directAbortBody>): Promise<{ ok: true; status?: string }> {
+  const m = await ownedMedia(user.id, b.mediaId);
+  if (m.status !== "uploading") return { ok: true, status: m.status };
+  const r = await db.media.updateMany({ where: { id: m.id, status: "uploading" }, data: { status: "failed" } });
+  if (r.count !== 1) return { ok: true };
+  const s = await db.uploadSession.findUnique({ where: { mediaId: m.id } });
+  const uploadId = s?.uploadId ?? b.uploadId;
+  if (uploadId && storage.multipart) await storage.multipart.abort(m.storageKey, uploadId).catch(() => {});
+  if (s) await db.uploadSession.update({ where: { id: s.id }, data: { status: "aborted" } });
+  await storage.remove(m.storageKey).catch(() => {});
+  return { ok: true, status: "cancelled" };
+}
+
+/**
+ * R1433: the public API and MCP only post a file that has finished uploading and processing. A file that isn't the caller's stays a plain 404 from ownedMedia, so this never says what someone
+ * else's file is doing.
+ */
+export async function assertMediaReady(user: SessionUser, ids: (string | null | undefined)[]) {
+  // R1425: a text post has no file, so there is nothing to wait for.
+  const unique = [...new Set(ids.filter((id): id is string => !!id))];
+  if (!unique.length) return;
+  const rows = await db.media.findMany({ where: { id: { in: unique }, status: { in: ["uploading", "processing", "failed"] } }, select: { id: true } });
+  for (const r of rows) {
+    const m = await ownedMedia(user.id, r.id);
+    if (m.status === "failed") throw new HttpError(409, `File ${m.id} didn't finish uploading, so it can't be posted. Upload it again.`, "MEDIA_FAILED", { mediaId: m.id, status: m.status });
+    throw new HttpError(409, `File ${m.id} is still ${m.status}. Check it again in a moment (GET /api/v1/media/${m.id}) and post it once its status is ready.`, "MEDIA_NOT_READY", { mediaId: m.id, status: m.status });
+  }
+}

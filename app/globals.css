@@ -44,6 +44,8 @@
     --tiktok: 178 85% 34%;
     --facebook: 214 89% 50%;
     --threads: 0 0% 8%;
+    --bluesky: 211 100% 42%;           /* 5.0:1 on background */
+    --telegram: 200 80% 34%;           /* 5.2:1 on background */
     --linkedin: 201 100% 35%;
     --success: 146 64% 32%;
     --warning: 35 92% 40%;
@@ -127,6 +129,8 @@
     --tiktok: 178 80% 55%;
     --facebook: 214 95% 64%;
     --threads: 0 0% 92%;
+    --bluesky: 211 95% 64%;
+    --telegram: 200 80% 58%;
     --linkedin: 201 85% 58%;
     --success: 146 62% 55%;
     --warning: 43 96% 62%;

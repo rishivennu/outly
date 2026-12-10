@@ -190,7 +190,7 @@ const CREATION: ProductPage[] = [
     plans: "AI captions are on every plan, within each plan's monthly number of AI requests and of videos that get AI captions. Posting to X is on paid plans, and voice memory is on higher paid plans. The pricing page lists the current numbers.",
     goodToKnow: [
       "The generator reads frames and the transcript, not every second of footage, so check the draft against the video.",
-      "A caption never goes out on its own: every post carries a video or photos.",
+      "Captions are drafted from a video or photos. A text post is your own words, and AI can tighten or rewrite them; text posts go to X, Threads, Facebook and LinkedIn.",
       "Each draft counts toward your plan's monthly AI requests.",
     ],
     faq: [
@@ -249,7 +249,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "What the scheduler does not do",
         paragraphs: [
-          "It does not schedule text-only updates: every post carries a video or photos. It schedules only to the destinations Outlly supports: Instagram on a Business or Creator account, YouTube Shorts, X, Threads, a Facebook Page and LinkedIn. Photos and carousels go to all of them except YouTube. X is on paid plans, with a monthly number of X posts.",
+          "It schedules text posts to X, Threads, Facebook and LinkedIn; Instagram and YouTube need a photo or a video, so a post there carries one. It schedules only to the destinations Outlly supports: Instagram on a Business or Creator account, YouTube Shorts, X, Threads, a Facebook Page and LinkedIn. Photos and carousels go to all of them except YouTube. X is on paid plans, with a monthly number of X posts.",
         ],
       },
     ],
@@ -294,13 +294,13 @@ const PUBLISHING: ProductPage[] = [
         points: [
           { title: "Instagram", text: "A professional account, Business or Creator. Meta's API does not publish to personal profiles, and switching is free in Instagram's settings. You connect by signing in with Instagram." },
           { title: "YouTube", text: "A YouTube channel. You sign in with Google and allow uploads to your channel, and the videos go out as Shorts." },
-          { title: "X", text: "An X account and a paid Outlly plan. The connection goes through Outlly's own X app, so you do not need a developer account. Each post carries a video of up to 140 seconds, or up to 4 photos, and text of up to 280 characters." },
+          { title: "X", text: "An X account and a paid Outlly plan. The connection goes through Outlly's own X app, so you do not need a developer account. A post is text alone, a video of up to 140 seconds or up to 4 photos, with text of up to 280 characters." },
         ],
       },
       {
         heading: "Formats",
         paragraphs: [
-          "Video in MP4 or MOV goes to Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. A single photo or a carousel of 2 to 20 slides, made from JPEG, PNG or WebP images, goes to Instagram, Threads, Facebook, LinkedIn and X. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only, and there are no text-only posts on any destination. File size and storage depend on your plan.",
+          "Video in MP4 or MOV goes to Reels, Shorts, X, Threads, Facebook Reels and LinkedIn. A single photo or a carousel of 2 to 20 slides, made from JPEG, PNG or WebP images, goes to Instagram, Threads, Facebook, LinkedIn and X. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only. Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. File size and storage depend on your plan.",
         ],
       },
       {
@@ -343,7 +343,7 @@ const PUBLISHING: ProductPage[] = [
       { q: "Do I need an X developer account to post to X?", a: "No. X connects through Outlly's own app when you sign in with X. Posting to X is on paid plans, with a monthly number of X posts." },
     ],
     related: ["/integrations", "/guides/post-to-instagram-youtube-x-at-once", "/guides/schedule-x-posts", "/features/social-media-scheduler"],
-    features: ["publishing", "platform-versions", "formats", "status-retry"],
+    features: ["publishing", "platform-versions", "formats", "text-posts", "status-retry"],
     updated: UPDATED,
   },
   {
@@ -785,13 +785,13 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "What Outlly does not do for a business",
         paragraphs: [
-          "It does not run ads or boost posts; it publishes and measures organic posts. It does not post text-only updates, so every post needs a video or photos. Instagram has to be a professional account, Business or Creator. The interface is in English, and Outlly does not make the video or the product photos for you.",
+          "It does not run ads or boost posts; it publishes and measures organic posts. Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. Instagram has to be a professional account, Business or Creator. The interface is in English, and Outlly does not make the video or the product photos for you.",
         ],
       },
     ],
     plans: "The free plan covers any three platforms except X, the calendar, the inbox and analytics within its limits. Paid plans add X and higher limits; team seats come with the plans that include them.",
     goodToKnow: [
-      "Every post needs a video or photos.",
+      "Instagram and YouTube need a photo or a video. Text posts go to X, Threads, Facebook and LinkedIn.",
       "Outlly publishes organic posts; it does not manage ads.",
       "The free plan has a weekly number of comment replies.",
     ],
@@ -801,7 +801,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       { q: "Can a staff member help without seeing billing?", a: "Yes, on plans with team seats. Invite them as an editor to upload and draft, or as a manager to also publish and schedule. Billing and the connected accounts stay with the owner." },
     ],
     related: ["/features/social-media-scheduler", "/features/multi-platform-publishing", "/guides/plan-a-week-of-content", "/compare/outlly-vs-buffer"],
-    features: ["formats", "scheduling", "bulk-planner", "inbox", "analytics", "team"],
+    features: ["formats", "text-posts", "scheduling", "bulk-planner", "inbox", "analytics", "team"],
     updated: UPDATED,
   },
 ];

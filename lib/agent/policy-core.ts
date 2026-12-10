@@ -24,7 +24,7 @@ export type MessageKind = "comment" | "dm";
 /* ------------------------------------------------------------------ limits */
 
 /** Same per-platform ceilings lib/ai/replies.ts tidies to, capped by the 1000 the reply routes accept (lib/validation.ts). */
-const PLATFORM_LIMIT: Record<Platform, number> = { instagram: 2200, youtube: 10000, x: 280, tiktok: 150, threads: 500, facebook: 8000, linkedin: 1250 };
+const PLATFORM_LIMIT: Record<Platform, number> = { instagram: 2200, youtube: 10000, x: 280, tiktok: 150, threads: 500, facebook: 8000, linkedin: 1250, bluesky: 300, telegram: 4096 };
 const ROUTE_MAX = 1000;
 /** lib/messages/meta.ts DM_MAX_CHARS. */
 const DM_MAX = 1000;

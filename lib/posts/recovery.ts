@@ -27,6 +27,9 @@ export function recoveryActions(t: { platform: string; status: string; errorCode
     case "MEDIA_REJECTED":
       // The same file would be refused again: change it first.
       return [edit("Edit and retry")];
+    case "TOO_LONG":
+      // R1435: the same words would be refused again: shorten them first.
+      return [edit("Edit and retry")];
     case "RATE_LIMITED":
     case "OUT_OF_CREDITS":
       return [reschedule, retry("Try again")];
@@ -39,6 +42,9 @@ export function recoveryActions(t: { platform: string; status: string; errorCode
       return [edit("Open the review")];
     case "CANCELED":
       return [retry("Send it again"), reschedule];
+    case "PLATFORM_OFF":
+      // Sending it again is refused while the switch is off (retryTarget), so editing it out comes first.
+      return [edit("Edit the post"), retry("Try again later")];
     default:
       return [retry(), edit()];
   }

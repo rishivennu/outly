@@ -5,6 +5,7 @@ import { isPracticeAccount } from "../social/registry";
 import { postView } from "../services";
 import { nextSteps, pickRecyclable, weekStart } from "./core";
 import { goalFor } from "./sweep";
+import { postText } from "@/components/shared/TextTile";
 
 const label = (p: { title: string | null; hook: string | null }) => (p.title || p.hook || "Untitled post").split("\n")[0].slice(0, 70);
 
@@ -22,7 +23,9 @@ export async function homeRetention(u: { id: string; postingGoal: number; timezo
     db.idea.count({ where: { userId: u.id, doneAt: null } }),
     db.post.count({ where: { userId: u.id, status: { in: ["published", "partial"] } } }),
     db.postTarget.findMany({
-      where: { post: { userId: u.id }, practice: false, platformStatus: "published", publishedAt: { lte: new Date(now.getTime() - 21 * 864e5) } },
+      // R1432: X left out: the newest history row is an increment, and an X post's last one (its 7 or 30 day read)
+      // is not its views. X comes back once this sums rows.
+      where: { post: { userId: u.id }, practice: false, platformStatus: "published", publishedAt: { lte: new Date(now.getTime() - 21 * 864e5) }, platform: { not: "x" } },
       select: { postId: true, publishedAt: true, metrics: { orderBy: { capturedAt: "desc" }, take: 1, select: { views: true } } },
       take: 400,
     }),
@@ -40,7 +43,7 @@ export async function homeRetention(u: { id: string; postingGoal: number; timezo
   const recyclePosts = picks.length ? await db.post.findMany({ where: { id: { in: picks.map((p) => p.id) }, userId: u.id }, include: { targets: true, media: true } }) : [];
   const views = new Map(picks.map((p) => [p.id, p]));
   const recycle = (await Promise.all(recyclePosts.map(postView)))
-    .map((p) => ({ id: p.id, title: label(p), thumb: p.media.thumbnailUrl, views: views.get(p.id)?.views ?? 0, publishedAt: views.get(p.id)?.publishedAt?.toISOString() ?? null, platforms: p.targets.map((t) => t.platform) }))
+    .map((p) => ({ id: p.id, title: label(p), thumb: p.media?.thumbnailUrl ?? null, words: p.format === "text" ? postText(p) : null, views: views.get(p.id)?.views ?? 0, publishedAt: views.get(p.id)?.publishedAt?.toISOString() ?? null, platforms: p.targets.map((t) => t.platform) }))
     .sort((a, b) => b.views - a.views);
 
   const steps = nextSteps({

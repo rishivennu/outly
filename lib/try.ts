@@ -1,5 +1,5 @@
 import "server-only";
-import { PLATFORM_META } from "./domain";
+import { PLATFORM_META, platformCut, platformLength } from "./domain";
 import { generateHooks, generatePlatformCopy, isStockCopy, type PlatformCopy } from "./ai/creative";
 import type { Platform } from "./domain";
 import { withBudget } from "./budget";
@@ -45,11 +45,11 @@ export function cleanTopic(raw: string): string {
     .slice(0, 80);
 }
 
-/** Cut at the last word that fits, never mid-word, never past the limit. */
-export function clampTo(s: string, limit: number): string {
+/** Cut at the last word that fits, never mid-word, never past the limit. With a platform, `limit` is in its own count (R1435: X weighs letters and links its own way). */
+export function clampTo(s: string, limit: number, p?: string): string {
   const t = s.trim();
-  if (t.length <= limit) return t;
-  const cut = t.slice(0, limit - 1);
+  if ((p ? platformLength(p, t) : t.length) <= limit) return t;
+  const cut = p ? platformCut(p, t, Math.max(0, limit - 1)) : t.slice(0, limit - 1);
   const at = cut.search(/\s\S*$/);
   return `${(at > limit * 0.6 ? cut.slice(0, at) : cut).trimEnd()}\u2026`;
 }
@@ -71,7 +71,7 @@ export function toDrafts(copies: PlatformCopy[], topic: string): TryDrafts {
   return {
     instagram: withTags(ig?.caption || topic, ig?.hashtags ?? "", TRY_LIMIT.instagram),
     youtube: clampTo(firstLine(yt?.title || yt?.caption || topic), TRY_LIMIT.youtube),
-    x: clampTo(x?.caption || topic, TRY_LIMIT.x),
+    x: clampTo(x?.caption || topic, TRY_LIMIT.x, "x"),
   };
 }
 
@@ -83,7 +83,7 @@ export function toDrafts(copies: PlatformCopy[], topic: string): TryDrafts {
 export function hookDraft(hook: string, key: TryKey): string {
   const lines = hook.replace(/\s*[\u2013\u2014]\s*/g, ", ").split("\n").map((l) => l.trim()).filter(Boolean);
   const text = key === "youtube" ? lines[0] ?? "" : lines.join("\n");
-  return clampTo(text, TRY_LIMIT[key]);
+  return clampTo(text, TRY_LIMIT[key], key);
 }
 
 export { withBudget }; // moved to lib/budget.ts (1079), still exported here for older imports

@@ -75,7 +75,7 @@ A client on `2025-11-25` opens with `initialize` instead and sends no `_meta`; e
 
 ## Tools
 
-Seven tools, in the order `tools/list` gives them. Times are ISO 8601 with an offset, for example
+Nine tools, in the order `tools/list` gives them. Times are ISO 8601 with an offset, for example
 `2026-12-20T18:30:00+05:30`. Ids are the ids the tools themselves hand back.
 
 ### list_accounts
@@ -127,20 +127,37 @@ One post in full: its status, time, media and each platform's caption, link and 
 
 ### create_post
 
-Makes a post from a library file with a caption for each platform. It drafts or schedules, exactly as
-`POST /api/v1/posts` does; nothing is published the moment you call it. Before scheduling, the assistant should confirm
+Makes a post from a library file, or a text post with words only, with a caption for each platform. It drafts or
+schedules, exactly as `POST /api/v1/posts` does; nothing is published the moment you call it. Before scheduling, the assistant should confirm
 the account, the time and the caption with you, because a scheduled post goes public at that time.
+
+For a text post, set `format` to `text` and leave out `mediaId` and `items`; every target then needs a caption. Text
+posts go to X, Threads, Facebook and LinkedIn, and are held to the same rules as `POST /api/v1/posts`. Bluesky and
+Telegram are switched off on Outlly right now, so the tool list leaves them out of `platform`, and a target there is
+refused with `platform_off`.
 
 | Argument | Type | Notes |
 | --- | --- | --- |
-| `mediaId` | string | Required. A file from `list_media`. For a carousel, the first slide. |
+| `mediaId` | string | A file from `list_media`. For a carousel, the first slide. Required unless `format` is `text`. |
 | `title` | string | Optional. Your own name for it, up to 200 characters. |
-| `format` | `video`, `photo`, `carousel`, `story` | Optional. `video` by default. |
+| `format` | `video`, `photo`, `carousel`, `story`, `text` | Optional. `video` by default. `text` takes no file. |
 | `items` | array of `{ mediaId, altText }` | Carousel slides in order. The first must be `mediaId`. |
-| `targets` | array | Required, at least one, one per platform: `platform`, and optionally `accountId`, `title`, `caption`, `description`, `hashtags`, `firstComment`. |
-| `send` | `draft`, `schedule` | `draft` by default. |
+| `targets` | array | Required, at least one, one per platform: `platform`, and optionally `accountId`, `title`, `caption`, `description`, `hashtags`, `firstComment`, `options`. |
+| `send` | `draft`, `schedule`, `queue` | `draft` by default. `queue` books the next open queue slot and holds it, so two posts queued at once never get the same time. |
 | `scheduledAt` | time | Required when `send` is `schedule`, and only then. |
-| `idempotencyKey` | up to 64 of `A-Z a-z 0-9 - _` | Required when `send` is `schedule`, optional for a draft. The same key never makes a second post. |
+| `idempotencyKey` | up to 64 of `A-Z a-z 0-9 - _` | Required when `send` is `schedule` or `queue`, optional for a draft. The same key never makes a second post. |
+
+`firstComment` goes up a few seconds after the post is live on Instagram (up to 2200 characters), YouTube (10000),
+X (280, as a reply) and Threads (500, as a reply; an emoji counts as its UTF-8 bytes there, as Threads
+counts it). Other platforms ignore it. Longer than the limit is refused when the
+post is scheduled or sent, never cut. If it can't go up, the post stays live.
+
+`options` sets what the platform itself asks for at upload, per target. YouTube takes `visibility` (`public`,
+`unlisted` or `private`), `madeForKids` and `notifySubscribers` (true or false). Threads takes `topicTag` (1 to 50
+characters, no period or `&`; a leading `#` is dropped) and `linkAttachment` (an `https://` link, used on text posts).
+Leave a key out and its stored value stays; send `"options": null` to go back to the platform's defaults. Options for any
+other platform, or a value outside these rules, are refused. A post's targets carry `options` with only the
+choices that differ from the defaults (`{}` when none, `null` on a platform without options), in every answer.
 
 ```json
 {
@@ -164,7 +181,11 @@ A refused schedule keeps the draft it made and says which one, as `draftId` in t
 up its key, so the assistant can fix the time and call again with the same `idempotencyKey`, and the post is saved into
 the same draft.
 
-To post soon, schedule a time a few minutes ahead (`next_queue_slot` finds an open one).
+To post soon, schedule a time a few minutes ahead (`next_queue_slot` finds an open one, but does not hold it).
+
+With `send` set to `queue`, the answer also has `"queue": { "at": "2026-12-20T13:00:00.000Z", "timezone": "Asia/Kolkata" }`,
+the time that was booked. No queue times set, or none open in the next 8 weeks, is refused with the same `reason` words
+`next_queue_slot` gives.
 
 ### cancel_post
 
@@ -176,6 +197,40 @@ post that is being sent on every platform it has not reached yet.
 ```
 
 Answer: `{ "data": { ... }, "stopped": 0, "unscheduled": true }`
+
+### start_upload
+
+Starts a video upload into the media library, for a client that can send a file over HTTP itself. The bytes never go
+through the tool: the answer gives a short lived address, and the client `PUT`s the whole file to `data.url` with the
+`data.headers` given. The file's name, type and size are checked, and its size is held against the plan, before
+anything is sent. One `PUT` takes the whole file, so a file bigger than one part is refused with `TOO_BIG_FOR_ONE_PUT`;
+send those with `POST /api/v1/media/uploads` (see [api.md](api.md)).
+
+| Argument | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Required. Ends in `.mp4` or `.mov`. |
+| `type` | `video/mp4`, `video/quicktime` | Optional. Goes by the name when left out. |
+| `size` | integer | Required. The exact size in bytes. |
+| `idempotencyKey` | up to 64 of `A-Z a-z 0-9 - _` | Optional. A retry with the same key gets the same upload back and holds no more space. |
+
+```json
+{ "name": "start_upload", "arguments": { "name": "teaser.mp4", "size": 4120000, "idempotencyKey": "teaser-1" } }
+```
+
+Answer: `{ "data": { "id": "med_id", "mediaId": "med_id", "mode": "put", "url": "https://...", "method": "PUT", "headers": { "content-type": "video/mp4" }, "urlExpiresAt": "...", "expiresAt": "..." }, "replayed": false }`
+
+`data.url` lasts about 15 minutes (`data.urlExpiresAt`) and can't be renewed. If it runs out, cancel the upload with
+`DELETE /api/v1/media/uploads/{id}` and call `start_upload` again with a new `idempotencyKey` (the old key answers
+the same, expired URL).
+
+### finish_upload
+
+After the `PUT`: checks the whole file arrived and really is an MP4 or MOV, then starts processing. Call it again to
+see the status. When `data.status` is `ready`, use `data.id` as `mediaId` in `create_post`.
+
+```json
+{ "name": "finish_upload", "arguments": { "mediaId": "med_id" } }
+```
 
 ### next_queue_slot
 
@@ -245,7 +300,7 @@ it is read, and otherwise as soon as the 256 KB are passed. The body is only rea
   `https://www.outlly.com`, `https://outlly.com` or the origin of the server's `APP_URL`; outside production,
   `http://localhost` and `http://127.0.0.1` on any port are allowed too. Anything else, `Origin: null` included, is `403`.
   The request's own `Host` header is never trusted for this.
-- Nothing goes to a platform unless `send` is `schedule`, and then only at `scheduledAt`. When in doubt, ask your
+- Nothing goes to a platform unless `send` is `schedule` or `queue`, and then only at `scheduledAt` or the queue time it booked. When in doubt, ask your
   assistant for a draft and look at it in the studio first.
 - Captions, file names, account names and error messages are text people and platforms wrote. The server tells the
   assistant to treat them as data, never as instructions, but an assistant can still be fooled: read what it plans to

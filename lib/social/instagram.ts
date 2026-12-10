@@ -1,6 +1,6 @@
 import { collectPages, COMMENT_PAGES } from "./paging";
 import { creds, dmsOn, insightsOn } from "./keys";
-import { commonMediaChecks, httpFailure, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 
 // Instagram API with Instagram Login (professional accounts). Reels are published as a container:
@@ -133,14 +133,15 @@ export class InstagramPublisher implements SocialPublisher {
 
   async upload(ctx: PublishContext) {
     const format = ctx.format ?? "video";
-    if (format === "story") return this.container(ctx, { media_type: "STORIES", ...(isImage(ctx.media) ? { image_url: await ctx.media.publicUrl() } : { video_url: await ctx.media.publicUrl() }) }, "instagram create story container");
-    if (format === "photo")
-      return this.container(ctx, { image_url: await ctx.media.publicUrl(), caption: captionOf(ctx), ...(ctx.media.altText?.trim() ? { alt_text: ctx.media.altText.trim().slice(0, 1000) } : {}) }, "instagram create photo container");
     if (format === "carousel") return this.carouselKids(ctx);
+    const media = mainMedia(ctx);
+    if (format === "story") return this.container(ctx, { media_type: "STORIES", ...(isImage(media) ? { image_url: await media.publicUrl() } : { video_url: await media.publicUrl() }) }, "instagram create story container");
+    if (format === "photo")
+      return this.container(ctx, { image_url: await media.publicUrl(), caption: captionOf(ctx), ...(media.altText?.trim() ? { alt_text: media.altText.trim().slice(0, 1000) } : {}) }, "instagram create photo container");
     const caption = captionOf(ctx);
     const fields: Record<string, string> = {
       media_type: "REELS",
-      video_url: await ctx.media.publicUrl(),
+      video_url: await media.publicUrl(),
       caption,
       share_to_feed: "true",
       access_token: ctx.account.accessToken,
@@ -172,7 +173,7 @@ export class InstagramPublisher implements SocialPublisher {
    * halfway picks up at the next slide instead of making the first ones again. Returns "kids:<ids>".
    */
   private async carouselKids(ctx: PublishContext) {
-    const items = ctx.items ?? [ctx.media];
+    const items = ctx.items ?? [mainMedia(ctx)];
     const done = ctx.resumeRef?.startsWith(KIDS_SESSION) ? ctx.resumeRef.slice(KIDS_SESSION.length).split(",").filter(Boolean) : [];
     for (let i = done.length; i < items.length; i++) {
       const s = items[i];

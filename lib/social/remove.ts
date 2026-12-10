@@ -7,6 +7,7 @@ import { invalidateDashboards } from "../live";
 import { invalidateComments } from "../inbox";
 import { publisherForAccount } from "./registry";
 import { asPublisherError } from "./types";
+import { readOptions } from "../target-options";
 
 export type RemoveAction = "delete" | "hide" | "show";
 
@@ -53,7 +54,7 @@ export async function removeFromPlatform(userId: string, targetId: string, actio
     try {
       const ctx = await liveAccount(acct);
       if (action === "delete") await publisher.delete(ctx, t.platformPostId);
-      else if (publisher.setVisibility) await publisher.setVisibility(ctx, t.platformPostId, action === "show");
+      else if (publisher.setVisibility) await publisher.setVisibility(ctx, t.platformPostId, action === "show", platform === "youtube" ? readOptions("youtube", t.options).visibility : undefined);
       else throw new HttpError(409, `${name} can't hide a post from here, only delete it.`, "NOT_SUPPORTED");
     } catch (e) {
       const pe = e instanceof HttpError ? null : asPublisherError(e);
@@ -64,7 +65,9 @@ export async function removeFromPlatform(userId: string, targetId: string, actio
       if (gone) {
         // fall through: record it as deleted
       } else if (pe.code === "AUTH_EXPIRED") {
-        await db.socialAccount.update({ where: { id: acct.id }, data: { status: "needs_reconnect" } });
+        const moved = await db.socialAccount.updateMany({ where: { id: acct.id, status: "connected" }, data: { status: "needs_reconnect" } });
+        // R1433: one event for the change; a repeat of the same refusal changes nothing and sends nothing.
+        if (moved.count === 1) await import("../webhooks").then((w) => w.emitAccountDisconnected(acct.id, "remove_auth_expired")).catch(() => {});
         throw new HttpError(409, `${name} needs you to sign in again. Reconnect it in Accounts, then try once more.`, "AUTH_EXPIRED");
       } else if (pe.code === "FORBIDDEN") {
         throw new HttpError(409, `${name} didn't give Outlly permission to do that. Reconnect ${name} once (it asks for the new permission), then try again.`, "FORBIDDEN");

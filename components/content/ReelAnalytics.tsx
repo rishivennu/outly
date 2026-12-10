@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ExternalLink, PanelRight, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Thumb } from "@/components/shared/Thumb";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { fmt, useUser } from "@/components/shell/UserContext";
@@ -79,7 +80,7 @@ export function ReelAnalytics({ post, onClose, onDetails }: { post: PostView | n
                 >
                   <div className="flex gap-4">
                     <div className="relative aspect-[9/16] w-[84px] shrink-0 overflow-hidden rounded-2xl hairline sm:w-[104px]">
-                      <Thumb src={post.coverUrl ?? post.media.thumbnailUrl} video={null} alt="" className="absolute inset-0" playOnHover={false} />
+                      {post.format === "text" ? <TextTile text={postText(post)} className="absolute inset-0" /> : <Thumb src={post.coverUrl ?? post.media?.thumbnailUrl ?? null} video={null} alt="" className="absolute inset-0" playOnHover={false} />}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">

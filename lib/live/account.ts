@@ -8,6 +8,14 @@ import { asPublisherError, PublisherError, type AccountContext } from "../social
 
 /** Refresh when the access token has less than this left. */
 export const REFRESH_AHEAD_MS = 5 * 60_000;
+/**
+ * R1426: Bluesky's access token lives about 2 hours and refreshing it rotates the refresh token, so a publisher
+ * can't refresh mid-call. One job holds it longest on a 4 photo post (4 uploads of up to a minute, then the post);
+ * a video holds it only for a moment (its upload uses a 30 minute service token, each status poll is its own job).
+ * Refreshing 30 minutes ahead leaves far more room than that.
+ */
+export const BLUESKY_REFRESH_AHEAD_MS = 30 * 60_000;
+const aheadFor = (a: Pick<SocialAccount, "platform">, ms: number) => (a.platform === "bluesky" ? Math.max(ms, BLUESKY_REFRESH_AHEAD_MS) : ms);
 
 const g = globalThis as unknown as { __refreshing?: Map<string, Promise<SocialAccount>> };
 const inflight: Map<string, Promise<SocialAccount>> = (g.__refreshing ??= new Map());
@@ -27,6 +35,7 @@ const expiresWithin = (a: Pick<SocialAccount, "tokenExpiresAt">, ms: number) => 
  * Returns the current row; throws PublisherError.
  */
 export async function freshAccount(acct: SocialAccount, aheadMs = REFRESH_AHEAD_MS): Promise<SocialAccount> {
+  aheadMs = aheadFor(acct, aheadMs);
   if (!isPlatform(acct.platform) || !expiresWithin(acct, aheadMs)) return acct;
   const running = inflight.get(acct.id);
   if (running) return running;
@@ -35,27 +44,20 @@ export async function freshAccount(acct: SocialAccount, aheadMs = REFRESH_AHEAD_
   return job;
 }
 
-async function refreshNow(stale: SocialAccount, aheadMs: number): Promise<SocialAccount> {
+async function refreshNow(stale: SocialAccount, aheadMs: number, retried = false): Promise<SocialAccount> {
   const cur = (await db.socialAccount.findUnique({ where: { id: stale.id } })) ?? stale;
   if (!isPlatform(cur.platform) || !expiresWithin(cur, aheadMs)) return cur;
   if (cur.status !== "connected") throw new PublisherError("AUTH_EXPIRED", "Authorization expired", `The ${cur.platform} account needs reconnecting.`, false);
   // Outside the try: missing app keys is a setup problem, not a reason to make the creator reconnect.
   const publisher = publisherForAccount(cur.platform, cur);
+  let fresh: Awaited<ReturnType<typeof publisher.refreshToken>>;
   try {
-    const fresh = await publisher.refreshToken({
+    fresh = await publisher.refreshToken({
       id: cur.id,
       platformUserId: cur.platformUserId,
       username: cur.username,
       accessToken: decrypt(cur.accessToken),
       refreshToken: cur.refreshToken ? decrypt(cur.refreshToken) : null,
-    });
-    return await db.socialAccount.update({
-      where: { id: cur.id },
-      data: {
-        accessToken: encrypt(fresh.accessToken),
-        ...(fresh.refreshToken ? { refreshToken: encrypt(fresh.refreshToken) } : {}),
-        tokenExpiresAt: fresh.expiresAt ?? null,
-      },
     });
   } catch (e) {
     const pe = asPublisherError(e);
@@ -63,9 +65,28 @@ async function refreshNow(stale: SocialAccount, aheadMs: number): Promise<Social
     const now = await db.socialAccount.findUnique({ where: { id: cur.id } }).catch(() => null);
     if (now && now.status === "connected" && now.accessToken !== cur.accessToken) return now;
     if (pe.retryable) throw pe; // network / rate limit / platform down: try again later, the account is fine
-    await db.socialAccount.updateMany({ where: { id: cur.id, accessToken: cur.accessToken }, data: { status: "needs_reconnect" } }).catch(() => {});
+    // R1426 S1: a rotating refresh token (Bluesky answers ExpiredToken or InvalidToken) that changed since we read it
+    // was rotated by someone else: try once more with the stored one before calling the account signed out.
+    if (!retried && pe.code === "AUTH_EXPIRED" && now && now.status === "connected" && now.refreshToken && now.refreshToken !== cur.refreshToken) return refreshNow(now, aheadMs, true);
+    const moved = await db.socialAccount.updateMany({ where: { id: cur.id, accessToken: cur.accessToken, status: "connected" }, data: { status: "needs_reconnect" } }).catch(() => ({ count: 0 }));
+    // R1433: only the request that made the change tells the webhooks, so two failed refreshes send one event.
+    if (moved.count === 1) await import("../webhooks").then((w) => w.emitAccountDisconnected(cur.id, "token_refresh_refused")).catch(() => {});
     throw new PublisherError("AUTH_EXPIRED", "Authorization expired", pe.technical ?? pe.message, false);
   }
+  // R1426 S1: compare-and-set on the refresh token we sent. A refresh that rotates it makes the old one useless, so
+  // if another process stored a newer pair meanwhile, that pair is the live one: keep it, never overwrite it with ours.
+  const saved = await db.socialAccount.updateMany({
+    where: { id: cur.id, refreshToken: cur.refreshToken },
+    data: {
+      accessToken: encrypt(fresh.accessToken),
+      ...(fresh.refreshToken ? { refreshToken: encrypt(fresh.refreshToken) } : {}),
+      tokenExpiresAt: fresh.expiresAt ?? null,
+    },
+  });
+  const row = await db.socialAccount.findUnique({ where: { id: cur.id } });
+  if (!row) throw new PublisherError("NOT_CONNECTED", "No connected account", `The ${cur.platform} account was removed during a token refresh.`, false);
+  if (!saved.count && row.status !== "connected") throw new PublisherError("AUTH_EXPIRED", "Authorization expired", `The ${cur.platform} account needs reconnecting.`, false);
+  return row;
 }
 
 export function accountContext(acct: SocialAccount): AccountContext {

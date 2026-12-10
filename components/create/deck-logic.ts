@@ -1,4 +1,4 @@
-import { COVER_SUPPORT, FIRST_COMMENT_LIMIT, PLATFORM_META, PLATFORMS, supportsFirstComment, type Platform } from "@/lib/domain";
+import { COVER_SUPPORT, FIRST_COMMENT_LIMIT, PLATFORM_META, PLATFORMS, firstCommentIsReply, firstCommentLabel, platformCut, platformLength, supportsFirstComment, type Platform } from "@/lib/domain";
 import type { Draft } from "@/lib/client/checks";
 import type { Proposal, Undo } from "./proposal";
 import { FRESH } from "./review-state";
@@ -42,9 +42,9 @@ export function fieldsFor(p: Platform): PlatformFields {
     hashtags: meta.hashtagStyle !== "none",
     firstComment: supportsFirstComment(p)
       ? {
-          label: p === "x" ? "First reply" : "First comment",
+          label: firstCommentLabel(p),
           limit: FIRST_COMMENT_LIMIT[p] ?? 2200,
-          hint: p === "x" ? "Posted as a reply a few seconds after it goes live." : "Posted as your first comment a few seconds after it goes live.",
+          hint: firstCommentIsReply(p) ? "Posted as a reply a few seconds after it goes live." : "Posted as your first comment a few seconds after it goes live.",
         }
       : null,
     cover: COVER_SUPPORT[p],
@@ -55,11 +55,12 @@ export function fieldsFor(p: Platform): PlatformFields {
 export function bodyRoom(p: Platform, d: Pick<Draft, "hashtags">) {
   const limit = PLATFORM_META[p].captionLimit;
   if (p === "x" || !d.hashtags.trim()) return limit;
-  return Math.max(0, limit - d.hashtags.length - 2);
+  return Math.max(0, limit - platformLength(p, d.hashtags) - 2);
 }
 
-/** Fits text into a limit, cutting at the last space when that keeps most of it. */
-export function clipTo(text: string, limit: number) {
+/** Fits text into a limit, cutting at the last space when that keeps most of it. With a platform, `limit` is in its count. */
+export function clipTo(text: string, limit: number, p?: Platform) {
+  if (p) limit = platformCut(p, text, limit).length;
   if (text.length <= limit) return text;
   const cut = text.slice(0, limit);
   if (/\s/.test(text[limit])) return cut.trimEnd(); // the cut already ends on a word
@@ -95,7 +96,7 @@ export function isCustom(p: Platform, d: Draft, main: string) {
   const body = d[bodyKey(p)].trim();
   if (!body) return false;
   if (!main.trim()) return true;
-  return body !== main.trim() && body !== clipTo(main.trim(), bodyRoom(p, d));
+  return body !== main.trim() && body !== clipTo(main.trim(), bodyRoom(p, d), p);
 }
 
 /**
@@ -107,7 +108,7 @@ export function propagateMain(drafts: Drafts, main: string, prevMain = mainCapti
   for (const p of platforms) {
     const d = drafts[p];
     if (!d.enabled || isCustom(p, d, prevMain)) continue;
-    const fit = clipTo(main, bodyRoom(p, d));
+    const fit = clipTo(main, bodyRoom(p, d), p);
     patches.push({ platform: p, patch: { [bodyKey(p)]: fit, custom: false }, trimmed: fit.length < main.length });
   }
   return patches;
@@ -132,7 +133,7 @@ export function previewDraft(p: Platform, drafts: Drafts, hook: string): { draft
   const title = f.title?.required && firstLine ? clipTo(firstLine, f.title.limit ?? firstLine.length) : "";
   if (!words && !title) return { draft: d, source: "own" };
   const source: PreviewSource = !words ? "hook" : main ? "main" : (src as Platform);
-  return { draft: { ...d, title, hashtags: tags, [bodyKey(p)]: clipTo(words, bodyRoom(p, { hashtags: tags })) }, source };
+  return { draft: { ...d, title, hashtags: tags, [bodyKey(p)]: clipTo(words, bodyRoom(p, { hashtags: tags }), p) }, source };
 }
 
 /** The line under a preview-only card: whose words it shows, and that nothing is sent until it is connected. */

@@ -127,9 +127,9 @@ const SOFT_GUARDS: RegExp[] = [
   // Plans and prices: "does the pro plan include priority support?", "what support comes with the free plan?"
   /\b(plan|plans|pricing|price|prices|cost|costs|tier|tiers|subscription|include|includes|included|priority support|email support)\b.*\bsupport\b|\bsupport\b.*\b(plan|plans|pricing|price|tier|include|included|includes|cost)\b/,
   // Connecting a social account, not a person: "connect my instagram", "how do I connect youtube", "connect account"
-  /\b(connect|reconnect|link|add|disconnect)\b.*\b(instagram|facebook|youtube|tiktok|linkedin|twitter|pinterest|threads|snapchat|x account|account|accounts|page|channel|profile|platform|workspace|calendar)\b/,
+  /\b(connect|reconnect|link|add|disconnect)\b.*\b(instagram|facebook|youtube|tiktok|linkedin|twitter|pinterest|threads|bluesky|telegram|snapchat|x account|account|accounts|page|channel|profile|platform|workspace|calendar)\b/,
   // "support" as a verb or feature: "do you support reels", "is 4k supported", "which platforms are supported"
-  /\b(do|does|did|you|is|are|can)\b.*\bsupport(s|ed)?\b.*\b(reels|shorts|stories|carousel|video|videos|images|formats?|4k|hdr|platforms?|languages?|files?|mp4|mov|gif|webp|png|jpg|captions?|hashtags?|threads|tiktok|youtube|instagram|linkedin|pinterest|facebook)\b/,
+  /\b(do|does|did|you|is|are|can)\b.*\bsupport(s|ed)?\b.*\b(reels|shorts|stories|carousel|video|videos|images|formats?|4k|hdr|platforms?|languages?|files?|mp4|mov|gif|webp|png|jpg|captions?|hashtags?|threads|tiktok|youtube|instagram|linkedin|pinterest|facebook|bluesky|telegram)\b/,
   // "how do I check my existing support ticket" is a follow-up on a ticket, not a new ask
   /\b(check|track|status of|update on|where is|what about|see|view|find) (my |the |an |our )?(existing |open |last |current |previous |old )?(support )?(ticket|request|case)\b/,
 ];

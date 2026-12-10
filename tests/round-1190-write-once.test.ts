@@ -220,7 +220,7 @@ describe("1190 Step 2: one box, then a card for every place", () => {
 
   test("each card is editable, counted against the real limit, and approved here", () => {
     expect(a).toContain("PLATFORM_META[pl]");
-    expect(a).toContain("composedCopy(pl, d).length");
+    expect(a).toContain("bodyCount(pl, d)"); // R1434: composedCopy counted the way the platform counts
     expect(a).toContain("f.body.limit.toLocaleString()");
     expect(a).toContain("Regenerate all");
     // R1209: one compact card per switched-on platform, approved one by one or all at once.

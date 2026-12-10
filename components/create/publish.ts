@@ -1,6 +1,7 @@
 import { fmtHandle } from "@/lib/handle";
 import { blocking, checksFor, composedCopy, countHashtags, type Draft } from "@/lib/client/checks";
 import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { sendableOptions } from "@/lib/target-options";
 
 type Drafts = Record<Platform, Draft>;
 type Media = { duration?: number | null; width?: number | null; height?: number | null } | null;
@@ -19,7 +20,7 @@ type Choice = { id: string; platform: string; status: string };
  * pinned or default account exactly as before, so a stale pick never turns a save into a 403.
  */
 export function targetPayload(drafts: Drafts, choices: readonly Choice[] = []) {
-  return enabledPlatforms(drafts).map((p) => ({
+  return enabledPlatforms(drafts).map((p) => withOptions(p, drafts[p].options, {
     platform: p,
     ...(pickedAccount(p, drafts[p].accountId, choices) ? { accountId: drafts[p].accountId! } : {}),
     title: drafts[p].title || null,
@@ -28,6 +29,12 @@ export function targetPayload(drafts: Drafts, choices: readonly Choice[] = []) {
     hashtags: drafts[p].hashtags || null,
     firstComment: drafts[p].firstComment?.trim() || null,
   }));
+}
+
+/** R1438: a place whose options were never loaded, or can't go yet, sends none and keeps the stored ones. */
+function withOptions<T extends object>(p: Platform, options: Draft["options"], t: T) {
+  const o = sendableOptions(p, options);
+  return o ? { ...t, options: o } : t;
 }
 
 /** The chosen account for a place, when it is one of the connected accounts offered for that platform. */

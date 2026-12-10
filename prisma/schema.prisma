@@ -349,7 +349,7 @@ model UploadPart {
 model Post {
   id          String    @id @default(cuid())
   userId      String
-  mediaId     String
+  mediaId     String? // R1425: null for a text post (words only, no file)
   title       String? // internal working title
   story       String? // creator's description of the video
   storyMeta   String? // R1209: JSON {mode, generated, original, own, accepted, adaptedFrom, seen, mediaId}: Step 2 drafts kept across devices
@@ -373,7 +373,7 @@ model Post {
   updatedAt   DateTime  @updatedAt
 
   user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  media   Media        @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  media   Media?       @relation(fields: [mediaId], references: [id], onDelete: Cascade)
   targets PostTarget[]
   reviews ReviewRequest[]
   notes   PostNote[]
@@ -414,9 +414,10 @@ model PostTarget {
   caption         String?
   description     String?
   hashtags        String? // space separated
-  firstComment    String? // posted as the first comment once the post is live (Instagram, YouTube; a reply on X)
+  firstComment    String? // posted as the first comment once the post is live (Instagram, YouTube; a reply on X and Threads)
   firstCommentId  String? // the platform's id for that comment, once posted
   firstCommentError String? // why the first comment didn't go up (the post itself is unaffected)
+  options         String? // R1438: per-destination platform choices as compact JSON (lib/target-options.ts); null = all defaults
   coverSetAt      DateTime? // 1083: when the platform took the post's cover image
   coverError      String? // why the cover didn't go on (the post itself is unaffected)
   platformStatus  String    @default("pending") // pending | queued | uploading | processing | published | failed

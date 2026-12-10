@@ -40,6 +40,8 @@ export const CHANNELS = [
   { id: "x", label: "X", medium: "social" },
   { id: "linkedin", label: "LinkedIn", medium: "social" },
   { id: "threads", label: "Threads", medium: "social" },
+  { id: "bluesky", label: "Bluesky", medium: "social" },
+  { id: "telegram", label: "Telegram", medium: "chat" },
   { id: "whatsapp", label: "WhatsApp", medium: "chat" },
   { id: "newsletter", label: "Newsletter", medium: "email" },
   { id: "creator", label: "Creator partner", medium: "partner" },

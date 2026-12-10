@@ -5,13 +5,13 @@ import { launchSchema, savePostSchema } from "../validation";
 import { cancelTargets, launchPost, ownedMedia, ownedPost, postView } from "../services";
 import { reachableMedia } from "../media/reach";
 import { keepPlatforms } from "../../app/api/posts/targets";
-import { supportsFirstComment, PLATFORM_META } from "../domain";
+import { appSendsCredentialPlatforms, CREDENTIAL_PLATFORMS_APP_VERSION, isCredentialPlatform, supportsFirstComment, PLATFORM_META } from "../domain";
 import { pinTargets } from "../profiles";
 import { copyChanged } from "../collab-core";
 import { recordEdit } from "../collab";
 import { realUserId, type SessionUser } from "../auth";
 import { track } from "../analytics/activity";
-import { FORMAT_LABEL, isImageMime, supportsFormat, takesFirstComment, type PostFormat } from "../formats";
+import { FORMAT_LABEL, isImageMime, supportsFormat, takesFirstComment, TEXT_WHERE, type PostFormat } from "../formats";
 import { DRAFT_CONFLICT_MESSAGE, draftConflict, serverDraft, StaleDraftError } from "./conflicts";
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { attachClipToPost } from "../clipper/publish";
@@ -19,6 +19,9 @@ import { assertPostSchedulable, assertPostSendable } from "./guard-server";
 import { releaseXPost } from "../billing/entitlements";
 import { releasePostSlot } from "./delete";
 import { noticeScheduleChange } from "../notify-events";
+import { assertPlatformsOpen } from "../social/switch";
+import { bookNextSlot } from "../slots-server";
+import { mergeOptions, storeOptions } from "../target-options";
 import type { SimulationMode } from "../social/types";
 
 /*
@@ -26,40 +29,65 @@ import type { SimulationMode } from "../social/types";
  * API (app/api/v1) run the very same code: one set of rules for plan limits, X allowance, caption limits and reach.
  */
 
+export type SaveOptions = {
+  /** The Outlly app making the save (lib/native-client.ts). Only the studio route passes it; v1 and MCP send whole lists. */
+  native?: { version: string } | null;
+  /** Tests only: stands in for CREDENTIAL_PLATFORMS_APP_VERSION. */
+  credentialSince?: string | null;
+};
+
 /** Create or update a draft. Content is saved; nothing is sent until launch. */
-export async function savePost(user: SessionUser, raw: unknown) {
+export async function savePost(user: SessionUser, raw: unknown, opts: SaveOptions = {}) {
   const body = savePostSchema.parse(raw);
+  // An app older than Bluesky and Telegram sends only the destinations it knows: its save of an existing post leaves
+  // those targets (row, words, account) as they are instead of reading their absence as "removed".
+  const since = opts.credentialSince === undefined ? CREDENTIAL_PLATFORMS_APP_VERSION : opts.credentialSince;
+  const keepsCredential = !!opts.native && !appSendsCredentialPlatforms(opts.native.version, since);
+  await assertPlatformsOpen(user.id, body.targets.map((t) => t.platform));
   // Phase 2: a device syncing a draft it made offline sends the same clientKey every try. The first one creates it;
   // a retry (its answer lost, maybe with words typed since) saves into that draft and says so with deduped.
   const twinOf = () => (!body.postId && body.clientKey ? db.post.findFirst({ where: { userId: user.id, clientKey: body.clientKey }, select: { id: true } }) : Promise.resolve(null));
   const save = async (postId: string | undefined, deduped: boolean) => {
-    const main = await ownedMedia(user.id, body.mediaId);
     let changed = true;
     const existing = postId ? await ownedPost(user.id, postId) : null;
+    const sent = new Set(body.targets.map((t) => t.platform));
+    const kept = existing && keepsCredential ? existing.targets.filter((t) => isCredentialPlatform(t.platform) && !sent.has(t.platform)).map((t) => t.platform) : [];
+    // What the save is compared with: the stored post without the targets it can't see, so they are never an edit or a conflict.
+    const seen = existing && kept.length ? { ...existing, targets: existing.targets.filter((t) => !kept.includes(t.platform)) } : existing;
     // Phase 2: an edit made on an older copy than the one stored, that would overwrite a different change, waits for the creator.
-    const theirs = existing ? draftConflict(existing, body, body.baseUpdatedAt, { replaceTargets: true }) : null;
+    const edit = withStoredOptions(body);
+    const theirs = existing ? draftConflict(seen!, edit, body.baseUpdatedAt, { replaceTargets: true }) : null;
     if (theirs) throw new HttpError(409, DRAFT_CONFLICT_MESSAGE, "draft_conflict", { server: theirs });
     // 1131: what the post is. Not sent keeps the saved format (older clients only ever send video).
     const format: PostFormat = body.format ?? ((existing?.format as PostFormat | undefined) ?? "video");
-    const items = format === "video" ? [] : (body.items ?? existing?.items?.map((i) => ({ mediaId: i.mediaId, altText: i.altText })) ?? []);
-    if (format !== "video") {
+    // R1425: a text post is words only. savePostSchema already holds an explicit "text" to that; this covers a save
+    // that leaves the format out on a post saved as text.
+    if (format === "text" && (body.mediaId || body.items?.length)) throw new HttpError(400, "A text post has no files. Make it a photo or video post to add one.");
+    if (format !== "text" && !body.mediaId) throw new HttpError(400, "Add a photo or video first.");
+    const mediaId = format === "text" ? null : body.mediaId!;
+    const main = mediaId ? await ownedMedia(user.id, mediaId) : null;
+    const items = format === "video" || format === "text" ? [] : (body.items ?? existing?.items?.map((i) => ({ mediaId: i.mediaId, altText: i.altText })) ?? []);
+    if (format === "text") {
+      const off = body.targets.find((t) => !supportsFormat(t.platform, format));
+      if (off) throw new HttpError(400, `${PLATFORM_META[off.platform].name} needs a photo or a video. ${TEXT_WHERE}`, "FORMAT_UNSUPPORTED");
+    } else if (format !== "video") {
       // R1373: and within this person's reach, the same lock as the main file (ownedMedia above).
       const owned = await reachableMedia(user.id, await db.media.findMany({ where: { userId: user.id, id: { in: items.map((i) => i.mediaId) } }, select: { id: true, mimeType: true, workspaceKey: true, uploadedById: true } }));
       if (owned.length !== items.length) throw new HttpError(404, "We couldn't find one of those photos or videos.");
       if (!items.length || items[0].mediaId !== body.mediaId) throw new HttpError(400, "The first slide has to be the post's main photo or video.");
-      if (format === "photo" && !isImageMime(main.mimeType)) throw new HttpError(400, "A photo post needs an image.");
+      if (format === "photo" && !isImageMime(main!.mimeType)) throw new HttpError(400, "A photo post needs an image.");
       const off = body.targets.find((t) => !supportsFormat(t.platform, format));
       if (off) throw new HttpError(400, `${PLATFORM_META[off.platform].name} can't take a ${FORMAT_LABEL[format].toLowerCase()} from Outlly yet. Switch it off for this post.`, "FORMAT_UNSUPPORTED");
-    } else if (isImageMime(main.mimeType)) throw new HttpError(400, "That's a photo. Post it as a photo, carousel or Story.");
+    } else if (isImageMime(main!.mimeType)) throw new HttpError(400, "That's a photo. Post it as a photo, carousel or Story.");
     const itemsBefore = JSON.stringify((existing?.items ?? []).map((i) => [i.mediaId, i.altText ?? ""]));
     const itemsAfter = JSON.stringify(items.map((i) => [i.mediaId, i.altText ?? ""]));
     // 1037: each destination is tied to the account it goes out on (active profile, or a member's own accounts)
     const pins = await pinTargets(user, body.targets, Object.fromEntries((existing?.targets ?? []).map((t) => [t.platform, t.socialAccountId])));
     if (existing) {
       if (["publishing", "published"].includes(existing.status)) throw new HttpError(409, "This one has already gone out.");
-      changed = copyChanged(existing, body, { replaceTargets: true }) || existing.format !== format || itemsBefore !== itemsAfter;
+      changed = copyChanged(seen!, edit, { replaceTargets: true }) || existing.format !== format || itemsBefore !== itemsAfter;
     } else {
-      postId = (await db.post.create({ data: { userId: user.id, mediaId: body.mediaId, title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook, format, clientKey: body.clientKey ?? null } })).id;
+      postId = (await db.post.create({ data: { userId: user.id, mediaId, title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook, format, clientKey: body.clientKey ?? null } })).id;
     }
     const id = postId!;
     try {
@@ -67,16 +95,17 @@ export async function savePost(user: SessionUser, raw: unknown) {
         if (existing) {
           // With a base, the write only lands on the copy that was checked above: a save from another device in
           // between makes it a conflict instead of a silent overwrite.
-          const n = await tx.post.updateMany({ where: { id, ...(body.baseUpdatedAt ? { updatedAt: existing.updatedAt } : {}) }, data: { mediaId: body.mediaId, title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook, format } });
+          const n = await tx.post.updateMany({ where: { id, ...(body.baseUpdatedAt ? { updatedAt: existing.updatedAt } : {}) }, data: { mediaId, title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook, format } });
           if (!n.count) throw new StaleDraftError();
         }
         if (!existing || itemsBefore !== itemsAfter) {
           await tx.postMedia.deleteMany({ where: { postId: id } });
           for (const [position, it] of items.entries()) await tx.postMedia.create({ data: { postId: id, mediaId: it.mediaId, position, altText: it.altText?.trim() || null } });
         }
-        await tx.postTarget.deleteMany({ where: { postId: id, platform: { notIn: keepPlatforms(body.targets) } } });
-        for (const t of body.targets) {
-          const data = { title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null };
+        await tx.postTarget.deleteMany({ where: { postId: id, platform: { notIn: [...keepPlatforms(body.targets), ...kept] } } });
+        for (const t of edit.targets) {
+          // R1438: options left out (older apps, bulk, CSV, the public API) keep what is stored.
+          const data = { title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null, ...(t.options !== undefined ? { options: t.options } : {}) };
           const pin = pins[t.platform] ? { socialAccountId: pins[t.platform] } : {};
           await tx.postTarget.upsert({ where: { postId_platform: { postId: id, platform: t.platform } }, create: { postId: id, platform: t.platform, ...data, ...pin }, update: { ...data, ...pin } });
         }
@@ -106,9 +135,39 @@ export async function savePost(user: SessionUser, raw: unknown) {
   }
 }
 
+/** R1438: each sent options object as its column value, so a compare and a write see the same thing. */
+function withStoredOptions<B extends { targets: { platform: string; options?: Record<string, unknown> | null }[] }>(body: B) {
+  return { ...body, targets: body.targets.map((t) => ({ ...t, options: t.options === undefined ? undefined : storeOptions(t.platform, t.options) })) };
+}
+
+/**
+ * R1438 (public API): change destinations' options only, merged key by key onto the stored ones; null resets them,
+ * left out keeps them. The post's updatedAt moves, so a device holding an older copy sees a conflict, not an overwrite.
+ */
+export async function setTargetOptions(user: SessionUser, postId: string, sent: { platform: string; options?: Record<string, unknown> | null }[]) {
+  const post = await ownedPost(user.id, postId);
+  if (["publishing", "published"].includes(post.status)) throw new HttpError(409, "This one has already gone out.");
+  const rows = new Map(post.targets.map((t) => [t.platform, t]));
+  const writes: { id: string; options: string | null }[] = [];
+  for (const t of sent) {
+    if (t.options === undefined) continue;
+    const row = rows.get(t.platform);
+    if (!row) throw new HttpError(400, `This post doesn't go to ${PLATFORM_META[t.platform as keyof typeof PLATFORM_META]?.name ?? t.platform}.`);
+    writes.push({ id: row.id, options: t.options === null ? null : mergeOptions(t.platform, row.options, t.options) });
+  }
+  if (!writes.length) return;
+  await db.$transaction([...writes.map((w) => db.postTarget.update({ where: { id: w.id }, data: { options: w.options } })), db.post.update({ where: { id: post.id }, data: { updatedAt: new Date() } })]);
+}
+
 /** Send now or book a time. The plan's post slot is taken inside launchPost, before the atomic claim (see holdPostSlot). */
 export async function schedulePost(user: SessionUser, postId: string, raw: unknown, simulate: SimulationMode) {
   const body = launchSchema.parse(raw);
+  // R1431: a queued booking picks (or re-picks) its slot on the server, so two at once never share one.
+  if (body.mode === "schedule" && body.queue) {
+    const queue = await bookNextSlot(user, postId, { prefer: body.scheduledAt ? new Date(body.scheduledAt) : null, simulate });
+    track("post_scheduled", realUserId(user), { kind: "queue" });
+    return { post: await postView(await ownedPost(user.id, postId)), queue };
+  }
   // Phase 2: booking a time is refused up front for a double booking (409) or a platform rule (422).
   // A failed or partly-sent post sent again goes through here too: launchPost only resends what isn't live.
   if (body.mode === "schedule" && body.scheduledAt) await assertPostSchedulable(user.id, postId, new Date(body.scheduledAt));

@@ -1,10 +1,29 @@
 import { z } from "zod";
 import { CAPTION_ASKS, PIP_ASKS } from "./ai/pip-asks";
-import { PLATFORMS } from "./domain";
+import { PLATFORM_META, PLATFORMS, type Platform } from "./domain";
 import { MAX_SLIDES, POST_FORMATS } from "./formats";
 import { DISPOSABLE_MESSAGE, isDisposableEmail } from "./disposable-email";
+import { optionsSchema } from "./target-options";
 
 export const platformSchema = z.enum(PLATFORMS);
+
+/** R1438: a destination's platform choices (lib/target-options.ts). Not sent = keep what is stored; null = all defaults. */
+export const targetOptionsField = z.record(z.string(), z.unknown()).nullish();
+
+/**
+ * R1438: every sent option held to its platform's own rules (one rule set for the app, the public API and MCP).
+ * `strict` (public API, MCP): options for a platform that has none are refused instead of dropped.
+ */
+export function checkTargetOptions(t: { platform: Platform; options?: Record<string, unknown> | null }, ctx: Pick<z.RefinementCtx, "addIssue">, strict = false) {
+  if (!t.options) return;
+  const s = optionsSchema(t.platform);
+  if (!s) {
+    if (strict) ctx.addIssue({ code: "custom", path: ["options"], message: `${PLATFORM_META[t.platform].name} takes no options. Only YouTube and Threads do.` });
+    return;
+  }
+  const r = s.safeParse(t.options);
+  for (const i of r.success ? [] : r.error.issues) ctx.addIssue({ code: "custom", path: ["options", ...i.path.map(String)], message: i.message });
+}
 
 export const signupSchema = z.object({
   name: z.string().trim().min(1, "What should we call you?").max(80),
@@ -38,9 +57,10 @@ export const targetDraftSchema = z.object({
   hashtags: textish(1000),
   /** Per-platform limits (FIRST_COMMENT_LIMIT) are checked in the editor; this is only the outer bound so autosave never fails mid-typing. */
   firstComment: textish(10000),
+  options: targetOptionsField,
   /** Multi-account plans (1037): send this destination from a specific connected account. */
   accountId: z.string().cuid().optional().nullable(),
-});
+}).superRefine((t, ctx) => checkTargetOptions(t, ctx));
 
 /** Phase 2: the post's updatedAt the device's edit was made on top of (a newer stored edit is a conflict). */
 const baseUpdatedAt = z.string().datetime({ offset: true }).optional();
@@ -51,7 +71,8 @@ export const savePostSchema = z.object({
   postId: z.string().cuid().optional(),
   clientKey: clientKeySchema.optional(),
   baseUpdatedAt,
-  mediaId: z.string().cuid(),
+  /** R1425: required for every format but "text", which has no file (send format "text" and leave this out). */
+  mediaId: z.string().cuid().nullish(),
   title: z.string().max(200).optional().nullable(),
   story: z.string().max(4000).optional().nullable(),
   /** R1209 A1: Your Story's modes and boxes, one JSON string (components/create/story-meta). */
@@ -65,7 +86,7 @@ export const savePostSchema = z.object({
   recommendationId: z.string().regex(/^[A-Za-z0-9]{1,40}$/).max(40).nullish().catch(null),
   /** R1323: the Shorts Clipper clip this draft posts (/create?clip=). Only read when a post is created; never fails the save. */
   clipId: z.string().regex(/^[A-Za-z0-9]{1,40}$/).max(40).nullish().catch(null),
-  /** 1131: video (the default, one clip) | photo | carousel | story. Not sent = keep what the post is. */
+  /** 1131: video (the default, one clip) | photo | carousel | story | text (R1425). Not sent = keep what the post is. */
   format: z.enum(POST_FORMATS).optional(),
   /** 1131: the slides in order, for every format but video. The first one is also mediaId. */
   items: z
@@ -74,6 +95,9 @@ export const savePostSchema = z.object({
     .refine((xs) => new Set(xs.map((x) => x.mediaId)).size === xs.length, "The same photo is in this post twice.")
     .optional(),
 }).superRefine((b, ctx) => {
+  if (b.format === "text") return textPostRules(b, ctx);
+  // R1425: with no file and no format the post reads as a video. A text post must say format "text" on every save.
+  if (!b.mediaId) return void ctx.addIssue({ code: "custom", path: ["mediaId"], message: b.format ? "Add a photo or video first." : "Send format: text for a text post." });
   if (!b.format || b.format === "video") return;
   const n = b.items?.length ?? 0;
   if (n === 0) return void ctx.addIssue({ code: "custom", path: ["items"], message: "Add a photo or video first." });
@@ -82,10 +106,19 @@ export const savePostSchema = z.object({
   if (b.format === "carousel" && n < 2) ctx.addIssue({ code: "custom", path: ["items"], message: "A carousel needs at least 2 slides." });
 });
 
+/** R1425: a text post is its words: no file, no slides, and something written for every place it goes. */
+function textPostRules(b: { mediaId?: string | null; items?: unknown[]; targets: { caption?: string | null }[] }, ctx: z.RefinementCtx) {
+  if (b.mediaId || b.items?.length) ctx.addIssue({ code: "custom", path: ["mediaId"], message: "A text post has no files. Make it a photo or video post to add one." });
+  if (!b.targets.length) ctx.addIssue({ code: "custom", path: ["targets"], message: "Pick at least one place for this text post." });
+  else if (b.targets.some((t) => !(t.caption ?? "").trim())) ctx.addIssue({ code: "custom", path: ["targets"], message: "Write something for the post." });
+}
+
 export const launchSchema = z.object({
   mode: z.enum(["now", "schedule"]),
   scheduledAt: z.string().datetime().optional(),
   confirmed: z.literal(true, { error: "Please review the content before sending." }),
+  /** R1431: the time came from the queue. The server books it, or the next open slot if it was taken meanwhile. */
+  queue: z.boolean().optional(),
 });
 
 export const updatePostSchema = z.object({

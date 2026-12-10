@@ -49,7 +49,7 @@ const TITLES: Record<string, string> = {
 };
 
 const PLATFORM_NAMES: Record<string, string> = {
-  instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", x: "X", facebook: "Facebook", threads: "Threads", linkedin: "LinkedIn",
+  instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", x: "X", facebook: "Facebook", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram",
 };
 
 /** Large-title text and the parent screen a Back button returns to. */

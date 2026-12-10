@@ -66,7 +66,7 @@ function Chips({ id, label, hint, values, placeholder, disabled, onChange }: { i
                   disabled={disabled}
                   onClick={() => onChange(values.filter((x) => x !== v))}
                   aria-label={`Remove ${v}`}
-                  className="grid h-10 w-10 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                  className="grid h-10 w-10 place-items-center rounded-full text-muted-foreground transition-colors touch:h-11 touch:w-11 hover:bg-secondary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>

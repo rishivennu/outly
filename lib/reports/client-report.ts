@@ -22,7 +22,7 @@ export type ClientReport = {
   posts: { title: string; platform: string; account: string; publishedAt: string | null; views: number; likes: number; comments: number; shares: number; url: string | null }[];
 };
 
-const NAMES: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", x: "X", threads: "Threads", linkedin: "LinkedIn" };
+const NAMES: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", x: "X", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 export const platformName = (p: string) => NAMES[p] ?? p;
 
 /**

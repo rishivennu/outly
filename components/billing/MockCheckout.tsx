@@ -69,7 +69,7 @@ export function MockCheckout({ paymentId, amountMinor, currency, planName, inter
   return (
     <div className="grid min-h-[calc(100dvh-2rem)] place-items-center px-4 py-10">
       <div className="w-full max-w-[440px]">
-        <Link href="/billing" className="mb-4 inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to billing</Link>
+        <Link href="/billing" className="mb-4 inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-sm touch:h-11 text-muted-foreground hover:bg-secondary hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to billing</Link>
         <div className="glass-strong admin-page-in rounded-[32px] p-6 sm:p-8">
           <div className="flex items-center justify-between">
             <OutlyLogo size={26} />
@@ -97,7 +97,7 @@ export function MockCheckout({ paymentId, amountMinor, currency, planName, inter
               <div role="tablist" aria-label="Payment method" className="relative grid grid-cols-2 rounded-full bg-secondary p-1">
                 <span aria-hidden className="blob-tab absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-card shadow-sm" style={{ transform: method === "upi" ? "translateX(100%)" : "none" }} />
                 {(["card", "upi"] as const).map((m) => (
-                  <button key={m} type="button" role="tab" aria-selected={method === m} onClick={() => { setMethod(m); setState("idle"); setError(""); }} className={cn("relative z-10 flex h-10 items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors", method === m ? "text-foreground" : "text-muted-foreground")}>
+                  <button key={m} type="button" role="tab" aria-selected={method === m} onClick={() => { setMethod(m); setState("idle"); setError(""); }} className={cn("relative z-10 flex h-10 items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors touch:h-11", method === m ? "text-foreground" : "text-muted-foreground")}>
                     {m === "card" ? <CreditCard className="h-4 w-4" aria-hidden /> : <Smartphone className="h-4 w-4" aria-hidden />}{m === "card" ? "Card" : "UPI"}
                   </button>
                 ))}

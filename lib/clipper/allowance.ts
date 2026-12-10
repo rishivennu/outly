@@ -53,9 +53,9 @@ class OverLimit extends Error {
   }
 }
 /** Postgres serialization failures (P2034) and SQLite lock waits: the loser of a race simply tries again. */
-const retryable = (e: unknown) => {
+export const retryable = (e: unknown) => {
   const code = (e as { code?: string } | null)?.code;
-  return code === "P2034" || code === "P2028" || /database is locked|SQLITE_BUSY|write conflict|could not serialize/i.test(String((e as Error)?.message ?? ""));
+  return code === "P2034" || code === "P2028" || code === "P1008" || /database is locked|SQLITE_BUSY|write conflict|could not serialize/i.test(String((e as Error)?.message ?? ""));
 };
 
 export async function reserveClipMinutes(ownerId: string, jobId: string, now = new Date()): Promise<{ ok: true; minutes: number; booked: boolean } | { ok: false; state: "plan" | "quota"; clips: ServerClips }> {

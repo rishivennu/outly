@@ -172,7 +172,14 @@ export async function noticeFailedTarget(targetId: string, code: string) {
       kind: "post_failed",
       tone: "danger",
       title: `"${title}" didn't post to ${name}`,
-      body: code === "AUTH_EXPIRED" ? `${name} signed Outlly out, so the post couldn't go out. Reconnect, then retry it.` : `${name} turned the post down. Open it to see why and retry.`,
+      body:
+        code === "AUTH_EXPIRED"
+          ? `${name} signed Outlly out, so the post couldn't go out. Reconnect, then retry it.`
+          : code === "PLATFORM_OFF"
+            ? `${name} is switched off on Outlly right now, so the post wasn't sent there. The rest of the post is fine.`
+            : code === "TOO_LONG"
+              ? `The words couldn't be shortened to fit ${name}'s limit, so the post wasn't sent there. Edit it and retry.`
+              : `${name} turned the post down. Open it to see why and retry.`,
       href: "/content?filter=failed",
       action: "See what happened",
       key: noticeKey.failed(t.postId, t.id),

@@ -56,9 +56,9 @@ export type ServiceDef = MonitoredService | UnmonitoredService;
 const m = (id: string, name: string, group: ServiceGroup, criticality: Criticality, intervalSec: number, check: CheckKind, covers: string, arg?: string): MonitoredService => ({ id, name, group, criticality, intervalSec, check, covers, monitored: true, ...(arg ? { arg } : {}) });
 const n = (id: string, name: string, group: ServiceGroup, why: string): UnmonitoredService => ({ id, name, group, monitored: false, why });
 
-export const PLATFORMS = ["instagram", "youtube", "facebook", "linkedin", "x", "threads", "tiktok"] as const;
+export const PLATFORMS = ["instagram", "youtube", "facebook", "linkedin", "x", "threads", "tiktok", "bluesky", "telegram"] as const;
 export type PlatformId = (typeof PLATFORMS)[number];
-export const PLATFORM_NAME: Record<PlatformId, string> = { instagram: "Instagram", youtube: "YouTube", facebook: "Facebook", linkedin: "LinkedIn", x: "X", threads: "Threads", tiktok: "TikTok" };
+export const PLATFORM_NAME: Record<PlatformId, string> = { instagram: "Instagram", youtube: "YouTube", facebook: "Facebook", linkedin: "LinkedIn", x: "X", threads: "Threads", tiktok: "TikTok", bluesky: "Bluesky", telegram: "Telegram" };
 
 /** Public, unauthenticated hosts of each platform API: reachable (any HTTP answer) or not. Never calls a user endpoint. */
 export const PLATFORM_PROBE: Record<PlatformId, string> = {
@@ -69,6 +69,9 @@ export const PLATFORM_PROBE: Record<PlatformId, string> = {
   linkedin: "https://api.linkedin.com/",
   x: "https://api.x.com/",
   tiktok: "https://open.tiktokapis.com/",
+  // Checked 2026-12-09: HEAD answers 200 (bsky.social is the sign-in entryway; posts go to each account's PDS) and 302.
+  bluesky: "https://bsky.social/xrpc/_health",
+  telegram: "https://api.telegram.org/",
 };
 
 export const SERVICES: ServiceDef[] = [

@@ -4,12 +4,14 @@ import { useRouter } from "next/navigation";
 import { Eye, Repeat2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Thumb } from "@/components/shared/Thumb";
+import { TextTile } from "@/components/shared/TextTile";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
 import type { Platform } from "@/lib/domain";
 
-export type Recyclable = { id: string; title: string; thumb: string | null; views: number; publishedAt: string | null; platforms: string[] };
+/** R1425: `words` is set for a text post (it has no thumbnail), and its tile shows them. */
+export type Recyclable = { id: string; title: string; thumb: string | null; words?: string | null; views: number; publishedAt: string | null; platforms: string[] };
 
 const fmt = (n: number) => new Intl.NumberFormat("en-US", { notation: n >= 10_000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(n);
 const ago = (iso: string | null) => {
@@ -45,7 +47,7 @@ export function RecycleCard({ posts }: { posts: Recyclable[] }) {
       <ul className="flex flex-col gap-2">
         {posts.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl p-2 sm:flex-nowrap sm:gap-y-0">
-            <Thumb src={p.thumb} alt="" className="h-16 w-12 shrink-0 rounded-xl" playOnHover={false} />
+            {p.words != null ? <TextTile text={p.words} className="h-16 w-12 shrink-0 rounded-xl" /> : <Thumb src={p.thumb} alt="" className="h-16 w-12 shrink-0 rounded-xl" playOnHover={false} />}
             <span className="min-w-0 flex-1 basis-[calc(100%-60px)] sm:basis-auto">
               <span className="block truncate font-medium">{p.title}</span>
               <span className="mt-0.5 flex items-center gap-2 text-sm text-muted-foreground">

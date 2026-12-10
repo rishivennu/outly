@@ -39,7 +39,7 @@ describe("1162 which account", () => {
     expect(src("lib/client/checks.ts")).toMatch(/accountId\?: string \| null;/);
     expect(src("lib/client/device-drafts.ts")).toMatch(/interface DeviceTarget \{[\s\S]*?accountId\?: string \| null;/);
     const ws = src("components/create/CreateWorkspace.tsx");
-    expect(ws).toContain("firstComment: x.firstComment, accountId: x.accountId ?? null }");
+    expect(ws).toContain("firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}) }");
     expect(ws).toContain("targets: targetPayload(drafts, choices)");
     expect(ws).not.toContain("targetPayload(drafts)");
   });

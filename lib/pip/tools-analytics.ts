@@ -114,7 +114,7 @@ async function readStats(ctx: PipCtx, from: number, to: number, platform: string
         hashtags: true,
         platformUrl: true,
         publishedAt: true,
-        post: { select: { title: true, hook: true, publishedAt: true, media: { select: { originalFilename: true, mimeType: true, duration: true, width: true, height: true } } } },
+        post: { select: { title: true, hook: true, publishedAt: true, format: true, media: { select: { originalFilename: true, mimeType: true, duration: true, width: true, height: true } } } },
       },
     }),
     db.targetMetric.findMany({
@@ -154,12 +154,12 @@ async function readStats(ctx: PipCtx, from: number, to: number, platform: string
       postId: t.postId,
       platform: t.platform,
       accountId: t.socialAccountId,
-      title: short(t.title || t.post.title || t.post.hook || caption.split("\n")[0] || m.originalFilename || "Untitled", 60),
+      title: short(t.title || t.post.title || t.post.hook || caption.split("\n")[0] || m?.originalFilename || "Untitled", 60),
       url: t.platformUrl,
       publishedAt: at.getTime(),
-      format: A.formatOf(m.mimeType, m.duration),
-      orientation: A.orientationOf(m.width, m.height),
-      duration: m.duration,
+      format: A.formatOf(m?.mimeType, m?.duration ?? null, t.post.format),
+      orientation: m ? A.orientationOf(m.width, m.height) : null,
+      duration: m?.duration ?? null,
       captionLen: caption.length,
       hashtags: [...new Set([...listed, ...A.hashtagsIn(caption)])],
       views: Math.max(0, s?.views ?? 0),
@@ -1265,7 +1265,8 @@ export const report: Tool = async (ctx, a, range, period) => {
   r.cards = [...(ov?.cards ?? []).slice(0, 3), ...(tr?.cards ?? []).slice(0, 1), ...(cs?.cards ?? []).slice(0, 1)];
   // The plan: each line comes from a number above, worked out again here from the same rows.
   const rows = A.relative(st.posts.filter((p) => p.publishedAt >= w.from.getTime()));
-  const fmt = A.segment(rows, (p) => p.format).filter((x) => x.enough);
+  // R1425: text posts live on four platforms only, so "make more text" is not advice for a mixed set of accounts.
+  const fmt = A.segment(rows, (p) => p.format).filter((x) => x.enough && x.label !== A.TEXT_FORMAT);
   if (fmt.length >= 2 && fmt[0].rel >= 1.2) strategy.push(`Make more ${fmt[0].label.toLowerCase()}: they typically get ${A.fmtX(fmt[0].rel)} your usual views (${plural(fmt[0].n, "post")}).`);
   const times = A.bestTimesOf(rows, ctx.tz);
   if (times.enough) {

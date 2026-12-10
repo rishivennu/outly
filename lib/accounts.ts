@@ -33,8 +33,11 @@ export async function saveConnectedAccount(userId: string, platform: Platform, p
   };
   const e = await entitlements(userId);
   // Count and write in one serializable transaction, so two connects finishing at once can't both take the last place.
+  let before = null as string | null;
   const acct = await db.$transaction(
     async (tx) => {
+      // R1433: what the row said before, for account.connected (first time, or back after needs_reconnect / a disconnect).
+      before = (await tx.socialAccount.findUnique({ where: { userId_platform_platformUserId: { userId, platform, platformUserId: prof.platformUserId } }, select: { status: true } }))?.status ?? null;
       // 1096: an account already on file (e.g. its token expired) can always be reconnected, even when a plan
       // change left it over the new platform or brand count. Only a NEW account is checked against the caps.
       const known = await tx.socialAccount.findFirst({ where: { userId, platform, platformUserId: prof.platformUserId, status: { not: "disconnected" } }, select: { id: true } });
@@ -75,8 +78,15 @@ export async function saveConnectedAccount(userId: string, platform: Platform, p
   );
   await subscribeDms(platform, acct);
   await noticeAccountConnected(acct); // 1118: never throws
+  // R1433: only a change into connected is an event; signing in again on a connected account changes nothing for a subscriber.
+  if (before !== "connected") await import("./webhooks").then((w) => w.emitAccountEvent("account.connected", acct.id, connectedReason(before))).catch(() => {}); // never throws
   track("account_connected", userId, { platform });
   return acct;
+}
+
+function connectedReason(before: string | null) {
+  if (before === null) return { cause: "new", reason: "The account was connected to Outlly." };
+  return { cause: "reconnected", reason: "The account was reconnected and can post again." };
 }
 
 /**

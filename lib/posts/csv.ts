@@ -1,4 +1,4 @@
-import { PLATFORM_META, PLATFORMS, type Platform } from "../domain";
+import { countClause, isCredentialPlatform, PLATFORM_META, PLATFORMS, platformLength, type Platform } from "../domain";
 import { addDaysKey, dayKey, fromTzParts, partsInTz } from "../client/tz";
 import { BULK_MAX, titleFromFilename } from "./bulk";
 
@@ -116,7 +116,7 @@ const ALIASES: Record<string, Column> = {
   platforms: "platforms", platform: "platforms",
 };
 
-const PLATFORM_ALIASES: Record<string, Platform> = { ig: "instagram", insta: "instagram", yt: "youtube", twitter: "x", tt: "tiktok", fb: "facebook", li: "linkedin" };
+const PLATFORM_ALIASES: Record<string, Platform> = { ig: "instagram", insta: "instagram", yt: "youtube", twitter: "x", tt: "tiktok", fb: "facebook", li: "linkedin", bsky: "bluesky", tg: "telegram" };
 
 export interface CsvRow {
   line: number;
@@ -265,7 +265,9 @@ export function importCsv(text: string, ctx: CsvContext): CsvImport {
     const cell = get(r, "platforms");
     if (cell) {
       const read = readPlatforms(cell);
-      for (const u of read.unknown) errors.push(`"${u}" isn't a place Outlly posts to. Use one of: ${PLATFORMS.join(", ")}.`);
+      // R1426/R1427: Bluesky and Telegram are only named to someone who has them connected (they may be switched off).
+      const places = PLATFORMS.filter((p) => !isCredentialPlatform(p) || ctx.connected.includes(p));
+      for (const u of read.unknown) errors.push(`"${u}" isn't a place Outlly posts to. Use one of: ${places.join(", ")}.`);
       for (const p of read.platforms) {
         if (p === "x" && ctx.noX) errors.push(`Posting to X isn't part of ${ctx.noX}. Upgrade to post to X, or take X off this row.`);
         else if (!ctx.connected.includes(p)) errors.push(`${PLATFORM_META[p].name} isn't connected. Connect it in Accounts, or take it off this row.`);
@@ -274,8 +276,14 @@ export function importCsv(text: string, ctx: CsvContext): CsvImport {
     }
 
     const where = platforms ?? ctx.defaults;
-    const short = where.filter((p) => caption.length > PLATFORM_META[p].captionLimit);
+    const short = where.filter((p) => platformLength(p, caption) === caption.length && caption.length > PLATFORM_META[p].captionLimit);
     if (short.length) errors.push(`The caption is ${n(caption.length)} characters. ${joinAnd(short.map((p) => `${PLATFORM_META[p].name} allows ${n(PLATFORM_META[p].captionLimit)}`))}.`);
+    // R1434/R1435: Threads counts an emoji as its UTF-8 bytes and X weighs letters and links its own way, so their numbers can differ from the one above
+    // (R1436: so can Bluesky's graphemes and LinkedIn's escapes, which have no clause of their own).
+    for (const p of where.filter((p) => platformLength(p, caption) !== caption.length && platformLength(p, caption) > PLATFORM_META[p].captionLimit)) {
+      const why = countClause(p, caption);
+      errors.push(`The caption counts as ${n(platformLength(p, caption))} characters on ${PLATFORM_META[p].name}${why ? `, which ${why}` : ""}. ${PLATFORM_META[p].name} allows ${n(PLATFORM_META[p].captionLimit)}.`);
+    }
     const titled = where.filter((p) => PLATFORM_META[p].titleLimit && title.length > PLATFORM_META[p].titleLimit!);
     if (titled.length) errors.push(`The title is ${n(title.length)} characters. ${joinAnd(titled.map((p) => `${PLATFORM_META[p].name} allows ${n(PLATFORM_META[p].titleLimit!)}`))}.`);
     else if (title.length > 200) errors.push(`The title is ${n(title.length)} characters. Keep it to 200.`);

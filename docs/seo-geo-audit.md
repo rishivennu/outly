@@ -45,7 +45,7 @@ full metadata, and the admin has a section that checks all of it on demand.
 The product had moved on since some of the copy was written. Corrected in this round:
 - Three FAQ answers and two guides said connecting X or another platform needs "a developer app you connect".
   Accounts connect by signing in; Outlly's own apps do the rest.
-- A guide said an X post could be text only. An X post always carries a video.
+- A guide said an X post could be text only. At the time an X post always carried a video; text posts to X, Threads, Facebook and LinkedIn shipped later, in R1425.
 - Analytics copy did not say that X reports no numbers.
 - The Hootsuite comparison overstated its inbox (it starts at the Standard plan).
 - The blog generator described Outlly with six older feature names and linked only to home-page sections.

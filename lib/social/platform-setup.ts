@@ -1,7 +1,7 @@
-import type { Platform } from "../domain";
+import type { KeyedPlatform } from "../settings";
 
 /** What the admin needs per platform: where to make the app, what to call the fields, which scopes to request. */
-export const PLATFORM_SETUP: Record<Platform, { idLabel: string; secretLabel: string; console: string; consoleName: string; scopes: string; note: string }> = {
+export const PLATFORM_SETUP: Record<KeyedPlatform, { idLabel: string; secretLabel: string; console: string; consoleName: string; scopes: string; note: string }> = {
   instagram: { idLabel: "Instagram app ID", secretLabel: "Instagram app secret", console: "https://developers.facebook.com/apps", consoleName: "Meta for Developers", scopes: "instagram_business_basic, instagram_business_content_publish, instagram_business_manage_comments, instagram_business_manage_messages", note: "Not the Meta App ID at the top of the dashboard: that one gives \"Invalid platform app\". Open your app > Instagram > API setup with Instagram login > 3. Set up Instagram business login, copy the Instagram app ID and secret from there, and add the callback below as an OAuth redirect URI. Creators can also paste a long-lived token without these keys. For direct messages, open 2. Configure webhooks, paste the webhook URL and verify token below, and subscribe to the messages field." },
   youtube: { idLabel: "OAuth client ID", secretLabel: "Client secret", console: "https://console.cloud.google.com/apis/credentials", consoleName: "Google Cloud console", scopes: "youtube.upload, youtube.readonly", note: "Enable the YouTube Data API v3 and add the callback below as an authorised redirect URI." },
   x: { idLabel: "OAuth 2.0 client ID", secretLabel: "Client secret", console: "https://developer.x.com/en/portal/dashboard", consoleName: "X developer portal", scopes: "tweet.read, tweet.write, users.read, media.write, offline.access", note: "Media upload needs a tier that allows it." },

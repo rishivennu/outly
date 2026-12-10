@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Icon3D, type IconName } from "@/components/brand/Icon3D";
 import { api, ApiError } from "@/lib/client/api";
-import { EXTRA_PLATFORMS, PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { EXTRA_PLATFORMS, isCredentialPlatform, PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,7 @@ import type { ChoiceView } from "@/lib/connect-choice";
 import { connectHref, SWITCH_HELP } from "@/lib/social/switch-help";
 import { REVOCABLE_PLATFORMS } from "@/lib/social/revocable";
 import { ConnectChoiceDialog, SwitchGuideDialog } from "./ConnectChoiceDialog";
+import { CredentialConnect } from "./CredentialConnect";
 import { AccountAvatar } from "./AccountAvatar";
 
 /** A disconnected account (1095): only its name, so the page can offer to bring it back. */
@@ -31,7 +32,7 @@ export interface PreviousAccount {
   username: string;
 }
 
-const RIM: Record<Platform, string> = { instagram: "330 90% 66%", youtube: "2 95% 64%", x: "222 95% 66%", tiktok: "178 85% 55%", threads: "0 0% 80%", facebook: "214 95% 64%", linkedin: "201 85% 58%" };
+const RIM: Record<Platform, string> = { instagram: "330 90% 66%", youtube: "2 95% 64%", x: "222 95% 66%", tiktok: "178 85% 55%", threads: "0 0% 80%", facebook: "214 95% 64%", linkedin: "201 85% 58%", bluesky: "211 95% 64%", telegram: "200 80% 58%" };
 
 /** The 3D marker shows the connection at a glance; the badge next to it states the exact status. */
 const STATE_ICON: Record<"connected" | "needs_reconnect" | "disconnected", IconName> = { connected: "connected", needs_reconnect: "reconnect", disconnected: "disconnected" };
@@ -44,12 +45,15 @@ const BLURB: Record<Platform, string> = {
   threads: "Video posts with room to talk.",
   facebook: "Reels on your Facebook Page.",
   linkedin: "Native video posts for your network.",
+  bluesky: "Posts up to 300 characters, with photos or video.",
+  telegram: "Posts straight to your Telegram channel.",
 };
 
 /** R1401: "Threads' own page", not "Threads's". */
 export const possessive = (name: string) => (/s$/i.test(name) ? `${name}'` : `${name}'s`);
 
-export type ConnectSetup = Record<Platform, { oauth: boolean; token: boolean; practice?: boolean }>;
+/** R1426/R1427: `form` = this platform connects by typing credentials (Bluesky, Telegram), not by an OAuth sign-in. */
+export type ConnectSetup = Record<Platform, { oauth: boolean; token: boolean; form?: boolean; practice?: boolean }>;
 
 const ERRORS: Record<string, (name: string) => string> = {
   not_configured: (n) => `${n} isn't set up on this server yet, so there's nothing to connect to.`,
@@ -89,8 +93,16 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
   const [fail, setFail] = useState<{ name: string; detail: string } | null>(null);
   const errorReason = params.get("connect_error") === "youtube" ? params.get("reason") : null;
   const tilt = useTilt(12);
-  const live = useLivePlatforms();
+  const liveNow = useLivePlatforms();
+  // R1426/R1427: a platform switched off is not live, but a super admin may still use its form, so its card shows.
+  const live = PLATFORMS.filter((p) => liveNow.includes(p) || setup[p].form);
   const soon = EXTRA_PLATFORMS.filter((p) => !live.includes(p));
+  const formPlatforms = live.filter((p) => setup[p].form);
+  // R1426/R1427: which card has its connect form open. `?connect=<id>` (where the connect route sends these two) opens it.
+  const [formOpen, setFormOpen] = useState<Platform | null>(() => {
+    const c = params.get("connect");
+    return c && isCredentialPlatform(c) ? c : null;
+  });
 
   useEffect(() => {
     const c = params.get("connected");
@@ -117,7 +129,9 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
         document.cookie = "outlly-connect-detail=; path=/; max-age=0";
       }
     }
-    if (c || e || ch) router.replace("/accounts");
+    const f = params.get("connect");
+    if (f && isCredentialPlatform(f)) document.getElementById(f)?.scrollIntoView({ block: "center" });
+    if (c || e || ch || f) router.replace("/accounts");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -191,7 +205,11 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       <p className="eyebrow mb-3">Connected accounts</p>
       <h1 className="display st-title max-w-3xl">Where should we send your content?</h1>
       <p className="mt-4 max-w-xl text-muted-foreground">
-        You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.
+        {formPlatforms.length ? (
+          `You sign in on each platform's own page, so we never see your password. ${names(formPlatforms)} ${formPlatforms.length === 1 ? "works" : "work"} the other way round: you paste a key you made for Outlly and can revoke any time, never your password. Posts here go live for real.`
+        ) : (
+          <>You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.</>
+        )}
       </p>
       {multi && (
         <p className="mt-3 text-sm font-medium" aria-live="polite">
@@ -301,21 +319,26 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                 </div>
               )}
 
-              {!ok && !setup[p].oauth && !setup[p].token && !setup[p].practice && (
-                <p className="relative mt-4 flex gap-2 rounded-2xl bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {PLATFORM_META[p].name} isn&apos;t switched on yet. An admin adds its app keys in Admin &gt; Social platforms, and it goes live right away.
-                  </span>
-                </p>
-              )}
-              {!ok && !setup[p].oauth && setup[p].practice && (
-                <p className="relative mt-4 flex gap-2 rounded-2xl bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
-                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    {PLATFORM_META[p].name} has no app keys on this server, so Outlly can set up a practice account instead: everything works end to end and nothing is ever posted to {PLATFORM_META[p].name}.
-                  </span>
-                </p>
+              {/* R1426: a platform you connect with your own credentials needs neither app keys nor a key-less explanation. */}
+              {!setup[p].form && (
+                <>
+                  {!ok && !setup[p].oauth && !setup[p].token && !setup[p].practice && (
+                    <p className="relative mt-4 flex gap-2 rounded-2xl bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
+                      <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {PLATFORM_META[p].name} isn&apos;t switched on yet. An admin adds its app keys in Admin &gt; Social platforms, and it goes live right away.
+                      </span>
+                    </p>
+                  )}
+                  {!ok && !setup[p].oauth && setup[p].practice && (
+                    <p className="relative mt-4 flex gap-2 rounded-2xl bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
+                      <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        {PLATFORM_META[p].name} has no app keys on this server, so Outlly can set up a practice account instead: everything works end to end and nothing is ever posted to {PLATFORM_META[p].name}.
+                      </span>
+                    </p>
+                  )}
+                </>
               )}
               {!ok && setup[p].oauth && (
                 <p className="relative mt-4 flex gap-2 text-xs leading-relaxed text-muted-foreground">
@@ -334,12 +357,42 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                 </p>
               )}
 
+              {setup[p].form && isCredentialPlatform(p) && (
+                <CredentialConnect
+                  platform={p}
+                  open={formOpen === p}
+                  onConnected={(acc) => {
+                    setAccounts((all) => (multi ? [...all.filter((x) => x.id !== acc.id), acc] : [...all.filter((x) => x.platform !== p), acc]));
+                    setPrevious((pv) => pv.filter((x) => x.id !== acc.id));
+                    setFormOpen(null);
+                    router.refresh();
+                  }}
+                />
+              )}
               {setup[p].token && !ok && <TokenConnect defaultOpen={!setup[p].oauth} onConnected={(acc) => {
                     setAccounts((all) => (multi ? [...all.filter((x) => x.id !== acc.id), acc] : [...all.filter((x) => x.platform !== p), acc]));
                     setPrevious((pv) => pv.filter((x) => x.id !== acc.id));
                   }} />}
 
               <div className="mt-6 flex flex-wrap gap-2">
+                {setup[p].form && (!ok || !multi || room) && (
+                  <Button
+                    variant={ok ? "ghost" : a ? "primary" : "lime"}
+                    className={ok ? undefined : "flex-1"}
+                    aria-expanded={formOpen === p}
+                    onClick={() => setFormOpen(formOpen === p ? null : p)}
+                  >
+                    {ok ? (
+                      <>
+                        <ArrowLeftRight className="h-4 w-4" /> {multi ? `Add another ${PLATFORM_META[p].name} account` : "Switch account"}
+                      </>
+                    ) : (
+                      <>
+                        {a ? "Reconnect" : `Connect ${PLATFORM_META[p].name}`} <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                )}
                 {!ok && (setup[p].oauth || setup[p].practice) && (
                   <Button asChild variant={a ? "primary" : "lime"} className="flex-1">
                     <a href={a ? connectHref(p, { intent: "reconnect", expect: a.id }) : connectHref(p)}>

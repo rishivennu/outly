@@ -95,7 +95,7 @@ function editOf(rec: PlannerRec, raw: unknown): PlannerChange | PlannerError {
     if (c !== rec.concept) next.concept = c;
   }
   if (p.format !== undefined) {
-    if (!isPostFormat(p.format)) return fail("BAD_PAYLOAD", "Pick a format: video, photo, carousel or Story.");
+    if (!isPostFormat(p.format)) return fail("BAD_PAYLOAD", "Pick a format: video, photo, carousel, Story or text.");
     if (p.format !== rec.format) next.format = p.format;
   }
   if (p.platform !== undefined) {

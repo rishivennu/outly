@@ -114,6 +114,28 @@ export const DEFAULT_RULES: EngineRules = {
         "Short paragraphs with line breaks, a practical takeaway, then an open question for peers.",
       ],
     },
+    bluesky: {
+      label: "Bluesky",
+      length: [80, 220, 300],
+      tags: [0, 2],
+      signal: "replies and reposts",
+      rules: [
+        "300 characters at most, hashtags included: one idea, said plainly.",
+        "Write for people who chose to follow you: no bait, no engagement asks.",
+        "At most 2 hashtags; they work as feeds people browse.",
+      ],
+    },
+    telegram: {
+      label: "Telegram",
+      length: [100, 600, 1024],
+      tags: [0, 2],
+      signal: "views and forwards",
+      rules: [
+        "Channel subscribers already follow you: open with the news, not a hook.",
+        "Under a photo or video Telegram allows 1024 characters; a text post allows 4096.",
+        "Hashtags are optional; use 1 or 2 so subscribers can search the channel.",
+      ],
+    },
   },
   formulas: [
     "Trend-Hook + Benefit: \"[Trend]: [benefit] for [audience]\"",

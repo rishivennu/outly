@@ -8,23 +8,23 @@ import * as realRegistry from "../lib/social/registry";
 import { PublisherError, type RemoteState, type SocialPublisher } from "../lib/social/types";
 import { checksFor, type Draft } from "../lib/client/checks";
 import { targetPayload } from "../components/create/publish";
-import { FIRST_COMMENT_LIMIT, PLATFORMS, supportsFirstComment, type Platform } from "../lib/domain";
+import { FIRST_COMMENT_LIMIT, PLATFORMS, firstCommentLabel, supportsFirstComment, type Platform } from "../lib/domain";
 import { firstCommentLine } from "../lib/client/first-comment";
 import { targetDraftSchema } from "../lib/validation";
 
 const draft = (over: Partial<Draft> = {}): Draft => ({ enabled: true, title: "A title", caption: "hi", description: "desc", hashtags: "", firstComment: "", note: "", reviewed: false, ...over });
 
 describe("editor rules", () => {
-  test("only Instagram, YouTube and X take a first comment", () => {
-    expect(PLATFORMS.filter((p) => supportsFirstComment(p)).sort()).toEqual(["instagram", "x", "youtube"]);
+  test("only Instagram, YouTube, X and Threads (R1434) take a first comment", () => {
+    expect(PLATFORMS.filter((p) => supportsFirstComment(p)).sort()).toEqual(["instagram", "threads", "x", "youtube"]);
     expect(supportsFirstComment("tiktok")).toBe(false);
   });
   test("over the platform limit blocks, at the limit does not", () => {
-    for (const p of ["instagram", "youtube", "x"] as const) {
+    for (const p of ["instagram", "youtube", "x", "threads"] as const) {
       const lim = FIRST_COMMENT_LIMIT[p]!;
       expect(checksFor(p, draft({ firstComment: "a".repeat(lim) }), null).some((c) => c.level === "error")).toBe(false);
       const over = checksFor(p, draft({ firstComment: "a".repeat(lim + 3) }), null);
-      expect(over.some((c) => c.level === "error" && c.text.startsWith("First comment is 3 characters over"))).toBe(true);
+      expect(over.some((c) => c.level === "error" && c.text.startsWith(`${firstCommentLabel(p)} is 3 characters over`))).toBe(true);
     }
   });
   test("an unsupported platform ignores the field entirely", () => {

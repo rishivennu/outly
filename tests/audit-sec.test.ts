@@ -22,15 +22,19 @@ describe("sec: publishing routes refuse editor seats", () => {
   // publishes too (the blog's own schedulePost(admin, ...) is not this one). /api/v1/posts schedules when scheduledAt is set and asks memberBlock with the launch path.
   const publishers = routes.filter((f) => /\b(launchPost\(|bookBatch\(|schedulePost\(user\b)/.test(src(f)));
 
-  test("the publishing routes are the four we know about", () => {
-    expect(publishers.sort()).toEqual(["app/api/posts/[id]/launch/route.ts", "app/api/posts/[id]/route.ts", "app/api/posts/bulk/route.ts", "app/api/v1/posts/route.ts"]);
+  test("the publishing routes are the five we know about", () => {
+    // R1431: PATCH /api/v1/posts/:id books or moves a post (a time or the next queue slot).
+    expect(publishers.sort()).toEqual(["app/api/posts/[id]/launch/route.ts", "app/api/posts/[id]/route.ts", "app/api/posts/bulk/route.ts", "app/api/v1/posts/[id]/route.ts", "app/api/v1/posts/route.ts"]);
   });
 
   for (const f of publishers)
     test(`${apiPath(f)} blocks editors, in middleware rules or in the handler`, () => {
       const byRules = memberBlock("editor", "POST", apiPath(f).replace(/\[id\]/, "abc")) !== null;
       const byHandler = src(f).includes('user.role === "editor"') || src(f).includes('memberBlock(user.role, "POST", "/api/posts/new/launch")');
-      expect(byRules || byHandler).toBe(true);
+      // A v1 route can ask apiRoute to check the role as the app route it stands for (opts.as).
+      const asPath = src(f).match(/as: \(\{ params \}\) => \(\{ method: "POST", path: `([^`]+)` \}\)/)?.[1];
+      const byAs = !!asPath && memberBlock("editor", "POST", asPath.replace("${params.id}", "abc")) !== null;
+      expect(byRules || byHandler || byAs).toBe(true);
     });
 
   test("bulk booking carries the guard in the handler (memberBlock has no /api/posts/bulk rule)", () => {

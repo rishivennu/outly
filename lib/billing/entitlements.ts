@@ -381,6 +381,12 @@ export function checkBrands(e: Pick<Entitlements, "brandLimit" | "extraBrands" |
   if (m) throw limit(m, "brands");
 }
 
+/**
+ * R1432: X post numbers are paid-plans-only. Per-post analytics is on every plan, but every X read is billed, so a
+ * plan that posts to X (xPostLimit >= 0, never Free) and comes from paid, gift, admin or referral access carries it.
+ */
+export const xNumbersOn = (e: Pick<Entitlements, "source" | "xPostLimit">) => e.source !== "free" && e.xPostLimit >= 0;
+
 export function checkPerkOn(e: Pick<Entitlements, "perks" | "planName">, perk: Perk) {
   const m = perkBlock(e, perk);
   if (m) throw limit(m, "perk");

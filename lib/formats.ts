@@ -5,16 +5,22 @@ import { PLATFORM_META, type Platform } from "./domain";
  * the other three are built from one or more slides (PostMedia rows). Client-safe: the composer and the
  * publish worker read the same rules, so the app never offers what the platform will refuse.
  */
-export const POST_FORMATS = ["video", "photo", "carousel", "story"] as const;
+export const POST_FORMATS = ["video", "photo", "carousel", "story", "text"] as const;
 export type PostFormat = (typeof POST_FORMATS)[number];
 /** The formats with their own composer (photo, carousel, Story). Lives here, not in the composer: a server page
  *  can't read values out of a "use client" file (it gets a client reference, and /create crashed on it). */
-export type SlideFormat = Exclude<PostFormat, "video">;
+export type SlideFormat = Exclude<PostFormat, "video" | "text">;
 export const SLIDE_FORMATS: readonly SlideFormat[] = ["story", "photo", "carousel"];
 export const isSlideFormat = (v: unknown): v is SlideFormat => typeof v === "string" && (SLIDE_FORMATS as readonly string[]).includes(v);
 export const isPostFormat = (x: unknown): x is PostFormat => typeof x === "string" && (POST_FORMATS as readonly string[]).includes(x);
 
-export const FORMAT_LABEL: Record<PostFormat, string> = { video: "Video", photo: "Photo", carousel: "Carousel", story: "Story" };
+export const FORMAT_LABEL: Record<PostFormat, string> = { video: "Video", photo: "Photo", carousel: "Carousel", story: "Story", text: "Text" };
+
+/** R1425: a post made of words only, with no file. Bluesky and Telegram take one too (R1426/R1427). */
+export const TEXT_PLATFORMS: readonly Platform[] = ["x", "threads", "facebook", "linkedin", "bluesky", "telegram"];
+export const isTextFormat = (v: unknown): v is "text" => v === "text";
+/** Names only the four that are always live, so the sentence stays true while Bluesky or Telegram is switched off. */
+export const TEXT_WHERE = "Text posts go to X, Threads, Facebook and LinkedIn.";
 
 /** Instagram takes up to 20 slides in one carousel (images, videos or a mix). */
 export const MAX_SLIDES = 20;
@@ -51,12 +57,17 @@ const RULES: Partial<Record<Platform, SlideRules>> = {
   facebook: { name: "Facebook", images: ["image/jpeg", "image/png", "image/webp"], imageBytes: 4 * MB, feedShape: false, carouselMax: MAX_SLIDES, carouselVideo: null },
   linkedin: { name: "LinkedIn", images: ["image/jpeg", "image/png"], imageBytes: 8 * MB, feedShape: false, carouselMax: MAX_SLIDES, carouselVideo: null },
   x: { name: "X", images: ["image/jpeg", "image/png", "image/webp"], imageBytes: 5 * MB, feedShape: false, carouselMax: 4, carouselVideo: null },
+  // Bluesky keeps photos under 1 MB; the publisher shrinks anything bigger, so this is the size it starts from.
+  bluesky: { name: "Bluesky", images: ["image/jpeg", "image/png", "image/webp"], imageBytes: 8 * MB, feedShape: false, carouselMax: 4, carouselVideo: null },
+  // Telegram albums mix photos and videos; bots send files up to 50 MB and set no length.
+  telegram: { name: "Telegram", images: ["image/jpeg", "image/png", "image/webp"], imageBytes: 10 * MB, feedShape: false, carouselMax: 10, carouselVideo: { max: Number.POSITIVE_INFINITY, bytes: 50e6 } },
 };
 const SLIDE_PLATFORMS = Object.keys(RULES) as Platform[];
 const SUPPORT: Record<Exclude<PostFormat, "video">, readonly Platform[]> = {
   story: ["instagram"],
   photo: SLIDE_PLATFORMS,
   carousel: SLIDE_PLATFORMS,
+  text: TEXT_PLATFORMS,
 };
 export function supportsFormat(p: Platform, f: PostFormat) {
   return f === "video" || SUPPORT[f].includes(p);
@@ -89,10 +100,10 @@ export function defaultFormat(items: Pick<SlideFacts, "mimeType">[]): PostFormat
   return items[0] && isImageMime(items[0].mimeType) ? "photo" : "video";
 }
 
-/** The formats a set of files can be posted as (the switch in the composer). */
+/** The formats a set of files can be posted as (the switch in the composer). No files at all is a text post (R1425). */
 export function formatsFor(items: Pick<SlideFacts, "mimeType">[]): PostFormat[] {
   if (items.length > 1) return ["carousel"];
-  if (!items[0]) return [];
+  if (!items[0]) return ["text"];
   return isImageMime(items[0].mimeType) ? ["photo", "story"] : ["video", "story"];
 }
 
@@ -110,6 +121,11 @@ const typeList = (m: readonly string[]) => {
  */
 export function formatIssues(p: Platform, f: PostFormat, items: SlideFacts[]): FormatIssue[] {
   if (f === "video") return [];
+  if (f === "text") {
+    // The words themselves (empty, over the limit) are checked by lib/posts/limits.ts and the save rules.
+    if (!supportsFormat(p, f)) return [{ level: "error", message: `${PLATFORM_META[p].name} needs a photo or a video. ${TEXT_WHERE}` }];
+    return items.length ? [{ level: "error", message: "A text post has no files. Make it a photo or video post to add one." }] : [];
+  }
   const out: FormatIssue[] = [];
   const rules = RULES[p];
   const name = rules?.name ?? PLATFORM_META[p].name;

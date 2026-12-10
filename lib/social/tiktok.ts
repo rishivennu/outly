@@ -1,4 +1,4 @@
-import { commonMediaChecks, httpFailure, PublisherError, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 import { creds } from "./keys";
 
@@ -69,7 +69,8 @@ export class TikTokPublisher implements SocialPublisher {
 
   async upload(ctx: PublishContext) {
     if (ctx.resumeRef) return ctx.resumeRef;
-    const size = ctx.media.size;
+    const media = mainMedia(ctx);
+    const size = media.size;
     const single = size <= SINGLE_MAX;
     const chunk = single ? size : CHUNK;
     const count = single ? 1 : Math.floor(size / CHUNK);
@@ -84,13 +85,13 @@ export class TikTokPublisher implements SocialPublisher {
     });
     if (!init.ok) throw await httpFailure(init, "tiktok init");
     const d = ((await init.json()) as { data: { publish_id: string; upload_url: string } }).data;
-    const bytes = await ctx.media.readAll();
+    const bytes = await media.readAll();
     for (let i = 0; i < count; i++) {
       const start = i * chunk;
       const end = i === count - 1 ? size : start + chunk; // last chunk carries the remainder
       const put = await fetch(d.upload_url, {
         method: "PUT",
-        headers: { "content-type": ctx.media.mimeType, "content-length": String(end - start), "content-range": `bytes ${start}-${end - 1}/${size}` },
+        headers: { "content-type": media.mimeType, "content-length": String(end - start), "content-range": `bytes ${start}-${end - 1}/${size}` },
         body: new Uint8Array(bytes.subarray(start, end)),
       });
       if (!put.ok && put.status !== 206) throw await httpFailure(put, "tiktok upload chunk");

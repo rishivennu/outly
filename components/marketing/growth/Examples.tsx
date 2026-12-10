@@ -109,6 +109,7 @@ function AdaptExample() {
     { icon: Film, label: "Video", where: "Every platform" },
     { icon: ImageIcon, label: "Image post", where: "Instagram" },
     { icon: GalleryHorizontalEnd, label: "Carousel", where: "Instagram" },
+    { icon: Type, label: "Text post", where: "X, Threads, Facebook, LinkedIn" },
   ];
   return (
     <Example>
@@ -121,16 +122,16 @@ function AdaptExample() {
           <span className="ge-branch absolute -end-4 top-1/2 h-px w-4 bg-border" />
         </div>
         <ul className="ge-fan ms-4 ps-4">
-          {[...formats, null].map((f, i) => {
-            const Icon = f ? f.icon : Type;
+          {formats.map((f, i) => {
+            const Icon = f.icon;
             return (
-              <li key={f ? f.label : "text"} className="relative py-[3px]">
-                <span className={cn("ge-branch absolute -start-4 w-px bg-border", i === 0 ? "top-1/2 h-1/2" : i === formats.length ? "top-0 h-1/2" : "top-0 h-full")} />
+              <li key={f.label} className="relative py-[3px]">
+                <span className={cn("ge-branch absolute -start-4 w-px bg-border", i === 0 ? "top-1/2 h-1/2" : i === formats.length - 1 ? "top-0 h-1/2" : "top-0 h-full")} />
                 <span className="ge-branch absolute -start-4 top-1/2 h-px w-3.5 bg-border" />
                 <div className={cn(ROW, "flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-[13px]")}>
                   <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="font-medium">{f ? f.label : "Text post"}</span>
-                  {f ? <span className="text-[12px] text-muted-foreground">{f.where}</span> : <span className="lt-soon whitespace-nowrap">Coming soon</span>}
+                  <span className="font-medium">{f.label}</span>
+                  <span className="text-[12px] text-muted-foreground">{f.where}</span>
                 </div>
               </li>
             );

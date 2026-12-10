@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/client/api";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
+import { postText, TextTile } from "@/components/shared/TextTile";
 import { cn } from "@/lib/utils";
 import { DeviceDrafts, DraftRow } from "./DeviceDrafts";
 import type { PostView } from "./types";
@@ -95,9 +96,10 @@ export function SavedDrafts({ className }: { className?: string }) {
                     <DraftRow
                       key={p.id}
                       thumb={p.coverUrl ?? p.media?.thumbnailUrl ?? null}
+                      art={p.format === "text" ? <TextTile text={postText(p)} className="h-full w-full" /> : undefined}
                       title={name}
                       meta={facts}
-                      status={p.format !== "video" ? "Photo draft" : p.hook ? `Draft, ${places} place${places === 1 ? "" : "s"}` : "Draft, no hook yet"}
+                      status={p.format === "text" ? "Text draft" : p.format !== "video" ? "Photo draft" : p.hook ? `Draft, ${places} place${places === 1 ? "" : "s"}` : "Draft, no hook yet"}
                       resumeHref={`/create?post=${p.id}`}
                       onPreview={p.media?.url ? () => setPreviewing(p) : undefined}
                       onRemove={() => setAsking(p)}

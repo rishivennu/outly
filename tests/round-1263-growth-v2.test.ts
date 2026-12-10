@@ -75,14 +75,14 @@ describe("R1263 examples", () => {
     expect((m.match(/\/brand\/logos\//g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(examples).not.toMatch(/\bbg-white\b/);
   });
-  test("adaptation: Video, Instagram image and carousel, Text post the only Coming soon", () => {
+  test("adaptation: Video, Instagram image and carousel, Text post to the four text places, nothing Coming soon (R1425)", () => {
     const a = vizOf("adapt");
     for (const s of ["One idea", "Video", "Image post", "Carousel", "Text post"]) expect(a).toContain(s);
     expect((a.match(/>Instagram</g) ?? []).length).toBe(2);
-    expect((a.match(/Coming soon/g) ?? []).length).toBe(1);
-    expect(a.slice(a.indexOf("Text post"))).toContain("Coming soon");
+    expect(a).not.toContain("Coming soon");
+    expect(a.slice(a.indexOf("Text post"))).toContain("X, Threads, Facebook, LinkedIn");
     const soonTags = html.slice(0, html.indexOf("ge-stage")).match(/class="lt-soon[^"]*">Coming soon</g) ?? [];
-    expect(soonTags.length).toBe(GROWTH_BLOCKS.flatMap((b) => b.bullets.filter((x) => x.soon)).length + 1);
+    expect(soonTags.length).toBe(GROWTH_BLOCKS.flatMap((b) => b.bullets.filter((x) => x.soon)).length);
     for (const id of ["intelligence", "memory", "planner"]) expect(vizOf(id)).not.toContain("Coming soon");
   });
   test("planner: Accepted, Saved, Open, only Accepted is lime", () => {

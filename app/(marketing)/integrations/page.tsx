@@ -77,7 +77,7 @@ function questions(live: readonly Platform[]): QA[] {
   return [
     { q: "Which platforms can Outlly publish to?", a: platformsLine(live) },
     { q: "Why does Instagram need a Business or Creator account?", a: "Meta's API publishes only to professional Instagram accounts. Switching a personal account to Business or Creator is free in Instagram's settings, and Outlly then signs in with Instagram itself, with no Facebook Page needed." },
-    { q: "Is X on the free plan?", a: "No. X is on paid plans, each with a monthly number of posts to X. An X post carries a video or photos, and X gives Outlly no post numbers, so X posts show no analytics. The pricing page shows each plan's X allowance." },
+    { q: "Is X on the free plan?", a: "No. X is on paid plans, each with a monthly number of posts to X. An X post can be text alone, a video or photos, and X gives Outlly no post numbers, so X posts show no analytics. The pricing page shows each plan's X allowance." },
     ...(waiting.length
       ? [{ q: `When will ${and(waiting)} open?`, a: "Each one opens when that platform approves the Outlly app. There is no date to promise, because the decision is the platform's. This page shows the status as it changes." }]
       : []),

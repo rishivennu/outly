@@ -43,9 +43,11 @@ interface Props {
   accounts: AccountState[];
   /** The server had more than it sent for `loaded`. */
   truncated?: boolean;
+  /** A ?day= deep link the page already rendered as that day's view. */
+  start?: string | null;
 }
 
-export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: firstAccounts, truncated = false }: Props) {
+export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: firstAccounts, truncated = false, start = null }: Props) {
   const { timezone: tz } = useUser();
   const who = useUserKey();
   const [posts, setPosts] = useState(initial);
@@ -69,13 +71,13 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
   // 1114: the day you were on comes back with you from another tab (at most a year either way). P2: so does the view.
   const week = useTabMemory("calendar", (v) => (isDayKey(v) && Math.abs(+keyDate(v) - +keyDate(today)) < 366 * 864e5 ? v : null));
   const viewMem = useTabMemory("calendar:view", (v) => (isView(v) ? v : null));
-  const [anchor, setAnchor] = useState(() => week.saved ?? today);
-  const [view, setView] = useState<CalView>(() => viewMem.saved ?? "week");
+  const [anchor, setAnchor] = useState(() => start ?? week.saved ?? today);
+  const [view, setView] = useState<CalView>(() => (start ? "day" : (viewMem.saved ?? "week")));
   const { save: saveWeek } = week;
   const { save: saveView } = viewMem;
   useEffect(() => saveWeek(anchor), [anchor, saveWeek]);
   // The view you like is kept on this device too (a full reload starts on it after hydration).
-  const restored = useRef(viewMem.saved !== null);
+  const restored = useRef(viewMem.saved !== null || start !== null);
   useEffect(() => {
     if (restored.current || !who) return;
     restored.current = true;

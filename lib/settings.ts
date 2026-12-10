@@ -1,6 +1,7 @@
 import { WELCOME_DEFAULT, type WelcomeConfig } from "./pwa-welcome";
 import { SUPPORT_EMAIL } from "./support";
 import "server-only";
+import type { CredentialPlatform } from "./domain";
 import { revalidateTag } from "next/cache";
 import { REFERRAL_DEFAULT, type ReferralConfig } from "./referral-core";
 import { db } from "./db";
@@ -45,6 +46,8 @@ export type KeyedPlatform = (typeof KEYED_PLATFORMS)[number];
 /** `dms` (Instagram and Facebook only, 1031f): false = don't ask for the messaging permissions. Unset = on.
  * `insights` (Instagram only, R1199): true = ask every creator for instagram_business_manage_insights. Unset = off. */
 export type PlatformKeys = Record<KeyedPlatform, { clientId: string; clientSecret: string; dms?: boolean; insights?: boolean }>;
+/** R1426/R1427: Bluesky and Telegram have no app keys, only an admin switch. Unset = off. Stored in the same "platforms" config. */
+export type CredentialSwitches = Partial<Record<CredentialPlatform, { on?: boolean }>>;
 
 export interface SiteConfig {
   maintenance: boolean;
@@ -130,7 +133,7 @@ export const DEFAULTS = {
   welcome: WELCOME_DEFAULT as WelcomeConfig, // 1100 first launch from the Home Screen
   blog: BLOG_DEFAULT as BlogConfig, // R1175 Content Studio
   seo: SEO_DEFAULT as SeoConfig, // R1370 crawler switches for robots.txt
-  platforms: Object.fromEntries(["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"].map((p) => [p, { clientId: "", clientSecret: "" }])) as PlatformKeys,
+  platforms: Object.fromEntries(["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"].map((p) => [p, { clientId: "", clientSecret: "" }])) as PlatformKeys as PlatformKeys & CredentialSwitches,
 };
 type Key = keyof typeof DEFAULTS;
 type Cfg<K extends Key> = (typeof DEFAULTS)[K];

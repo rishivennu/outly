@@ -8,6 +8,7 @@ import { mediaView, ownedPost, targetView } from "./services";
 import { approvalCurrent } from "./collab-core";
 import { assertPerk } from "./billing/entitlements";
 import { previewKey, type PreviewPart } from "./media/preview-core";
+import { isPostFormat, type PostFormat } from "./formats";
 
 export const REVIEW_TTL_MS = 7 * 24 * 3600 * 1000;
 
@@ -75,7 +76,7 @@ export async function reviewPackage(token: string) {
   const post = (await db.post.findUnique({
     where: { id: review.postId },
     include: { targets: true, media: true, user: { select: { name: true } } },
-  })) as (Post & { targets: PostTarget[]; media: Media; user: { name: string } }) | null;
+  })) as (Post & { targets: PostTarget[]; media: Media | null; user: { name: string } }) | null;
   if (!post) return null;
   return {
     review: reviewView(review),
@@ -87,7 +88,9 @@ export async function reviewPackage(token: string) {
       story: post.story,
       scheduledAt: post.scheduledAt?.toISOString() ?? null,
       // R1387: token-scoped preview paths (app/api/review/[token]/media), so the page holds no storage link.
-      media: await mediaView(post.media, { review: token }),
+      // R1425: null on a text post; the reviewer reads the words in the targets.
+      media: post.media ? await mediaView(post.media, { review: token }) : null,
+      format: (isPostFormat(post.format) ? post.format : "video") as PostFormat,
       targets: post.targets.map(targetView),
     },
   };

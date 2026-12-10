@@ -544,7 +544,10 @@ describe("found in review", () => {
 
 describe("source pins", () => {
   test("complete claims the session before stitching and the row before queueing", () => {
-    const s = src("app/api/media/direct/complete/route.ts");
+    // R1433: the route calls lib/media/upload-server.ts completeDirectUpload; the pins read that function.
+    expect(src("app/api/media/direct/complete/route.ts")).toContain("completeDirectUpload(");
+    const all = src("lib/media/upload-server.ts");
+    const s = all.slice(all.indexOf("export async function completeDirectUpload"), all.indexOf("export const directAbortBody"));
     expect(s.indexOf("claimFinalize(")).toBeGreaterThan(-1);
     expect(s.indexOf("claimFinalize(")).toBeLessThan(s.indexOf("mp.complete("));
     expect(s.lastIndexOf("db.media.updateMany")).toBeLessThan(s.indexOf('enqueue("VIDEO_PROCESS"'));

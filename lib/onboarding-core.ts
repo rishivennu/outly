@@ -142,8 +142,9 @@ export function applyOnboarding(saved: OnboardingSaved | null, patch: Onboarding
   return next;
 }
 
-/** How a platform can be connected from here right now, or "later" when this server has no way to. */
-export type ConnectHow = "oauth" | "token" | "practice" | "later";
+/** How a platform can be connected from here right now, or "later" when this server has no way to.
+ *  "form": Bluesky and Telegram, connected with a form on the Accounts page (R1426/R1427). */
+export type ConnectHow = "oauth" | "token" | "form" | "practice" | "later";
 export interface ConnectOption {
   platform: Platform;
   name: string;

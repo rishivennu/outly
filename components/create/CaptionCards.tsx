@@ -2,7 +2,7 @@
 import { Check, CheckCheck, Pencil, RefreshCw, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
-import { composedCopy, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type Draft } from "@/lib/client/checks";
+import { bodyCount, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type Draft } from "@/lib/client/checks";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { ADAPT_TONES, type AdaptTone } from "@/lib/ai/adapt-core";
 import { cn } from "@/lib/utils";
@@ -153,7 +153,7 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
   const proposal = !!p.proposals[pl];
   const kind = cardKind({ busy, proposal, draft: d });
   const has = hasCopy(d);
-  const len = composedCopy(pl, d).length;
+  const len = bodyCount(pl, d);
   const over = len > f.body.limit;
   const cap = HASHTAG_CAP[pl];
   const tags = countHashtags(d.hashtags);

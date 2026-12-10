@@ -1,6 +1,8 @@
-import { commonMediaChecks, httpFailure, PublisherError, type ConnectOptions, type ConnectedProfile, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, textRef, type ConnectOptions, type ConnectedProfile, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 import { creds } from "./keys";
+import { littleText } from "./linkedin-text";
+import { PLATFORM_META } from "../domain";
 
 // LinkedIn Posts API (versioned REST): videos?action=initializeUpload -> PUT parts (collect ETags) ->
 // finalizeUpload -> wait until AVAILABLE -> POST /rest/posts. Posts as the member (w_member_social), or as a company
@@ -20,7 +22,7 @@ const h = (token: string, json = true) => ({
 });
 
 /** LinkedIn "little text": these characters must be escaped or the post is rejected. */
-export const escapeLittleText = (s: string) => s.replace(/[\\|{}@[\]()<>#*_~]/g, (c) => `\\${c}`);
+export { escapeLittleText } from "./linkedin-text";
 
 /** R1401: a company page account keeps the full organization urn as its id; a member OpenID sub never looks like one. */
 export const isOrgAccount = (platformUserId: string) => platformUserId.startsWith(ORG);
@@ -40,7 +42,14 @@ const app = (page: boolean) => creds(page ? "linkedin_pages" : "linkedin");
 const IMAGES = "liimg:";
 /** Checkpoint while the images are going up, so a crash resumes at the next one. */
 const IMAGES_SESSION = "session:liimg:";
-const textOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n").slice(0, 3000);
+/**
+ * R1425: a text post is POST /rest/posts with commentary and no content. Nothing goes up first, so its ref is made
+ * here. Reading posts back needs r_member_social or r_organization_social, which Outlly doesn't ask for: after a lost
+ * answer it can't look, so it never sends again and asks the creator to check instead.
+ */
+const TEXT = "litext:";
+// The limit checks count the escaped words (lib/client/checks.ts platformLength), so the cut here never bites a checked post.
+const textOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
 
 export class LinkedInPublisher implements SocialPublisher {
   readonly platform = "linkedin" as const;
@@ -107,17 +116,19 @@ export class LinkedInPublisher implements SocialPublisher {
 
   async upload(ctx: PublishContext) {
     const format = ctx.format ?? "video";
+    if (format === "text") return textRef(TEXT, textOf(ctx));
     if (format === "photo" || format === "carousel") return this.images(ctx);
     if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
     const tok = ctx.account.accessToken;
+    const media = mainMedia(ctx);
     const init = await fetch(`${REST}/videos?action=initializeUpload`, {
       method: "POST",
       headers: h(tok),
-      body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx), fileSizeBytes: ctx.media.size, uploadCaptions: false, uploadThumbnail: !!ctx.cover } }),
+      body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx), fileSizeBytes: media.size, uploadCaptions: false, uploadThumbnail: !!ctx.cover } }),
     });
     if (!init.ok) throw await httpFailure(init, "linkedin initializeUpload");
     const v = ((await init.json()) as { value: { video: string; uploadToken?: string; thumbnailUploadUrl?: string; uploadInstructions: { uploadUrl: string; firstByte: number; lastByte: number }[] } }).value;
-    const bytes = await ctx.media.readAll();
+    const bytes = await media.readAll();
     const etags: string[] = [];
     for (const part of v.uploadInstructions) {
       const put = await fetch(part.uploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(bytes.subarray(part.firstByte, part.lastByte + 1)) });
@@ -141,7 +152,7 @@ export class LinkedInPublisher implements SocialPublisher {
   /** R1408: every image up, in order, owned by the member or the company page the post goes out as. */
   private async images(ctx: PublishContext) {
     const tok = ctx.account.accessToken;
-    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const items = ctx.format === "photo" ? [mainMedia(ctx)] : (ctx.items ?? [mainMedia(ctx)]);
     const done = ctx.resumeRef?.startsWith(IMAGES_SESSION) ? ctx.resumeRef.slice(IMAGES_SESSION.length).split(",").filter(Boolean) : [];
     for (let i = done.length; i < items.length; i++) {
       const init = await fetch(`${REST}/images?action=initializeUpload`, { method: "POST", headers: h(tok), body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx) } }) });
@@ -170,36 +181,48 @@ export class LinkedInPublisher implements SocialPublisher {
       if (status === "PROCESSING_FAILED") return { state: "failed", code: "MEDIA_REJECTED", message: urns.length > 1 ? `LinkedIn couldn't use photo ${i + 1}.` : "LinkedIn couldn't use the photo." };
       if (status !== "AVAILABLE") return { state: "processing", ref };
     }
-    const items = ctx.format === "photo" ? [ctx.media] : (ctx.items ?? [ctx.media]);
+    const items = ctx.format === "photo" ? [mainMedia(ctx)] : (ctx.items ?? [mainMedia(ctx)]);
     const image = (id: string, i: number) => ({ id, ...(items[i]?.altText?.trim() ? { altText: items[i].altText!.trim().slice(0, 4086) } : {}) });
     const content = urns.length > 1 ? { multiImage: { images: urns.map(image) } } : { media: image(urns[0], 0) };
     return this.createPost(ctx, content, ref);
   }
 
-  private async createPost(ctx: PublishContext, content: Record<string, unknown>, ref: string): Promise<RemoteState> {
+  private async createPost(ctx: PublishContext, content: Record<string, unknown> | null, ref: string): Promise<RemoteState> {
     const post = await fetch(`${REST}/posts`, {
       method: "POST",
       headers: h(ctx.account.accessToken),
       body: JSON.stringify({
         author: this.owner(ctx),
-        commentary: escapeLittleText(textOf(ctx)),
+        commentary: littleText(textOf(ctx), PLATFORM_META.linkedin.captionLimit),
         visibility: "PUBLIC",
         distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-        content,
+        ...(content ? { content } : {}),
         lifecycleState: "PUBLISHED",
         isReshareDisabledByAuthor: false,
       }),
     });
-    if (!post.ok) throw await httpFailure(post, "linkedin create post");
+    if (!post.ok) {
+      const e = await httpFailure(post, "linkedin create post");
+      // R1425: 422 "Content is a duplicate of {urn}" (UGC Post API error table). LinkedIn can't be read back here, so say what to do.
+      if (e.code === "DUPLICATE") throw new PublisherError("DUPLICATE", e.message, `LinkedIn turned this down because a post with the same words went out in the last few minutes. Check your ${isOrgAccount(ctx.account.platformUserId) ? "page" : "profile"}. To post it anyway, change the words or wait 10 minutes, then send it again.\n\n${e.technical ?? ""}`, false);
+      throw e;
+    }
     const urn = post.headers.get("x-restli-id") ?? post.headers.get("x-linkedin-id") ?? "";
     return { state: "published", platformPostId: urn || ref, url: urn ? `https://www.linkedin.com/feed/update/${urn}` : undefined };
   }
 
   async publish(ctx: PublishContext, videoUrn: string) {
+    if (videoUrn.startsWith(TEXT)) return ctx.publishUnconfirmed ? this.unconfirmed(ctx) : this.createPost(ctx, null, videoUrn);
     return this.getStatus(ctx, videoUrn);
   }
 
+  private unconfirmed(ctx: PublishContext) {
+    return notConfirmed("LinkedIn", isOrgAccount(ctx.account.platformUserId) ? "page" : "profile");
+  }
+
   async getStatus(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    // R1425: only reached when a text post's answer was lost. It can't be looked up, and is never sent from here.
+    if (ref.startsWith(TEXT)) return this.unconfirmed(ctx);
     if (ref.startsWith("urn:li:share:") || ref.startsWith("urn:li:ugcPost:")) return { state: "published", platformPostId: ref, url: `https://www.linkedin.com/feed/update/${ref}` };
     if (ref.startsWith(IMAGES)) return this.imagePost(ctx, ref);
     const tok = ctx.account.accessToken;

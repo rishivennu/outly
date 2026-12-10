@@ -5,6 +5,7 @@
 import { MIN_SAMPLE, SIGNAL_MIN_LIFT, confidenceOf } from "@/lib/intelligence/core";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { FORMAT_LABEL, type PostFormat } from "@/lib/formats";
+import { formatNoun } from "@/lib/intelligence/format-words";
 import { METRIC_LABEL, formatMetric, type MetricKey } from "@/lib/insights/post-core";
 import { transitions } from "@/lib/intelligence/planner-core";
 import type { Outcome } from "@/lib/intelligence/outcome-core";
@@ -31,7 +32,7 @@ export const CONFIDENCE_WORD: Record<Confidence, string> = { high: "High confide
 /** One cell: the median when there is one, otherwise the reason there is none. Never a made-up 0. */
 export function metricCell(stat: MetricStat | undefined, platform: string, format: string): string {
   if (!stat) return "Not tracked for this objective";
-  if (stat.availability === "unsupported") return `Not possible for a ${formatLabel(format).toLowerCase()} on ${platformLabel(platform)}`;
+  if (stat.availability === "unsupported") return `Not possible for a ${formatNoun(format)} on ${platformLabel(platform)}`;
   if (stat.availability === "unavailable") return `Not provided by ${platformLabel(platform)}`;
   if (stat.median === null) return "No numbers yet";
   return formatMetric(stat.metric, stat.median);

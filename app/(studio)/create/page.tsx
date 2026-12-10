@@ -5,7 +5,8 @@ import { composerAccounts, composerChoices, platformAccounts } from "@/lib/profi
 import { inLibraryView } from "@/lib/media/reach";
 import { CreateWorkspace } from "@/components/create/CreateWorkspace";
 import { FormatComposer } from "@/components/create/FormatComposer";
-import { isSlideFormat, type SlideFormat } from "@/lib/formats";
+import { entitlements } from "@/lib/billing/entitlements";
+import { isSlideFormat, isTextFormat, type PostFormat } from "@/lib/formats";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Create" };
@@ -37,13 +38,14 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
   }
   // 1131: Instagram Stories, photos and carousels have their own composer (no story, hooks or per-platform copy).
   // A photo from the library can only be a photo post, so it opens that composer even without ?format=.
-  const asked = isSlideFormat(searchParams.format) ? searchParams.format : fromLibrary?.kind === "image" ? "photo" : null;
-  const slideFormat = post ? (post.format !== "video" ? (post.format as SlideFormat) : null) : asked;
+  // R1425: a text post (?format=text, or a saved one) opens it too, with no file.
+  const asked = isSlideFormat(searchParams.format) || (isTextFormat(searchParams.format) && !fromLibrary) ? searchParams.format : fromLibrary?.kind === "image" ? "photo" : null;
+  const slideFormat = post ? (post.format !== "video" ? (post.format as Exclude<PostFormat, "video">) : null) : asked;
   if (slideFormat) {
-    const choices = (await platformAccounts(user, "instagram")).map(accountView);
-    // A single photo post takes a photo; a story or carousel takes either.
-    const first = fromLibrary && (fromLibrary.kind === "image" || slideFormat !== "photo") ? fromLibrary : null;
-    return <FormatComposer key={post?.id ?? `new-${slideFormat}`} accounts={accounts.map(accountView)} choices={choices} initialPost={post} initialFormat={slideFormat} tz={user.timezone} connected={searchParams.connected ?? null} initialMedia={first} />;
+    const [choices, plan] = await Promise.all([platformAccounts(user, "instagram").then((xs) => xs.map(accountView)), entitlements(user.id)]);
+    // A single photo post takes a photo; a story or carousel takes either; a text post takes none.
+    const first = fromLibrary && slideFormat !== "text" && (fromLibrary.kind === "image" || slideFormat !== "photo") ? fromLibrary : null;
+    return <FormatComposer key={post?.id ?? `new-${slideFormat}`} accounts={accounts.map(accountView)} choices={choices} initialPost={post} initialFormat={slideFormat} tz={user.timezone} connected={searchParams.connected ?? null} initialMedia={first} noX={plan.xPostLimit < 0 ? plan.planName : null} />;
   }
   // A story to start from: text shared from another app, or an idea picked from the idea bank on Home.
   let initialStory: string | null = null;

@@ -205,7 +205,7 @@ const HUMAN: Record<string, string> = {
 
 const humanKey = (k: string) => HUMAN[k] ?? k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-const PLATFORM_NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", tiktok: "TikTok", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn" };
+const PLATFORM_NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", tiktok: "TikTok", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 export const platformName = (p: string | null | undefined) => (p && p in PLATFORM_NAME ? PLATFORM_NAME[p as Platform] : p ?? "");
 
 export type PreviewRow = { label: string; value: string; kind?: "datetime" };

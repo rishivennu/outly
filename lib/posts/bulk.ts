@@ -1,4 +1,4 @@
-import { PLATFORM_META, type Platform } from "../domain";
+import { PLATFORM_META, platformCut, platformLength, type Platform } from "../domain";
 
 /** One video in a batch, as the creator typed it. Client-safe and pure. */
 export interface BulkItemCopy {
@@ -7,7 +7,7 @@ export interface BulkItemCopy {
   hashtags?: string | null;
 }
 
-const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1)).trimEnd()}…`);
+const clip = (s: string, n: number, p = "") => (platformLength(p, s) <= n ? s : `${platformCut(p, s, Math.max(0, n - 1)).trimEnd()}…`);
 
 /** A title from the file name: "my_trip-day 2.mp4" reads as "My trip day 2". */
 export function titleFromFilename(name: string) {
@@ -27,15 +27,15 @@ export function bulkTargets(item: BulkItemCopy, platforms: Platform[]) {
   return platforms.map((platform) => {
     const meta = PLATFORM_META[platform];
     if (platform === "x") {
-      const withTags = tags && caption.length + tags.length + 1 <= meta.captionLimit ? `${caption} ${tags}`.trim() : caption;
-      return { platform, title: null, caption: clip(withTags || title || "", meta.captionLimit) || null, description: null, hashtags: null };
+      const withTags = tags && platformLength(platform, `${caption} ${tags}`) <= meta.captionLimit ? `${caption} ${tags}`.trim() : caption;
+      return { platform, title: null, caption: clip(withTags || title || "", meta.captionLimit, platform) || null, description: null, hashtags: null };
     }
     if (platform === "youtube")
       return { platform, title: title ? clip(title, meta.titleLimit ?? 100) : null, caption: null, description: caption ? clip(caption, meta.captionLimit) : null, hashtags: tags || null };
     return {
       platform,
       title: meta.titleLimit && title ? clip(title, meta.titleLimit) : null,
-      caption: caption ? clip(caption, meta.captionLimit) : null,
+      caption: caption ? clip(caption, meta.captionLimit, platform) : null,
       description: null,
       hashtags: meta.hashtagStyle === "none" ? null : tags || null,
     };

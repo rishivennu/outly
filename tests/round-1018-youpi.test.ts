@@ -23,7 +23,7 @@ beforeAll(async () => {
   // live mode resolves the gateway host before every call (SSRF guard); give the fake gateway a public address
   const net = await import("../lib/net/assert-public");
   const sysLookup = net.resolver.lookup;
-  net.resolver.lookup = async (h) => (h === "pay.test.dev" ? [{ address: "203.0.113.10" }] : sysLookup(h));
+  net.resolver.lookup = async (h) => (h === "pay.test.dev" ? [{ address: "93.184.216.34" }] : sysLookup(h));
   db = (await import("../lib/db")).db;
   svc = await import("../lib/billing/service");
   settings = await import("../lib/settings");

@@ -19,6 +19,8 @@ const EVENT_LABEL: Record<WebhookEvent, string> = {
   "post.published": "Post published",
   "post.failed": "Post failed",
   "post.scheduled": "Post scheduled",
+  "account.disconnected": "Account needs reconnecting",
+  "account.connected": "Account connected",
 };
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Never");

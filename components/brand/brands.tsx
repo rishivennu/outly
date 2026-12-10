@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { cn } from "@/lib/utils";
-import { isPlatform, type Platform } from "@/lib/domain";
+import { isCredentialPlatform, isPlatform, type CredentialPlatform, type Platform } from "@/lib/domain";
 import { OutlyMark } from "./Logo";
 
 /**
@@ -27,6 +27,12 @@ export const BRAND_PATH = {
   buffer: "M1.371 5.476L11.943 0l10.686 5.476-10.686 5.495zm3.36 4.81l7.212 3.547 7.288-3.547 3.398 1.655-10.686 5.202L1.371 11.94zm0 6.171l7.212 3.911 7.288-3.91 3.398 1.815L11.943 24 1.371 18.273z",
   hootsuite:
     "M11.417 11.14c.505.75.28 1.572-.38 2.017-.66.444-1.505.343-2.01-.407-.506-.75-.282-1.572.378-2.017.66-.444 1.506-.343 2.012.407zm5.017-.274c-.66.444-.884 1.266-.379 2.016.506.75 1.352.852 2.012.407.66-.444.884-1.266.379-2.016-.506-.75-1.352-.852-2.012-.407zm7.422-7.086L19.03 6.638l.236.272c2.224 2.613 3.591 6.409 4.247 8.606a4.362 4.362 0 0 1-.638 3.8C21.449 21.295 18.398 24 12.369 24c-6.58 0-10-3.25-11.644-5.251a3.117 3.117 0 0 1-.51-3.067c.909-2.444 2.766-7.126 4.257-8.825a13.158 13.158 0 0 1 2.897-2.478L2.4.534c-.27-.208-.034-.632.285-.513l8.077 3.006c.38-.066.758-.1 1.13-.1 1.407 0 2.737.307 4.074 1.084l7.744-.695c.266-.024.378.331.147.464zm-8.218 13.656a4.126 4.126 0 0 1-3.316-.232c-.073-.037-.143.055-.087.115.457.49 1.273 1.35 1.766 1.775.102.088.259.077.35-.023l1.369-1.512c.053-.059-.008-.15-.082-.123zm.24-1.156-1.796-2.018a.34.34 0 0 0-.513.008l-1.44 1.716a.18.18 0 0 0 .031.262c.333.239 1.148.76 1.942.76.734 0 1.402-.285 1.724-.447a.18.18 0 0 0 .052-.281zm1.616-8.409c-.3-.034-.603.035-.862.188l-1.808 1.07c-.45.268-1.02.231-1.432-.091L11.819 7.82a4.669 4.669 0 0 0-1.776-.858c-2.698-.638-4.532.78-5.914 3.44-1.32 2.539-.583 6.184 2.672 7.05 3.438.914 5.71-2.903 6.618-4.175a.439.439 0 0 1 .712-.002c1.408 1.916 3.306 3.968 5.34 3.557 2.656-.535 2.342-3.905 1.512-5.7-.735-1.588-1.83-3.074-3.49-3.262z",
+  /**
+   * R1426/R1427: Bluesky and Telegram are not in that set, and their own files are not ours to ship, so these two
+   * are simple marks drawn here: a butterfly for Bluesky, a paper plane for Telegram. Used to name the platform.
+   */
+  bluesky: "M12 10.6C10.2 7.1 6.6 2.9 3.6 2.6 1.9 2.4 1.2 3.6 1.4 5.6 1.6 7.6 2.2 10.4 4.6 11.5 6.3 12.3 8.4 12.1 9.6 11.7 7.2 12.6 4.2 13.6 5.5 16.8 6.8 19.9 9.6 20.8 11 17.4 11.5 16.2 11.8 14.9 12 13.9 12.2 14.9 12.5 16.2 13 17.4 14.4 20.8 17.2 19.9 18.5 16.8 19.8 13.6 16.8 12.6 14.4 11.7 15.6 12.1 17.7 12.3 19.4 11.5 21.8 10.4 22.4 7.6 22.6 5.6 22.8 3.6 22.1 2.4 20.4 2.6 17.4 2.9 13.8 7.1 12 10.6Z",
+  telegram: "M5.4 11.7 17.2 7.1C17.8 6.9 18.3 7.2 18.1 8.1L16.1 17.4C16 18 15.4 18.2 14.9 17.9L11.8 15.6 10.3 17C10.1 17.2 9.9 17.3 9.6 17.3L9.8 14.1 15.6 8.9C15.9 8.6 15.5 8.5 15.2 8.7L8 13.2 4.9 12.3C4.2 12.1 4.2 11.6 5.4 11.7Z",
 } as const;
 
 export type Brand = keyof typeof BRAND_PATH | "metricool" | "later" | "outly";
@@ -45,6 +51,18 @@ export const LOGO_SIZE: Record<Platform, readonly [number, number]> = {
   threads: [256, 256],
   facebook: [256, 256],
   linkedin: [255, 256],
+  bluesky: [256, 256],
+  telegram: [256, 256],
+};
+
+/**
+ * R1426/R1427: these two have no file in public/brand/logos, so their mark is drawn inline from BRAND_PATH.
+ * Each one carries its own background, so it reads on a light card, a dark card and a white plate alike:
+ * the Bluesky butterfly in its blue, the Telegram plane in white on its blue disc.
+ */
+const MARK: Record<CredentialPlatform, { fg: string; disc?: string }> = {
+  bluesky: { fg: "#1185FE" },
+  telegram: { fg: "#FFFFFF", disc: "#229ED9" },
 };
 const REVERSED: ReadonlySet<Platform> = new Set<Platform>(["x", "tiktok", "threads"]);
 export const logoSrc = (p: Platform, dark = false) => `/brand/logos/${p}${dark && REVERSED.has(p) ? "-dark" : ""}.webp`;
@@ -57,6 +75,15 @@ export type LogoSurface = "auto" | "light" | "dark" | "inverse";
 /** A platform's logo, sized by the caller's className or style. Decorative: the name is always beside it in text. */
 export function PlatformLogo({ platform, className, surface = "auto", style }: { platform: Platform; className?: string; surface?: LogoSurface; style?: CSSProperties }) {
   const [w, h] = LOGO_SIZE[platform];
+  if (isCredentialPlatform(platform)) {
+    const m = MARK[platform];
+    return (
+      <svg viewBox="0 0 24 24" width={w} height={h} className={cn("select-none", className)} style={style} aria-hidden="true" focusable="false">
+        {m.disc && <circle cx="12" cy="12" r="12" fill={m.disc} />}
+        <path d={BRAND_PATH[platform]} fill={m.fg} />
+      </svg>
+    );
+  }
   const img = (dark: boolean, show?: string) => (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={logoSrc(platform, dark)} alt="" aria-hidden="true" width={w} height={h} loading="lazy" decoding="async" draggable={false} className={cn("select-none object-contain", className, show)} style={style} />
@@ -93,6 +120,8 @@ export const LOGO_TILE: Record<Platform, { fill?: boolean; s: number }> = {
   facebook: { s: 0.7 },
   x: { s: 0.5 },
   tiktok: { s: 0.56 },
+  bluesky: { s: 0.7 },
+  telegram: { s: 0.94 },
 };
 
 /** How the other brands dress their own app icon: tile colour, mark colour, mark scale. */

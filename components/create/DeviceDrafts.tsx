@@ -9,16 +9,16 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /** 1170: one row for a draft, the same on this device and on Outlly: thumbnail, name, facts, status, actions. */
-export function DraftRow({ thumb, title, meta, status, resumeHref, onPreview, onRemove, removeLabel }: { thumb: string | null; title: string; meta: string; status: string; resumeHref: string; onPreview?: () => void; onRemove: () => void; removeLabel: string }) {
+export function DraftRow({ thumb, art, title, meta, status, resumeHref, onPreview, onRemove, removeLabel }: { thumb: string | null; art?: React.ReactNode; title: string; meta: string; status: string; resumeHref: string; onPreview?: () => void; onRemove: () => void; removeLabel: string }) {
   return (
     <li className="flex min-w-0 items-center gap-3 rounded-2xl bg-card/60 p-2 pr-1.5 hairline">
       <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded-lg bg-secondary">
-        {thumb ? (
+        {art ?? (thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={thumb} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
         ) : (
           <Film className="absolute inset-0 m-auto h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        )}
+        ))}
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold" title={title}>{title}</p>

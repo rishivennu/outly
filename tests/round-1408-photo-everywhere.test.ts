@@ -67,9 +67,9 @@ const vid = (duration = 20): SlideFacts => ({ mimeType: "video/mp4", size: 8e6, 
 const errors = (xs: { level: string; message: string }[]) => xs.filter((x) => x.level === "error").map((x) => x.message);
 
 describe("R1408 where each format goes", () => {
-  test("photos and carousels reach five platforms; Stories stay Instagram's; YouTube and TikTok take neither", () => {
-    expect(platformsFor("photo", PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin"]);
-    expect(platformsFor("carousel", PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin"]);
+  test("photos and carousels reach seven platforms (R1426/R1427 added Bluesky and Telegram); Stories stay Instagram's; YouTube and TikTok take neither", () => {
+    expect(platformsFor("photo", PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin", "bluesky", "telegram"]);
+    expect(platformsFor("carousel", PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin", "bluesky", "telegram"]);
     expect(platformsFor("story", PLATFORMS)).toEqual(["instagram"]);
     for (const p of ["youtube", "tiktok"] as const) for (const f of ["photo", "carousel", "story"] as const) expect(supportsFormat(p, f)).toBe(false);
     expect(errors(formatIssues("youtube", "photo", [img()]))[0]).toContain("YouTube can't take a photo");

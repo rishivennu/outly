@@ -1,5 +1,6 @@
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
-import { FORMAT_LABEL, isPostFormat, supportsFormat, type PostFormat } from "../formats";
+import { isPostFormat, supportsFormat, type PostFormat } from "../formats";
+import { formatNoun } from "./format-words";
 import { transitions, type Prefill } from "./planner-core";
 
 /**
@@ -43,10 +44,10 @@ export function prefillToDraft(prefill: Prefill, opts: { recommendationId: strin
   let format: PostFormat | null = isPostFormat(prefill.format) ? prefill.format : null;
   let note: string | null = null;
   if (platform && format && !supportsFormat(platform, format)) {
-    note = `${PLATFORM_META[platform].name} can't take a ${FORMAT_LABEL[format].toLowerCase()} from Outlly yet, so this starts as a video.`;
+    note = `${PLATFORM_META[platform].name} can't take a ${formatNoun(format)} from Outlly yet, so this starts as a video.`;
     format = null;
   } else if (format && !makes.includes(format)) {
-    note = `This was planned as a ${FORMAT_LABEL[format].toLowerCase()}. This editor makes videos, so it starts as one.`;
+    note = `This was planned as a ${formatNoun(format)}. This editor makes videos, so it starts as one.`;
     format = null;
   }
   const source = prefill.basedOn.find((id) => POST_ID.test(id));

@@ -7,7 +7,8 @@ import { dayKey } from "@/lib/client/tz";
  */
 export function postWords(format: PostFormat | null | undefined, slides = 0) {
   const f: PostFormat = format ?? "video";
-  const noun = f === "video" ? "video" : f;
+  // R1425: "Your text" reads as a message; a post of words only is "a text post".
+  const noun = f === "text" ? "text post" : f;
   return {
     format: f,
     noun,

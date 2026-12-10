@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { firstCommentLine } from "@/lib/client/first-comment";
+import { optionLabels } from "@/lib/target-options";
 import { coverLine } from "@/lib/client/cover";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +9,7 @@ import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
@@ -214,8 +216,12 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
         <div className="space-y-6">
           <div className="flex gap-4">
             <div className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-2xl bg-secondary hairline">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {post.media.thumbnailUrl && <img src={post.media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />}
+              {post.format === "text" ? (
+                <TextTile text={postText(post)} className="absolute inset-0" />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                post.media?.thumbnailUrl && <img src={post.media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />
+              )}
             </div>
             <div className="min-w-0 space-y-2 py-1">
               <StatusBadge status={attention ? displayStatus(post, attention) : post.status} />
@@ -231,21 +237,23 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
 
           <ul className="space-y-2">
             {post.targets.map((t) => {
-              const h = t.status === "failed" ? targetErrorCopy(t.platform, t.errorCode) : null;
+              const h = t.status === "failed" ? targetErrorCopy(t.platform, t.errorCode, t.options) : null;
               const fc = t.status === "failed" ? null : firstCommentLine(t);
               const cv = coverLine(t, !!post.coverUrl);
+              const ol = optionLabels(t.platform, t.options, post.format);
               return (
                 <li key={t.id} className="flex items-center gap-3 rounded-2xl bg-secondary/50 p-3">
                   <PlatformOrb platform={t.platform} size={32} />
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 text-sm font-medium">
                       <span className="truncate">
-                        {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{PLATFORM_META[t.platform].format}</span>
+                        {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{post.format === "text" ? "Text post" : PLATFORM_META[t.platform].format}</span>
                       </span>
                     </p>
                     <p className={h ? "text-xs text-destructive" : "truncate text-xs text-muted-foreground"}>{h ? h.title : targetLine(t, post.status === "scheduled")}</p>
                     {fc && <p className={fc.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{fc.text}</p>}
                     {cv && <p className={cv.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{cv.text}</p>}
+                    {ol.length > 0 && <p className="mt-0.5 truncate text-xs text-muted-foreground">{ol.join(" · ")}</p>}
                     {h && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {recoveryActions({ platform: t.platform, status: t.status, errorCode: t.errorCode, postId: post.id }).map((a) =>
@@ -464,7 +472,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
               </p>
               <p id="del-confirm-more" className="text-sm text-muted-foreground">
                 {confirm === "everywhere"
-                  ? `This can't be undone. The video, its views and its comments on ${names(live)} go for good.${appOnly.length ? ` Delete it in the ${names(appOnly)} app first: Outlly checks, and removes nothing while it's still up.` : ""}`
+                  ? `This can't be undone. The ${post.format === "text" ? "post" : "video"}, its views and its comments on ${names(live)} go for good.${appOnly.length ? ` Delete it in the ${names(appOnly)} app first: Outlly checks, and removes nothing while it's still up.` : ""}`
                   : `It stays live on ${names(live)} with its views and comments. Outlly stops tracking it, and this can't be undone here.`}{" "}
                 If it counted toward your plan&rsquo;s posts, you get that post back.
               </p>
@@ -482,7 +490,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
       )}
 
       {view === "takedown" && takedownTarget && (
-        <TakedownView t={takedownTarget} busy={busy} onAction={(a) => takeDown(takedownTarget, a)} onBack={() => setView("detail")} />
+        <TakedownView t={takedownTarget} noun={post.format === "text" ? "post" : PLATFORM_META[takedownTarget.platform].format} busy={busy} onAction={(a) => takeDown(takedownTarget, a)} onBack={() => setView("detail")} />
       )}
 
       {error && (
@@ -495,13 +503,13 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
 }
 
 /** One platform's live copy: delete it there, or on YouTube make it private (and public again). */
-function TakedownView({ t, busy, onAction, onBack }: { t: TargetView; busy: boolean; onAction: (a: "delete" | "hide" | "show") => void; onBack: () => void }) {
+function TakedownView({ t, noun, busy, onAction, onBack }: { t: TargetView; noun: string; busy: boolean; onAction: (a: "delete" | "hide" | "show") => void; onBack: () => void }) {
   const m = PLATFORM_META[t.platform];
   if (!t.canDelete && !t.canHide)
     return (
       <div className="space-y-6">
         <p className="text-muted-foreground">
-          {m.name} doesn&rsquo;t let apps delete or hide posts, so this one has to come down in the {m.name} app: open the {m.format}, tap the three dots, then Delete. It stays listed here until you remove it from your studio.
+          {m.name} doesn&rsquo;t let apps delete or hide posts, so this one has to come down in the {m.name} app: open the {noun}, tap the three dots, then Delete. It stays listed here until you remove it from your studio.
         </p>
         <div className="grid gap-2">
           {t.url && (
@@ -524,7 +532,7 @@ function TakedownView({ t, busy, onAction, onBack }: { t: TargetView; busy: bool
       <p className="text-muted-foreground">
         {hidden
           ? `It's private on ${m.name} right now: only you can see it. Make it public again, or delete it for good.`
-          : `Deleting removes the ${m.format} from ${m.name} for good, with its views and comments. It stays in your studio, marked deleted, so you can post it again.`}
+          : `Deleting removes the ${noun} from ${m.name} for good, with its views and comments. It stays in your studio, marked deleted, so you can post it again.`}
         {!hidden && t.canHide && ` Not sure? Make it private instead: nobody else sees it, and you can bring it back any time.`}
       </p>
       <div className="grid gap-2">

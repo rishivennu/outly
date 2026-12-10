@@ -74,6 +74,20 @@ const SPEC: Record<Platform, Spec> = {
     top: "linear-gradient(90deg,#8cc4ef,#5aa6e3)",
     ink: "#fff", plate: "rgba(0,0,0,.16)", label: "POST", tag: "PRO", rim: "201 85% 58%",
   },
+  bluesky: {
+    w: 10, h: 9, d: 6.4,
+    body: "linear-gradient(160deg,#4aa8ff 0%,#1185fe 55%,#0a5fc2 100%)",
+    side: "linear-gradient(180deg,#0a5fc2,#063a78)",
+    top: "linear-gradient(90deg,#a6d2ff,#6cb4ff)",
+    ink: "#fff", plate: "rgba(0,0,0,.16)", label: "POST", tag: "300", rim: "211 95% 64%",
+  },
+  telegram: {
+    w: 10.4, h: 8.8, d: 6.4,
+    body: "linear-gradient(160deg,#5cc5f5 0%,#229ed9 55%,#1574a8 100%)",
+    side: "linear-gradient(180deg,#1574a8,#0c4a6c)",
+    top: "linear-gradient(90deg,#a9def7,#73c6ef)",
+    ink: "#fff", plate: "rgba(0,0,0,.16)", label: "CHANNEL", tag: "BOT", rim: "200 80% 58%",
+  },
 };
 
 function Barcode({ className }: { className?: string }) {
@@ -86,7 +100,7 @@ function Barcode({ className }: { className?: string }) {
 }
 
 /** R1401: one number per platform. Fixed, so adding a platform never renumbers the others. */
-export const SERIAL: Record<Platform, string> = { instagram: "01", youtube: "02", x: "03", tiktok: "04", threads: "05", facebook: "06", linkedin: "07" };
+export const SERIAL: Record<Platform, string> = { instagram: "01", youtube: "02", x: "03", tiktok: "04", threads: "05", facebook: "06", linkedin: "07", bluesky: "08", telegram: "09" };
 
 export function Collectible({ platform, size = 64, state = "idle", float = false, className }: { platform: Platform; size?: number; state?: CollectibleState; float?: boolean; className?: string }) {
   const s = SPEC[platform];

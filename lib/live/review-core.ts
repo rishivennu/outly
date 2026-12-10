@@ -102,7 +102,7 @@ export interface ProfileReview {
   empty: boolean;
 }
 
-const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", tiktok: "TikTok", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn" };
+const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", tiktok: "TikTok", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 const FOLLOWER_KEY: Partial<Record<Platform, string>> = { instagram: "followers", youtube: "subscribers", x: "followers" };
 const DAY = 864e5;
 

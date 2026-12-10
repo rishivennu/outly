@@ -182,11 +182,11 @@ describe("R1373 the Media columns", () => {
   });
 
   test("every way a file is made records its origin", () => {
-    for (const f of ["app/api/media/route.ts", "app/api/media/image/route.ts", "app/api/media/direct/route.ts"]) {
-      const src = read(f);
-      expect([f, src.includes('import { fileOrigin } from "@/lib/workspaces-core";')]).toEqual([f, true]);
-      expect([f, /media\.create\(\{ data: \{[^\n]*\.\.\.fileOrigin\(user\) \} \}\)/.test(src)]).toEqual([f, true]);
-    }
+    // R1433: the stream, photo and direct uploads share lib/media/upload-server.ts (the studio routes and /api/v1 call it).
+    for (const f of ["app/api/media/route.ts", "app/api/media/image/route.ts", "app/api/media/direct/route.ts"]) expect([f, read(f).includes('from "@/lib/media/upload-server";')]).toEqual([f, true]);
+    const up = read("lib/media/upload-server.ts");
+    expect(up).toContain('import { fileOrigin } from "../workspaces-core";');
+    expect(up.match(/media\.create\(\{ data: \{[^\n]*\.\.\.fileOrigin\(user\) \} \}\)/g)?.length).toBe(3);
     // A rendered clip is filed where the video it was cut from is.
     expect(read("lib/clipper/render.ts")).toContain("uploadedById: src.uploadedById, workspaceKey: src.workspaceKey");
   });

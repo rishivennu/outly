@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { revalidateTag, unstable_cache } from "next/cache";
 import { db } from "../db";
 import { env } from "../env";
-import { PLATFORM_META, type Platform } from "../domain";
+import { isCredentialPlatform, PLATFORM_META, type Platform } from "../domain";
+import { getAdmin } from "../admin/auth";
 import { gemini } from "../ai/creative";
-import { canConnectWithToken, hasCredentials, isPracticeAccount, loadKeys } from "../social/registry";
+import { canConnectWithToken, formConnectAllowed, hasCredentials, isPracticeAccount, loadKeys } from "../social/registry";
 import { asPublisherError } from "../social/types";
 import { liveAccount } from "./account";
 import { instagramDashboard } from "./instagram";
@@ -72,7 +73,10 @@ export async function platformDashboard(userId: string, platform: Platform, opts
 
   const name = PLATFORM_META[platform].name;
   await loadKeys();
-  const connect = { oauth: hasCredentials(platform), token: canConnectWithToken(platform) };
+  // R1426/R1427: Bluesky and Telegram have no keys; `oauth` means "the connect link works" (it opens their form in Accounts).
+  const connect = isCredentialPlatform(platform)
+    ? { oauth: formConnectAllowed(platform, (await getAdmin().catch(() => null))?.role === "super"), token: false }
+    : { oauth: hasCredentials(platform), token: canConnectWithToken(platform) };
   const [user, acct] = await Promise.all([
     db.user.findUnique({ where: { id: userId }, select: { timezone: true } }),
     db.socialAccount.findFirst({ where: { userId, platform, status: { not: "disconnected" }, ...(acctId ? { id: acctId } : {}) }, orderBy: { createdAt: "desc" } }),
@@ -80,6 +84,8 @@ export async function platformDashboard(userId: string, platform: Platform, opts
   const tz = user?.timezone || "UTC";
 
   if (!acct || isPracticeAccount(acct)) {
+    if (!connect.oauth && !connect.token && isCredentialPlatform(platform))
+      return empty(platform, "not_configured", `${name} isn't open on Outlly yet. It will show up in Accounts once it is.`, connect, days);
     if (!connect.oauth && !connect.token)
       return empty(platform, "not_configured", `${name} needs developer keys before anyone can connect. Add ${platform.toUpperCase()}_CLIENT_ID and ${platform.toUpperCase()}_CLIENT_SECRET to the server's .env.`, connect, days);
     return empty(platform, "not_connected", `Connect your ${name} account to see live numbers here.`, connect, days);
@@ -89,7 +95,8 @@ export async function platformDashboard(userId: string, platform: Platform, opts
   const load = async (): Promise<PlatformDashboard> => {
     // Each platform's token only works on its own API. Platforms without a reader get Outlly's own record,
     // never another platform's endpoint (a Facebook token on X's API answered 401: "connection expired").
-    if (platform === "linkedin") {
+    // R1426/R1427: Bluesky and Telegram have no dashboard reader yet (the else below is X's).
+    if (platform === "linkedin" || isCredentialPlatform(platform)) {
       const base = await outllyDashboard(userId, platform, acct, days);
       return { ...base, suggestions: [] };
     }

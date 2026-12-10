@@ -37,6 +37,8 @@ interface Props {
   tz: string;
   when: Date;
   onWhen: (d: Date) => void;
+  /** R1431: a time picked with Next queue slot, so the launch can ask the server to hold that slot. */
+  onQueuePick?: (d: Date) => void;
   mode: "now" | "schedule";
   onMode: (m: "now" | "schedule") => void;
   busy: boolean;
@@ -290,7 +292,7 @@ export function LaunchPanel(p: Props) {
                 <span className="text-sm font-medium text-muted-foreground">Change</span>
               </button>
 
-              <NextSlotButton onPick={p.onWhen} value={p.when} exclude={p.postId} />
+              <NextSlotButton onPick={p.onQueuePick ?? p.onWhen} value={p.when} exclude={p.postId} />
 
               {deviceTz && deviceTz !== p.tz && tzShort(deviceTz) !== tzShort(p.tz) && (
                 <p className="px-1 text-xs leading-relaxed text-muted-foreground">

@@ -132,7 +132,7 @@ export function NavIntro() {
             aria-label="Maybe later"
             onClick={later}
             disabled={busy}
-            className="-mr-2 -mt-2 grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="-mr-2 -mt-2 grid h-9 w-9 shrink-0 place-items-center touch:h-11 touch:w-11 rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
             <X size={16} aria-hidden="true" />
           </button>

@@ -35,6 +35,8 @@ export interface DeviceTarget {
   firstComment?: string;
   /** 1162: the account picked for this place, when the creator has several there. */
   accountId?: string | null;
+  /** R1438: missing on drafts saved before platform options existed (the save then leaves the stored ones alone). */
+  options?: Record<string, unknown> | null;
 }
 
 export interface DeviceDraft {

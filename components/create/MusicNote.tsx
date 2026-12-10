@@ -17,6 +17,8 @@ export const MUSIC_RULES: Record<Platform, string> = {
   threads: "Threads can mute a song in your video, the same way Instagram does.",
   facebook: "Facebook can mute or block a video when its rights check finds a song.",
   linkedin: "LinkedIn can remove a post with music you don't have the rights to.",
+  bluesky: "Bluesky can remove a post when a rights holder reports the music in it.",
+  telegram: "Telegram can take down a channel post when a rights holder reports the music in it.",
 };
 
 /** Only the places this post is going to, in the usual order. */

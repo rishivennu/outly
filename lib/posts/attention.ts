@@ -37,7 +37,8 @@ export type AttentionPost = {
   approved: boolean;
   review?: { status: string; expired?: boolean } | null;
   format?: string;
-  media: { status: string };
+  /** R1425: null on a text post (no file). */
+  media: { status: string } | null;
   /** Slides on a photo, carousel or story post (undefined: not loaded, so not judged). */
   slideCount?: number;
   targets: AttentionTarget[];
@@ -93,8 +94,10 @@ export function attentionFor(post: AttentionPost, accounts: AccountState[] | nul
   if (post.status === "scheduled" && post.requireApproval && !post.approved) {
     out.push(post.review?.status === "changes_requested" ? { code: "changes_requested", message: "A reviewer asked for changes." } : { code: "approval_pending", message: "It is held until someone approves it." });
   }
+  // R1425: a text post has no file to finish or go missing.
+  if (post.format === "text") return out;
   const slides = post.format && post.format !== "video";
-  if (!slides && post.media.status === "failed") out.push({ code: "media_failed", message: "The video didn't finish processing. Upload it again." });
+  if (!slides && post.media?.status === "failed") out.push({ code: "media_failed", message: "The video didn't finish processing. Upload it again." });
   const n = post.slideCount;
   if (slides && n !== undefined && (n === 0 || (post.format === "carousel" && n < 2)))
     out.push({ code: "media_missing", message: post.format === "carousel" ? "A carousel needs at least 2 slides." : "It has no photo or video yet." });

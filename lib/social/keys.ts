@@ -1,13 +1,15 @@
 import "server-only";
 import { env } from "../env";
-import { getConfig, type KeyedPlatform, type PlatformKeys } from "../settings";
+import { isCredentialPlatform, type CredentialPlatform } from "../domain";
+import { db } from "../db";
+import { getConfig, type CredentialSwitches, type KeyedPlatform, type PlatformKeys } from "../settings";
 
 /**
  * Platform app keys. The admin console (Admin > Social platforms) is the source of truth; env vars are a
  * fallback so existing deploys keep working. Publishers read keys synchronously, so we keep a snapshot
  * that every API request, page and job refreshes through `loadKeys()` (15 s config cache underneath).
  */
-const g = globalThis as unknown as { __pkeys?: Partial<PlatformKeys> };
+const g = globalThis as unknown as { __pkeys?: Partial<PlatformKeys> & CredentialSwitches; __superOwners?: Map<string, { at: number; v: boolean }> };
 
 /** R1401: `linkedin_pages` is the second LinkedIn app (Community Management API) that posts as company pages. */
 export type KeyName = KeyedPlatform | "linkedin_pages";
@@ -64,9 +66,48 @@ export function insightsOn(): boolean {
   return g.__pkeys?.instagram?.insights === true;
 }
 
+/**
+ * R1426/R1427: Bluesky and Telegram. OFF unless an admin switched the platform on in Admin > Social platforms
+ * (same snapshot as insightsOn). While off, only a super admin can connect it, on their own studio.
+ */
+export function credentialPlatformOn(p: CredentialPlatform): boolean {
+  return g.__pkeys?.[p]?.on === true;
+}
+
+/** The settings cache's own window (lib/settings.ts getConfig), so a super admin removed in the console stops counting as soon as a switch change would. */
+const SUPER_OWNER_TTL_MS = 15_000;
+
+/**
+ * A studio belongs to a super admin when an active super admin's console login is that studio's proven email. The
+ * admin session is a separate cookie, and the worker has none, so this is the one link that holds for a post
+ * published at 3 am too.
+ */
+async function ownerIsSuperAdmin(userId: string): Promise<boolean> {
+  const memo = (g.__superOwners ??= new Map());
+  const hit = memo.get(userId);
+  if (hit && Date.now() - hit.at < SUPER_OWNER_TTL_MS) return hit.v;
+  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, emailVerifiedAt: true, emailVerifiedFor: true } });
+  const email = u?.email.trim().toLowerCase() ?? "";
+  const proven = !!u?.emailVerifiedAt && (u.emailVerifiedFor ?? "").trim().toLowerCase() === email;
+  const v = !!email && proven && !!(await db.adminUser.findFirst({ where: { login: email, role: "super", active: true }, select: { id: true } }));
+  memo.set(userId, { at: Date.now(), v });
+  return v;
+}
+
+/**
+ * R1426/R1427: may this owner's posts and accounts use `p` right now? Any other platform: yes. Bluesky and
+ * Telegram: when switched on, or when the owner is a super admin (so it can be tried for real while dark).
+ * Reads the snapshot loadKeys() refreshes.
+ */
+export async function credentialPlatformUsable(p: string, ownerUserId: string | null | undefined): Promise<boolean> {
+  if (!isCredentialPlatform(p) || credentialPlatformOn(p)) return true;
+  return !!ownerUserId && (await ownerIsSuperAdmin(ownerUserId));
+}
+
 /** Test hook: replace the snapshot without a database. */
-export function __setKeys(k: Partial<PlatformKeys> | undefined) {
+export function __setKeys(k: (Partial<PlatformKeys> & CredentialSwitches) | undefined) {
   g.__pkeys = k;
+  g.__superOwners?.clear();
 }
 
 /**

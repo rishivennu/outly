@@ -7,13 +7,14 @@ import { AlertCircle, Check, ChevronDown, CircleAlert, ImageIcon, Link2, Message
 import { Button } from "@/components/ui/button";
 import { Counter, Input, Label, Textarea } from "@/components/ui/field";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
-import { blocking, checksFor, composedCopy, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type CheckField } from "@/lib/client/checks";
-import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { blocking, bodyCount, checksFor, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type CheckField } from "@/lib/client/checks";
+import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
 import { cn } from "@/lib/utils";
 import { SnippetBar } from "./SnippetBar";
 import { PlatformPreview } from "./PlatformPreview";
 import { SuggestionCard } from "./SuggestionCard";
+import { focusOptionProblem, TargetOptions } from "./TargetOptions";
 import { bodyKey, bodyRoom, clipTo, fieldsFor, nextIndex, normalizeTags, previewDraft, previewNote, type FieldKey } from "./deck-logic";
 import { enabledPlatforms, launchGate } from "./publish";
 import type { Proposal, Undo } from "./proposal";
@@ -73,6 +74,8 @@ const SURFACE: Record<Platform, string> = {
   threads: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(var(--foreground)/0.05),transparent_60%)]",
   facebook: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(214_89%_55%/0.11),transparent_60%)]",
   linkedin: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(201_100%_40%/0.11),transparent_60%)]",
+  bluesky: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(211_100%_50%/0.11),transparent_60%)]",
+  telegram: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(200_80%_50%/0.11),transparent_60%)]",
 };
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
@@ -101,7 +104,8 @@ export function PlatformDeck(p: Props) {
     if (!pl) return;
     const t = setTimeout(() => {
       document.getElementById(`panel-${pl}`)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-      cards.current[pl]?.focus({ preventScroll: true });
+      // R1438: held by a platform setting, the cursor goes to that field (its message shows right under it).
+      if (!focusOptionProblem(pl)) cards.current[pl]?.focus({ preventScroll: true });
     }, 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -213,7 +217,7 @@ export function PlatformDeck(p: Props) {
             onEditSource={p.onEditSource}
             active={linked.length && !shut ? active : null}
             activeWords={p.drafts[active][bodyKey(active)]}
-            onUse={(text) => p.onDraft(active, { [bodyKey(active)]: clipTo(text, bodyRoom(active, p.drafts[active])), custom: true })}
+            onUse={(text) => p.onDraft(active, { [bodyKey(active)]: clipTo(text, bodyRoom(active, p.drafts[active]), active), custom: true })}
           />
         )}
       </header>
@@ -297,7 +301,7 @@ export function PlatformDeck(p: Props) {
                             aria-label={`Which ${PLATFORM_META[pl].name} account`}
                             value={acct.id}
                             onChange={(e) => p.onDraft(pl, { accountId: e.target.value })}
-                            className={cn("h-9 w-full cursor-pointer appearance-none truncate rounded-full bg-secondary pl-3 pr-7 text-[13px] font-semibold text-foreground hairline", FOCUS, "[@media(hover:hover)]:hover:bg-secondary/70")}
+                            className={cn("h-9 touch:h-11 w-full cursor-pointer appearance-none truncate rounded-full bg-secondary pl-3 pr-7 text-[13px] font-semibold text-foreground hairline", FOCUS, "[@media(hover:hover)]:hover:bg-secondary/70")}
                           >
                             {choice.map((a) => (
                               <option key={a.id} value={a.id}>
@@ -512,7 +516,7 @@ function PlatformStage(p: StageProps) {
     return () => clearTimeout(t);
   }, [d.reviewed]);
 
-  const bodyLen = composedCopy(pl, d).length; // the gate counts caption plus hashtags, so the counter has to as well
+  const bodyLen = bodyCount(pl, d); // the gate counts caption plus hashtags (Threads: emoji as bytes), so the counter has to as well
   const tagCount = countHashtags(d.hashtags);
   const cap = HASHTAG_CAP[pl];
   const general = p.checks.filter((c) => !c.field || c.field === "media" || c.field === "account");
@@ -673,7 +677,7 @@ function PlatformStage(p: StageProps) {
           (fcOpen ? (
             <div>
               <Label htmlFor={fieldDom(id, "firstComment")}>
-                {f.firstComment.label} (optional) <Counter value={d.firstComment.length} max={f.firstComment.limit} />
+                {f.firstComment.label} (optional) <Counter value={platformLength(pl, d.firstComment)} max={f.firstComment.limit} />
               </Label>
               <Textarea
                 id={fieldDom(id, "firstComment")}
@@ -702,6 +706,8 @@ function PlatformStage(p: StageProps) {
               <MessageSquarePlus className="h-4 w-4" aria-hidden="true" /> Add a {f.firstComment.label.toLowerCase()}
             </Button>
           ))}
+
+        <TargetOptions platform={pl} options={d.options} onChange={(options) => set({ options })} />
 
         {f.cover !== "none" && (
           <p className="flex items-start gap-2 text-[13px] text-muted-foreground">

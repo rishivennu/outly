@@ -30,13 +30,13 @@ describe("format rules", () => {
     expect(defaultFormat([img(), vid()])).toBe("carousel");
     expect(formatsFor([img()])).toEqual(["photo", "story"]);
     expect(formatsFor([vid()])).toEqual(["video", "story"]);
-    expect(formatsFor([])).toEqual([]);
+    expect(formatsFor([])).toEqual(["text"]); // R1425: no files at all is a text post
     expect(takesCaption("story")).toBe(false);
     expect(takesCaption("carousel")).toBe(true);
   });
-  test("Stories are Instagram only; photos and carousels also go to X, Threads, Facebook and LinkedIn (R1408); video goes everywhere", () => {
+  test("Stories are Instagram only; photos and carousels also go to X, Threads, Facebook and LinkedIn (R1408), Bluesky and Telegram (R1426/R1427); video goes everywhere", () => {
     expect(platformsFor("story", PLATFORMS)).toEqual(["instagram"]);
-    for (const f of ["photo", "carousel"] as const) expect(platformsFor(f, PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin"]);
+    for (const f of ["photo", "carousel"] as const) expect(platformsFor(f, PLATFORMS)).toEqual(["instagram", "x", "threads", "facebook", "linkedin", "bluesky", "telegram"]);
     expect(PLATFORMS.every((p) => supportsFormat(p, "video"))).toBe(true);
     expect(errors(formatIssues("tiktok", "story", [vid()]))[0]).toContain("can't take a story");
   });

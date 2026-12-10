@@ -1,7 +1,7 @@
 import "server-only";
 import { llmText, type LlmOpts } from "./llm";
 import { cleanJson, partialArray, partialString } from "./llm-core";
-import { PLATFORM_META, type Platform } from "../domain";
+import { PLATFORM_META, platformCut, type Platform } from "../domain";
 import { DEFAULT_RULES, enginePrompt, polish, type EngineWhy } from "./caption-engine";
 import { captionRules } from "./engine-store";
 import { ASK_KEYS, PIP_ASK_RULE, type PipAsk } from "./pip-asks";
@@ -259,7 +259,7 @@ function offlineCopy(story: string, hook: string, platforms: Platform[]): Platfo
     }
     const first = hook.split("\n")[0].replace(/…$/, "").trim();
     const x = `${first}${hook.includes("\n") ? "\n\n" + hook.split("\n")[1] : ""}\n\nThe whole story in under a minute ↓`;
-    return { platform: p, caption: x.slice(0, 280), hashtags: "", note: "Let's make this impossible to ignore." };
+    return { platform: p, caption: platformCut("x", x, 280), hashtags: "", note: "Let's make this impossible to ignore." };
   });
 }
 

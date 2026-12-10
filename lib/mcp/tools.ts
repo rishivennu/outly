@@ -3,21 +3,26 @@ import { z, ZodError } from "zod";
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { apiJson } from "../api-v1";
-import { apiPost, errorCode, POST_STATUSES } from "../api-v1-core";
+import { apiMedia, apiPost, apiQueue, errorCode, POST_STATUSES, type QueueAnswer } from "../api-v1-core";
+import { apiUpload, assertApiDirect } from "../api-v1-uploads";
+import { storage } from "../storage";
+import { assertMediaReady, completeDirectUpload, startDirectUpload } from "../media/upload-server";
 import { db } from "../db";
 import { HttpError } from "../http";
 import { sha256 } from "../crypto";
 import { realUserId, type SessionUser } from "../auth";
 import { idempotent, REPLAYED_HEADER } from "../idempotency";
 import { composerChoices, postFilter } from "../profiles";
-import { accountView, ownedPost } from "../services";
+import { accountView, ownedMedia, ownedPost } from "../services";
 import { mediaLibrary } from "../media/library";
 import { savePost, schedulePost, unschedulePost } from "../posts/compose";
 import { nextSlotWithReason } from "../slots-server";
 import { limitShared } from "../rate-limit";
 import { memberBlock } from "../team/roles";
-import { platformSchema } from "../validation";
+import { checkTargetOptions, platformSchema, targetOptionsField } from "../validation";
+import { OPTIONS_HELP } from "../api-v1-schemas";
 import { MAX_SLIDES, POST_FORMATS } from "../formats";
+import { withoutPlatforms } from "../domain";
 
 /*
  * R1428: the tools the MCP endpoint offers. Each one runs the same code as its /api/v1 twin (and so as the studio):
@@ -51,9 +56,10 @@ const schemas = {
   get_post: z.object({ postId: cuid }).strict(),
   create_post: z
     .object({
-      mediaId: cuid.describe("A file from list_media. For a carousel, the first slide."),
+      mediaId: cuid.optional().describe("A file from list_media. For a carousel, the first slide. Leave it out for a text post."),
       title: text(200),
-      format: z.enum(POST_FORMATS).optional().describe("video (the default), photo, carousel or story."),
+      // R1425: the same formats as POST /api/v1/posts. savePost (lib/validation.ts savePostSchema) holds each to its rules.
+      format: z.enum(POST_FORMATS).optional().describe('video (the default), photo, carousel, story or text. A text post is words only: no mediaId, no items, a caption on every target.'),
       items: z
         .array(z.object({ mediaId: cuid, altText: text(1000) }).strict())
         .max(MAX_SLIDES)
@@ -70,27 +76,45 @@ const schemas = {
               description: text(5000),
               hashtags: text(1000),
               firstComment: text(10000),
+              options: targetOptionsField.describe(OPTIONS_HELP),
             })
-            .strict(),
+            .strict()
+            .superRefine((t, ctx) => checkTargetOptions(t, ctx, true)),
         )
         .min(1, "Add at least one target.")
         .refine((ts) => new Set(ts.map((t) => t.platform)).size === ts.length, "One target per platform."),
-      send: z.enum(["draft", "schedule"]).default("draft").describe('"draft" saves it. "schedule" books it for scheduledAt and needs idempotencyKey too.'),
+      send: z
+        .enum(["draft", "schedule", "queue"])
+        .default("draft")
+        .describe('"draft" saves it. "schedule" books it for scheduledAt. "queue" books it into the next open queue slot, picked by Outlly. Both need idempotencyKey too.'),
       scheduledAt: when.optional().describe('ISO 8601 time with an offset. Required when send is "schedule", and only then.'),
       idempotencyKey: z
         .string()
         .regex(/^[A-Za-z0-9_-]{1,64}$/, "Use up to 64 letters, digits, - or _.")
         .optional()
-        .describe('Any unique string, new for each new post. Required when send is "schedule". Retrying with the same key never makes a second post.'),
+        .describe('Any unique string, new for each new post. Required when send is "schedule" or "queue". Retrying with the same key never makes a second post or books a second slot.'),
     })
     .strict()
     .superRefine((b, ctx) => {
       if (b.send === "schedule" && !b.scheduledAt) ctx.addIssue({ code: "custom", path: ["scheduledAt"], message: "Give scheduledAt when send is schedule." });
       if (b.send !== "schedule" && b.scheduledAt) ctx.addIssue({ code: "custom", path: ["scheduledAt"], message: 'scheduledAt only goes with send "schedule".' });
-      if (b.send === "schedule" && !b.idempotencyKey)
-        ctx.addIssue({ code: "custom", path: ["idempotencyKey"], message: 'Add an idempotencyKey (any new string of up to 64 letters, digits, - or _) when send is "schedule", so a retry never books the post twice.' });
+      if (b.send !== "draft" && !b.idempotencyKey)
+        ctx.addIssue({ code: "custom", path: ["idempotencyKey"], message: `Add an idempotencyKey (any new string of up to 64 letters, digits, - or _) when send is "${b.send}", so a retry never books the post twice.` });
     }),
   cancel_post: z.object({ postId: cuid }).strict(),
+  start_upload: z
+    .object({
+      name: z.string().min(1).max(200).describe("The file name, ending in .mp4 or .mov."),
+      type: z.enum(["video/mp4", "video/quicktime"]).optional().describe("Leave out to go by the name."),
+      size: z.number().int().positive().describe("The exact size of the file in bytes."),
+      idempotencyKey: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{1,64}$/, "Use up to 64 letters, digits, - or _.")
+        .optional()
+        .describe("Any unique string. Retrying with the same key gives back the same upload and holds no more space."),
+    })
+    .strict(),
+  finish_upload: z.object({ mediaId: cuid.describe("data.mediaId from start_upload.") }).strict(),
   next_queue_slot: z
     .object({
       excludePostId: z
@@ -185,14 +209,15 @@ const TOOLS: { [N in ToolName]: Tool<N> } = {
   create_post: {
     title: "Create post",
     description:
-      'Makes a post from a library file with a caption per platform. send "draft" (the default) saves a draft. send "schedule" books it to go out at scheduledAt, and then scheduledAt and idempotencyKey are both required. ' +
+      'Makes a post from a library file, or a text post (format "text", words only, for X, Threads, Facebook and LinkedIn), with a caption per platform. send "draft" (the default) saves a draft. send "schedule" books it to go out at scheduledAt, and then scheduledAt and idempotencyKey are both required. ' +
+      'send "queue" books it into the next open queue slot and needs idempotencyKey; Outlly picks the slot and holds it, so two posts never share one, and data.scheduledAt says when it goes out. ' +
       "Before scheduling, confirm the account, the time and the caption with the person: a scheduled post goes public at that time. Plan limits and platform rules apply as in the app.",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     as: () => ({ method: "POST", path: "/api/posts" }),
     limit: { name: "posts.create", per: [30, 60_000] },
     run: async (a, { user, req }) => {
       const { send, scheduledAt, idempotencyKey, ...draft } = a;
-      if (send === "schedule") {
+      if (send !== "draft") {
         const blocked = memberBlock(user.role, "POST", "/api/posts/new/launch");
         if (blocked) throw new HttpError(403, blocked, "ROLE");
       }
@@ -204,22 +229,25 @@ const TOOLS: { [N in ToolName]: Tool<N> } = {
         "mcp:posts",
         async () => {
           const clientKey = idempotencyKey ? `mcp-${sha256(`${user.id}:${idempotencyKey}`).slice(0, 40)}` : undefined;
+          await assertMediaReady(user, [draft.mediaId, ...(draft.items ?? []).map((i) => i.mediaId)]);
           const saved = await savePost(user, { ...draft, clientKey });
           const id = saved.post.id;
-          if (scheduledAt) {
+          let queue: QueueAnswer | undefined;
+          if (send !== "draft") {
             try {
-              await schedulePost(user, id, { mode: "schedule", scheduledAt: new Date(scheduledAt).toISOString(), confirmed: true }, "realistic");
+              const r = await schedulePost(user, id, send === "queue" ? { mode: "schedule", queue: true, confirmed: true } : { mode: "schedule", scheduledAt: new Date(scheduledAt!).toISOString(), confirmed: true }, "realistic");
+              queue = r.queue;
             } catch (e) {
               if (e instanceof HttpError) throw new HttpError(e.status, e.message, e.code, { ...e.extra, draftId: id });
               throw e;
             }
           }
-          return apiJson({ data: apiPost(await load(id)) }, 201);
+          return apiJson({ data: apiPost(await load(id)), ...(queue ? { queue: apiQueue(queue) } : {}) }, 201);
         },
         { fingerprint: sha256(JSON.stringify(a)) },
       );
-      const body = (await res.json()) as { data: unknown };
-      return { data: body.data, replayed: res.headers.get(REPLAYED_HEADER) === "true" };
+      const body = (await res.json()) as { data: unknown; queue?: QueueAnswer };
+      return { data: body.data, ...(body.queue ? { queue: body.queue } : {}), replayed: res.headers.get(REPLAYED_HEADER) === "true" };
     },
   },
   cancel_post: {
@@ -233,10 +261,49 @@ const TOOLS: { [N in ToolName]: Tool<N> } = {
       return { data: apiPost(await load(r.post.id)), stopped: r.stopped, unscheduled: !!r.unscheduled };
     },
   },
+  start_upload: {
+    title: "Start upload",
+    description:
+      "Starts a video upload to the media library and gives a short lived address: PUT the file's bytes to data.url with the headers in data.headers, using your own HTTP client, then call finish_upload. " +
+      "Only for a client that can send a file over HTTP; the bytes never go through this tool. One PUT takes the whole file, so very big files go through the HTTP API (POST /api/v1/media/uploads) instead. " +
+      "data.url lasts about 15 minutes (data.urlExpiresAt) and can't be renewed: if it runs out, cancel the upload (DELETE /api/v1/media/uploads/{id}) and call start_upload again with a new idempotencyKey.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    as: () => ({ method: "POST", path: "/api/media/direct" }),
+    limit: { name: "media.uploads", per: [20, 60_000] },
+    run: async (a, { user, req }) => {
+      assertApiDirect();
+      const one = storage.multipart!.partSizeFor(a.size);
+      if (a.size > one)
+        throw new HttpError(413, `start_upload takes a file of up to ${Math.floor(one / (1024 * 1024))} MB in one PUT. Send a bigger one with POST /api/v1/media/uploads, which uses parts.`, "TOO_BIG_FOR_ONE_PUT");
+      const keyed = new NextRequest(req.url, { headers: a.idempotencyKey ? { "idempotency-key": a.idempotencyKey } : {} });
+      const res = await idempotent(
+        keyed,
+        realUserId(user),
+        "mcp:uploads",
+        async () => apiJson({ data: apiUpload(await startDirectUpload(user, { name: a.name, type: a.type ?? "", size: a.size }), a.size) }, 201),
+        { fingerprint: sha256(JSON.stringify(a)) },
+      );
+      const body = (await res.json()) as { data: unknown };
+      return { data: body.data, replayed: res.headers.get(REPLAYED_HEADER) === "true" };
+    },
+  },
+  finish_upload: {
+    title: "Finish upload",
+    description:
+      "After the PUT, checks that the whole file arrived and is a real MP4 or MOV, then starts processing. Call it again to see the status: when data.status is ready, use data.id as mediaId in create_post.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    as: () => ({ method: "POST", path: "/api/media/direct/complete" }),
+    limit: { name: "media.uploads.complete", per: [60, 60_000] },
+    run: async (a, { user }) => {
+      const m = await ownedMedia(user.id, a.mediaId);
+      if (m.status === "uploading") await completeDirectUpload(user, { mediaId: m.id, done: [] });
+      return { data: apiMedia(await db.media.findUniqueOrThrow({ where: { id: m.id } })) };
+    },
+  },
   next_queue_slot: {
     title: "Next queue slot",
     description:
-      "Finds the earliest open time in the posting queue set in Outlly, as an ISO 8601 time in data.at. Use it as scheduledAt. When data.at is null, data.reason says why: no queue times are set, or every one in the next weeks is taken.",
+      "Finds the earliest open time in the posting queue set in Outlly, as an ISO 8601 time in data.at, without holding it. To book a post into the queue, use create_post with send \"queue\" instead. When data.at is null, data.reason says why: no queue times are set, or every one in the next weeks is taken.",
     annotations: READ,
     as: () => ({ method: "GET", path: "/api/queue/next" }),
     limit: { name: "queue.next", per: [60, 60_000] },
@@ -254,10 +321,11 @@ function inputSchema(schema: z.ZodType) {
   return { type: "object", ...rest };
 }
 
-export const toolList = () =>
+export const toolList = (off: readonly string[] = []) =>
   TOOL_NAMES.map((name) => {
     const t = TOOLS[name];
-    return { name, title: t.title, description: t.description, inputSchema: inputSchema(schemas[name]), annotations: { title: t.title, ...t.annotations } };
+    const schema = inputSchema(schemas[name]);
+    return { name, title: t.title, description: t.description, inputSchema: off.length ? (withoutPlatforms(schema, off) as typeof schema) : schema, annotations: { title: t.title, ...t.annotations } };
   });
 
 const ok = (data: Record<string, unknown>) => ({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false });

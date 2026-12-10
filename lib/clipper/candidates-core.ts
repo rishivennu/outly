@@ -44,7 +44,7 @@ export interface ScoredCandidate extends Range {
 }
 
 /** Length sweet spot per platform (seconds): where its short-form feed rewards a clip that holds to the end. */
-const SWEET: Record<string, number> = { instagram: 30, tiktok: 30, youtube: 45, facebook: 40, linkedin: 45, x: 30, threads: 30 };
+const SWEET: Record<string, number> = { instagram: 30, tiktok: 30, youtube: 45, facebook: 40, linkedin: 45, x: 30, threads: 30, bluesky: 30, telegram: 45 };
 export function sweetSpot(s: Pick<ClipSettings, "platforms" | "minSec" | "maxSec">): number {
   const list = s.platforms.map((p) => SWEET[p] ?? 35);
   const avg = list.length ? list.reduce((a, b) => a + b, 0) / list.length : 35;

@@ -1,8 +1,8 @@
 import { PLATFORM_META, type Platform } from "../domain";
-import { FORMAT_LABEL, POST_FORMATS, type PostFormat } from "../formats";
 import { formatMetric, METRIC_LABEL, type MetricKey } from "../insights/post-core";
 import { median } from "../live/suggest";
 import { confidenceOf, metricValue, MIN_SAMPLE, SIGNAL_MIN_LIFT, type Confidence, type PostRecord } from "./core";
+import { formatPlural } from "./format-words";
 
 /**
  * R1242: how the post made from an accepted recommendation did against its own cohort (the owner's other posts of
@@ -34,7 +34,7 @@ export interface Outcome {
 
 const isPlatformName = (p: string): p is Platform => Object.prototype.hasOwnProperty.call(PLATFORM_META, p);
 const platformName = (p: string) => (isPlatformName(p) ? PLATFORM_META[p].name : p);
-const plural = (f: string) => (f === "story" ? "stories" : `${((POST_FORMATS as readonly string[]).includes(f) ? FORMAT_LABEL[f as PostFormat] : f).toLowerCase()}s`);
+const plural = formatPlural;
 const time = (d: string | Date) => (d instanceof Date ? d.getTime() : Date.parse(d));
 
 /**

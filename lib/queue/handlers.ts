@@ -1,14 +1,16 @@
-import { loadKeys } from "../social/keys";
+import { credentialPlatformUsable, loadKeys } from "../social/keys";
 import "server-only";
 import { db } from "../db";
 import { accountContext, freshAccount } from "../live/account";
 import { env } from "../env";
-import { COVER_AFTER_LIVE, derivePostStatus, isPlatform, PLATFORM_META, supportsCover, type Platform, type TargetStatus } from "../domain";
+import { COVER_AFTER_LIVE, derivePostStatus, FIRST_COMMENT_LIMIT, firstCommentIsReply, isCredentialPlatform, isPlatform, PLATFORM_META, platformLength, supportsCover, type Platform, type TargetStatus } from "../domain";
 import { storage } from "../storage";
 import { probe, thumbnail } from "../media/probe";
 import { isPracticeAccount, publisherForAccount } from "../social/registry";
-import { asPublisherError, PublisherError, type MediaContext, type PublishContext, type RemoteState, type SimulationMode } from "../social/types";
-import { formatIssues, isPostFormat, type PostFormat } from "../formats";
+import { asPublisherError, notConfirmed, PublisherError, type MediaContext, type PublishContext, type RemoteState, type SimulationMode } from "../social/types";
+import { switchedOffFailure } from "../social/switch";
+import { formatIssues, isPostFormat, supportsFormat, type PostFormat } from "../formats";
+import { copyLimitIssues } from "../posts/limits";
 import { isApproved } from "../review";
 import { enqueue, usingRedis } from "./index";
 import type { JobName, JobPayloads } from "./jobs";
@@ -150,6 +152,15 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     await failTarget(t.id, t.postId, new PublisherError("NOT_CONNECTED", "No connected account", `No connected ${t.platform} account for this user.`, false));
     return null;
   }
+  // R1426/R1427: switched off (and not a super admin's studio): fail this destination before any call, the rest go
+  // on. Once we asked the platform to publish it may be out, so then it says "check your profile", never "not sent".
+  if (isCredentialPlatform(t.platform) && !(await credentialPlatformUsable(t.platform, t.post.userId))) {
+    // Asked already: it may be out, so that stays UNKNOWN ("check your profile"). Never asked: PLATFORM_OFF, not sent.
+    const asked = !!t.publishRequestedAt;
+    const words = asked ? notConfirmed(PLATFORM_META[t.platform].name).message : switchedOffFailure(t.platform);
+    await failTarget(t.id, t.postId, new PublisherError(asked ? "UNKNOWN" : "PLATFORM_OFF", words, words, false));
+    return null;
+  }
   let publisher;
   try {
     publisher = publisherForAccount(t.platform, acct);
@@ -164,7 +175,7 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
   const account = accountContext(await freshAccount(acct));
 
   const format: PostFormat = isPostFormat(t.post.format) ? t.post.format : "video";
-  const slide = (m: typeof t.post.media, altText?: string | null): MediaContext => ({
+  const slide = (m: NonNullable<typeof t.post.media>, altText?: string | null): MediaContext => ({
     id: m.id,
     mimeType: m.mimeType,
     size: m.size,
@@ -176,15 +187,23 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     open: async () => storage.read(m.storageKey),
     readAll: () => readKey(m.storageKey),
   });
-  // 1131: photo, carousel and story posts go out from their slides; a video post is its one clip.
-  const items = format === "video" || !t.post.items.length ? [slide(t.post.media)] : t.post.items.map((i) => slide(i.media, i.altText));
+  // 1131: photo, carousel and story posts go out from their slides; a video post is its one clip. R1425: a text post has none.
+  const main = t.post.media;
+  if (format !== "text" && !main && (format === "video" || !t.post.items.length)) {
+    await failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", "The file is missing", "This post's photo or video is missing. Add it again, then send it.", false));
+    return null;
+  }
+  const items = format === "text" ? [] : (format === "video" || !t.post.items.length) && main ? [slide(main)] : t.post.items.map((i) => slide(i.media, i.altText));
   const coverKey = format === "video" ? t.post.coverKey : null; // a cover is a video's; slides are their own pictures
   const ctx: PublishContext = {
+    targetId: t.id,
+    heldElsewhere: (id: string) => heldElsewhere(t.id, t.platform, id),
     account,
-    media: items[0],
+    media: items[0] ?? null,
     format,
     items,
     content: { title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags },
+    options: t.options,
     // 1083: Instagram and LinkedIn take the cover with the upload; YouTube and Facebook get it once live (SET_COVER).
     cover: coverKey && supportsCover(t.platform) && !COVER_AFTER_LIVE.includes(t.platform)
       ? { url: async () => absolute(await storage.signedUrl(coverKey, PUBLISH_URL_TTL_S)), bytes: () => readKey(coverKey) }
@@ -195,6 +214,9 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     simulate,
     attempt: t.attempts,
     resumeRef: t.uploadRef,
+    publishRequestedAt: t.publishRequestedAt,
+    // An automatic re-run after we asked to publish. A 429 is a refusal, so only another failure leaves it unknown.
+    publishUnconfirmed: !!t.publishRequestedAt && t.attempts > 0 && t.errorCode !== "RATE_LIMITED",
     checkpoint: async (ref: string) => {
       await db.postTarget.update({ where: { id: t.id }, data: { uploadRef: ref } });
     },
@@ -272,8 +294,12 @@ export async function firstComment({ targetId, platform, attempt = 0 }: JobPaylo
   const t = await db.postTarget.findUnique({ where: { id: targetId }, include: { socialAccount: true } });
   if (!t || t.firstCommentId || !t.firstComment?.trim() || t.platformStatus !== "published" || !t.platformPostId) return;
   const fail = (msg: string) => db.postTarget.update({ where: { id: t.id }, data: { firstCommentError: msg } });
+  const what = firstCommentIsReply(platform) ? "reply" : "comment";
   const acct = t.socialAccount;
-  if (!acct || acct.status !== "connected") return void (await fail("The account was disconnected before we could add the comment."));
+  if (!acct || acct.status !== "connected") return void (await fail(`The account was disconnected before we could add the ${what}.`));
+  // A reply stored before X and Threads were measured their own way can be over the limit; the platform would only refuse it.
+  const limit = FIRST_COMMENT_LIMIT[platform];
+  if (limit && firstCommentIsReply(platform) && platformLength(platform, t.firstComment.trim()) > limit) return void (await fail(firstCommentFailure(platform, "TOO_LONG")));
   try {
     const publisher = publisherForAccount(platform, acct);
     if (!publisher.postComment) return void (await fail("This platform doesn't let apps add comments."));
@@ -286,8 +312,20 @@ export async function firstComment({ targetId, platform, attempt = 0 }: JobPaylo
     // MEDIA_REJECTED here is usually "still processing": worth a few more tries, spaced out.
     const again = (pe.retryable || pe.code === "MEDIA_REJECTED") && attempt + 1 < FIRST_COMMENT_TRIES;
     if (again) return void (await enqueue("FIRST_COMMENT", { targetId, platform, attempt: attempt + 1 }, { delayMs: 15_000 * 2 ** attempt, jobId: `fc-${targetId}-${attempt + 1}` }));
-    await fail(pe.code === "AUTH_EXPIRED" ? "The account needs reconnecting, so the comment didn't go up." : pe.code === "FORBIDDEN" ? "The platform didn't allow the comment (comments may be off for this post)." : "The comment didn't go up. You can add it on the platform.");
+    await fail(firstCommentFailure(platform, pe.code));
   }
+}
+
+/** Plain words for a first comment that didn't go up. Threads: accounts connected before replies existed lack the permission. */
+export function firstCommentFailure(platform: Platform, code: string) {
+  const name = PLATFORM_META[platform].name;
+  const what = firstCommentIsReply(platform) ? "reply" : "comment";
+  if (code === "TOO_LONG") return `The ${what} was over ${name.endsWith("s") ? `${name}'` : `${name}'s`} limit, so it didn't go up. You can add it on ${name}.`;
+  if (code === "AUTH_EXPIRED") return `The account needs reconnecting, so the ${what} didn't go up.`;
+  if (code === "FORBIDDEN" && platform === "threads") return "Threads didn't allow the reply. Reconnect Threads so Outlly can reply, or check who can reply to this post.";
+  if (code === "FORBIDDEN") return `The platform didn't allow the ${what} (${what === "reply" ? "replies" : "comments"} may be off for this post).`;
+  if (code === "RATE_LIMITED") return `${name} asked us to slow down, so the ${what} didn't go up. You can add it on ${name}.`;
+  return `The ${what} didn't go up. You can add it on the platform.`;
 }
 
 export async function syncPost(postId: string) {
@@ -339,7 +377,11 @@ async function failTarget(targetId: string, postId: string, err: unknown) {
   await releaseXPost(targetId);
   if (pe.code === "AUTH_EXPIRED") {
     const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { socialAccountId: true } });
-    if (t?.socialAccountId) await db.socialAccount.update({ where: { id: t.socialAccountId }, data: { status: "needs_reconnect" } });
+    if (t?.socialAccountId) {
+      // R1433: a change from connected only, and only that change tells the webhooks (a second failed target sends nothing).
+      const moved = await db.socialAccount.updateMany({ where: { id: t.socialAccountId, status: "connected" }, data: { status: "needs_reconnect" } });
+      if (moved.count === 1) await import("../webhooks").then((w) => w.emitAccountDisconnected(t.socialAccountId!, "publish_auth_expired")).catch(() => {});
+    }
   }
   // R1407: the app behind the connection has no API credit (X pay-per-use). System Health raises it for the admins.
   if (pe.code === "OUT_OF_CREDITS") {
@@ -410,8 +452,9 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
   // Already handed to the platform on a previous run (and not a resumable session): don't upload twice.
   if (t.uploadRef && !t.uploadRef.startsWith("session:")) return void (await enqueue("SOCIAL_PUBLISH", data));
   // 1131: slides are checked against the format's rules (the same ones the composer shows), a video by its platform.
+  // R1425: a text post has no file, only its words against the platform's limit.
   const fmt = ctx.format ?? "video";
-  const issues = (fmt === "video" ? publisher.validateMedia(ctx.media) : formatIssues(publisher.platform, fmt, ctx.items ?? [ctx.media])).filter((i) => i.level === "error");
+  const issues = fmt === "text" ? textIssues(publisher.platform, t) : (fmt === "video" ? publisher.validateMedia(ctx.media!) : formatIssues(publisher.platform, fmt, ctx.items ?? [ctx.media!])).filter((i) => i.level === "error");
   if (issues.length) return failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", issues[0].message, issues.map((i) => i.message).join("\n"), false));
 
   if (!(await advance(t.id, t.postId, "uploading", { errorCode: null, errorMessage: null }))) return;
@@ -434,8 +477,16 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
   }
 }
 
-async function applyRemote(targetId: string, postId: string, r: RemoteState, data: JobPayloads["SOCIAL_UPLOAD"], poll: number, fromRef: string | null) {
+function textIssues(platform: Platform, t: { caption: string | null; description: string | null; hashtags: string | null }) {
+  if (!supportsFormat(platform, "text")) return [{ level: "error" as const, message: "Instagram, YouTube and TikTok need a photo or a video." }];
+  return copyLimitIssues({ platform, caption: t.caption, description: t.description, hashtags: t.hashtags }, "text").map((i) => ({ level: "error" as const, message: i.message }));
+}
+
+async function applyRemote(targetId: string, postId: string, r: RemoteState, data: JobPayloads["SOCIAL_UPLOAD"], poll: number, fromRef: string | null, byWords = false) {
   if (r.state === "published") {
+    // R1425: a text post's status check finds it by its words, which can be another destination's post.
+    if (byWords && (await heldElsewhere(targetId, data.platform, r.platformPostId)))
+      return failTarget(targetId, postId, new PublisherError("UNKNOWN", "Not confirmed", notConfirmed(PLATFORM_META[data.platform].name, data.platform === "facebook" ? "Page" : "profile").message, false));
     // The only path to "published": the platform confirmed it.
     return setTarget(targetId, postId, "published", { platformPostId: r.platformPostId, platformUrl: r.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
   }
@@ -457,16 +508,19 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
   if (!t.uploadRef) return failTarget(t.id, t.postId, new PublisherError("UNKNOWN", "Missing upload", "SOCIAL_PUBLISH ran without an upload reference.", false));
   // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
   if (!(await advance(t.id, t.postId, "processing"))) return;
+  const asked = t.publishRequestedAt ?? new Date();
   try {
     if (await reconciled(t, ctx, publisher)) return;
-    if (!t.publishRequestedAt) await db.postTarget.update({ where: { id: t.id }, data: { publishRequestedAt: new Date() } });
+    if (!t.publishRequestedAt) await db.postTarget.update({ where: { id: t.id }, data: { publishRequestedAt: asked } });
     const r = await publisher.publish(ctx, t.uploadRef);
-    await applyRemote(t.id, t.postId, r, data, 0, t.uploadRef);
+    await applyRemote(t.id, t.postId, r, data, 0, t.uploadRef, ctx.format === "text");
   } catch (e) {
     const pe = asPublisherError(e);
     if (pe.code === "DUPLICATE" && publisher.findExisting) {
-      const hit = await publisher.findExisting(ctx, { since: new Date(Date.now() - 24 * 3600_000), uploadRef: t.uploadRef }).catch(() => null);
-      if (hit) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
+      // R1425: words alone can match an older post of the creator's, so a text post only looks from its own request on.
+      const since = ctx.format === "text" ? new Date(asked.getTime() - 120_000) : new Date(Date.now() - 24 * 3600_000);
+      const hit = await publisher.findExisting(ctx, { since, uploadRef: t.uploadRef }).catch(() => null);
+      if (hit && !(await heldElsewhere(t.id, t.platform, hit.platformPostId))) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
     }
     await handleFailure("SOCIAL_PUBLISH", data, t.id, t.postId, t.attempts, pe);
   }
@@ -477,15 +531,26 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
  * post on the platform before asking again. Returns true when the target was settled from what we found.
  */
 async function reconciled(
-  t: { id: string; postId: string; uploadRef: string | null; publishRequestedAt: Date | null },
+  t: { id: string; postId: string; platform: string; uploadRef: string | null; publishRequestedAt: Date | null },
   ctx: PublishContext,
   publisher: { findExisting?: NonNullable<import("../social/types").SocialPublisher["findExisting"]> },
 ) {
   if (!t.publishRequestedAt || !publisher.findExisting) return false;
   const hit = await publisher.findExisting(ctx, { since: new Date(t.publishRequestedAt.getTime() - 120_000), uploadRef: t.uploadRef });
-  if (!hit) return false;
+  if (!hit || (await heldElsewhere(t.id, t.platform, hit.platformPostId))) return false;
   await setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
   return true;
+}
+
+/**
+ * R1425: a lookup by words can find a post another Outlly destination already holds (the same words sent twice to
+ * one account). That post is the other one's, so it never settles this one.
+ */
+async function heldElsewhere(targetId: string, platform: string, platformPostId: string) {
+  // Only this studio's own targets count: another studio's row with the same id says nothing about this account's post.
+  const own = await db.postTarget.findUnique({ where: { id: targetId }, select: { post: { select: { userId: true } } } });
+  if (!own) return false;
+  return !!(await db.postTarget.findFirst({ where: { platform, platformPostId, id: { not: targetId }, post: { userId: own.post.userId } }, select: { id: true } }));
 }
 
 /** Status-check backoff: 3 s growing to 30 s, at least the platform's wait. Without Redis no timer outlives
@@ -502,7 +567,7 @@ async function socialStatus(data: JobPayloads["SOCIAL_STATUS_CHECK"]) {
   if (!t.uploadRef || t.platformStatus === "published") return;
   try {
     const r = await publisher.getStatus(ctx, t.uploadRef);
-    await applyRemote(t.id, t.postId, r, data, data.poll, t.uploadRef);
+    await applyRemote(t.id, t.postId, r, data, data.poll, t.uploadRef, ctx.format === "text");
   } catch (e) {
     if (e instanceof PublisherError && e.retryable && data.poll < MAX_STATUS_POLLS)
       return void (await enqueue("SOCIAL_STATUS_CHECK", { ...data, poll: data.poll + 1 }, { delayMs: statusDelay(data.poll, e.retryAfterMs) }));
@@ -629,6 +694,8 @@ export async function requeueStuckTargets(olderThanMs = QUEUED_STALE_MS, now = D
 async function tokenRefresh({ accountId }: { accountId: string }) {
   const a = await db.socialAccount.findUnique({ where: { id: accountId } });
   if (!a || a.status !== "connected" || !isPlatform(a.platform)) return;
+  // R1426/R1427: a switched-off platform is left alone, so a refusal can't mark the account needs_reconnect.
+  if (!(await credentialPlatformUsable(a.platform, a.userId))) return;
   // A permanent refusal marks the account needs_reconnect inside freshAccount; a transient one waits for the next window.
   await freshAccount(a, REFRESH_WINDOW_MS).catch((e) => console.warn("[TOKEN_REFRESH]", a.id, asPublisherError(e).code));
 }

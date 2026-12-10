@@ -13,7 +13,7 @@ export const GET = route(
     const at = new Date(raw);
     if (!raw || !Number.isFinite(at.getTime())) throw new HttpError(400, "Pick a date and time.", "VALIDATION");
     const r = await checkPostSchedule(user.id, params.id, at);
-    return json({ ok: r.issues.length === 0, issues: r.issues, conflicts: r.conflicts });
+    return json({ ok: r.issues.length === 0, issues: r.issues, conflicts: r.conflicts, warnings: r.warnings });
   },
   { limit: [120, 60_000] },
 );

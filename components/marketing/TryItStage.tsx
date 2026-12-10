@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ChevronRight } from "lucide-react";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
+import { PLATFORM_META, platformCut, platformLength, type Platform } from "@/lib/domain";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { Icon3D, type IconName } from "@/components/brand/Icon3D";
 import gsap from "gsap";
@@ -94,7 +94,7 @@ function draft(topic: string): Drafts {
   return {
     instagram: `${cap(t)}.`.slice(0, LIMIT.instagram),
     youtube: titleCase(t).slice(0, LIMIT.youtube),
-    x: `${cap(t)}.`.slice(0, LIMIT.x),
+    x: platformCut("x", `${cap(t)}.`, LIMIT.x),
   };
 }
 
@@ -412,7 +412,7 @@ function OutCard({ k, text, p, rm, pending }: { k: Key; text: string; p: number;
       </div>
       <p className="try-count mt-4">
         <span className="sr-only">Characters: </span>
-        {shown.length.toLocaleString("en-US")} / {limit.toLocaleString("en-US")}
+        {(k === "x" ? platformLength("x", shown) : shown.length).toLocaleString("en-US")} / {limit.toLocaleString("en-US")}
       </p>
     </article>
   );

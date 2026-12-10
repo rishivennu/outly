@@ -12,7 +12,7 @@ import { CrawlerSwitch, GscRefreshButton, IndexNowButton } from "./SeoActions";
 import { DeleteRunButton, RecordRunButton } from "./VisibilityLog";
 
 const LINK = "underline-offset-4 hover:underline";
-const BTN = "inline-flex h-9 items-center rounded-full px-3.5 text-[13px] border border-border/60 hover:bg-secondary";
+const BTN = "inline-flex h-9 touch:h-11 items-center rounded-full px-3.5 text-[13px] border border-border/60 hover:bg-secondary";
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
 const n = (v: number) => Math.round(v).toLocaleString("en-IN");
 

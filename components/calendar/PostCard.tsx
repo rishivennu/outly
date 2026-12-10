@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { CalendarClock } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { PLATFORM_META } from "@/lib/domain";
 import { DISPLAY_LABEL, type DisplayStatus } from "@/lib/posts/attention";
@@ -89,8 +90,12 @@ function PostCardImpl(props: Props) {
           className="group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl bg-card/60 p-2.5 text-left hairline transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="relative aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-xl bg-secondary hairline">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {p.media.thumbnailUrl && <img src={p.media.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
+            {p.format === "text" ? (
+              <TextTile text={postText(p)} className="absolute inset-0" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              p.media?.thumbnailUrl && <img src={p.media.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
+            )}
           </span>
           <span className="min-w-0 flex-1 space-y-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -128,7 +133,9 @@ function PostCardImpl(props: Props) {
     );
   }
 
-  const caption = captionOf(p);
+  const text = p.format === "text";
+  // R1425: a text post's tile already shows its words, so the caption line under the title would repeat them.
+  const caption = text ? "" : captionOf(p);
   return (
     <Draggable {...props}>
       <motion.button
@@ -136,12 +143,16 @@ function PostCardImpl(props: Props) {
         type="button"
         onClick={() => onOpen(p)}
         whileHover={{ y: -2, rotate: -0.6 }}
-        className={cn("group relative block aspect-[4/5] w-full overflow-hidden rounded-2xl text-left hairline md:aspect-[3/4]", p.status === "published" && "opacity-75 [@media(hover:hover)]:hover:opacity-100")}
+        className={cn("group relative block aspect-[4/5] w-full overflow-hidden rounded-2xl text-left hairline md:aspect-[3/4]", text && "bg-muted", p.status === "published" && "opacity-75 [@media(hover:hover)]:hover:opacity-100")}
         aria-label={label}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {p.media.thumbnailUrl && <img src={p.media.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none" />}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/40" />
+        {text ? (
+          <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-8" />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          p.media?.thumbnailUrl && <img src={p.media.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 [@media(hover:hover)]:group-hover:scale-105 motion-reduce:transition-none" />
+        )}
+        <div className={cn("absolute inset-0 bg-gradient-to-t", text ? "from-black/90 via-black/25 to-transparent" : "from-black/90 via-black/20 to-black/40")} />
         {time && <span className="tabular-nums absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur">{time}</span>}
         <div className="absolute inset-x-0 bottom-0 p-2.5 text-white">
           <p className="line-clamp-2 text-[13px] font-semibold leading-tight">{titleOf(p)}</p>

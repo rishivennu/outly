@@ -9,7 +9,8 @@ moment it matters.
 |---|---|---|
 | Subtitles | Subtitles are made in the browser by the caption editor, which listens to the video. There is no server-side transcription | The step hands off with a link to Create's caption editor |
 | Thumbnails or any generated image | Outlly does not generate images | The cover picker in Create |
-| Text-only posts | Outlly posts need a photo or a video | The step is blocked with that reason |
+| Text-only posts | The agent prepares posts from a photo or a video in the library | The step is blocked with that reason; text posts are written in New post |
+| Anything on Bluesky or Telegram | The agent was built before Outlly added them | Not offered while they are switched off; when on, every capability shows as not available, and posts go out from New post |
 | Reading or replying to Facebook, TikTok or LinkedIn comments | Those integrations do not include comments | The capability shows as not available and names the app to use |
 | Direct messages anywhere except Instagram and Facebook | The other platforms' messages are not part of Outlly | Not available, with the reason |
 | Posting from a link or a URL | The agent works with files already in the creator's library | It asks for a file |

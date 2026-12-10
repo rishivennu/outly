@@ -16,8 +16,10 @@ const TOOLS: { name: string; what: string }[] = [
   { name: "list_media", what: "Videos and images in your library, newest first." },
   { name: "list_posts", what: "Your posts with their status, time and captions." },
   { name: "get_post", what: "One post in full, with each platform's link or error." },
-  { name: "create_post", what: "Make a draft, or book it for a time you agree on." },
+  { name: "create_post", what: "Make a draft or a text post, or book it for a time you agree on." },
   { name: "cancel_post", what: "Take a booked post off the schedule, or stop a send." },
+  { name: "start_upload", what: "Start sending a video file to your library." },
+  { name: "finish_upload", what: "Finish an upload and see when the file is ready." },
   { name: "next_queue_slot", what: "The earliest open time in your posting queue." },
 ];
 

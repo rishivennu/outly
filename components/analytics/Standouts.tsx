@@ -26,7 +26,7 @@ export function Standouts({ posts, avgViews }: { posts: StandoutPost[]; avgViews
   const ranks = useMemo(() => ranksFor(platforms), [platforms]);
   const shown = useMemo(() => rankStandouts(only ? posts.filter((p) => p.platform === only) : posts, ranks.some((r) => r.k === by) ? by : "views").slice(0, 10), [posts, only, by, ranks]);
   if (!posts.length) return null;
-  const pill = "relative h-9 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  const pill = "relative h-9 touch:h-11 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
   return (
     <section aria-labelledby="standouts" className="glass mt-3 rounded-[28px] p-5 sm:p-6">

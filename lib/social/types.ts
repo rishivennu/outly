@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import type { ErrorCode, Platform } from "../domain";
 import type { PostFormat } from "../formats";
+import type { YtVisibility } from "../target-options";
 
 export interface OAuthStart {
   url: string;
@@ -67,13 +69,15 @@ export interface TargetContent {
 
 export interface PublishContext {
   account: AccountContext;
-  /** The post's main media: the video, or the first slide of a photo, carousel or story post. */
-  media: MediaContext;
-  /** 1131: video (default) | photo | carousel | story. */
+  /** The post's main media: the video, or the first slide of a photo, carousel or story post. Null for a text post (R1425). */
+  media: MediaContext | null;
+  /** 1131: video (default) | photo | carousel | story | text (R1425). */
   format?: PostFormat;
-  /** 1131: every slide in order (items[0] is `media`). One item for video posts. */
+  /** 1131: every slide in order (items[0] is `media`). One item for video posts, none for a text post. */
   items?: MediaContext[];
   content: TargetContent;
+  /** R1438: PostTarget.options as stored (compact JSON or null); a publisher reads it with readOptions. */
+  options?: string | null;
   /** Mock-only knob to rehearse failure UX. Real publishers ignore it. */
   simulate?: SimulationMode;
   attempt: number;
@@ -81,6 +85,13 @@ export interface PublishContext {
   checkpoint?: (ref: string) => Promise<void>;
   /** Handle saved by a previous checkpoint, if any. */
   resumeRef?: string | null;
+  /** R1425: when Outlly first asked the platform to publish this destination, if it has. */
+  publishRequestedAt?: Date | null;
+  /**
+   * R1425: an earlier automatic run asked the platform to publish and never heard back (the request may have gone
+   * out). A publisher that can't look the post up must not send it again; it fails with notConfirmed instead.
+   */
+  publishUnconfirmed?: boolean;
   /**
    * 1083: the creator's own cover image (one JPEG), set only when this platform takes it with the upload
    * (Instagram cover_url, LinkedIn thumbnail). YouTube and Facebook take it after the post is live (setCover).
@@ -88,6 +99,13 @@ export interface PublishContext {
   cover?: CoverContext | null;
   /** Record what happened to the cover: null = it went on, a string = why it didn't. Never fails the post. */
   noteCover?: (error: string | null) => Promise<void>;
+  /** R1426 S2: the destination (PostTarget id), for a publisher that derives an idempotent key from it (Bluesky). */
+  targetId?: string;
+  /**
+   * R1426 re-review 2: true when another destination (PostTarget) already holds this platform post id. A publisher
+   * that finds a post by its content asks before taking it, so two destinations never settle on one post.
+   */
+  heldElsewhere?: (platformPostId: string) => Promise<boolean>;
 }
 
 export interface CoverContext {
@@ -186,7 +204,7 @@ export interface SocialPublisher {
   getStatus(ctx: PublishContext, ref: string): Promise<RemoteState>;
   delete(account: AccountContext, platformPostId: string): Promise<void>;
   /** Hide without deleting (YouTube: private) or show again. Optional: only platforms whose API allows it. */
-  setVisibility?(account: AccountContext, platformPostId: string, visible: boolean): Promise<void>;
+  setVisibility?(account: AccountContext, platformPostId: string, visible: boolean, shown?: YtVisibility): Promise<void>;
   /**
    * 1142: is this post still on the platform? Only where the API can't delete (Instagram): the creator deletes it
    * in the app, and Outlly checks it is really gone before it records "deleted". False = gone; throws when unsure.
@@ -200,10 +218,38 @@ export interface SocialPublisher {
   /** Comments on a published post, newest first. Optional: a platform without the permission simply omits it. */
   listComments?(target: CommentTarget, account: AccountContext): Promise<PlatformComment[]>;
   replyToComment?(account: AccountContext, commentId: string, text: string): Promise<PlatformComment>;
-  /** The creator's own first comment on their just-published post (a reply to it on X). */
+  /** The creator's own first comment on their just-published post (a reply to it on X and Threads). */
   postComment?(account: AccountContext, platformPostId: string, text: string): Promise<{ id: string }>;
   /** 1083: set the creator's cover image on a post that is already up (YouTube thumbnails.set, Facebook thumbnails). */
   setCover?(account: AccountContext, platformPostId: string, jpeg: Buffer): Promise<void>;
+}
+
+/** R1425: the post's one file, for a step that needs it. A text post has none, and these places can't take one. */
+export function mainMedia(ctx: PublishContext): MediaContext {
+  if (!ctx.media) throw new PublisherError("MEDIA_REJECTED", "No photo or video", "Instagram, YouTube and TikTok need a photo or a video.", false);
+  return ctx.media;
+}
+
+/** A post we may have made but can't prove: the creator looks before sending it again. Never a resend. */
+export const notConfirmed = (name: string, where = "profile"): Extract<RemoteState, { state: "failed" }> => ({
+  state: "failed",
+  code: "UNKNOWN",
+  message: `${name} didn't confirm the post. Check your ${where} before you send it again.`,
+});
+
+/** R1425: a text post's upload ref. Nothing goes up before the post itself, so it is made here, without a call. */
+export const textRef = (prefix: string, text: string) => `${prefix}${createHash("sha1").update(text).digest("hex").slice(0, 16)}`;
+
+/** R1425: how far back a text lookup reaches: from just before the first publish request, never earlier posts. */
+export const textSince = (ctx: Pick<PublishContext, "publishRequestedAt">, now = Date.now()) => new Date((ctx.publishRequestedAt?.getTime() ?? now) - 120_000);
+
+/**
+ * R1425: the same words, as a platform hands them back. X wraps every link in t.co and escapes &, < and >, so links
+ * compare as one token and spacing is ignored.
+ */
+export function sameText(sent: string, found: string | null | undefined) {
+  const norm = (s: string) => s.normalize("NFC").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/https?:\/\/\S+/g, "<link>").replace(/\s+/g, " ").trim();
+  return !!found && norm(sent) === norm(found);
 }
 
 /** fetch() itself failing (DNS, reset, timeout) means we don't know what the platform did. */
@@ -219,10 +265,14 @@ export async function httpFailure(res: Response, what: string): Promise<Publishe
   const body = await res.text().catch(() => "");
   const technical = `${what}: HTTP ${res.status} ${res.statusText}\n${body.slice(0, 2000)}`;
   if (res.status === 403 && /duplicate/i.test(body)) return new PublisherError("DUPLICATE", "Already posted", technical, false);
+  const meta = /fbtrace_id|"type"\s*:\s*"(OAuthException|GraphMethodException)"/.test(body); // X reuses small codes (32 = bad auth)
+  // R1425: Graph API code 506 "Duplicate Post": the Page's last post has the same words (it answers HTTP 400).
+  if (meta && /"code"\s*:\s*506\b/.test(body)) return new PublisherError("DUPLICATE", "Already posted", technical, false);
+  // R1425: LinkedIn answers a repeat with 422 "Content is a duplicate of {share or UGC URN}".
+  if (res.status === 422 && /content is a duplicate of/i.test(body)) return new PublisherError("DUPLICATE", "Already posted", technical, false);
   // Meta throttles with HTTP 400 (or 403) and an error code, not 429: 4 app, 17 user, 32 page, 613 call-rate,
   // 80001-80014 business use case. Without this they fell through to "Media rejected" and failed for good,
   // and (body type "OAuthException") a 403 one even flagged the account for reconnection. So: before the 401/403 rules.
-  const meta = /fbtrace_id|"type"\s*:\s*"(OAuthException|GraphMethodException)"/.test(body); // X reuses small codes (32 = bad auth)
   if ((res.status === 400 || res.status === 403) && meta && /"code"\s*:\s*(4|17|32|613|8000[1-9]|8001[0-4])\b/.test(body))
     return withWait(new PublisherError("RATE_LIMITED", "Rate limited", technical), res);
   // Meta marks a temporary fault on its side with is_transient (often code 1 or 2 on a 400/500).

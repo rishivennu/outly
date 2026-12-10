@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, MessageSquareWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { TextTile, postText } from "@/components/shared/TextTile";
 import { api, ApiError } from "@/lib/client/api";
 import { PLATFORM_META } from "@/lib/domain";
 import type { ReviewPackage, ReviewView } from "@/lib/review";
@@ -17,6 +18,8 @@ export function ReviewPage({ token, data }: { token: string; data: ReviewPackage
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const open = review.status === "pending" && !review.expired;
+  const text = data.post.format === "text";
+  const media = data.post.media ?? null;
 
   const decide = async (decision: "approved" | "changes_requested") => {
     setError(null);
@@ -45,12 +48,14 @@ export function ReviewPage({ token, data }: { token: string; data: ReviewPackage
       </p>
 
       <div className="mt-8 flex flex-col gap-6 sm:flex-row">
-        <div className="relative aspect-[9/16] w-full max-w-[220px] shrink-0 overflow-hidden rounded-3xl bg-secondary hairline">
-          {data.post.media.url && data.post.media.kind !== "image" ? (
-            <video src={data.post.media.url} poster={data.post.media.thumbnailUrl ?? undefined} controls playsInline preload="metadata" className="h-full w-full object-cover" />
-          ) : data.post.media.thumbnailUrl ? (
+        <div className={`relative w-full max-w-[220px] shrink-0 overflow-hidden rounded-3xl bg-secondary hairline ${text ? "aspect-square" : "aspect-[9/16]"}`}>
+          {text ? (
+            <TextTile text={postText(data.post)} className="absolute inset-0" />
+          ) : media?.url && media.kind !== "image" ? (
+            <video src={media.url} poster={media.thumbnailUrl ?? undefined} controls playsInline preload="metadata" className="h-full w-full object-cover" />
+          ) : media?.thumbnailUrl ? (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={data.post.media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />
+            <img src={media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />
           ) : (
             <p className="grid h-full place-items-center p-4 text-center text-xs text-muted-foreground">The video preview isn&apos;t available on this link.</p>
           )}
@@ -60,7 +65,7 @@ export function ReviewPage({ token, data }: { token: string; data: ReviewPackage
             <li key={t.id} className="rounded-2xl bg-secondary/50 p-4">
               <p className="flex items-center gap-2 text-sm font-medium">
                 <PlatformOrb platform={t.platform} size={26} />
-                {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{PLATFORM_META[t.platform].format}</span>
+                {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{text ? "Text post" : PLATFORM_META[t.platform].format}</span>
               </p>
               {t.title && <p className="mt-2 text-sm font-semibold">{t.title}</p>}
               {(t.caption || t.description) && <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{t.caption ?? t.description}</p>}

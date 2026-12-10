@@ -2,8 +2,8 @@
 /* Ported from EasyUI (https://easyui.site), MIT License, Copyright (c) 2026 Suraj Maurya.
    Adapted for Outlly in R1288: Outlly tokens, imports and formatting. */
 
-import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { animate, motion, useMotionValue, useReducedMotion, useTransform } from "framer-motion";
 import { clamp, cx, defaultFormat, focus, muted, Tooltip, useDismissOutside, useElementWidth } from "@/components/ui/easy/lib/chart-primitives";
 import { pctText } from "@/components/ui/easy/lib/dashboard-chart-utils";
 
@@ -46,6 +46,20 @@ export function funnelSummary(stages: FunnelStage[]) {
   let worst = 0;
   for (let i = 0; i < n - 1; i++) if (funnelDrop(stages, i) > funnelDrop(stages, worst)) worst = i;
   return { conv: (stages[n - 1].value / top) * 100, worst, dropPct: funnelDrop(stages, worst) };
+}
+
+/** R1437: a spring leaving 0 can step a hair below it (-3.6e-15) and SVG rejects a negative width, so the drawn width is clamped at 0. */
+type BarSpring = { type?: "spring"; duration: number; bounce?: number; delay?: number };
+function FunnelBar({ x, y, width, height, fill, from, transition }: { x: number; y: number; width: number; height: number; fill: string; from: { x: number; width: number } | false; transition: BarSpring }) {
+  const w = useMotionValue(from ? from.width : width);
+  const drawn = useTransform(w, (v) => Math.max(0, v));
+  const spring = useRef(transition);
+  spring.current = transition;
+  useEffect(() => {
+    const run = animate(w, width, spring.current);
+    return () => run.stop();
+  }, [w, width]);
+  return <motion.rect y={y} height={height} rx={9} fill={fill} width={drawn} initial={from ? { x: from.x } : false} animate={{ x }} transition={transition} />;
 }
 
 export function FunnelChart({ stages, formatValue = defaultFormat, showSummary = true, unit = "People", animated = true, ariaLabel, className = "" }: FunnelChartProps) {
@@ -146,13 +160,13 @@ export function FunnelChart({ stages, formatValue = defaultFormat, showSummary =
                   {formatValue(s.value)}
                   {width >= 300 && <tspan className="fill-foreground/60"> · {pctText(pct(i))}</tspan>}
                 </text>
-                <motion.rect
+                <FunnelBar
                   y={y + F.text}
                   height={F.bar}
-                  rx={9}
                   fill={color(i)}
-                  initial={anim ? { x: width / 2, width: 0 } : false}
-                  animate={{ x: bx(i), width: w(i) }}
+                  from={anim ? { x: width / 2, width: 0 } : false}
+                  x={bx(i)}
+                  width={w(i)}
                   transition={anim ? { type: "spring", duration: 0.9, bounce: 0, delay: i * 0.09 } : spring}
                 />
               </g>

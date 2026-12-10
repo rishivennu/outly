@@ -47,7 +47,7 @@ export function WorkspaceSwitcher({ list, canSwitch }: { list: Space[]; canSwitc
         disabled={busy}
         aria-describedby="ws-note"
         onChange={(e) => void pick(e.target.value)}
-        className="h-9 min-w-0 max-w-[min(18rem,60vw)] rounded-full bg-background px-3 text-[14px] font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+        className="h-9 touch:h-11 min-w-0 max-w-[min(18rem,60vw)] rounded-full bg-background px-3 text-[14px] font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
       >
         <option value="">All workspaces</option>
         {options.map((w) => (

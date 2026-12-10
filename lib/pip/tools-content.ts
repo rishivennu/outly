@@ -79,7 +79,7 @@ export async function posts(ctx: PipCtx, a: PipArgs, range: DateRange | null, pe
     r.rows.push({
       id: p.id,
       cells: {
-        title: short(p.title || p.hook || p.story || p.media.originalFilename || "Untitled"),
+        title: short(p.title || p.hook || p.story || p.media?.originalFilename || "Untitled"),
         status: cap(p.status),
         where: [...new Set(targets.map((t) => pname(t.platform)))].join(", ") || "Not picked",
         date: day(when, ctx.tz),

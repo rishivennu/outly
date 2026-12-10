@@ -1,8 +1,10 @@
 /**
  * The pure half of draft sync (lib/client/draft-sync.ts): the status a draft shows, the request it sends,
  * how an error is treated, the retry timing and the single-flight runner. No React, no IndexedDB, no fetch,
- * so every rule here is tested directly (tests/p2-offline-core.test.ts).
+ * so every rule here is tested directly (tests/p2-offline-core.test.ts). Imports only lib/domain (field labels).
  */
+import { firstCommentLabel } from "@/lib/domain";
+import { compactOptions, hasOptions, optionLabels } from "../target-options";
 
 export type SyncStatus = "online" | "offline" | "saving" | "waiting" | "synced" | "failed" | "conflict";
 
@@ -109,6 +111,8 @@ export interface ServerTarget {
   description?: string | null;
   hashtags?: string | null;
   firstComment?: string | null;
+  /** R1438: the stored options column (compact JSON) from the server, the object the editor holds locally. */
+  options?: string | Record<string, unknown> | null;
   enabled?: boolean;
 }
 export interface ServerDraft {
@@ -179,7 +183,11 @@ export function diffDrafts(local: LocalDraft, server: ServerDraft, names: (platf
     if (!a) continue;
     for (const [k, label] of TARGET) {
       if (a[k] === undefined) continue;
-      if (!same(a[k], b[k])) out.push({ key: `${p}.${k}`, label: `${names(p)} ${label.toLowerCase()}`, platform: p, mine: text(a[k]), theirs: text(b[k]) });
+      if (!same(a[k], b[k])) out.push({ key: `${p}.${k}`, label: `${names(p)} ${(k === "firstComment" ? firstCommentLabel(p) : label).toLowerCase()}`, platform: p, mine: text(a[k]), theirs: text(b[k]) });
+    }
+    if (a.options !== undefined && hasOptions(p) && JSON.stringify(compactOptions(p, a.options)) !== JSON.stringify(compactOptions(p, b.options))) {
+      const words = (o: unknown) => optionLabels(p, o).join(", ") || "Usual settings";
+      out.push({ key: `${p}.options`, label: `${names(p)} settings`, platform: p, mine: words(a.options), theirs: words(b.options) });
     }
   }
   return out;

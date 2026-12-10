@@ -5,6 +5,7 @@ import { CalendarClock } from "lucide-react";
 import { fmt } from "@/components/shell/UserContext";
 import { api } from "@/lib/client/api";
 import { LOOKAHEAD_DAYS } from "@/lib/slots";
+import type { QueueBooking } from "@/lib/slots-server";
 import { cn } from "@/lib/utils";
 
 type Answer = { at: string | null; slots: number; timezone: string };
@@ -19,6 +20,15 @@ const FOCUS_GAP_MS = 15_000;
 
 /** True when a shown slot can still be offered at `now`. */
 export const offerable = (at: string | null, now = Date.now()) => !at || new Date(at).getTime() - now >= MIN_OFFER_MS;
+
+/** "Thu, Dec 10, 9:00 AM" in the studio's zone. */
+export const slotWhen = (at: Date | string, tz: string) => `${fmt(at, tz, { weekday: "short", month: "short", day: "numeric" })}, ${fmt(at, tz, { hour: "numeric", minute: "2-digit" })}`;
+
+/** R1431: the time being booked is still the slot this button handed over, so the save asks the server to queue it. */
+export const pickedFromQueue = (picked: number | null, when: Date) => picked !== null && Math.abs(picked - when.getTime()) < 60_000;
+
+/** R1431: the launch answer's `queue` when the slot shown was taken (moved) and the post went to `at`. */
+export const queueMovedLine = (q: QueueBooking) => `That time was just taken. Queued for ${slotWhen(q.at, q.timezone)} instead.`;
 
 /**
  * R1421: books the earliest free queue slot. Self-contained: it asks /api/queue/next and hands the time to onPick.
@@ -97,7 +107,7 @@ export function NextSlotButton({ onPick, value, exclude, className }: { onPick: 
       <CalendarClock className="h-4 w-4" aria-hidden="true" />
       Next queue slot
       <span className={cn("font-normal", on ? "text-background/80" : "text-muted-foreground")}>
-        {fmt(at, state.timezone, { weekday: "short", month: "short", day: "numeric" })}, {fmt(at, state.timezone, { hour: "numeric", minute: "2-digit" })}
+        {slotWhen(at, state.timezone)}
       </span>
     </button>
   );

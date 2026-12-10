@@ -54,7 +54,8 @@ describe("pure helpers", () => {
     expect(ents.parseFeatures("all")).toBe("all");
     expect(ents.parseFeatures("translation,bogus,captions")).toEqual(["captions", "translation"]);
     expect(ents.serializeFeatures(["translation", "captions"])).toBe("captions,translation");
-    expect(ents.serializeFeatures(["captions", "transcription", "translation", "rewrite", "content", "other", "intelligence_wording"])).toBe("all");
+    expect(ents.serializeFeatures(["captions", "transcription", "translation", "rewrite", "content", "other", "intelligence_wording", "agent"])).toBe("all"); // R1410 added "agent"
+    expect(ents.serializeFeatures(["captions", "transcription", "translation", "rewrite", "content", "other", "intelligence_wording"])).not.toBe("all"); // one short of every feature is a list
     expect(ents.covers("all", "content")).toBe(true);
     expect(ents.covers(["content"], "content")).toBe(true);
     expect(ents.covers(["content"], "captions")).toBe(false);

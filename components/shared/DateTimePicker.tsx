@@ -135,7 +135,7 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
         {quick.map((q) => {
           const on = vKey === q.key && v.h === q.h && v.min === q.m;
           return (
-            <button key={q.label} type="button" onClick={() => set(q.key, q.h, q.m)} aria-pressed={on} className={cn("gchip h-9 rounded-full px-3.5 text-[13px] font-medium transition", on ? "lime-bg font-semibold shadow-[inset_0_1px_0_hsl(0_0%_100%/0.45),0_6px_16px_-8px_hsl(var(--lime)/0.75)]" : "bg-secondary text-foreground/85 hover:bg-secondary/70 hairline")}>
+            <button key={q.label} type="button" onClick={() => set(q.key, q.h, q.m)} aria-pressed={on} className={cn("gchip h-9 rounded-full px-3.5 text-[13px] font-medium transition touch:h-11", on ? "lime-bg font-semibold shadow-[inset_0_1px_0_hsl(0_0%_100%/0.45),0_6px_16px_-8px_hsl(var(--lime)/0.75)]" : "bg-secondary text-foreground/85 hover:bg-secondary/70 hairline")}>
               {q.label}
             </button>
           );
@@ -196,7 +196,7 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
         </div>
         <label className="mt-3 flex items-center gap-3 text-[13px] text-muted-foreground">
           Exact time
-          <input type="time" value={`${String(v.h).padStart(2, "0")}:${String(v.min).padStart(2, "0")}`} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); if (!isNaN(h)) set(vKey, h, m); }} className="h-10 rounded-xl bg-secondary px-3 text-foreground hairline" />
+          <input type="time" value={`${String(v.h).padStart(2, "0")}:${String(v.min).padStart(2, "0")}`} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); if (!isNaN(h)) set(vKey, h, m); }} className="h-10 touch:h-11 rounded-xl bg-secondary px-3 text-foreground hairline" />
         </label>
         {elsewhere && (
           <p className="mt-2 text-[12px] text-muted-foreground">

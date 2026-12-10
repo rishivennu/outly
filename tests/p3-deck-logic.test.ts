@@ -36,11 +36,11 @@ describe("supported fields per platform", () => {
     expect(f).toMatchObject({ title: null, hashtags: false, body: { label: "Post", limit: 280 } });
     expect(f.firstComment?.label).toBe("First reply");
   });
-  test("LinkedIn and Facebook get the title their publishers send; TikTok and Threads do not; no first comment for them", () => {
+  test("LinkedIn and Facebook get the title their publishers send; TikTok and Threads do not; no first comment for TikTok, Facebook, LinkedIn", () => {
     expect(fieldsFor("linkedin").title).toMatchObject({ limit: 200, required: false });
     expect(fieldsFor("facebook").title).toMatchObject({ limit: null, required: false });
     for (const p of ["tiktok", "threads"] as const) expect(fieldsFor(p).title).toBeNull();
-    for (const p of ["tiktok", "threads", "facebook", "linkedin"] as const) expect(fieldsFor(p).firstComment).toBeNull();
+    for (const p of ["tiktok", "facebook", "linkedin"] as const) expect(fieldsFor(p).firstComment).toBeNull();
     const li = readFileSync(new URL("../lib/social/linkedin.ts", import.meta.url), "utf8");
     const fb = readFileSync(new URL("../lib/social/facebook.ts", import.meta.url), "utf8");
     expect(li).toContain("ctx.content.title");
@@ -115,7 +115,8 @@ describe("suggestions", () => {
     const changes = proposalChanges("youtube", before, { patch: { title: "New title", description: "Old desc", caption: "ignored on YouTube", firstComment: "Pinned" }, why: "Searchable" });
     expect(changes.map((c) => c.key)).toEqual(["title", "firstComment"]);
     expect(changes[0]).toMatchObject({ label: "Title", before: "Old title", after: "New title" });
-    expect(proposalChanges("threads", draft(), { patch: { title: "No titles on Threads", firstComment: "nope" }, why: "" })).toHaveLength(0);
+    expect(proposalChanges("tiktok", draft(), { patch: { title: "No titles on TikTok", firstComment: "nope" }, why: "" })).toHaveLength(0);
+    expect(proposalChanges("threads", draft(), { patch: { title: "No titles on Threads", firstComment: "Link here" }, why: "" }).map((c) => [c.key, c.label])).toEqual([["firstComment", "First reply"]]);
   });
   test("accept keeps the old values for revert, and revert puts every one back", () => {
     const proposal = { patch: { title: "New title", description: "New desc" }, why: "Clearer" };

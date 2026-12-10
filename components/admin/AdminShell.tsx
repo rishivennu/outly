@@ -226,7 +226,7 @@ function Footer({ admin, path, onNavigate, slim = false, onDock }: { admin: { na
         <ThemeToggle compact plain />
         {dockBtn}
         <Tooltip text="View the site" side="top" className="ml-auto flex">
-          <Link href="/" aria-label="View the site" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground">
+          <Link href="/" aria-label="View the site" className="inline-flex h-9 w-9 shrink-0 touch:h-11 touch:w-11 items-center justify-center rounded-full text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground">
             <Globe className="h-4 w-4" aria-hidden />
           </Link>
         </Tooltip>

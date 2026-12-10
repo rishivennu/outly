@@ -19,7 +19,7 @@ const PHOTO_LABELS = { close: "Close photo", prev: "Previous photo", next: "Next
 type T = { avatar?: string | null; id: string; ref: string; subject: string; status: string; priority: string; email: string; name: string | null; source: string; createdAt: string };
 type M = { id: string; author: string; authorName: string | null; body: string; createdAt: string };
 
-const sel = "h-9 rounded-full bg-secondary/60 px-3 text-[13px] font-semibold border border-border/60";
+const sel = "h-9 touch:h-11 rounded-full bg-secondary/60 px-3 text-[13px] font-semibold border border-border/60";
 
 export function TicketThread({ ticket, messages: initial }: { ticket: T; messages: M[] }) {
   const [t, setT] = useState(ticket);

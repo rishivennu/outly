@@ -20,7 +20,7 @@ export function ContrastToggle({ className, label = true }: { className?: string
     }
   };
   return (
-    <button type="button" role="switch" aria-checked={on} onClick={toggle} title="High contrast" aria-label={label ? undefined : "High contrast"} className={cn("inline-flex h-10 items-center gap-2 rounded-full px-3 text-[13px] transition-colors", on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-secondary hover:text-foreground", className)}>
+    <button type="button" role="switch" aria-checked={on} onClick={toggle} title="High contrast" aria-label={label ? undefined : "High contrast"} className={cn("inline-flex h-10 items-center gap-2 rounded-full px-3 text-[13px] transition-colors touch:h-11", on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-secondary hover:text-foreground", className)}>
       <Contrast className="h-4 w-4" aria-hidden />
       {label && <span>High contrast</span>}
     </button>

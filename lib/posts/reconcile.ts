@@ -7,6 +7,7 @@ import { invalidateDashboards } from "../live";
 import { invalidateComments } from "../inbox";
 import { snapshotTarget, targetInsights } from "../insights/post";
 import { publisherForAccount } from "../social/registry";
+import { credentialPlatformUsable } from "../social/keys";
 import { asPublisherError } from "../social/types";
 import { CONFIRM_MS, nextVerify, type VerifyOutcome } from "./lifecycle";
 
@@ -38,13 +39,15 @@ export interface ReconcileSummary {
   cooldownMs?: number;
 }
 
-const WITH_INSIGHTS: readonly string[] = ["instagram", "youtube", "facebook", "threads", "tiktok"];
+const WITH_INSIGHTS: readonly string[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky"];
 
 async function ask(t: Row): Promise<VerifyOutcome> {
   if (t.practice) return "unsupported";
   if (!isPlatform(t.platform) || !t.platformPostId) return "unsupported";
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") return "unavailable";
+  // R1426/R1427: switched off: not asked, and nothing is recorded ("unavailable" would note NOT_CONNECTED).
+  if (!(await credentialPlatformUsable(t.platform, acct.userId))) return "unsupported";
   const publisher = publisherForAccount(t.platform, acct);
   if (publisher.exists) {
     try {

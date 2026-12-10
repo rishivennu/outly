@@ -51,6 +51,8 @@ export const LINK_HOSTS: Record<Platform, string[]> = {
   facebook: ["facebook.com", "fb.com"],
   linkedin: ["linkedin.com"],
   threads: ["threads.net", "threads.com"],
+  bluesky: ["bsky.app"],
+  telegram: ["t.me", "telegram.me"],
 };
 
 /** A public https profile URL on the platform's own site, normalised, or null. */
@@ -90,6 +92,11 @@ export function accountUrl(platform: Platform, username: string, platformUserId:
       return /^UC[A-Za-z0-9_-]{22}$/.test(platformUserId) ? `https://www.youtube.com/channel/${platformUserId}` : null;
     case "facebook":
       return /^\d{5,20}$/.test(platformUserId) ? `https://www.facebook.com/${platformUserId}` : null;
+    case "bluesky":
+      return /^did:[a-z]+:[A-Za-z0-9._:%-]+$/.test(platformUserId) ? `https://bsky.app/profile/${platformUserId}` : null;
+    case "telegram":
+      // Only a public channel has a link; a private one is stored by its title.
+      return username.trim().startsWith("@") && /^[A-Za-z0-9_]{4,32}$/.test(u) ? `https://t.me/${u}` : null;
     default:
       return null; // LinkedIn usernames are display names, not the vanity URL
   }

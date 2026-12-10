@@ -12,7 +12,7 @@ function v4(ip: string): number[] | null {
   return p.every((n) => n <= 255) ? p : null;
 }
 
-function v4Reason([a, b]: number[]): string | null {
+function v4Reason([a, b, c]: number[]): string | null {
   if (a === 0 || a === 10 || a === 127) return "a private or loopback address";
   if (a === 169 && b === 254) return "a link-local address (cloud metadata lives here)";
   if (a === 172 && b >= 16 && b <= 31) return "a private address";
@@ -20,8 +20,19 @@ function v4Reason([a, b]: number[]): string | null {
   if (a === 100 && b >= 64 && b <= 127) return "a carrier-grade NAT address";
   if (a === 192 && b === 0) return "a reserved address";
   if (a === 198 && (b === 18 || b === 19)) return "a benchmark address";
+  // TEST-NET-2 and TEST-NET-3 (RFC 5737; TEST-NET-1 is 192.0.2.0/24, inside 192.0.0.0/16 above): documentation only.
+  if ((a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return "a documentation address";
   if (a >= 224) return "a multicast or reserved address";
   return null;
+}
+
+/** The eight groups of an IPv6 address, "::" filled in (a trailing dotted IPv4 counts as two). */
+function groups(h: string): string[] {
+  const [head, tail] = h.includes("::") ? h.split("::") : [h, null];
+  const part = (x: string) => (x ? x.split(":").flatMap((g) => (g.includes(".") ? ["0", "0"] : [g])) : []);
+  const l = part(head);
+  const r = tail === null ? [] : part(tail);
+  return tail === null ? l : [...l, ...Array(Math.max(0, 8 - l.length - r.length)).fill("0"), ...r];
 }
 
 export function blockedHostReason(hostname: string): string | null {
@@ -41,6 +52,11 @@ export function blockedHostReason(hostname: string): string | null {
     if (/^(::ffff:0{1,4}:|2001:(0{1,4})?:)/.test(h)) return "an IPv6 address with an IPv4 address inside it";
     if (/^f[cd][0-9a-f]{2}:/.test(h)) return "a private IPv6 address";
     if (/^fe[89ab][0-9a-f]:/.test(h)) return "a link-local IPv6 address";
+    if (/^fe[c-f][0-9a-f]:/.test(h)) return "a site-local IPv6 address";
+    // 2001:db8::/32 documentation (RFC 3849), 100::/64 discard-only (RFC 6666).
+    if (/^2001:0{0,4}db8:/.test(h)) return "a documentation IPv6 address";
+    const g = groups(h).map((x) => parseInt(x || "0", 16));
+    if (g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return "a discard-only IPv6 address";
     if (/^ff[0-9a-f]{2}:/.test(h)) return "a multicast IPv6 address";
     return null;
   }

@@ -147,16 +147,16 @@ export const GUIDES: Guide[] = [
   {
     slug: "schedule-x-posts",
     title: "How to schedule posts on X (Twitter)",
-    description: "Schedule video posts on X from Outlly: connect X, upload the video, let AI draft the text or write your own, set a time and see the result for each post.",
+    description: "Schedule posts on X from Outlly: connect X, write a text post or upload a video or photos, let AI help with the words, set a time and see each result.",
     searches: ["how to schedule tweets", "schedule posts on x", "post to x automatically", "x scheduler with video"],
     intro: [
       "X's own scheduler works on the web but keeps X separate from everything else you post. Outlly puts the X post beside the Reel, the Short and the other posts made from the same video, so one upload covers them all.",
-      "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly carries a video of up to 140 seconds or up to 4 photos.",
+      "Posting to X goes through X's official API and Outlly's own X app, so there is nothing to set up beyond signing in on X. X is part of the paid plans, each with a monthly number of X posts, and a post to X from Outlly is text alone, a video of up to 140 seconds or up to 4 photos.",
     ],
-    needs: ["An X account.", "A video of up to 140 seconds, or up to 4 photos. A post to X from Outlly always carries one or the other; the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
+    needs: ["An X account.", "Your words, a video of up to 140 seconds, or up to 4 photos. A text post to X is up to 280 characters as X counts them; with a file, the text is drafted from it, or you write your own.", "An Outlly account on a paid plan. Posting to X is not part of the free plan."],
     steps: [
       { name: "Connect X", text: "Open Connected accounts (Workspace, in the sidebar), choose X, sign in on X and approve the connection. X has no account picker: it connects whichever account is signed in on X in this browser, so sign out of X first if you need a different one." },
-      { name: "Create the post", text: "Open Create. Upload a video and let Outlly draft a short post, or write the text yourself." },
+      { name: "Create the post", text: "Open Create. Upload a video and let Outlly draft a short post, or write a text post yourself with no file." },
       { name: "Keep it short", text: "The AI draft for X is written to X's length, without the Instagram hashtags. Edit it as you like." },
       { name: "Set the time", text: "Choose Schedule and pick when it should go out. It lands on the Calendar with your other posts." },
       { name: "See the result", text: "At the time you set, Outlly posts to X and shows the outcome. If X refuses the request, the error says why in plain words and the X post can be retried on its own." },

@@ -2,12 +2,15 @@
 import { fmtHandle } from "@/lib/handle";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Film, GalleryHorizontalEnd, ImageIcon, ImagePlus, RefreshCw, Rocket, Send, Smartphone, Sparkles, X } from "lucide-react";
+import { AlertCircle, CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Film, GalleryHorizontalEnd, ImageIcon, ImagePlus, Lock, RefreshCw, Rocket, Send, Smartphone, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DateTimePicker, defaultSchedule } from "@/components/shared/DateTimePicker";
-import { NextSlotButton } from "@/components/shared/NextSlotButton";
+import { NextSlotButton, pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotButton";
+import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { fmt, tzShort } from "@/components/shell/UserContext";
@@ -16,19 +19,21 @@ import { track } from "@/lib/analytics/track";
 import { uploadVideo } from "@/lib/client/upload";
 import { validateVideoFile } from "@/lib/client/handoff";
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
-import { carouselMaxFor, carouselTakesVideo, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type SlideFormat } from "@/lib/formats";
-import { isPlatform, PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { carouselMaxFor, carouselTakesVideo, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type PostFormat, type SlideFormat } from "@/lib/formats";
+import { FIRST_COMMENT_LIMIT, firstCommentIsReply, isPlatform, PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { T } from "@/lib/motion/tokens";
 import { createFont } from "./font";
+import { focusOptionProblem, TargetOptions } from "./TargetOptions";
+import { optionProblems } from "@/lib/target-options";
 import { readVideo } from "./frame";
 import { primeGroove } from "./Groove";
 import { PublishingView } from "./PublishingView";
 import { ScheduledView } from "./LaunchPanel";
 import { SaveDraft } from "./SaveDraft";
-import { PostKindSwitch } from "./PostKindSwitch";
+import { PostKindSwitch, plainClick, type PostKind } from "./PostKindSwitch";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
-import { formatGate, hashtagCount, IG_CAPTION_MAX, shapeOk, slideCopy } from "./format-gate";
+import { countLine, countSummary, formatGate, hashtagCount, IG_CAPTION_MAX, leaveSaveRequest, shapeOk, slideCopy, TEXT_PLACES_LINE, textCounts, textDraftBody, tightestCount, xLocked } from "./format-gate";
 import type { AccountView, MediaView, PostView } from "./types";
 
 /**
@@ -36,8 +41,10 @@ import type { AccountView, MediaView, PostView } from "./types";
  * purpose: no story, hooks or per-platform copy, just the files, the caption (not for a Story) and when.
  * Photos become Instagram-ready JPEGs in the browser; videos use the same upload as the video composer.
  * R1408: a photo or carousel can go to Instagram, Threads, Facebook, LinkedIn and X at once; a Story stays Instagram's.
+ * R1425: "text" is the same composer with no file: the words, the four places that take them, a counter per place.
  */
 export type { SlideFormat };
+type ComposerFormat = Exclude<PostFormat, "video">;
 
 interface Slide {
   key: string;
@@ -89,11 +96,13 @@ interface Props {
   /** 1133: every Instagram account this person can post to, so one with two connected can pick. */
   choices?: AccountView[];
   initialPost: PostView | null;
-  initialFormat: SlideFormat;
+  initialFormat: ComposerFormat;
   tz: string;
   connected: string | null;
   /** R1373: a file picked from the media library to start a new post from (already uploaded). */
   initialMedia?: MediaView | null;
+  /** The plan's name when it has no X (Free): X shows locked, as on Billing, and is never sent. */
+  noX?: string | null;
 }
 
 const LIVE = ["publishing", "published", "partial", "failed"];
@@ -114,7 +123,7 @@ function fromMedia(m: MediaView, altText?: string | null): Slide {
   };
 }
 
-export function FormatComposer({ accounts, choices, initialPost, initialFormat, tz, connected, initialMedia }: Props) {
+export function FormatComposer({ accounts, choices, initialPost, initialFormat, tz, connected, initialMedia, noX = null }: Props) {
   const toast = useToast();
   // The page hands over the account this post goes out on (pinned, else the picked profile). With two or more
   // Instagram accounts connected, the creator picks one here and the post is pinned to it when saved.
@@ -127,7 +136,9 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   // X keeps the hashtags inside its text (it has no hashtags field), so its saved copy is read last.
   const target = initialPost?.targets.find((t) => t.platform === "instagram") ?? initialPost?.targets.find((t) => t.platform !== "x") ?? initialPost?.targets[0];
 
-  const [format, setFormat] = useState<SlideFormat>(() => (initialPost && initialPost.format !== "video" ? (initialPost.format as SlideFormat) : initialFormat));
+  const [format, setFormat] = useState<ComposerFormat>(() => (initialPost && initialPost.format !== "video" ? (initialPost.format as ComposerFormat) : initialFormat));
+  const isText = format === "text";
+  const lockedX = (p: Platform) => xLocked(p, noX);
   // R1408: where it goes. A saved post keeps its places; a new one starts on Instagram when it is connected, else
   // the first connected account that takes the format. Coming back from connecting an account switches it on.
   const live = useLivePlatforms();
@@ -136,15 +147,16 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     const back = connected && isPlatform(connected) ? [connected] : [];
     if (initialPost?.targets.length) return PLATFORMS.filter((p) => initialPost.targets.some((t) => t.platform === p) || back.includes(p));
     const ready = (p: Platform) => (p === "instagram" ? options.some((a) => a.status === "connected") : accounts.some((a) => a.platform === p && a.status === "connected"));
-    const start = ready("instagram") ? "instagram" : (platformsFor(initialFormat, live).find(ready) ?? "instagram");
+    const open = platformsFor(format, live).filter((p) => !lockedX(p));
+    const start = format === "text" ? (open.find(ready) ?? open[0] ?? "threads") : ready("instagram") ? "instagram" : (open.find(ready) ?? "instagram");
     return PLATFORMS.filter((p) => p === start || back.includes(p));
   });
   // Only places the studio offers right now (an admin can switch a platform off); a saved post keeps its own.
   const places = platformsFor(format, PLATFORMS).filter((p) => live.includes(p) || !!initialPost?.targets.some((t) => t.platform === p));
-  const on = format === "story" ? (["instagram"] as Platform[]) : dest.filter((p) => places.includes(p));
+  const on = format === "story" ? (["instagram"] as Platform[]) : dest.filter((p) => places.includes(p) && !lockedX(p));
   const toggle = (p: Platform) => setDest((d) => (d.includes(p) ? d.filter((x) => x !== p) : PLATFORMS.filter((x) => x === p || d.includes(x))));
   const igOn = on.includes("instagram");
-  const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost ? [fromMedia(initialPost.media)] : initialMedia ? [fromMedia(initialMedia)] : []));
+  const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost?.media && initialPost.media.kind !== "none" ? [fromMedia(initialPost.media)] : initialMedia ? [fromMedia(initialMedia)] : []));
   // R1373: the library's ?media= is used once; a reload should not add the file to a post that has moved on.
   useEffect(() => {
     if (initialMedia && !initialPost) window.history.replaceState(null, "", `/create?format=${encodeURIComponent(initialFormat)}`);
@@ -153,6 +165,10 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const [picked, setPicked] = useState(0);
   const [caption, setCaption] = useState(target?.caption ?? "");
   const [hashtags, setHashtags] = useState(target?.hashtags ?? "");
+  // R1425/R1434: X and Threads take a first reply on a text post, as they do on a video.
+  const [firstComment, setFirstComment] = useState(initialPost?.targets.find((t) => firstCommentIsReply(t.platform) && t.firstComment)?.firstComment ?? "");
+  // R1438: a text post's Threads topic and link card.
+  const [threadsOpts, setThreadsOpts] = useState<Record<string, unknown> | undefined>(initialPost?.targets.find((t) => t.platform === "threads")?.options ?? undefined);
   const aborts = useRef(new Map<string, AbortController>());
   // Local previews (object URLs), let go of when the page closes.
   const urls = useRef(new Set<string>());
@@ -167,9 +183,17 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const [saved, setSaved] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
+  // R1425: one key for a new text draft, sent with every save until the server gives it an id.
+  const draftKey = useRef(`k_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`);
 
   const [mode, setMode] = useState<"now" | "schedule">(initialPost?.status === "scheduled" ? "schedule" : "now");
   const [when, setWhen] = useState<Date>(() => (initialPost?.scheduledAt ? new Date(initialPost.scheduledAt) : defaultSchedule(tz)));
+  // R1431: the time Next queue slot handed over; while `when` still matches it, the launch asks the server to queue it.
+  const [queuePick, setQueuePick] = useState<number | null>(null);
+  const pickQueue = useCallback((d: Date) => {
+    setWhen(d);
+    setQueuePick(d.getTime());
+  }, []);
   const [picking, setPicking] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
@@ -273,7 +297,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   );
 
   /** Photos are cropped for where they go, so moving between Story and the feed redoes the ones we still have the file for. */
-  const switchFormat = (f: SlideFormat) => {
+  const switchFormat = (f: ComposerFormat) => {
     if (f === format) return;
     setFormat(f);
     const fit = f === "story" ? "story" : "feed";
@@ -309,11 +333,16 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   /* ================= checks ================= */
   const readyKey = on.map((p) => `${p}:${accountFor(p)?.status === "connected" ? 1 : 0}`).join(",");
   const gate = useMemo(
-    () => formatGate(format, slides, { caption, hashtags }, readyKey ? readyKey.split(",").map((x) => ({ platform: x.split(":")[0] as Platform, connected: x.endsWith(":1") })) : []),
-    [format, slides, caption, hashtags, readyKey],
+    () => formatGate(format, slides, { caption, hashtags, firstComment, threads: threadsOpts }, readyKey ? readyKey.split(",").map((x) => ({ platform: x.split(":")[0] as Platform, connected: x.endsWith(":1") })) : []),
+    [format, slides, caption, hashtags, firstComment, threadsOpts, readyKey],
   );
   const done = useMemo(() => slides.filter((s) => s.media && s.status === "done"), [slides]);
-  const savable = shapeOk(format, done.length) && done.length === slides.length;
+  const savable = isText ? !!caption.trim() : shapeOk(format, done.length) && done.length === slides.length;
+  // What is on screen, to save as you go once the files are up and the post has its shape (a text post: its words).
+  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, isText ? firstComment : null, isText ? threadsOpts ?? null : null, many ? ig?.id : null, on]);
+  // The last copy autosave tried, and the last one the server really has (R1425: a failed save is not "saved").
+  const lastSaved = useRef<string | null>(initialPost ? fingerprint : null);
+  const stored = useRef<string | null>(initialPost ? fingerprint : null);
 
   /* ================= saving ================= */
   const save = useCallback(
@@ -321,9 +350,16 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       const go = async () => {
         if (!savable) {
           if (!opts?.force) return postIdRef.current;
-          const why = uploading ? "Still uploading. Save again in a moment." : (gate.errors[0] ?? "Add your photos or videos first.");
+          const why = uploading ? "Still uploading. Save again in a moment." : (gate.errors[0] ?? (isText ? "Write your post first." : "Add your photos or videos first."));
           if (opts.strict) throw new ApiError(400, why);
           toast(why, "error");
+          return postIdRef.current;
+        }
+        // R1425: a text draft saves only to places the creator can see ticked.
+        if (isText && !on.length) {
+          const why = "Pick at least one place to post this.";
+          if (opts?.strict) throw new ApiError(400, why);
+          if (opts?.force) toast(why, "error");
           return postIdRef.current;
         }
         setSaved("saving");
@@ -337,7 +373,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           const to = withAccount.length ? withAccount : on.length ? on : (["instagram"] as Platform[]);
           const r = await api<{ post: PostView }>("/api/posts", {
             method: "POST",
-            json: {
+            json: isText ? textDraftBody(postIdRef.current, draftKey.current, { caption, hashtags, firstComment, threads: threadsOpts }, to) : {
               postId: postIdRef.current ?? undefined,
               mediaId: items[0].mediaId,
               title: (words.split("\n")[0] || (to.length === 1 ? `${PLATFORM_META[to[0]].name} ${FORMAT_LABEL[format].toLowerCase()}` : `${FORMAT_LABEL[format]} post`)).slice(0, 120),
@@ -355,10 +391,13 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
             postIdRef.current = r.post.id;
             window.history.replaceState(null, "", `/create?post=${r.post.id}`);
           }
+          stored.current = fingerprint;
           setSaved("saved");
           setSavedAt(new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
           return r.post.id;
         } catch (e) {
+          // Not saved: autosave may try this copy again (on the next keystroke, or when the connection is back).
+          if (lastSaved.current === fingerprint) lastSaved.current = null;
           setSaved("error");
           if (opts?.strict) throw e;
           if (opts?.force) toast(e instanceof ApiError ? `Couldn't save the draft. ${e.message}` : "Couldn't save the draft. Check your connection and try again.", "error");
@@ -370,20 +409,75 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       return next as Promise<string | null>;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [savable, uploading, gate.errors, done, format, caption, hashtags, toast, many, ig, on.join(",")],
+    [savable, uploading, gate.errors, done, format, caption, hashtags, firstComment, threadsOpts, toast, many, ig, on.join(","), places.join(","), fingerprint],
   );
 
-  // Save as you go once the files are up and the post has its shape.
-  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, many ? ig?.id : null, on]);
-  const lastSaved = useRef<string | null>(initialPost ? fingerprint : null);
+  // R1425: a text post's words live only in this tab until the server has them. A failed save tries again when the
+  // connection comes back, and leaving the page warns while the words on screen are not saved.
+  const [netBack, setNetBack] = useState(0);
   useEffect(() => {
-    if (phase !== "edit" || !savable || lastSaved.current === fingerprint) return;
+    if (!isText) return;
+    const back = () => setNetBack((n) => n + 1);
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, [isText]);
+  const unsaved = isText && !!caption.trim() && stored.current !== fingerprint;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  // An in-app link unmounts the composer without beforeunload: the words not saved yet go out with keepalive, after
+  // any save still running (so it never lands under an older copy). No state and no toast: the page is gone.
+  const leaveSave = useRef<(() => void) | null>(null);
+  leaveSave.current = (() => {
+    if (!isText || phase !== "edit") return null;
+    const withAccount = on.filter((p) => accountFor(p));
+    const to = withAccount.length ? withAccount : on;
+    const copy = { caption, hashtags, firstComment, threads: threadsOpts };
+    const shown = fingerprint;
+    return () => {
+      const send = () => {
+        const r = leaveSaveRequest({ postId: postIdRef.current, clientKey: draftKey.current, copy, to, dirty: stored.current !== shown });
+        if (r) void fetch(r.url, r.init).catch(() => {});
+      };
+      void chain.current.then(send, send);
+    };
+  })();
+  useEffect(() => () => leaveSave.current?.(), []);
+
+  useEffect(() => {
+    if (phase !== "edit" || !savable || (isText && !on.length) || lastSaved.current === fingerprint) return;
     const t = setTimeout(() => {
       lastSaved.current = fingerprint;
       void save();
     }, 1000);
     return () => clearTimeout(t);
-  }, [fingerprint, savable, phase, save]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fingerprint, savable, phase, save, netBack]);
+
+  // R1425: Photo and Video have no first reply, so leaving a text post that has one asks first, and so does leaving
+  // words that cannot be saved (no place ticked). Words not saved yet are saved before the page changes.
+  const router = useRouter();
+  const [leaving, setLeaving] = useState<{ kind: PostKind; href: string } | null>(null);
+  const leaveTo = async (href: string) => {
+    if (unsaved && on.length) {
+      await save({ force: true });
+      if (stored.current !== fingerprint) return setLeaving(null);
+    }
+    router.push(href);
+  };
+  const pickKind = (kind: PostKind, href: string) => {
+    if (!isText || kind === "text") return true;
+    if (firstComment.trim() || (unsaved && !on.length)) {
+      setLeaving({ kind, href });
+      return false;
+    }
+    if (!unsaved) return true;
+    void leaveTo(href);
+    return false;
+  };
 
   /* ================= assistant ================= */
   // 1133: once the photos are up, the Outlly assistant looks at them (and reads any words in them) and writes the
@@ -443,6 +537,62 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     [photoKey, format, aiMax, toast],
   );
 
+  /* R1425: the assistant on a text post works from the creator's words only: tighten them, or rewrite them, to fit
+     every place it goes. The words are read-only while it works, so nothing typed is overwritten. Undo puts their
+     own words back, and goes away as soon as they edit, so it can never wipe a later edit. */
+  const [textAi, setTextAi] = useState<"idle" | "tighten" | "rewrite">("idle");
+  const [undoText, setUndoText] = useState<string | null>(null);
+  const [aiNote, setAiNote] = useState("");
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const wordsRef = useRef<HTMLTextAreaElement>(null);
+  const textAiOff = !caption.trim() || !on.length || textAi !== "idle";
+  const rewriteText = async (mode: "tighten" | "rewrite") => {
+    if (textAiOff) return;
+    aiCtrl.current?.abort();
+    const ctrl = new AbortController();
+    aiCtrl.current = ctrl;
+    const before = caption;
+    setTextAi(mode);
+    setAiNote("");
+    try {
+      const r = await api<{ text: string }>("/api/ai/text-rewrite", { method: "POST", json: { text: before, hashtags, platforms: on, mode }, signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      setUndoText(before);
+      setCaption(r.text);
+      setAiNote(mode === "tighten" ? "Tightened. Undo is available." : "Rewritten. Undo is available.");
+      requestAnimationFrame(() => undoRef.current?.focus());
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      setAiNote(e instanceof ApiError ? e.message : "The assistant couldn't be reached. Check your connection and try again.");
+    } finally {
+      if (aiCtrl.current === ctrl) aiCtrl.current = null;
+      setTextAi("idle");
+    }
+  };
+  const editWords = (v: string) => {
+    setCaption(v);
+    if (undoText !== null) setUndoText(null);
+    if (aiNote) setAiNote("");
+  };
+  const undoRewrite = () => {
+    if (undoText === null) return;
+    setCaption(undoText);
+    setUndoText(null);
+    setAiNote("");
+    requestAnimationFrame(() => wordsRef.current?.focus());
+  };
+
+  // R1425: the counter, per place, counted the way each place counts. A screen reader hears the tightest one
+  // once typing pauses, not on every key.
+  const counts = useMemo(() => (isText ? textCounts({ caption, hashtags }, on) : []), [isText, caption, hashtags, on.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tight = tightestCount(counts);
+  const spokenNow = tight ? countSummary(tight) : "";
+  const [spoken, setSpoken] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setSpoken(spokenNow), 900);
+    return () => clearTimeout(t);
+  }, [spokenNow]);
+
   // On its own once uploads settle, for photos it hasn't seen yet.
   useEffect(() => {
     if (phase !== "edit" || uploading || !canWrite) return;
@@ -463,10 +613,16 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     setLaunching(true);
     setLaunchError(null);
     try {
+      if (isText && on.includes("threads") && optionProblems("threads", threadsOpts).length) {
+        focusOptionProblem("threads");
+        throw new ApiError(400, optionProblems("threads", threadsOpts)[0]);
+      }
       const id = await save({ force: true, strict: true });
-      if (!id) throw new ApiError(400, "Add your photos or videos first.");
-      const r = await api<{ post: PostView }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode, scheduledAt: mode === "schedule" ? when.toISOString() : undefined, confirmed: true } });
+      if (!id) throw new ApiError(400, isText ? "Write your post first." : "Add your photos or videos first.");
+      const queue = mode === "schedule" && pickedFromQueue(queuePick, when);
+      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode, scheduledAt: mode === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) } });
       track(mode === "schedule" ? "post_scheduled" : "post_published", { kind: "format" });
+      if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
       if (mode === "now") {
         setLivePost(r.post);
         setPhase("publishing");
@@ -502,33 +658,42 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   // Instagram crops every carousel slide to the first one's shape: the strip shows that crop.
   const r0 = slides[0]?.width && slides[0]?.height ? slides[0].width / slides[0].height : 4 / 5;
   const stripRatio = Math.min(FEED_MAX_RATIO, Math.max(FEED_MIN_RATIO, r0));
-  const label = FORMAT_LABEL[format].toLowerCase();
+  const label = isText ? "text post" : FORMAT_LABEL[format].toLowerCase();
   const full = slides.length >= MAX_SLIDES;
   const pick = () => fileInput.current?.click();
-  const total = slideCopy({ caption, hashtags }).length;
-  // The tightest caption limit among the places it goes (X 280, Threads 500, Instagram 2200...).
-  const capBy = on.reduce<Platform | null>((a, p) => (a && limitOf(a) <= limitOf(p) ? a : p), null);
+  const text = slideCopy({ caption, hashtags });
+  // The place with the least room left (X 280, Threads 500 with emoji counted as bytes, Instagram 2200...).
+  const room = (p: Platform) => limitOf(p) - platformLength(p, text);
+  const capBy = on.reduce<Platform | null>((a, p) => (a && room(a) <= room(p) ? a : p), null);
   const capMax = capBy ? limitOf(capBy) : IG_CAPTION_MAX;
+  const total = capBy ? platformLength(capBy, text) : text.length;
   const slideMax = on.length ? Math.min(...on.map(carouselMaxFor)) : MAX_SLIDES;
   const photosOnly = format === "carousel" && on.some((p) => !carouselTakesVideo(p));
   const where = on.length === 1 ? PLATFORM_META[on[0]].name : on.length ? "your accounts" : "";
+  const replyOn = on.filter(firstCommentIsReply);
+  const replyRoom = (p: Platform) => (FIRST_COMMENT_LIMIT[p] ?? 0) - platformLength(p, firstComment.trim());
+  const replyBy = replyOn.reduce<Platform | null>((a, p) => (a && replyRoom(a) <= replyRoom(p) ? a : p), null);
 
   return (
     <div className="relative px-4 pb-16 pt-6 sm:px-8 lg:pt-10">
       <div className={cn("mx-auto w-full max-w-3xl", createFont.variable)}>
-        {!initialPost && <PostKindSwitch value="photo" className="mb-7" />}
+        {!initialPost && <PostKindSwitch value={isText ? "text" : "photo"} className="mb-7" onPick={pickKind} />}
         <p className="step-pill mx-auto mb-5 w-fit">
           {on.map((p) => <PlatformOrb key={p} platform={p} size={18} />)}
           {on.length === 1 ? PLATFORM_META[on[0]].name : on.length ? `${on.length} places` : "Pick where it goes"}
         </p>
         <h1 className="create-title st-title font-create text-balance text-center">
-          Post a{" "}
+          {isText ? "Write a" : "Post a"}{" "}
           <span className="create-title-accent">
             <span className="accent-serif energy-text">{label}</span>
           </span>
         </h1>
 
-        <div role="radiogroup" aria-label="What are you posting?" onKeyDown={radioKeys(SLIDE_FORMATS, format, switchFormat)} className="mx-auto mt-8 grid max-w-xl grid-cols-3 gap-2 rounded-[22px] bg-secondary/60 p-1.5 hairline">
+        {isText ? (
+          <p className="mt-3 text-center text-sm text-muted-foreground">{TEXT_PLACES_LINE}</p>
+        ) : (
+        <>
+        <div role="radiogroup" aria-label="What are you posting?" onKeyDown={radioKeys(SLIDE_FORMATS, format as SlideFormat, switchFormat)} className="mx-auto mt-8 grid max-w-xl grid-cols-3 gap-2 rounded-[22px] bg-secondary/60 p-1.5 hairline">
           {SLIDE_FORMATS.map((f) => {
             const Icon = ABOUT[f].icon;
             const on = format === f;
@@ -541,7 +706,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
             );
           })}
         </div>
-        <p className="mt-3 text-center text-sm text-muted-foreground">{ABOUT[format].line}</p>
+        <p className="mt-3 text-center text-sm text-muted-foreground">{ABOUT[format as SlideFormat].line}</p>
 
         <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-hidden="true" accept={accept} multiple={format === "carousel"}
           onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
@@ -613,8 +778,79 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
             </div>
           )}
         </section>
+        </>
+        )}
 
-        {takesCaption(format) ? (
+        {isText ? (
+          <section aria-labelledby="text-title" className="glass mt-8 rounded-[28px] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="text-title" className="text-base font-semibold">
+                <label htmlFor="text-words">Your post</label>
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {/* aria-disabled, not disabled: the pressed button keeps focus while it works. */}
+                <Button type="button" variant="subtle" size="md" aria-disabled={textAiOff || undefined} onClick={() => void rewriteText("tighten")} className="aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground">
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  {textAi === "tighten" ? "Tightening…" : "Tighten"}
+                </Button>
+                <Button type="button" variant="subtle" size="md" aria-disabled={textAiOff || undefined} onClick={() => void rewriteText("rewrite")} className="aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground">
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  {textAi === "rewrite" ? "Rewriting…" : "Rewrite"}
+                </Button>
+              </div>
+            </div>
+            <p aria-live="polite" className="mt-1 text-xs text-muted-foreground">
+              {textAi !== "idle" ? (
+                `The Outlly assistant is ${textAi === "tighten" ? "tightening" : "rewriting"} your words. You can read them, and change them again once it's done.`
+              ) : undoText !== null ? (
+                <>
+                  {aiNote}{" "}
+                  <button ref={undoRef} type="button" onClick={undoRewrite} className="inline-flex min-h-[44px] items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    Undo
+                  </button>
+                </>
+              ) : (
+                aiNote || null
+              )}
+            </p>
+            <textarea ref={wordsRef} id="text-words" value={caption} onChange={(e) => editWords(e.target.value)} readOnly={textAi !== "idle"} aria-busy={textAi !== "idle"} rows={6} aria-describedby="text-count" aria-invalid={!!tight && tight.left < 0}
+              className="mt-3 w-full resize-y rounded-2xl bg-background/60 p-3 text-base leading-relaxed hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+            <div id="text-count" className="mt-2">
+              {tight && (
+                <p className={cn("flex items-center gap-1.5 text-sm font-semibold tabular", tight.left < 0 ? "text-destructive" : "text-foreground")}>
+                  {tight.left < 0 && <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  {PLATFORM_META[tight.platform].name}: {tight.used} / {tight.limit} <span className="font-normal">({countLine(tight)})</span>
+                </p>
+              )}
+              {counts.length > 1 && (
+                <ul aria-label="Other places" className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular text-muted-foreground">
+                  {counts.filter((c) => c !== tight).map((c) => (
+                    <li key={c.platform} className={cn(c.left < 0 && "font-semibold text-destructive")}>
+                      {PLATFORM_META[c.platform].name}: {c.used} / {c.limit}{c.left < 0 ? ` (${countLine(c)})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <p className="sr-only" aria-live="polite">{spoken}</p>
+            <label htmlFor="text-tags" className="mt-3 block text-sm font-medium">Hashtags</label>
+            <input id="text-tags" value={hashtags} onChange={(e) => setHashtags(e.target.value)} placeholder="#travel #food"
+              className="mt-1.5 h-11 w-full rounded-2xl bg-background/60 px-3 text-base hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+            {replyBy && (
+              <>
+                <label htmlFor="text-reply" className="mt-3 block text-sm font-medium">
+                  First reply on {replyOn.map((p) => PLATFORM_META[p].name).join(" and ")} <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <textarea id="text-reply" value={firstComment} onChange={(e) => setFirstComment(e.target.value)} rows={2} aria-describedby="text-reply-count"
+                  className="mt-1.5 w-full resize-y rounded-2xl bg-background/60 p-3 text-base leading-relaxed hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                <p id="text-reply-count" className={cn("mt-1 text-xs tabular", replyRoom(replyBy) < 0 ? "font-semibold text-destructive" : "text-muted-foreground")}>
+                  {replyOn.length > 1 ? `${PLATFORM_META[replyBy].name}: ` : ""}{platformLength(replyBy, firstComment.trim())} / {FIRST_COMMENT_LIMIT[replyBy]}. Posted as a reply a few seconds after it goes live.
+                </p>
+              </>
+            )}
+            {on.includes("threads") && <div className="mt-3"><TargetOptions platform="threads" options={threadsOpts} onChange={setThreadsOpts} text /></div>}
+          </section>
+        ) : takesCaption(format) ? (
           <section aria-labelledby="cap-title" className="glass mt-8 rounded-[28px] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="cap-title" className="text-base font-semibold">
@@ -654,6 +890,17 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           <h2 id="where-title" className="sr-only">Where and when</h2>
           <ul className="space-y-2" aria-label="Where it goes">
             {places.map((p) => {
+              if (lockedX(p))
+                return (
+                  <li key={p} className="flex min-h-[56px] items-center gap-3 rounded-[18px] px-3 hairline">
+                    <PlatformOrb platform={p} size={32} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold">{PLATFORM_META[p].name}</span>
+                      <span className="flex items-center gap-1.5 text-sm text-muted-foreground"><Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Not on {noX}</span>
+                    </span>
+                    <Button asChild variant="subtle"><Link href="/billing">Upgrade</Link></Button>
+                  </li>
+                );
               const a = accountFor(p);
               const ready = a?.status === "connected";
               const checked = on.includes(p);
@@ -721,15 +968,20 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
               <span className="text-sm text-muted-foreground">Change</span>
             </button>
             {/* R1421: the earliest free weekly slot, same as the video composer. */}
-            <NextSlotButton onPick={setWhen} value={when} exclude={initialPost?.id ?? null} className="mt-3" />
+            <NextSlotButton onPick={pickQueue} value={when} exclude={initialPost?.id ?? null} className="mt-3" />
             </>
           )}
         </section>
 
-        {slides.length > 0 && (gate.errors.length > 0 || gate.warnings.length > 0) && (
+        {(isText ? !!caption.trim() : slides.length > 0) && (gate.errors.length > 0 || gate.warnings.length > 0) && (
           <ul className="mt-5 space-y-1.5 text-sm" aria-live="polite">
             {gate.errors.map((m) => (
-              <li key={m} className="flex gap-2 text-destructive"><span aria-hidden="true">•</span><span>{m}</span></li>
+              <li key={m} className="flex gap-2 text-destructive"><span aria-hidden="true">•</span>
+                {/* R1438: a Threads setting that blocks the post takes the creator straight to its field. */}
+                {isText && optionProblems("threads", threadsOpts).includes(m) ? (
+                  <button type="button" onClick={() => focusOptionProblem("threads")} className="text-left underline underline-offset-4 touch:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{m}</button>
+                ) : <span>{m}</span>}
+              </li>
             ))}
             {gate.warnings.map((m) => (
               <li key={m} className="flex gap-2 text-muted-foreground"><span aria-hidden="true">•</span><span><span className="font-medium text-foreground">Heads up: </span>{m}</span></li>
@@ -740,7 +992,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         <div className="mt-8 flex flex-col items-center gap-3">
           <Button variant="lime" size="xl" className="w-full sm:w-auto sm:min-w-[320px]" disabled={launching || !gate.ready} onClick={() => void launch()}>
             {mode === "now" ? (
-              <><Rocket className="h-5 w-5" aria-hidden="true" /> {launching ? `Sending it to ${where || "Instagram"}…` : format === "story" ? "Share the Story" : `Post the ${label}`}</>
+              <><Rocket className="h-5 w-5" aria-hidden="true" /> {launching ? `Sending it to ${where || "Instagram"}…` : format === "story" ? "Share the Story" : isText ? "Post it" : `Post the ${label}`}</>
             ) : (
               <><CalendarClock className="h-5 w-5" aria-hidden="true" /> {launching ? "Putting it on the calendar…" : "Schedule it"}</>
             )}
@@ -748,13 +1000,24 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           {launchError && <p role="alert" className="text-center text-sm text-destructive">{launchError}</p>}
         </div>
 
-        {slides.length > 0 && <SaveDraft state={saved} at={savedAt} onSave={() => void save({ force: true }).then((id) => id && toast("Saved to Drafts. Find it under Content."))} busy={saved === "saving"} />}
+        {(isText ? !!caption.trim() : slides.length > 0) && <SaveDraft state={saved} at={savedAt} onSave={() => void save({ force: true }).then((id) => id && toast("Saved to Drafts. Find it under Content."))} busy={saved === "saving"} />}
         <p className="mt-8 text-center text-sm text-muted-foreground">
           Posting a video to Reels, Shorts and more?{" "}
-          <Link href="/create" className="inline-flex min-h-[44px] items-center font-medium text-foreground underline underline-offset-4">Use the video composer</Link>
+          <Link href="/create" onClick={(e) => { if (plainClick(e) && !pickKind("video", "/create")) e.preventDefault(); }} className="inline-flex min-h-[44px] items-center font-medium text-foreground underline underline-offset-4">Use the video composer</Link>
         </p>
       </div>
 
+      <ConfirmDialog
+        open={!!leaving}
+        onOpenChange={(o) => !o && setLeaving(null)}
+        title={`Switch to a ${leaving?.kind ?? "photo"} post?`}
+        body={unsaved && !on.length ? "Your words aren't saved, because no place is ticked. Switch anyway?" : "Your first reply stays with the text post. Switch anyway?"}
+        confirmLabel="Switch"
+        cancelLabel="Stay here"
+        tone="primary"
+        busy={saved === "saving"}
+        onConfirm={() => leaving && void leaveTo(leaving.href)}
+      />
       <Sheet open={picking} onOpenChange={setPicking} title="When should this go live?" description={`Times are in ${tzShort(tz)}.`} side="center">
         <DateTimePicker value={when} onChange={setWhen} tz={tz} />
         <Button variant="primary" size="lg" className="mt-6 w-full" onClick={() => setPicking(false)}>That works</Button>
@@ -767,7 +1030,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
 const limitOf = (p: Platform) => (p === "instagram" ? IG_CAPTION_MAX : PLATFORM_META[p].captionLimit);
 
 /** R1408: what the post becomes on each place, in the row's second line. */
-function goesUpAs(p: Platform, format: SlideFormat) {
+function goesUpAs(p: Platform, format: ComposerFormat) {
+  if (format === "text") return "Goes up as a text post";
   if (format !== "carousel") return `Goes up as a ${FORMAT_LABEL[format].toLowerCase()}`;
   if (p === "instagram" || p === "threads") return "Goes up as a carousel to swipe";
   return p === "x" ? "Up to 4 photos in one post" : "Goes up as one post with every photo";

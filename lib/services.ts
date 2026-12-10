@@ -15,7 +15,9 @@ import { canReachMedia } from "./media/reach";
 import { pickAccount, type Scope } from "./profiles-core";
 import { approvalCurrent } from "./collab-core";
 import { lifecycleOf, type VerifyState } from "./posts/lifecycle";
-import { coverPreviewUrl, previewUrl, type PreviewOpts } from "./media/preview";
+import { coverPreviewUrl, fromApp, previewUrl, type PreviewOpts } from "./media/preview";
+import { assertPlatformsOpen } from "./social/switch";
+import { viewOptions } from "./target-options";
 
 /* ---------- client-safe shapes (no tokens, no storage keys) ---------- */
 
@@ -43,6 +45,28 @@ export async function mediaView(m: Media, opts: PreviewOpts = {}) {
   };
 }
 
+/**
+ * R1425: released Android builds read `post.media` as always there, so for a text post (no file) the app gets this
+ * stand-in instead of null. The web and the public API get null.
+ */
+export function appTextMedia(p: Pick<Post, "title" | "createdAt"> & { targets: Pick<PostTarget, "caption">[] }) {
+  const words = (p.targets.find((t) => t.caption?.trim())?.caption ?? p.title ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 6).join(" ");
+  return {
+    id: "",
+    filename: words.slice(0, 60) || "Text post",
+    mimeType: "",
+    size: 0,
+    duration: 0,
+    width: null,
+    height: null,
+    status: "ready",
+    createdAt: p.createdAt.toISOString(),
+    url: "",
+    thumbnailUrl: null,
+    kind: "none" as const,
+  };
+}
+
 export function targetView(t: PostTarget) {
   return {
     id: t.id,
@@ -52,6 +76,8 @@ export function targetView(t: PostTarget) {
     description: t.description,
     hashtags: t.hashtags,
     firstComment: t.firstComment,
+    /** R1438: the platform choices that differ from the defaults ({} when none); null where the platform has none. */
+    options: viewOptions(t.platform, t.options),
     /** posted | failed | waiting (set, not yet live) | null (none). */
     firstCommentState: !t.firstComment?.trim() ? null : t.firstCommentId ? ("posted" as const) : t.firstCommentError ? ("failed" as const) : ("waiting" as const),
     firstCommentError: t.firstCommentError,
@@ -85,7 +111,7 @@ export function targetView(t: PostTarget) {
 }
 export type TargetView = ReturnType<typeof targetView>;
 
-export async function postView(p: Post & { targets: PostTarget[]; media: Media; reviews?: ReviewRequest[]; items?: (PostMedia & { media: Media })[] }) {
+export async function postView(p: Post & { targets: PostTarget[]; media: Media | null; reviews?: ReviewRequest[]; items?: (PostMedia & { media: Media })[] }) {
   // reviews are only included by loaders that need them; undefined means "not loaded", not "none".
   const reviews = p.reviews ? [...p.reviews].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()) : null;
   return {
@@ -109,8 +135,9 @@ export async function postView(p: Post & { targets: PostTarget[]; media: Media; 
     /** 1037: who last changed the copy, so a teammate knows whose version they're approving. */
     editedBy: p.editedBy,
     editedAt: p.editedAt?.toISOString() ?? null,
-    media: await mediaView(p.media),
-    /** 1131: video | photo | carousel | story. */
+    /** R1425: null for a text post (the Android app gets appTextMedia). */
+    media: p.media ? await mediaView(p.media) : (await fromApp()) ? appTextMedia(p) : null,
+    /** 1131: video | photo | carousel | story | text. */
     format: (p.format ?? "video") as import("./formats").PostFormat,
     /** 1131: the slides in order (empty for a video post, or when the loader didn't include them). */
     items: p.items ? await Promise.all([...p.items].sort((a, b) => a.position - b.position).map(async (i) => ({ ...(await mediaView(i.media)), altText: i.altText }))) : [],
@@ -213,6 +240,7 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   // "queued" uploaded and published it a second time, a duplicate on the creator's own account (1028 review).
   const toSend = post.targets.filter((t) => t.platformStatus !== "published");
   if (toSend.length === 0) throw new HttpError(409, "It's already live everywhere you picked.");
+  await assertPlatformsOpen(userId, toSend.map((t) => t.platform));
   const accounts = await connectedAccounts(userId);
   const scope = await requestScope(userId);
   const acctOf = new Map(toSend.map((t) => [t.id, accountForTarget(t, accounts.all, scope)]));
@@ -233,7 +261,8 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
     void recordVoice(userId, toSend.map((t) => t.caption));
     await db.$transaction([
       ...toSend.map((t) =>
-        db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "pending", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0 } }),
+        // R1425: a new run starts clean, so a lookup by words never reaches back to an earlier run's request time.
+        db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "pending", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, uploadRef: null, publishRequestedAt: null } }),
       ),
     ]);
     await enqueue("SCHEDULED_POST", { postId: post.id }, { delayMs: scheduledAt.getTime() - Date.now(), jobId: `sched-${post.id}-${scheduledAt.getTime()}` });
@@ -336,6 +365,7 @@ export async function cancelTargets(userId: string, postId: string, targetIds?: 
 export async function retryTarget(userId: string, targetId: string) {
   const t = await ownedTarget(userId, targetId);
   if (t.platformStatus !== "failed") throw new HttpError(409, "Nothing to retry here.");
+  await assertPlatformsOpen(userId, [t.platform]);
   // The destination's own account first (multi-account plans, 1037), else the platform default.
   const all = await db.socialAccount.findMany({ where: { userId, platform: t.platform }, orderBy: { createdAt: "asc" } });
   const acct = accountForTarget(t, all, await requestScope(userId));

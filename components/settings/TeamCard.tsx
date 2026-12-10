@@ -14,7 +14,7 @@ type Member = { id: string; email: string; name: string | null; role: Role; stat
 type Acct = { id: string; platform: string; username: string };
 type Space = { key: string; name: string; accountIds: string[] };
 type Team = { seats: { used: number; total: number; plan: string }; members: Member[]; accounts: Acct[]; spaces?: Space[] };
-const PNAME: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", facebook: "Facebook", tiktok: "TikTok", threads: "Threads", linkedin: "LinkedIn" };
+const PNAME: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", facebook: "Facebook", tiktok: "TikTok", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 
 /**
  * Which accounts one member may work on (1037). "All accounts" is the default and also covers accounts

@@ -19,7 +19,7 @@ export type FunnelEvents = { connected: Set<string>; uploaded: Set<string>; crea
 export const FUNNEL_STEPS = [
   { key: "signup", label: "Signed up", rule: "Has an Outlly account." },
   { key: "connect", label: "Connected a platform", rule: "Has linked at least one social account (connected now or needing a reconnect)." },
-  { key: "upload", label: "Uploaded a video", rule: "Has at least one file in their media library." },
+  { key: "upload", label: "Uploaded a file or wrote a text post", rule: "Has at least one file in their media library, or a text post (R1425: it has no file)." },
   { key: "post", label: "Created a post", rule: "Has at least one post, in any state." },
   { key: "publish", label: "Published a post", rule: "At least one post went live on a platform. Practice runs do not count." },
   { key: "paid", label: "Paying now", rule: "Has an active or past-due paid plan today." },

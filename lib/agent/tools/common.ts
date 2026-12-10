@@ -5,12 +5,14 @@ import { runAsApiPrincipal } from "../../api-principal";
 import { chargeAi, refundAi } from "../../ai-quota";
 import { db } from "../../db";
 import { HttpError } from "../../http";
-import { PLATFORMS, type Platform } from "../../domain";
+import { isCredentialPlatform, PLATFORMS, type Platform } from "../../domain";
 import type { Availability, Outcome, ToolCtx, ToolResult } from "../types";
 
 /** R1410: what every agent tool shares: inputs, the creator's session for existing services, honest error mapping. */
 
-export const platformsInput = z.array(z.enum(PLATFORMS)).min(1).max(PLATFORMS.length);
+/** R1436: Bluesky and Telegram came after the agent (lib/agent/capabilities-core.ts), so it never posts there. */
+const AGENT_PLATFORMS = PLATFORMS.filter((p) => !isCredentialPlatform(p)) as unknown as readonly [Platform, ...Platform[]];
+export const platformsInput = z.array(z.enum(AGENT_PLATFORMS)).min(1).max(AGENT_PLATFORMS.length);
 export const idInput = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const always = async (): Promise<Availability> => ({ ok: true });

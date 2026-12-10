@@ -12,7 +12,8 @@
 import { rangeLabel, resolveRange } from "../analytics/core";
 import { trend } from "../analytics/trend";
 import { PLATFORM_META, type Platform } from "../domain";
-import { FORMAT_LABEL, POST_FORMATS, supportsFormat, type PostFormat } from "../formats";
+import { POST_FORMATS, supportsFormat, type PostFormat } from "../formats";
+import { formatNoun, formatPlural } from "./format-words";
 import { engagementRate, formatMetric, METRIC_LABEL, type MetricKey } from "../insights/post-core";
 import { median } from "../live/suggest";
 
@@ -384,8 +385,7 @@ export interface Signal {
 }
 
 const platformName = (p: string) => (isPlatformName(p) ? PLATFORM_META[p].name : p);
-const formatName = (f: string) => ((POST_FORMATS as readonly string[]).includes(f) ? FORMAT_LABEL[f as PostFormat] : f);
-const plural = (f: string) => (f === "story" ? "stories" : `${formatName(f).toLowerCase()}s`);
+const plural = formatPlural;
 const metricName = (m: MetricKey) => METRIC_LABEL[m].toLowerCase();
 
 function computeSignals(posts: PostRecord[], objective: Objective, period: Period): Signal[] {
@@ -512,7 +512,7 @@ export function recommendationsFrom(signals: Signal[], brand?: BrandHints | null
     if (seen.has(s.id) || out.length >= MAX_RECOMMENDATIONS) continue;
     seen.add(s.id);
     const e = s.evidence;
-    const where = `${platformName(s.platform)} ${formatName(s.format).toLowerCase()}`;
+    const where = `${platformName(s.platform)} ${formatNoun(s.format)}`;
     const audience = niche ? ` for your ${niche} audience` : "";
     const lift = Math.round(e.lift);
     const rec: Recommendation =

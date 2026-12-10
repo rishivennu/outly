@@ -67,7 +67,7 @@ describe("1167 wiring", () => {
     expect(form).toContain("saveLabel(status, next)");
     expect(form).toContain("toast(savedToast(meta.name, after, core)");
     expect(route).toContain("const readyPlatforms = () => PLATFORMS.filter(hasCredentials);");
-    expect(route).toContain("return json({ platforms: redact(\"platforms\", v), live, ready });");
+    expect(route).toContain("return json({ platforms: redact(\"platforms\", v), live, ready, switches: switches() });");
     expect(route).toContain("${name}: ${PLATFORM_STATUS[status].label}");
     expect(route).not.toContain("is off");
     expect(page).toContain("const ready = PLATFORMS.filter(hasCredentials);");

@@ -2,10 +2,12 @@ import "server-only";
 import { db } from "../db";
 import { isPlatform, type Platform } from "../domain";
 import { isPracticeAccount } from "../social/registry";
+import { credentialPlatformUsable } from "../social/keys";
 import { snapshotTarget, targetInsights } from "../insights/post";
 import { applyVerify } from "../posts/reconcile";
 import { platformDashboard } from "../live";
 import { dayKey } from "./core";
+import { syncXNumbers, X_PASS_BUDGET_MS, type XSyncReport } from "../insights/x-numbers";
 
 /**
  * 1140: the background metric sync. Before this, a post's numbers were only ever stored when somebody
@@ -61,6 +63,8 @@ export interface SyncReport {
   ranMs: number;
   /** 1151: what happened to each account this run, so a manual refresh can say exactly which came back. */
   outcomes: SyncOutcome[];
+  /** R1432: the X pass (its own schedule, lib/insights/x-numbers.ts). Present only while "X post numbers" is on. */
+  x?: XSyncReport;
 }
 
 /**
@@ -141,6 +145,7 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
   const accts = await candidates(now, opts.accountIds);
   for (const a of accts) {
     if (left() <= 500 || r.targets >= TARGETS_PER_RUN) break;
+    if (!(await credentialPlatformUsable(a.platform, a.userId))) continue; // R1426/R1427: switched off, skipped quietly
     r.accounts++;
     let listed = true;
     const targets = await dueTargets(a.id, now, opts.force).catch(() => ((listed = false), []));
@@ -206,6 +211,13 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
     if (left() > 1_000 && (await writeDaySnapshot(a, now).catch(() => false))) r.snapshots++;
     await noteSync(a.id, { lastSyncAt: now, lastTriedAt: now, lastError: bad ? "PARTIAL" : null, cooldownUntil: null, targetsDone: ok });
     r.outcomes.push({ accountId: a.id, ok: true, code: ok ? "SYNCED" : "UP_TO_DATE", synced: ok, failed: bad });
+  }
+  // R1432: X is not in SYNCABLE (every read is billed); the sweeper's own run gives it one batched pass instead,
+  // with its own time (X_PASS_BUDGET_MS) so the other platforms can't leave it too little to finish a call.
+  // A manual Refresh Data (accountIds) never reads X.
+  if (!opts.accountIds) {
+    const x = await syncXNumbers({ now, budgetMs: X_PASS_BUDGET_MS }).catch((e) => (console.error("[sync] x numbers", e), null));
+    if (x) r.x = x;
   }
   r.ranMs = Date.now() - started;
   return r;

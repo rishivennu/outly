@@ -15,6 +15,8 @@ export const SLOT_LEAD_MS = 5 * 60_000;
 export const LOOKAHEAD_DAYS = 8 * 7;
 /** A post booked this close to a slot takes it. Half a step, so one post never takes two neighbouring slots. */
 export const TAKEN_WITHIN_MS = (SLOT_STEP_MIN * 60_000) / 2;
+/** R1431: a slot the studio already showed is still booked as picked down to launch's own floor of a minute. */
+export const QUEUE_KEEP_MS = 60_000;
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 /** The order the studio lays out a week in (the calendar starts on Monday). */
@@ -109,4 +111,14 @@ export function nextOpenSlot(slots: readonly Slot[], timezone: string, now: Date
     }
   }
   return null;
+}
+
+/**
+ * R1431: true when `at` is one of the slots, at least QUEUE_KEEP_MS after `now`, inside the look-ahead window and not
+ * taken. The studio sends the slot it showed; this says whether it can still be booked as is.
+ */
+export function slotOpenAt(slots: readonly Slot[], timezone: string, now: Date, at: Date, taken: readonly (Date | string | number)[] = []): boolean {
+  const t = at.getTime();
+  if (!Number.isFinite(t) || t < now.getTime() + QUEUE_KEEP_MS || t > now.getTime() + LOOKAHEAD_DAYS * 86_400_000) return false;
+  return nextOpenSlot(slots, timezone, new Date(t - SLOT_LEAD_MS), taken)?.getTime() === t;
 }

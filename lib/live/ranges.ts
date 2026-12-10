@@ -15,6 +15,8 @@ const RANGE_DAYS: Record<Platform, readonly number[]> = {
   tiktok: [7, 28, 90],
   threads: [7, 28, 90],
   linkedin: [7, 28, 90],
+  bluesky: [7, 28, 90],
+  telegram: [7, 28, 90],
 };
 
 export function rangeOptions(platform: Platform): readonly number[] {

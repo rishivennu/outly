@@ -58,9 +58,9 @@ export function SecretField({ id, label, saved, value, onChange, placeholder }: 
       ) : (
         <div className="flex h-12 items-center gap-2 rounded-2xl bg-secondary/40 px-4 text-[13.5px]">
           <span className="flex-1 font-mono text-muted-foreground">{value === null ? "Will be removed on save" : saved.set ? `•••••••••••• ${saved.last4}` : "Not set"}</span>
-          <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")} className="h-9 px-2.5 text-[12.5px] font-semibold text-foreground">{saved.set ? "Replace" : "Add"}</Button>
-          {saved.set && value !== null && <Button type="button" variant="danger" size="sm" onClick={() => onChange(null)} className="h-9 px-2.5 text-[12.5px]">Remove</Button>}
-          {value === null && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(undefined)} className="h-9 px-2.5 text-[12.5px] text-foreground">Undo</Button>}
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")} className="h-9 touch:h-11 px-2.5 text-[12.5px] font-semibold text-foreground">{saved.set ? "Replace" : "Add"}</Button>
+          {saved.set && value !== null && <Button type="button" variant="danger" size="sm" onClick={() => onChange(null)} className="h-9 touch:h-11 px-2.5 text-[12.5px]">Remove</Button>}
+          {value === null && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(undefined)} className="h-9 touch:h-11 px-2.5 text-[12.5px] text-foreground">Undo</Button>}
         </div>
       )}
     </div>
@@ -108,7 +108,7 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
       <span className="shrink-0 text-[12px] font-semibold text-muted-foreground">{label}</span>
       <code className="min-w-0 flex-1 truncate text-[12.5px]">{value}</code>
       <Tooltip text={`Copy ${label}`}>
-        <CopyButton variant="ghost" size="icon-sm" aria-label={`Copy ${label}`} text={value} what={label} iconClassName="h-3.5 w-3.5" className="shrink-0" />
+        <CopyButton variant="ghost" size="icon-sm" aria-label={`Copy ${label}`} text={value} what={label} iconClassName="h-3.5 w-3.5" className="touch:-my-1 shrink-0" />
       </Tooltip>
     </div>
   );

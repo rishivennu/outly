@@ -6,14 +6,21 @@ import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { adminApi } from "@/lib/client/admin-api";
-import { CORE_PLATFORMS, PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { CORE_PLATFORMS, PLATFORM_META, type Platform } from "@/lib/domain";
 import { PLATFORM_SETUP } from "@/lib/social/platform-setup";
 import { platformHint, platformStatus, savedToast, saveLabel } from "@/lib/admin/platform-status";
 import { Card, Pill, StatusBadge, Tooltip } from "./ui";
 import { Switch } from "./Switch";
 import { CopyRow, SecretField, type Secret, type SecretEdit } from "./IntegrationsForm";
 
-type Keys = Record<Platform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean }>;
+/**
+ * R1426/R1427: Bluesky and Telegram connect with a form and have no keys, so this form stays on the platforms that
+ * do: the key cards and the saved keys are both keyed by PLATFORM_SETUP. Their switches are a card of their own
+ * (CredentialPlatformSwitches).
+ */
+type KeyedPlatform = keyof typeof PLATFORM_SETUP;
+const KEYED = Object.keys(PLATFORM_SETUP) as KeyedPlatform[];
+type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean }>;
 
 /** The messaging permissions, dropped from the Scopes line when DMs are switched off (1031f). */
 const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pages_manage_metadata"];
@@ -27,7 +34,7 @@ export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm 
   const [ready, setReady] = useState(initialReady);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
-      {PLATFORMS.map((p) => (
+      {KEYED.map((p) => (
         <PlatformCard
           key={p}
           p={p}
@@ -44,7 +51,7 @@ export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm 
   );
 }
 
-function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: { p: Platform; saved: Keys[Platform]; ready: boolean; base: string; dm?: DmSetup; deletion?: string; clash?: boolean; onSaved: (k: Keys, r: Platform[]) => void }) {
+function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: { p: KeyedPlatform; saved: Keys[KeyedPlatform]; ready: boolean; base: string; dm?: DmSetup; deletion?: string; clash?: boolean; onSaved: (k: Keys, r: Platform[]) => void }) {
   const toast = useToast();
   const meta = PLATFORM_META[p];
   const s = PLATFORM_SETUP[p];

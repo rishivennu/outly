@@ -158,6 +158,35 @@ export async function emitPostEvent(event: WebhookEvent, postId: string, outcome
   }
 }
 
+/** R1433: why an account needs reconnecting, in the words a person reads, by the place that found out. */
+export const DISCONNECT_REASONS = {
+  token_refresh_refused: "The platform refused to renew Outlly's access. Reconnect the account in Outlly.",
+  publish_auth_expired: "The platform said Outlly's access expired while sending a post. Reconnect the account in Outlly.",
+  remove_auth_expired: "The platform said Outlly's access expired while taking a post down. Reconnect the account in Outlly.",
+} as const;
+export type DisconnectCause = keyof typeof DISCONNECT_REASONS;
+
+/**
+ * R1433: account.disconnected (it moved to needs_reconnect) and account.connected (connected for the first time, or
+ * again). Callers emit only on the change itself, so one change is one event. The payload is the account's public
+ * face (id, platform, username) and a reason: never a token, never the platform's raw error. Never throws.
+ */
+export async function emitAccountEvent(event: "account.disconnected" | "account.connected", accountId: string, why: { cause: string; reason: string }) {
+  try {
+    const a = await db.socialAccount.findUnique({ where: { id: accountId }, select: { id: true, userId: true, platform: true, username: true, displayName: true, status: true } });
+    if (!a) return;
+    const hooks = (await db.webhook.findMany({ where: { userId: a.userId, active: true } })).filter((w) => eventsOf(w).includes(event));
+    if (!hooks.length || !(await planAllows(a.userId))) return;
+    const account = { id: a.id, platform: a.platform, username: a.username, displayName: a.displayName, status: a.status };
+    const payload: WebhookPayload = { id: eventId(), event, createdAt: new Date().toISOString(), data: { account, cause: why.cause, reason: why.reason } };
+    for (const w of hooks) await queueDelivery(w.id, payload).catch((e) => duplicate(e) || console.error("[webhooks] queue", e));
+  } catch (e) {
+    console.error("[webhooks] emit", event, e);
+  }
+}
+
+export const emitAccountDisconnected = (accountId: string, cause: DisconnectCause) => emitAccountEvent("account.disconnected", accountId, { cause, reason: DISCONNECT_REASONS[cause] });
+
 /**
  * A post finished sending (lib/queue/handlers.ts syncPost, on the change into published, partial or failed): one
  * post.failed when a destination really failed, else one post.published when something is live. A Stop is not a

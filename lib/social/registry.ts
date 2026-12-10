@@ -1,6 +1,6 @@
 import "server-only";
 import { env } from "../env";
-import { PLATFORMS, isCorePlatform, type Platform } from "../domain";
+import { PLATFORMS, isCorePlatform, isCredentialPlatform, type CredentialPlatform, type Platform } from "../domain";
 import type { SocialPublisher } from "./types";
 import { InstagramPublisher } from "./instagram";
 import { YouTubePublisher } from "./youtube";
@@ -9,8 +9,10 @@ import { TikTokPublisher } from "./tiktok";
 import { ThreadsPublisher } from "./threads";
 import { FacebookPublisher } from "./facebook";
 import { LinkedInPublisher } from "./linkedin";
+import { BlueskyPublisher } from "./bluesky";
+import { TelegramPublisher } from "./telegram";
 import { MockPublisher } from "./mock";
-import { creds, loadKeys } from "./keys";
+import { credentialPlatformOn, creds, loadKeys } from "./keys";
 
 export { loadKeys };
 
@@ -23,9 +25,13 @@ const real: Record<Platform, () => SocialPublisher> = {
   threads: () => new ThreadsPublisher(),
   facebook: () => new FacebookPublisher(),
   linkedin: () => new LinkedInPublisher(),
+  bluesky: () => new BlueskyPublisher(),
+  telegram: () => new TelegramPublisher(),
 };
 
+/** R1426/R1427: a credential platform (no app keys) counts as set up exactly when an admin switched it on. */
 const credentialsPresent = (p: Platform) => {
+  if (isCredentialPlatform(p)) return credentialPlatformOn(p);
   const c = creds(p);
   return !!c.clientId && !!c.clientSecret;
 };
@@ -34,6 +40,8 @@ const credentialsPresent = (p: Platform) => {
 const tokenIsEnough: Partial<Record<Platform, true>> = { instagram: true };
 
 export function isMock(platform: Platform) {
+  // A credential platform has no keys to lack: it only rehearses when the whole server does.
+  if (isCredentialPlatform(platform)) return env.MOCK_SOCIAL_PUBLISHING;
   return env.MOCK_SOCIAL_PUBLISHING || !credentialsPresent(platform);
 }
 
@@ -44,6 +52,15 @@ export function hasCredentials(platform: Platform) {
 /** Instagram can be connected by pasting a long-lived token from the Meta dashboard, no app secret needed. */
 export function canConnectWithToken(platform: Platform) {
   return !!tokenIsEnough[platform];
+}
+
+/**
+ * R1426/R1427: may this person connect a credential platform (the Bluesky or Telegram form)? Yes once the admin
+ * switched it on; while it is off, only a signed-in super admin, on their own studio, so it can be tried on a real
+ * account before anyone else sees it. Rehearsal mode does not bypass the switch.
+ */
+export function formConnectAllowed(platform: CredentialPlatform, superAdmin: boolean) {
+  return credentialPlatformOn(platform) || superAdmin;
 }
 
 /** Practice accounts only exist when the server is explicitly in rehearsal mode. */
@@ -67,13 +84,16 @@ export function getPublisher(platform: Platform): SocialPublisher {
  */
 export function publisherForAccount(platform: Platform, account: { platformUserId: string }): SocialPublisher {
   if (isPracticeAccount(account)) return new MockPublisher(platform);
+  // No keys are involved, so this never throws for them. The switch is enforced by the callers instead
+  // (lib/social/switch.ts, credentialPlatformUsable): while off, a connected account books, publishes and syncs nothing.
+  if (isCredentialPlatform(platform)) return real[platform]();
   if (!hasCredentials(platform) && !tokenIsEnough[platform]) throw new Error(`Real ${platform} account but ${platform.toUpperCase()}_CLIENT_ID/SECRET are missing. Add them in Admin > Social platforms.`);
   return real[platform]();
 }
 
 /**
  * Platforms the studio offers right now: the original three always, plus every other platform whose
- * app keys an admin has saved. Call after `await loadKeys()`.
+ * app keys an admin has saved, plus Bluesky and Telegram once switched on. Call after `await loadKeys()`.
  */
 export function livePlatforms(): Platform[] {
   return PLATFORMS.filter((p) => isCorePlatform(p) || credentialsPresent(p));

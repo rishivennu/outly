@@ -21,7 +21,7 @@ export type SnapshotTarget = {
 
 export type PostSnapshot = {
   id: string;
-  mediaId: string;
+  mediaId: string | null;
   format: string;
   status: string;
   scheduledAt: Date | null;
@@ -67,7 +67,7 @@ export function postPayload(snap: PostSnapshot, mode: "now" | "schedule", when: 
       practice: t.practice,
     }))
     .sort((a, b) => a.platform.localeCompare(b.platform));
-  const mediaIds = snap.itemIds.length ? snap.itemIds : [snap.mediaId];
+  const mediaIds = snap.itemIds.length ? snap.itemIds : snap.mediaId ? [snap.mediaId] : [];
   return { postId: snap.id, mode, when: mode === "schedule" && when ? when.toISOString() : null, format: snap.format || "video", mediaIds, targets };
 }
 

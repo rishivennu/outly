@@ -1,7 +1,8 @@
 import { collectPages, COMMENT_PAGES } from "./paging";
 import { creds } from "./keys";
-import { commonMediaChecks, httpFailure, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
+import { readOptions, type YtVisibility } from "../target-options";
 
 export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string }
 
@@ -108,19 +109,22 @@ export class YouTubePublisher implements SocialPublisher {
       const done = await this.resume(ctx, ctx.resumeRef.slice(8));
       if (done) return done;
     }
+    const media = mainMedia(ctx);
     const title = (ctx.content.title ?? "Untitled").slice(0, 100);
     const description = [ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
-    const init = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    // R1438: the creator's choices for this destination. With none stored the request is the one it always was.
+    const o = readOptions("youtube", ctx.options);
+    const init = await fetch(`https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status${o.notifySubscribers ? "" : "&notifySubscribers=false"}`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${ctx.account.accessToken}`,
         "content-type": "application/json; charset=UTF-8",
-        "x-upload-content-type": ctx.media.mimeType,
-        "x-upload-content-length": String(ctx.media.size),
+        "x-upload-content-type": media.mimeType,
+        "x-upload-content-length": String(media.size),
       },
       body: JSON.stringify({
         snippet: { title, description, categoryId: "22" },
-        status: { privacyStatus: "public", selfDeclaredMadeForKids: false },
+        status: { privacyStatus: o.visibility, selfDeclaredMadeForKids: o.madeForKids },
       }),
     });
     if (!init.ok) throw await httpFailure(init, "youtube resumable init");
@@ -129,8 +133,8 @@ export class YouTubePublisher implements SocialPublisher {
     await ctx.checkpoint?.(`session:${location}`);
     const put = await fetch(location, {
       method: "PUT",
-      headers: { "content-type": ctx.media.mimeType, "content-length": String(ctx.media.size) },
-      body: await ctx.media.readAll(),
+      headers: { "content-type": media.mimeType, "content-length": String(media.size) },
+      body: await media.readAll(),
     });
     if (!put.ok) throw await httpFailure(put, "youtube upload bytes");
     return ((await put.json()) as { id: string }).id;
@@ -138,12 +142,13 @@ export class YouTubePublisher implements SocialPublisher {
 
   /** Ask the resumable session how far it got; finish it if needed. null = session gone, start again. */
   private async resume(ctx: PublishContext, location: string): Promise<string | null> {
-    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${ctx.media.size}`, "content-length": "0" } });
+    const media = mainMedia(ctx);
+    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${media.size}`, "content-length": "0" } });
     if (q.status === 200 || q.status === 201) return ((await q.json()) as { id: string }).id;
     if (q.status !== 308) return null;
     const range = q.headers.get("range"); // "bytes=0-12345"
     const next = range ? Number(range.split("-")[1]) + 1 : 0;
-    const all = await ctx.media.readAll();
+    const all = await media.readAll();
     const put = await fetch(location, {
       method: "PUT",
       headers: { "content-length": String(all.length - next), "content-range": `bytes ${next}-${all.length - 1}/${all.length}` },
@@ -168,7 +173,8 @@ export class YouTubePublisher implements SocialPublisher {
     const s = v.status.uploadStatus;
     if (s === "processed") {
       // Unaudited Google API projects get every upload locked to Private. Say so instead of implying it's public.
-      if (v.status.privacyStatus === "private")
+      // R1438: unless Private is what the creator asked for; then it is simply done.
+      if (v.status.privacyStatus === "private" && readOptions("youtube", ctx.options).visibility !== "private")
         return { state: "failed", code: "FORBIDDEN", message: `Uploaded as video ${videoId}, but YouTube locked it to Private. Unverified API projects can only post private videos until Google's API audit is approved.` };
       return { state: "published", platformPostId: videoId, url: `https://youtube.com/shorts/${videoId}` };
     }
@@ -239,9 +245,10 @@ export class YouTubePublisher implements SocialPublisher {
 
   /**
    * Private = only the channel owner sees it; comments, views and the link survive, so it can come back.
+   * `shown` is what it goes back to (R1438: an unlisted video comes back unlisted).
    * videos.update replaces the whole status part, so read it first and change only privacyStatus.
    */
-  async setVisibility(account: { accessToken: string }, id: string, visible: boolean) {
+  async setVisibility(account: { accessToken: string }, id: string, visible: boolean, shown: YtVisibility = "public") {
     const auth = { authorization: `Bearer ${account.accessToken}` };
     const g = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(id)}`, { headers: auth });
     if (!g.ok) throw await httpFailure(g, "youtube read status");
@@ -251,7 +258,7 @@ export class YouTubePublisher implements SocialPublisher {
     const r = await fetch("https://www.googleapis.com/youtube/v3/videos?part=status", {
       method: "PUT",
       headers: { ...auth, "content-type": "application/json" },
-      body: JSON.stringify({ id, status: { ...keep, privacyStatus: visible ? "public" : "private" } }),
+      body: JSON.stringify({ id, status: { ...keep, privacyStatus: visible ? shown : "private" } }),
     });
     if (!r.ok) throw await httpFailure(r, "youtube visibility");
   }

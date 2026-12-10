@@ -44,7 +44,7 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
                     <Dialog.Title className="text-lg font-semibold tracking-tight">{title}</Dialog.Title>
                     {description && <Dialog.Description className="mt-0.5 text-sm text-muted-foreground">{description}</Dialog.Description>}
                   </div>
-                  <Dialog.Close className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close">
+                  <Dialog.Close className="-m-0.5 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Close">
                     <X className="h-5 w-5" />
                   </Dialog.Close>
                 </div>

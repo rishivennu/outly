@@ -62,8 +62,8 @@ export interface RecoWording {
 const NUMBER = /\d+(?:[.,]\d+)*(?:\s?%|[KkMm]\b)?/g;
 const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const PLATFORM_NAMES: [string, string][] = Object.values(PLATFORM_META).map((m) => [m.name, esc(m.name)]);
-/** Singular or plural, so "carousel" and "carousels" are the same word. */
-const FORMAT_WORDS: [string, string][] = POST_FORMATS.map((f) => [f, f === "story" ? "stor(?:y|ies)" : `${f}s?`]);
+/** Singular or plural, so "carousel" and "carousels" are the same word. R1425: text only as "text post", since "text" alone is an ordinary word. */
+const FORMAT_WORDS: [string, string][] = POST_FORMATS.map((f) => [f, f === "story" ? "stor(?:y|ies)" : f === "text" ? "text\\s+posts?" : `${f}s?`]);
 
 const numbersIn = (s: string) => (s.match(NUMBER) ?? []).map((x) => x.replace(/\s/g, "").toLowerCase());
 const wordRe = (pattern: string) => new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu");

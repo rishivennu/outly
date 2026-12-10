@@ -102,16 +102,16 @@ describe("1251 Threads joins the per-post readers", () => {
     const live = src("lib/live/index.ts");
     expect(live).toContain('import { threadsDashboard } from "./threads";');
     expect(live).toContain("threadsDashboard(ctx, days)");
-    expect(live).toContain('if (platform === "linkedin") {'); // 1296: TikTok has its own reader now
+    expect(live).toContain('if (platform === "linkedin" || isCredentialPlatform(platform)) {'); // 1296: TikTok has its own reader now
     expect(live).not.toContain('platform === "threads" || platform === "linkedin"');
   });
   test("Content, sync, reconcile and Content Intelligence all know Threads' per-post metrics", () => {
     expect(CAN.threads).toEqual(["views", "likes", "comments", "shares", "engagementRate"]);
     expect(PER_POST_METRICS.threads).toEqual(CAN.threads);
     expect(SYNCABLE).toContain("threads");
-    expect(src("lib/posts/reconcile.ts")).toContain('["instagram", "youtube", "facebook", "threads", "tiktok"]');
+    expect(src("lib/posts/reconcile.ts")).toContain('["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky"]');
     const post = src("lib/insights/post.ts");
-    expect(post).toContain('const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok"];');
+    expect(post).toContain('const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x"];'); // R1432
     expect(post).toContain("metric=views,likes,replies,reposts,quotes,shares");
   });
   test("the OAuth request asks for threads_manage_insights (1252 added the two reply scopes; nothing Outlly does not use)", () => {

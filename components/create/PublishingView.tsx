@@ -16,6 +16,7 @@ import { Pip } from "@/components/brand/Pip";
 import { PlatformGlyph, PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useUser } from "@/components/shell/UserContext";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { postText, TextTile } from "@/components/shared/TextTile";
 import { DotText } from "@/components/brand/DotText";
 import { api, ApiError } from "@/lib/client/api";
 import { PLATFORM_META, STOPPABLE, TARGET_COPY, type Platform, type TargetStatus } from "@/lib/domain";
@@ -70,7 +71,7 @@ const ROW_COPY: Record<string, string> = {
   processing: "Getting it ready to go public.",
   published: "It's live. Go say hi in the comments.",
 };
-const CODE: Record<Platform, string> = { instagram: "IG", youtube: "YT", x: "X", tiktok: "TT", threads: "TH", facebook: "FB", linkedin: "IN" };
+const CODE: Record<Platform, string> = { instagram: "IG", youtube: "YT", x: "X", tiktok: "TT", threads: "TH", facebook: "FB", linkedin: "IN", bluesky: "BS", telegram: "TG" };
 const POLL_MS = 1500;
 /** The tracker's extra facts change slowly (an account, a thumbnail), so they are read less often than the post. */
 const TRACKER_MS = 5000;
@@ -218,7 +219,7 @@ export function PublishingView({ initial, onAnother }: { initial: PostView; onAn
   useEffect(() => {
     if (wasActive.current && !active && document.hidden) {
       const s = sendSummary(post.targets);
-      notifyOnce(post.id, s.tone === "live" ? "You're live" : "Needs a hand", `"${post.title || post.media.filename || "Your post"}": ${s.text}.`, `/create?post=${post.id}`);
+      notifyOnce(post.id, s.tone === "live" ? "You're live" : "Needs a hand", `"${post.title || post.media?.filename || "Your post"}": ${s.text}.`, `/create?post=${post.id}`);
     }
     wasActive.current = active;
   }, [active, post]);
@@ -469,7 +470,9 @@ export function whenLabel(iso: string | null | undefined, now = new Date()): str
  */
 export function PublishedPreview({ post, trackerOf, className }: { post: PostView; trackerOf: (t: TargetView) => LiveTarget | null; className?: string }) {
   const words = postWords(post.format, post.items.length);
-  const thumb = post.media.thumbnailUrl ?? post.items[0]?.thumbnailUrl ?? null;
+  const thumb = post.media?.thumbnailUrl ?? post.items[0]?.thumbnailUrl ?? null;
+  // R1425: a text post has no file; its words stand where the thumbnail would be.
+  const text = post.format === "text" ? postText(post) : null;
   if (post.targets.length === 0) return null;
   return (
     <section aria-labelledby="pub-preview-title" className={cn("min-w-0 rounded-[24px] bg-card p-4 hairline sm:p-5", className)} data-testid="published-preview">
@@ -485,13 +488,15 @@ export function PublishedPreview({ post, trackerOf, className }: { post: PostVie
           const meta = PLATFORM_META[t.platform];
           const acct = trackerOf(t)?.account ?? null;
           const handle = acct ? fmtHandle(acct.username) || acct.name : null;
-          const line = firstLine(t.title || t.caption) || post.title || post.media.filename || words.your;
+          const line = firstLine(t.title || t.caption) || post.title || post.media?.filename || words.your;
           const when = t.status === "published" ? whenLabel(t.publishedAt) : null;
           const live = t.status === "published" && !t.practice;
           return (
             <li key={t.id} className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-3 rounded-[16px] bg-secondary/50 p-3 hairline sm:gap-4" data-testid="preview-card" data-status={t.status}>
               <div className="relative h-[86px] w-[64px] shrink-0 overflow-hidden rounded-xl bg-secondary">
-                {thumb ? (
+                {text !== null ? (
+                  <TextTile text={text} className="h-full w-full" />
+                ) : thumb ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={thumb} alt="" decoding="async" className="h-full w-full object-cover" />
                 ) : (
@@ -527,7 +532,7 @@ export function PublishedPreview({ post, trackerOf, className }: { post: PostVie
 function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, canRetry, reduce }: { t: TargetView; i: number; lt: LiveTarget | null; now: number; usually: string | null; post: PostView; busy: boolean; onRetry: () => void; onStop: () => void; canRetry: boolean; reduce: boolean }) {
   const meta = PLATFORM_META[t.platform];
   const canceled = t.status === "failed" && t.errorCode === "CANCELED";
-  const h = t.status === "failed" && !canceled ? targetErrorCopy(t.platform, t.errorCode) : null;
+  const h = t.status === "failed" && !canceled ? targetErrorCopy(t.platform, t.errorCode, t.options) : null;
   // 1139: the step this destination has really reached, and a percentage only if the server measured one.
   const step = liveStep(t, post.status);
   const pct = realPercent(lt?.progress);
@@ -547,10 +552,10 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
   const returnTo = encodeURIComponent(`/create?post=${post.id}`);
   const words = postWords(post.format, post.items.length);
   const slideish = words.format !== "video";
-  const name = post.title || (slideish && words.count) || post.media.filename || "Untitled";
+  const name = post.title || (slideish && words.count) || post.media?.filename || "Untitled";
   const kindLabel = platformFormatLabel(meta.format, post.format);
   // A video post shows its frame here; slide posts already fan their own photos above.
-  const thumb = slideish ? null : post.media.thumbnailUrl;
+  const thumb = slideish ? null : (post.media?.thumbnailUrl ?? null);
   const title = canceled ? "Stopped" : practice ? "Practice run" : liveLabel(t, post.status);
   const statusLine = practice
     ? `A practice account. Nothing was posted on ${meta.name}.`
@@ -769,7 +774,7 @@ function WhatHappened({ post, className }: { post: PostView; className?: string 
     const meta = PLATFORM_META[t.platform];
     const canceled = t.status === "failed" && t.errorCode === "CANCELED";
     const result = t.status === "published" ? (t.practice ? "Practice run, not posted" : "Live") : canceled ? "Stopped by you" : t.status === "failed" ? "Needs a hand" : "Not sent";
-    const why = t.status === "failed" && !canceled ? targetErrorCopy(t.platform, t.errorCode).title : null;
+    const why = t.status === "failed" && !canceled ? targetErrorCopy(t.platform, t.errorCode, t.options).title : null;
     return { t, meta, result, why };
   });
   const live = rows.filter((r) => r.t.status === "published" && !r.t.practice);

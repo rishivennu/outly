@@ -40,6 +40,7 @@ export function useDraftSync(opts: DraftSyncOptions) {
   const store = useMemo(() => openDrafts(opts.userId), [opts.userId]);
   const postId = useRef<string | null>(opts.postId);
   const base = useRef<string | null>(opts.baseUpdatedAt ?? null);
+  const seenBase = useRef<string | null>(opts.baseUpdatedAt ?? null);
   const key = useRef<string | null>(null);
   const [rs, setRs] = useState<RunnerState>(IDLE);
   const [saving, setSaving] = useState(0);
@@ -48,7 +49,12 @@ export function useDraftSync(opts: DraftSyncOptions) {
   const runner = useRef<SyncRunner | null>(null);
 
   if (opts.postId && opts.postId !== postId.current) postId.current = opts.postId;
-  if (opts.baseUpdatedAt && opts.baseUpdatedAt !== base.current && !runner.current?.isDirty()) base.current = opts.baseUpdatedAt;
+  // Adopt a new value from the page only when the PAGE hands over a new one. Comparing with base.current on every render
+  // put the load-time value back after each save, so the next save looked like an edit made on another device.
+  if (opts.baseUpdatedAt && opts.baseUpdatedAt !== seenBase.current) {
+    seenBase.current = opts.baseUpdatedAt;
+    if (opts.baseUpdatedAt !== base.current && !runner.current?.isDirty()) base.current = opts.baseUpdatedAt;
+  }
 
   useEffect(() => {
     let alive = true;

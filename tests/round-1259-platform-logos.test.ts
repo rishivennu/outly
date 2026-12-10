@@ -7,15 +7,18 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PLATFORMS } from "@/lib/domain";
+import { isCredentialPlatform, PLATFORMS } from "@/lib/domain";
 import { ORB_FIT, PlatformGlyph, PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PlatformLogo } from "@/components/brand/brands";
 
 const wrapperClass = (html: string) => /^<span class="([^"]*)"/.exec(html)?.[1] ?? "";
 const srcs = (html: string) => [...html.matchAll(/src="([^"]+)"/g)].map((m) => m[1]);
 
+// R1426/R1427: Bluesky and Telegram have no file in public/brand/logos, so their mark is drawn inline.
+const FILED = PLATFORMS.filter((p) => !isCredentialPlatform(p));
+
 describe("PlatformOrb", () => {
-  for (const p of PLATFORMS) {
+  for (const p of FILED) {
     test(`${p}: transparent box, logo inside`, () => {
       for (const props of [{}, { ring: true }, { square: true }]) {
         const html = renderToStaticMarkup(createElement(PlatformOrb, { platform: p, size: 32, ...props }));
@@ -44,10 +47,21 @@ describe("PlatformOrb", () => {
 });
 
 describe("PlatformGlyph and PlatformLogo", () => {
-  for (const p of PLATFORMS) {
+  for (const p of FILED) {
     test(`${p}: renders the mark`, () => {
       const html = renderToStaticMarkup(createElement(PlatformGlyph, { platform: p, className: "h-5 w-5" }));
       expect(html).toMatch(/<img[^>]+src="\/brand\/logos\//);
+    });
+  }
+
+  // R1426/R1427: an inline mark, in the platform's own colour, with no file to fetch and no plate behind it.
+  for (const p of PLATFORMS.filter(isCredentialPlatform)) {
+    test(`${p}: draws its mark inline`, () => {
+      for (const html of [renderToStaticMarkup(createElement(PlatformGlyph, { platform: p, className: "h-5 w-5" })), renderToStaticMarkup(createElement(PlatformOrb, { platform: p, size: 32 }))]) {
+        expect(html).toContain("<svg");
+        expect(html).not.toContain("<img");
+        expect(html).toMatch(/fill="#(1185FE|229ED9)"/);
+      }
     });
   }
 

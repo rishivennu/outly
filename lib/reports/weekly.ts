@@ -15,7 +15,9 @@ import { baselineItems, type IntelligencePulse } from "../intelligence/pulse-cor
 async function statsBetween(userId: string, since: Date, until: Date, upcomingWhere: { gt: Date; lt?: Date }, names: boolean): Promise<WeeklyStats> {
   const [targets, upcoming] = await Promise.all([
     db.postTarget.findMany({
-      where: { post: { userId }, practice: false, platformStatus: "published", publishedAt: { gte: since, lt: until } },
+      // R1432: X left out. This reads the newest history row, an increment, as the post's numbers; for an X post
+      // (read at 1 h, 1 d, 7 d) that is its last increment. X comes back once this sums rows.
+      where: { post: { userId }, practice: false, platformStatus: "published", publishedAt: { gte: since, lt: until }, platform: { not: "x" } },
       select: { platform: true, publishedAt: true, title: true, caption: true, post: { select: { hook: true, title: true } }, metrics: { orderBy: { capturedAt: "desc" }, take: 1, select: { views: true, likes: true, comments: true } } },
       take: 500,
     }),

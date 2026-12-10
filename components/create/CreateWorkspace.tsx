@@ -18,7 +18,7 @@ import type { CaptionTrack } from "@/lib/captions/edit";
 import { handoffBatch, takeHandoff, takeSharedFile, validateVideoFile } from "@/lib/client/handoff";
 import { useRouter } from "next/navigation";
 import { BULK_MAX } from "@/lib/posts/bulk";
-import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
 import { Assistant } from "./Assistant";
@@ -29,6 +29,8 @@ import { cardLayout, zoneMode } from "./step1/upload-view";
 import { SavedDrafts } from "./SavedDrafts";
 import { createFont } from "./font";
 import { LaunchPanel, ScheduledView, scheduleCheckLine, type ScheduleCheck } from "./LaunchPanel";
+import { pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotButton";
+import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformDeck } from "./PlatformDeck";
 import { PublishingView } from "./PublishingView";
 import { VideoStage } from "./VideoStage";
@@ -42,6 +44,7 @@ import { readFrames, readVideo } from "./frame";
 import { primeGroove } from "./Groove";
 import { ActionBar, barState, BURN_SEND, PreviewSheet, type BarId } from "./ActionBar";
 import { legacyDraftCount, newDeviceId, openDrafts, type DeviceTarget } from "@/lib/client/device-drafts";
+import { compactOptions, hasOptions } from "@/lib/target-options";
 import { useDraftSync, type ServerDraft } from "@/lib/client/draft-sync";
 import { classifySyncError } from "@/lib/client/draft-sync-core";
 import { useUser } from "@/components/shell/UserContext";
@@ -103,7 +106,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const choices = useMemo(() => choiceList ?? accountList, [choiceList, accountList]);
 
   /* ---------------- video ---------------- */
-  const [media, setMedia] = useState<MediaView | null>(initialPost?.media ?? null);
+  const [media, setMedia] = useState<MediaView | null>(initialPost?.media && initialPost.media.kind !== "none" ? initialPost.media : null);
   /** The current media for effects with empty deps (R1323 clip arrival checks it). */
   const mediaRef = useRef(media);
   mediaRef.current = media;
@@ -199,7 +202,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     for (const p of PLATFORMS) {
       const t = initialPost?.targets.find((x) => x.platform === p);
       out[p] = t
-        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", note: NOTES[p], reviewed: false }
+        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.options ? { options: t.options } : {}), note: NOTES[p], reviewed: false }
         : emptyDraft(initialPost ? false : !!defaults[p] && live.includes(p));
     }
     if (initialPost && connected && (PLATFORMS as readonly string[]).includes(connected)) out[connected as Platform].enabled = true;
@@ -264,6 +267,12 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /* ---------------- launch ---------------- */
   const [mode, setMode] = useState<"now" | "schedule">(initialPost?.status === "scheduled" ? "schedule" : "now");
   const [when, setWhen] = useState<Date>(() => (initialPost?.scheduledAt ? new Date(initialPost.scheduledAt) : defaultSchedule(tz)));
+  // R1431: the time Next queue slot handed over; while `when` still matches it, the launch asks the server to queue it.
+  const [queuePick, setQueuePick] = useState<number | null>(null);
+  const pickQueue = useCallback((d: Date) => {
+    setWhen(d);
+    setQueuePick(d.getTime());
+  }, []);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   /** Why the time picked can't be booked, from Launch's live check; the bar's Schedule post waits on it. */
@@ -920,7 +929,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       for (const t of server.targets ?? []) {
         const p = t.platform as Platform;
         if (!out[p]) continue;
-        out[p] = { ...out[p], enabled: t.enabled ?? out[p].enabled, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", reviewed: false };
+        out[p] = { ...out[p], enabled: t.enabled ?? out[p].enabled, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(hasOptions(p) ? { options: compactOptions(p, t.options) ?? {} } : {}), reviewed: false };
       }
       return out;
     });
@@ -947,7 +956,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       const targets: Record<string, DeviceTarget> = {};
       for (const p of PLATFORMS) {
         const x = drafts[p];
-        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null };
+        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}) };
       }
       const schedule = { at: mode === "schedule" ? when.toISOString() : null, tz };
       // R1330: a video Outlly already holds (a Clipper render has no file in this tab at all) is remembered by id, with the
@@ -1454,8 +1463,10 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         const stop = scheduleCheckLine(check);
         if (stop) return setLaunchError(stop);
       }
-      const r = await api<{ post: PostView }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true } });
+      const queue = how === "schedule" && pickedFromQueue(queuePick, when);
+      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) } });
       track(how === "schedule" ? "post_scheduled" : "post_published", { kind: "video" });
+      if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
       if (deviceId.current) void store.remove(deviceId.current); // it's out (or booked): no copy to keep
       if (how === "now") {
         setLivePost(r.post);
@@ -1652,7 +1663,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             places: deckPlaces,
             target: deckTarget,
             why: pipOffline ?? (!deckTarget ? "Open a platform that's switched on and has words, and Pip works on that one." : copyWriting.includes(deckTarget) || rewriting === deckTarget ? `Pip is writing ${PLATFORM_META[deckTarget].name}. These open when it's done.` : null),
-            context: deckTarget ? `${PLATFORM_META[deckTarget].name}: ${(drafts[deckTarget].caption || drafts[deckTarget].description).trim().length.toLocaleString("en-US")} of ${PLATFORM_META[deckTarget].captionLimit.toLocaleString("en-US")} characters.` : "Pip works on the platform open in the editor.",
+            context: deckTarget ? `${PLATFORM_META[deckTarget].name}: ${platformLength(deckTarget, (drafts[deckTarget].caption || drafts[deckTarget].description).trim()).toLocaleString("en-US")} of ${PLATFORM_META[deckTarget].captionLimit.toLocaleString("en-US")} characters.` : "Pip works on the platform open in the editor.",
           }
         : null;
 
@@ -1993,7 +2004,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 {/* R1327: what the creator's own history says this draft will do, per destination (plan Phase 3 panel). */}
                 <DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="mb-4" />
                 {/* Held places are listed with their reason and never sent; the bar's Publish waits until none are left. */}
-                <LaunchPanel drafts={drafts} accounts={accounts} media={meta} poster={poster} hook={hook ?? ""} title={draftTitle({ drafts, hook, filename: media?.filename ?? fileRef.current?.name })} status={autosaveLine(saved, savedAt)} tz={tz} when={when} onWhen={setWhen} mode={mode} onMode={setMode} busy={launching} error={launchError} online={online}
+                <LaunchPanel drafts={drafts} accounts={accounts} media={meta} poster={poster} hook={hook ?? ""} title={draftTitle({ drafts, hook, filename: media?.filename ?? fileRef.current?.name })} status={autosaveLine(saved, savedAt)} tz={tz} when={when} onWhen={setWhen} onQueuePick={pickQueue} mode={mode} onMode={setMode} busy={launching} error={launchError} online={online}
                   onEdit={() => goTo("everywhere")}
                   onLeaveOut={(p) => onDraft(p, { enabled: false })}
                   onConnect={(p) => void connect(p)}

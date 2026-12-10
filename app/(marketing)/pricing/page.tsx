@@ -12,7 +12,7 @@ import type { PublicPlan } from "@/lib/billing/money";
 import { breadcrumbJsonLd, faqJsonLd, webPageJsonLd, type QA } from "@/lib/marketing/jsonld";
 import { pageMeta } from "@/lib/marketing/meta";
 import { CLIPS_PLAN_LINE, CLIP_FAQ_Q, clipAnswer, clipsOn, freePlan, planLimits, publicLimit } from "@/lib/marketing/plan-copy";
-import { PRODUCT_QA, plansWithPerk } from "@/lib/marketing/product";
+import { PRODUCT_FEATURES, PRODUCT_QA, plansWithPerk } from "@/lib/marketing/product";
 import { softwareAppJsonLd } from "@/lib/marketing/site-jsonld";
 import { siteUrl } from "@/lib/site-url";
 
@@ -50,8 +50,8 @@ function pricingFaq(plans: readonly PublicPlan[]): QA[] {
 
   const withX = paid.filter((p) => p.xPostLimit >= 0);
   const xA = withX.length
-    ? `Yes. ${and(withX.map((p) => (p.xPostLimit > 0 ? `${p.name} includes ${p.xPostLimit} posts to X a month` : `${p.name} includes X with no monthly cap`)))}.${free && free.xPostLimit === -1 ? ` ${free.name} does not include X.` : ""} An X post carries a video or photos.`
-    : "Yes. X is on paid plans, each with a monthly number of posts to X. The free plan does not include X. An X post carries a video or photos.";
+    ? `Yes. ${and(withX.map((p) => (p.xPostLimit > 0 ? `${p.name} includes ${p.xPostLimit} posts to X a month` : `${p.name} includes X with no monthly cap`)))}.${free && free.xPostLimit === -1 ? ` ${free.name} does not include X.` : ""} An X post can be text alone, a video or photos.`
+    : "Yes. X is on paid plans, each with a monthly number of posts to X. The free plan does not include X. An X post can be text alone, a video or photos.";
 
   const clipA = clipAnswer(plans) || (known ? "" : CLIPS_PLAN_LINE);
 
@@ -113,6 +113,12 @@ function PlanTable({ plans }: { plans: readonly PublicPlan[] }) {
               <tr key={perk} className="border-b border-border align-top">
                 <th scope="row" className="py-3 pr-4 font-medium">{PERK_LABEL[perk]}</th>
                 <td className="py-3 text-muted-foreground">{plansWithPerk(plans, perk) || "Not on a plan on sale today"}</td>
+              </tr>
+            ))}
+            {PRODUCT_FEATURES.filter((f) => f.id === "text-posts" || f.id === "api").map((f) => (
+              <tr key={f.id} className="border-b border-border align-top">
+                <th scope="row" className="py-3 pr-4 font-medium">{f.name}</th>
+                <td className="py-3 text-muted-foreground">{f.plans}</td>
               </tr>
             ))}
           </tbody>
