@@ -72,7 +72,9 @@ Off by default. `suggest` is the default mode. Autopilot sends a reply on its ow
 
 - The admin's autopilot switch is on, the agent is on and not stopped (re-read right before each send).
 - The account is one the agent settings allow. An account or platform left out is not read, drafted for or answered
-  by the agent at all (R1451); the creator can still reply there by hand.
+  by the agent at all (R1451); the creator can still reply there by hand. Inside a task, the accounts picked in the
+  composer narrow this further and never widen it (R1453). Post numbers are the one place a left-out account is
+  still fetched, though the agent never shows or uses them: see LIMITATIONS.md.
 - The category is one the creator allowed (default: greeting, thanks, FAQ).
 - Risk is low. The higher of the rule risk and the model risk wins; a model can never lower a risk.
 - It is a greeting or thanks, or a verified brand knowledge entry answers it.

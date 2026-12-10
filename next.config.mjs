@@ -62,6 +62,11 @@ const nextConfig = {
     // Changes still show at once: they call router.refresh(), which empties this cache, and PageFresh tops a page up
     // in the background once it is older than its maxAge.
     staleTimes: { dynamic: 30 },
+    // R1453: load a route's code on its first request, not every route at start (Next's default preloads all 557).
+    // Each route also loads a ~135 KB list of the app's client modules, so preloading kept ~300 MB of the 323 MB heap
+    // busy from boot on the 512 MB instance and the cron sweep skipped its background work on every tick. The first
+    // request to each route after a restart is a little slower. Runtime only: the build output is the same.
+    preloadEntriesOnStart: false,
     // R1359: at most 3 worker processes while `next build` collects page data and generates the static pages (the
     // default is one per CPU of the build machine, minus one). They prerender against the live database, one
     // connection each (lib/db-pool.ts), so this is what keeps a build under the pooler's client limit next to the

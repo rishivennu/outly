@@ -31,7 +31,7 @@ import {
   type ReplyPayload,
   type SendResult,
 } from "../community";
-import { ACCOUNT_OFF, agentMayUse, decideAutopilot, DM_WINDOW_MS, dmWindowOpen, matchKnowledge, replyLimit, validateReply, withKnowledge, type MessageKind } from "../policy-core";
+import { ACCOUNT_OFF, accountOffWords, agentMayUse, decideAutopilot, DM_WINDOW_MS, dmWindowOpen, matchKnowledge, replyLimit, validateReply, withKnowledge, type MessageKind } from "../policy-core";
 import { MESSAGE_CATEGORIES, type AgentTool, type ApprovalRequest, type MessageCategory, type ToolCtx, type ToolResult } from "../types";
 import { always, depPostId, fromError, idInput } from "./common";
 
@@ -61,7 +61,7 @@ const missing = (): ToolResult => ({ outcome: "failed", message: "That message i
 /** R1451: a message on an account the agent settings leave out. The one-message tools stop there, like the reads do. */
 const accountOff = (ctx: Pick<ToolCtx, "settings">, item: Pick<AgentInboxItem, "accountId" | "platform">) =>
   !agentMayUse(null, ctx.settings.permissions, { id: item.accountId, platform: item.platform });
-const leftAlone = (): ToolResult => ({ outcome: "permission_required", message: ACCOUNT_OFF });
+const leftAlone = (ctx: Pick<ToolCtx, "picked">): ToolResult => ({ outcome: "permission_required", message: accountOffWords(ctx.picked) });
 
 async function lastInbound(ownerId: string, item: Pick<AgentInboxItem, "kind" | "threadRef">): Promise<Date | null> {
   if (item.kind !== "dm" || !item.threadRef) return null;
@@ -131,7 +131,7 @@ const retrieveComments: AgentTool<{ postId?: string; targetIds?: string[] }, unk
     for (const t of targets) {
       const r = await readTargetComments(ctx.ownerId, t, ctx.scope, ctx.now.getTime(), ctx.settings.permissions);
       if (!r.ok) {
-        problems.push(r.message);
+        problems.push(r.message === ACCOUNT_OFF ? accountOffWords(ctx.picked) : r.message);
         continue;
       }
       practice ||= r.practice;
@@ -206,7 +206,7 @@ const classifyTool: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     const text = incomingText(item);
     const facts = (await replyContext(ctx.ownerId)).facts;
     const cls = withKnowledge(await classifyMessage(ctx.ownerId, text, item.platform as Platform, { runId: ctx.runId, signal: ctx.signal, budget: newBudget(1) }), matchKnowledge(text, facts));
@@ -236,7 +236,7 @@ const contextTool: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     const [prev, rc, inbound] = await Promise.all([previousReplies(ctx.ownerId, item), replyContext(ctx.ownerId), lastInbound(ctx.ownerId, item)]);
     const matched = matchKnowledge(incomingText(item), rc.facts);
     const windowOpen = item.kind === "dm" ? dmWindowOpen(inbound, ctx.now) : null;
@@ -276,7 +276,7 @@ const generateReply: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     if (["replied", "ignored", "resolved"].includes(item.status)) return { outcome: "ok", output: { inboxItemId: item.id, draft: null, status: item.status }, message: `This ${kindWord(item.kind)} is already ${item.status}.` };
     const text = incomingText(item);
     const rc = await replyContext(ctx.ownerId);
@@ -314,7 +314,7 @@ const validateTool: AgentTool<ItemInput & { text?: string }, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     const text = input.text ?? safeDecrypt(item.draft) ?? "";
     const rc = await replyContext(ctx.ownerId);
     const kind = item.kind as MessageKind;
@@ -348,7 +348,7 @@ const sendReply: AgentTool<ItemInput, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     if (item.status === "replied") return { outcome: "ok", output: { inboxItemId: item.id, sent: true, practice: false, code: "ALREADY_ANSWERED" }, message: "This was already answered." };
     if (item.status === "ignored" || item.status === "resolved") return { outcome: "ok", output: { inboxItemId: item.id, sent: false }, message: `Not sent: you marked it ${item.status}.` };
 
@@ -458,7 +458,7 @@ const escalateTool: AgentTool<ItemInput & { reason?: string }, unknown> = {
   async run(ctx, input) {
     const item = await loadItem(ctx, input.inboxItemId);
     if (!item) return missing();
-    if (accountOff(ctx, item)) return leftAlone();
+    if (accountOff(ctx, item)) return leftAlone(ctx);
     if (item.status === "escalated") return { outcome: "ok", output: { inboxItemId: item.id, status: item.status }, message: "It is already waiting for you." };
     if (item.status === "replied" || item.platformReplyId) return { outcome: "ok", output: { inboxItemId: item.id, status: item.status }, message: "This was already answered." };
     const inbound = await lastInbound(ctx.ownerId, item);
@@ -559,7 +559,14 @@ const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
     if (!perms.commentReplies) return { outcome: "permission_required", message: "Comment replies are switched off in your agent settings. Switch them on, then ask again." };
     const last = await lastPostTargets(ctx.ownerId, ctx.scope, perms, input.platforms ?? null);
     if (!last.targetIds.length) {
-      if (last.limited) return { outcome: "permission_required", message: "Your published posts are on accounts your agent settings leave out. Add the account in the agent settings, then ask again." };
+      // R1453: a pick never adds an account the settings leave out, so with a pick both have to allow it.
+      if (last.limited)
+        return {
+          outcome: "permission_required",
+          message: ctx.picked
+            ? "Your published posts are on accounts the agent may not use for this task. Pick the account they are on, and make sure the agent settings allow it, then ask again."
+            : "Your published posts are on accounts your agent settings leave out. Add the account in the agent settings, then ask again.",
+        };
       const on = input.platforms?.length ? listOf(input.platforms.map(nameOf)) : "Instagram, YouTube, X or Threads";
       return { outcome: "failed", message: `There is no post published through Outlly on ${on} yet, so there are no comments to answer.` };
     }

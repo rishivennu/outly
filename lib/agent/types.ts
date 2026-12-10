@@ -277,6 +277,8 @@ export type ToolCtx = {
   approved?: { approvalId: string; version: number; payload: unknown };
   /** Data the open Agent tab sent for a needs_client step (frames of a video, a transcript). */
   client?: unknown;
+  /** R1453: true when accounts were picked for this task and narrowed `settings`. Only changes how a refusal is worded. */
+  picked?: boolean;
   log(type: string, summary: string, data?: Record<string, unknown>): Promise<void>;
 };
 

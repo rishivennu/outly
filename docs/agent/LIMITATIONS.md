@@ -42,6 +42,17 @@ moment it matters.
   how many, and asking again drafts them.
 - An account or platform left out of the agent settings is not read, drafted for or answered by the agent. The
   creator can still reply there by hand.
+- Accounts picked in the composer narrow that one task: its plan and every step (listing accounts, comments, drafts,
+  numbers) stay inside the pick and the agent settings together. A pick never adds an account the settings leave
+  out (R1453). A `monitor_comments` step is part of its task, so it keeps the pick for its whole watch. Work outside
+  a task (Sync, the inbox's Check now, the background sweep) follows the agent settings only.
+- Analytics follow the same accounts (R1453). A post that went out on an allowed and a left-out account shows the
+  allowed one only; the platform is still asked for the whole post, because post numbers are cached per post.
+  Recommendations are kept per platform, not per account, so advice for a platform the agent may use can come from
+  any of the creator's accounts on it, and general advice (no platform) is always shown. A teammate's seat alone
+  does not filter recommendations; the agent settings or a pick do.
+- When a step is refused over an account, the message names the pick only when accounts were picked for that task;
+  otherwise it points to the agent settings.
 - The agent cannot change its own settings from a task. "Stop replying to comments" starts nothing and answers with
   where the switch is: Agent settings, Draft comment replies (or Automation mode set to Suggest, to keep the drafts
   and send nothing). The task then waits as a question; cancel it once the switch is set. The planner knows the

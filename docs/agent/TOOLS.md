@@ -33,7 +33,7 @@ engine also refuses a result that claims an external action without it.
 
 | Tool | What it does | Risk | Approval |
 |---|---|---|---|
-| `list_connected_accounts` | The accounts the agent may use, practice accounts marked | none | never |
+| `list_connected_accounts` | The accounts the agent may use for this task (agent settings and the composer pick), practice accounts marked | none | never |
 | `check_platform_capabilities` | What the agent can do per account, and why not | none | never |
 | `validate_content_for_platform` | Outlly's own checks: text limits, file format and size, booking clashes | none | never |
 | `create_post_draft` | Saves the post as a draft in Create. Nothing is sent | low | settings |
@@ -86,7 +86,8 @@ that reads, drafts or sends follows the accounts and platforms in the agent sett
 | `generate_growth_recommendation` | The creator's current recommendations from Outlly Intelligence | none | never |
 | `update_creator_learning_profile` | Records counts from the run for Outlly Intelligence. Never caption or message text | none | never |
 
-Analytics tools read real numbers or say there are none. They never fill gaps.
+Analytics tools read real numbers or say there are none. They never fill gaps. They read only the accounts the
+agent may use for the task: the member's scope, the agent settings and the accounts picked in the composer (R1453).
 
 ## Engine-internal
 

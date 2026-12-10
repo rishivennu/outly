@@ -8,6 +8,12 @@ import { cappedFetch, GuardedFetchError, pinnedFetch, type GuardedInit } from ".
 import { blueskyPostUrl, blueskyText, blueskyTextIssue, detectFacets, jwtExpiry, parseAtUri } from "./bluesky-text";
 import { notConfirmed, PublisherError, retryAfterMs, type AccountContext, type MediaContext, type MediaIssue, type PublishContext, type RemoteState, type SocialPublisher } from "./types";
 
+// R1453: sharp is one instance per process. These are the limits lib/support/attachments.ts sets (one libvips thread,
+// no libvips cache, for the 512 MB server). They are repeated here because a route's code now loads on its first
+// request, so a photo publish can reach sharp before any attachment code has run.
+sharp.concurrency(1);
+sharp.cache(false);
+
 export const BLUESKY = "bluesky" satisfies Platform;
 
 /*

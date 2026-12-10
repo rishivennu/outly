@@ -427,6 +427,21 @@ export function agentMayUse(scope: readonly string[] | null | undefined, limits:
   return true;
 }
 
+/** R1453: an id no account has. A task whose picked accounts are all outside the settings keeps only this, so it
+ * reaches none of them (an empty list would mean every account). */
+export const NO_ACCOUNT = "none";
+
+/**
+ * R1453: the accounts the creator picked in the composer for one task narrow the agent settings for that task's
+ * steps. They never widen them: a picked account the settings leave out stays out. No pick = the settings as they are.
+ */
+export function narrowToPick<T extends AccountLimits>(limits: T, picked: readonly string[] | null | undefined): T {
+  const pick = [...new Set((picked ?? []).filter((x) => typeof x === "string" && x.length > 0))];
+  if (!pick.length) return limits;
+  const kept = limits.accounts.length ? pick.filter((id) => limits.accounts.includes(id)) : pick;
+  return { ...limits, accounts: kept.length ? kept : [NO_ACCOUNT] };
+}
+
 /* ------------------------------------------------------------------ decide */
 
 export type AutopilotInput = {
@@ -460,6 +475,9 @@ export type AutopilotInput = {
 
 /** R1451: said wherever the agent skips an account the creator left out of the agent settings. */
 export const ACCOUNT_OFF = "Your agent settings don't include this account, so the agent left it alone.";
+/** R1453: the same refusal inside a task with picked accounts, where the pick can be the reason and not only the settings. */
+export const ACCOUNT_OFF_PICK = "The agent may not use this account for this task, so it left it alone. Check the accounts you picked and Accounts in the agent settings.";
+export const accountOffWords = (picked?: boolean) => (picked ? ACCOUNT_OFF_PICK : ACCOUNT_OFF);
 
 export type AutopilotDecision = {
   action: "send" | "draft" | "approval" | "escalate" | "none";

@@ -34,6 +34,7 @@ import { agentEvent, listEvents } from "./audit";
 import { notifyAgent } from "./notify";
 import { agentConfig } from "./config";
 import { accountCapabilities } from "./capabilities";
+import { narrowToPick } from "./policy-core";
 import type {
   AgentPlan,
   AgentSettingsView,
@@ -349,6 +350,7 @@ async function approvedFor(ownerId: string, stepId: string) {
 }
 
 function toolCtx(t: Turn, step: StepRow, deps: Record<string, unknown>, extra: Partial<ToolCtx> = {}): ToolCtx {
+  const permissions = narrowToPick(t.settings.permissions, ids(t.run.accountIds));
   return {
     ownerId: t.run.ownerId,
     actorId: t.run.actorId ?? t.run.ownerId,
@@ -358,7 +360,10 @@ function toolCtx(t: Turn, step: StepRow, deps: Record<string, unknown>, extra: P
     runId: t.run.id,
     stepId: step.id,
     idemKey: step.idemKey,
-    settings: t.settings,
+    // R1453: the accounts picked in the composer narrow the settings for every step of this task (the planner already
+    // used them). Before, only the plan saw the pick, so a step could read or list accounts the creator did not pick.
+    settings: { ...t.settings, permissions },
+    picked: permissions !== t.settings.permissions,
     deps,
     log: (type, summary, data) => agentEvent(t.run.ownerId, { runId: t.run.id, stepId: step.id, actor: "agent", type, summary, data }),
     ...extra,
