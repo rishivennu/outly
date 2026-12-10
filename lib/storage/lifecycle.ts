@@ -128,7 +128,8 @@ export async function deleteDraftWithMedia(user: { id: string; role?: string | n
   await assertPostScope(user.id, post.targets);
   if (post.targets.some((t) => ["processing", "published"].includes(t.platformStatus)) || ["publishing", "published", "partial"].includes(post.status))
     throw new HttpError(409, "This post has already gone out, so its video is kept. Delete the post first, then remove the video in Settings, Storage.", "published");
-  const ids = [...new Set([post.mediaId, ...post.items.map((i) => i.mediaId)])];
+  // R1425: a text post has no file (mediaId null), so only the cover and the post itself go.
+  const ids = [...new Set([post.mediaId, ...post.items.map((i) => i.mediaId)])].filter((id): id is string => !!id);
   const media = await db.media.findMany({ where: { id: { in: ids }, userId: user.id } });
   const elsewhere = new Set(
     [

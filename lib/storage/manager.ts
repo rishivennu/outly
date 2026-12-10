@@ -79,8 +79,9 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
   });
   const uses = new Map<string, number>();
   for (const f of files) uses.set(f.id, f.usedBy.length);
-  const draftRows: StorageDraftRow[] = drafts.map((d) => {
-    const ids = [...new Set([d.mediaId, ...d.items.map((i) => i.mediaId)])].filter((id) => byId.has(id));
+  // R1425: a text draft (no file at all) holds no storage, so it is not listed here.
+  const draftRows: StorageDraftRow[] = drafts.filter((d) => d.mediaId || d.items.length).map((d) => {
+    const ids = [...new Set([d.mediaId, ...d.items.map((i) => i.mediaId)])].filter((id): id is string => !!id && byId.has(id));
     const sizeOf = (id: string) => mediaBytes(byId.get(id)!);
     return {
       id: d.id, title: titleOf(d.title), createdAt: d.createdAt.toISOString(), updatedAt: d.updatedAt.toISOString(), href: `/create?post=${d.id}`,
