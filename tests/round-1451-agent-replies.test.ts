@@ -925,9 +925,9 @@ describe("R1451 which post is the last one", () => {
     const newest = await publish(f, f.acct.id, "instagram", "b", new Date(Date.now() - HOUR));
 
     const last = await community.lastPostTargets(f.user.id, null, DEFAULT_PERMISSIONS, null);
-    expect(last).toEqual({ postId: newest.post.id, targetIds: [newest.target.id], platforms: ["instagram"], limited: false });
+    expect(last).toEqual({ postId: newest.post.id, targetIds: [newest.target.id], platforms: ["instagram"], targets: [{ id: newest.target.id, platform: "instagram" }], limited: false });
     expect((await community.lastPostTargets(f.user.id, null, DEFAULT_PERMISSIONS, ["youtube"])).postId).toBe(onYoutube.post.id);
-    expect(await community.lastPostTargets(f.user.id, null, { accounts: ["someone-else"], platforms: [] }, null)).toEqual({ postId: null, targetIds: [], platforms: [], limited: true });
+    expect(await community.lastPostTargets(f.user.id, null, { accounts: ["someone-else"], platforms: [] }, null)).toEqual({ postId: null, targetIds: [], platforms: [], targets: [], limited: true });
     expect((await community.lastPostTargets(f.user.id, ["someone-else"], DEFAULT_PERMISSIONS, null)).limited).toBe(false);
 
     const first = await reply(f.user.id);

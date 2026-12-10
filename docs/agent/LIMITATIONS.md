@@ -37,6 +37,15 @@ moment it matters.
   constant background scan of every account.
 - "My last post" means the newest post published through Outlly on an account the agent settings allow (Instagram,
   YouTube, X or Threads). A post made in the platform's own app is not seen by the agent.
+- A post its platform no longer has (deleted, archived or taken down there) is not "my last post" (R1454). When a
+  comment read or a numbers read finds one, Outlly flags it "Needs verification" in the library, says so in plain
+  words, and the reply step moves to the newest post that is still up, at most three posts per ask. These
+  background reads only flag: Instagram gives the same answer for a post it removed and for one the app may no
+  longer read, so the delete is recorded only by the creator's own check from the library (Sync now, or Check now
+  on the post), at least 15 minutes after the first miss. The inbox's Check now reads comments and only flags.
+  While a post is flagged, the numbers sync asks Instagram only whether it is there, comment reads ask again at
+  most every 6 hours, and a post that is seen again is unflagged. Only Instagram can be asked whether a post still
+  exists; on the other platforms a refused read is reported as it is.
 - One "reply to comments" ask reads up to 20 comments per platform and spends at most 12 model calls on sorting and
   drafting (a sync or a monitoring check spends 6). Comments past that stay in the inbox with no draft; the step says
   how many, and asking again drafts them.

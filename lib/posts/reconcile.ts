@@ -97,6 +97,16 @@ export async function applyVerify(t: Row, outcome: VerifyOutcome, now = new Date
   return { ...base, outcome };
 }
 
+/**
+ * R1454: a miss noticed in passing by a background read (the agent reading comments, the numbers sync on Instagram).
+ * It flags the post (needs_verification) and goes no further: Instagram gives the same answer for a post it removed
+ * and for one the app may no longer read, and a recorded delete is never undone. A repeat only notes the time. The
+ * delete itself is recorded by a check the creator runs (Sync now, Check now), by the same two-misses rule.
+ */
+export function noteMissing(t: Row, now = new Date()): Promise<CheckResult> {
+  return applyVerify(t, t.missingSince ? { error: "NOT_FOUND" } : "missing", now);
+}
+
 export async function verifyTarget(t: Row, now = new Date()): Promise<CheckResult> {
   return applyVerify(t, await ask(t), now);
 }

@@ -59,7 +59,7 @@ live, and only for destinations the platform confirmed.
 | `mark_conversation_status` | Resolved, ignored or new, inside Outlly | none | never |
 | `escalate_conversation` | Leaves it for the creator and notifies them. Nothing is sent | none | never |
 | `monitor_comments` | Checks a post's comments every 15 minutes for up to 72 hours | low | never |
-| `reply_to_comments` | Finds the newest post published through Outlly, reads its comments and handles each by the reply mode: a draft, an approval request, or on autopilot a sent reply when every gate passes. Takes no ids (R1451) | low | never |
+| `reply_to_comments` | Finds the newest post published through Outlly, reads its comments and handles each by the reply mode: a draft, an approval request, or on autopilot a sent reply when every gate passes. Takes no ids (R1451). A post its platform no longer has is skipped for the newest one still up (R1454) | low | never |
 
 The planner is offered `retrieve_comments`, `retrieve_inbox_messages`, `monitor_comments` and `reply_to_comments`.
 The tools that work on one inbox item (`classify_message` to `escalate_conversation`) need an id that only exists

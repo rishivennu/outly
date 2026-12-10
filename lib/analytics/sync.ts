@@ -4,7 +4,7 @@ import { isPlatform, type Platform } from "../domain";
 import { isPracticeAccount } from "../social/registry";
 import { credentialPlatformUsable } from "../social/keys";
 import { snapshotTarget, targetInsights } from "../insights/post";
-import { applyVerify } from "../posts/reconcile";
+import { applyVerify, noteMissing } from "../posts/reconcile";
 import { platformDashboard } from "../live";
 import { dayKey } from "./core";
 import { syncXNumbers, X_PASS_BUDGET_MS, type XSyncReport } from "../insights/x-numbers";
@@ -164,14 +164,19 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
         continue;
       }
       if (ins.status === "error") {
+        // R1454: flagged as missing, and the platform now says the post is there: unflagged, whatever this read said.
+        if (ins.seen) await applyVerify(t, "live", now).catch(() => {});
         // The whole account is affected by these two, so stop asking it anything else this run.
         if (ins.code === "RATE_LIMITED" || ins.code === "AUTH_EXPIRED") {
           stop = ins.code;
           break;
         }
+        // R1454: "gone" worked out from the platform's existence check (Instagram), which answers the same way for
+        // a post the app may no longer read. This sync only flags it; the creator's own check records the delete.
+        if (ins.code === "GONE" && ins.inferred) await noteMissing(t, now).catch(() => {});
         // R1219: the platform says it has no such post. Recorded as "needs verification" first; only a second
         // miss, CONFIRM_MS later, marks it deleted there. Never from this one answer.
-        if (ins.code === "GONE") await applyVerify(t, "missing", now).catch(() => {});
+        else if (ins.code === "GONE") await applyVerify(t, "missing", now).catch(() => {});
         // R1297: a refusal for this one post (MEDIA_REJECTED: a story or a media type with no insights, FORBIDDEN,
         // UNKNOWN) used to leave it "never checked", so every run asked it again (two Graph calls each, for weeks).
         // Recorded like a Sync now does (lastSyncError, metricsCheckedAt): it waits its normal cadence like a post

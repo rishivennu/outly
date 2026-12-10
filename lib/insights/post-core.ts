@@ -18,6 +18,10 @@ export interface TargetInsights {
   fetchedAt: string | null;
   message: string | null;
   code?: string;
+  /** R1454: GONE worked out from the platform's existence check after a refused read, not said outright by it. */
+  inferred?: boolean;
+  /** R1454: the post was flagged as missing, and the platform's existence check now says it is there. */
+  seen?: boolean;
 }
 
 export interface PostInsights {

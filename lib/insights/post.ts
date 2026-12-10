@@ -7,6 +7,7 @@ import { liveAccount } from "../live/account";
 import { asPublisherError, httpFailure, PublisherError } from "../social/types";
 import type { AccountContext } from "../social/types";
 import { blueskyPostNumbers } from "../social/bluesky";
+import { platformErrorRef, postState, stateAfter } from "../social/post-gone";
 import { credentialPlatformUsable } from "../social/keys";
 import { engagementNote, engagementRate, type MetricKey, type PostInsights, type TargetInsights } from "./post-core";
 import { X_CAN, xNumbersConfig, xTargetInsights } from "./x-numbers";
@@ -302,6 +303,12 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
   if (!(await credentialPlatformUsable(platform, acct.userId))) return { ...base, status: "unavailable", message: `${name} is switched off on Outlly right now, so there are no live numbers.` };
   // Every X read is billed: the sheet shows stored numbers and reads X itself at most once a day per post.
   if (platform === "x") return xTargetInsights(t, base, opts);
+  const gone: TargetInsights = { ...base, status: "error", code: "GONE", message: `${name} no longer has this post. It may have been deleted there.` };
+  // R1454: a post flagged as missing is asked whether it is there before its numbers are. While it is gone that is
+  // one cheap lookup instead of a refused read and a lookup, and once it is there again the flag can clear even
+  // when its numbers are refused (`seen`).
+  const flagged = t.missingSince ? await postState(platform, acct, t.platformPostId) : null;
+  if (flagged === "gone") return { ...gone, inferred: true };
   try {
     const ctx = await liveAccount(acct);
     const { metrics, notes } = await run!(ctx, t.platformPostId);
@@ -309,8 +316,13 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
     const unavailable = ALL.filter((k) => metrics[k] === undefined);
     return { ...base, status: "live", metrics, notes, unavailable, fetchedAt: new Date().toISOString(), supported: can };
   } catch (e) {
-    if ((e as { gone?: boolean }).gone) return { ...base, status: "error", code: "GONE", message: `${name} no longer has this post. It may have been deleted there.` };
+    if ((e as { gone?: boolean }).gone) return gone;
     const pe = asPublisherError(e);
+    // R1454: Instagram answers a post it no longer has with a plain HTTP 400, the same code (MEDIA_REJECTED) as a
+    // media type with no insights. Its own existence check tells the two apart (a flagged post was asked above).
+    // Marked `inferred`: the background sync only flags such a post (needs_verification), and the creator's own
+    // check records the delete.
+    if ((flagged ?? (await stateAfter(platform, acct, t.platformPostId, pe.code))) === "gone") return { ...gone, inferred: true };
     const msg =
       pe.code === "AUTH_EXPIRED"
         ? `${name} needs you to sign in again. Reconnect it in Accounts.`
@@ -321,8 +333,9 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
             : pe.code === "NETWORK" || pe.code === "PLATFORM_DOWN"
               ? `We couldn't reach ${name} just now. Try again in a minute.`
               : `${name} didn't return numbers for this post.`;
-    console.warn(`[insights] ${platform} ${t.id}: ${pe.code}`); // no token, no body
-    return { ...base, status: "error", code: pe.code, message: msg };
+    const ref = platformErrorRef(pe.technical);
+    console.warn(`[insights] ${platform} ${t.id}: ${pe.code}${ref ? ` (${ref})` : ""}`); // the platform's error numbers only: no token, no body
+    return { ...base, status: "error", code: pe.code, message: msg, ...(flagged === "up" ? { seen: true } : {}) };
   }
 }
 

@@ -12,6 +12,8 @@ import { isDmPlatform } from "../messages/meta";
 import { liveAccount } from "../live/account";
 import { isPracticeAccount, publisherForAccount } from "../social/registry";
 import { asPublisherError, PublisherError, type PlatformComment } from "../social/types";
+import { platformErrorRef, stateAfter } from "../social/post-gone";
+import { applyVerify, noteMissing } from "../posts/reconcile";
 import { creditsOut } from "../social/credits";
 import { meterXReads } from "../costs/x-reads";
 import { replyUsage, reserveReply } from "../billing/entitlements";
@@ -182,16 +184,20 @@ export async function setInboxStatus(ownerId: string, id: string, scope: Scope, 
 export type IncomingComment = { id: string; text: string; author: string; createdAt: string; practice: boolean };
 export type TargetRead =
   | { ok: true; targetId: string; accountId: string; platform: Platform; practice: boolean; comments: IncomingComment[] }
-  | { ok: false; targetId: string; platform: Platform | null; outcome: Outcome; message: string };
+  | { ok: false; targetId: string; platform: Platform | null; outcome: Outcome; message: string; /** R1454: the platform no longer has the post. */ gone?: boolean };
 
 const g = globalThis as unknown as { __agentComments?: Map<string, { at: number; comments: PlatformComment[] }> };
 const commentCache = (g.__agentComments ??= new Map());
 const CACHE_MS = 60_000;
+/** R1454: a post flagged as missing is asked about again this long after its last check, not on every read. */
+export const GONE_RECHECK_MS = 6 * 3600_000;
 
 const handleKey = (s: string | null | undefined) => String(s ?? "").replace(/^@/, "").trim().toLowerCase();
 
 /** R1451: said when a step names a post Outlly has no record of for this creator (a plan can't know post ids). */
 export const POST_NOT_FOUND = "The agent couldn't find that post in your account. Ask again and it uses your newest post.";
+/** R1454: said when the platform no longer has the post (deleted, archived or taken down there). */
+export const postGoneWords = (name: string) => `This post is no longer on ${name}, so its comments can't be read.`;
 
 /**
  * Comments on one published PostTarget, read the way the inbox reads them (same publisher call, X reads metered,
@@ -206,6 +212,10 @@ export async function readTargetComments(ownerId: string, targetId: string, scop
   if (!commentCapable(platform)) return { ok: false, targetId, platform, outcome: "not_supported", message: `${name}'s API doesn't let Outlly read comments. Read them in the ${name} app.` };
   if (limits && !agentMayUse(null, limits, { id: t.socialAccountId, platform })) return { ok: false, targetId, platform, outcome: "permission_required", message: ACCOUNT_OFF };
   if (t.platformStatus !== "published" || !t.platformPostId) return { ok: false, targetId, platform, outcome: "waiting", message: `The ${name} post isn't published yet.` };
+  // R1454: recorded as deleted on the platform, so nothing is asked.
+  if (t.removeMode === "deleted") return { ok: false, targetId, platform, outcome: "failed", gone: true, message: postGoneWords(name) };
+  // R1454: flagged as missing and checked a short while ago: not asked again yet (a watch reads every 15 minutes).
+  if (t.missingSince && t.metricsCheckedAt && now - t.metricsCheckedAt.getTime() < GONE_RECHECK_MS) return { ok: false, targetId, platform, outcome: "failed", gone: true, message: postGoneWords(name) };
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") return { ok: false, targetId, platform, outcome: "permission_required", message: `Reconnect ${name} to read its comments.` };
   const practice = isPracticeAccount(acct) || t.practice;
@@ -218,6 +228,8 @@ export async function readTargetComments(ownerId: string, targetId: string, scop
       const publisher = publisherForAccount(platform, acct);
       if (!publisher.listComments) return { ok: false, targetId, platform, outcome: "not_supported", message: `${name}'s API doesn't let Outlly read comments.` };
       list = await publisher.listComments({ platformPostId: t.platformPostId, practice }, await liveAccount(acct));
+      // R1454: a read that worked is a sighting, so a post flagged as missing is up again.
+      if (t.missingSince) await applyVerify(t, "live", new Date(now)).catch(() => {});
       await meterXReads(ownerId, platform, list.length, practice, undefined, "agent"); // R1440: booked as the agent's cost
       commentCache.set(targetId, { at: now, comments: list });
     }
@@ -231,7 +243,17 @@ export async function readTargetComments(ownerId: string, targetId: string, scop
     return { ok: true, targetId, accountId: acct.id, platform, practice, comments };
   } catch (e) {
     const pe = asPublisherError(e);
-    console.warn("[agent] comments read failed", { targetId, platform, code: pe.code });
+    console.warn("[agent] comments read failed", { targetId, platform, code: pe.code, ref: platformErrorRef(pe.technical) });
+    // R1454: Instagram answers a post it no longer has with a plain HTTP 400, which reads as MEDIA_REJECTED. Its own
+    // existence check says whether the post is gone. The miss only flags the post (needs_verification), so "my last
+    // post" stops choosing it; this read never records a delete (noteMissing says why).
+    const state = practice ? "unknown" : await stateAfter(platform, acct, t.platformPostId, pe.code);
+    if (state === "gone") {
+      await noteMissing(t, new Date(now)).catch(() => {});
+      return { ok: false, targetId, platform, outcome: "failed", gone: true, message: postGoneWords(name) };
+    }
+    // The post is there after all (this read was refused for another reason): a flag from an earlier miss is cleared.
+    if (state === "up" && t.missingSince) await applyVerify(t, "live", new Date(now)).catch(() => {});
     const outcome: Outcome =
       pe.code === "RATE_LIMITED" ? "rate_limited" : pe.code === "OUT_OF_CREDITS" ? "out_of_credits" : pe.code === "AUTH_EXPIRED" || pe.code === "NOT_CONNECTED" || pe.code === "FORBIDDEN" ? "permission_required" : "failed";
     return { ok: false, targetId, platform, outcome, message: `${name} didn't return the comments (${pe.code}).` };
@@ -243,10 +265,12 @@ const accountFilter = (scope: Scope, limits?: AccountLimits | null): string[] | 
   limits?.accounts.length ? (scope ? scope.filter((id) => limits.accounts.includes(id)) : limits.accounts) : scope;
 
 /** Published targets on comment platforms, inside the member's scope and (R1451) the agent settings. */
-function commentTargetsWhere(ownerId: string, scope: Scope, limits?: AccountLimits | null, platforms?: readonly Platform[] | null): Prisma.PostTargetWhereInput {
+function commentTargetsWhere(ownerId: string, scope: Scope, limits?: AccountLimits | null, platforms?: readonly Platform[] | null, withDeleted = false): Prisma.PostTargetWhereInput {
   const on = COMMENT_PLATFORMS.filter((p) => (!limits?.platforms.length || limits.platforms.includes(p)) && (!platforms?.length || platforms.includes(p)));
   const accounts = accountFilter(scope, limits);
-  return { post: { userId: ownerId }, platformStatus: "published", platformPostId: { not: null }, platform: { in: [...on] }, ...(accounts ? { socialAccountId: { in: accounts } } : {}) };
+  // R1454: a post recorded as deleted on its platform has no comments to read (the creator's inbox leaves it out too).
+  const up = [{ removeMode: null }, { removeMode: { not: "deleted" } }];
+  return { post: { userId: ownerId }, platformStatus: "published", platformPostId: { not: null }, platform: { in: [...on] }, ...(withDeleted ? {} : { AND: [{ OR: up }] }), ...(accounts ? { socialAccountId: { in: accounts } } : {}) };
 }
 
 /** The newest published targets of the owner on comment platforms (member scope and agent settings applied). */
@@ -260,21 +284,38 @@ export async function recentTargets(ownerId: string, scope: Scope, take = SYNC_T
   return rows.map((r) => r.id);
 }
 
-export type LastPost = { postId: string | null; targetIds: string[]; platforms: Platform[]; /** A post exists, but only on accounts the agent settings leave out. */ limited: boolean };
+export type LastPost = { postId: string | null; targetIds: string[]; platforms: Platform[]; /** R1454: each copy with its platform. */ targets: { id: string; platform: Platform }[]; /** A post exists, but only on accounts the agent settings leave out. */ limited: boolean };
 
 /**
  * R1451: "my last post" for the agent. The newest post published through Outlly that is still up on an account the
  * agent may use, as every comment-capable target of that post. A plan never names a post: this finds it.
  */
-export async function lastPostTargets(ownerId: string, scope: Scope, limits: AccountLimits | null = null, platforms: readonly Platform[] | null = null): Promise<LastPost> {
-  const where: Prisma.PostTargetWhereInput = { ...commentTargetsWhere(ownerId, scope, limits, platforms), removedAt: null };
+export async function lastPostTargets(ownerId: string, scope: Scope, limits: AccountLimits | null = null, platforms: readonly Platform[] | null = null, skipPostIds: readonly string[] = []): Promise<LastPost> {
+  // R1454: "still up" also leaves out a post its platform said it no longer has (missingSince: set by the first
+  // miss, cleared when the post is seen again) and the posts the caller has just found gone.
+  const up = { removedAt: null, missingSince: null, ...(skipPostIds.length ? { postId: { notIn: [...skipPostIds] } } : {}) };
+  const where: Prisma.PostTargetWhereInput = { ...commentTargetsWhere(ownerId, scope, limits, platforms), ...up };
   const newest = await db.postTarget.findFirst({ where, orderBy: [{ publishedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }], select: { postId: true } });
   if (!newest) {
-    const hidden = limits ? await db.postTarget.findFirst({ where: { ...commentTargetsWhere(ownerId, scope, null, platforms), removedAt: null }, select: { id: true } }) : null;
-    return { postId: null, targetIds: [], platforms: [], limited: !!hidden };
+    const hidden = limits ? await db.postTarget.findFirst({ where: { ...commentTargetsWhere(ownerId, scope, null, platforms), ...up }, select: { id: true } }) : null;
+    return { postId: null, targetIds: [], platforms: [], targets: [], limited: !!hidden };
   }
   const rows = await db.postTarget.findMany({ where: { ...where, postId: newest.postId }, orderBy: { id: "asc" }, take: MONITOR_TARGETS_PER_TICK, select: { id: true, platform: true } });
-  return { postId: newest.postId, targetIds: rows.map((r) => r.id), platforms: [...new Set(rows.map((r) => r.platform).filter(isPlatform))], limited: false };
+  const targets = rows.flatMap((r) => (isPlatform(r.platform) ? [{ id: r.id, platform: r.platform }] : []));
+  return { postId: newest.postId, targetIds: rows.map((r) => r.id), platforms: [...new Set(targets.map((t) => t.platform))], targets, limited: false };
+}
+
+/**
+ * R1454: the platforms on which the owner has published posts that are no longer up there (flagged as missing, or
+ * recorded as deleted), for the words used when lastPostTargets finds nothing: "no post yet" would be untrue.
+ */
+export async function gonePostPlatforms(ownerId: string, scope: Scope, limits: AccountLimits | null = null, platforms: readonly Platform[] | null = null): Promise<Platform[]> {
+  const rows = await db.postTarget.findMany({
+    where: { ...commentTargetsWhere(ownerId, scope, limits, platforms, true), OR: [{ missingSince: { not: null } }, { removeMode: "deleted" }] },
+    distinct: ["platform"],
+    select: { platform: true },
+  });
+  return rows.map((r) => r.platform).filter(isPlatform);
 }
 
 /** Latest inbound DM per open conversation (Meta's 24 h window still open), newest first. */
@@ -868,7 +909,7 @@ export async function processItem(c: PassCtx, item: AgentInboxItem, m: { text: s
   return { ...base, action: "draft", status: "drafted", reasons: decision.action === "approval" ? draft.validation.problems : decision.reasons };
 }
 
-export type SyncSummary = { added: number; drafted: number; escalated: number; sent: number; awaiting: number; practice: number; problems: { platform: string; message: string }[] };
+export type SyncSummary = { added: number; drafted: number; escalated: number; sent: number; awaiting: number; practice: number; problems: { platform: string; message: string; /** R1454: this copy is no longer on its platform. */ gone?: boolean }[] };
 const emptySummary = (): SyncSummary => ({ added: 0, drafted: 0, escalated: 0, sent: 0, awaiting: 0, practice: 0, problems: [] });
 
 /** Most new items one pass looks at; the rest wait for the next pass (they stay unseen, so nothing is lost). */
@@ -890,11 +931,14 @@ const needsWork = (item: AgentInboxItem, created: boolean) => created || (item.s
  * unanswered on the platform) gets another go, because the creator asked for replies now. Spam stays left alone.
  */
 export async function syncTargets(c: PassCtx, targetIds: string[], summary: SyncSummary = emptySummary(), results: ProcessResult[] = [], opts: { retryNew?: boolean } = {}) {
+  // R1454: targets whose platform no longer has the post, so the caller can move on to another post.
+  const gone: string[] = [];
   for (const targetId of targetIds) {
     if (c.signal?.aborted || c.held) break;
     const read = await readTargetComments(c.ownerId, targetId, c.scope, c.now.getTime(), c.settings.permissions);
     if (!read.ok) {
-      if (read.outcome !== "not_supported" && read.outcome !== "waiting") summary.problems.push({ platform: read.platform ?? "unknown", message: read.message });
+      if (read.gone) gone.push(targetId);
+      if (read.outcome !== "not_supported" && read.outcome !== "waiting") summary.problems.push({ platform: read.platform ?? "unknown", message: read.message, ...(read.gone ? { gone: true } : {}) });
       continue;
     }
     for (const cm of read.comments) {
@@ -908,7 +952,7 @@ export async function syncTargets(c: PassCtx, targetIds: string[], summary: Sync
       tally(summary, r);
     }
   }
-  return { summary, results };
+  return { summary, results, gone };
 }
 
 /** Latest inbound DM of each open conversation (Instagram, Facebook), optionally pulling fresh ones from Meta first. */

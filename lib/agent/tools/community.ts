@@ -11,6 +11,7 @@ import {
   currentReplyAction,
   draftReply,
   escalateItem,
+  gonePostPlatforms,
   incomingText,
   ingestItem,
   lastPostTargets,
@@ -528,9 +529,13 @@ const monitorComments: AgentTool<z.infer<typeof monitorInput>, unknown> = {
 /* ------------------------------------------------------------------ reply to the newest post */
 
 const replyInput = z.object({ platforms: z.array(z.enum(COMMENT_PLATFORMS)).min(1).max(COMMENT_PLATFORMS.length).optional() });
+/** R1454: how many of the newest posts one ask moves past when their platform no longer has them. */
+const GONE_POSTS_PER_ASK = 3;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const listOf = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** R1454: every post the agent could read comments on is no longer up on its platform. */
+const noPostsUp = (on: Platform[]) => `Your posts published through Outlly are no longer up on ${listOf(on.map(nameOf))}, so there are no comments to answer.`;
 
 /**
  * R1451: "reply to the comments on my last post" as ONE step. A plan can't name a post or a comment (their ids only
@@ -557,7 +562,7 @@ const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
   async run(ctx, input) {
     const perms = ctx.settings.permissions;
     if (!perms.commentReplies) return { outcome: "permission_required", message: "Comment replies are switched off in your agent settings. Switch them on, then ask again." };
-    const last = await lastPostTargets(ctx.ownerId, ctx.scope, perms, input.platforms ?? null);
+    let last = await lastPostTargets(ctx.ownerId, ctx.scope, perms, input.platforms ?? null);
     if (!last.targetIds.length) {
       // R1453: a pick never adds an account the settings leave out, so with a pick both have to allow it.
       if (last.limited)
@@ -567,14 +572,52 @@ const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
             ? "Your published posts are on accounts the agent may not use for this task. Pick the account they are on, and make sure the agent settings allow it, then ask again."
             : "Your published posts are on accounts your agent settings leave out. Add the account in the agent settings, then ask again.",
         };
+      // R1454: there are posts, but their platform no longer has them (flagged by an earlier read, or recorded as
+      // deleted there). "No post yet" would be untrue.
+      const goneOnly = await gonePostPlatforms(ctx.ownerId, ctx.scope, perms, input.platforms ?? null);
+      if (goneOnly.length) return { outcome: "failed", output: { postId: null, skippedGone: 0 }, message: noPostsUp(goneOnly) };
       const on = input.platforms?.length ? listOf(input.platforms.map(nameOf)) : "Instagram, YouTube, X or Threads";
       return { outcome: "failed", message: `There is no post published through Outlly on ${on} yet, so there are no comments to answer.` };
     }
     const c = await passContext({ ownerId: ctx.ownerId, actorId: ctx.actorId, scope: ctx.scope, now: ctx.now, runId: ctx.runId, signal: ctx.signal, settings: ctx.settings, tz: ctx.tz, budget: newBudget(REPLY_ASK_MODEL_CALLS) });
-    const { summary, results } = await syncTargets(c, last.targetIds, undefined, undefined, { retryNew: true });
-    if (!results.length && !summary.added && summary.problems.length) return { outcome: "failed", message: summary.problems[0].message };
+    let pass = await syncTargets(c, last.targetIds, undefined, undefined, { retryNew: true });
+    // R1454: the newest post can be one its platform no longer has (deleted, archived or taken down there). The read
+    // flags it for the library, and the step moves to the newest post that is still up, a few posts at most.
+    const gonePosts: string[] = [];
+    const goneOn = new Set<Platform>();
+    const allGone = () => pass.gone.length > 0 && pass.gone.length === last.targetIds.length;
+    // An older post is only promised once one has been found.
+    let olderLeft = false;
+    while (allGone() && last.postId) {
+      gonePosts.push(last.postId);
+      for (const p of last.platforms) goneOn.add(p);
+      const next = await lastPostTargets(ctx.ownerId, ctx.scope, perms, input.platforms ?? null, gonePosts);
+      olderLeft = next.targetIds.length > 0;
+      if (!olderLeft || gonePosts.length >= GONE_POSTS_PER_ASK) break;
+      last = next;
+      pass = await syncTargets(c, last.targetIds, undefined, undefined, { retryNew: true });
+    }
+    const { summary, results } = pass;
+    const skipped = gonePosts.length;
+    const goneNames = listOf([...goneOn].map(nameOf));
+    if (skipped) await ctx.log("post_gone", `${count(skipped, "post")} no longer up on ${goneNames}.`, { posts: skipped, platforms: [...goneOn] });
+    if (allGone())
+      return {
+        outcome: "failed",
+        output: { postId: last.postId, skippedGone: skipped, problems: summary.problems },
+        message: olderLeft
+          ? `${skipped === 1 ? "One of your recent posts is" : `${skipped} of your recent posts are`} no longer up on ${goneNames}. Ask again and the agent tries the posts before ${skipped === 1 ? "it" : "them"}.`
+          : noPostsUp([...goneOn]),
+      };
+    // "Newer" is always true: every post skipped in this ask is newer than the one that was read.
+    const lead = !skipped ? "" : skipped === 1 ? `A newer post of yours is no longer up on ${goneNames}. ` : `${skipped} newer posts of yours are no longer up on ${goneNames}. `;
+    // A copy its platform no longer has is not a failed read of the post: the other copies were read.
+    const failedRead = summary.problems.find((p) => !p.gone);
+    const goneCopy = summary.problems.find((p) => p.gone);
+    if (!results.length && !summary.added && failedRead) return { outcome: "failed", message: `${lead}${failedRead.message}${goneCopy ? ` ${goneCopy.message}` : ""}` };
 
-    const where = `your newest post on ${listOf(last.platforms.map(nameOf))}`;
+    const upOn = [...new Set(last.targets.filter((t) => !pass.gone.includes(t.id)).map((t) => t.platform))];
+    const where = `${skipped ? "the newest post still up" : "your newest post"} on ${listOf(upOn.map(nameOf))}`;
     // Still "new" after the pass: spam the agent leaves alone, or a comment it could not draft for (asked again later).
     const spam = results.filter((r) => r.status === "new" && r.category === "spam").length;
     const left = results.filter((r) => r.status === "new").length - spam;
@@ -595,11 +638,12 @@ const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
       practice: summary.practice,
       problems: summary.problems,
       replyMode: mode,
+      skippedGone: skipped,
     };
     const tail = `${summary.practice ? " These are practice comments, so nothing reaches a real account." : ""}${summary.problems.length ? ` ${summary.problems[0].message}` : ""}${c.held ? ` ${c.held}` : ""}`;
     if (!results.length) {
       const open = await db.agentInboxItem.count({ where: { ownerId: ctx.ownerId, kind: "comment", threadRef: { in: last.targetIds }, status: { in: ["drafted", "awaiting_approval", "escalated"] } } });
-      return { outcome: "ok", output: { ...output, open }, message: `No new comments on ${where}.${open ? ` ${count(open, "earlier comment")} still ${open === 1 ? "waits" : "wait"} for you in the inbox.` : ""}${tail}` };
+      return { outcome: "ok", output: { ...output, open }, message: `${lead}No new comments on ${where}.${open ? ` ${count(open, "earlier comment")} still ${open === 1 ? "waits" : "wait"} for you in the inbox.` : ""}${tail}` };
     }
     const parts = [
       summary.sent ? `${summary.sent} answered` : "",
@@ -630,7 +674,7 @@ const replyToComments: AgentTool<z.infer<typeof replyInput>, unknown> = {
       left,
       spam,
     });
-    return { outcome: "ok", output, message: `Looked at ${count(results.length, "comment")} on ${where}: ${listOf(parts)}.${why}${more}${tail}` };
+    return { outcome: "ok", output, message: `${lead}Looked at ${count(results.length, "comment")} on ${where}: ${listOf(parts)}.${why}${more}${tail}` };
   },
 };
 
