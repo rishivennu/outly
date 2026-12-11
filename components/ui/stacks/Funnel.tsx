@@ -89,7 +89,8 @@ export function Funnel({ stages, title, titleAs, titleId, description, summaryLa
     const r = st.rows[i];
     const parts = [`${r.label}: ${format(r.value)}${unit ? ` ${unit.toLowerCase()}` : ""}`];
     if (r.ofPrev !== null) parts.push(`${pctText(r.ofPrev, 1)} of ${stages[i - 1].label}`);
-    if (i > 0) parts.push(`${pctText(r.ofFirst, 1)} of ${first}`);
+    // Step 2's share of the step before is already its share of the first step; say it once.
+    if (i > 1) parts.push(`${pctText(r.ofFirst, 1)} of ${first}`);
     return parts.join(", ");
   };
   const move = (i: number) => {

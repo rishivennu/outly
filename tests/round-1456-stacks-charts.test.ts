@@ -306,6 +306,9 @@ describe("placements", () => {
     expect(f).not.toMatch(/import[^;]*FunnelChart/);
     expect(f).not.toContain("<FunnelChart");
     expect(src("components/auto-replies/AutoRepliesView.tsx")).toContain("<Funnel");
+    // Step 2 names its share of step 1 once, in the chart and in the list.
+    expect(src("components/ui/stacks/Funnel.tsx")).toContain("if (i > 1) parts.push(`${pctText(r.ofFirst, 1)} of ${first}`);");
+    expect(f).toContain("{s.stepRate !== null && i > 1 && <>");
   });
   test("platform dashboard: the follower countries globe sits in the countries card", () => {
     const d = src("components/analytics/PlatformDashboardView.tsx");

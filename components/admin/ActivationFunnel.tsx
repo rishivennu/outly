@@ -78,7 +78,7 @@ export function ActivationFunnel({ a, rangeDays }: { a: Activation; rangeDays: n
                     </span>
                     <span className="tabular text-muted-foreground">
                       <b className="text-foreground">{n(s.count)}</b> · {pct(s.pctOfStart)} of step 1
-                      {s.stepRate !== null && <> · {pct(s.stepRate)} of step {i}</>}
+                      {s.stepRate !== null && i > 1 && <> · {pct(s.stepRate)} of step {i}</>}
                     </span>
                   </span>
                   {(s.dropped > 0 || s.skipped > 0) && (
