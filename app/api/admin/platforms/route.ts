@@ -16,6 +16,8 @@ const Body = z.object({
   dms: z.boolean().optional(),
   /** Instagram only (R1199): true = ask every creator for the insights permission. */
   insights: z.boolean().optional(),
+  /** Instagram only (R1455): true = keyword auto-replies open to every paid plan. */
+  autoReplies: z.boolean().optional(),
 });
 /** R1426/R1427: Bluesky and Telegram have no app keys, only an on or off switch (off by default). */
 const Switch = z.object({ platform: z.enum(CREDENTIAL_PLATFORMS), on: z.boolean() }).strict();
@@ -53,14 +55,15 @@ export const PUT = adminRoute("platforms", async (req, { admin }) => {
   }
   const dmCapable = b.platform === "instagram" || b.platform === "facebook";
   const storeInsights = b.platform === "instagram" && b.insights !== undefined;
-  const v = await saveConfig("platforms", { [b.platform]: { clientId: b.clientId, clientSecret: b.clientSecret, ...(dmCapable && b.dms !== undefined ? { dms: b.dms } : {}), ...(storeInsights ? { insights: b.insights } : {}) } });
+  const storeAuto = b.platform === "instagram" && b.autoReplies !== undefined;
+  const v = await saveConfig("platforms", { [b.platform]: { clientId: b.clientId, clientSecret: b.clientSecret, ...(dmCapable && b.dms !== undefined ? { dms: b.dms } : {}), ...(storeInsights ? { insights: b.insights } : {}), ...(storeAuto ? { autoReplies: b.autoReplies } : {}) } });
   await loadKeys();
   const live = livePlatforms();
   const ready = readyPlatforms();
   const name = PLATFORM_META[b.platform].name;
   const saved = v[b.platform];
   const status = platformStatus({ core: isCorePlatform(b.platform), ready: ready.includes(b.platform), idSet: !!saved?.clientId, secretSet: !!saved?.clientSecret });
-  await adminEvent("integration", `${admin.name} updated ${name} keys`, `${name}: ${PLATFORM_STATUS[status].label}${dmCapable && b.dms !== undefined ? `, direct messages ${b.dms ? "on" : "off"}` : ""}${storeInsights ? `, insights ${b.insights ? "on" : "off"}` : ""}`, "/admin/platforms");
+  await adminEvent("integration", `${admin.name} updated ${name} keys`, `${name}: ${PLATFORM_STATUS[status].label}${dmCapable && b.dms !== undefined ? `, direct messages ${b.dms ? "on" : "off"}` : ""}${storeInsights ? `, insights ${b.insights ? "on" : "off"}` : ""}${storeAuto ? `, keyword auto-replies ${b.autoReplies ? "on" : "off"}` : ""}`, "/admin/platforms");
   return json({ platforms: redact("platforms", v), live, ready, switches: switches() });
 }, [30, 60_000]);
 

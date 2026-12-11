@@ -5,6 +5,7 @@ import { safeEqual } from "@/lib/crypto";
 import { parseCommentWebhook, parseWebhook, verifySignature, webhookVerifyToken } from "@/lib/messages/webhook";
 import { ingestEvents } from "@/lib/messages/service";
 import { ingestComments } from "@/lib/messages/comments";
+import { enqueueComments, processHits, soon } from "@/lib/auto-replies/engine";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,16 @@ export async function POST(req: NextRequest) {
   try {
     await ingestEvents(parseWebhook(body).slice(0, MAX_EVENTS), { profileLookups: 5 });
     // 1136: comments ride the same delivery. Kept after the messages so a comment problem never loses a DM.
-    await ingestComments(parseCommentWebhook(body).slice(0, MAX_EVENTS));
+    const comments = parseCommentWebhook(body).slice(0, MAX_EVENTS);
+    await ingestComments(comments);
+    // R1455 keyword auto-replies: matched and sent once Meta has its answer, so a slow lookup (a next-post rule asking
+    // Instagram for the new post) never delays it. Never fatal (soon() catches); the 15-minute backup read finds anything
+    // missed, such as a restart in between.
+    if (comments.some((c) => c.platform === "instagram"))
+      await soon(async () => {
+        const queued = await enqueueComments(comments);
+        if (queued.length) await processHits(new Date(), { ids: queued });
+      });
   } catch (e) {
     console.error("[meta webhook]", e);
     return json({ error: "retry" }, { status: 500 }); // Meta retries; storing is idempotent by message id

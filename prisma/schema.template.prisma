@@ -114,6 +114,7 @@ model User {
   sessions       UserSession[]
   apiKeys        ApiKey[]          @relation("ApiKeyUser") // R1424
   webhooks       Webhook[]         @relation("WebhookUser") // R1424
+  commentRules   CommentRule[]     @relation("CommentRuleUser") // R1455
   topUps         TopUp[]
   experimentEvents ExperimentEvent[]
   surveyResponses SurveyResponse[]
@@ -206,6 +207,7 @@ model SocialAccount {
   dmThreads DmThread[]
   snapshots AccountSnapshot[] // 1140: daily follower / post / view history
   syncState AccountSyncState? // 1140: when the background metric sync last ran for this account
+  commentRules CommentRule[] // R1455 keyword auto-replies
 
   @@unique([userId, platform, platformUserId])
   @@index([userId])
@@ -3426,4 +3428,71 @@ model WebhookDelivery {
   @@index([webhookId, createdAt])
   @@index([status, nextAttemptAt])
   @@index([createdAt])
+}
+
+/// R1455: keyword auto-replies (comment to DM, SuperProfile style). One rule = one Instagram account, which posts
+/// (postMode specific | any | next), the trigger words, and what is sent. mediaId: the post for "specific"; for "next"
+/// it is filled in with the first post published after the rule was made (null until then). keywords and replies are
+/// JSON string[] (no keywords = any comment; 0-3 public replies, one picked at random). dmText "" = no DM. Paid plans,
+/// no monthly count: these replies never use the agent's or the inbox's allowances. pollAt: next backup read.
+model CommentRule {
+  id              String    @id @default(cuid())
+  userId          String
+  socialAccountId String
+  name            String
+  postMode        String    @default("specific")
+  mediaId         String?
+  mediaTitle      String?
+  mediaUrl        String?
+  keywords        String    @default("[]")
+  replies         String    @default("[]")
+  dmText          String    @default("")
+  buttonLabel     String    @default("")
+  buttonUrl       String    @default("")
+  active          Boolean   @default(true)
+  activeSince     DateTime  @default(now())
+  pollAt          DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user          User          @relation("CommentRuleUser", fields: [userId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  hits          RuleHit[]
+
+  @@index([userId])
+  @@index([socialAccountId, active])
+  @@index([active, pollAt])
+}
+
+/// R1455: one comment a rule answers. status: pending | sending | sent | failed | expired | skipped.
+/// dmStatus / replyStatus: "" (not tried) | trying | sent | off | limit | failed | skipped | unknown. "trying" is
+/// written before the call, so a send cut off half way is never sent twice (it becomes "unknown").
+/// clicks: taps on the DM button through /api/go/<id>.
+model RuleHit {
+  id              String    @id @default(cuid())
+  ruleId          String
+  socialAccountId String
+  commentId       String
+  mediaId         String
+  fromName        String    @default("")
+  status          String    @default("pending")
+  dmStatus        String    @default("")
+  replyStatus     String    @default("")
+  error           String?
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @default(now())
+  commentAt       DateTime
+  sentAt          DateTime?
+  clicks          Int       @default(0)
+  clickedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  rule CommentRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  // R1455: one answer per comment, whichever path (webhook, backup read, a retry) saw it first.
+  @@unique([socialAccountId, commentId])
+  @@index([ruleId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([socialAccountId, sentAt])
 }

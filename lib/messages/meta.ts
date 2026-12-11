@@ -149,6 +149,24 @@ export async function sendText(platform: DmPlatform, acct: AccountContext, recip
 }
 
 /**
+ * R1455: Instagram's private reply, the one message a business may send a person because of their comment, up to
+ * 7 days after it (developers.facebook.com/docs/instagram-platform/private-replies). Needs
+ * instagram_business_manage_messages. `message` is a text or button-template body (lib/auto-replies/core.ts dmMessage).
+ * Meta takes only one per comment, so a second try after one that went through is refused, never delivered twice.
+ */
+export async function sendPrivateReply(acct: AccountContext, commentId: string, message: Record<string, unknown>): Promise<{ mid: string; recipientId: string | null }> {
+  const r = await fetch(`${IG}/me/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${acct.accessToken}` },
+    body: JSON.stringify({ recipient: { comment_id: commentId }, message }),
+    signal: T(),
+  });
+  if (!r.ok) throw await httpFailure(r, "instagram private reply");
+  const j = (await r.json().catch(() => ({}))) as { message_id?: string; recipient_id?: string };
+  return { mid: j.message_id ?? `sent-${Date.now()}`, recipientId: j.recipient_id ?? null };
+}
+
+/**
  * Ask Meta to deliver this account's messages to our webhook. Instagram: the professional account
  * subscribes with its own token. Facebook: the Page subscribes with its Page token (needs pages_manage_metadata).
  */

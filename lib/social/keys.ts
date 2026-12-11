@@ -74,6 +74,14 @@ export function credentialPlatformOn(p: CredentialPlatform): boolean {
   return g.__pkeys?.[p]?.on === true;
 }
 
+/**
+ * R1455 keyword auto-replies. OFF unless an admin switched them on in Admin > Social platforms > Instagram. While off,
+ * only a studio owned by a super admin can use them (lib/auto-replies/access.ts), so they can be tried for real first.
+ */
+export function autoRepliesOn(): boolean {
+  return g.__pkeys?.instagram?.autoReplies === true;
+}
+
 /** The settings cache's own window (lib/settings.ts getConfig), so a super admin removed in the console stops counting as soon as a switch change would. */
 const SUPER_OWNER_TTL_MS = 15_000;
 
@@ -82,7 +90,7 @@ const SUPER_OWNER_TTL_MS = 15_000;
  * admin session is a separate cookie, and the worker has none, so this is the one link that holds for a post
  * published at 3 am too.
  */
-async function ownerIsSuperAdmin(userId: string): Promise<boolean> {
+export async function ownerIsSuperAdmin(userId: string): Promise<boolean> {
   const memo = (g.__superOwners ??= new Map());
   const hit = memo.get(userId);
   if (hit && Date.now() - hit.at < SUPER_OWNER_TTL_MS) return hit.v;

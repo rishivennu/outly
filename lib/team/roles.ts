@@ -39,6 +39,8 @@ export function memberBlock(role: WorkspaceRole, method: string, path: string): 
     if (path === "/api/agent/settings" || path === "/api/agent/reactivate") return "Editors can't change the agent's settings. Ask the owner or a manager.";
     if (/^\/api\/agent\/inbox\/[^/]+\/send$/.test(path)) return "Editors can't send replies. Ask the owner or a manager to answer.";
     if (path === "/api/agent/knowledge" || path.startsWith("/api/agent/knowledge/")) return "Editors can't change brand knowledge. Ask the owner or a manager.";
+    // R1455: an auto-reply answers comments and sends messages for the brand, so it is the owner's or a manager's to set.
+    if (path === "/api/auto-replies" || path.startsWith("/api/auto-replies/")) return "Editors can't change auto-replies. Ask the owner or a manager.";
   }
   return null;
 }

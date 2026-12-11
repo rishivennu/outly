@@ -20,7 +20,7 @@ import { CopyRow, SecretField, type Secret, type SecretEdit } from "./Integratio
  */
 type KeyedPlatform = keyof typeof PLATFORM_SETUP;
 const KEYED = Object.keys(PLATFORM_SETUP) as KeyedPlatform[];
-type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean }>;
+type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean; autoReplies?: boolean }>;
 
 /** The messaging permissions, dropped from the Scopes line when DMs are switched off (1031f). */
 const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pages_manage_metadata"];
@@ -63,9 +63,12 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
   const [insights, setInsights] = useState(saved.insights === true);
   const ig = p === "instagram";
   const insightsChanged = ig && insights !== (saved.insights === true);
+  // R1455: keyword auto-replies, off unless switched on. Off still lets a super admin's own studio use them.
+  const [autoReplies, setAutoReplies] = useState(saved.autoReplies === true);
+  const autoChanged = ig && autoReplies !== (saved.autoReplies === true);
   const core = CORE_PLATFORMS.includes(p as never);
   const dmsChanged = !!dm && dms !== (saved.dms !== false);
-  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged;
+  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged || autoChanged;
   const baseScopes = dm && !dms ? s.scopes.split(",").map((x) => x.trim()).filter((x) => !DM_SCOPES.includes(x)).join(", ") : s.scopes;
   const scopes = ig && insights ? `${baseScopes}, instagram_business_manage_insights` : baseScopes;
   const status = platformStatus({ core, ready, idSet: !!saved.clientId, secretSet: saved.clientSecret.set });
@@ -79,7 +82,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
     try {
       const r = await adminApi<{ platforms: Keys; ready: Platform[] }>("/api/admin/platforms", {
         method: "PUT",
-        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig ? { insights } : {}) },
+        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig ? { insights } : {}), ...(ig ? { autoReplies } : {}) },
       });
       onSaved(r.platforms, r.ready);
       setSecret(undefined);
@@ -158,6 +161,23 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
               <Switch on={insights} onChange={setInsights} label="Ask creators for Instagram insights" describedBy="instagram-insights-hint" />
             </label>
             {insightsChanged && <p className="text-[12px] text-muted-foreground">Press Save to apply. Creators who are already connected see insights after they reconnect Instagram once.</p>}
+          </div>
+        )}
+        {ig && (
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" aria-label="Keyword auto-replies">
+            <p className="text-[12.5px] font-semibold text-foreground">Keyword auto-replies</p>
+            <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium">Open keyword auto-replies to paid plans</span>
+                <span id="instagram-auto-hint" className="block text-[12px] leading-snug text-muted-foreground">
+                  {autoReplies
+                    ? "On: every paid plan can set up comment keywords that reply and send a message on Instagram."
+                    : "Off: only a studio owned by a super admin can use them, so they can be tried on a real account first."}
+                </span>
+              </span>
+              <Switch on={autoReplies} onChange={setAutoReplies} label="Open keyword auto-replies to paid plans" describedBy="instagram-auto-hint" />
+            </label>
+            {autoChanged && <p className="text-[12px] text-muted-foreground">Press Save to apply. Turning it off stops every rule from sending; the rules are kept.</p>}
           </div>
         )}
         <p className="text-[12.5px] leading-relaxed text-muted-foreground">

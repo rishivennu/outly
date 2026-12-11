@@ -41,7 +41,7 @@ function useNow() {
   return now;
 }
 
-export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeView | null; linkedRun?: string | null }) {
+export function AgentView({ initial, linkedRun = null, autoReplies = false }: { initial: AgentHomeView | null; linkedRun?: string | null; autoReplies?: boolean }) {
   const toast = useToast();
   const [home, setHome] = useState<AgentHomeView | null>(initial);
   const [problem, setProblem] = useState<string | null>(null);
@@ -168,7 +168,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
 
   return (
     <div className="page-frame pb-20">
-      <AgentHeader pill={pill} stoppedAt={settings.stoppedAt} stopReason={settings.stopReason} canDecide={access.canDecide} onChanged={() => void refresh()} onSettings={locked ? null : () => setSettingsOpen(true)} />
+      <AgentHeader pill={pill} stoppedAt={settings.stoppedAt} stopReason={settings.stopReason} canDecide={access.canDecide} onChanged={() => void refresh()} onSettings={locked ? null : () => setSettingsOpen(true)} autoReplies={autoReplies} />
       {locked ? (
         <AgentLocked reason={access.reason} aiOff={!access.aiOn} />
       ) : (
