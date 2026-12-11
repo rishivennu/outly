@@ -196,6 +196,17 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
     source: "app/api/ai/replies",
   },
   {
+    id: "keyword-replies", name: "Keyword auto-replies", pillar: "workflow", status: "limited", plans: "Paid plans, with no monthly count", platforms: "Instagram",
+    summary: "Pick a post, every post or your next one, and the words to watch for. When someone comments one of them, Outlly answers the comment in public and sends that person a private message, with a link button if you add one, and counts the taps.",
+    limits: [
+      "Instagram only, on the posts and reels of a connected professional account.",
+      "One private message per comment, within 7 days of the comment, as Instagram allows.",
+      "Only top-level comments left after the rule was switched on are answered; replies to other comments are not.",
+      "Outlly sends up to 500 messages and 200 public replies an hour per account, under Meta's limits.",
+    ],
+    source: "lib/auto-replies/core.ts, lib/auto-replies/engine.ts, app/api/auto-replies, app/(studio)/agent/auto-replies",
+  },
+  {
     id: "team", name: "Team seats and roles", pillar: "workflow", status: "limited", plans: "Plans with team seats", platforms: "All",
     summary: "Invite people into your Outlly account as an editor (uploads and drafts) or a manager (can also publish and schedule). A member can be given every account, or only the accounts of one workspace. The owner keeps billing, connected accounts and the team.",
     limits: ["The number of seats depends on the plan."],

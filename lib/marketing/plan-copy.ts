@@ -23,7 +23,7 @@ export type CopyPlan = Pick<
   | "storageMb" | "maxUploadMb" | "postLimit" | "postPeriod" | "replyLimit" | "aiCaptions" | "captionVideos"
   | "burnCaptions" | "aiMonthly" | "xPostLimit" | "platformLimit" | "analyticsDays" | "uploadMonthlyMb" | "quotaPolicy"
   | "clipMinutes"
-> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>;
+> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks" | "keywordReplies">>;
 
 /** "1 GB", "1.5 GB", "100 MB": binary megabytes, the same label the storage meter shows (fmtBytes). */
 export const sizeLabel = (mb: number) => fmtBytes(Math.max(0, mb) * MB);
@@ -181,6 +181,8 @@ export function planLimits(p: CopyPlan, clips = false): string[] {
     p.aiMonthly > 0 ? `${p.aiMonthly} AI requests a month` : "",
     p.replyLimit > 0 ? `${p.replyLimit} inbox replies a week` : "unlimited inbox replies",
     agentLimit(p),
+    // R1455b: plain word matching, no AI, so no monthly count; Outlly paces each account under Meta's hourly limit.
+    p.keywordReplies ? "keyword auto-replies on Instagram comments (a public reply and a private message) with no monthly cap, up to 500 messages an hour per account" : "",
     l.fileMb > 0 ? `one file up to ${sizeLabel(l.fileMb)}` : "",
     usesMonthly(l.policy) ? (l.monthlyMb > 0 ? `${sizeLabel(l.monthlyMb)} of uploads a month (deleting a file does not give it back; the allowance starts again each month)` : "no monthly upload cap") : "",
     usesStorage(l.policy) ? (l.storageMb > 0 ? `${sizeLabel(l.storageMb)} of storage in total` : "no storage cap")

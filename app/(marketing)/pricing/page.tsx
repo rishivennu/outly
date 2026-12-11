@@ -12,7 +12,7 @@ import type { PublicPlan } from "@/lib/billing/money";
 import { breadcrumbJsonLd, faqJsonLd, webPageJsonLd, type QA } from "@/lib/marketing/jsonld";
 import { pageMeta } from "@/lib/marketing/meta";
 import { CLIPS_PLAN_LINE, CLIP_FAQ_Q, clipAnswer, clipsOn, freePlan, planLimits, publicLimit } from "@/lib/marketing/plan-copy";
-import { PRODUCT_FEATURES, PRODUCT_QA, plansWithPerk } from "@/lib/marketing/product";
+import { PRODUCT_FEATURES, PRODUCT_QA, featureById, plansWithPerk } from "@/lib/marketing/product";
 import { softwareAppJsonLd } from "@/lib/marketing/site-jsonld";
 import { siteUrl } from "@/lib/site-url";
 
@@ -67,6 +67,8 @@ function pricingFaq(plans: readonly PublicPlan[]): QA[] {
 
 function PlanTable({ plans }: { plans: readonly PublicPlan[] }) {
   const clips = clipsOn(plans);
+  // R1455b: listed only while the admin switch is on (listPlans sets keywordReplies on the paid plans then).
+  const keyword = and(plans.filter((p) => p.keywordReplies && p.state === "available").map((p) => p.name));
   return (
     <>
       <h2>What each plan includes</h2>
@@ -121,6 +123,12 @@ function PlanTable({ plans }: { plans: readonly PublicPlan[] }) {
                 <td className="py-3 text-muted-foreground">{f.plans}</td>
               </tr>
             ))}
+            {keyword && (
+              <tr className="border-b border-border align-top">
+                <th scope="row" className="py-3 pr-4 font-medium">{featureById("keyword-replies")?.name ?? "Keyword auto-replies"}</th>
+                <td className="py-3 text-muted-foreground">{keyword}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

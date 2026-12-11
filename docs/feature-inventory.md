@@ -62,6 +62,7 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 | Comment inbox | limited | Instagram, YouTube, X | Comments, and direct messages for Instagram only; the free plan has a weekly number of replies | `lib/social/instagram.ts`, `lib/social/x.ts` |
 | Comment moderation | limited | Instagram, Threads, YouTube | Hide and unhide on Instagram, Threads (top-level replies only) and YouTube (held for review); delete on Instagram and YouTube (YouTube: rejected, permanent); not X (needs a permission Outlly does not ask for); no likes (no platform API); owner and managers only; does not use weekly replies (R1423) | `lib/inbox-moderate.ts`, `app/api/inbox/moderate` |
 | AI reply suggestions | gated (`ai-replies`) | Instagram, YouTube, X | Nothing is sent automatically | `app/api/ai/replies` |
+| Keyword auto-replies | limited | Instagram | Paid plans, no monthly count, behind the admin switch (Admin, Social platforms, Instagram). A top-level comment with a chosen word gets a public reply and one private message (optional link button, taps counted) within 7 days of the comment; 500 messages and 200 public replies an hour per account (R1455) | `lib/auto-replies/core.ts`, `lib/auto-replies/engine.ts`, `app/api/auto-replies` |
 | Team seats and roles | limited | All | Editor and manager roles; seats depend on the plan; a member can be limited to one workspace's accounts | `lib/team/roles.ts`, `lib/team/service.ts` |
 | Workspaces | gated (`workspaces`) | All | One client or brand with its accounts; switching narrows the whole studio to it; inside one Outlly account (owner keeps billing, accounts, team); no white-label | `lib/workspaces.ts`, `lib/workspaces-core.ts`, `lib/auth.ts` |
 | Approvals | gated (`approvals`) | All | One approval step | `lib/collab.ts` |
@@ -113,5 +114,8 @@ These are deliberate. Each was checked against the code and found missing, unapp
 2. Instagram direct messages are described as available, because Meta approved the messaging permission in November 2026. If they should not be advertised, turn the DM switch off in Admin, Social platforms, and the copy goes back to comments only.
 3. "Multiple workspaces" and "Shared media library" on the Studio plan card: built in R1373 (4 December 2026), so the
    card is true. A plan with its own perk list (Agency) gets them only when they are ticked in Admin, Pricing.
-4. Company facts for the About page and the Organization data: the founding year and the city are in since R1373;
+4. Keyword auto-replies (R1455) are described as available on paid plans. The plan cards, Billing, the /pricing tables
+   and Pip follow the admin switch by themselves (R1455b); the catalogue entry (`keyword-replies`), the workflow page
+   FAQ and the inbox guide do not, so if the switch goes off for good, take those out too.
+5. Company facts for the About page and the Organization data: the founding year and the city are in since R1373;
    the name the founder wants shown, the exact day and the street address are still the owner's to give.

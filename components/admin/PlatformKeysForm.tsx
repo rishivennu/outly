@@ -171,7 +171,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
                 <span className="block text-[14px] font-medium">Open keyword auto-replies to paid plans</span>
                 <span id="instagram-auto-hint" className="block text-[12px] leading-snug text-muted-foreground">
                   {autoReplies
-                    ? "On: every paid plan can set up comment keywords that reply and send a message on Instagram."
+                    ? "On: every paid plan can set up comment keywords that reply and send a message on Instagram, and the pricing cards say so."
                     : "Off: only a studio owned by a super admin can use them, so they can be tried on a real account first."}
                 </span>
               </span>

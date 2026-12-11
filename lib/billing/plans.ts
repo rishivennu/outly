@@ -1,6 +1,7 @@
 import "server-only";
 import { revalidatePath } from "next/cache";
 import { db } from "../db";
+import { autoRepliesOn, loadKeys } from "../social/keys";
 import { cached, invalidate } from "../cache";
 import { priceLabel, type Currency, type PublicPlan } from "./money";
 import { localPrice, parsePrices } from "./currency";
@@ -357,7 +358,12 @@ export async function listPlans(opts: { includeHidden?: boolean } = {}): Promise
     const rows = await db.plan.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
     return rows.map(toPublic);
   });
-  return all.filter((p) => opts.includeHidden || p.state !== "hidden");
+  // R1455b: keyword auto-replies come with every paid plan while the admin switch is on (lib/auto-replies/access.ts
+  // applies the same rule), so the cards, Billing, /pricing and Pip name them only then. 15 s config cache underneath.
+  const keyword = await loadKeys().then(() => autoRepliesOn(), () => false);
+  return all
+    .filter((p) => opts.includeHidden || p.state !== "hidden")
+    .map((p) => (keyword && p.priceMinor > 0 ? { ...p, keywordReplies: true } : p));
 }
 
 /**

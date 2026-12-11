@@ -85,12 +85,17 @@ export interface PublicPlan {
   agentRuns?: number;
   /** R1410. Automatic (autopilot) agent replies a month; 0 = no automatic replies. */
   agentReplies?: number;
+  /**
+   * R1455b. Keyword auto-replies on Instagram comments. Not a plan column: listPlans() sets it on every paid plan while
+   * the admin switch (Admin > Social platforms > Instagram) is on, so a card never promises them while they are off.
+   */
+  keywordReplies?: boolean;
 }
 
-/** Lines a plan card shows before the rest fold under "+N more" (1038; R1440: 6, so the agent line fits). */
-export const CARD_FEATURES = 6;
+/** Lines a plan card shows before the rest fold under "+N more" (1038; R1440: 6, so the agent line fits; R1455b: 7, for the keyword auto-replies line). */
+export const CARD_FEATURES = 7;
 
-type CardPlan = Pick<PublicPlan, "features" | "accountLimit"> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>;
+type CardPlan = Pick<PublicPlan, "features" | "accountLimit"> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks" | "keywordReplies">>;
 
 /** R1440: the agent's card line, from the plan's own allowances. null = the agent isn't on the plan. */
 export function agentLine(p: Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>): string | null {
@@ -100,18 +105,23 @@ export function agentLine(p: Partial<Pick<PublicPlan, "agentRuns" | "agentReplie
   return `Outlly Agent: ${runs} tasks${replies > 0 ? ` and ${replies} auto-replies` : ""} a month`;
 }
 
+/** R1455b: the keyword auto-replies card line (lib/auto-replies). Every paid plan, no monthly count, Instagram only. */
+export const KEYWORD_LINE = "Keyword auto-replies and DMs on Instagram comments";
+export const keywordLine = (p: Pick<CardPlan, "keywordReplies">): string | null => (p.keywordReplies ? KEYWORD_LINE : null);
+
 /**
  * The feature list a card shows. A multi-account plan always states its account limit, even when the admin's
  * feature text doesn't mention it (or mentions an old number), so the card can never promise the wrong count.
  * R1440: the same for the Outlly Agent. Its line comes from Plan.agentRuns / agentReplies and takes the last slot
  * a card shows before "+N more"; an admin line that names the agent is dropped, so a card never promises it wrongly.
+ * R1455b: keyword auto-replies the same way, right after the agent line, from the admin switch (keywordReplies).
  */
 export function planFeatures(p: CardPlan): string[] {
-  const agent = agentLine(p);
-  const lines = withAccounts(p.features.filter((f) => !/\boutlly agent\b/i.test(f)), p.accountLimit ?? 0);
-  if (!agent) return lines;
-  const at = Math.min(lines.length, CARD_FEATURES - 1);
-  return [...lines.slice(0, at), agent, ...lines.slice(at)];
+  const extra = [agentLine(p), keywordLine(p)].filter((x): x is string => !!x);
+  const lines = withAccounts(p.features.filter((f) => !/\boutlly agent\b/i.test(f) && !/\bkeyword (auto-?)?repl/i.test(f)), p.accountLimit ?? 0);
+  if (!extra.length) return lines;
+  const at = Math.min(lines.length, CARD_FEATURES - extra.length);
+  return [...lines.slice(0, at), ...extra, ...lines.slice(at)];
 }
 
 function withAccounts(features: string[], n: number): string[] {

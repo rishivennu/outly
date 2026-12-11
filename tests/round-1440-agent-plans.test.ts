@@ -22,8 +22,8 @@ const DAY = 86_400_000;
 describe("R1440 pricing cards", () => {
   const five = ["Every platform, 1 brand", "45 posts a month, 15 to X", "Clips from 60 min", "AI captions on 25 videos", "5 GB of storage"];
 
-  test("a card shows six lines, and the agent line comes from the plan's allowance", () => {
-    expect(CARD_FEATURES).toBe(6);
+  test("a card shows seven lines, and the agent line comes from the plan's allowance", () => {
+    expect(CARD_FEATURES).toBe(7); // R1455b: 6 -> 7, so the keyword auto-replies line fits next to the agent line
     expect(agentLine({ agentRuns: 30, agentReplies: 40, perks: ["agent"] })).toBe("Outlly Agent: 30 tasks and 40 auto-replies a month");
     expect(agentLine({ agentRuns: 10, agentReplies: 0, perks: null })).toBe("Outlly Agent: 10 tasks a month");
     expect(agentLine({ agentRuns: 0, agentReplies: 40, perks: ["agent"] })).toBeNull();
@@ -35,7 +35,7 @@ describe("R1440 pricing cards", () => {
     expect(f).toHaveLength(6);
     expect(f[5]).toBe("Outlly Agent: 10 tasks and 10 auto-replies a month");
     expect(f.slice(0, 5)).toEqual(five);
-    // A six-line plan (accounts line added): the agent stays visible and the last line folds under "+1 more".
+    // A six-line plan (accounts line added): the agent takes the last visible line (R1455b: seven lines, so nothing folds).
     const g = planFeatures({ features: ["Everything in Creator", ...five.slice(1)], accountLimit: 6, agentRuns: 60, agentReplies: 100, perks: null });
     expect(g.indexOf("Outlly Agent: 60 tasks and 100 auto-replies a month")).toBe(CARD_FEATURES - 1);
     expect(g).toHaveLength(7);

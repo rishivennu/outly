@@ -190,7 +190,7 @@ export const GUIDES: Guide[] = [
     ],
     faq: [
       { q: "Does the Inbox include direct messages?", a: "For Instagram, yes. Messages sent to your connected Instagram account appear in the Messages tab, and Meta allows a reply for 24 hours after the person last wrote. Messages on the other platforms stay in each platform's app." },
-      { q: "Are replies sent automatically?", a: "No. Outlly suggests a reply; you send it. Nothing goes out on its own." },
+      { q: "Are replies sent automatically?", a: "Suggested replies are not: Outlly drafts one and you send it. On paid plans you can also set keyword auto-replies, which answer an Instagram comment that uses a word you chose, in public and with a private message." },
       { q: "Why are my X comments missing?", a: "Reading comments on X depends on what X's API allows, and X's rate limits apply. When X does not return them, the inbox still shows your Instagram, YouTube and Threads comments." },
       { q: "What about Facebook and LinkedIn comments?", a: "They are not in the inbox yet. Outlly publishes to your Facebook Page and your LinkedIn profile, and the comments on those posts stay in Facebook and LinkedIn." },
     ],

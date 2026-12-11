@@ -63,6 +63,14 @@ redirects to the creator's link. An unknown id goes to the home page. One addres
 
 Editing a rule's words or posts, or switching it back on, means it answers comments from then on, not older ones.
 
+## Pricing copy (R1455b)
+
+While the switch is on, `listPlans()` marks every paid plan `keywordReplies`, so the plan cards (home page, /pricing,
+Billing) show "Keyword auto-replies and DMs on Instagram comments" right after the Outlly Agent line, /pricing lists
+them under Extras, and Pip's plan brief names them. Switching it off takes those away on the next request (saving the
+switch revalidates the pricing pages). The feature catalogue (`lib/marketing/product.ts`, `keyword-replies`), the
+workflow feature page and the inbox guide describe the feature whatever the switch says.
+
 ## Not in this version
 
 Follow gate (message only followers), email capture, timed follow-ups, Facebook, stories and live comments, and

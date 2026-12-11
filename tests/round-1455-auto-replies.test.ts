@@ -35,6 +35,8 @@ beforeAll(async () => {
   await setSwitch(true);
 }, 60_000);
 afterAll(async () => {
+  // R1455b: the switch now also changes the plan cards (listPlans), so leave it off for the suites that run after.
+  await setSwitch(false);
   await db.$disconnect();
 });
 const realFetch = globalThis.fetch;

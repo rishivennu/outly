@@ -618,7 +618,7 @@ const MEASURING: ProductPage[] = [
         ],
       },
     ],
-    plans: "The inbox and the media library are on every plan, and the free plan has a weekly number of replies. Team seats, workspaces and the shared media library are on the plans that include them, as the pricing page shows. Approvals, review links and reply suggestions are on higher paid plans.",
+    plans: "The inbox and the media library are on every plan, and the free plan has a weekly number of replies. Keyword auto-replies on Instagram comments are on every paid plan. Team seats, workspaces and the shared media library are on the plans that include them, as the pricing page shows. Approvals, review links and reply suggestions are on higher paid plans.",
     goodToKnow: [
       "Reading comments on X depends on what X's API allows.",
       "A review link works for seven days and takes one decision.",
@@ -627,12 +627,12 @@ const MEASURING: ProductPage[] = [
     faq: [
       { q: "Can a client approve a post without an Outlly account?", a: "Yes, on higher paid plans. Send a review link for the post; the client opens it and approves it or asks for changes. The link lasts seven days and takes one decision." },
       { q: "What can an editor do compared with a manager?", a: "An editor uploads and drafts but cannot approve or publish. A manager can do the same and also publish and schedule. The owner keeps billing, the connected accounts and the team." },
-      { q: "Does Outlly reply to comments automatically?", a: "No. Reply suggestions, on higher paid plans, are drafts you read, change and send yourself." },
+      { q: "Does Outlly reply to comments automatically?", a: "Only when you set it up. On paid plans, keyword auto-replies answer an Instagram comment that uses a word you chose, in public and with a private message. Reply suggestions, on higher paid plans, are drafts you read, change and send yourself." },
       { q: "Can I reuse a video for another post?", a: "Yes. Every finished upload stays in your media library and can be used again without uploading it a second time." },
       { q: "Can I keep each client's accounts apart?", a: "Yes, on plans with workspaces. Group a client's connected accounts into a workspace and switch the studio into it. The calendar, the posts, the inbox and the analytics then show that client's accounts only." },
     ],
     related: ["/for/agencies", "/guides/reply-to-comments-one-inbox", "/features/social-media-scheduler", "/compare/outlly-vs-hootsuite"],
-    features: ["inbox", "ai-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install", "api"],
+    features: ["inbox", "ai-replies", "keyword-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install", "api"],
     updated: UPDATED,
   },
 ];

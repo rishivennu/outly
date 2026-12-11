@@ -6,6 +6,7 @@ import { CREDENTIAL_PLATFORMS, PLATFORM_META, PLATFORMS, isCorePlatform } from "
 import { hasCredentials, livePlatforms, loadKeys } from "@/lib/social/registry";
 import { credentialPlatformOn } from "@/lib/social/keys";
 import { PLATFORM_STATUS, platformStatus } from "@/lib/admin/platform-status";
+import { revalidatePricing } from "@/lib/billing/plans";
 
 const secret = z.union([z.string().trim().max(600), z.null()]).optional();
 const Body = z.object({
@@ -58,6 +59,8 @@ export const PUT = adminRoute("platforms", async (req, { admin }) => {
   const storeAuto = b.platform === "instagram" && b.autoReplies !== undefined;
   const v = await saveConfig("platforms", { [b.platform]: { clientId: b.clientId, clientSecret: b.clientSecret, ...(dmCapable && b.dms !== undefined ? { dms: b.dms } : {}), ...(storeInsights ? { insights: b.insights } : {}), ...(storeAuto ? { autoReplies: b.autoReplies } : {}) } });
   await loadKeys();
+  // R1455b: the plan cards name keyword auto-replies only while they are on, so the pricing pages follow at once.
+  if (storeAuto) revalidatePricing();
   const live = livePlatforms();
   const ready = readyPlatforms();
   const name = PLATFORM_META[b.platform].name;
