@@ -5,7 +5,7 @@ import type { Activation, Person } from "@/lib/admin/activation";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Hint } from "./ui";
 import { pct } from "./behavior-fmt";
-import { FunnelChart } from "@/components/ui/easy/FunnelChart";
+import { Funnel } from "@/components/ui/stacks/Funnel";
 
 const n = (v: number) => v.toLocaleString("en-IN");
 
@@ -63,9 +63,9 @@ export function ActivationFunnel({ a, rangeDays }: { a: Activation; rangeDays: n
         <p className="rounded-2xl bg-secondary/50 px-4 py-3 text-[13.5px] text-muted-foreground">Nobody signed up in this range, so there is no cohort to follow. Switch to All accounts to see everyone.</p>
       ) : (
         <>
-        {/* R1288: the whole cohort at a glance (curved drop-off bridges, a loss chip per step, overall conversion and
-            the biggest drop); the list below keeps each step's rule and the people in it. */}
-        <FunnelChart className="mb-5" stages={f.steps.map((s) => ({ label: s.label, value: s.count }))} formatValue={n} ariaLabel={`Activation funnel, ${f.label}`} />
+        {/* R1456 (was R1288's FunnelChart): the whole cohort at a glance, a bar per step with the drop-off on each
+            flow and the overall conversion; the list below keeps each step's rule and the people in it. */}
+        <Funnel className="mb-5" stages={f.steps.map((s) => ({ label: s.label, value: s.count }))} format={n} unit="People" summaryLabel="sign-up to last step" label={`Activation funnel, ${f.label}`} />
         <ol className="flex flex-col gap-1.5">
           {f.steps.map((s, i) => (
             <li key={s.key}>

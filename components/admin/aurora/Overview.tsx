@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { MetricGrid, Unavailable } from "@/components/admin/ui";
 import { OverviewCharts } from "@/components/admin/OverviewCharts";
 import { ActiveDaysCard } from "@/components/admin/ActiveDaysCard";
+import { AdminSinceVisit } from "@/components/admin/AdminSinceVisit";
 import { SampleData } from "@/components/admin/SampleData";
 import { LiveGlobeCard } from "@/components/admin/live/LiveGlobeCard";
 import { TodayBlogCard } from "@/components/admin/blog/TodayBlogCard";
@@ -141,7 +142,11 @@ export function AuroraOverview({ admin, o, live, blog, denied }: { admin: { name
           </div>
         </div>
 
-        <aside aria-label="Highlights" className="au-side grid min-w-0 gap-5 lg:col-span-4">
+        <aside aria-label="Highlights" className="au-side grid min-w-0 grid-cols-1 gap-5 lg:col-span-4">
+          {/* R1456: what changed since this admin last looked, from the same daily series. */}
+          <div data-aurora="card" className="min-w-0 [&>*]:mt-0">
+            <AdminSinceVisit series={o.series} currency={o.currency} money={money} />
+          </div>
           <Highlights k={o.kpi} role={role} sample={o.sample} />
           <MoreNumbers kpis={more} />
           {blog && (blog.post || blog.job?.status === "running") && (

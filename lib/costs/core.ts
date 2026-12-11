@@ -106,3 +106,25 @@ export function toCsv(head: string[], rows: (string | number | null | undefined)
 }
 
 export const pctOf = (part: number, whole: number) => (whole > 0 ? Math.floor((part / whole) * 100) : part > 0 ? 100 : 0);
+
+/** R1456: spend by category, then by provider inside it, for the treemap. */
+export interface SpendGroup { key: string; label: string; inrMinor: number; children: { key: string; label: string; inrMinor: number }[] }
+/**
+ * Groups ledger rows by category, then provider, biggest first. Credits net off inside their own provider first; a
+ * provider that ends at zero or below is left out (a tile cannot have negative area), and so is an empty category.
+ */
+export function spendTree(rows: { category: string; provider: string; inrMinor: number }[]): SpendGroup[] {
+  const cats = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    const m = cats.get(r.category) ?? new Map<string, number>();
+    m.set(r.provider, (m.get(r.provider) ?? 0) + (Number.isFinite(r.inrMinor) ? r.inrMinor : 0));
+    cats.set(r.category, m);
+  }
+  const out: SpendGroup[] = [];
+  for (const [key, m] of cats) {
+    const children = [...m].filter(([, v]) => v > 0).map(([p, v]) => ({ key: p, label: providerLabel(p), inrMinor: v })).sort((a, b) => b.inrMinor - a.inrMinor || a.label.localeCompare(b.label));
+    if (!children.length) continue;
+    out.push({ key, label: CATEGORY_LABEL[key as CostCategoryId] ?? key, inrMinor: children.reduce((s, c) => s + c.inrMinor, 0), children });
+  }
+  return out.sort((a, b) => b.inrMinor - a.inrMinor || a.label.localeCompare(b.label));
+}

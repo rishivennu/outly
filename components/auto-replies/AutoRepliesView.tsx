@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
 import { api } from "@/lib/client/api";
 import { ruleTitle, type HitView, type RuleView } from "@/lib/auto-replies/core";
+import { Funnel } from "@/components/ui/stacks/Funnel";
 import type { AutoRepliesHome } from "@/lib/auto-replies/store";
 import { cn } from "@/lib/utils";
 import { CARD, SMALL_BTN, StatusText, When } from "@/components/agent/bits";
@@ -178,6 +179,22 @@ export function AutoRepliesView({ initial, canEdit }: { initial: AutoRepliesHome
                 <Stat label="Public replies" value={r.stats.replies} />
                 <Stat label="Button taps" value={r.stats.clicks} />
               </dl>
+              {/* R1456: where answered comments go, from the match to the message to a tap on its button. */}
+              {r.stats.matched > 0 && (
+                <Funnel
+                  className="mt-4"
+                  title="From comment to tap"
+                  stages={[
+                    { label: "Matched", value: r.stats.matched },
+                    { label: "Messages", value: r.stats.dms },
+                    { label: "Button taps", value: r.stats.clicks },
+                  ]}
+                  height={132}
+                  unit=""
+                  summaryLabel="matched to tapped"
+                  label={`${ruleTitle(r)}: from comment to tap`}
+                />
+              )}
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {canEdit && (
                   <>

@@ -19,6 +19,8 @@ import type { Headline, LivePost, PlatformDashboard, Suggestion } from "@/lib/li
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { chartMotion, riseIndex, type NumberFormat } from "@/lib/motion/numbers";
 import { ProfileAccounts, ProfileBreakdowns, type ProfileExtras } from "./ProfileExtras";
+import { DotGlobeLazy } from "@/components/ui/stacks/DotGlobeLazy";
+import { followerMarkers } from "@/lib/live/follower-globe";
 
 const POLL_MS = 60_000;
 /** Numbers older than this are flagged as stale in the header instead of being called live. */
@@ -621,10 +623,24 @@ function Hours({ hours, color, className }: { hours: NonNullable<PlatformDashboa
 function Breakdown({ b, color, className }: { b: NonNullable<PlatformDashboard["breakdown"]>; color: string; className?: string }) {
   const max = Math.max(...b.items.map((i) => i.value), 1);
   const sum = b.items.reduce((a, i) => a + i.value, 0);
+  const markers = useMemo(() => followerMarkers(b.items), [b.items]);
+  const top = markers[0];
   return (
     <section aria-labelledby="bd" className={cn(CARD, "flex flex-col", className)}>
       <h2 id="bd" className={H2}>{b.title}</h2>
       <p className="mt-1 text-sm text-muted-foreground">Top {b.items.length} countries by followers</p>
+      {markers.length > 0 && (
+        <DotGlobeLazy
+          className="mt-4"
+          markers={markers}
+          highlight={top?.id ?? null}
+          center={top ? { lat: top.lat, lon: top.lon } : undefined}
+          labels={2}
+          unit="followers"
+          size={260}
+          label={`${b.title}: your top countries by followers`}
+        />
+      )}
       <ul className="mt-4 space-y-3">
         {b.items.map((i, k) => (
           <li key={i.label}>

@@ -60,8 +60,11 @@ export type OutllyAnalytics = {
   daily: { day: string; signups: number; waitlist: number; posts: number; publishes: number }[];
   funnel: { key: string; label: string; rule: string; count: number; pctOfStart: number; stepRate: number | null; dropped: number; skipped: number }[];
   waitlist: { joined: number; withAccount: number; inCohort: number };
-  sources: { label: string; signups: number; connected: number; posted: number; paid: number }[];
+  /** R1456: `connectedPaid` (connected and paying) splits each source four ways for the flow chart. */
+  sources: { label: string; signups: number; connected: number; posted: number; paid: number; connectedPaid: number }[];
   countries: Row[];
+  /** R1456: the same sign-ups by ISO country code (unknown left out), biggest first, for the globe. */
+  countryCodes: { code: string; count: number }[];
   platforms: Row[];
 };
 
@@ -122,22 +125,27 @@ export function buildAnalytics(input: AnalyticsInput, w: AnalyticsWindow, countr
   const cohortEmails = new Set(users.map((u) => u.email.trim().toLowerCase()));
   const wl = [...new Set(waits.map((x) => x.email.trim().toLowerCase()))];
 
-  const bySource = new Map<string, { label: string; signups: number; connected: number; posted: number; paid: number }>();
+  const bySource = new Map<string, { label: string; signups: number; connected: number; posted: number; paid: number; connectedPaid: number }>();
   for (const u of users) {
     const src = parseSource(u.signupSource);
     const label = [channelLabel(src.source), src.medium, src.campaign].filter(Boolean).join(" / ");
-    const r = bySource.get(label) ?? { label, signups: 0, connected: 0, posted: 0, paid: 0 };
+    const r = bySource.get(label) ?? { label, signups: 0, connected: 0, posted: 0, paid: 0, connectedPaid: 0 };
     r.signups++;
     if (sets.connect.has(u.id)) r.connected++;
     if (sets.publish.has(u.id)) r.posted++;
     if (sets.paid.has(u.id)) r.paid++;
+    if (sets.connect.has(u.id) && sets.paid.has(u.id)) r.connectedPaid++;
     bySource.set(label, r);
   }
-  const sum = (rs: { signups: number; connected: number; posted: number; paid: number }[]) => rs.reduce((a, r) => ({ signups: a.signups + r.signups, connected: a.connected + r.connected, posted: a.posted + r.posted, paid: a.paid + r.paid }), { signups: 0, connected: 0, posted: 0, paid: 0 });
+  const sum = (rs: { signups: number; connected: number; posted: number; paid: number; connectedPaid: number }[]) =>
+    rs.reduce((a, r) => ({ signups: a.signups + r.signups, connected: a.connected + r.connected, posted: a.posted + r.posted, paid: a.paid + r.paid, connectedPaid: a.connectedPaid + r.connectedPaid }), { signups: 0, connected: 0, posted: 0, paid: 0, connectedPaid: 0 });
   const sources = topWithOther([...bySource.values()], 10, (r) => r.signups, (rest) => ({ label: `Other sources (${rest.length})`, ...sum(rest) }));
 
   const byCountry = count(users.map((u) => countryName(u.locCountry)));
   const countries = topWithOther([...byCountry].map(([label, n]) => ({ label, count: n })), 10, (r) => r.count, (rest) => ({ label: `Other countries (${rest.length})`, count: rest.reduce((t, r) => t + r.count, 0) }));
+  const countryCodes = [...count(users.map((u) => (u.locCountry ?? "").trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))]
+    .map(([code, n]) => ({ code, count: n }))
+    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
   const platforms = [...count(pubs.map((t) => platformName(t.platform)))].map(([label, n]) => ({ label, count: n })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 
   return {
@@ -156,6 +164,7 @@ export function buildAnalytics(input: AnalyticsInput, w: AnalyticsWindow, countr
     waitlist: { joined: wl.length, withAccount: wl.filter((e) => emails.has(e)).length, inCohort: wl.filter((e) => cohortEmails.has(e)).length },
     sources,
     countries,
+    countryCodes,
     platforms,
   };
 }

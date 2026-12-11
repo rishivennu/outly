@@ -7,6 +7,7 @@ import { Card, CardTitle, DateRange, Empty, fmtDate, MetricGrid, PageHead, Pill,
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { DateFilter, FilterChips } from "@/components/admin/SearchBox";
 import { AlertsCard, BillsCard, BudgetsCard, ConnectionsCard, ImportBillsCard, PricesCard, RecurringCard, SweepNowButton } from "@/components/admin/costs/CostsPanel";
+import { SpendTreemap } from "@/components/admin/costs/SpendTreemap";
 
 export const metadata = { title: "Infrastructure & Costs" };
 export const dynamic = "force-dynamic";
@@ -63,6 +64,12 @@ export default async function Costs(props: { searchParams: Promise<Params> }) {
         <AdminKpi i={2} label="Month-end forecast" value={fmtInr(o.month.forecast.projectedTotalMinor)} sub={`Estimate, ${o.month.forecast.confidence} confidence`} hint="Variable spend so far at its average daily rate for the whole month, plus recurring commitments not yet booked. A projection, not a bill." />
         <AdminKpi i={3} label="Recurring commitments" value={`${fmtInr(o.month.recurringMonthlyMinor)}/mo`} sub={`${o.recurring.filter((r) => r.active).length} active · ${open.length} open alert${open.length === 1 ? "" : "s"}`} hint="Active subscriptions normalised to a month at today's FX." />
       </MetricGrid>
+
+      {o.totalMinor > 0 && (o.byCategoryProvider?.length ?? 0) > 0 && (
+        <Card className="mb-4">
+          <SpendTreemap groups={o.byCategoryProvider ?? []} period={`${fmtDate(o.range.from)} to ${fmtDate(o.range.to)}`} />
+        </Card>
+      )}
 
       <div className="mb-4 grid gap-4 lg:grid-cols-3">
         <Breakdown title="By provider" rows={o.byProvider} unitLabel="events" />

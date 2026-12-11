@@ -21,7 +21,8 @@ export interface AnalyticsSummary {
    * accounts or platforms: every platform counts followers its own way.
    */
   followerHistory: { accountId: string; platform: Platform; username: string; metric: "followers" | "subscribers"; points: { date: string; value: number }[] }[];
-  byPlatform: { platform: Platform; views: number; engagement: number; posts: number; connected: boolean; reader: boolean }[];
+  /** R1456: likes, comments, shares and saves per platform feed the "where engagement comes from" flow chart. */
+  byPlatform: { platform: Platform; views: number; engagement: number; posts: number; connected: boolean; reader: boolean; likes: number; comments: number; shares: number; saves: number }[];
   top: { postId: string; title: string; thumbnailUrl: string | null; views: number; platform: Platform } | null;
   /** 1140: the ranked list behind "Your standout content". Ordering happens on the client. */
   standouts: StandoutPost[];
@@ -218,7 +219,7 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
     followerHistory,
     byPlatform: PLATFORMS.map((p) => {
       const rs = cur.filter((r) => r.target.platform === p);
-      return { platform: p, views: sum(rs, "views"), engagement: eng(rs), posts: new Set(rs.map((r) => r.target.postId)).size, connected: connectedSet.has(p), reader: hasStoredReader(p) };
+      return { platform: p, views: sum(rs, "views"), engagement: eng(rs), posts: new Set(rs.map((r) => r.target.postId)).size, connected: connectedSet.has(p), reader: hasStoredReader(p), likes: sum(rs, "likes"), comments: sum(rs, "comments"), shares: sum(rs, "shares"), saves: sum(rs, "saves") };
     }),
     top: topE
       ? {

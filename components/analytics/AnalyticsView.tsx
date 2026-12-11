@@ -26,6 +26,7 @@ import { LiveStrip } from "./LiveStrip";
 import { AccountDrill, ReportButtons } from "./AccountDrill";
 import { Standouts } from "./Standouts";
 import { Compare } from "./Compare";
+import { AnalyticsStacks } from "./StacksPanels";
 import { combinedNote, DAY_MS, dayKey, headline as buildHeadline, kpiMetrics, METRIC_TITLE, rangeLabel, rangePhrase } from "@/lib/analytics/core";
 import { leadPlatform, pointsTrend, trend, TREND_SHORT } from "@/lib/analytics/trend";
 import { useEdgeFade } from "@/lib/client/edge-fade";
@@ -560,6 +561,8 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
         </div>
       </div>
 
+      {/* R1456: since your last visit, views by account and where the interactions come from. */}
+      <AnalyticsStacks data={data} rangeText={spanText} phrase={range.phrase} />
       <Standouts posts={data.standouts} avgViews={data.avgViews} />
       {!drill && <Compare accounts={accounts} />}
     </div>

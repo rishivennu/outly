@@ -4,6 +4,7 @@ import { httpFailure } from "../social/types";
 import type { AccountContext } from "../social/types";
 import type { Headline, LivePost, PlatformDashboard, Series } from "./types";
 import { shiftHours } from "./suggest";
+import { countryCode } from "./follower-globe";
 
 const G = "https://graph.instagram.com/v21.0";
 const DAY = 86400;
@@ -94,7 +95,7 @@ export async function instagramDashboard(acct: AccountContext, timezone: string,
   const results = ctry?.data[0]?.total_value?.breakdowns?.[0]?.results ?? [];
   const regionName = new Intl.DisplayNames(["en"], { type: "region" });
   const breakdown = results.length
-    ? { title: "Where your followers are", items: [...results].sort((a, b) => b.value - a.value).slice(0, 6).map((r) => ({ label: safeRegion(regionName, r.dimension_values[0]), value: r.value })) }
+    ? { title: "Where your followers are", items: [...results].sort((a, b) => b.value - a.value).slice(0, 6).map((r) => ({ label: safeRegion(regionName, r.dimension_values[0]), value: r.value, code: countryCode(r.dimension_values[0]) })) }
     : undefined;
 
   const items = (ok(media, "your recent posts")?.data ?? []).filter((m) => m.media_product_type !== "STORY");

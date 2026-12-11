@@ -5,6 +5,7 @@ import { formatMoney } from "@/lib/billing/money";
 import { Card, MetricGrid, PageHead, Unavailable } from "@/components/admin/ui";
 import { OverviewCharts } from "@/components/admin/OverviewCharts";
 import { ActiveDaysCard } from "@/components/admin/ActiveDaysCard";
+import { AdminSinceVisit } from "@/components/admin/AdminSinceVisit";
 import { SampleData } from "@/components/admin/SampleData";
 import { AdminKpi as Kpi } from "@/components/admin/motion/AdminKpi";
 import { EnterRoot } from "@/components/admin/motion/EnterRoot";
@@ -86,6 +87,8 @@ export default async function Overview(props: { searchParams: Promise<{ denied?:
           <Kpi i={at()} label="Open tickets" value={String(k.openTickets)} sub={k.urgentTickets ? `${k.urgentTickets} urgent` : "none urgent"} tone={k.urgentTickets ? "bad" : undefined} hint="Support tickets not yet marked resolved, whatever their age. A count of right now, so there is no earlier period to compare with." />
         )}
       </MetricGrid></EnterRoot>
+      {/* R1456: what changed since this admin last looked, from the same daily series. */}
+      <AdminSinceVisit className="mt-6" series={o.series} currency={o.currency} money={money} />
       {live && <LiveGlobeCard initial={live} />}
       {showLive && !live && (
         <Card className="mt-6">

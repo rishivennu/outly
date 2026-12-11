@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/admin/guard";
 import { analyticsReport, type Panel } from "@/lib/analytics/posthog-report";
 import { parseRange } from "@/lib/analytics/posthog-query";
 import { parseAnalyticsSource } from "@/lib/analytics/outlly-core";
+import { countryMarkers, signupFlow } from "@/lib/admin/analytics-stacks";
 import { outllyAnalytics } from "@/lib/admin/analytics";
 import { parseWindow, windowLabel, type OutllyAnalytics } from "@/lib/admin/analytics-core";
 import { Card, CardTitle, Empty, ErrorState, Hint, MetricGrid, PageHead, Table } from "@/components/admin/ui";
@@ -12,6 +13,8 @@ import { AdminDateRangePicker, AdminFilterBar, ReportMeta } from "@/components/a
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { SeriesChart } from "@/components/admin/SeriesChart";
 import { FunnelBars } from "@/components/admin/motion/FunnelBars";
+import { Sankey } from "@/components/ui/stacks/Sankey";
+import { DotGlobeLazy } from "@/components/ui/stacks/DotGlobeLazy";
 
 export const metadata = { title: "Analytics" };
 export const dynamic = "force-dynamic";
@@ -62,6 +65,9 @@ function OutllyView({ r }: { r: OutllyAnalytics }) {
   const span = w.custom ? "in the range" : `in the last ${w.days} days`;
   const t = r.totals;
   const start = r.funnel[0].count;
+  const flow = signupFlow(r.sources);
+  const markers = countryMarkers(r.countryCodes);
+  const top = markers[0];
   return (
     <>
       <MetricGrid className="mb-5">
@@ -121,8 +127,25 @@ function OutllyView({ r }: { r: OutllyAnalytics }) {
           <CardTitle hint="The campaign link, friend's link or direct visit each new account arrived on. Connected, posted and paid are how many of those accounts have done it so far.">Signup sources</CardTitle>
           {r.sources.length ? <Breakdown label="Signups by source" head={["Source", "Signups", "Connected", "Posted", "Paying"]} rows={r.sources.map((s) => [s.label, s.signups, s.connected, s.posted, s.paid])} total={["Total", t.signups, r.sources.reduce((a, s) => a + s.connected, 0), r.sources.reduce((a, s) => a + s.posted, 0), r.sources.reduce((a, s) => a + s.paid, 0)]} /> : <p className="text-[13.5px] text-muted-foreground">No new accounts in this range.</p>}
         </Card>
+        {flow.links.length > 0 && (
+          <Card className="xl:col-span-2">
+            <CardTitle hint="Each source's new accounts, then whether they connected a platform, then whether they pay now. Paying does not need a connection, so both middle steps can lead to it.">Where sign-ups go</CardTitle>
+            <Sankey nodes={flow.nodes} links={flow.links} highlight={flow.highlight} totalLabel="new accounts" height={Math.max(240, Math.min(440, flow.nodes.length * 26))} label={`Sign-ups by source, connected or not, then paying or not, ${span}`} />
+          </Card>
+        )}
         <Card>
           <CardTitle hint="Where new accounts last signed in from, approximately. Unknown when no location was recorded.">Countries</CardTitle>
+          {markers.length > 0 && (
+            <DotGlobeLazy
+              className="mb-5"
+              markers={markers}
+              highlight={top?.id ?? null}
+              center={top ? { lat: top.lat, lon: top.lon } : undefined}
+              unit="new accounts"
+              size={340}
+              label={`New accounts by country, ${span}`}
+            />
+          )}
           {r.countries.length ? <Breakdown label="New accounts by country" head={["Country", "Signups"]} rows={r.countries.map((c) => [c.label, c.count])} total={["Total", t.signups]} /> : <p className="text-[13.5px] text-muted-foreground">No new accounts in this range.</p>}
         </Card>
         <Card>

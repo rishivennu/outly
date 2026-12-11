@@ -67,7 +67,8 @@ export interface PlatformDashboard {
   series: Series[];
   /** Followers online by hour of the day, already shifted to the creator's timezone. */
   hours?: { startMinute: number; label: string; value: number }[];
-  breakdown?: { title: string; items: { label: string; value: number }[] };
+  /** R1456: `code` is the ISO 3166 country code when the items are countries, so the dashboard can place them on a globe. */
+  breakdown?: { title: string; items: { label: string; value: number; code?: string }[] };
   posts: LivePost[];
   /** Partial failures: one API refused but the rest of the page still loaded. */
   notes: { level: "info" | "warning"; text: string; detail?: string }[];

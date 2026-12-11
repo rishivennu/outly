@@ -45,8 +45,9 @@ describe("1. FunnelChart: activation funnel and partner attribution", () => {
   });
   test("ActivationFunnel renders it from the cohort steps and keeps the step list, rules and copy", () => {
     const f = read("components/admin/ActivationFunnel.tsx");
-    expect(f).toContain('import { FunnelChart } from "@/components/ui/easy/FunnelChart";');
-    expect(f).toContain("<FunnelChart className=\"mb-5\" stages={f.steps.map((s) => ({ label: s.label, value: s.count }))} formatValue={n}");
+    // R1456: the stacks Funnel took over from FunnelChart here (tests/round-1456-stacks-charts.test.ts).
+    expect(f).toContain('import { Funnel } from "@/components/ui/stacks/Funnel";');
+    expect(f).toContain("<Funnel className=\"mb-5\" stages={f.steps.map((s) => ({ label: s.label, value: s.count }))} format={n}");
     expect(f).toContain("Waitlist, counted on its own");
     expect(f).toContain("skipped an earlier step");
     expect(f).toContain("<details");

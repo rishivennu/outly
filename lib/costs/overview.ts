@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "../db";
-import { CATEGORY_LABEL, COST_SOURCES, crossedThresholds, dayKey, daysInMonth, featureLabel, forecastMonth, monthKey, monthStartUtc, monthlyShare, nextMonthUtc, parseThresholds, pctOf, providerLabel, type CostCategoryId, type CostSource } from "./core";
+import { CATEGORY_LABEL, COST_SOURCES, crossedThresholds, dayKey, daysInMonth, featureLabel, forecastMonth, monthKey, monthStartUtc, monthlyShare, nextMonthUtc, parseThresholds, pctOf, providerLabel, spendTree, type CostCategoryId, type CostSource, type SpendGroup } from "./core";
 import { trackingSince } from "./ledger";
 
 /** R1314 read side: everything the dashboard shows, from the daily rollup plus the manual tables. */
@@ -17,6 +17,8 @@ export interface Overview {
   byProvider: Slice[];
   byCategory: Slice[];
   byFeature: Slice[];
+  /** R1456: category, then provider inside it (the treemap). Optional so older callers and fixtures still type-check. */
+  byCategoryProvider?: SpendGroup[];
   series: DayPoint[];
   month: { key: string; variableMtdMinor: number; recurringMonthlyMinor: number; recurringBookedMinor: number; forecast: ReturnType<typeof forecastMonth>; dayOfMonth: number; daysInMonth: number };
   recurring: RecurringView[];
@@ -191,6 +193,7 @@ export async function overview(o: { from?: string; to?: string; now?: Date } = {
     byProvider: slices(rows.map((r) => ({ key: r.provider, inrMinor: r.inrMinor, units: r.units, count: r.count })), providerLabel, total),
     byCategory: slices(rows.map((r) => ({ key: r.category, inrMinor: r.inrMinor, units: r.units, count: r.count })), (k) => CATEGORY_LABEL[k as CostCategoryId] ?? k, total),
     byFeature: slices(rows.map((r) => ({ key: r.feature, inrMinor: r.inrMinor, units: r.units, count: r.count })), featureLabel, total),
+    byCategoryProvider: spendTree(rows),
     series: [...seriesMap.entries()].map(([day, inrMinor]) => ({ day, inrMinor })),
     month: { key: monthKey(now), variableMtdMinor, recurringMonthlyMinor, recurringBookedMinor, forecast, dayOfMonth: dom, daysInMonth: dim },
     recurring,
