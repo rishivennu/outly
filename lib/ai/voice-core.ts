@@ -4,8 +4,11 @@
  */
 
 export const VOICE_MAX = 8;
-const MIN_LEN = 20;
+export const VOICE_MIN_LEN = 20;
+const MIN_LEN = VOICE_MIN_LEN;
 const MAX_LEN = 600;
+/** R1480: captions a new creator pastes in, so Pip has a voice before two posts have gone out. */
+export const PASTE_MAX = 3;
 
 export interface VoiceState {
   on: boolean;
@@ -40,23 +43,30 @@ export function cleanSample(s: string) {
     .slice(0, MAX_LEN);
 }
 
+/** Two captions that differ only in case or spacing are the same sample. */
+export const sampleKey = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
+
 /** Adds new captions to the front, skipping short ones and repeats; keeps the newest VOICE_MAX. */
 export function addSamples(current: readonly string[], incoming: readonly string[], max = VOICE_MAX) {
   const out: string[] = [];
   const seen = new Set<string>();
-  const key = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
   for (const s of [...incoming.map(cleanSample), ...current]) {
-    if (s.length < MIN_LEN || seen.has(key(s))) continue;
-    seen.add(key(s));
+    if (s.length < MIN_LEN || seen.has(sampleKey(s))) continue;
+    seen.add(sampleKey(s));
     out.push(s);
     if (out.length >= max) break;
   }
   return out;
 }
 
+/** R1480: what a paste keeps: cleaned, long enough to say something, each once, at most PASTE_MAX. */
+export function pastedSamples(incoming: readonly string[]) {
+  return addSamples([], incoming, PASTE_MAX);
+}
+
 /** The style note for the system prompt; empty until there are two samples (one caption is not a voice). */
 export function voicePrompt(samples: readonly string[]) {
   if (samples.length < 2) return "";
   const list = samples.slice(0, VOICE_MAX).map((s, i) => `${i + 1}. """${s.replace(/"""/g, "'")}"""`).join("\n");
-  return `\n\nThis creator's own voice, from captions they published:\n${list}\nMatch their sentence length, punctuation, casing, emoji habits and favourite words. Never copy a line from these, and never reuse their facts: the facts come only from the new story.`;
+  return `\n\nThis creator's own voice, from captions they wrote:\n${list}\nMatch their sentence length, punctuation, casing, emoji habits and favourite words. Never copy a line from these, and never reuse their facts: the facts come only from the new story.`;
 }

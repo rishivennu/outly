@@ -15,6 +15,7 @@ import { customerSend, handoffLog, requestHuman } from "@/lib/support/live";
 import { routeIntent } from "@/lib/support/intent";
 import { conversationState } from "@/lib/support/live-core";
 import { claimable, PHOTO_TEXT } from "@/lib/support/attachments";
+import { failedFacts, failedFactsBlock } from "@/lib/support/context";
 
 const Body = z.object({
   // R1365: may be empty when the message is photos only (checked below).
@@ -165,5 +166,11 @@ export const POST = route(async (req) => {
       return reply({ answer: r.answer, confident: true, sources: [], wantsHuman: false, data: r.data });
     }
   }
-  return reply(await answer(b.message, b.history, b.lang, { signedIn: !!me, userId: me?.id ?? null, page: b.page, ai: await mayUseAi() }));
+  const ai = await mayUseAi();
+  // R1480: "why didn't my post go out?" is answered from this person's own failed places (the same words the post
+  // card shows), scoped like the rest of their studio. Only read when the model will answer; a failed read never stops the answer.
+  const failed = me && ai
+    ? await failedFacts(me.id, me.scope).then((f) => failedFactsBlock(f), (e) => (console.error("[pip:failed-facts]", e), undefined))
+    : undefined;
+  return reply(await answer(b.message, b.history, b.lang, { signedIn: !!me, userId: me?.id ?? null, page: b.page, ai, failed }));
 }, { auth: false, limit: [30, 60_000] });

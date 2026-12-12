@@ -110,6 +110,8 @@ async function welcomeOffer(user: { id: string; createdAt: Date; actor: unknown;
 }
 
 type HomeUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+/** R1480: day one already brings the setup flow and checklist, so the plan pitch waits until setup is done or a post went out. */
+const pitchReady = (onboarding: { finished: boolean } | null, published: number) => !onboarding || onboarding.finished || published > 0;
 /** Perf (CLS): what the setup checklist cookies say, so it renders in the first HTML (lib/onboarding-core.ts). */
 type Setup = { hidden: boolean; deviceOpen: boolean | null };
 
@@ -142,7 +144,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
   const t0 = performance.now();
   const [scope, accountIds] = await Promise.all([postFilter(user), analyticsScope(user)]);
   const data = soft(getPulse(user.id, 7, accountIds), PULSE_MS, null, "home analytics").then((d) => ({ d, ms: performance.now() - t0 }));
-  const [, next, welcome, founding, onboarding, intel] = await Promise.all([
+  const [, next, welcome, founding, onboarding, intel, published] = await Promise.all([
     loadKeys(),
     db.post.findFirst({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, select: { title: true, scheduledAt: true }, orderBy: { scheduledAt: "asc" } }),
     soft(welcomeOffer(user), CARD_MS, null, "home welcome"),
@@ -150,6 +152,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
     soft(onboardingFor(user), CARD_MS, null, "home onboarding"),
     // R1326 review: the Intelligence pulse on the pulse-style Home as well (owners only, never fatal).
     user.actor ? null : soft(intelligencePulse(user.id), CARD_MS, null, "home intelligence"),
+    db.post.count({ where: { userId: user.id, status: { in: ["published", "partial"] } } }),
   ]);
   const tCards = performance.now();
   const promo: FoundingPromo | null =
@@ -166,11 +169,11 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
       <div className="pt-4">
         {onboarding && <OnboardingFlow initial={onboarding} auto />}
         {onboarding && <SetupChecklist onboarding={onboarding} hidden={setup.hidden} deviceOpen={setup.deviceOpen} />}
-        {promo ? (
+        {pitchReady(onboarding, published) && (promo ? (
           <FoundingWelcome promo={promo} />
         ) : (
           welcome && <WelcomeSubscribe firstName={firstName} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
-        )}
+        ))}
       </div>
       <Suspense fallback={<PulseSkeleton firstName={firstName} nextPost={nextPost} />}>
         <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} nonce={nonce} fallback={classic} />
@@ -279,11 +282,11 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
       )}
       {onboarding && <OnboardingFlow initial={onboarding} auto />}
       {onboarding && <SetupChecklist onboarding={onboarding} hidden={setup.hidden} deviceOpen={setup.deviceOpen} />}
-      {promo ? (
+      {pitchReady(onboarding, published) && (promo ? (
         <FoundingWelcome promo={promo} />
       ) : (
         welcome && <WelcomeSubscribe firstName={user.name.split(" ")[0]} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
-      )}
+      ))}
       {(pulse || recap || (saved && saved.posts > 0) || intel) && (
         <div className="page-frame grid grid-cols-[minmax(0,1fr)] gap-4 pb-4">
           {recap && <WeekRecap r={recap} canEmail={!user.actor && (await digestP)} />}

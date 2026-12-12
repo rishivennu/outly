@@ -50,7 +50,7 @@ export interface BarAction {
   /** Why it is off, in plain words. */
   hint: string | null;
 }
-export type BarId = "save" | "preview" | "schedule" | "publish" | "continue" | "back" | "mode";
+export type BarId = "save" | "preview" | "schedule" | "publish" | "continue" | "back";
 export interface BarButton extends BarAction {
   id: BarId;
   label: string;
@@ -58,6 +58,8 @@ export interface BarButton extends BarAction {
   primary: boolean;
   /** Working: the button shows a spinner. */
   loading?: boolean;
+  /** What the button does, for the tooltip and screen readers. */
+  about?: string;
 }
 export interface BarState {
   save: BarAction;
@@ -72,6 +74,7 @@ export interface BarState {
 
 export const OFFLINE_SEND = "You're offline. Publishing and scheduling come back when you reconnect.";
 export const BURN_SEND = "Captions are still being burned in.";
+export const SAVE_ABOUT = "Save draft keeps it in Content. Nothing is posted.";
 
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
 
@@ -97,6 +100,7 @@ export function barState(i: BarInput): BarState {
   const send: BarAction = { disabled: !!sendBlock || i.launching, hint: sendBlock };
   // 1170: a paused upload has no video on the server yet, so there is nothing to save until it resumes.
   const save: BarAction = { disabled: !i.hasMedia || i.saving || i.upload === "paused", hint: i.upload === "paused" ? "Resume your upload first." : null };
+  const saveBtn = { id: "save" as const, label: "Save draft", primary: false, about: SAVE_ABOUT, ...save };
   const preview: BarAction = { disabled: !i.hasMedia, hint: null };
   const flat = { save, preview, schedule: send, publish: send };
   const activity = i.activity || null;
@@ -115,13 +119,13 @@ export function barState(i: BarInput): BarState {
             ? `Your video is uploading${pct}. Continue opens as soon as it's in.`
             : null;
     // 1212: once the server has the file, the bar says so and points at the next step (only on a confirmed "done").
-    const ready = !goBlock && i.upload === "done" && !activity ? "Your video is in. Continue to your story." : null;
+    const ready = !goBlock && i.upload === "done" && !activity ? "Your video is in. Nothing is posted yet." : null;
     return {
       ...flat,
       note: goBlock ?? activity ?? ready,
       buttons: [
         // R1364: Save draft sits beside Continue as soon as there is a video to save (the save waits for the upload).
-        ...(i.hasDraft || i.hasMedia ? [{ id: "save" as const, label: "Save draft", primary: false, ...save }] : []),
+        ...(i.hasDraft || i.hasMedia ? [saveBtn] : []),
         { id: "continue", label: i.moving ? "Opening your story" : "Continue to Your Story", primary: true, disabled: !!goBlock || !!i.moving, hint: goBlock, loading: !!i.moving },
       ],
     };
@@ -133,7 +137,7 @@ export function barState(i: BarInput): BarState {
       ...flat,
       note: goBlock ?? failed ?? activity ?? (!i.online ? OFFLINE_SEND : null),
       buttons: [
-        { id: "save", label: "Save draft", primary: false, ...save },
+        saveBtn,
         { id: "preview", label: "Preview", primary: false, ...preview },
         { id: "continue", label: "Continue to Everywhere", primary: true, disabled: !!goBlock, hint: goBlock },
       ],
@@ -147,7 +151,7 @@ export function barState(i: BarInput): BarState {
       ...flat,
       note: goBlock ?? activity ?? (!i.online ? OFFLINE_SEND : null),
       buttons: [
-        { id: "save", label: "Save draft", primary: false, ...save },
+        saveBtn,
         { id: "preview", label: "Preview", primary: false, ...preview },
         { id: "continue", label: "Continue to Launch", primary: true, disabled: !!goBlock, hint: goBlock },
       ],
@@ -163,7 +167,8 @@ export function barState(i: BarInput): BarState {
       note: block ?? activity,
       buttons: [
         { id: "back", label: "Back to editing", primary: false, disabled: i.launching, hint: null },
-        { id: "mode", label: mode === "schedule" ? "Publish now" : "Schedule", primary: false, disabled: i.launching, hint: null },
+        // R1480: Publish now or Schedule is picked once, in the Launch panel; the bar keeps Save draft instead.
+        { ...saveBtn, disabled: save.disabled || i.launching },
         { id: "publish", label, primary: true, ...go },
       ],
     };
@@ -180,8 +185,6 @@ const GRID: Record<number, string> = {
 interface Props {
   state: BarState;
   saveLabel: string;
-  /** Launch only: picks the icon on the button that switches between Publish now and Schedule for later. */
-  mode?: "now" | "schedule";
   onAction: (id: BarId) => void;
   className?: string;
   /** 1170: as wide as the workspace column it sits in (Step 1), instead of the centred 768px bar. */
@@ -190,7 +193,7 @@ interface Props {
   pip?: React.ReactNode;
 }
 
-const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: CalendarClock, publish: Send, continue: ArrowRight, back: ArrowLeft, mode: CalendarClock };
+const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: CalendarClock, publish: Send, continue: ArrowRight, back: ArrowLeft };
 
 /**
  * The one set of post actions on every step, in one compact bar. Sticky in the page flow (not fixed), so the
@@ -198,7 +201,7 @@ const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: C
  * safe area; 11-19: the bar floats and only compacts on a long scroll, so this one holds its place), so the
  * two never stack and never leave a gap. The assistant drawer opens over both.
  */
-export function ActionBar({ state, saveLabel, mode, onAction, className, fill, pip }: Props) {
+export function ActionBar({ state, saveLabel, onAction, className, fill, pip }: Props) {
   // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
   const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm";
   return (
@@ -214,10 +217,10 @@ export function ActionBar({ state, saveLabel, mode, onAction, className, fill, p
         <div className={cn("grid gap-1.5", fill && state.buttons.length === 2 ? "grid-cols-[auto_minmax(0,1fr)]" : (GRID[state.buttons.length] ?? GRID[3]), fill && "sm:ml-auto sm:flex sm:shrink-0 sm:gap-2")}>
           {state.buttons.map((b) => {
             const on = b.primary;
-            const Icon = b.loading ? Loader2 : b.id === "mode" && mode === "schedule" ? Send : b.id === "save" && saveLabel === "Saving" ? Loader2 : ICON[b.id];
+            const Icon = b.loading ? Loader2 : b.id === "save" && saveLabel === "Saving" ? Loader2 : ICON[b.id];
             const text = b.id === "save" ? saveLabel : b.label;
             return (
-              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, fill && !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} aria-describedby={b.hint && on ? "bar-note" : undefined}>
+              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, fill && !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} title={b.about} aria-describedby={b.hint && on ? "bar-note" : b.about ? `bar-${b.id}-about` : undefined}>
                 {/* The forward arrow reads after its words; every other icon leads. */}
                 {!(b.id === "continue" && Icon === ArrowRight) && <Icon className={cn("h-4 w-4 shrink-0", Icon === Loader2 && "animate-spin motion-reduce:animate-none", fill && !on && Icon !== Loader2 && "max-[379px]:hidden")} aria-hidden="true" />}
                 <span className="max-w-full truncate">{text}</span>
@@ -226,6 +229,7 @@ export function ActionBar({ state, saveLabel, mode, onAction, className, fill, p
             );
           })}
         </div>
+        {state.buttons.map((b) => b.about && <span key={b.id} id={`bar-${b.id}-about`} className="sr-only">{b.about}</span>)}
       </div>
     </div>
   );

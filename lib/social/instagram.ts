@@ -34,6 +34,15 @@ export function shortToken(raw: unknown): { access_token: string; user_id: strin
   return { access_token: row.access_token, user_id: row.user_id ?? "", permissions: row.permissions };
 }
 
+/**
+ * R1480: Meta lets apps publish only for Business and Creator accounts. /me names the type in `account_type`;
+ * a personal one is refused before it is saved as connected. Missing (the short /me retry reads no type) passes.
+ */
+export function assertProfessional(accountType: unknown) {
+  if (typeof accountType === "string" && /^personal$/i.test(accountType.trim()))
+    throw Object.assign(new Error("This is a personal Instagram account. Only Business and Creator accounts can publish."), { code: "NOT_PROFESSIONAL" });
+}
+
 /** Messages need this one; Instagram lets the person untick it and still connect. Empty when unknown. */
 export function missingScopes(granted: string | string[] | undefined): string[] {
   if (!granted) return [];
@@ -75,11 +84,12 @@ export class InstagramPublisher implements SocialPublisher {
     );
     if (!long.ok) throw await httpFailure(long, "instagram long-lived exchange");
     const l = (await long.json()) as { access_token: string; expires_in: number };
-    let me = await fetch(`${GRAPH}/me?fields=user_id,username,name,profile_picture_url&access_token=${encodeURIComponent(l.access_token)}`);
+    let me = await fetch(`${GRAPH}/me?fields=user_id,username,name,profile_picture_url,account_type&access_token=${encodeURIComponent(l.access_token)}`);
     // Some accounts refuse the optional fields; the id and handle are all a connection needs (1031e).
     if (!me.ok && me.status === 400) me = await fetch(`${GRAPH}/me?fields=user_id,username&access_token=${encodeURIComponent(l.access_token)}`);
     if (!me.ok) throw await httpFailure(me, "instagram profile");
-    const p = (await me.json()) as { user_id: string; username: string; name?: string; profile_picture_url?: string };
+    const p = (await me.json()) as { user_id: string; username: string; name?: string; profile_picture_url?: string; account_type?: string };
+    assertProfessional(p.account_type);
     return {
       platformUserId: String(p.user_id ?? s.user_id),
       username: `@${p.username}`,
@@ -100,6 +110,7 @@ export class InstagramPublisher implements SocialPublisher {
     const me = await fetch(`${GRAPH}/me?fields=user_id,username,name,profile_picture_url,account_type&access_token=${encodeURIComponent(token)}`);
     if (!me.ok) throw await httpFailure(me, "instagram profile");
     const p = (await me.json()) as { user_id: string; username: string; name?: string; profile_picture_url?: string; account_type?: string };
+    assertProfessional(p.account_type);
     let accessToken = token;
     let expiresAt: Date | undefined;
     try {

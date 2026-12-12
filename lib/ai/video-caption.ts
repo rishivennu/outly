@@ -1,5 +1,6 @@
 import "server-only";
 import { gemini, type GeminiOpts } from "./creative";
+import { isEnglish, LANG_RE, languageName } from "../captions/languages";
 
 /**
  * 1160: the assistant watches a video and writes the creator's "what's this video about" story: the plain caption
@@ -22,16 +23,25 @@ const SYSTEM = `You are the social media manager for a short-form video creator.
 First work out the point: the joke, the twist, the lesson or the feeling a viewer leaves with. A caption sells that point; it never retells the plot.
 Words burned into the frames are usually subtitles of what is said: read them to understand the video, never copy them line after line.
 Never describe the frames or narrate scenes: no "scene", "frame", "shows", "we see", "in this video", "the video", "the final shot".
+Write the caption in the language and script the speaker uses (or the words on screen when nothing is said). Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
 Use only what is really shown or said. Never invent names, relationships (my kid, my boss), places, numbers, prices, dates, products or claims; when a brand or app appears, call it exactly what the video calls it. Never promise a link, a discount or a giveaway the video does not mention.
 No em dashes, no hashtags.`;
 
 /** The transcript is the creator's own words, so it is kept whole up to this many characters. */
 export const TRANSCRIPT_MAX = 6000;
 
-export function videoPrompt(frames: number, transcript: string | null, duration?: number | null) {
+/** R1480: the spoken language the transcript was read in, as a hint. English, "auto" or a bad tag adds nothing. */
+export function languageHint(code: string | null | undefined) {
+  const c = (code ?? "").trim();
+  if (!c || !LANG_RE.test(c) || isEnglish(c)) return "";
+  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}, in the script the transcript uses.`;
+}
+
+export function videoPrompt(frames: number, transcript: string | null, duration?: number | null, language?: string | null) {
   const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
+  const lang = transcript ? languageHint(language) : "";
   const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""` : "\nThere is no transcript: go by what the frames show.";
-  return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${heard}
+  return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${lang}${heard}
 Answer in JSON only:
 {"seen": string, "point": string, "caption": string}
 - seen: one sentence under 160 characters on what is on screen: the look (live action, animation, screen recording, talking head...), the setting, who or what appears, and any brand or product shown.
@@ -57,10 +67,10 @@ const tidy = (s: string) =>
     .slice(0, 1500);
 
 /** Null when no model could watch the video in time. */
-export async function generateVideoStory(frames: { mime: string; data: string }[], transcript: string | null, opts: GeminiOpts & { voice?: string; duration?: number | null } = {}): Promise<VideoStory | null> {
-  const { voice, duration, ...rest } = opts;
+export async function generateVideoStory(frames: { mime: string; data: string }[], transcript: string | null, opts: GeminiOpts & { voice?: string; duration?: number | null; language?: string | null } = {}): Promise<VideoStory | null> {
+  const { voice, duration, language, ...rest } = opts;
   const ask = (extra = "") =>
-    gemini<{ caption?: unknown; story?: unknown; seen?: unknown }>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration) + extra, {
+    gemini<{ caption?: unknown; story?: unknown; seen?: unknown }>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
       temperature: 0.7,
       timeoutMs: 30_000,
       ...rest,

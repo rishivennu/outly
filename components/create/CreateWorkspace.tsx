@@ -456,7 +456,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       if (!manual && duration > LONG_FORM_SEC) return setWatch(NO_WATCH);
       const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || undefined;
       // R1209 A1: a watch the creator asked for (Generate or Regenerate caption) says why it stopped; an automatic one stays quiet.
-      const r = await api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: { frames, duration, transcript: heard, auto: !manual }, signal: ctrl.signal });
+      const r = await api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: { frames, duration, transcript: heard, auto: !manual, ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}) }, signal: ctrl.signal });
       if (ctrl.signal.aborted) return;
       // A plan or quota stop stays quiet (the plan says so elsewhere); a busy AI is said out loud, with a retry (1174).
       const story = r.story?.trim();
@@ -1581,7 +1581,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // Phase 4: one Continue on every step, to the step after this one.
     if (id === "continue") return goTo(step === "video" ? "story" : step === "story" ? "everywhere" : "launch");
     if (id === "back") return goTo("everywhere");
-    if (id === "mode") return setMode((m) => (m === "now" ? "schedule" : "now"));
     if (id === "schedule") return toLaunch("schedule");
     // Publish: on Launch this is the one button that sends or books; before that it only moves you there.
     if (step === "launch") return void launch(mode);
@@ -2023,7 +2022,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
               </motion.section>
             )}
           {hasMedia && !stage && !stepOne && <SaveDraft className="mt-6 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />}
-          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} mode={mode} onAction={onBar} fill={stepOne} pip={pipFabButton} />
+          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} onAction={onBar} fill={stepOne} pip={pipFabButton} />
         </div>
         <ConflictDialog
           open={comparing && !!conflict}

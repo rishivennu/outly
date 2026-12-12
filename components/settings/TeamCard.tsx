@@ -1,7 +1,7 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
 import { useEffect, useState } from "react";
-import { LogOut, Trash2, UserPlus, Users } from "lucide-react";
+import { LogOut, MessageCircle, Trash2, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
@@ -14,6 +14,8 @@ type Member = { id: string; email: string; name: string | null; role: Role; stat
 type Acct = { id: string; platform: string; username: string };
 type Space = { key: string; name: string; accountIds: string[] };
 type Team = { seats: { used: number; total: number; plan: string }; members: Member[]; accounts: Acct[]; spaces?: Space[] };
+/** R1480: the invite only works for the invited email (lib/team/service.ts accept), so the message says which one. */
+export const inviteShareUrl = (url: string, email: string) => `https://wa.me/?text=${encodeURIComponent(`Join my team on Outlly. Sign in with ${email} to accept: ${url}`)}`;
 const PNAME: Record<string, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", facebook: "Facebook", tiktok: "TikTok", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 
 /**
@@ -89,7 +91,7 @@ export function TeamCard() {
   const [role, setRole] = useState<Role>("editor");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ url: string; email: string } | null>(null);
 
   const load = () => api<Data>("/api/team").then(setD, () => setFailed(true));
   useEffect(() => {
@@ -105,7 +107,7 @@ export function TeamCard() {
     try {
       const r = await api<Team & { inviteUrl: string }>("/api/team/members", { method: "POST", json: { email: email.trim(), role } });
       setTeam(r);
-      setLink(r.inviteUrl);
+      setLink({ url: r.inviteUrl, email: email.trim().toLowerCase() });
       toast(`Invite sent to ${email.trim()}.`, "ok");
       setEmail("");
     } catch (err) {
@@ -234,10 +236,16 @@ export function TeamCard() {
           {link && (
             <div className="mt-4 rounded-2xl bg-secondary/60 p-4">
               <p className="text-sm">If the email doesn't arrive, send them this link yourself. It works for 14 days.</p>
+              <p className="mt-1 break-words text-sm text-muted-foreground">They sign in with {link.email} to join.</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <label htmlFor="inv-link" className="sr-only">Invite link</label>
-                <input id="inv-link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} className="h-11 min-w-0 flex-1 rounded-2xl bg-background/70 px-3 text-sm hairline focus-visible:outline-2" />
-                <CopyButton variant="outline" text={link ?? ""} label="Copy" what="Invite link" failText="Couldn't copy. Select the link and copy it yourself." />
+                <input id="inv-link" readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} className="h-11 min-w-0 basis-full rounded-2xl bg-background/70 px-3 text-sm hairline focus-visible:outline-2 sm:basis-0 sm:flex-1" />
+                <CopyButton variant="outline" text={link.url} label="Copy" what="Invite link" failText="Couldn't copy. Select the link and copy it yourself." />
+                <Button asChild variant="outline">
+                  <a href={inviteShareUrl(link.url, link.email)} target="_blank" rel="noopener noreferrer">
+                    <MessageCircle className="h-4 w-4" aria-hidden="true" /> Share on WhatsApp<span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                </Button>
               </div>
             </div>
           )}

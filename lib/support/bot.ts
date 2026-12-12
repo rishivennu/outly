@@ -139,6 +139,7 @@ async function aiAnswer(q: string, history: { role: "user" | "bot"; text: string
       `HELP CENTRE:\n${faq.map((f) => `[${f.id}] (${f.category}) Q: ${f.question}\nA: ${f.answer}`).join("\n\n")}`,
       `PRODUCT BRIEF:\n${brief}`,
       `PERSON: ${ctx.signedIn ? "signed in to the studio" : "a visitor, not signed in"}${ctx.page ? `, currently on ${ctx.page}` : ""}.`,
+      ...(ctx.failed ? [ctx.failed] : []),
       `CHAT SO FAR:\n${history.slice(-8).map((h) => `${h.role === "user" ? "Person" : "Pip"}: ${h.text.slice(0, 600)}`).join("\n") || "(new chat)"}`,
       `QUESTION: ${q}`,
     ].join("\n\n"),
@@ -180,6 +181,8 @@ export type ChatCtx = {
   page?: string;
   /** false = answer from the help centre only, no model call (a signed-out visitor over the free budget). */
   ai?: boolean;
+  /** R1480: the signed-in person's recent failed places as a prompt block (lib/support/context.ts failedFactsBlock). */
+  failed?: string;
 };
 
 export async function answer(question: string, history: { role: "user" | "bot"; text: string }[] = [], lang: Lang = "en", ctx: ChatCtx = {}): Promise<BotReply> {

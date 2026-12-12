@@ -12,6 +12,9 @@ import { APPROVE, hasCopy, REVIEW_LABEL, reviewKind, type ReviewKind } from "./r
 /** A card's state: Pip writing and a waiting suggestion come before the three review states. */
 export type CardKind = ReviewKind | "writing" | "proposal" | "empty";
 
+/** R1480: each place has its own words by design; this says so where the cards are. */
+export const VERSIONS_LINE = "Pip wrote a version for each platform. Edit any one, or use your caption everywhere.";
+
 export const CARD_LABEL: Record<CardKind, string> = { ...REVIEW_LABEL, writing: "Writing…", proposal: "Suggestion waiting", empty: "Not written yet" };
 
 /** Pure. One platform's state in a word or two; the card, its pill and Approve all read the same thing. */
@@ -86,6 +89,7 @@ export function CaptionCards(p: Props) {
           <p className="mt-0.5 tabular-nums text-[13px] text-muted-foreground" aria-live="polite">
             {line}
           </p>
+          {p.places.length > 1 && written > 0 && !writing && <p className="mt-0.5 text-pretty text-[13px] text-muted-foreground">{VERSIONS_LINE}</p>}
         </div>
         {p.places.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">

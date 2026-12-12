@@ -1,8 +1,9 @@
 import "server-only";
 import { db } from "../db";
-import { entitlements } from "../billing/entitlements";
+import { checkPerkOn, entitlements } from "../billing/entitlements";
 import { hasPerk } from "../billing/plan-rules";
-import { addSamples, parseVoice, voicePrompt, type VoiceState } from "./voice-core";
+import { HttpError } from "../http";
+import { addSamples, pastedSamples, parseVoice, sampleKey, VOICE_MIN_LEN, voicePrompt, type VoiceState } from "./voice-core";
 
 const key = (userId: string) => `voice:${userId}`;
 
@@ -47,6 +48,20 @@ export async function voiceFor(userId: string) {
 export async function setVoiceOn(userId: string, on: boolean) {
   const v = await getVoice(userId);
   await save(userId, { ...v, on, samples: on ? v.samples : [], updatedAt: new Date().toISOString() });
+}
+
+/**
+ * R1480: captions the creator pastes in, kept in the same list the published ones go to, so voiceFor works right
+ * away. Pasting turns voice memory on. The same paste twice changes nothing.
+ */
+export async function pasteVoice(userId: string, captions: readonly string[]) {
+  checkPerkOn(await entitlements(userId), "voice-memory");
+  const text = pastedSamples(captions);
+  if (!text.length) throw new HttpError(400, `Each caption needs at least ${VOICE_MIN_LEN} characters.`, "VOICE_SHORT");
+  const v = await getVoice(userId);
+  const have = new Set(v.samples.map(sampleKey));
+  if (v.on && text.every((t) => have.has(sampleKey(t)))) return;
+  await save(userId, { on: true, samples: addSamples(v.samples, text), updatedAt: new Date().toISOString() });
 }
 
 export const clearVoice = (userId: string) => db.setting.deleteMany({ where: { key: key(userId) } });

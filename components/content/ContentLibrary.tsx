@@ -348,6 +348,9 @@ export function ContentLibrary({
         <div className="pointer-events-none absolute left-1/2 top-[-140px] h-[320px] w-[min(900px,90%)] -translate-x-1/2 rounded-full bg-accent/25 blur-[90px] dark:bg-accent/30" aria-hidden="true" />
         <p className="eyebrow relative mb-3">Content</p>
         <h1 className="display st-title fade-title relative tracking-[-0.045em]">Everything you&apos;ve made.</h1>
+        <p data-content-where className="relative mx-auto mt-3 max-w-md px-4 text-sm text-muted-foreground">
+          Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.
+        </p>
         <p className="glass relative mt-4 inline-flex rounded-full px-4 py-1.5 text-sm text-muted-foreground">
           {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
         </p>

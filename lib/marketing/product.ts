@@ -328,7 +328,7 @@ export const LIMITATIONS: readonly string[] = [
   "Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. Photos and carousels go to Instagram, Threads, Facebook, LinkedIn and X; Stories are for Instagram only. A text post is one post in each place, not a thread of several.",
   "The inbox covers comments on Instagram, YouTube, X and Threads, and direct messages for Instagram only. Messages, and comments on Facebook and LinkedIn, stay in their apps.",
   "The Clipper works from a file you upload. It does not import from a link, and it does not score or predict virality.",
-  "AI drafts are suggestions you review. Outlly never posts or replies on its own.",
+  "AI reply drafts wait for you by default. Agent Autopilot is opt-in and only sends simple, low-risk replies with a verified answer; everything else waits for you.",
   "Outlly does not generate video. It captions, clips, reframes and publishes the video you made.",
   "Recommendations and forecasts are estimates from your own posts, not a promise of reach, engagement or growth.",
   "The interface is in English. Subtitles can be transcribed and translated in other languages.",

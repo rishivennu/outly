@@ -54,7 +54,7 @@ describe("R1364 action bar on Step 1", () => {
   });
   test("status line words and Continue stay on the existing rules", () => {
     const done = barState({ ...base, upload: "done" });
-    expect(done.note).toBe("Your video is in. Continue to your story.");
+    expect(done.note).toBe("Your video is in. Nothing is posted yet.");
     expect(done.buttons.at(-1)).toMatchObject({ id: "continue", label: "Continue to Your Story", disabled: false });
     const up = barState({ ...base, upload: "uploading", progress: 0.5 });
     expect(up.note).toBe("Your video is uploading (50%). Continue opens as soon as it's in.");

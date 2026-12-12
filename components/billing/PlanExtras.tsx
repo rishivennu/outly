@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { api } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
 import { CANCEL_REASONS, CANCEL_REASON_LABEL, type CancelReason } from "@/lib/billing/experiments-core";
+import { PASTE_MAX, pastedSamples, VOICE_MIN_LEN } from "@/lib/ai/voice-core";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -202,11 +204,12 @@ export function PriceSurvey({ currency, planSlug }: { currency: string; planSlug
 
 type Voice = { perk: boolean; on: boolean; samples: number; ready: boolean; preview: string[] };
 
-/** 1096: voice memory switch for Settings. Learns from the captions you publish; off forgets them. */
+/** 1096: voice memory switch for Settings. Learns from the captions you publish; off forgets them. R1480: or from a few pasted in. */
 export function VoiceMemoryCard() {
   const toast = useToast();
   const [s, setS] = useState<Voice | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<string[]>(() => Array(PASTE_MAX).fill(""));
   useEffect(() => {
     api<Voice>("/api/ai/voice").then(setS).catch(() => {});
   }, []);
@@ -222,6 +225,21 @@ export function VoiceMemoryCard() {
       setBusy(false);
     }
   }
+  const keep = pastedSamples(drafts);
+  const short = drafts.some((d) => d.trim() && d.trim().length < VOICE_MIN_LEN);
+  async function paste() {
+    if (!keep.length) return;
+    setBusy(true);
+    try {
+      setS(await api<Voice>("/api/ai/voice", { method: "PUT", json: { samples: keep } }));
+      setDrafts(Array(PASTE_MAX).fill(""));
+      toast(keep.length === 1 ? "Saved 1 caption" : `Saved ${keep.length} captions`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section aria-labelledby="voice-h" className="rounded-[24px] p-5 hairline sm:p-6">
       <h2 id="voice-h" className="text-lg font-semibold tracking-tight">Voice memory</h2>
@@ -230,9 +248,51 @@ export function VoiceMemoryCard() {
       ) : (
         <>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            {s.on ? (s.ready ? `Writing in your voice, from your last ${s.samples} published captions.` : `Learning: ${s.samples} of 2 captions so far. Publish a couple of posts and it kicks in.`) : "Off. Hooks and captions use Outlly's default voice."}
+            {s.on ? (s.ready ? `Writing in your voice, from ${s.samples} of your captions.` : `Learning: ${s.samples} of 2 captions so far. Publish a couple of posts, or paste a few below.`) : "Off. Hooks and captions use Outlly's default voice."}
           </p>
-          <div className="mt-3 flex flex-wrap gap-2">
+          {s.on && s.preview.length > 0 && (
+            <div className="mt-3">
+              <h3 className="text-[13px] font-medium">Saved captions</h3>
+              <ul className="mt-1.5 space-y-1.5" data-testid="voice-saved">
+                {s.preview.map((c) => (
+                  <li key={c} className="line-clamp-2 whitespace-pre-line rounded-xl bg-secondary/40 px-3 py-2 text-[13px] text-muted-foreground" dir="auto">
+                    {c}
+                  </li>
+                ))}
+              </ul>
+              {s.samples > s.preview.length && <p className="mt-1 text-xs text-muted-foreground tabular">and {s.samples - s.preview.length} more</p>}
+            </div>
+          )}
+          {s.on && (
+            <form
+              className="mt-4"
+              aria-labelledby="voice-paste-h"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void paste();
+              }}
+            >
+              <p id="voice-paste-h" className="text-[13px] font-medium">Paste 2 or 3 captions you wrote. Pip will match your style.</p>
+              <div className="mt-2 space-y-2">
+                {drafts.map((d, i) => (
+                  <Textarea
+                    key={i}
+                    rows={2}
+                    maxLength={2200}
+                    value={d}
+                    aria-label={`Caption ${i + 1}`}
+                    onChange={(e) => setDrafts(drafts.map((x, j) => (j === i ? e.target.value : x)))}
+                    className="min-h-11 text-sm"
+                  />
+                ))}
+              </div>
+              {short && <p className="mt-1.5 text-xs text-muted-foreground">Captions under {VOICE_MIN_LEN} characters are skipped.</p>}
+              <Button type="submit" variant="subtle" className="mt-2 min-h-11" disabled={busy || !keep.length}>
+                {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}Save captions
+              </Button>
+            </form>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
             <Button variant={s.on ? "subtle" : "lime"} disabled={busy} onClick={() => call("PUT", !s.on)}>{s.on ? "Turn off" : "Turn on"}</Button>
             {s.on && s.samples > 0 && <Button variant="ghost" disabled={busy} onClick={() => call("DELETE")}>Forget saved captions</Button>}
           </div>

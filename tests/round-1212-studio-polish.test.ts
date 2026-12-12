@@ -78,7 +78,7 @@ describe("1212 Step 1 screen", () => {
     expect(card).toContain('upload.kind === "done" ? "Ready for your story."');
   });
   test("the bar says the video is in once the server confirms it, and only then", () => {
-    expect(barState({ ...base, step: "video", upload: "done" }).note).toBe("Your video is in. Continue to your story.");
+    expect(barState({ ...base, step: "video", upload: "done" }).note).toBe("Your video is in. Nothing is posted yet.");
     expect(barState({ ...base, step: "video", upload: "done", activity: "Captions are on their way" }).note).toBe("Captions are on their way");
     expect(barState({ ...base, step: "video", upload: "uploading", progress: 0.5 }).note).toContain("uploading (50%)");
     expect(barState({ ...base, step: "video" }).note).toBeNull();

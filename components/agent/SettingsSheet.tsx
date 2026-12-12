@@ -101,7 +101,7 @@ function SettingsForm({ settings, accounts, canDecide, onSaved }: { settings: Se
             </label>
           ))}
         </div>
-        <p className="mt-1 text-[12px] text-muted-foreground">Publishing and scheduling always wait for your approval.</p>
+        <p className="mt-1 text-[12px] text-muted-foreground">Autopilot is off by default. Publishing and scheduling always wait for your approval.</p>
       </fieldset>
 
       <fieldset>

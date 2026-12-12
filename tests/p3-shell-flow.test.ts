@@ -45,14 +45,14 @@ describe("B4 one action bar", () => {
     expect(s.buttons[2].disabled).toBe(false);
     expect(s.note).toContain("offline");
   });
-  test("Launch: Back to editing, Schedule, and one Publish named after the place", () => {
+  test("Launch: Back to editing, Save draft, and one Publish named after the place (R1480: the mode is picked in the panel)", () => {
     const one = barState({ ...base, step: "launch", mode: "now", targets: ["youtube"] });
-    expect(one.buttons.map((b) => b.label)).toEqual(["Back to editing", "Schedule", "Publish to YouTube"]);
+    expect(one.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Publish to YouTube"]);
     expect(one.buttons.filter((b) => b.primary)).toHaveLength(1);
     const three = barState({ ...base, step: "launch", mode: "now", enabledCount: 3, targets: ["instagram", "youtube", "x"] });
     expect(three.buttons[2].label).toBe("Publish to 3 platforms");
     const later = barState({ ...base, step: "launch", mode: "schedule", targets: ["youtube"] });
-    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Publish now", "Schedule post"]);
+    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Schedule post"]);
   });
   test("Launch: offline, not ready or a bad time keeps the primary off with a reason", () => {
     expect(barState({ ...base, step: "launch", online: false, targets: ["youtube"] }).buttons[2].disabled).toBe(true);

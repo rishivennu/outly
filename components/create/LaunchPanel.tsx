@@ -100,6 +100,8 @@ export function bestTimesWaitLine(b: Pick<BestAnswer, "samples" | "needed">) {
 
 export const realSlots = (b: BestAnswer | null) => (b && b.source === "yours" ? b.slots : []);
 
+/** R1480: one line under Publish now / Schedule for later, so the choice says what happens next. */
+export const MODE_NOTE = { now: "Goes out as soon as you press Publish.", schedule: "Goes out at the time you pick, even if you close this tab." } as const;
 export const MULTI_LINE = "One video, with each place's own words. Each place posts on its own, so one that fails never stops the others.";
 
 const ease = "ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
@@ -252,24 +254,30 @@ export function LaunchPanel(p: Props) {
             </div>
           </section>
 
-          <div role="radiogroup" aria-label="When should this go live?" className="gseg grid grid-cols-2 gap-1.5 rounded-full bg-secondary/60 p-1.5 hairline">
-            {(["now", "schedule"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={p.mode === m}
-                disabled={p.busy}
-                onClick={() => p.onMode(m)}
-                className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background max-lg:text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
-              >
-                {p.mode === m && <motion.span layoutId="launch-mode" className="gseg-pane absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
-                <span className="relative inline-flex items-center gap-2">
-                  {m === "now" ? <Send className="h-4 w-4" aria-hidden="true" /> : <CalendarClock className="h-4 w-4" aria-hidden="true" />}
-                  {m === "now" ? "Publish now" : "Schedule for later"}
-                </span>
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div role="radiogroup" aria-label="When should this go live?" aria-describedby="launch-mode-note" className="gseg grid grid-cols-2 gap-1.5 rounded-full bg-secondary/60 p-1.5 hairline">
+              {(["now", "schedule"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={p.mode === m}
+                  disabled={p.busy}
+                  onClick={() => p.onMode(m)}
+                  className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background max-lg:text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+                >
+                  {p.mode === m && <motion.span layoutId="launch-mode" className="gseg-pane absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
+                  <span className="relative inline-flex items-center gap-2">
+                    {m === "now" ? <Send className="h-4 w-4" aria-hidden="true" /> : <CalendarClock className="h-4 w-4" aria-hidden="true" />}
+                    {m === "now" ? "Publish now" : "Schedule for later"}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {/* R1480: scheduled posts are sent by the server's sweep, so closing the tab doesn't stop them. */}
+            <p id="launch-mode-note" className="px-1 text-[13px] leading-snug text-muted-foreground">
+              {MODE_NOTE[p.mode]}
+            </p>
           </div>
 
           {p.mode === "schedule" && (

@@ -61,10 +61,14 @@ export const formatBytes = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).t
 
 export const acceptedFormats = (lim: UploadLimits | null | undefined) => lim?.formats ?? FALLBACK_FORMATS;
 
-/** The value for a file input's accept attribute, from the server's list (MP4 and MOV until it answers). */
+/**
+ * The value for a file input's accept attribute, from the server's list (MP4 and MOV until it answers).
+ * R1480: "video/*" too, because many Android phones open a file browser instead of the gallery for a list of exact
+ * types. formatProblem still turns away anything that is not on the list once it is picked.
+ */
 export const acceptAttr = (lim: UploadLimits | null | undefined) => {
   const f = acceptedFormats(lim);
-  return [...f.mimeTypes, ...f.extensions].join(",");
+  return [...new Set(["video/*", ...f.mimeTypes, ...f.extensions])].join(",");
 };
 
 /** Only the format half of limitsProblem: the size and storage checks wait for the upload, which has the plan's numbers. */

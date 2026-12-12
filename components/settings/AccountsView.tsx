@@ -21,6 +21,7 @@ import type { AccountView } from "@/lib/services";
 import type { ChoiceView } from "@/lib/connect-choice";
 import { connectHref, SWITCH_HELP } from "@/lib/social/switch-help";
 import { REVOCABLE_PLATFORMS } from "@/lib/social/revocable";
+import { connectFailLine, NOT_PROFESSIONAL_COPY } from "@/lib/social/connect-reason";
 import type { PlatformAvailability } from "@/lib/marketing/product";
 import { ConnectChoiceDialog, SwitchGuideDialog } from "./ConnectChoiceDialog";
 import { CredentialConnect } from "./CredentialConnect";
@@ -39,7 +40,7 @@ const RIM: Record<Platform, string> = { instagram: "330 90% 66%", youtube: "2 95
 const STATE_ICON: Record<"connected" | "needs_reconnect" | "disconnected", IconName> = { connected: "connected", needs_reconnect: "reconnect", disconnected: "disconnected" };
 
 const BLURB: Record<Platform, string> = {
-  instagram: "Connect an Instagram Business or Creator account.",
+  instagram: "Connect an Instagram Business or Creator account. Switching is free in the Instagram app.",
   youtube: "Connect a YouTube channel to publish Shorts.",
   x: "Publish text, photos or video.",
   tiktok: "Vertical video publishing requires platform approval.",
@@ -74,6 +75,7 @@ const ERRORS: Record<string, (name: string) => string> = {
   denied: (n) => `You closed the ${n} sign-in before it finished, so nothing changed.`,
   no_org: () => "That LinkedIn login isn't an admin of any company page. Ask a page admin to add you, or sign in with the admin's account.",
   yt_scopes: () => "Google connected, but the YouTube boxes were left unticked, so Outlly can't post. Connect again and tick the YouTube permissions.",
+  not_professional: () => NOT_PROFESSIONAL_COPY,
 };
 
 export function AccountsView({ initial, previous: initialPrevious = [], setup, accountLimit = 0, brands = 0, platformLimit = 0, linkedinPages = false, linkedinPagesNote, xPublishing = true, availability }: { initial: AccountView[]; previous?: PreviousAccount[]; setup: ConnectSetup; accountLimit?: number; brands?: number; platformLimit?: number; linkedinPages?: boolean; linkedinPagesNote: string; xPublishing?: boolean; availability: Record<Platform, PlatformAvailability> }) {
@@ -121,12 +123,15 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
     if (e) {
       const name = (PLATFORMS as readonly string[]).includes(e) ? PLATFORM_META[e as Platform].name : "The platform";
       const reason = params.get("reason") ?? "";
-      toast((ERRORS[reason] ?? (() => "That connection didn't go through. Let's try again."))(name), "info");
+      toast(connectFailLine(e, reason, (ERRORS[reason] ?? (() => "That connection didn't go through. Let's try again."))(name), !!ERRORS[reason]), "info");
       const m = /(?:^|;\s*)outlly-connect-detail=([^;]*)/.exec(document.cookie);
       if (m) {
-        try {
-          setFail({ name, detail: decodeURIComponent(m[1]).slice(0, 240) });
-        } catch {}
+        // R1480: a personal Instagram account is not an app-key problem, so the "send this line" box stays shut.
+        if (reason !== "not_professional") {
+          try {
+            setFail({ name, detail: decodeURIComponent(m[1]).slice(0, 240) });
+          } catch {}
+        }
         document.cookie = "outlly-connect-detail=; path=/; max-age=0";
       }
     }
@@ -222,6 +227,8 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
           {`Your plan connects up to ${platformLimit} supported ${platformLimit === 1 ? "platform" : "platforms"}. ${new Set(accounts.filter((a) => a.status !== "disconnected").map((a) => a.platform)).size} in use.`}
         </p>
       )}
+
+      {!accounts.some((a) => a.status === "connected") && <p className="mt-3 max-w-xl text-sm font-medium">Start with one platform. You can add the rest any time.</p>}
 
       {fail && (
         <div role="alert" className="mt-6 max-w-2xl rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-sm">

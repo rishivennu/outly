@@ -4,6 +4,7 @@ import { realUserId } from "@/lib/auth";
 import { chargeAi } from "@/lib/ai-quota";
 import { voiceFor } from "@/lib/ai/voice";
 import { generateVideoStory, TRANSCRIPT_MAX } from "@/lib/ai/video-caption";
+import { LANG_RE } from "@/lib/captions/languages";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,8 @@ const schema = z.object({
   /** The lines already read from the video's sound (the caption editor), when there are any. */
   transcript: z.string().max(TRANSCRIPT_MAX * 2).optional(),
   duration: z.number().positive().max(24 * 3600).optional(),
+  /** R1480: the spoken language the transcript was read in ("hi", "ta"), a hint for the caption's language. Anything else is ignored. */
+  language: z.string().max(20).optional(),
   /** Asked by the workspace on its own (a video was just added): a plan or quota stop is a quiet skip, not an error. */
   auto: z.boolean().optional(),
 });
@@ -30,7 +33,7 @@ const BUDGET = 3 * 1024 * 1024;
  */
 export const POST = route(
   async (req, { user }) => {
-    const { frames, transcript, duration, auto } = schema.parse(await req.json());
+    const { frames, transcript, duration, auto, language } = schema.parse(await req.json());
     const picked: { mime: string; data: string }[] = [];
     let total = 0;
     for (const data of frames) {
@@ -51,7 +54,8 @@ export const POST = route(
       throw e;
     }
     const heard = transcript?.trim() ? transcript.trim().slice(0, TRANSCRIPT_MAX) : null;
-    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice: await voiceFor(uid), cacheKey: uid, duration, meter: { feature: "captions", userId: uid } });
+    const lang = language && LANG_RE.test(language) ? language : null;
+    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice: await voiceFor(uid), cacheKey: uid, duration, language: lang, meter: { feature: "captions", userId: uid } });
     if (!out) {
       // Each model's refusal is already in the [llm] lines above this one; this says what was asked.
       console.warn(`[video-caption] no model watched the video: ${picked.length} frame(s), ${Math.round(total / 1024)} KB${heard ? ", with transcript" : ""}${auto ? ", auto" : ""}`);

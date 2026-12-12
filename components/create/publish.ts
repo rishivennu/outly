@@ -1,8 +1,9 @@
 import { fmtHandle } from "@/lib/handle";
 import { blocking, checksFor, composedCopy, countHashtags, type Draft } from "@/lib/client/checks";
-import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { sendableOptions } from "@/lib/target-options";
 import { supportsThread, threadRest } from "@/lib/thread-parts";
+import { bodyKey, bodyRoom } from "./deck-logic";
 
 type Drafts = Record<Platform, Draft>;
 type Media = { duration?: number | null; width?: number | null; height?: number | null } | null;
@@ -176,4 +177,48 @@ export function diffRows(drafts: Drafts, platforms: readonly Platform[]): DiffRo
     const firstLine = words.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
     return { platform: p, format: PLATFORM_META[p].format, firstLine, hashtags: countHashtags(composedCopy(p, d)) };
   });
+}
+
+/**
+ * R1480: "Use on all platforms" puts the creator's own caption on every place given, the same way "Use original
+ * caption" does for one, but it never cuts words: a place it does not fit keeps its own and is named. `undo` holds
+ * each changed place as it was, review state included, so one tap puts it all back.
+ */
+export function originalEverywhere(story: string, drafts: Drafts, places: readonly Platform[]) {
+  const patches: Partial<Record<Platform, Partial<Draft>>> = {};
+  const undo: Partial<Record<Platform, Partial<Draft>>> = {};
+  const tooLong: Platform[] = [];
+  const handEdited: Platform[] = [];
+  for (const p of places) {
+    const d = drafts[p];
+    const key = bodyKey(p);
+    if (d[key].trim() === story.trim()) continue;
+    if (platformLength(p, story) > bodyRoom(p, d)) {
+      tooLong.push(p);
+      continue;
+    }
+    patches[p] = { [key]: story, custom: true };
+    undo[p] = { [key]: d[key], custom: d.custom, reviewed: d.reviewed, edited: d.edited, reopened: d.reopened };
+    if (d.edited || d.reopened) handEdited.push(p);
+  }
+  return { changed: Object.keys(patches) as Platform[], patches, undo, tooLong, handEdited };
+}
+
+const names = (ps: readonly Platform[]) => {
+  const xs = ps.map((p) => PLATFORM_META[p].name);
+  return xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? "");
+};
+
+/** R1480: the toast after "Use on all platforms". */
+export function everywhereLine(r: Pick<ReturnType<typeof originalEverywhere>, "changed" | "tooLong">) {
+  const n = r.changed.length;
+  const skip = !r.tooLong.length ? "" : r.tooLong.length === 1 ? `${names(r.tooLong)} kept its own caption, since yours is too long for it.` : `${names(r.tooLong)} kept their own captions, since yours is too long for them.`;
+  if (!n) return r.tooLong.length ? `Your caption is too long for ${names(r.tooLong)}, so nothing changed.` : "Every platform already uses your caption.";
+  return [`Your caption is on ${n === 1 ? names(r.changed) : `${n} platforms`}.`, skip].filter(Boolean).join(" ");
+}
+
+/** R1480: the confirm before "Use on all platforms" replaces words the creator typed. */
+export function everywhereAsk(r: Pick<ReturnType<typeof originalEverywhere>, "handEdited" | "tooLong">) {
+  const left = r.tooLong.length ? ` ${names(r.tooLong)} ${r.tooLong.length === 1 ? "keeps its" : "keep their"} own, since your caption is too long.` : "";
+  return `This replaces the words you edited on ${names(r.handEdited)}.${left} You can undo it right after.`;
 }

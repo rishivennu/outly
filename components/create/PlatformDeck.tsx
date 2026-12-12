@@ -20,7 +20,8 @@ import { ThreadParts } from "./ThreadParts";
 import { useFeatures } from "@/components/shell/Features";
 import { supportsThread } from "@/lib/thread-parts";
 import { bodyKey, bodyRoom, clipTo, fieldsFor, nextIndex, normalizeTags, previewDraft, previewNote, type FieldKey } from "./deck-logic";
-import { enabledPlatforms, launchGate } from "./publish";
+import { enabledPlatforms, everywhereAsk, everywhereLine, launchGate, originalEverywhere } from "./publish";
+import { useToast } from "@/components/shared/Toast";
 import type { Proposal, Undo } from "./proposal";
 import type { AccountView, Draft, PlatformCopy } from "./types";
 import { copyKey, type AdaptTone } from "@/lib/ai/adapt-core";
@@ -122,6 +123,23 @@ export function PlatformDeck(p: Props) {
   };
   const mainId = useId();
   const cards = useRef<Partial<Record<Platform, HTMLButtonElement | null>>>({});
+  const toast = useToast();
+  const latest = useRef(p.drafts);
+  latest.current = p.drafts;
+  /** R1480: every place switched on and connected. While Pip still writes one, the button waits, so nothing is written twice. */
+  const everyPlace = linked.filter((pl) => p.drafts[pl].enabled);
+  const allWriting = everyPlace.some((pl) => p.writing.includes(pl));
+  const planAll = () => originalEverywhere(p.story ?? "", latest.current, everyPlace);
+  const applyAll = () => {
+    const story = p.story ?? "";
+    const r = planAll();
+    for (const pl of r.changed) p.onDraft(pl, r.patches[pl]!);
+    const back = () => {
+      // Only a place still holding the caption goes back; one typed in since keeps the new words.
+      for (const pl of r.changed) if (latest.current[pl][bodyKey(pl)] === story) p.onDraft(pl, r.undo[pl]!);
+    };
+    toast(everywhereLine(r), r.changed.length ? "ok" : "info", r.changed.length ? { action: { label: "Undo", onClick: back } } : undefined);
+  };
 
   const status = useMemo(() => {
     const out = {} as Record<Platform, { checks: DeckCheck[]; blocked: boolean; label: string; tone: "ok" | "warn" | "off" | "done" }>;
@@ -222,6 +240,7 @@ export function PlatformDeck(p: Props) {
             active={linked.length && !shut ? active : null}
             activeWords={p.drafts[active][bodyKey(active)]}
             onUse={(text) => p.onDraft(active, { [bodyKey(active)]: clipTo(text, bodyRoom(active, p.drafts[active]), active), custom: true })}
+            all={everyPlace.length > 1 ? { writing: allWriting, plan: planAll, run: applyAll } : undefined}
           />
         )}
       </header>
@@ -410,10 +429,20 @@ function SourceCaption(p: {
   activeWords: string;
   onUse: (text: string) => void;
   onEditSource?: () => void;
+  /** R1480: "Use on all platforms", shown with two or more places switched on. */
+  all?: { writing: boolean; plan: () => ReturnType<typeof originalEverywhere>; run: () => void };
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [ask, setAsk] = useState<"use" | null>(null);
+  const [ask, setAsk] = useState<"use" | "all" | null>(null);
+  const [allAsk, setAllAsk] = useState("");
+  const askAll = () => {
+    if (!p.all) return;
+    const r = p.all.plan();
+    if (!r.handEdited.length) return p.all.run();
+    setAllAsk(everywhereAsk(r));
+    setAsk("all");
+  };
   const name = p.active ? PLATFORM_META[p.active].name : "";
   const use = () => (p.activeWords.trim() && p.activeWords.trim() !== p.story.trim() ? setAsk("use") : p.onUse(p.story));
   return (
@@ -448,6 +477,11 @@ function SourceCaption(p: {
           <Button type="button" size="sm" variant="ghost" className="min-h-11 rounded-full px-3.5" disabled={!p.active} onClick={use} title={p.active ? undefined : "Open a platform first."}>
             Use original caption{name ? <span className="sr-only"> for {name}</span> : null}
           </Button>
+          {p.all && (
+            <Button type="button" size="sm" variant="ghost" className="min-h-11 rounded-full px-3.5" disabled={p.all.writing} onClick={askAll} title={p.all.writing ? "Pip is still writing." : undefined}>
+              Use on all platforms
+            </Button>
+          )}
         </div>
       </div>
       <ConfirmDialog
@@ -461,6 +495,19 @@ function SourceCaption(p: {
         onConfirm={() => {
           setAsk(null);
           p.onUse(p.story);
+        }}
+      />
+      <ConfirmDialog
+        open={ask === "all"}
+        onOpenChange={(o) => !o && setAsk(null)}
+        title="Use your caption on every platform?"
+        body={allAsk}
+        confirmLabel="Use on all platforms"
+        cancelLabel="Keep my edits"
+        tone="primary"
+        onConfirm={() => {
+          setAsk(null);
+          p.all?.run();
         }}
       />
     </section>

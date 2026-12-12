@@ -520,7 +520,7 @@ export const templates = {
       : p(`Hi ${esc(o.name)}, nothing went out last week. One clip is enough to keep your audience warm, and it takes about two minutes here.`);
     return wrap(
       s.published ? "Your week on Outlly" : "A quiet week",
-      `${body}${btn(o.url, s.published ? "See full analytics" : "Post something")}${small(`Don't want these? <a href="${o.settingsUrl}" style="color:${C.muted};font-family:${BODY}">Turn off the weekly report in Settings</a>.`)}`,
+      `${body}${btn(o.url, s.published ? "See full analytics" : "Post something")}${small(`You get this because your Outlly account has scheduled or published posts and the weekly report is on. <a href="${o.settingsUrl}" style="color:${C.muted};font-family:${BODY}">Turn it off in Settings</a> or unsubscribe below.`)}`,
       {
         kicker: "Weekly report",
         tone: s.published ? "lime" : "cream",

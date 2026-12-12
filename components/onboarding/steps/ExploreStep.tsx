@@ -1,5 +1,5 @@
 "use client";
-import { BarChart3, CalendarClock, Captions, Clock, Filter, ListChecks, Send, Upload, Users } from "lucide-react";
+import { BarChart3, CalendarClock, Captions, Clock, Filter, ListChecks, Send, Sparkles, Upload, Users } from "lucide-react";
 import type { OnboardingStepId } from "@/lib/onboarding-core";
 
 type Explore = Extract<OnboardingStepId, "create" | "schedule" | "analytics">;
@@ -14,6 +14,7 @@ export const EXPLORE: Record<Explore, { intro: string; href: string; cta: string
       { icon: Upload, text: "Upload a video or photo. Outlly checks the format and size each platform accepts." },
       { icon: Captions, text: "Add captions and subtitles, edit them line by line, or let AI transcribe where it is available." },
       { icon: Send, text: "Write a caption for each platform, then publish now or save it as a draft." },
+      { icon: Sparkles, text: "Pip writes a caption for each platform. You accept or skip every suggestion." },
     ],
   },
   schedule: {

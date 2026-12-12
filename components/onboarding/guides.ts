@@ -87,7 +87,7 @@ export const GUIDES: Record<string, Guide> = {
   "/accounts": {
     page: "accounts",
     name: "Connected accounts",
-    intro: "Connect the platforms you post to.",
+    intro: "Connect the platforms you post to. One is enough to start.",
     stops: [
       { target: '[data-guide="acct-first"]', title: "Connect a platform", body: "You sign in on the platform's own page, so Outlly never sees your password." },
       { target: '[aria-labelledby="soon"]', title: "Coming soon", body: "More platforms are on the way. They'll show up here." },

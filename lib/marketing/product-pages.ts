@@ -107,7 +107,7 @@ const CREATION: ProductPage[] = [
       {
         heading: "What the AI does not do",
         paragraphs: [
-          "Outlly does not generate video, and it does not dub audio. It writes the text that goes with the video you made, cuts and reframes your own footage, and adds subtitles. It never posts or replies on its own: every draft waits for you. It makes no promise about reach, and your videos, captions, comments and numbers are not used to train AI models.",
+          "Outlly does not generate video, and it does not dub audio. It writes the text that goes with the video you made, cuts and reframes your own footage, and adds subtitles. Its drafts wait for you by default. Agent Autopilot is opt-in and only sends simple, low-risk replies. It makes no promise about reach, and your videos, captions, comments and numbers are not used to train AI models.",
         ],
       },
     ],
@@ -569,7 +569,7 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Comment inbox",
         paragraphs: [
-          "Comments on your Instagram, YouTube, X and Threads posts arrive in one inbox, where you read and answer them. On higher paid plans Outlly can draft a reply for you to change and send; nothing goes out on its own. The free plan has a weekly number of replies.",
+          "Comments on your Instagram, YouTube, X and Threads posts arrive in one inbox, where you read and answer them. On higher paid plans Outlly can draft a reply for you to change and send. Drafts wait for you unless you turn on Agent Autopilot, which only sends simple, low-risk replies. The free plan has a weekly number of replies.",
         ],
       },
       {

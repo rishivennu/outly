@@ -406,6 +406,19 @@ export function uploadFigures(upload: UploadState, online = true): UploadFigures
   }
 }
 
+const MB = 1048576;
+
+/**
+ * R1480: a quiet line for a big file, never a block. While bytes move, a file over 100 MB hears that a 1080p export
+ * goes up faster; once the bucket is putting a file over 200 MB together, that the wait is normal.
+ */
+export function bigFileNote(size: number | null | undefined, stage: UploadStage): string | null {
+  if (!size || size <= 100 * MB) return null;
+  if (stage === "finalizing" || stage === "processing") return size > 200 * MB ? "Big files take a minute here. Keep this tab open." : null;
+  if (stage === "preparing" || stage === "uploading" || stage === "reconnecting" || stage === "offline" || stage === "paused") return "Big file. It will upload, but a 1080p export uploads faster.";
+  return null;
+}
+
 /** "MP4", "MOV", "WEBM": the container, from the type the browser or server gave, else the file's extension. */
 export function fileFormat(mimeType: string | null | undefined, name: string): string | null {
   const m = (mimeType ?? "").toLowerCase();
@@ -467,6 +480,7 @@ export function UploadFileCard({ name, size, poster, duration, width, height, mi
   const barWidth = fig.indeterminate ? 100 : Math.max(fig.pct ?? 0, 2);
   const barTone = upload.kind === "failed" ? "bg-destructive/70" : upload.kind === "paused" ? "bg-foreground/40" : fig.stage === "offline" || fig.stage === "reconnecting" ? "bg-warning" : fig.stage === "processing" ? "bg-accent" : "bg-lime";
   const under = [fig.bytes, fig.speed, fig.eta, fig.parts].filter(Boolean).join(" · ");
+  const bigNote = bigFileNote(size ?? (upload.kind === "uploading" ? upload.info?.total : null), fig.stage);
   // With the big number on show, the status line says what is happening in words; the figures live in the progress block
   // (st.text keeps the numbers for the progressbar's aria-valuetext).
   const LINE: Partial<Record<UploadStage, string>> = { uploading: "Sending to Outlly.", paused: "Resume whenever you're ready.", reconnecting: "Picking up where it left off.", offline: "Waiting for your connection.", finalizing: "Putting the parts together.", processing: "Checking the file on our side.", preparing: "Reading the file." };
@@ -524,7 +538,13 @@ export function UploadFileCard({ name, size, poster, duration, width, height, mi
             <span className="mt-2 block h-2 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label={`Upload of ${name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fig.pct ?? undefined} aria-valuetext={st.text}>
               <span className={cn("block h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none", barTone, fig.indeterminate && "animate-pulse motion-reduce:animate-none")} style={{ width: `${barWidth}%` }} />
             </span>
-            {busy && (
+            {bigNote && (
+              <p data-testid="upload-big-note" className="mt-2 flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
+                <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{bigNote}</span>
+              </p>
+            )}
+            {busy && !(bigNote && stitching) && (
               <p className="mt-2 text-xs leading-snug text-muted-foreground">
                 {ios ? "Keep Outlly open. Uploads pause in the background and pick up when you come back." : "Keep this tab open while it uploads. A dropped connection picks up where it left off."}
               </p>

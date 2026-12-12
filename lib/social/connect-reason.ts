@@ -7,6 +7,7 @@ export function connectReason(e: unknown) {
   if ((e as { code?: string })?.code === "NO_CHANNEL") return "no_channel";
   if ((e as { code?: string })?.code === "NO_ORG") return "no_org"; // R1401: LinkedIn login that runs no company page
   if ((e as { code?: string })?.code === "YT_SCOPES") return "yt_scopes"; // R1401: YouTube boxes left unticked
+  if ((e as { code?: string })?.code === "NOT_PROFESSIONAL") return "not_professional"; // R1480: a personal Instagram account
   if ((e as { code?: string })?.code === "PLAN_LIMIT") {
     // 1096: platform and brand caps name themselves; anything else is the 1037 account total.
     const f = (e as { extra?: { feature?: string } })?.extra?.feature;
@@ -52,4 +53,18 @@ export function connectDetail(e: unknown): string {
   if (!said) said = msg;
   const line = [stepKey ? `Failed while ${STEPS[stepKey]}` : "", status ? `HTTP ${status}` : "", said].filter(Boolean).join(". ");
   return line.replace(/[A-Za-z0-9_\-]{32,}/g, "[hidden]").replace(/[\r\n]+/g, " ").slice(0, 240);
+}
+
+/** R1480: what a personal Instagram account is told. Meta lets apps publish only for Business and Creator accounts. */
+export const NOT_PROFESSIONAL_COPY =
+  "Instagram only lets apps post to Business or Creator accounts. Switching is free: in the Instagram app open Settings, then Account type and tools, then Switch to professional account. Then connect again.";
+
+export const IG_ACCOUNT_HINT = "Outlly needs an Instagram Business or Creator account. Switching is free in the Instagram app.";
+
+/** Instagram failures a personal account can cause, where Meta names no reason we can read. */
+const IG_UNCLEAR = new Set(["exchange", "access_denied", "denied"]);
+
+/** R1480: the toast after a failed connect. An unclear Instagram failure (or one with no words of its own) also names the account type. */
+export function connectFailLine(platform: string, reason: string, line: string, known: boolean) {
+  return platform === "instagram" && (!known || IG_UNCLEAR.has(reason)) ? `${line} ${IG_ACCOUNT_HINT}` : line;
 }
