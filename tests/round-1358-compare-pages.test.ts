@@ -23,7 +23,7 @@ import sitemap from "../app/sitemap";
 import { GET as llmsGET } from "../app/llms.txt/route";
 import CompareIndexPage, { generateMetadata as indexMeta } from "../app/(marketing)/compare/page";
 import ComparePage, { generateMetadata as pageMeta, generateStaticParams } from "../app/(marketing)/compare/[slug]/page";
-import { LANDING_DEFAULT, LANDING_SECTIONS, PUBLIC_PAGES, hiddenAnchors, pageOn } from "../lib/landing";
+import { LANDING_DEFAULT, PUBLIC_PAGES, hiddenAnchors, pageOn } from "../lib/landing";
 import { CELL_LABEL, COMPETITORS, PAGE_ONLY_COMPETITORS, ROWS } from "../lib/marketing/comparison";
 import { PRICING_2026_11_R3 } from "../lib/billing/pricing-preset";
 import { COMPARE_PAGES, COMPARE_SLUGS, EARLY_ACCESS, checkedFaq, compareBySlug, compareFaq, compareGroups, compareUpdated, compareWordCount, competitorOf, longDate, rowSetOf, tally, tallySentence } from "../lib/marketing/compare";
@@ -278,9 +278,9 @@ describe("R1358 the admin switch", () => {
     for (const p of PUBLIC_PAGES) expect(p.id).toMatch(/^[a-z]{1,20}$/); // middleware.ts keeps nothing else in the hint cookie
     expect(pageOn(LANDING_DEFAULT, "versus")).toBe(true);
     expect(pageOn({ pages: {} } as never, "versus")).toBe(true);
-    // the pages have their own switch; the landing comparison table was retired, so no "compare" section is left to hide
+    // the pages and the landing table are switched separately
     expect(hiddenAnchors({ ...LANDING_DEFAULT, pages: { ...LANDING_DEFAULT.pages, versus: false } })).toEqual(["versus"]);
-    expect(LANDING_SECTIONS.some((x) => (x.id as string) === "compare")).toBe(false);
+    expect(hiddenAnchors({ ...LANDING_DEFAULT, sections: { ...LANDING_DEFAULT.sections, compare: false } })).toEqual(["compare"]);
   });
 
   test("off: the pages 404 and say noindex, the sitemap and llms.txt drop them; on again: all back", async () => {
@@ -447,21 +447,20 @@ describe("R1358 the pages as HTML", () => {
 });
 
 describe("R1358 footer and llms.txt", () => {
-  // Refreshed footer: Compare goes to /compare behind the versus page switch, with no landing-table fallback (retired).
-  test("the footer's Compare link goes to /compare while the pages are on, is gone when they are off, and reads the server list", () => {
+  test("the footer's Compare link goes to /compare while the pages are on, falls back to the landing table, and reads the server list", () => {
     const footer = read("components/marketing/Footer.tsx");
-    expect(footer).toContain('["/compare", "Compare", "versus"]');
-    expect(footer).not.toContain("/#compare");
-    expect(footer).toContain("group.links.filter(([, , gate]) => !gate || !hidden.has(gate))");
-    expect(footer).toContain("export function MarketingFooter({ hide, waitlistOn }: { hide: readonly string[]; waitlistOn: boolean }) {");
+    expect(footer).toContain('{ href: "/#compare", label: "Compare", page: "/compare", gate: "versus" },');
+    expect(footer).toContain("col.links.map((l) => (l.page && l.gate && !hidden.has(l.gate) ? { ...l, href: l.page } : l)).filter((l) => !(l.href.startsWith(\"/#\") && hidden.has(l.href.slice(2))))");
+    expect(footer).toContain("export function MarketingFooter({ hide }: { hide?: readonly string[] } = {}) {");
     expect(footer).toContain("useHiddenSections(pathname, hide)");
-    expect(read("app/(marketing)/layout.tsx")).toContain("<MarketingFooter hide={hide} waitlistOn={site?.waitlist ?? false} />");
+    expect(read("app/(marketing)/layout.tsx")).toContain("<MarketingFooter hide={hide} />");
     // the same rule as the footer's, on plain data
-    const links = [["/pricing", "Pricing"], ["/compare", "Compare", "versus"]] as const;
-    const resolve = (hidden: string[]) => links.filter(([, , gate]) => !gate || !hidden.includes(gate)).map(([href]) => href);
-    expect(resolve([])).toEqual(["/pricing", "/compare"]);
-    expect(resolve(["compare"])).toEqual(["/pricing", "/compare"]);
-    expect(resolve(["versus"])).toEqual(["/pricing"]);
+    const link = { href: "/#compare", label: "Compare", page: "/compare", gate: "versus" };
+    const resolve = (hidden: string[]) => [link].map((l) => (l.page && l.gate && !hidden.includes(l.gate) ? { ...l, href: l.page } : l)).filter((l) => !(l.href.startsWith("/#") && hidden.includes(l.href.slice(2)))).map((l) => l.href);
+    expect(resolve([])).toEqual(["/compare"]);
+    expect(resolve(["compare"])).toEqual(["/compare"]); // production today: the landing table is off, the pages are on
+    expect(resolve(["versus"])).toEqual(["/#compare"]);
+    expect(resolve(["compare", "versus"])).toEqual([]);
   });
 
   test("llms.txt: the summary, the facts that are easy to get wrong, every guide and comparison once, plain text", async () => {

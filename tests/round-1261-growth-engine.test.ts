@@ -72,10 +72,14 @@ describe("R1261 accuracy", () => {
 
 describe("R1261 page wiring", () => {
   const page = read("app/(marketing)/page.tsx");
-  // The growth loop and time-saved sections were retired from the home page; Features stays behind its switch.
-  test("Features renders behind its switch; the retired GrowthEngine and TimeSaved sections are gone", () => {
-    expect(page).toContain('{on("features") && <Features />}');
-    for (const s of ["GrowthEngine", "TimeSaved"]) expect(page).not.toContain(s);
+  test("GrowthEngine renders after Features and before TimeSaved, behind the features switch", () => {
+    const f = page.indexOf("<Panel><Features />");
+    const g = page.search(/\{on\("features"\) && <Panel><GrowthEngine \/><\/Panel>\}/);
+    const t = page.indexOf("<Panel><TimeSaved />");
+    expect(f).toBeGreaterThan(0);
+    expect(g).toBeGreaterThan(f);
+    expect(t).toBeGreaterThan(g);
+    expect(page.indexOf('import { GrowthEngine } from "@/components/marketing/GrowthEngine"')).toBeGreaterThan(page.indexOf('import { Features }'));
   });
   test("keywords added, title and description untouched", () => {
     expect(page).toContain('"content intelligence",');

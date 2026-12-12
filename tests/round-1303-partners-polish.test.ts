@@ -83,28 +83,27 @@ describe("R1303 tier cards: figure left, card right", () => {
   });
 });
 
-describe("R1303 footer: short groups side by side (refreshed footer: five groups)", () => {
-  const cols = footer.split("const COLUMNS")[1].split("] as const;")[0];
-  const groups = [...cols.matchAll(/title: "([A-Za-z]+)", links: \[(.*)\] \}/g)].map((m) => ({ title: m[1], n: (m[2].match(/\["\//g) ?? []).length }));
-  const hrefs = [...cols.matchAll(/\["(\/[^"]*)"/g)].map((m) => m[1]);
-  test("Product, Solutions, Resources, Company and Legal, none longer than six links, every page link still present", () => {
-    expect(groups.map((g) => g.title)).toEqual(["Product", "Solutions", "Resources", "Company", "Legal"]);
+describe("R1303 footer: short groups side by side (R1367: five of them)", () => {
+  const cols = footer.split("const COLUMNS")[1].split("];")[0];
+  const groups = [...cols.matchAll(/title: "([A-Za-z]+)",\s*links: \[([\s\S]*?)\]/g)].map((m) => ({ title: m[1], n: (m[2].match(/\{ href: "/g) ?? []).length }));
+  test("Product, Solutions, Support, Company and Legal, none longer than six links, and every earlier link still present", () => {
+    expect(groups.map((g) => g.title)).toEqual(["Product", "Solutions", "Support", "Company", "Legal"]);
     for (const g of groups) expect(g.n).toBeLessThanOrEqual(6);
     expect(Math.max(...groups.map((g) => g.n)) - Math.min(...groups.map((g) => g.n))).toBeLessThanOrEqual(3);
-    for (const href of ["/features", "/integrations", "/compare", "/pricing", "/for/creators", "/for/small-business", "/for/agencies", "/help", "/contact", "/partners", "/about", "/privacy", "/terms", "/security", "/delete-account", "/status", "/blog", "/changelog", "/guides"]) {
-      expect(hrefs).toContain(href);
+    // R1367: Features, Platforms and Pricing became pages (/features, /integrations, /pricing), so the footer links
+    // the pages instead of the landing sections; the three "who it is for" pages and About are new.
+    for (const href of ["/#why-outlly", "/#how", "/features", "/integrations", "/#compare", "/pricing", "/for/creators", "/for/small-business", "/for/agencies", "/#faq", "/help", "/contact", "/partners", "/about", "/privacy", "/terms", "/security", "/delete-account", "/status", "/blog", "/changelog", "/guides"]) {
+      expect(cols).toContain(`{ href: "${href}",`);
     }
-    // The retired home sections and the landing anchors are no longer footer destinations; /compare stays behind its page switch.
-    expect(hrefs.filter((h) => h.startsWith("/#"))).toEqual([]);
-    expect(cols).toContain('["/compare", "Compare", "versus"]');
-    expect(hrefs.length).toBe(19);
+    for (const gone of ["/#features", "/#platforms", "/#pricing"]) expect(cols).not.toContain(`{ href: "${gone}",`);
+    expect((cols.match(/\{ href: "/g) ?? []).length).toBe(22); // R1340: Legal gained "Delete account"; R1355: Support gained "Guides"; R1367: Solutions (3) and About
   });
-  test("cookie settings sits under Legal; links keep 44px targets and a visible focus ring", () => {
-    expect(footer).toContain('{group.title === "Legal" && <li><CookieSettingsButton className={styles.link} /></li>}');
-    expect(footer).not.toContain('title === "Company" &&');
-    const css = read("components/marketing/sticker-footer.module.css");
-    expect(css).toMatch(/\.link \{[^}]*min-height: 44px/);
-    expect(css).toMatch(/\.primary, \.top \{[^}]*min-height: 44px/);
-    expect(css).toContain(":focus-visible { outline: 2px solid");
+  test("cookie settings sits under Legal; the groups stay 2x2 on phones, a row on tablets, beside the pitch from 1024px", () => {
+    expect(footer).toContain('{col.title === "Legal" && (');
+    expect(footer).not.toContain('col.title === "Company"');
+    expect(footer).toContain('<div className="grid grid-cols-2 gap-x-6 gap-y-10 md:contents">');
+    expect(footer).toContain("md:grid-cols-3 md:gap-x-6 lg:grid-cols-5 xl:grid-cols-[2fr_repeat(5,minmax(0,1fr))] xl:gap-6");
+    expect(footer).toContain('<div className="md:col-span-3 lg:col-span-5 xl:col-span-1">');
+    expect(footer).toContain('className="footer-link min-h-11 min-w-11 text-[15px]');
   });
 });

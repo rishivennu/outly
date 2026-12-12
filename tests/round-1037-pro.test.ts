@@ -224,10 +224,10 @@ describe("live counts and landing", () => {
     expect(savedFromPosts([1], 3)).toBe(0);
   });
   test("new landing sections are switchable and on by default", () => {
-    expect(LANDING_SECTIONS.some((s) => s.id === "trust")).toBe(true);
-    expect(shown(LANDING_DEFAULT, "trust")).toBe(true);
-    // The time-saved calculator section was retired from the home page; its maths above still backs Home.
-    expect(LANDING_SECTIONS.some((s) => (s.id as string) === "time")).toBe(false);
+    for (const id of ["time", "trust"] as const) {
+      expect(LANDING_SECTIONS.some((s) => s.id === id)).toBe(true);
+      expect(shown(LANDING_DEFAULT, id)).toBe(true);
+    }
   });
 });
 

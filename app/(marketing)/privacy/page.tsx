@@ -87,7 +87,6 @@ export default function PrivacyPage() {
 
           <h2>What we store</h2>
           <ul>
-            <li><strong>Optional app reviews:</strong> we store your review, chosen display name and permission to publish. Only the review and display name appear on our homepage after approval. You can remove them under Settings, Profile, Review Outlly.</li>
             <li><strong>Your account:</strong> name, email address, time zone, your avatar choice, and either a hashed password or the identity Google returns when you sign in with Google. We also note which days you were active, so streaks, weekly reports and support work.</li>
             <li><strong>WhatsApp sign-in:</strong> if you choose to use it, we send your phone number to WhatsApp (Meta) to deliver a one-time code. We keep your verified number with your account if you link it. You can use email or another available sign-in method instead.</li>
             <li><strong>Media you upload:</strong> the video file, a poster frame, and technical details such as duration, resolution and aspect ratio. If you ask for captions from speech, the transcript is stored with the post.</li>

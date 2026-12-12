@@ -224,18 +224,15 @@ describe("/llms.txt and /llms-full.txt", () => {
     expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "linkedin"] as never); // R1469
     expect(product.publicLive(ALL7 as never, ["tiktok"] as never)).toContain("tiktok");
     expect(product.publicLive([] as never)).toEqual([]);
-    // The refreshed Platforms section takes the saved keys from the page and applies the same public rule; it nests the ticker.
-    const platforms = read("components/marketing/Platforms.tsx");
-    expect(platforms).toContain("const live = publicLive(configured);");
-    expect(platforms).toContain("<LogoTicker configured={configured} />");
+    expect(read("components/marketing/Platforms.tsx")).toContain("const live = forced ?? publicLive(await liveNow());");
     const ticker = read("components/marketing/LogoTicker.tsx");
     expect(ticker).toContain("const keyed = configured ?? await liveNow();");
     expect(ticker).toContain("const live = publicLive(keyed);");
     expect(ticker).toContain("platformAvailability(p, keyed).label");
     const home = read("app/(marketing)/page.tsx");
     expect(home).toContain("const live = publicLive(keyed);");
-    expect(home).toContain("<Platforms configured={keyed} />");
-    expect(home).toContain("<Hero showHow={on(\"how\")} beta={beta} live={live} />");
+    expect(home).toContain("<LogoTicker configured={keyed} />");
+    expect(home).toContain('<Platforms showCompare={on("compare")} live={live} />');
     expect(read("lib/support/knowledge.ts")).toContain("const live = publicLive(keyed);");
     expect(read("lib/marketing/trust-stats.ts")).toContain("platforms: publicLive(live).length");
   });
@@ -484,24 +481,21 @@ describe("the blog writer", () => {
 
 describe("links between the pages", () => {
   const footer = read("components/marketing/Footer.tsx");
-  // The sticker footer lists each link as ["/path", "Label"] inside its column.
-  const cols = footer.split("const COLUMNS")[1].split("] as const;")[0];
-  const linkHrefs = (s: string) => [...s.matchAll(/\["(\/[^"]*)", "/g)].map((m) => m[1]);
-  const hrefs = linkHrefs(cols);
+  const cols = footer.split("const COLUMNS")[1].split("];")[0];
+  const hrefs = [...cols.matchAll(/\{ href: "([^"]+)"/g)].map((m) => m[1]);
   test("the footer's page links are all listed pages, and Solutions is the audience pages", () => {
     const listed = new Set(PUBLIC_PAGES.map((p) => p.path));
     for (const h of hrefs.filter((h) => !h.startsWith("/#"))) expect(listed.has(h)).toBe(true);
-    expect(hrefs.length).toBeGreaterThan(10);
-    const solutions = cols.split('title: "Solutions"')[1].split("\n")[0];
-    expect(linkHrefs(solutions).sort()).toEqual(SOLUTION_PAGES.map(productPagePath).sort());
+    const solutions = cols.split('title: "Solutions"')[1].split("]")[0];
+    expect([...solutions.matchAll(/\{ href: "([^"]+)"/g)].map((m) => m[1]).sort()).toEqual(SOLUTION_PAGES.map(productPagePath).sort());
     for (const p of ["/features", "/pricing", "/integrations", "/about", "/guides", "/blog"]) expect(hrefs).toContain(p);
     expect(footer).toContain("Create, adapt, publish and understand your content across platforms, all from one place.");
     expect(footer).not.toContain("See exactly what happened to each one");
   });
   test("each home section links to the page that holds the full version", () => {
-    expect(read("components/marketing/Features.tsx")).toContain('<Link href="/features" className="');
+    expect(read("components/marketing/Features.tsx")).toContain('<Link href="/features" className="bx-link');
     expect(read("components/marketing/Pricing.tsx")).toContain('<Link href="/pricing"');
-    expect(read("components/marketing/Platforms.tsx")).toContain('<Link href="/integrations" className="bx-link');
+    expect(read("components/marketing/Platforms.tsx")).toContain('<Link href="/integrations" className="bx-link">');
   });
   test("pricing.outlly.com lands on the pricing page", () => {
     expect(read("lib/hosts.ts")).toContain('"pricing.outlly.com": { landing: "/pricing", keep: ["/pricing"] }');

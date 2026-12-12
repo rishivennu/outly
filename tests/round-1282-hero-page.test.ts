@@ -209,9 +209,8 @@ describe("R1282 nav, footer and sitemap", () => {
     expect(item).not.toContain("data-sec");
     expect(row.indexOf("href={PARTNERS.href}")).toBeGreaterThan(row.indexOf("links.map"));
   });
-  // The refreshed footer keeps /partners in the Company group (About, Partner with us, Contact).
-  test("footer Company group links it", () => {
-    expect(footer.split("\n").find((l) => l.includes('title: "Company"'))).toContain('["/partners", "Partner with us"]');
+  test("footer Company group leads with it (R1303 regrouped the footer into four short columns)", () => {
+    expect(footer).toContain('title: "Company",\n    links: [\n      { href: "/partners", label: "Partner With Us" },');
   });
   test("sitemap has /partners monthly at 0.7", () => {
     // R1367: the sitemap is built from the page list, so the row lives there now.

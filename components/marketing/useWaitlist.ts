@@ -18,8 +18,8 @@ export function joinHref(pathname: string | null) {
   return pathname === "/" || pathname === "/waitlist" ? "#join" : "/#join";
 }
 
-export function useWaitlist(fallback = false) {
-  const [on, setOn] = useState(fallback);
+export function useWaitlist() {
+  const [on, setOn] = useState(false);
   useEffect(() => {
     setOn(document.cookie.split("; ").some((c) => c === `${WAITLIST_HINT}=1`));
   }, []);

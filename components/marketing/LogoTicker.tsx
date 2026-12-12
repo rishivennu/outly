@@ -24,7 +24,7 @@ export async function LogoTicker({ configured }: { configured?: readonly Platfor
   // Enough copies that one half is always wider than a large screen; the track moves by exactly one half.
   const half = [...list, ...list];
   return (
-    <section aria-labelledby="lt-h" className="lt mx-auto w-full max-w-[1180px] px-5 pb-2 pt-4 sm:pt-7">
+    <section aria-labelledby="lt-h" className="lt mx-auto w-full max-w-[1180px] px-5 pb-2 pt-16 sm:pt-20">
       <h2 id="lt-h" className="text-center text-[12px] font-semibold text-muted-foreground">
         Publishing destinations
       </h2>
