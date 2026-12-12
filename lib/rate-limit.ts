@@ -1,6 +1,7 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { env } from "./env";
+import { upstashKeysSet, upstashOn, upstashOnNow } from "./upstash-switch";
 
 /**
  * Rate limits.
@@ -13,6 +14,9 @@ import { env } from "./env";
  * answer from local state, and when Upstash is configured they also fire a background INCR and park a
  * local block when the SHARED counter is over the limit. That makes the limit global with at most one
  * request of lag. `limitShared()` is the awaited version, used by lib/http.ts's route() wrapper.
+ *
+ * R1467: the keys alone no longer turn Upstash on. The admin switch (Admin > Integrations, lib/upstash-switch.ts)
+ * must be on too; it ships off, and while it is off every limit is the in-memory one.
  */
 type Bucket = { hits: number[]; blockedUntil?: number };
 const g = globalThis as unknown as { __rl?: Map<string, Bucket> };
@@ -20,9 +24,20 @@ const store: Map<string, Bucket> = (g.__rl ??= new Map<string, Bucket>());
 
 const REST_TIMEOUT_MS = 300;
 
+/** Keys set and the admin switch on (as last read; see lib/upstash-switch.ts). */
 export function sharedLimiterReady() {
-  return !!(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN);
+  return upstashKeysSet() && upstashOnNow();
 }
+
+/** R1467: what this process has sent to Upstash since it started, for the admin card. Each call is 2 commands. */
+type Sent = { commands: number; failures: number; since: number; lastFailAt: number };
+const gs = globalThis as unknown as { __rlSent?: Sent };
+const sent: Sent = (gs.__rlSent ??= { commands: 0, failures: 0, since: Date.now(), lastFailAt: 0 });
+export const sharedLimiterStats = (): Sent => ({ ...sent });
+const failed = () => {
+  sent.failures++;
+  sent.lastFailAt = Date.now();
+};
 
 let lastSweep = 0;
 /** Drop idle buckets now and then, so memory stays flat however many distinct visitors arrive. */
@@ -55,6 +70,7 @@ function windowKey(key: string, windowMs: number) {
 async function remoteIncr(key: string, windowMs: number): Promise<number | null> {
   if (!sharedLimiterReady()) return null;
   const k = windowKey(key, windowMs);
+  sent.commands += 2;
   try {
     const res = await fetch(`${env.UPSTASH_REDIS_REST_URL.replace(/\/+$/, "")}/pipeline`, {
       method: "POST",
@@ -66,11 +82,12 @@ async function remoteIncr(key: string, windowMs: number): Promise<number | null>
       cache: "no-store",
       signal: AbortSignal.timeout(REST_TIMEOUT_MS),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return (failed(), null);
     const rows = (await res.json()) as { result?: unknown; error?: string }[];
     const n = Number(rows?.[0]?.result);
-    return Number.isFinite(n) ? n : null;
+    return Number.isFinite(n) ? n : (failed(), null);
   } catch {
+    failed();
     return null; // network, timeout or bad config: fall back to the in-memory window
   }
 }
@@ -102,7 +119,7 @@ export function rateLimit(key: string, limit: number, windowMs: number) {
  * rateLimit(), but awaited — the shared counter decides before the request is let through.
  */
 export async function limitShared(key: string, limit: number, windowMs: number) {
-  if (!sharedLimiterReady()) return rateLimit(key, limit, windowMs);
+  if (!upstashKeysSet() || !(await upstashOn())) return rateLimit(key, limit, windowMs);
   const n = await remoteIncr(key, windowMs);
   if (n === null) return rateLimit(key, limit, windowMs); // Redis down: local window still applies
   const b = bucket(key);

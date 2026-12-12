@@ -8,12 +8,14 @@ import { GoogleCalendarCard } from "@/components/admin/GoogleCalendarCard";
 import { AiEngineCard } from "@/components/admin/AiEngineCard";
 import { subtitleRules } from "@/lib/ai/engine-store";
 import { calendarStatus } from "@/lib/google/calendar";
+import { UpstashCard } from "@/components/admin/UpstashCard";
+import { upstashStatus } from "@/lib/upstash-status";
 
 export const metadata = { title: "Integrations" };
 
 export default async function Integrations() {
   await requireAdmin("integrations");
-  const [p, e, w, subtitles] = await Promise.all([getConfig("payments"), getConfig("email"), getConfig("whatsapp"), subtitleRules()]);
+  const [p, e, w, subtitles, upstash] = await Promise.all([getConfig("payments"), getConfig("email"), getConfig("whatsapp"), subtitleRules(), upstashStatus()]);
   const calendar = await calendarStatus();
   const base = env.APP_URL.replace(/\/$/, "");
   return (
@@ -32,6 +34,9 @@ export default async function Integrations() {
       </div>
       <div className="mt-5">
         <AiEngineCard initial={subtitles} funasrEnv={!!env.FUNASR_URL} groqEnv={!!env.GROQ_API_KEY} />
+      </div>
+      <div className="mt-5">
+        <UpstashCard initial={upstash} />
       </div>
     </>
   );

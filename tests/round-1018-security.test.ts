@@ -76,6 +76,8 @@ describe("shared rate limiter (Upstash)", () => {
   test("sends an HMAC of the key, never the raw IP or email", async () => {
     const { env } = await import("../lib/env");
     const { limitShared } = await import("../lib/rate-limit");
+    const { applyUpstashSwitch } = await import("../lib/upstash-switch");
+    applyUpstashSwitch(true); // R1467: the admin switch must be on as well as the keys
     const saved = { url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN, fetch: globalThis.fetch };
     const bodies: string[] = [];
     env.UPSTASH_REDIS_REST_URL = "https://upstash.test.dev";
@@ -95,6 +97,7 @@ describe("shared rate limiter (Upstash)", () => {
       env.UPSTASH_REDIS_REST_URL = saved.url;
       env.UPSTASH_REDIS_REST_TOKEN = saved.token;
       globalThis.fetch = saved.fetch;
+      applyUpstashSwitch(false);
     }
   });
 });
