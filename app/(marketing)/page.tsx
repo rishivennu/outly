@@ -134,7 +134,8 @@ export default async function LandingPage() {
   const on = (id: Parameters<typeof shown>[1]) => shown(cfg, id);
   // Waitlist mode (1137): the whole page stays, plus the sign-up section before the footer. Members (the readable
   // signed-in hint the middleware keeps in step) already have an account, so they don't get the form.
-  const joinOpen = site.waitlist && (await cookies()).get("outlly_in")?.value !== "1";
+  const signedIn = (await cookies()).get("outlly_in")?.value === "1";
+  const joinOpen = site.waitlist && !signedIn;
   const joined = joinOpen ? (await waitlistCounts()).total : 0;
   return (
     <>
@@ -184,7 +185,7 @@ export default async function LandingPage() {
       {on("platforms") && <Panel><Platforms showCompare={on("compare")} live={live} /></Panel>}
       {on("compare") && <Panel flow><Comparison competitors={cfg.competitors} groups={cfg.groups} beta={beta} /></Panel>}
       {on("trust") && <Panel><Trust /></Panel>}
-      {on("pricing") && <Panel><Pricing /></Panel>}
+      {on("pricing") && <Panel><Pricing access={signedIn ? "member" : joinOpen ? "waitlist" : "open"} /></Panel>}
       {on("faq") && <Panel><Faq items={faqs} /></Panel>}
       {(on("cta") || joinOpen) && (
         <Panel>

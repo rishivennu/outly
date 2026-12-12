@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PricingCards, type CardPlan } from "./PricingCards";
+import { PricingCards, type CardPlan, type PricingAccess } from "./PricingCards";
 import { Shell, SectionHead } from "./bits";
 import { Reveal } from "./Reveal";
 import { PRICING_NOTE, PRICING_PAID_NOTE } from "@/lib/marketing/content";
@@ -20,7 +20,7 @@ import { introThen } from "@/components/billing/offer-core";
  * Reads plans from the database, so a price edited in the admin console is live on the next request.
  * Priced in the visitor's currency (IP country on Vercel/Cloudflare, else browser language, else their pick).
  */
-export async function Pricing() {
+export async function Pricing({ access }: { access: PricingAccess }) {
   const [all, display, beta, gw, policy, econ] = await Promise.all([listPlans(), getConfig("pricing").then(normalizeDisplay), isBeta(), activeGateway(), getPolicy(), getEconomics()]);
   const visitor = await visitorCurrency((all.find((p) => p.priceMinor > 0)?.currency as any) ?? "INR");
   // Priced in what the gateway can actually charge, exactly as Billing and checkout do, so the two pages agree.
@@ -59,8 +59,8 @@ export async function Pricing() {
           id="pricing-title"
           align="center"
           eyebrow="Pricing"
-          title={paid ? "Simple pricing. Start free." : beta ? "Free while we are in beta." : "Start free."}
-          body={paid ? PRICING_PAID_NOTE : PRICING_NOTE}
+          title={access !== "open" ? "Compare plans" : paid ? "Simple pricing. Start free." : beta ? "Free while we are in beta." : "Start free."}
+          body={access === "waitlist" ? "New accounts are invite-only. Join the waitlist to request an invitation." : access === "member" ? "See what each plan includes and make changes from Billing." : paid ? PRICING_PAID_NOTE : PRICING_NOTE}
         />
 
         {paid && (
@@ -69,7 +69,7 @@ export async function Pricing() {
           </Reveal>
         )}
 
-        <PricingCards plans={cards} variant={display.cardStyle} top={paid ? "mt-8" : "mt-14"} />
+        <PricingCards access={access} plans={cards} variant={display.cardStyle} top={paid ? "mt-8" : "mt-14"} />
 
         {/* R1367: the cards are the summary; /pricing lists every limit of every plan and answers the billing questions. */}
         <p className="mt-8 text-center text-[15px] text-muted-foreground">

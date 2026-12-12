@@ -100,7 +100,8 @@ describe("1137 join buttons scroll to the form on the landing page", () => {
 describe("1137 the waitlist section on the landing page", () => {
   test("home page adds it before the footer only in waitlist mode, and not for members", () => {
     const p = src("app/(marketing)/page.tsx");
-    expect(p).toContain('const joinOpen = site.waitlist && (await cookies()).get("outlly_in")?.value !== "1";');
+    expect(p).toContain('const signedIn = (await cookies()).get("outlly_in")?.value === "1";');
+    expect(p).toContain('const joinOpen = site.waitlist && !signedIn;');
     expect(p).toMatch(/<FinalCta beta=\{beta\} \/>\}\n\s+\{joinOpen && <WaitlistJoin beta=\{beta\} total=\{joined\} \/>\}/);
     // every product section is still there
     for (const s of ["<Hero ", "<HowItWorks", "<Features", "<Demo", "<Platforms", "<Pricing", "<Faq", "<FinalCta"]) expect(p).toContain(s);

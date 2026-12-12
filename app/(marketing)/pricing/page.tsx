@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Breadcrumbs } from "@/components/blog/Breadcrumbs";
 import { JsonLd } from "@/components/blog/JsonLd";
@@ -14,6 +15,7 @@ import { pageMeta } from "@/lib/marketing/meta";
 import { CLIPS_PLAN_LINE, CLIP_FAQ_Q, clipAnswer, clipsOn, freePlan, planLimits, publicLimit } from "@/lib/marketing/plan-copy";
 import { PRODUCT_FEATURES, PRODUCT_QA, featureById, plansWithPerk } from "@/lib/marketing/product";
 import { softwareAppJsonLd } from "@/lib/marketing/site-jsonld";
+import { siteStatus } from "@/lib/site";
 import { siteUrl } from "@/lib/site-url";
 
 /*
@@ -28,8 +30,8 @@ export const dynamic = "force-dynamic";
 
 const PATH = "/pricing";
 const TITLE = "Pricing: plans for creators and agencies";
-const LEAD = "Start free on any three platforms except X. Paid plans add X, more posts and clips made on Outlly's servers; the higher plans add team seats and approvals. Every limit below is read from the live plans.";
-const DESCRIPTION = "Outlly plans and prices: start free on any three platforms, then add X, server-made clips and team features on paid plans. Every limit is shown live.";
+const LEAD = "The free plan covers up to three supported platforms and does not include X. Paid plans add X, more posts and clips made on Outlly's servers. Higher plans add team seats and approvals.";
+const DESCRIPTION = "Compare Outlly plans, including the free plan. See current prices and limits for publishing, server-made clips, X and team features.";
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 
@@ -139,8 +141,13 @@ function PlanTable({ plans }: { plans: readonly PublicPlan[] }) {
 const CTA = "inline-flex h-12 items-center justify-center rounded-full bg-lime px-6 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime focus-visible:ring-offset-2 focus-visible:ring-offset-foreground motion-reduce:transform-none";
 
 export default async function PricingPage() {
-  // Pricing() is awaited here so a failed read (database, gateway or config) is caught instead of failing the page.
-  const [plans, cards] = await Promise.all([copyPlans(), Pricing().catch(() => null)]);
+  const [site, jar] = await Promise.all([siteStatus().catch(() => null), cookies()]);
+  // These hints affect public copy and links only. Billing and sign-up still check access themselves.
+  const waitlist = site?.waitlist ?? (jar.get("outlly_wl")?.value === "1");
+  const signedIn = jar.get("outlly_in")?.value === "1";
+  const access = signedIn ? "member" : waitlist ? "waitlist" : "open";
+  // A failed price read should leave the rest of the page up.
+  const [plans, cards] = await Promise.all([copyPlans(), Pricing({ access }).catch(() => null)]);
   const base = siteUrl();
   const faq = pricingFaq(plans);
   const tableOn = cards !== null && plans.length > 0;
@@ -153,7 +160,7 @@ export default async function PricingPage() {
       <Shell>
         <Breadcrumbs trail={[{ name: "Home", href: "/" }, { name: "Pricing" }]} />
         <div className="mt-6">
-          <PageHead title="Outlly pricing" lead={LEAD} />
+          <PageHead title="Outlly pricing" lead={access === "waitlist" ? `New accounts are invite-only. ${LEAD}` : LEAD} />
         </div>
       </Shell>
 
@@ -161,7 +168,7 @@ export default async function PricingPage() {
         <Shell>
           <div className="mt-12 max-w-2xl rounded-2xl border border-border p-7">
             <h2 className="text-[1.2rem] font-semibold tracking-tight">The plans could not be loaded just now</h2>
-            <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">Refresh the page in a moment to see the current prices. You can start on the free plan at any time.</p>
+            <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">Refresh the page in a moment to see the current prices.</p>
           </div>
         </Shell>
       )}
@@ -184,10 +191,11 @@ export default async function PricingPage() {
         </Prose>
 
         <div className="mt-16 rounded-2xl bg-foreground p-7 text-background sm:p-9">
-          <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">Start on the free plan</h2>
-          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">Upgrade from Billing when you need X, more posts or a team.</p>
+          <h2 className="display max-w-xl text-balance text-[clamp(1.375rem,1.2vw+1rem,1.75rem)]">{access === "member" ? "Manage your plan" : access === "waitlist" ? "Join the waitlist" : "Start on the free plan"}</h2>
+          <p className="mt-3 max-w-xl text-pretty text-base leading-relaxed text-background/80">{access === "waitlist" ? "Join the waitlist to request an invitation. Already have an account? You can still log in." : "Upgrade from Billing when you need X, more posts or a team."}</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <SignupCta className={CTA} />
+            {access === "member" ? <Link href="/billing" className={CTA} rel="nofollow">Open Billing</Link> : <SignupCta className={CTA} waitlist={waitlist} />}
+            {access === "waitlist" && <Link href="/login" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">Log in</Link>}
             <Link href="/help" className="inline-flex min-h-11 items-center px-2 text-[15px] font-medium underline decoration-background/40 underline-offset-4 hover:decoration-lime">
               Help centre
             </Link>

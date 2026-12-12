@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { OutlyMark } from "@/components/brand/Logo";
 import { BounceText } from "@/components/marketing/Split";
-import { useWaitlist } from "@/components/marketing/useWaitlist";
 import { cn } from "@/lib/utils";
 
 import { LAUNCH_EVENT } from "@/lib/client/launch-event";
@@ -33,7 +32,7 @@ export function RocketCta({
 }: {
   href: string;
   label: string;
-  /** The free plan: follows the waitlist switch like SignupCta (Join the waitlist -> /waitlist). */
+  /** Public sign-up and waitlist links do not need nofollow. */
   signup?: boolean;
   /** lime (default) or ink, for a lime card where a lime button would vanish. */
   tone?: "lime" | "ink";
@@ -42,32 +41,28 @@ export function RocketCta({
   className?: string;
 }) {
   const router = useRouter();
-  const waitlist = useWaitlist();
-  const to = signup ? (waitlist ? "/waitlist" : "/signup") : href;
-  const text = signup && waitlist ? "Join the waitlist" : label;
-  const say = signup ? (waitlist ? "Saving your place" : "Setting up your studio") : veil;
   const [go, setGo] = useState(false);
   const timers = useRef<number[]>([]);
 
   useEffect(() => {
-    router.prefetch(to);
-  }, [router, to]);
+    if (!href.includes("#")) router.prefetch(href);
+  }, [router, href]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
   function onClick(e: React.MouseEvent<HTMLAnchorElement>) {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (href.includes("#") || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (go) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return router.push(to);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return router.push(href);
     setGo(true);
     const at = (ms: number, f: () => void) => timers.current.push(window.setTimeout(f, ms));
-    at(SLIDE + LIFT * 0.55, () => window.dispatchEvent(new CustomEvent(LAUNCH_EVENT, { detail: say })));
-    at(SLIDE + LIFT * 0.55 + VEIL, () => router.push(to));
+    at(SLIDE + LIFT * 0.55, () => window.dispatchEvent(new CustomEvent(LAUNCH_EVENT, { detail: veil })));
+    at(SLIDE + LIFT * 0.55 + VEIL, () => router.push(href));
   }
 
   return (
     <Link
-      href={to}
+      href={href}
       // R1465: a paid-plan button leads into the signed-in studio (noindex), so a crawler is told not to follow it.
       rel={signup ? undefined : "nofollow"}
       onClick={onClick}
@@ -81,7 +76,7 @@ export function RocketCta({
         <span className="rk-fill" />
       </span>
       <span className="rk-label">
-        <BounceText text={text} />
+        <BounceText text={label} />
       </span>
       <span className="rk-rider" aria-hidden="true">
         <span className="rk-rocket">
@@ -89,7 +84,7 @@ export function RocketCta({
           <OutlyMark variant={tone === "ink" ? "white" : "ink"} size={18} className="la-rocket" />
         </span>
       </span>
-      <span className="sr-only" aria-live="polite">{go ? say : ""}</span>
+      <span className="sr-only" aria-live="polite">{go ? veil : ""}</span>
     </Link>
   );
 }

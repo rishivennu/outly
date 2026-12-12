@@ -1,5 +1,7 @@
 "use client";
+import { usePathname } from "next/navigation";
 import { useBeta } from "./BetaContext";
+import { joinHref } from "./useWaitlist";
 import { useEffect, useRef, useState } from "react";
 import type { PriceSwap as PriceSwapView } from "./PriceSwap";
 import { PlanCardView } from "@/components/billing/PlanCardView";
@@ -11,6 +13,8 @@ import { HScroll } from "./HScroll";
 import { cn } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { GUARANTEE_LINE } from "@/lib/billing/guarantee-core";
+
+export type PricingAccess = "open" | "waitlist" | "member";
 
 export type CardPlan = {
   id: string;
@@ -49,8 +53,9 @@ const loadSwap = () =>
  * arrows step it a card at a time for mouse users; with the gallery on, the arrows stand down (globals.css). When every
  * card fits, the row centres itself and the arrows stay away.
  */
-export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; variant: CardStyle; top: string }) {
+export function PricingCards({ access, plans, variant, top }: { access: PricingAccess; plans: CardPlan[]; variant: CardStyle; top: string }) {
   const beta = useBeta();
+  const join = joinHref(usePathname());
   const [cycle, setCycle] = useState<Cycle>("month");
   // R1356: the animated price swap, loaded a screen and a half before the cards come into view (or as soon as the visitor
   // reaches for the switch). A switch flipped before it lands waits for it, so the first swap animates like every other.
@@ -127,7 +132,7 @@ export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; varia
             {plans.map((p) => {
           const live = p.state === "available";
           const y = cycle === "year" && p.year ? p.year : null;
-          const intro = y ? y.intro : p.intro;
+          const intro = access === "waitlist" ? null : y ? y.intro : p.intro;
           const label = intro ? intro.label : y ? y.label : p.month.label;
           const tone = variant === "bold" && p.featured && live ? "ink" : "lime";
           return (
@@ -156,7 +161,13 @@ export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; varia
                 }
                 cta={
                   live && p.free ? (
-                    <RocketCta href="/signup" signup label="Start creating" tone={tone} />
+                    <RocketCta
+                      href={access === "member" ? "/home" : access === "waitlist" ? join : "/signup"}
+                      signup={access !== "member"}
+                      label={access === "member" ? "Open dashboard" : access === "waitlist" ? "Join the waitlist" : "Start creating"}
+                      tone={tone}
+                      veil={access === "member" ? "Opening your dashboard" : "Setting up your studio"}
+                    />
                   ) : live ? (
                     <>
                       {intro && (
@@ -164,12 +175,18 @@ export function PricingCards({ plans, variant, top }: { plans: CardPlan[]; varia
                           <span className="font-semibold">First-time subscriber offer.</span> {intro.then}
                         </p>
                       )}
-                      <RocketCta href={`/billing?plan=${p.slug}${y ? "&cycle=year" : ""}`} label={`Choose ${p.name}${y ? " yearly" : ""}`} tone={tone} />
-                      {/* 1076: the guarantee on every paid card, right under the button. */}
-                      <p className={cn("mt-2.5 flex items-center justify-center gap-1.5 text-[12.5px] font-medium", variant === "live" ? "la-mute" : tone === "ink" ? "text-current" : "text-muted-foreground")}>
-                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {GUARANTEE_LINE}
-                      </p>
+                      {access === "waitlist" ? (
+                        <RocketCta href={join} signup label="Join the waitlist" tone={tone} />
+                      ) : (
+                        <RocketCta href={`/billing?plan=${p.slug}${y ? "&cycle=year" : ""}`} label={`Choose ${p.name}${y ? " yearly" : ""}`} tone={tone} />
+                      )}
+                      {/* The guarantee sits under the checkout button. Waitlist visitors cannot check out yet. */}
+                      {access !== "waitlist" && (
+                        <p className={cn("mt-2.5 flex items-center justify-center gap-1.5 text-[12.5px] font-medium", variant === "live" ? "la-mute" : tone === "ink" ? "text-current" : "text-muted-foreground")}>
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          {GUARANTEE_LINE}
+                        </p>
+                      )}
                     </>
                   ) : (
                     <p className={cn("text-[13px] leading-relaxed", variant === "live" ? "la-mute" : "text-muted-foreground")}>{beta ? "Not on sale yet. Nothing changes for beta accounts without notice." : "Not on sale yet. You'll see the price here before anything changes."}</p>

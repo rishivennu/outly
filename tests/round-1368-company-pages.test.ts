@@ -23,7 +23,17 @@ import * as realRegistry from "../lib/social/registry";
 const g = globalThis as unknown as { __r1368live?: Platform[]; __r1368confirmed?: Platform[]; __r1368broken?: boolean };
 
 // headers() needs a Next request; the pricing section reads the visitor's country from it.
-mock.module("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers() }));
+let jar: Record<string, string> = {};
+let waitlist = false;
+let statusUnavailable = false;
+mock.module("next/headers", () => ({
+  cookies: async () => ({ get: (key: string) => key in jar ? { value: jar[key] } : undefined }),
+  headers: async () => new Headers(),
+}));
+mock.module("../lib/site", () => ({ siteStatus: async () => {
+  if (statusUnavailable) throw new Error("database down");
+  return { waitlist };
+} }));
 
 // The pricing cards' buttons use the app router, which only exists inside Next.
 const realNav = require("next/navigation");
@@ -206,6 +216,61 @@ describe("R1368 /pricing: the home page's section plus the live table", () => {
     } finally {
       g.__r1368broken = false;
     }
+  });
+});
+
+describe("/pricing calls to action are correct in the first HTML", () => {
+  test("invite-only visitors see the waitlist, not sign-up or checkout", async () => {
+    waitlist = true;
+    try {
+      const html = await render(pricing);
+      expect(text(html)).toContain("New accounts are invite-only.");
+      expect(text(html)).toContain("Compare plans");
+      const joinLinks = [...html.matchAll(/<a\b[^>]*\bhref="\/#join"[^>]*>([\s\S]*?)<\/a>/g)];
+      expect(joinLinks.length).toBeGreaterThan(1);
+      expect(joinLinks.every(([, label]) => label.includes('<span class="sr-only">Join the waitlist</span>'))).toBe(true);
+      expect(html).toContain('href="/login"');
+      expect(html).not.toMatch(/href="\/(signup|billing)\b/);
+      expect(text(html)).not.toContain("30-day money-back guarantee");
+      expect(text(html)).not.toMatch(/Start free|Start on the free plan/);
+    } finally { waitlist = false; }
+  });
+
+  test("open signup retains its sign-up and checkout links even with an old waitlist hint", async () => {
+    jar = { outlly_wl: "1" };
+    try {
+      const html = await render(pricing);
+      expect(text(html)).toContain("Start on the free plan");
+      expect(html).not.toContain('href="/#join"');
+      expect(html.match(/href="\/signup"/g)?.length).toBeGreaterThan(1);
+      expect(html).toContain('href="/billing?plan=');
+      expect(text(html)).toContain("30-day money-back guarantee");
+    } finally { jar = {}; }
+  });
+
+  test("members retain their dashboard and paid plan links while sign-up is invite-only", async () => {
+    waitlist = true;
+    jar = { outlly_in: "1" };
+    try {
+      const html = await render(pricing);
+      expect(text(html)).toContain("Manage your plan");
+      expect(html).toContain('href="/home"');
+      expect(html).toContain('href="/billing?plan=');
+      expect(html).toContain('href="/billing"');
+      expect(html).not.toMatch(/href="(?:\/#join|\/signup)"/);
+    } finally { jar = {}; waitlist = false; }
+  });
+
+  test("when status and pricing cannot load, the existing waitlist hint still works", async () => {
+    statusUnavailable = true;
+    g.__r1368broken = true;
+    jar = { outlly_wl: "1" };
+    try {
+      const html = await render(pricing);
+      expect(text(html)).toContain("The plans could not be loaded just now");
+      expect(html).toContain('href="/#join"');
+      expect(html).not.toContain('href="/signup"');
+    } finally { jar = {}; statusUnavailable = false; g.__r1368broken = false; }
   });
 });
 

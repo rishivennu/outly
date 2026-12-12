@@ -135,7 +135,7 @@ describe("R1352 wiring", () => {
     expect(page).toContain("<Faq items={faqs} />");
     expect(src("components/marketing/HowItWorks.tsx")).toContain("export function HowItWorks({ steps = STEPS }");
     expect(src("components/marketing/Faq.tsx")).toContain("export function Faq({ items = FAQS }");
-    expect(src("components/marketing/Pricing.tsx")).toContain("body={paid ? PRICING_PAID_NOTE : PRICING_NOTE}");
+    expect(src("components/marketing/Pricing.tsx")).toContain("paid ? PRICING_PAID_NOTE : PRICING_NOTE}");
   });
 
   test("a plan edit reaches the help centre at once, and Pip's brief no longer reads a static plan list", () => {
