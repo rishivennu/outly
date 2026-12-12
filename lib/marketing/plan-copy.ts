@@ -13,7 +13,7 @@
  * names only the limits it turns on.
  */
 import { PRICING_NOTE, PRICING_PAID_NOTE, SIZE_FAQ_A, type Faq, type Step } from "./content";
-import { planFeatures, priceLabel, type PublicPlan } from "../billing/money";
+import { inboxReplyLimitLine, planFeatures, priceLabel, type PublicPlan } from "../billing/money";
 import { fmtBytes, MB } from "../billing/access-core";
 import { monthlyAllowanceMb, resolvePolicy, usesMonthly, usesStorage, type QuotaPolicy } from "../storage/quota-core";
 
@@ -175,11 +175,11 @@ export function planLimits(p: CopyPlan, clips = false): string[] {
   return [
     p.postLimit > 0 ? `${p.postLimit} posts a ${p.postPeriod}` : "unlimited posts",
     p.xPostLimit === -1 ? "X is not on this plan" : p.xPostLimit > 0 ? `${p.xPostLimit} posts to X a month` : "",
-    p.platformLimit > 0 ? `any ${p.platformLimit} platforms connected at once` : "",
+    p.platformLimit > 0 ? `up to ${p.platformLimit} supported ${p.platformLimit === 1 ? "platform" : "platforms"} connected at once` : "",
     !p.aiCaptions ? "no AI captions" : p.captionVideos > 0 ? `AI captions on ${p.captionVideos} videos a month` : "AI captions on every video",
     p.aiCaptions && !p.burnCaptions ? "captions cannot be burned into the video on this plan" : "",
     p.aiMonthly > 0 ? `${p.aiMonthly} AI requests a month` : "",
-    p.replyLimit > 0 ? `${p.replyLimit} inbox replies a week` : "unlimited inbox replies",
+    inboxReplyLimitLine(p.replyLimit),
     agentLimit(p),
     // R1455b: plain word matching, no AI, so no monthly count; Outlly paces each account under Meta's hourly limit.
     p.keywordReplies ? "keyword auto-replies on Instagram comments (a public reply and a private message) with no monthly cap, up to 500 messages an hour per account" : "",

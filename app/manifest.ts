@@ -16,7 +16,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/home",
     name: "Outlly",
     short_name: "Outlly",
-    description: "Upload one video. Outlly writes it for every platform and posts it on time.",
+    description: "Upload one video. Write captions and schedule it for your connected accounts.",
     start_url: "/home?source=pwa",
     scope: "/",
     display: "standalone",

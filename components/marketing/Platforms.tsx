@@ -9,7 +9,7 @@ import { Av, Bars, Bolt, Graph, Rings } from "./bento/Art";
 import { LimeCta } from "./bento/LimeCta";
 import { PLATFORM_PITCH } from "@/lib/marketing/content";
 import { liveNow } from "@/lib/social/registry";
-import { publicLive } from "@/lib/marketing/product";
+import { ACCESS_LIMITED_LINE, LIMITED_EXTRA, publicLive, TIKTOK_PENDING } from "@/lib/marketing/product";
 import type { Platform } from "@/lib/domain";
 
 const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
@@ -18,12 +18,13 @@ const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eigh
  * "Supported destinations" on the shared bento (10-15e), the same tile system as the Demo:
  * every tile is a glowing picture, a title and one grey line; one solid lime tile is the sign-up.
  * The per-place detail (formats and limits) lives in an sr-only list so the page stays short.
- * The list follows the admin's platform keys, so a platform moves up the moment it goes live.
+ * A platform is listed as supported only when it is configured and public access is confirmed.
  */
 export async function Platforms({ showCompare = true, live: forced }: { showCompare?: boolean; live?: Platform[] } = {}) {
   const live = forced ?? publicLive(await liveNow());
   const on = PLATFORM_PITCH.filter((p) => live.includes(p.id));
-  const soon = PLATFORM_PITCH.filter((p) => !live.includes(p.id));
+  const hasLimited = LIMITED_EXTRA.some((p) => !live.includes(p));
+  const tikTokPending = !live.includes("tiktok");
   const n = on.length;
   const count = WORD[n] ?? String(n);
   const first = on[0];
@@ -52,7 +53,7 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
           </div>
         </Reveal>
 
-        <ul className="sr-only" aria-label="What each live place supports">
+        <ul className="sr-only" aria-label="What each supported destination offers">
           {on.map((p) => (
             <li key={p.id}>
               {p.name} {p.format}: {p.specs.join(", ")}. {p.needs}
@@ -68,7 +69,7 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
               </div>
               <div className="bx-copy">
                 <h3 className="bx-title">
-                  {count} {n === 1 ? "place" : "places"} live today
+                  {count} supported {n === 1 ? "destination" : "destinations"}
                 </h3>
                 {on.length ? (
                   <ul className="bx-chips">
@@ -94,7 +95,9 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
               <div className="bx-copy">
                 <h3 className="bx-title">Every place, one list</h3>
                 <p className="bx-sub">
-                  {soon.length ? `${soon.map((p) => p.name).join(", ")} ${soon.length === 1 ? "switches" : "switch"} on once approved.` : "Every place is live."}
+                  {hasLimited && <>{ACCESS_LIMITED_LINE} </>}
+                  {tikTokPending && TIKTOK_PENDING}
+                  {!hasLimited && !tikTokPending && "Check integrations for account types and formats."}
                 </p>
               </div>
             </div>

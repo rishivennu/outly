@@ -11,9 +11,9 @@ import { pageMeta } from "@/lib/marketing/meta";
 import {
   INTEGRATIONS,
   INTEGRATION_STATUS_LABEL,
-  INTEGRATION_STATUS_NOTE,
   PUBLISH_NAMES,
   integrationStatus,
+  platformAvailability,
   platformsLine,
   type Integration,
   type IntegrationStatus,
@@ -26,6 +26,7 @@ import { siteUrl } from "@/lib/site-url";
  * platforms per request (liveNow), and every status comes from integrationStatus(): a platform that is only rolling
  * out or not open yet shows its status note and nothing that reads as available.
  * R1374: the description names the open platforms from PUBLISH_NAMES, so this file names no extra platform itself.
+ * R1469: a platform whose review is open ("limited") still shows what it publishes, under its own heading and reason.
  */
 
 export const dynamic = "force-dynamic";
@@ -33,26 +34,28 @@ export const dynamic = "force-dynamic";
 const PATH = "/integrations";
 const TITLE = "Integrations: Instagram, YouTube, X and more";
 const LEAD = "Where Outlly publishes today, what each platform needs from you, and how a connection works. Every connection goes through the platform's official API.";
-const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API. See what each needs and how to connect.`;
+const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API. See what each needs, how to connect and which are still waiting.`;
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 
-const ORDER: readonly IntegrationStatus[] = ["supported", "rolling-out", "not-open"];
+const ORDER: readonly IntegrationStatus[] = ["supported", "limited", "rolling-out", "not-open"];
 const and = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-function Card({ i, status }: { i: Integration; status: IntegrationStatus }) {
+function Card({ i, live }: { i: Integration; live: readonly Platform[] }) {
+  const { status, label, note } = platformAvailability(i.platform, live);
   const open = status === "supported";
+  const publishes = open || status === "limited";
   return (
     <li id={i.platform} className="flex h-full flex-col rounded-[1.5rem] border border-border bg-card p-6">
       <div className="flex items-center gap-3">
         <AppIcon brand={i.platform} size={36} />
         <h3 className="text-[1.15rem] font-semibold tracking-tight">{i.name}</h3>
         <span className={`ml-auto rounded-full px-3 py-1 text-[13px] font-medium ${open ? "bg-[hsl(var(--lime)/0.2)] text-foreground" : "border border-border text-muted-foreground"}`}>
-          {INTEGRATION_STATUS_LABEL[status]}
+          {label}
         </span>
       </div>
-      <p className="mt-3 text-pretty text-[15px] leading-relaxed text-muted-foreground">{INTEGRATION_STATUS_NOTE[status]}</p>
-      {open && (
+      <p className="mt-3 text-pretty text-[15px] leading-relaxed text-muted-foreground">{note}</p>
+      {publishes && (
         <dl className="mt-4 grid gap-3 text-[15px]">
           {[
             ["Publishes", i.destination],
@@ -73,11 +76,15 @@ function Card({ i, status }: { i: Integration; status: IntegrationStatus }) {
 }
 
 function questions(live: readonly Platform[]): QA[] {
-  const waiting = INTEGRATIONS.filter((i) => integrationStatus(i.platform, live) !== "supported").map((i) => i.name);
+  const waiting = INTEGRATIONS.filter((i) => !["supported", "limited"].includes(integrationStatus(i.platform, live))).map((i) => i.name);
+  const limited = INTEGRATIONS.filter((i) => integrationStatus(i.platform, live) === "limited").map((i) => i.name);
   return [
     { q: "Which platforms can Outlly publish to?", a: platformsLine(live) },
     { q: "Why does Instagram need a Business or Creator account?", a: "Meta's API publishes only to professional Instagram accounts. Switching a personal account to Business or Creator is free in Instagram's settings, and Outlly then signs in with Instagram itself, with no Facebook Page needed." },
-    { q: "Is X on the free plan?", a: "No. X is on paid plans, each with a monthly number of posts to X. An X post can be text alone, a video or photos, and X gives Outlly no post numbers, so X posts show no analytics. The pricing page shows each plan's X allowance." },
+    { q: "Is X on the free plan?", a: "No. X is on paid plans, each with a monthly number of posts to X. An X post can be text alone, a video or photos. X post analytics require an eligible paid plan and must be enabled separately. The pricing page shows each plan's X allowance." },
+    ...(limited.length
+      ? [{ q: `Why may access to ${and(limited)} be limited?`, a: "Publishing there works, but the platform is still reviewing the Outlly app. Until it finishes, some accounts may not be able to connect. There is no date to promise, because the decision is the platform's." }]
+      : []),
     ...(waiting.length
       ? [{ q: `When will ${and(waiting)} open?`, a: "Each one opens when that platform approves the Outlly app. There is no date to promise, because the decision is the platform's. This page shows the status as it changes." }]
       : []),
@@ -108,7 +115,7 @@ export default async function IntegrationsPage() {
             <h2 className="display text-[1.5rem] tracking-tight">{INTEGRATION_STATUS_LABEL[g.status]}</h2>
             <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {g.items.map((i) => (
-                <Card key={i.platform} i={i} status={g.status} />
+                <Card key={i.platform} i={i} live={live} />
               ))}
             </ul>
           </div>

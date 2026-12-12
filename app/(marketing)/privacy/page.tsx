@@ -72,8 +72,8 @@ export default function PrivacyPage() {
       <Shell>
         <PageHead
           title="Privacy"
-          updated="18 November 2026"
-          lead="This page describes what Outlly actually does with your data today, in plain language, including exactly what each social platform lets us do once you connect it. If anything here changes, the date above changes with it."
+          updated="12 December 2026"
+          lead="How Outlly uses your data on the web and in the Android app, and what happens when you connect a social account."
         />
 
         <Prose>
@@ -88,6 +88,7 @@ export default function PrivacyPage() {
           <h2>What we store</h2>
           <ul>
             <li><strong>Your account:</strong> name, email address, time zone, your avatar choice, and either a hashed password or the identity Google returns when you sign in with Google. We also note which days you were active, so streaks, weekly reports and support work.</li>
+            <li><strong>WhatsApp sign-in:</strong> if you choose to use it, we send your phone number to WhatsApp (Meta) to deliver a one-time code. We keep your verified number with your account if you link it. You can use email or another available sign-in method instead.</li>
             <li><strong>Media you upload:</strong> the video file, a poster frame, and technical details such as duration, resolution and aspect ratio. If you ask for captions from speech, the transcript is stored with the post.</li>
             <li><strong>The posts you create:</strong> captions, hooks, titles, hashtags, schedules, approval requests, and the status each platform reported back.</li>
             <li><strong>Connected accounts:</strong> the access and refresh tokens each platform issues (encrypted with AES-256-GCM), when they expire, and the account ID, username, display name and avatar the platform returns.</li>
@@ -101,7 +102,7 @@ export default function PrivacyPage() {
           <h2>What each platform lets us do</h2>
           <p>
             You connect each platform yourself through its own sign-in screen. We never see your password for any of them, and we only ask
-            for what the features below need. Only the owner of a studio can connect or disconnect accounts; teammates cannot.
+            for what the features below need. Access to Threads and Facebook Pages may depend on your account and Meta approval. TikTok is not open for public publishing while approval is pending. Only the owner of a studio can connect or disconnect accounts; teammates cannot.
           </p>
           {PLATFORMS.map((p) => (
             <div key={p.name}>
@@ -163,20 +164,30 @@ export default function PrivacyPage() {
 
           <h2>Who processes your data for us</h2>
           <ul>
-            <li><strong>Vercel:</strong> hosts the website and app.</li>
+            <li><strong>Render:</strong> hosts the website and the servers the Android app talks to.</li>
             <li><strong>Supabase:</strong> our database, sign-in and file storage.</li>
             <li><strong>Cloudflare (R2):</strong> may store your uploaded videos and thumbnails instead of, or as a copy of, Supabase storage.</li>
-            <li><strong>Upstash:</strong> shared rate-limit counters that stop abuse. They are keyed by a scrambled form of your IP address, never the address itself, and expire within minutes.</li>
+            <li><strong>Upstash:</strong> when enabled, shared rate-limit counters that stop abuse. They are keyed by a scrambled form of your IP address, never the address itself, and expire within minutes.</li>
             <li><strong>Resend:</strong> sends account, publishing, invoice and support emails.</li>
             <li><strong>Stripe, Razorpay or PayPal:</strong> takes payments, depending on which you choose at checkout.</li>
             <li><strong>YOUPI (UPI payments):</strong> a payment gateway we run on our own server. It confirms a UPI payment by matching it with our bank&rsquo;s payment alert, so it sees the amount, time, UPI reference and any payer name or UPI ID the alert shows.</li>
             <li><strong>NVIDIA (NIM API):</strong> the AI writing features above (captions, hooks, titles, hashtags, clip highlights, reply suggestions, insights and Pip). Based in the US.</li>
             <li><strong>Groq:</strong> turns the sound of your video into caption text. Based in the US.</li>
             <li><strong>Google (Gemini API):</strong> a backup for the AI features above, only for the requests it answers.</li>
-            <li><strong>PostHog:</strong> product analytics, only if you allow analytics cookies (see <a href="#analytics">Product analytics</a>). Stored in the US.</li>
+            <li><strong>Google (Firebase):</strong> Crashlytics helps diagnose Android crashes, and Firebase Cloud Messaging delivers Android push notifications (see below).</li>
+            <li><strong>Meta (WhatsApp):</strong> delivers one-time codes when you choose WhatsApp sign-in or verification.</li>
+            <li><strong>PostHog:</strong> web product analytics, only if you allow analytics cookies (see <a href="#analytics">Product analytics</a>). Stored in the US.</li>
             <li><strong>The social platforms you connect:</strong> as described above.</li>
           </ul>
           <p>Each one only receives what it needs to do that job. Some are outside India, so your data may be processed in other countries under their safeguards.</p>
+
+          <h2 id="android">Android app</h2>
+          <ul>
+            <li><strong>Crash reports:</strong> we use Google Firebase Crashlytics and our own crash reporting to fix crashes. Reports can contain an installation identifier, your device model, Android and app versions, the screen you were on, and technical error details such as the exception and stack trace. Reports sent to Outlly while signed in are linked to your account. We delete our server’s crash reports after 90 days. To stop sending crash reports, open Settings → Data &amp; Privacy and turn off Send crash reports.</li>
+            <li><strong>Push notifications:</strong> Outlly stores the Firebase Cloud Messaging registration token for your signed-in device to route notifications, such as publishing updates. Firebase uses an installation identifier to provide its services. You can turn off push notifications in Settings → Notifications or in Android’s app notification settings.</li>
+            <li><strong>Your content:</strong> the same rules above apply when you pick photos or videos, ask for captions from speech, use Inbox, or contact support on Android. PostHog is used on the web, not in the native app.</li>
+          </ul>
+          <p>See <a href="https://firebase.google.com/support/privacy" {...ext}>Firebase privacy and security</a> for how Google handles data from Crashlytics and Cloud Messaging.</p>
 
           <h2>Cookies and browser storage</h2>
           <ul>
@@ -224,15 +235,15 @@ export default function PrivacyPage() {
 
           <h2>Direct messages</h2>
           <p>
-            When you connect Instagram or a Facebook Page, Meta sends Outlly the direct messages people write to that account, and the replies you send, so they appear in your Inbox. We store the text encrypted, together with the sender&rsquo;s display name, username, profile picture link and the time. Photos and videos stay with Meta: we keep only the link Meta gives us. Messages are used only to show your conversations and send your replies. They are never used for advertising, never sold, and never used to train AI. Only you and the teammates you invite to your workspace can read them; editors can read but not reply.
+            When you connect Instagram or a Facebook Page with messaging permission, Meta sends Outlly the direct messages people write to that account, and the replies you send, so they appear in your Inbox. We store the text encrypted, together with the sender&rsquo;s display name, username, profile picture link and the time. Photos and videos stay with Meta: we keep only the link Meta gives us. Messages are used only to show your conversations and send your replies. They are never used for advertising, never sold, and never used to train AI. Only you and the teammates you invite to your workspace can read them; editors can read but not reply.
           </p>
           <p>
-            Messages are deleted automatically 180 days after they were sent. Disconnecting the account, removing Outlly in Instagram or Facebook settings, or deleting your Outlly account deletes them straight away. Meta&rsquo;s data deletion request does the same: it removes the connected account and its messages and gives you a confirmation code.
+            Our scheduled cleanup removes messages older than 180 days. Disconnecting an account or removing Outlly in Meta’s settings stops access but does not immediately erase the copies already in Outlly. Deleting your Outlly account removes those copies. Meta&rsquo;s data deletion request removes the matching connection and its messages and gives you a confirmation code.
           </p>
 
           <h2 id="data-deletion">Disconnecting and deleting your data</h2>
           <ul>
-            <li><strong>Disconnect a platform:</strong> open Accounts and choose Disconnect. The stored tokens for that platform, and any direct messages from it, are deleted straight away. You can also remove Outlly from the platform’s own settings (connected apps or business integrations), which stops access from their side too.</li>
+            <li><strong>Disconnect a platform:</strong> open Accounts and choose Disconnect. The stored tokens for that connected account are removed. Its existing messages are kept under the retention policy above. You can also remove Outlly from the platform’s own settings (connected apps or business integrations), which stops access from their side too.</li>
             <li><strong>Delete media or posts:</strong> from the content library, at any time.</li>
             <li><strong>Delete your account:</strong> open Settings, then Your data, and choose Delete account. Your account, media, posts, connected accounts, comments, analytics and payment records are deleted straight away. Invoices are the one exception (see below). Without the app, or after uninstalling it, use <a href="/delete-account">outlly.com/delete-account</a>: sign in there and confirm. You can also ask from the Pip chat or the <a href="/contact">contact page</a> using your account email.</li>
             <li><strong>Take a copy:</strong> Settings, Your data, Download my data gives you a readable PDF with your profile, posts, schedule, library details, direct messages and invoices, or the same data as a JSON file to move to another service. Passwords and access tokens are never included.</li>

@@ -1,3 +1,4 @@
+import { ACCESS_LIMITED_LINE, LINKEDIN_PAGES_NOTE } from "./product";
 import { CELL_LABEL, CLIP_ROWS, CLIP_ROW_GROUPS, COMPETITORS, PAGE_ONLY_COMPETITORS, ROWS, ROW_GROUPS, type Cell, type Competitor, type Row } from "./comparison";
 
 /*
@@ -27,6 +28,8 @@ import { CELL_LABEL, CLIP_ROWS, CLIP_ROW_GROUPS, COMPETITORS, PAGE_ONLY_COMPETIT
  * R1374: Outlly publishes to Instagram, YouTube, X, Threads, Facebook and LinkedIn. TikTok is built and waits on
  * TikTok's approval of the Outlly app, so the pages say so wherever they say Outlly does not reach TikTok. The
  * networks a competitor has and Outlly lacks are now TikTok, Pinterest and the rest of that row.
+ * R1469: Meta's review of the Outlly app is still open, so the paragraph about Outlly on each page says Threads and
+ * Facebook access may be limited, and that LinkedIn company Pages need LinkedIn's separate approval.
  *
  * When comparison.ts is re-checked, read the words below against the new rows. tests/round-1358 fails if a page
  * names a network the competitor's row does not list, or if the hand-written verdicts disagree with the cells.
@@ -56,6 +59,8 @@ export type ComparePage = {
   faq: CompareFaq[];
 };
 
+const OUTLLY_ACCESS = `${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE}`;
+
 export const COMPARE_PAGES: ComparePage[] = [
   {
     slug: "outlly-vs-buffer",
@@ -67,7 +72,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Buffer reaches more networks and has fuller analytics. Outlly does one job: one upload becomes posts on Instagram, YouTube, X, Threads, Facebook and LinkedIn, each with its own caption and its own result.",
     answer: [
       "Buffer is the wider tool. Besides the Facebook, LinkedIn and Threads publishing both tools have, it reaches networks Outlly does not (TikTok, Pinterest, Bluesky, Mastodon and Google Business Profile), its analytics keep up to two years of history on paid plans, its community inbox is on every plan, and its AI Assistant is described as unlimited, where Outlly's AI drafting has a monthly allowance.",
-      "Outlly is the narrower one, on purpose. It is built for short video going out to Instagram, YouTube, X, Threads, Facebook and LinkedIn. You upload once, the caption, hook and hashtags are written for each destination, the Shorts title and description are drafted separately, and each destination reports its own result, so a failed X post can be retried without touching the Reel that already went out. Your source files stay in a media library, linked to the posts made from them. X is on Outlly's paid plans; the free plan covers any three platforms except X.",
+      `Outlly is the narrower one, on purpose. It is built for short video going out to Instagram, YouTube, X, Threads, Facebook and LinkedIn. You upload once, the caption, hook and hashtags are written for each destination, the Shorts title and description are drafted separately, and each destination reports its own result, so a failed X post can be retried without touching the Reel that already went out. Your source files stay in a media library, linked to the posts made from them. X is on Outlly's paid plans; the free plan covers any three platforms except X. ${OUTLLY_ACCESS}`,
     ],
     pickThem: [
       "You also post to TikTok, Pinterest, Bluesky or Mastodon. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
@@ -97,7 +102,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Metricool is the stronger tool for analytics and reports, and it reaches more networks. Outlly is built around one upload becoming a Reel, a Short, an X post and posts on Threads, Facebook and LinkedIn. Neither free plan includes X: Metricool sells it as an add-on, Outlly puts it in its paid plans.",
     answer: [
       "Metricool is built around measuring. Analytics and automated reports are the centre of the product and are on its free plan too, its AI assistant is listed from the free plan up, its planner has a post library and an image and video bank, and besides LinkedIn, Facebook and Threads, which both tools publish to, it reaches TikTok, Pinterest, Bluesky and Google Business Profile.",
-      "Neither free plan includes X. Metricool sells X as a paid add-on; X is on Outlly's paid plans, with a monthly limit on X posts, and what X allows still depends on the X API tier behind the connection. Outlly's analytics are thinner: views and engagement per post, where the platform shares them. Its AI drafting has a monthly allowance on every plan.",
+      `Neither free plan includes X. Metricool sells X as a paid add-on; X is on Outlly's paid plans, with a monthly limit on X posts, and what X allows still depends on the X API tier behind the connection. Outlly's analytics are thinner: views and engagement per post, where the platform shares them. Its AI drafting has a monthly allowance on every plan. ${OUTLLY_ACCESS}`,
     ],
     pickThem: [
       "Analytics and reports are the main thing you need. They are the core of Metricool. Outlly's are per post, and partial.",
@@ -126,7 +131,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Later is a visual planner built around Instagram, with TikTok, Pinterest and a Link in Bio page. It does not publish to X. Outlly publishes Reels, Shorts and X posts from one upload, and Threads, Facebook and LinkedIn posts too. Its free plan covers any three platforms except X, and X is on its paid plans.",
     answer: [
       "The clearest difference is X. Later's pricing page lists Instagram, Facebook, TikTok, Threads, YouTube, Pinterest, LinkedIn and Snapchat, and X is not among them. If X is one of your destinations, Later cannot be your only tool. X is on Outlly's paid plans.",
-      "Later is the better fit for Instagram-first planning: a drag-and-drop calendar, an unlimited media library and a Link in Bio page with linked posts and email forms, plus TikTok, Pinterest and Snapchat, which Outlly does not reach. Its pricing page lists paid plans only. Outlly's free plan covers any three platforms except X. Both meter AI captions: Later in monthly credits, Outlly in a monthly allowance on every plan.",
+      `Later is the better fit for Instagram-first planning: a drag-and-drop calendar, an unlimited media library and a Link in Bio page with linked posts and email forms, plus TikTok, Pinterest and Snapchat, which Outlly does not reach. Its pricing page lists paid plans only. Outlly's free plan covers any three platforms except X. Both meter AI captions: Later in monthly credits, Outlly in a monthly allowance on every plan. ${OUTLLY_ACCESS}`,
     ],
     pickThem: [
       "You also post to TikTok, Pinterest or Snapchat. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
@@ -156,7 +161,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Hootsuite is a per-seat suite for organisations, with a message inbox, reports and approvals. Outlly is a smaller tool for creators posting short video to Instagram, YouTube, X, Threads, Facebook and LinkedIn. Its free plan covers any three platforms except X.",
     answer: [
       "Hootsuite does a great deal more than Outlly. Besides Facebook, LinkedIn and Threads, which both tools publish to, it reaches TikTok, WhatsApp and Pinterest, answers messages from one inbox from its Standard plan up, includes report templates and post performance reports, generates posts with AI on every plan, and adds approvals and internal collaboration on its Advanced plan. It is priced per user seat and has no free tier, only a 14-day trial.",
-      "Outlly is for a different person: one creator with a video to get out. Instagram, YouTube, X, Threads, Facebook and LinkedIn are its destinations, the caption and title are drafted for each one, each destination reports its own result, and there is a free plan that covers any three platforms except X. X is on Outlly's paid plans, and AI drafting has a monthly allowance on every plan.",
+      `Outlly is for a different person: one creator with a video to get out. Instagram, YouTube, X, Threads, Facebook and LinkedIn are its destinations, the caption and title are drafted for each one, each destination reports its own result, and there is a free plan that covers any three platforms except X. X is on Outlly's paid plans, and AI drafting has a monthly allowance on every plan. ${OUTLLY_ACCESS}`,
     ],
     pickThem: [
       "You are a larger team or an organisation. Hootsuite is priced per user seat and has approvals and internal collaboration on its Advanced plan. Outlly keeps team seats to its higher plans.",
@@ -186,7 +191,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Publer reaches more networks and adds post recycling, posting from RSS feeds and a link in bio page. Outlly does one job: one upload becomes posts on Instagram, YouTube, X, Threads, Facebook and LinkedIn, each with its own caption and its own result.",
     answer: [
       "Publer is the wider scheduler. Besides Instagram, YouTube, X, Threads, Facebook and LinkedIn, which both tools publish to, it reaches TikTok, Pinterest, Bluesky, Mastodon, Google Business, Telegram and WordPress. It schedules in bulk from a CSV file, recycles posts, reads RSS feeds, adds first comments and has a link in bio page. Its AI Assist drafts text and images, customises a post for each platform and reads your post analytics to suggest what to try next.",
-      "On the rows below the two are closer than that list suggests. Neither free plan includes X: Publer connects X accounts on its paid plans, and X is on Outlly's paid plans, with a monthly limit on X posts. Both customise a post per platform, both have a calendar, and both keep approvals for paid plans. Outlly's AI drafting has a monthly allowance on every plan, and its analytics are per post, where the platform shares them; Publer keeps its insights and reports for the Business plan. Outlly keeps your source files in a media library on every plan, where Publer lists its media library among its paid features.",
+      `On the rows below the two are closer than that list suggests. Neither free plan includes X: Publer connects X accounts on its paid plans, and X is on Outlly's paid plans, with a monthly limit on X posts. Both customise a post per platform, both have a calendar, and both keep approvals for paid plans. Outlly's AI drafting has a monthly allowance on every plan, and its analytics are per post, where the platform shares them; Publer keeps its insights and reports for the Business plan. Outlly keeps your source files in a media library on every plan, where Publer lists its media library among its paid features. ${OUTLLY_ACCESS}`,
     ],
     pickThem: [
       "You also post to TikTok, Pinterest, Bluesky or Mastodon. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
@@ -215,7 +220,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "OpusClip is the deeper clipping tool: it imports from a link, gives clips a virality score and animates captions with emoji and keyword highlights. Outlly finds the moments in a video you upload, frames and captions them, and posts the clip to Reels, Shorts, X, Threads, Facebook and LinkedIn from the same place.",
     answer: [
       "OpusClip does more of the clipping itself. It takes a local file of up to 10 GB (30 GB on Pro), a public MP4 link on Pro, or a YouTube import. It finds clips with ClipAnything, topic search or a prompt, gives each clip a virality score from its Starter plan, and animates captions in more than 20 languages with emoji and keyword highlights. Its editor, from Starter up, adds B-roll and removes filler words and silences. It also posts to TikTok, which Outlly does not reach until TikTok approves the Outlly app.",
-      "Outlly is a publishing tool with a clipper in it. You upload a video, it proposes moments, each with the reason it was picked, and frames each clip on the faces it finds, or as a crop, a blurred pillarbox or a split screen. You trim, reframe and edit the subtitle lines, then the clip opens in Create, where the caption, hook and hashtags are written per destination and it posts to Reels, Shorts, X, Threads, Facebook and LinkedIn. Comments come back to one inbox, with Instagram direct messages next to them. The free plan finds the moments and exports clips from the browser tab; clips made on Outlly's servers are on paid plans, and X is on Outlly's paid plans too.",
+      `Outlly is a publishing tool with a clipper in it. You upload a video, it proposes moments, each with the reason it was picked, and frames each clip on the faces it finds, or as a crop, a blurred pillarbox or a split screen. You trim, reframe and edit the subtitle lines, then the clip opens in Create, where the caption, hook and hashtags are written per destination and it posts to Reels, Shorts, X, Threads, Facebook and LinkedIn. Comments come back to one inbox, with Instagram direct messages next to them. The free plan finds the moments and exports clips from the browser tab; clips made on Outlly's servers are on paid plans, and X is on Outlly's paid plans too. ${ACCESS_LIMITED_LINE}`,
     ],
     pickThem: [
       "You start from a YouTube link or a file hosted somewhere else. OpusClip imports from a link; Outlly needs the video uploaded.",

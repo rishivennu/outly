@@ -9,7 +9,7 @@ import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Switch } from "@/components/admin/Switch";
 import { adminApi } from "@/lib/client/admin-api";
-import { CURRENCIES, formatMoney, priceLabel, type PublicPlan } from "@/lib/billing/money";
+import { CURRENCIES, formatMoney, inboxReplyLimitLine, planFeatures, priceLabel, replyLimitDrops, type PublicPlan } from "@/lib/billing/money";
 import { localPrice } from "@/lib/billing/currency";
 import { cn } from "@/lib/utils";
 import { DotText } from "@/components/brand/DotText";
@@ -227,7 +227,7 @@ function PlanCard({ p, on, onPick }: { p: Plan; on: boolean; onPick: () => void 
 }
 
 /** Same visual as the marketing pricing card, so what you see is what goes live. */
-function Preview({ d, variant, cycle, freeMonths }: { d: ReturnType<typeof parse>; variant: CardStyle; cycle: Cycle; freeMonths: number }) {
+function Preview({ d, variant, cycle, freeMonths, keywordReplies }: { d: ReturnType<typeof parse>; variant: CardStyle; cycle: Cycle; freeMonths: number; keywordReplies?: boolean }) {
   const live = d.state === "available";
   const ok = Number.isFinite(d.priceMinor) && Number.isFinite(d.yearlyMinor);
   const yearly = cycle === "year" && ok && hasYearly(d, true) ? yearlyBase(d, freeMonths) : 0;
@@ -241,7 +241,7 @@ function Preview({ d, variant, cycle, freeMonths }: { d: ReturnType<typeof parse
       priceMinor={yearly || d.priceMinor}
       interval={yearly ? "year" : d.interval}
       state={d.state}
-      features={d.features}
+      features={planFeatures({ ...d, keywordReplies })}
       featured={d.highlight}
       className={d.state === "hidden" ? "opacity-50" : undefined}
       price={
@@ -368,10 +368,11 @@ function Impact({ current, parsed }: { current?: Plan; parsed: ReturnType<typeof
   ];
   if (current && current.subscribers > 0) {
     const changed = parsed.priceMinor !== current.priceMinor || parsed.currency !== current.currency || parsed.interval !== current.interval;
-    rows.push({
+    const replyChanged = parsed.replyLimit !== current.replyLimit;
+    if (changed || replyChanged) rows.push({
       k: current.subscribers === 1 ? "1 subscriber" : `${current.subscribers} subscribers`,
-      v: changed ? `Keep ${priceLabel(current)} until they change plan. New customers pay ${price}.` : "Nothing changes for them.",
-      warn: changed,
+      v: [changed && `Keep ${priceLabel(current)} until they change plan. New customers pay ${price}.`, replyChanged && `Inbox allowance changes to ${inboxReplyLimitLine(parsed.replyLimit)}.`].filter(Boolean).join(" "),
+      warn: true,
     });
   }
   return (
@@ -404,6 +405,8 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
   const router = useRouter();
   const current = plans.find((p) => p.id === sel);
   const parsed = useMemo(() => parse(draft), [draft]);
+  const edited = { ...parsed, name: parsed.name || "New plan" };
+  const replyDrops = replyLimitDrops(current ? plans.map((p) => p.id === current.id ? edited : p) : [...plans, edited]);
   const dirty = current ? JSON.stringify(toDraft(current)) !== JSON.stringify(draft) : true;
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
@@ -481,6 +484,16 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
     <div className="flex flex-col gap-5">
       <DisplayPanel value={display} onChange={setDisplay} />
       <PresetPanel onChanged={reload} />
+      {replyDrops.length > 0 && (
+        <section aria-labelledby="reply-check" className="la-box rounded-[1.5rem] p-4 text-sm">
+          <h2 id="reply-check" className="font-semibold">Lower weekly inbox allowances</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+            {replyDrops.map(({ previous, next }) => (
+              <li key={`${previous.slug}:${next.slug}`}>{next.name}: {inboxReplyLimitLine(next.replyLimit)}. {previous.name}: {inboxReplyLimitLine(previous.replyLimit)}.</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {/* plan rail */}
       <ul aria-label="Plans" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {plans.map((p) => (
@@ -622,7 +635,7 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
               <div>
                 <Label htmlFor="pl-replies">Inbox replies per week</Label>
                 <Input id="pl-replies" type="number" min={0} max={100000} value={draft.replyLimit} onChange={(e) => set("replyLimit", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-replies-hint" />
-                <p id="pl-replies-hint" className="mt-1 text-[12px] text-muted-foreground">0 = unlimited</p>
+                <p id="pl-replies-hint" className="mt-1 text-[12px] text-muted-foreground">0 = no weekly cap. Resets Monday at 00:00 UTC.</p>
               </div>
               <div>
                 <Label htmlFor="pl-capvids">AI-captioned videos per month</Label>
@@ -761,7 +774,7 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
               <CycleSwitch value={cycle} onChange={setCycle} save={Number.isFinite(parsed.yearlyMinor) ? yearlySaving(parsed.priceMinor, yearlyBase(parsed, display.freeMonths)) : 0} />
             </div>
           )}
-          <Preview d={parsed} variant={display.cardStyle} cycle={display.yearly ? cycle : "month"} freeMonths={display.freeMonths} />
+          <Preview d={parsed} variant={display.cardStyle} cycle={display.yearly ? cycle : "month"} freeMonths={display.freeMonths} keywordReplies={parsed.priceMinor > 0 && plans.some((p) => p.keywordReplies)} />
           <Impact current={current} parsed={parsed} />
         </div>
       </div>

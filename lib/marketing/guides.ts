@@ -1,3 +1,5 @@
+import { ACCESS_LIMITED_LINE, CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE } from "./product";
+
 /*
  * R1355: how-to guides. People type "how to ..." into Google when they want to get something done, so each guide
  * is one such job, written as the steps someone takes in Outlly, with the questions they ask around it. Pure data,
@@ -38,6 +40,8 @@ const UPDATED = "2026-12-03";
  * R1374, same day: Threads, Facebook Pages and LinkedIn are live, TikTok waits on TikTok's approval, and the free plan
  * connects any three platforms except X. The guides that named only Instagram, YouTube and X say so now. */
 const REVISED = "2026-12-04";
+/** R1469: Meta's review is still open, so the live-platforms answer says Threads and Facebook access may be limited. */
+const REVISED_1469 = "2026-12-12";
 
 export const GUIDES: Guide[] = [
   {
@@ -68,7 +72,7 @@ export const GUIDES: Guide[] = [
   },
   {
     slug: "post-to-instagram-youtube-x-at-once",
-    title: "How to post one video to six platforms at once",
+    title: "How to post one video to several platforms at once",
     description: "Upload a video once and publish it to Instagram, YouTube, X, Threads, Facebook and LinkedIn together, each with its own caption or title, from one screen.",
     searches: ["how to post to multiple social media at once", "post the same video on instagram and youtube", "cross post reels to youtube shorts", "publish to all platforms at once free"],
     intro: [
@@ -87,11 +91,11 @@ export const GUIDES: Guide[] = [
     faq: [
       { q: "Does every platform get the same caption?", a: "No. Each gets its own text drafted for that platform. You can make them identical if you prefer, but the default is one version per destination." },
       { q: "What if one platform fails?", a: "Only that destination shows an error and is retried. The others are not touched, and nothing is posted twice." },
-      { q: "Which platforms are live?", a: "Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn today. TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open." },
+      { q: "Which platforms are live?", a: `${CORE_DESTINATIONS} today. ${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE} TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open.` },
     ],
     related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
     needsX: true,
-    updated: REVISED,
+    updated: REVISED_1469,
   },
   {
     slug: "ai-captions-hooks-hashtags",

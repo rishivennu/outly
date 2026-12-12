@@ -45,7 +45,7 @@ export type FunnelStepOut = {
 };
 export type CohortFunnel = { cohort: "range" | "all"; label: string; from: string | null; to: string; size: number; steps: FunnelStepOut[] };
 export type WaitlistStage = { joined: number; withAccount: number; inCohort: number };
-export type Activation = { range: CohortFunnel; all: CohortFunnel; waitlist: WaitlistStage; peopleShown: boolean; peopleLimit: number };
+export type Activation = { range: CohortFunnel; all: CohortFunnel; waitlist: WaitlistStage; firstPublish: FirstPublishCohort; peopleShown: boolean; peopleLimit: number };
 
 export const PEOPLE_LIMIT = 20;
 
@@ -104,6 +104,72 @@ export function withPeople(a: Activation, mask: ((email: string) => string) | nu
     })),
   });
   return { ...a, range: map(a.range), all: map(a.all), peopleShown: !!mask };
+}
+
+/* ---------------- first real publish within 7 days ---------------- */
+
+export const FIRST_PUBLISH_DAYS = 7;
+export type FirstPublishCohort = {
+  windowDays: number;
+  /** sign-up instants bounding the cohort (ISO); everyone in it has had the full window. from null = no lower bound */
+  from: string | null;
+  to: string;
+  eligible: number;
+  published: number;
+  /** null when nobody is eligible yet: no cohort, so no percent */
+  rate: number | null;
+  /** signed up after `to`, so their window is still running and they are left out of the rate */
+  pending: number;
+  medianHours: number | null;
+};
+
+/**
+ * R1470: of the invited creators whose first 7 days (7 x 24 h from the sign-up instant) are over, the share whose first real
+ * publish landed inside them. Only mature cohorts count, so a person who joined yesterday never reads as a miss.
+ * `publishes` are live, non-practice platform publishes (PostTarget.publishedAt). One stamped before the sign-up instant
+ * is backdated or bad data: it is ignored, never read as a 0-hour publish.
+ */
+export function firstPublishCohort(members: { id: string; createdAt: Date }[], publishes: { userId: string; at: Date }[], now: Date, lookbackDays: number | null = null, windowDays = FIRST_PUBLISH_DAYS): FirstPublishCohort {
+  const win = windowDays * DAY;
+  const to = now.getTime() - win;
+  const from = lookbackDays === null ? -Infinity : to - lookbackDays * DAY;
+  const cohort = members.filter((m) => m.createdAt.getTime() > from && m.createdAt.getTime() <= to);
+  const pending = members.filter((m) => m.createdAt.getTime() > to && m.createdAt.getTime() <= now.getTime()).length;
+  const signedUp = new Map(cohort.map((m) => [m.id, m.createdAt.getTime()]));
+  const first = new Map<string, number>();
+  for (const p of publishes) {
+    const start = signedUp.get(p.userId);
+    if (start === undefined) continue;
+    const gap = p.at.getTime() - start;
+    if (gap >= 0 && gap <= win && gap < (first.get(p.userId) ?? Infinity)) first.set(p.userId, gap);
+  }
+  const hours = [...first.values()].map((g) => g / 3_600_000);
+  hours.sort((a, b) => a - b);
+  const mid = hours.length >> 1;
+  const median = hours.length ? (hours.length % 2 ? hours[mid] : (hours[mid - 1] + hours[mid]) / 2) : null;
+  return {
+    windowDays,
+    from: Number.isFinite(from) ? new Date(from).toISOString() : null,
+    to: new Date(to).toISOString(),
+    eligible: cohort.length,
+    published: hours.length,
+    rate: cohort.length ? round(hours.length / cohort.length) : null,
+    pending,
+    medianHours: median === null ? null : round(median, 1),
+  };
+}
+
+/**
+ * R1470: the invited batch. An account is in it when its address (trimmed, lower-case, as lib/site.ts matches
+ * invites) has a waitlist invite sent at or before the sign-up instant. Invites sent after signing up do not count.
+ */
+export function invitedMembers<T extends { email: string; createdAt: Date }>(users: T[], invites: { email: string; invitedAt: Date }[]): T[] {
+  const at = new Map<string, number>();
+  for (const w of invites) {
+    const e = w.email.trim().toLowerCase();
+    at.set(e, Math.min(at.get(e) ?? Infinity, w.invitedAt.getTime()));
+  }
+  return users.filter((u) => (at.get(u.email.trim().toLowerCase()) ?? Infinity) <= u.createdAt.getTime());
 }
 
 /* ---------------- retention ---------------- */

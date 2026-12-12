@@ -1,3 +1,5 @@
+import { ACCESS_LIMITED_LINE, LINKEDIN_PAGES_NOTE, PUBLISH_NAMES, TIKTOK_PENDING } from "../marketing/product";
+
 /**
  * R1175 Content Studio: what the blog agent writes about, for whom, and when. Client-safe (no secrets):
  * imported by the settings form and by lib/settings.ts.
@@ -57,9 +59,11 @@ export const BLOG_CATEGORIES_DEFAULT = ["Content Strategy", "Growth", "Schedulin
  * analytics cover the Reels and Shorts published through Outlly.
  * R1374: publishing is supported to Instagram, YouTube, X, Threads, Facebook and LinkedIn; TikTok waits on TikTok's
  * approval, so it is still not named. Analytics read Instagram, YouTube, Facebook and Threads.
+ * R1469: Meta's review of the Outlly app is still open, so Threads and Facebook are named with ACCESS_LIMITED_LINE,
+ * and LinkedIn company Pages with LINKEDIN_PAGES_NOTE.
  */
 export const BLOG_FEATURES_DEFAULT: BlogFeatureRef[] = [
-  { id: "scheduler", name: "Scheduler", helpsWith: "posting the same video to Instagram, YouTube, X, Threads, Facebook and LinkedIn from one place, now or at a set time", href: "/features/social-media-scheduler" },
+  { id: "scheduler", name: "Scheduler", helpsWith: "posting the same video to each supported platform from one place, now or at a set time", href: "/features/social-media-scheduler" },
   { id: "captions", name: "AI captions", helpsWith: "turning a rough idea into a caption and hashtags sized for each platform", href: "/features/ai-caption-generator" },
   { id: "subtitles", name: "Caption Studio", helpsWith: "turning speech into accurate, styled subtitles for short videos", href: "/features/ai-content-creation" },
   { id: "clipper", name: "Clip cutter", helpsWith: "cutting a long recording into vertical clips", href: "/features/ai-shorts-clipper" },
@@ -70,7 +74,7 @@ export const BLOG_FEATURES_DEFAULT: BlogFeatureRef[] = [
 /** The brand facts the writer may state without a source. The first is the product's one definition (lib/marketing/product.ts ENTITY_DEFINITION), word for word. */
 export const BLOG_BRAND_LINES_DEFAULT = [
   "Outlly is an AI-powered content growth platform that helps creators, businesses and agencies create, adapt, publish, manage and understand social media content across supported platforms.",
-  "Outlly publishes to Instagram, YouTube, Threads, Facebook and LinkedIn on every plan (the free plan connects any three at a time), and to X on paid plans. TikTok is built and switches on once TikTok approves the Outlly app.",
+  `Outlly publishes to ${PUBLISH_NAMES}. X is on paid plans, and the free plan connects any three platforms other than X at a time. ${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE} ${TIKTOK_PENDING}`,
   "Outlly is made by a small team in India.",
 ];
 
@@ -99,16 +103,22 @@ const RETIRED_FEATURES_1367: BlogFeatureRef[] = [
   { id: "analytics", name: "Analytics", helpsWith: "seeing how each Reel and Short published through Outlly performed", href: "/features/social-media-analytics" },
 ];
 const RETIRED_PLATFORM_LINE_1367 = "Outlly publishes to Instagram Reels and YouTube Shorts on every plan, and to X on paid plans.";
+/** R1469: the R1374 defaults that called all six platforms open. Untouched, they become today's lines. */
+const RETIRED_FEATURES_1374: BlogFeatureRef[] = [
+  { id: "scheduler", name: "Scheduler", helpsWith: "posting the same video to Instagram, YouTube, X, Threads, Facebook and LinkedIn from one place, now or at a set time", href: "/features/social-media-scheduler" },
+];
+const RETIRED_PLATFORM_LINE_1374 = "Outlly publishes to Instagram, YouTube, Threads, Facebook and LinkedIn on every plan (the free plan connects any three at a time), and to X on paid plans. TikTok is built and switches on once TikTok approves the Outlly app.";
+const RETIRED_PLATFORM_LINES = [RETIRED_PLATFORM_LINE_1367, RETIRED_PLATFORM_LINE_1374];
 
 export function upgradeBlogDefaults<T extends { featureRefs?: BlogFeatureRef[]; brandLines?: string[] }>(c: T): T {
   const refs = Array.isArray(c.featureRefs) ? c.featureRefs : [];
   const lines = Array.isArray(c.brandLines) ? c.brandLines : [];
   const featureRefs = refs.map((f) => {
-    const untouched = [...RETIRED_FEATURES, ...RETIRED_FEATURES_1367].some((old) => old.id === f.id && old.name === f.name && old.helpsWith === f.helpsWith && old.href === f.href);
+    const untouched = [...RETIRED_FEATURES, ...RETIRED_FEATURES_1367, ...RETIRED_FEATURES_1374].some((old) => old.id === f.id && old.name === f.name && old.helpsWith === f.helpsWith && old.href === f.href);
     return (untouched && BLOG_FEATURES_DEFAULT.find((d) => d.id === f.id)) || f;
   });
   const whole = lines.length === RETIRED_BRAND_LINES.length && lines.every((l, i) => l === RETIRED_BRAND_LINES[i]);
-  const brandLines = whole ? [...BLOG_BRAND_LINES_DEFAULT] : lines.map((l) => (l === RETIRED_BRAND_LINES[0] ? BLOG_BRAND_LINES_DEFAULT[0] : l === RETIRED_BRAND_LINES[1] ? BLOG_BRAND_LINES_DEFAULT[2] : l === RETIRED_PLATFORM_LINE_1367 ? BLOG_BRAND_LINES_DEFAULT[1] : l));
+  const brandLines = whole ? [...BLOG_BRAND_LINES_DEFAULT] : lines.map((l) => (l === RETIRED_BRAND_LINES[0] ? BLOG_BRAND_LINES_DEFAULT[0] : l === RETIRED_BRAND_LINES[1] ? BLOG_BRAND_LINES_DEFAULT[2] : RETIRED_PLATFORM_LINES.includes(l) ? BLOG_BRAND_LINES_DEFAULT[1] : l));
   return { ...c, featureRefs, brandLines };
 }
 

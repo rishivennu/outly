@@ -103,14 +103,14 @@ describe("R1352 plan copy (pure)", () => {
 
   test("Pip's pricing lists each plan with the limits the server enforces", () => {
     expect(planLimits(LIVE[0])).toEqual([
-      "3 posts a week", "X is not on this plan", "any 3 platforms connected at once", "AI captions on 3 videos a month",
+      "3 posts a week", "X is not on this plan", "up to 3 supported platforms connected at once", "AI captions on 3 videos a month",
       "captions cannot be burned into the video on this plan", "15 AI requests a month", "10 inbox replies a week",
       "one file up to 100 MB", "1 GB of storage in total", "30 days of analytics history",
     ]);
     const b = pricingBrief(LIVE);
     expect(b.split("\n")[0]).toBe(PRICING_PAID_NOTE);
     expect(b).toContain("regular monthly price in INR");
-    expect(b).toContain("- Free (on sale, Free): Try it on 3 platforms. Card: Any 3 platforms (X is on paid plans); 3 posts a week. Limits: 3 posts a week;");
+    expect(b).toContain("- Free (on sale, Free): Try it on 3 platforms. Card: Up to 3 supported platforms (X is on paid plans); 3 posts a week. Limits: 3 posts a week;");
     expect(b).toContain("- Agency (on sale, ");
     expect(b).not.toContain("50 MB");
     // Before anything is on sale, Pip says what the pricing section says.

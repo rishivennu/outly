@@ -92,7 +92,7 @@ describe("R1369 the row sets are complete", () => {
 
   test("the counts", () => {
     const t = (id: string) => (({ same, them, outlly, unverified, total }) => [total, same.length, them.length, outlly.length, unverified.length])(tally(id));
-    expect(t("publer")).toEqual([15, 10, 2, 1, 2]);
+    expect(t("publer")).toEqual([15, 9, 3, 1, 2]); // R1469: Threads, Facebook and LinkedIn row is Partly for Outlly
     expect(t("opusclip")).toEqual([13, 3, 3, 3, 4]);
     expect(tally("opusclip").unverified.map((r) => r.feature)).toEqual(["Publishes to X", "Publishes to Threads, Facebook and LinkedIn", "Comment inbox", "Clip analytics"]);
     expect(tally("publer").unverified.map((r) => r.feature)).toEqual(["Per-destination status and single-destination retry", "Unified inbox and comment replies"]);

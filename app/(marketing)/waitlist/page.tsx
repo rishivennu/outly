@@ -11,7 +11,7 @@ import { WAITLIST_STEPS, waitlistPerks } from "@/lib/marketing/waitlist-copy";
 
 export const metadata: Metadata = {
   title: "Join the waitlist",
-  description: "Plan, schedule and publish your posts to every platform from one place. Outlly lets creators in a few at a time; join to get your invite.",
+  description: "Plan, schedule and publish your posts to connected accounts from one place. Outlly lets creators in a few at a time; join to get your invite.",
   alternates: { canonical: "/waitlist" },
   // R1367: kept out of search. With the waitlist off this address sends everyone to sign-up, and with it on the
   // home page carries the same form; no page links here, so in the index it was a thin duplicate.
@@ -71,7 +71,7 @@ export default async function WaitlistPage(props: { searchParams: Promise<{ from
             <GlobeStage />
             <div className="wl-offer">
               <h2 className="sr-only">What Outlly does</h2>
-              <p className="wl-offer-lead">One place to plan, create, schedule and publish your content, on every platform you post to.</p>
+              <p className="wl-offer-lead">One place to plan, create, schedule and publish your content, across the accounts you connect.</p>
               <ul className="wl-offer-grid">
                 {OFFER.map(({ icon: I, t, b }) => (
                   <li key={t} className="flex gap-3">

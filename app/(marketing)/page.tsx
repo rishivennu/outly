@@ -127,7 +127,8 @@ function Panel({ children, flow = false }: { children: React.ReactNode; flow?: b
 export default async function LandingPage() {
   // Both reads are cached in-process for 15 s, so this costs nothing on a busy page.
   // R1367: `live` is what a visitor can use today (publicLive), not every platform whose keys are saved.
-  const [cfg, site, beta, live, plans] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow().then((l) => publicLive(l)), copyPlans()]);
+  const [cfg, site, beta, keyed, plans] = await Promise.all([getConfig("landing"), siteStatus(), isBeta(), liveNow(), copyPlans()]);
+  const live = publicLive(keyed);
   // R1352: the Free limits in How it works and the FAQ come from the plan rows (the same read Pricing makes, cached).
   const faqs = faqsFor(FAQS, plans);
   const faqLd = faqJsonLd(faqs);
@@ -155,7 +156,7 @@ export default async function LandingPage() {
       {on("hero") && (
         <Panel>
           <Hero showHow={on("how")} beta={beta} live={live} />
-          <LogoTicker live={live} />
+          <LogoTicker configured={keyed} />
         </Panel>
       )}
       {/* Why Outlly (1161): the six strengths straight after the hero, its own switch in Admin > Landing page. */}

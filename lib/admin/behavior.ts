@@ -6,7 +6,7 @@ import { env } from "../env";
 import { HttpError } from "../http";
 import { gemini } from "../ai/creative";
 import { SAMPLE_DOMAIN } from "./sample";
-import { TZ, cohortFunnel, retentionRows, segmentUsers, waitlistStage, weekdayRhythm, weeklyCohorts, PEOPLE_LIMIT, type Activation, type CohortRow, type RetentionRow, type SegmentRow } from "./activation";
+import { TZ, cohortFunnel, firstPublishCohort, invitedMembers, retentionRows, segmentUsers, waitlistStage, weekdayRhythm, weeklyCohorts, PEOPLE_LIMIT, type Activation, type CohortRow, type RetentionRow, type SegmentRow } from "./activation";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                                */
@@ -74,6 +74,10 @@ export type BehaviorInput = {
   publishers?: string[];
   /** 1166: waitlist entries created in the range */
   waitlist?: { email: string; createdAt: Date }[];
+  /** R1470: waitlist invites that were sent (invitedAt set) */
+  invites?: { email: string; invitedAt: Date }[];
+  /** R1470: live, non-practice platform publishes (PostTarget.publishedAt) by invited people */
+  realPublishes?: { userId: string; at: Date }[];
 };
 
 const DAY = 86_400_000;
@@ -138,6 +142,9 @@ export function computeBehavior(input: BehaviorInput, days: number, now = new Da
     range: cohortFunnel(inRange, events, { cohort: "range", label: `Signed up in the last ${days} days`, from: rangeStart, to: today }),
     all: cohortFunnel(users, events, { cohort: "all", label: "Every account", from: null, to: today }),
     waitlist: waitlistStage(input.waitlist ?? [], users.map((u) => u.email), inRange.map((u) => u.email)),
+    // R1470: every invited creator whose 7 days are over, whatever the range. The seeded sample accounts
+    // (lib/admin/sample.ts) are the only explicit non-customer marker, so only they are left out.
+    firstPublish: firstPublishCohort(invitedMembers(users.filter((u) => !u.email.toLowerCase().endsWith("@" + SAMPLE_DOMAIN)), input.invites ?? []), input.realPublishes ?? [], now),
     peopleShown: true,
     peopleLimit: PEOPLE_LIMIT,
   };
@@ -273,7 +280,7 @@ export function anonymise(s: BehaviorStats) {
   const counts = (f: Activation["range"]) => ({ ...f, steps: f.steps.map(({ reached, stopped, ...st }) => (void reached, void stopped, st)) });
   return {
     ...rest,
-    activation: { range: counts(activation.range), all: counts(activation.all), waitlist: activation.waitlist },
+    activation: { range: counts(activation.range), all: counts(activation.all), waitlist: activation.waitlist, firstPublish: activation.firstPublish },
     weekly,
     topUsersShape: topUsers.map((u) => ({ activeDays: u.activeDays, posts: u.posts, published: u.published, platforms: u.platforms.length, paid: u.plan !== "Free" })),
   };
@@ -290,7 +297,7 @@ async function load(days: number): Promise<BehaviorInput> {
   const rangeStart = subDays(now, days);
   // 1166: the waitlist stage and the funnel's range cohort start at midnight UTC of the range's first day.
   const rangeDay0 = new Date(dayKey(subDays(now, days - 1)) + "T00:00:00Z");
-  const [users, activity, accounts, media, texters, postCounts, firstPublish, posts, targets, subs, publishers, waitlist] = await Promise.all([
+  const [users, activity, accounts, media, texters, postCounts, firstPublish, posts, targets, subs, publishers, waitlist, invites] = await Promise.all([
     db.user.findMany({ select: { id: true, name: true, email: true, createdAt: true, lastActiveAt: true, weeklyReport: true } }),
     db.userActivityDay.findMany({ where: { day: { gte: dayKey(since) } }, select: { userId: true, day: true } }),
     db.socialAccount.findMany({ select: { userId: true, platform: true, status: true } }),
@@ -303,7 +310,13 @@ async function load(days: number): Promise<BehaviorInput> {
     db.subscription.findMany({ where: { status: { in: ["active", "past_due"] } }, select: { userId: true, plan: { select: { name: true } } } }),
     db.post.findMany({ where: { targets: { some: { practice: false, platformStatus: "published" } } }, select: { userId: true }, distinct: ["userId"] }),
     db.waitlistEntry.findMany({ where: { createdAt: { gte: rangeDay0 } }, select: { email: true, createdAt: true } }),
+    db.waitlistEntry.findMany({ where: { invitedAt: { not: null } }, select: { email: true, invitedAt: true } }),
   ]);
+  const invitedIds = invitedMembers(users, invites.map((w) => ({ email: w.email, invitedAt: w.invitedAt! }))).map((u) => u.id);
+  // Post.publishedAt is also stamped on practice runs and missing on partial posts, so the platform rows decide.
+  const realPublishes = invitedIds.length
+    ? await db.postTarget.findMany({ where: { practice: false, platformStatus: "published", publishedAt: { not: null }, post: { userId: { in: invitedIds } } }, select: { publishedAt: true, post: { select: { userId: true } } } })
+    : [];
   return {
     users,
     activity,
@@ -317,6 +330,8 @@ async function load(days: number): Promise<BehaviorInput> {
     paid: subs.map((s) => ({ userId: s.userId, plan: s.plan?.name ?? "Paid" })),
     publishers: publishers.map((p) => p.userId),
     waitlist,
+    invites: invites.map((w) => ({ email: w.email, invitedAt: w.invitedAt! })),
+    realPublishes: realPublishes.map((t) => ({ userId: t.post.userId, at: t.publishedAt! })),
   };
 }
 

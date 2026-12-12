@@ -4,10 +4,40 @@ import { ChevronDown } from "lucide-react";
 import type { Activation, Person } from "@/lib/admin/activation";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Hint } from "./ui";
-import { pct } from "./behavior-fmt";
+import { hoursText, pct } from "./behavior-fmt";
 import { Funnel } from "@/components/ui/stacks/Funnel";
 
 const n = (v: number) => v.toLocaleString("en-IN");
+const utcDay = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+
+function FirstPublish({ f }: { f: Activation["firstPublish"] }) {
+  const d = f.windowDays;
+  const when = f.from ? `${utcDay(f.from)} to ${utcDay(f.to)}` : `up to ${utcDay(f.to)}`;
+  return (
+    <div className="mt-4 rounded-2xl bg-secondary/50 px-4 py-3 text-[13px]">
+      <p className="flex items-center gap-1 font-semibold">
+        Invited creators: first real publish within {d} days
+        <Hint
+          text={`Out of everyone who signed up with a waitlist invite sent before they signed up, and whose first ${d} days (${d} x 24 hours from signing up) are over: the share who had a post go live on a platform inside those ${d} days. Not tied to the range above. Practice runs, failed attempts and publishes stamped before the sign-up do not count; sample accounts and people invited after they signed up are left out. Invited people who joined in the last ${d} days wait until their ${d} days are over.`}
+          label={`How invited creators' first real publish within ${d} days is counted`}
+        />
+      </p>
+      {f.rate !== null ? (
+        <p className="mt-1 tabular text-muted-foreground">
+          <b className="text-foreground">{pct(f.rate)}</b> · <b className="text-foreground">{n(f.published)}</b> of <b className="text-foreground">{n(f.eligible)}</b> invited creators who signed up {when} (UTC)
+          {f.medianHours !== null && <> · median {hoursText(f.medianHours).toLowerCase()} after sign-up</>}
+        </p>
+      ) : (
+        <p className="mt-1 text-muted-foreground">No invited creator who signed up {when} (UTC) yet, so there is no finished cohort to measure.</p>
+      )}
+      {f.pending > 0 && (
+        <p className="mt-1 tabular text-muted-foreground">
+          <b className="text-foreground">{n(f.pending)}</b> invited creators joined in the last {d} days and are not counted yet
+        </p>
+      )}
+    </div>
+  );
+}
 
 function People({ title, people, total, limit, empty }: { title: string; people: Person[]; total: number; limit: number; empty: string }) {
   return (
@@ -106,6 +136,8 @@ export function ActivationFunnel({ a, rangeDays }: { a: Activation; rangeDays: n
         </ol>
         </>
       )}
+
+      <FirstPublish f={a.firstPublish} />
 
       <div className="mt-4 rounded-2xl bg-secondary/50 px-4 py-3 text-[13px]">
         <p className="flex items-center gap-1 font-semibold">

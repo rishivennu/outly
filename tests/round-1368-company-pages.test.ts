@@ -45,6 +45,7 @@ mock.module("../lib/social/registry", () => ({ ...realRegistry, liveNow: async (
 
 const realStatus = realProduct.integrationStatus;
 const realLine = realProduct.platformsLine;
+const realAvailability = realProduct.platformAvailability;
 const INTEGRATIONS = realProduct.INTEGRATIONS;
 const STATUS_NOTE = realProduct.INTEGRATION_STATUS_NOTE;
 const ENTITY_DEFINITION = realProduct.ENTITY_DEFINITION;
@@ -55,6 +56,7 @@ mock.module("../lib/marketing/product", () => ({
   ...realProduct,
   integrationStatus: (p: Platform, live: readonly Platform[], c?: readonly Platform[]) => realStatus(p, live, c ?? g.__r1368confirmed ?? []),
   platformsLine: (live: readonly Platform[], c?: readonly Platform[]) => realLine(live, c ?? g.__r1368confirmed ?? []),
+  platformAvailability: (p: Platform, live: readonly Platform[], c?: readonly Platform[]) => realAvailability(p, live, c ?? g.__r1368confirmed ?? []),
 }));
 
 const realList = realPlans.listPlans;
@@ -162,9 +164,11 @@ describe("R1368 /integrations: grouped from the live list", () => {
       expect(card(id)).not.toContain("Publishes");
       expect(card(id)).not.toContain("How you connect");
     }
-    expect(card("tiktok")).toContain("Rolling out");
-    expect(card("tiktok")).toContain(STATUS_NOTE["rolling-out"]);
-    expect(card("threads")).toContain(STATUS_NOTE["not-open"]);
+    // R1469: the label is "Waiting for approval" and the card gives the platform's own reason (PLATFORM_NOTE).
+    expect(card("tiktok")).toContain("Waiting for approval");
+    expect(card("tiktok")).toContain(realProduct.PLATFORM_NOTE.tiktok!);
+    expect(card("threads")).toContain(realProduct.PLATFORM_NOTE.threads!);
+    expect(card("facebook")).not.toContain(STATUS_NOTE.supported);
     for (const k of ["Supported", "Publishes", "You need", "How you connect", "Comments in the inbox", "Analytics", "Business or Creator"]) expect(card("instagram")).toContain(k);
     expect(card("x")).toContain("paid Outlly plan");
   });

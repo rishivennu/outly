@@ -30,8 +30,8 @@ export const dynamic = "force-dynamic";
 
 const PATH = "/pricing";
 const TITLE = "Pricing: plans for creators and agencies";
-const LEAD = "The free plan covers up to three supported platforms and does not include X. Paid plans add X, more posts and clips made on Outlly's servers. Higher plans add team seats and approvals.";
-const DESCRIPTION = "Compare Outlly plans, including the free plan. See current prices and limits for publishing, server-made clips, X and team features.";
+const LEAD = "Compare Free and paid plans for scheduling, publishing and managing your content. Check each plan’s current limits and which platforms you can connect.";
+const DESCRIPTION = "Compare Outlly’s Free and paid plans, with current limits for scheduled posts, inbox replies, connected accounts, AI tools and storage.";
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 
@@ -53,7 +53,7 @@ function pricingFaq(plans: readonly PublicPlan[]): QA[] {
   const withX = paid.filter((p) => p.xPostLimit >= 0);
   const xA = withX.length
     ? `Yes. ${and(withX.map((p) => (p.xPostLimit > 0 ? `${p.name} includes ${p.xPostLimit} posts to X a month` : `${p.name} includes X with no monthly cap`)))}.${free && free.xPostLimit === -1 ? ` ${free.name} does not include X.` : ""} An X post can be text alone, a video or photos.`
-    : "Yes. X is on paid plans, each with a monthly number of posts to X. The free plan does not include X. An X post can be text alone, a video or photos.";
+    : "Check the limits table for the plans that include X. If the plans aren’t shown, refresh to see the current limits.";
 
   const clipA = clipAnswer(plans) || (known ? "" : CLIPS_PLAN_LINE);
 
@@ -74,7 +74,8 @@ function PlanTable({ plans }: { plans: readonly PublicPlan[] }) {
   return (
     <>
       <h2>What each plan includes</h2>
-      <p>The limits Outlly enforces on each plan, read from the live plans.</p>
+      <p>These are the limits Outlly enforces on each plan. Check <Link href="/integrations">which platforms and account types you can connect</Link>.</p>
+      <p>The weekly inbox allowance covers comment and message replies, including replies sent by Outlly Agent. It resets at midnight UTC as Monday begins. Automatic Agent replies also have a separate monthly allowance. Instagram keyword auto-replies do not use the weekly allowance.</p>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-[15px]">
           <thead>

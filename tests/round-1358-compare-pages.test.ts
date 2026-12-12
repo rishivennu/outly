@@ -119,7 +119,8 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
     // R1369: Hootsuite's inbox is Partly (Standard plan and up), so that row now reads the same as Outlly's.
     // R1374: a row "Publishes to Threads, Facebook and LinkedIn" was added to both lists. Every scheduler says yes, as
     // Outlly does, so it is one more "same" for each; OpusClip's pricing lines do not name them, so it is unverified there.
-    expect(got).toEqual({ buffer: [15, 7, 6, 1, 1], metricool: [15, 10, 4, 0, 1], later: [15, 9, 1, 3, 2], hootsuite: [15, 8, 5, 1, 1], publer: [15, 10, 2, 1, 2], opusclip: [13, 3, 3, 3, 4] });
+    // R1469: Outlly's answer on that row is Partly while Meta's reviews are open, so each scheduler does more there.
+    expect(got).toEqual({ buffer: [15, 6, 7, 1, 1], metricool: [15, 9, 5, 0, 1], later: [15, 8, 2, 3, 2], hootsuite: [15, 7, 6, 1, 1], publer: [15, 9, 3, 1, 2], opusclip: [13, 3, 3, 3, 4] });
     for (const p of COMPARE_PAGES) {
       const t = tally(p.id);
       expect(t.same.length + t.them.length + t.outlly.length + t.unverified.length).toBe(rowSetOf(p.id).rows.length);
@@ -127,8 +128,8 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
       for (const r of t.outlly) expect(r.them.value).not.toBe("unknown");
       expect(t.them.length).toBeGreaterThanOrEqual(1); // every page has rows where the other tool does more, and shows them
     }
-    expect(tallySentence(compareBySlug("outlly-vs-buffer")!)).toBe("Of the fifteen rows below, Outlly and Buffer give the same answer on seven. Buffer does more on six and Outlly does more on one. One row could not be confirmed on Buffer's public pages, so it counts for neither.");
-    expect(tallySentence(compareBySlug("outlly-vs-metricool")!)).toContain("Metricool does more on four and Outlly does more on none."); // never "on no"
+    expect(tallySentence(compareBySlug("outlly-vs-buffer")!)).toBe("Of the fifteen rows below, Outlly and Buffer give the same answer on six. Buffer does more on seven and Outlly does more on one. One row could not be confirmed on Buffer's public pages, so it counts for neither.");
+    expect(tallySentence(compareBySlug("outlly-vs-metricool")!)).toContain("Metricool does more on five and Outlly does more on none."); // never "on no"
     expect(tallySentence(compareBySlug("outlly-vs-later")!)).toContain("Two rows could not be confirmed on Later's public pages, so they count for neither.");
   });
 
@@ -410,8 +411,8 @@ describe("R1358 the pages as HTML", () => {
       expect(html).toContain(`href="/compare/${p.slug}"`);
       expect(body).toContain(p.lead);
     }
-    expect(body).toContain("Same on 7 of 15 rows · Buffer does more on 6 · Outlly on 1 · 1 unverified");
-    expect(body).toContain("Same on 9 of 15 rows · Later does more on 1 · Outlly on 3 · 2 unverified");
+    expect(body).toContain("Same on 6 of 15 rows · Buffer does more on 7 · Outlly on 1 · 1 unverified");
+    expect(body).toContain("Same on 8 of 15 rows · Later does more on 2 · Outlly on 3 · 2 unverified");
     expect(body).toContain("X is on its paid plans, and so are team seats; the free plan covers any three platforms except X.");
     expect(body).toContain("What Outlly does not do");
     expect(body).toContain("It is never counted as a no, and it is never counted in Outlly's favour.");

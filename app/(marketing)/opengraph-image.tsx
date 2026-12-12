@@ -34,7 +34,7 @@ export default async function OpengraphImage() {
             Your content deserves to be everywhere.
           </div>
           <div style={{ fontSize: 30, color: "#a8a39a", maxWidth: 820, lineHeight: 1.35 }}>
-            Upload once. AI tailors it for every platform. Publish and track from one workspace.
+            Upload once. AI tailors it for supported platforms. Publish and track from one workspace.
           </div>
         </div>
 

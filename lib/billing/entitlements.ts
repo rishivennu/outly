@@ -264,7 +264,7 @@ export async function replyUsage(userId: string, now = new Date()) {
 export async function assertCanReply(userId: string) {
   const u = await replyUsage(userId);
   if (u.replyLimit > 0 && u.used >= u.replyLimit)
-    throw limit(`You've sent all ${u.replyLimit} replies on ${u.planName} this week. Upgrade to reply to more people, or wait until Monday.`, "replies");
+    throw limit(`You've sent all ${u.replyLimit} replies on ${u.planName} this week. Your allowance resets Monday at 00:00 UTC. Check Billing to compare plans.`, "replies");
   return u;
 }
 
@@ -273,7 +273,7 @@ export async function reserveReply(userId: string, ref: string, now = new Date()
   const e = await entitlements(userId);
   if (e.replyLimit <= 0) return { ...e, left: Infinity, release: async () => {} };
   const r = await reserve(userId, "reply", periodKey("week", now), ref, e.replyLimit, () =>
-    limit(`You've sent all ${e.replyLimit} replies on ${e.planName} this week. Upgrade to reply to more people, or wait until Monday.`, "replies"),
+    limit(`You've sent all ${e.replyLimit} replies on ${e.planName} this week. Your allowance resets Monday at 00:00 UTC. Check Billing to compare plans.`, "replies"),
   );
   const used = await db.featureUse.count({ where: { userId, feature: "reply", period: periodKey("week", now) } });
   return { ...e, left: Math.max(0, e.replyLimit - used), release: r.release };

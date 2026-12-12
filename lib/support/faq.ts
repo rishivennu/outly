@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
+import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, PUBLISH_FAQ_A_1374, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 import { viewingNow } from "../view-as-guard";
@@ -142,6 +142,18 @@ async function fixPlatformAnswers() {
 }
 
 /**
+ * R1469: the R1374 publishing answer called Threads and Facebook open to everyone while Meta's review of the Outlly
+ * app is still open. A row still holding that exact wording gets today's, once; an answer an admin wrote stays.
+ */
+export const OLD_PLATFORM_ANSWERS_1469: readonly { old: string; answer: string }[] = [{ old: PUBLISH_FAQ_A_1374, answer: PUBLISH_FAQ_A }];
+async function fixPlatformAnswers1469() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-platforms-1469" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-platforms-1469", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  for (const f of OLD_PLATFORM_ANSWERS_1469) await db.faqItem.updateMany({ where: { answer: f.old }, data: { answer: f.answer } });
+}
+
+/**
  * R1425: a post to X can be text alone now. A row still holding the R1374 X answer gets today's, once; an answer an
  * admin wrote stays. Rows on the older wording were moved by fixConnectAnswers, which writes today's answer directly.
  */
@@ -179,6 +191,7 @@ export async function ensureFaq() {
     await fixConnectAnswers();
     await fixPlatformAnswers();
     await fixXTextAnswer();
+    await fixPlatformAnswers1469();
     await addMusicFaq();
     await fixInvoiceAnswer();
     return fixDeleteAnswer1016();

@@ -15,7 +15,7 @@ import { env } from "@/lib/env";
 export const revalidate = 300;
 
 const TITLE = "Blog";
-const LEAD = "Practical guides for creators: growing an audience, planning content and publishing to every platform without burning out.";
+const LEAD = "Practical guides for creators: growing an audience, planning content and publishing to your connected accounts without burning out.";
 
 type Props = { searchParams: Promise<{ q?: string | string[]; page?: string | string[] }> };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";

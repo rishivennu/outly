@@ -15,6 +15,9 @@
  *     today's once; an answer an admin wrote stays.
  * When TikTok's approval is confirmed: add it to CONFIRMED_EXTRA, drop TIKTOK_PENDING from the copy and update the
  * TikTok lines here.
+ * R1469 (12-12): Meta's reviews are still open (Threads app unpublished, Page permissions at Standard access), so
+ * Threads and Facebook moved to LIMITED_EXTRA ("Access may be limited"); LinkedIn stays confirmed. The rule lines
+ * below follow tests/round-1469-platform-claims.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -49,6 +52,8 @@ const groupsOf = (html: string) =>
 // R1426/R1427: Bluesky and Telegram ship switched off and are not part of the seven this round is about.
 const ALL7 = PLATFORMS.filter((p) => p !== "bluesky" && p !== "telegram") as Platform[];
 const SIX = ALL7.filter((p) => p !== "tiktok");
+const LIMITED: Platform[] = ["threads", "facebook"];
+const OPEN = SIX.filter((p) => !LIMITED.includes(p));
 const NAME = Object.fromEntries(product.INTEGRATIONS.map((i) => [i.platform, i.name])) as Record<Platform, string>;
 const and = (xs: string[]) => `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 const words = (slug: string) => {
@@ -85,53 +90,54 @@ afterAll(async () => {
 });
 
 describe("R1374 the rule", () => {
-  test("the owner's list: Threads, Facebook and LinkedIn are confirmed, TikTok is not", () => {
-    expect([...product.CONFIRMED_EXTRA]).toEqual(["threads", "facebook", "linkedin"]);
+  test("the list: LinkedIn is confirmed, Threads and Facebook are limited, TikTok is neither (R1469)", () => {
+    expect([...product.CONFIRMED_EXTRA]).toEqual(["linkedin"]);
+    expect([...product.LIMITED_EXTRA]).toEqual(["threads", "facebook"]);
     expect(product.CONFIRMED_EXTRA).not.toContain("tiktok");
   });
 
-  test("with every platform's keys saved: six supported, TikTok rolling out, nothing closed", () => {
-    for (const p of SIX) expect([p, product.integrationStatus(p, ALL7)]).toEqual([p, "supported"]);
+  test("with every platform's keys saved: four supported, two limited, TikTok rolling out, nothing closed", () => {
+    for (const p of SIX) expect([p, product.integrationStatus(p, ALL7)]).toEqual([p, LIMITED.includes(p) ? "limited" : "supported"]);
     expect(product.integrationStatus("tiktok", ALL7)).toBe("rolling-out");
-    expect(product.publicLive(ALL7)).toEqual(SIX);
+    expect(product.publicLive(ALL7)).toEqual(OPEN);
     // keys still decide: an extra without saved keys is not open, confirmed or not
     expect(product.integrationStatus("linkedin", ["instagram", "youtube", "x"])).toBe("not-open");
-    expect(product.publicLive(["instagram", "youtube", "x", "threads"])).toEqual(["instagram", "youtube", "x", "threads"]);
+    expect(product.publicLive(["instagram", "youtube", "x", "linkedin"])).toEqual(["instagram", "youtube", "x", "linkedin"]);
   });
 
-  test("the platforms sentence and /llms.txt name the six as supported and TikTok as rolling out", () => {
+  test("the platforms sentence and /llms.txt name the four as supported, two as limited and TikTok as waiting", () => {
     const line = product.platformsLine(ALL7);
-    expect(line).toBe(`Supported for publishing: ${and(SIX.map((p) => NAME[p]))}. Rolling out (the connection is built; access depends on each platform's approval of the Outlly app): TikTok.`);
-    expect(line).toBe("Supported for publishing: Instagram, YouTube, X, Threads, Facebook and LinkedIn. Rolling out (the connection is built; access depends on each platform's approval of the Outlly app): TikTok.");
+    expect(line).toBe(`Supported for publishing: ${and(OPEN.map((p) => NAME[p]))}. Publishing, but access may be limited while the platform reviews the Outlly app: Threads and Facebook. Waiting for approval (the connection is built; it opens once the platform approves the Outlly app): TikTok.`);
     expect(llmsText("https://www.outlly.com/", { live: ALL7 })).toContain(`- ${line}`);
     expect(llmsFullText("https://www.outlly.com/", { live: ALL7 } as never)).toContain(line);
   });
 
-  test("/integrations: six under Supported, TikTok under Rolling out", async () => {
+  test("/integrations: four under Supported, Threads and Facebook under Access may be limited, TikTok waiting", async () => {
     g.__r1374live = ALL7;
     const html = renderToStaticMarkup((await integrations.default()) as React.ReactElement);
     expect(groupsOf(html)).toEqual([
-      { status: "supported", ids: SIX },
+      { status: "supported", ids: OPEN },
+      { status: "limited", ids: LIMITED },
       { status: "rolling-out", ids: ["tiktok"] },
     ]);
     const body = text(html);
     expect(body).toContain("Which platforms can Outlly publish to?");
-    expect(body).toContain("Supported for publishing: Instagram, YouTube, X, Threads, Facebook and LinkedIn.");
+    expect(body).toContain("Supported for publishing: Instagram, YouTube, X and LinkedIn.");
     expect(body).toContain("The free plan connects any three platforms except X. X is on paid plans.");
     const card = (id: string) => text(html.match(new RegExp(`<li id="${id}"[\\s\\S]*?</li>`))![0]);
     for (const id of ["threads", "facebook", "linkedin"]) expect(card(id)).toContain("Publishes");
     expect(card("tiktok")).not.toContain("Publishes");
-    expect(card("linkedin")).toContain("company Pages are not supported yet");
+    expect(card("linkedin")).toContain(product.LINKEDIN_PAGES_NOTE);
   });
 });
 
 describe("R1374 the comparison rows", () => {
   const row = (rows: typeof ROWS, f: string) => rows.find((r) => r.feature === f);
-  test("a row for Threads, Facebook and LinkedIn on both row sets, Yes for Outlly, in the Publishing group", () => {
+  test("a row for Threads, Facebook and LinkedIn on both row sets, Partly for Outlly (R1469), in the Publishing group", () => {
     for (const rows of [ROWS, CLIP_ROWS]) {
       const r = row(rows, "Publishes to Threads, Facebook and LinkedIn")!;
-      expect(r.outly.value).toBe("yes");
-      expect(r.outly.note).toContain("LinkedIn company Pages are not supported yet.");
+      expect(r.outly.value).toBe("partial");
+      expect(r.outly.note).toMatch(/access (may be limited|allows)/);
     }
     const at = ROWS.findIndex((r) => r.feature === "Publishes to Threads, Facebook and LinkedIn");
     expect(at).toBeLessThan(ROW_GROUPS[0].rows);
@@ -183,13 +189,14 @@ describe("R1374 the words", () => {
   });
 
   test("the free plan is any three platforms except X wherever the plan is described", () => {
-    expect(content.PUBLISH_FAQ_A).toContain("Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn are supported today.");
+    expect(content.PUBLISH_FAQ_A).toContain("Instagram Reels, YouTube Shorts, X and LinkedIn are supported today.");
+    expect(content.PUBLISH_FAQ_A).toContain(product.ACCESS_LIMITED_LINE);
     expect(content.PUBLISH_FAQ_A).toContain(product.TIKTOK_PENDING.replace(/\.$/, ""));
     expect(read("lib/marketing/llms.ts")).toContain('"- The free plan connects any three platforms except X. X is on paid plans, with a monthly limit on X posts.",');
     expect(ROWS.find((r) => r.feature === "Free plan")!.outly.note).toContain("any three platforms except X");
     expect(CLIP_ROWS.find((r) => r.feature === "Free plan")!.outly.note).toContain("any three platforms except X");
     for (const p of COMPARE_PAGES) expect([p.id, /free plan (covers|connects|publishes to) any three platforms except X/.test(words(p.slug))]).toEqual([p.id, true]);
-    expect(read("app/(marketing)/pricing/page.tsx")).toContain("any three platforms except X");
+    expect(read("app/(marketing)/pricing/page.tsx")).toContain("planLimits(p, clips)");
   });
 
   test("the inbox names the platforms the inbox reads; analytics name the platforms the sync reads", () => {
@@ -208,20 +215,22 @@ describe("R1374 the words", () => {
   });
 
   test("the pages that list destinations name all six, and TikTok only as waiting", () => {
-    expect(content.FEATURES[0].title).toBe("One upload, six destinations");
-    expect(content.FINAL_CTA.title).toBe("One video. Six destinations. One afternoon back.");
+    expect(content.FEATURES[0].title).toBe("One upload, every place you post"); // R1469: no count while two are limited
+    expect(content.FINAL_CTA.title).toBe("One video. Every channel. One afternoon back.");
     expect(read("components/marketing/Footer.tsx")).toMatch(/Threads/);
-    expect(read("components/marketing/NavProduct.tsx")).toContain("Instagram, YouTube, X, Threads, Facebook, LinkedIn");
+    expect(read("components/marketing/NavProduct.tsx")).not.toMatch(/\b(six|Six|6) (platforms|places|destinations)\b|Threads, Facebook/); // R1469: no fixed list or count in the menu
     const integ = read("app/(marketing)/integrations/page.tsx");
     expect(integ).toContain("const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API.");
-    expect(product.PUBLISH_NAMES).toBe(and(SIX.map((p) => NAME[p])));
+    expect(product.PUBLISH_NAMES).toBe(and(OPEN.map((p) => NAME[p])));
     for (const p of ["threads", "facebook", "linkedin"]) {
       const pitch = content.PLATFORM_PITCH.find((x) => x.id === p)!;
       expect([p, /Access depends on approval/.test(JSON.stringify(pitch))]).toEqual([p, false]);
+      expect([p, /Access may be limited/.test(pitch.needs)]).toEqual([p, LIMITED.includes(p as Platform)]);
     }
     expect(JSON.stringify(content.PLATFORM_PITCH.find((x) => x.id === "tiktok"))).toMatch(/approv/i);
     expect(JSON.stringify(BLOG_FEATURES_DEFAULT)).not.toMatch(/TikTok/);
-    expect(JSON.stringify(BLOG_FEATURES_DEFAULT)).toMatch(/Threads, Facebook and LinkedIn/);
+    expect(JSON.stringify(BLOG_FEATURES_DEFAULT)).not.toMatch(/Threads, Facebook and LinkedIn|\bsix platforms\b/); // R1469: no fixed list while two are limited
+    expect(JSON.stringify(BLOG_FEATURES_DEFAULT)).toMatch(/supported platform/);
     expect(BLOG_BRAND_LINES_DEFAULT[1]).toContain(product.TIKTOK_PENDING);
   });
 });
@@ -257,9 +266,10 @@ describe("R1374 saved text", () => {
 });
 
 describe("R1374 the home platforms strip", () => {
-  test("the pending sentence agrees with the number of pending platforms (TikTok switches on, not switch on)", () => {
+  test("the home strip separates Meta access from TikTok approval", () => {
     const src = read("components/marketing/Platforms.tsx");
-    expect(src).toContain('${soon.length === 1 ? "switches" : "switch"} on once approved.');
-    expect(src).not.toContain('join(", ")} switch on once approved.');
+    expect(src).toContain("LIMITED_EXTRA.some");
+    expect(src).toContain('!live.includes("tiktok")');
+    expect(src).not.toContain("switch on once approved");
   });
 });

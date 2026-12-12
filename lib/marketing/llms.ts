@@ -4,8 +4,8 @@ import { GUIDES } from "./guides";
 import { GROUP_LABEL, PUBLIC_PAGES, pagesIn, type PageGroup, type PublicPageEntry } from "./page-registry";
 import { CLIPS_PLAN_LINE, planLimits, publicLimit, type CopyPlan } from "./plan-copy";
 import {
-  AUDIENCES, BRAND, ENTITY_DEFINITION, INTEGRATIONS, INTEGRATION_STATUS_LABEL, LIMITATIONS, PILLARS, PRODUCT_FEATURES, PRODUCT_QA, TAGLINE, VALUE_PROP, WORKFLOW,
-  featurePlans, featuresOf, integrationStatus, platformsLine,
+  AUDIENCES, BRAND, ENTITY_DEFINITION, INTEGRATIONS, LIMITATIONS, PILLARS, PRODUCT_FEATURES, PRODUCT_QA, TAGLINE, VALUE_PROP, WORKFLOW,
+  featurePlans, featuresOf, platformAvailability, platformsLine,
 } from "./product";
 import { priceLabel } from "../billing/money";
 import type { Perk } from "../billing/plan-rules";
@@ -152,8 +152,8 @@ export function llmsFullText(base: string, opts: LlmsOptions & { plans?: readonl
     platformsLine(live),
     "",
     ...INTEGRATIONS.map((i) => {
-      const s = integrationStatus(i.platform, live);
-      return `- ${i.name} (${INTEGRATION_STATUS_LABEL[s]}): publishes ${i.destination}. Needs: ${i.needs} Connect: ${i.connect} Comments in the inbox: ${i.comments ? "yes" : "no"}. Analytics: ${i.analytics}.`;
+      const a = platformAvailability(i.platform, live);
+      return `- ${i.name} (${a.status === "supported" ? a.label : `${a.label}. ${a.note}`}): publishes ${i.destination}. Needs: ${i.needs} Connect: ${i.connect} Comments in the inbox: ${i.comments ? "yes" : "no"}. Analytics: ${i.analytics}.`;
     }),
     "",
     `Every connection uses the platform's official API. You sign in on the platform's own page and can disconnect at any time. Details: ${root}/integrations`,

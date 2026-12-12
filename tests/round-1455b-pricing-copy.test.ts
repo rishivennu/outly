@@ -18,7 +18,7 @@ import { PRODUCT_PAGES } from "../lib/marketing/product-pages";
 
 const read = (p: string) => readFileSync(join(import.meta.dir, "..", p), "utf8").replace(/\r\n/g, "\n");
 const LONG_DASH = /[\u2013\u2014]/;
-const five = ["Every platform, 1 brand", "45 posts a month, 15 to X", "Clips from 60 min", "AI captions on 25 videos", "5 GB of storage"];
+const five = ["Every supported platform, 1 brand", "45 posts a month, 15 to X", "Clips from 60 min", "AI captions on 25 videos", "5 GB of storage"];
 const AGENT = "Outlly Agent: 10 tasks and 10 auto-replies a month";
 
 describe("R1455b the card line", () => {

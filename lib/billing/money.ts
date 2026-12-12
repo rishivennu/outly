@@ -95,7 +95,28 @@ export interface PublicPlan {
 /** Lines a plan card shows before the rest fold under "+N more" (1038; R1440: 6, so the agent line fits; R1455b: 7, for the keyword auto-replies line). */
 export const CARD_FEATURES = 7;
 
-type CardPlan = Pick<PublicPlan, "features" | "accountLimit"> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks" | "keywordReplies">>;
+type CardPlan = Pick<PublicPlan, "features" | "accountLimit"> & Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks" | "keywordReplies" | "replyLimit">>;
+
+/** 0 means Outlly does not enforce a weekly cap; the provider’s own limits still apply. */
+export const inboxReplyLimitLine = (n: number) => n > 0 ? `${n} inbox ${n === 1 ? "reply" : "replies"} a week` : "no weekly cap on inbox replies";
+
+/** Flag reply limits that fall instead of rising in the public plan-card order. */
+export function replyLimitDrops<T extends Pick<PublicPlan, "replyLimit" | "sortOrder" | "state">>(plans: readonly T[]) {
+  const onSale = plans.filter((p) => p.state === "available").sort((a, b) => a.sortOrder - b.sortOrder);
+  return onSale.flatMap((next, i) => {
+    const previous = onSale[i - 1];
+    // Zero is the uncapped sentinel. An uncapped plan can’t be a drop.
+    return previous && next.replyLimit > 0 && (previous.replyLimit === 0 || previous.replyLimit > next.replyLimit)
+      ? [{ previous, next }] : [];
+  });
+}
+
+/** Qualify the old preset text without modifying saved plan rows or changing connection rights. */
+function qualifyPlatformLine(line: string) {
+  return line.replace(/^Any (\d+) platforms\b/i, "Up to $1 supported platforms")
+    .replace(/^Every platform\b/i, "Every supported platform")
+    .replace(/\bon every platform\b/i, "on each supported platform");
+}
 
 /** R1440: the agent's card line, from the plan's own allowances. null = the agent isn't on the plan. */
 export function agentLine(p: Partial<Pick<PublicPlan, "agentRuns" | "agentReplies" | "perks">>): string | null {
@@ -118,7 +139,11 @@ export const keywordLine = (p: Pick<CardPlan, "keywordReplies">): string | null 
  */
 export function planFeatures(p: CardPlan): string[] {
   const extra = [agentLine(p), keywordLine(p)].filter((x): x is string => !!x);
-  const lines = withAccounts(p.features.filter((f) => !/\boutlly agent\b/i.test(f) && !/\bkeyword (auto-?)?repl/i.test(f)), p.accountLimit ?? 0);
+  const features = p.features
+    .filter((f) => !/\boutlly agent\b/i.test(f) && !/\bkeyword (auto-?)?repl/i.test(f))
+    .map((f) => p.replyLimit !== undefined && /^(?:(?:up to )?\d+|unlimited) inbox repl(?:y|ies)(?: (?:a|per) week|\/week)?$/i.test(f.trim())
+      ? (p.replyLimit === 0 ? "No weekly cap on inbox replies" : inboxReplyLimitLine(p.replyLimit)) : qualifyPlatformLine(f));
+  const lines = withAccounts([...new Set(features)], p.accountLimit ?? 0);
   if (!extra.length) return lines;
   const at = Math.min(lines.length, CARD_FEATURES - extra.length);
   return [...lines.slice(0, at), ...extra, ...lines.slice(at)];

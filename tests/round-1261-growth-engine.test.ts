@@ -44,7 +44,7 @@ describe("R1261 accuracy", () => {
     const tags = (html.slice(0, html.indexOf("ge-stage")).match(/class="lt-soon[^"]*">Coming soon</g) ?? []).length; // R1278: before the lg stage copy
     expect(tags).toBe(soon.length);
     const adapt = GROWTH_BLOCKS.find((b) => b.id === "adapt")!;
-    expect(adapt.bullets.find((x) => x.label === "Text posts")?.note).toBe("X, Threads, Facebook and LinkedIn");
+    expect(adapt.bullets.find((x) => x.label === "Text posts")?.note).toBe("X and LinkedIn, plus Threads and Facebook where access allows"); // R1469
   });
   test("photos and carousels go everywhere but YouTube (R1408); text posts go to X, Threads, Facebook and LinkedIn (R1425)", () => {
     expect(supportsFormat("instagram", "photo")).toBe(true);

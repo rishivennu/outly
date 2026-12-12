@@ -1,0 +1,7 @@
+{
+  "required": ["User", "Post", "Setting"],
+  "rows": { "User": 3, "Post": 4, "Setting": 3 },
+  "newest": { "User": "2026-12-10 07:05:00", "Post": "2026-12-11 21:00:00" },
+  "md5": { "User": "12ded2e777c1809846b997248da2c410", "Post": "fa58ba8ed20a0fcaa4edc5087adeb9f4" },
+  "heartbeatKeyDate": "2026-12-01"
+}

@@ -513,9 +513,9 @@ export function MarketingNav() {
           )}
         </div>
         <div className="mnav-card mnav-card-mid">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] opacity-75">One upload, six destinations</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] opacity-75">One upload, multiple destinations</p>
           <p className="mt-1.5 font-display text-[21px] font-semibold leading-tight tracking-tight">
-            {hidden.has("demo") ? "Post once, everywhere" : "See it in 60 seconds"}
+            {hidden.has("demo") ? "Publish from one place" : "See it in 60 seconds"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {!hidden.has("demo") && (

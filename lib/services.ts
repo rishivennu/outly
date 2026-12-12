@@ -389,11 +389,26 @@ export async function retryTarget(userId: string, targetId: string) {
   // Keep the platform-side upload (and the publish marker) unless the media itself was the problem, so a retry
   // resumes/reconciles instead of creating a second copy.
   const restart = t.errorCode === "MEDIA_REJECTED" || t.socialAccountId !== acct.id;
-  await db.postTarget.update({
-    where: { id: t.id },
-    data: { platformStatus: "queued", socialAccountId: acct.id, errorCode: null, errorMessage: null, attempts: 0, ...(restart ? { uploadRef: null, publishRequestedAt: null } : {}) },
+  // R1471: claim failed -> queued atomically. Two Retry presses that land together both read "failed"; only one
+  // may queue it, else two jobs publish at once on a concurrent worker and the platform gets two posts.
+  const stamp = new Date();
+  const won = await db.postTarget.updateMany({
+    where: { id: t.id, platformStatus: "failed" },
+    data: { platformStatus: "queued", socialAccountId: acct.id, errorCode: null, errorMessage: null, attempts: 0, updatedAt: stamp, ...(restart ? { uploadRef: null, publishRequestedAt: null } : {}) },
   });
+  if (won.count !== 1) throw new HttpError(409, "Nothing to retry here.");
+  try {
+    // Retries run without simulated faults so the recovery path can be rehearsed end to end.
+    await enqueue("SOCIAL_UPLOAD", { targetId: t.id, platform: t.platform as Platform, simulate: "smooth" }, { jobId: `retry-${t.id}-${stamp.getTime()}` });
+  } catch (err) {
+    // Not queued: put the destination back as it was, so it shows failed and Retry works again. Only while it is
+    // still this claim's untouched "queued"; if this write fails too, the sweeper requeues the stale "queued" one.
+    await db.postTarget.updateMany({
+      where: { id: t.id, platformStatus: "queued", updatedAt: stamp },
+      data: { platformStatus: "failed", socialAccountId: t.socialAccountId, errorCode: t.errorCode, errorMessage: t.errorMessage, attempts: t.attempts, uploadRef: t.uploadRef, publishRequestedAt: t.publishRequestedAt },
+    });
+    throw err;
+  }
+  // After the enqueue, so a failed enqueue never moved the post; the worker syncs it again as it goes.
   await syncPost(t.postId);
-  // Retries run without simulated faults so the recovery path can be rehearsed end to end.
-  await enqueue("SOCIAL_UPLOAD", { targetId: t.id, platform: t.platform as Platform, simulate: "smooth" });
 }

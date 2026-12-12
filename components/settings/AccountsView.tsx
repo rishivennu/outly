@@ -21,6 +21,7 @@ import type { AccountView } from "@/lib/services";
 import type { ChoiceView } from "@/lib/connect-choice";
 import { connectHref, SWITCH_HELP } from "@/lib/social/switch-help";
 import { REVOCABLE_PLATFORMS } from "@/lib/social/revocable";
+import type { PlatformAvailability } from "@/lib/marketing/product";
 import { ConnectChoiceDialog, SwitchGuideDialog } from "./ConnectChoiceDialog";
 import { CredentialConnect } from "./CredentialConnect";
 import { AccountAvatar } from "./AccountAvatar";
@@ -38,13 +39,13 @@ const RIM: Record<Platform, string> = { instagram: "330 90% 66%", youtube: "2 95
 const STATE_ICON: Record<"connected" | "needs_reconnect" | "disconnected", IconName> = { connected: "connected", needs_reconnect: "reconnect", disconnected: "disconnected" };
 
 const BLURB: Record<Platform, string> = {
-  instagram: "Reels, with captions and hashtags that travel.",
-  youtube: "Shorts, with titles people actually search for.",
-  x: "Video posts, short and sharp.",
-  tiktok: "Vertical videos, straight to your profile.",
-  threads: "Video posts with room to talk.",
-  facebook: "Reels on your Facebook Page.",
-  linkedin: "Native video posts for your network.",
+  instagram: "Connect an Instagram Business or Creator account.",
+  youtube: "Connect a YouTube channel to publish Shorts.",
+  x: "Publish text, photos or video.",
+  tiktok: "Vertical video publishing requires platform approval.",
+  threads: "Connect a Threads profile.",
+  facebook: "Connect a Facebook Page you manage. Personal profiles aren’t supported.",
+  linkedin: "Connect your personal LinkedIn profile.",
   bluesky: "Posts up to 300 characters, with photos or video.",
   telegram: "Posts straight to your Telegram channel.",
 };
@@ -75,7 +76,7 @@ const ERRORS: Record<string, (name: string) => string> = {
   yt_scopes: () => "Google connected, but the YouTube boxes were left unticked, so Outlly can't post. Connect again and tick the YouTube permissions.",
 };
 
-export function AccountsView({ initial, previous: initialPrevious = [], setup, accountLimit = 0, brands = 0, platformLimit = 0, linkedinPages = false }: { initial: AccountView[]; previous?: PreviousAccount[]; setup: ConnectSetup; accountLimit?: number; brands?: number; platformLimit?: number; linkedinPages?: boolean }) {
+export function AccountsView({ initial, previous: initialPrevious = [], setup, accountLimit = 0, brands = 0, platformLimit = 0, linkedinPages = false, linkedinPagesNote, xPublishing = true, availability }: { initial: AccountView[]; previous?: PreviousAccount[]; setup: ConnectSetup; accountLimit?: number; brands?: number; platformLimit?: number; linkedinPages?: boolean; linkedinPagesNote: string; xPublishing?: boolean; availability: Record<Platform, PlatformAvailability> }) {
   const [accounts, setAccounts] = useState(initial);
   const [previous, setPrevious] = useState(initialPrevious);
   // 1095: the question after a sign-in that found a known account (or one that would replace the current one).
@@ -84,8 +85,8 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
   // "Use a different account" on a platform with no account picker: say how first, then go.
   const [guide, setGuide] = useState<{ platform: Platform; href: string } | null>(null);
   // 1037: a plan with an account limit (Pro Multi-Account Manager) keeps several accounts per platform.
-  const multi = accountLimit > 0;
-  const room = multi && accounts.length < accountLimit;
+  const multi = accountLimit > 0 || brands > 1;
+  const room = multi && (accountLimit === 0 || accounts.length < accountLimit);
   const [confirm, setConfirm] = useState<{ platform: Platform; id?: string; name: string } | null>(null);
   const toast = useToast();
   const router = useRouter();
@@ -206,9 +207,9 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       <h1 className="display st-title max-w-3xl">Where should we send your content?</h1>
       <p className="mt-4 max-w-xl text-muted-foreground">
         {formPlatforms.length ? (
-          `You sign in on each platform's own page, so we never see your password. ${names(formPlatforms)} ${formPlatforms.length === 1 ? "works" : "work"} the other way round: you paste a key you made for Outlly and can revoke any time, never your password. Posts here go live for real.`
+          `You sign in on each platform's own page, so we never see your password. ${names(formPlatforms)} ${formPlatforms.length === 1 ? "works" : "work"} the other way round: you paste a key you made for Outlly and can revoke any time, never your password. Practice accounts do not publish to the platform.`
         ) : (
-          <>You sign in on each platform&apos;s own page, so we never see your password. Posts here go live for real.</>
+          <>You sign in on each platform&apos;s own page, so we never see your password. Practice accounts do not publish to the platform.</>
         )}
       </p>
       {multi && (
@@ -218,7 +219,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       )}
       {platformLimit > 0 && (
         <p className="mt-3 text-sm font-medium" aria-live="polite">
-          {`Your plan connects any ${platformLimit} platforms. ${new Set(accounts.filter((a) => a.status !== "disconnected").map((a) => a.platform)).size} in use.`}
+          {`Your plan connects up to ${platformLimit} supported ${platformLimit === 1 ? "platform" : "platforms"}. ${new Set(accounts.filter((a) => a.status !== "disconnected").map((a) => a.platform)).size} in use.`}
         </p>
       )}
 
@@ -238,6 +239,10 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
           const list = accounts.filter((x) => x.platform === p);
           const a = list.find((x) => x.status === "connected") ?? list[0];
           const ok = a?.status === "connected";
+          const platformAccess = availability[p];
+          const roomHere = room && (brands === 0 || list.length < brands);
+          const slotMessage = !room ? `All ${accountLimit} account slots are in use.` : `Your plan allows ${brands} ${brands === 1 ? "account" : "accounts"} on this platform.`;
+          const tokenReconnect = list.some((x) => x.status === "needs_reconnect");
           return (
             <motion.li key={p} id={p} data-guide={i === 0 ? "acct-first" : undefined} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }} {...tilt} className={cn("glass relative flex flex-col overflow-hidden rounded-[32px] p-6 md:max-lg:p-5", ok && "neon-rim")} style={{ ["--halo" as string]: PLATFORM_HALO[p], ["--rim" as string]: RIM[p] }}>
               <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full opacity-20 blur-3xl" style={{ background: PLATFORM_HALO[p] }} aria-hidden="true" />
@@ -248,7 +253,11 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                 <div className="min-w-0">
                   <h2 className="text-2xl font-semibold tracking-tight">{PLATFORM_META[p].name}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">{BLURB[p]}</p>
-                  {p === "linkedin" && !linkedinPages && <p className="mt-1 text-xs text-muted-foreground">Connects your personal profile. Company pages are coming soon.</p>}
+                  {p === "linkedin" && !linkedinPages && <p className="mt-1 text-xs text-muted-foreground">{linkedinPagesNote}</p>}
+                  {p === "x" && !xPublishing && <p className="mt-1 text-xs text-muted-foreground">X publishing isn’t on your current plan.</p>}
+                  {(platformAccess.status === "limited" || platformAccess.status === "rolling-out") && (
+                    <p className="mt-1 text-xs text-muted-foreground">{platformAccess.note}</p>
+                  )}
                 </div>
                 <Icon3D name={STATE_ICON[ok ? "connected" : a ? "needs_reconnect" : "disconnected"]} size={52} className="shrink-0" />
               </div>
@@ -269,7 +278,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                             </p>
                             <p className={cn("flex items-center gap-1 text-xs", xok ? "text-success-ink" : "text-warning-ink")}>
                               {xok ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />}
-                              {xok ? "Ready to publish" : `${PLATFORM_META[p].name} needs you to reconnect.`}
+                              {xok ? (x.mock ? "Practice account" : p === "x" && !xPublishing ? "Connected" : "Ready to publish") : `${PLATFORM_META[p].name} needs you to reconnect.`}
                             </p>
                           </div>
                           {!xok && setup[p].oauth && list.length > 1 && (
@@ -288,7 +297,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                   </ul>
                 )}
                 {multi && ok && setup[p].oauth && (
-                  room ? (
+                  roomHere ? (
                     <p className="mt-3 text-sm">
                       <button type="button" onClick={() => startDifferent(p)} className="inline-flex min-h-11 items-center gap-1 font-medium underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                         Add another {PLATFORM_META[p].name} account <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -296,7 +305,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                       <span className="block text-xs text-muted-foreground">{SWITCH_HELP[p].how}</span>
                     </p>
                   ) : (
-                    <p className="mt-3 text-xs text-muted-foreground">All {accountLimit} account slots are in use.</p>
+                    <p className="mt-3 text-xs text-muted-foreground">{slotMessage}</p>
                   )
                 )}
               </div>
@@ -326,7 +335,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                     <p className="relative mt-4 flex gap-2 rounded-2xl bg-secondary/40 px-4 py-3 text-sm text-muted-foreground">
                       <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>
-                        {PLATFORM_META[p].name} isn&apos;t switched on yet. An admin adds its app keys in Admin &gt; Social platforms, and it goes live right away.
+                        {PLATFORM_META[p].name} connections are unavailable here.
                       </span>
                     </p>
                   )}
@@ -369,13 +378,17 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                   }}
                 />
               )}
-              {setup[p].token && !ok && <TokenConnect defaultOpen={!setup[p].oauth} onConnected={(acc) => {
+              {setup[p].token && (!ok || (multi && !setup[p].oauth && (roomHere || tokenReconnect))) && <TokenConnect
+                    defaultOpen={!setup[p].oauth && !ok}
+                    label={ok ? (roomHere ? "Add another Instagram account with a token" : "Reconnect with an access token") : undefined}
+                    onConnected={(acc) => {
                     setAccounts((all) => (multi ? [...all.filter((x) => x.id !== acc.id), acc] : [...all.filter((x) => x.platform !== p), acc]));
                     setPrevious((pv) => pv.filter((x) => x.id !== acc.id));
+                    router.refresh();
                   }} />}
 
               <div className="mt-6 flex flex-wrap gap-2">
-                {setup[p].form && (!ok || !multi || room) && (
+                {setup[p].form && (!ok || !multi || roomHere) && (
                   <Button
                     variant={ok ? "ghost" : a ? "primary" : "lime"}
                     className={ok ? undefined : "flex-1"}
@@ -425,7 +438,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                   </Button>
                 )}
                 {a && list.length === 1 && (
-                  <Button variant="ghost" onClick={() => setConfirm({ platform: p, name: PLATFORM_META[p].name })}>
+                  <Button variant="ghost" onClick={() => setConfirm({ platform: p, id: a.id, name: PLATFORM_META[p].name })}>
                     <Unplug className="h-4 w-4" /> Disconnect
                   </Button>
                 )}
@@ -465,12 +478,12 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
       {soon.length > 0 && (
         <section className="mt-12" aria-labelledby="soon">
           <h2 id="soon" className="eyebrow mb-4">
-            Coming next
+            Connections not available here
           </h2>
           <ul className="flex flex-wrap gap-2">
             {soon.map((p) => (
               <li key={p} className="inline-flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-4 text-sm text-muted-foreground hairline">
-                <PlatformOrb platform={p} size={26} /> {PLATFORM_META[p].name}
+                <PlatformOrb platform={p} size={26} /> {PLATFORM_META[p].name}<span className="text-xs">· {availability[p].status === "supported" ? "Unavailable here" : availability[p].label}</span>
               </li>
             ))}
           </ul>
@@ -481,7 +494,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
 }
 
 /** Paste a long-lived Instagram token from the Meta app dashboard. The token is sent once and stored encrypted. */
-function TokenConnect({ onConnected, defaultOpen }: { onConnected: (a: AccountView) => void; defaultOpen?: boolean }) {
+function TokenConnect({ onConnected, defaultOpen, label }: { onConnected: (a: AccountView) => void; defaultOpen?: boolean; label?: string }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -504,7 +517,7 @@ function TokenConnect({ onConnected, defaultOpen }: { onConnected: (a: AccountVi
   return (
     <details open={defaultOpen} className="group relative mt-4 rounded-2xl bg-secondary/40 px-4 py-3 text-sm">
       <summary className="flex min-h-[28px] cursor-pointer list-none items-center gap-2 text-muted-foreground hover:text-foreground">
-        <KeyRound className="h-4 w-4" aria-hidden="true" /> {defaultOpen ? "Connect with an access token" : "Have an access token?"}
+        <KeyRound className="h-4 w-4" aria-hidden="true" /> {label ?? (defaultOpen ? "Connect with an access token" : "Have an access token?")}
       </summary>
       <form onSubmit={submit} className="mt-3 space-y-2">
         <label htmlFor="ig-token" className="text-xs text-muted-foreground">

@@ -209,24 +209,29 @@ describe("/llms.txt and /llms-full.txt", () => {
   test("platforms by status: the supported ones are named as supported, the rest never are", () => {
     expect(product.platformsLine(CORE3).startsWith("Supported for publishing: Instagram, YouTube and X.")).toBe(true);
     const seven = product.platformsLine(ALL7);
-    // R1374: the owner confirmed Threads, Facebook and LinkedIn (12-04); TikTok still waits on TikTok.
-    expect(seven.startsWith("Supported for publishing: Instagram, YouTube, X, Threads, Facebook and LinkedIn.")).toBe(true);
+    // R1469: LinkedIn is confirmed; Threads and Facebook are limited while Meta reviews; TikTok still waits on TikTok.
+    expect(seven.startsWith("Supported for publishing: Instagram, YouTube, X and LinkedIn.")).toBe(true);
     expect(seven).toMatch(/TikTok/);
     expect(seven.split(".")[0]).not.toMatch(/TikTok/);
     expect(product.integrationStatus("tiktok" as never, ALL7)).toBe("rolling-out");
     expect(product.integrationStatus("tiktok" as never, CORE3)).toBe("not-open");
     expect(product.integrationStatus("tiktok" as never, ALL7, ["tiktok"] as never)).toBe("supported");
     expect(product.integrationStatus("x" as never, [])).toBe("supported");
-    expect(product.CONFIRMED_EXTRA).toEqual(["threads", "facebook", "linkedin"]);
+    expect(product.CONFIRMED_EXTRA).toEqual(["linkedin"]);
   });
   test("the home page, the help assistant and the trust count call a platform live by the same rule as the pages", () => {
     // Saved app keys alone do not make a platform live in public: only the supported ones count.
-    expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "threads", "facebook", "linkedin"] as never); // R1374
+    expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "linkedin"] as never); // R1469
     expect(product.publicLive(ALL7 as never, ["tiktok"] as never)).toContain("tiktok");
     expect(product.publicLive([] as never)).toEqual([]);
-    for (const f of ["components/marketing/Platforms.tsx", "components/marketing/LogoTicker.tsx"]) expect(read(f)).toContain("const live = forced ?? publicLive(await liveNow());");
+    expect(read("components/marketing/Platforms.tsx")).toContain("const live = forced ?? publicLive(await liveNow());");
+    const ticker = read("components/marketing/LogoTicker.tsx");
+    expect(ticker).toContain("const keyed = configured ?? await liveNow();");
+    expect(ticker).toContain("const live = publicLive(keyed);");
+    expect(ticker).toContain("platformAvailability(p, keyed).label");
     const home = read("app/(marketing)/page.tsx");
-    expect(home).toContain("liveNow().then((l) => publicLive(l))");
+    expect(home).toContain("const live = publicLive(keyed);");
+    expect(home).toContain("<LogoTicker configured={keyed} />");
     expect(home).toContain('<Platforms showCompare={on("compare")} live={live} />');
     expect(read("lib/support/knowledge.ts")).toContain("const live = publicLive(keyed);");
     expect(read("lib/marketing/trust-stats.ts")).toContain("platforms: publicLive(live).length");

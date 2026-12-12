@@ -16,11 +16,11 @@ import { siteUrl } from "@/lib/site-url";
  */
 
 const TITLE = "How-to guides";
-const LEAD = "Short, step-by-step answers to the things creators search for: scheduling Reels and Shorts, posting to every platform at once, AI captions, one inbox for comments and planning a week of content.";
+const LEAD = "Short, step-by-step answers to the things creators search for: scheduling Reels and Shorts, posting to several platforms at once, AI captions, one inbox for comments and planning a week of content.";
 
 export const metadata: Metadata = {
   title: TITLE,
-  description: "Step-by-step guides for creators: schedule Reels and Shorts, post to six platforms at once, write AI captions and plan a week of content.", // 50-160 characters (tests/round-1355)
+  description: "Step-by-step guides for creators: schedule Reels and Shorts, post to several platforms at once, write AI captions and plan a week of content.", // 50-160 characters (tests/round-1355)
   keywords: GUIDES.flatMap((g) => g.searches.slice(0, 2)),
   alternates: { canonical: "/guides" },
   openGraph: { title: `${TITLE} · Outlly`, description: LEAD, url: "/guides", type: "website", siteName: "Outlly", images: [ogImage("/guides")] },

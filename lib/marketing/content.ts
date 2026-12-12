@@ -1,12 +1,13 @@
 /**
  * Landing-page copy, kept out of the components so claims are easy to audit in one place.
  * Rule for this file: nothing aspirational stated as shipped. The supported destinations are Instagram Reels,
- * YouTube Shorts, X, Threads, Facebook Pages and LinkedIn (R1374). TikTok is built and waits on TikTok's approval of
- * the Outlly app, so it is only ever described as waiting.
+ * YouTube Shorts, X and LinkedIn (R1469). Threads and Facebook Pages publish but are named with "access may be
+ * limited" while Meta's review is open. TikTok is built and waits on TikTok's approval of the Outlly app, so it is
+ * only ever described as waiting.
  */
 import type { Platform } from "@/lib/domain";
 import type { IconName } from "@/components/brand/Icon3D";
-import { PRODUCT_QA, TAGLINE } from "./product";
+import { ACCESS_LIMITED_LINE, CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE, PRODUCT_QA, TAGLINE, TIKTOK_PENDING } from "./product";
 
 export const HERO = {
   // R1367: the positioning line (lib/marketing/product.ts TAGLINE), so the first words a visitor and a crawler read
@@ -55,8 +56,8 @@ export interface Feature {
 
 export const FEATURES: Feature[] = [
   {
-    title: "One upload, six destinations",
-    body: "Instagram Reels, YouTube Shorts, X, Threads, Facebook and LinkedIn share a single source file. No re-exporting, no re-uploading, no extra copy of the same video on your desktop.",
+    title: "One upload, every place you post",
+    body: "Instagram Reels, YouTube Shorts, X and LinkedIn share a single source file, and so do Threads and Facebook where Meta's review allows. No re-exporting, no re-uploading, no extra copy of the same video on your desktop.",
     icon: "content-queue",
   },
   {
@@ -191,13 +192,13 @@ export const GROWTH_BLOCKS: GrowthBlock[] = [
     id: "adapt",
     name: "Smart Content Adaptation",
     title: "One idea. Multiple ways to connect.",
-    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts go to Instagram, Threads, Facebook, LinkedIn and X.",
+    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts go to Instagram, LinkedIn and X, and to Threads and Facebook where access allows.",
     icon: "auto-format",
     bullets: [
       { label: "Video adaptations" },
       { label: "Image posts", note: "Every platform but YouTube" },
       { label: "Carousel content", note: "Every platform but YouTube" },
-      { label: "Text posts", note: "X, Threads, Facebook and LinkedIn" },
+      { label: "Text posts", note: "X and LinkedIn, plus Threads and Facebook where access allows" },
       { label: "Platform-specific variations" },
     ],
   },
@@ -219,9 +220,9 @@ export const GROWTH_BLOCKS: GrowthBlock[] = [
 export const DIFFERENTIATION = {
   eyebrow: "Why it feels different",
   title: "Built around one video, not around a dashboard.",
-  body: "Social media suites are built for teams managing many brands across a dozen networks. Outlly is built for the creator with one video and six places to put it. That is a different shape of problem, so it gets a different shape of tool. Not a better one for everybody.",
+  body: "Social media suites are built for teams managing many brands across a dozen networks. Outlly is built for the creator with one video and several places to put it. That is a different shape of problem, so it gets a different shape of tool. Not a better one for everybody.",
   points: [
-    { title: "Less repetitive work", body: "The same video, caption and schedule are entered once, not six times.", icon: "auto-format" as IconName },
+    { title: "Less repetitive work", body: "The same video, caption and schedule are entered once, not once per platform.", icon: "auto-format" as IconName },
     { title: "AI that assists, not decides", body: "Drafts arrive filled in and editable. Nothing publishes with words you have not read.", icon: "generate-ideas" as IconName },
     { title: "One media library", body: "Your source files live in one place, linked to every post made from them.", icon: "gallery" as IconName },
     { title: "Transparent status", body: "Per-destination state and the real platform error, instead of a single green tick.", icon: "connected" as IconName },
@@ -278,7 +279,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Threads",
     format: "Posts",
     blurb: "A conversational post with the video attached, written to start replies.",
-    needs: "Needs a Threads profile. You sign in on Threads itself.",
+    needs: "Needs a Threads profile. You sign in on Threads itself. Access may be limited while Meta reviews the Outlly app.",
     specs: ["Video attached", "500-char post", "Up to 5 minutes"],
   },
   {
@@ -286,7 +287,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Facebook",
     format: "Reels",
     blurb: "Published as a Reel on the Facebook Page you manage, with its own description.",
-    needs: "Needs a Facebook Page you manage. You sign in with Facebook and pick the Page.",
+    needs: "Needs a Facebook Page you manage. You sign in with Facebook and pick the Page. Access may be limited while Meta reviews the Outlly app.",
     specs: ["9:16 vertical", "Up to 90 seconds", "Pages only"],
   },
   {
@@ -294,7 +295,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "LinkedIn",
     format: "Video posts",
     blurb: "A native video post that leads with the lesson, for your professional network.",
-    needs: "Needs a LinkedIn account. Posts go out from your personal profile; company Pages are not supported yet.",
+    needs: `Needs a LinkedIn account. Posts go out from your personal profile. ${LINKEDIN_PAGES_NOTE}`,
     specs: ["Video attached", "3,000-char post", "Up to 10 minutes"],
   },
 ];
@@ -324,7 +325,9 @@ export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a l
  */
 /** R1374: the R1367 wording of PUBLISH_FAQ_A, kept so lib/support/faq.ts can move saved help-centre rows on. */
 export const PUBLISH_FAQ_A_1367 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts and X are supported today. Other platforms open as each one approves the Outlly app, and the integrations page shows what is open.";
-export const PUBLISH_FAQ_A = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn are supported today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.";
+/** R1469: the R1374 wording of PUBLISH_FAQ_A, kept so lib/support/faq.ts can move saved help-centre rows on. */
+export const PUBLISH_FAQ_A_1374 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn are supported today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.";
+export const PUBLISH_FAQ_A = `It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. ${CORE_DESTINATIONS} are supported today. ${ACCESS_LIMITED_LINE} ${TIKTOK_PENDING.replace(/\.$/, "")}, and the integrations page shows what is open.`;
 export const INSTAGRAM_FAQ_A = "A professional Instagram account: Business or Creator. Switching is free in Instagram's settings. You connect it by signing in with Instagram, and no Facebook Page is needed. Meta's API does not publish to personal profiles, so a personal account cannot be a destination.";
 /** R1425: the wording before text posts, kept so lib/support/faq.ts can move saved help-centre rows on. */
 export const X_FAQ_A_1374 = "X is on paid plans, with a monthly number of X posts that the pricing page shows for each plan. You connect by signing in with X. A post to X carries a video of up to 140 seconds or up to 4 photos, and X gives Outlly no post numbers, so X posts show no analytics.";
@@ -373,7 +376,7 @@ export const PRICING_NOTE = "Outlly is free to use right now. Paid plans are not
 export const PRICING_PAID_NOTE = "Start on Free and upgrade when you need more. Your first payment comes with a 30-day money-back guarantee you claim yourself from Billing, and nothing renews unless you switch auto-renew on in Billing. Invoices land in your inbox the moment you pay.";
 
 export const FINAL_CTA = {
-  title: "One video. Six destinations. One afternoon back.",
+  title: "One video. Every channel. One afternoon back.",
   body: "Start with a single upload and see the whole flow (library, AI drafts, schedule, statuses) before you connect a thing.",
 } as const;
 

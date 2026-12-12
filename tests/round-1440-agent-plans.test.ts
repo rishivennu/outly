@@ -20,7 +20,7 @@ const read = (p: string) => readFileSync(join(import.meta.dir, "..", p), "utf8")
 const DAY = 86_400_000;
 
 describe("R1440 pricing cards", () => {
-  const five = ["Every platform, 1 brand", "45 posts a month, 15 to X", "Clips from 60 min", "AI captions on 25 videos", "5 GB of storage"];
+  const five = ["Every supported platform, 1 brand", "45 posts a month, 15 to X", "Clips from 60 min", "AI captions on 25 videos", "5 GB of storage"];
 
   test("a card shows seven lines, and the agent line comes from the plan's allowance", () => {
     expect(CARD_FEATURES).toBe(7); // R1455b: 6 -> 7, so the keyword auto-replies line fits next to the agent line
