@@ -1,4 +1,4 @@
-import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessagesSquare, Plus, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, MessagesSquare, Plus, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 
 /**
  * Navigation data shared by the classic sidebar, the pulse rail (1100), the phone tab bar and the account
@@ -18,22 +18,34 @@ export const MAIN: NavItem[] = [
   { href: "/intelligence", label: "Intelligence", icon: Sparkles },
   { href: "/profile-review", label: "Profile Review", icon: Activity },
   { href: "/inbox", label: "Inbox", icon: MessagesSquare },
+  // R1464: keyword auto-replies, out from under Agent into a section of their own, next to the comments they answer.
+  // Shown only once they are open on Outlly (or to a super admin trying them): see studioItems.
+  { href: "/auto-replies", label: "Auto-replies", icon: MessageSquareReply },
   { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
   // R1410: the Agent prepares, schedules and answers on the creator's behalf, with approvals, so it sits after them.
   { href: "/agent", label: "Agent", icon: Bot },
 ];
 
-/** The sidebar's Workspace group. Teammates never see the owner's accounts or billing. */
+/** Sections that show only while a switch is on (FeaturesProvider). */
+export type NavGates = { autoReplies: boolean };
+
+/** MAIN as this studio sees it: R1464 Auto-replies only once they are open (the page itself still answers by link). */
+export function studioItems(gates: NavGates): NavItem[] {
+  return MAIN.filter((m) => m.href !== "/auto-replies" || gates.autoReplies);
+}
+
+/**
+ * The sidebar's Workspace group. Teammates never see the owner's accounts. R1464: Billing, My Partnerships and Help
+ * centre left it for the account menu (under the profile picture), where they already were, so the rail's list is
+ * three rows shorter and reaches its end with less scrolling.
+ */
 export function workspaceItems(teammate: boolean): NavItem[] {
   return [
     ...(teammate ? [] : [
       { href: "/accounts", label: "Connected accounts", icon: Link2 },
       // R1457: the creator's public page at /@handle.
       { href: "/link-in-bio", label: "Link in bio", icon: AtSign },
-      { href: "/billing", label: "Billing", icon: CreditCard },
     ]),
-    { href: "/dashboard/partnerships", label: "My Partnerships", icon: Handshake },
-    { href: "/support", label: "Help centre", icon: LifeBuoy },
     { href: "/settings", label: "Settings", icon: Settings },
   ];
 }
@@ -59,7 +71,7 @@ export function accountItems(teammate: boolean): { account: NavItem[]; more: (Na
 }
 
 /** Animated-icon names for the pulse shell (1080), by route. */
-export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "content", "/profile-review": "review", "/inbox": "inbox", "/approvals": "approvals", "/agent": "posts", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
+export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "content", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
 
 export const TOUR: Record<string, string> = { "/home": "home", "/billing": "billing", "/support": "support", "/settings": "settings", "/create": "new-post", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/inbox": "inbox", "/approvals": "approvals", "/accounts": "accounts" };
 
@@ -76,7 +88,7 @@ export function isActive(path: string | null, href: string) {
  */
 const TITLES: [string, string][] = [
   ["/home", "Home"], ["/create", "Create"], ["/content", "Content"], ["/calendar", "Calendar"], ["/analytics", "Analytics"], ["/intelligence", "Intelligence"], ["/clipper", "Clipper"], ["/profile-review", "Profile Review"],
-  ["/inbox", "Inbox"], ["/approvals", "Approvals"], ["/agent", "Agent"], ["/accounts", "Accounts"], ["/billing", "Billing"], ["/support", "Help"], ["/dashboard", "Partnerships"],
+  ["/inbox", "Inbox"], ["/auto-replies", "Auto-replies"], ["/approvals", "Approvals"], ["/agent", "Agent"], ["/link-in-bio", "Link in bio"], ["/accounts", "Accounts"], ["/billing", "Billing"], ["/support", "Help"], ["/dashboard", "Partnerships"],
   ["/settings", "Settings"], ["/mascot", "Pip"],
 ];
 export function pageTitle(path: string | null) {

@@ -542,7 +542,8 @@ describe("R1446 wiring", () => {
     const deck = src("components/create/PlatformDeck.tsx");
     expect(deck).toContain("{threadChains && supportsThread(pl) && (");
     expect(src("components/create/FormatComposer.tsx")).toContain('{threadChains && on.includes("threads") && <div className="mt-3"><ThreadParts');
-    expect(src("app/(studio)/layout.tsx")).toContain("<FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling }}>");
+    // R1464 added the auto-replies gate to the same provider.
+    expect(src("app/(studio)/layout.tsx")).toContain("<FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies }}>");
     expect(src("app/admin/(panel)/platforms/page.tsx")).toContain("<Release3Card initial={r3} />");
     const parts = src("components/create/ThreadParts.tsx");
     expect(parts).not.toMatch(/<button/);

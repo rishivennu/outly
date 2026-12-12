@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, ArrowUpRight, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, Search, Settings, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUpRight, AtSign, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -10,7 +10,8 @@ import { WhoCard, menuKeys, useWho } from "./AccountMenu";
 import { InstallOutllyButton } from "@/components/pwa/InstallOutllyButton";
 import { useSignOut } from "./SignOutButton";
 import { openPalette } from "./CommandPalette";
-import { MAIN, TOUR, accountItems, isActive, type NavItem } from "./nav-items";
+import { MAIN, TOUR, accountItems, isActive, type NavGates, type NavItem } from "./nav-items";
+import { useFeatures } from "./Features";
 import { TAB_PAGES, hidesTabBar } from "@/lib/client/tab-bar";
 
 /**
@@ -18,8 +19,9 @@ import { TAB_PAGES, hidesTabBar } from "@/lib/client/tab-bar";
  * Phase 4: on a page that hides the tab bar (/create), the tab pages come first, so every page stays one tap away.
  * R1400: Intelligence and Profile Review are listed too (the sidebar has them; on phones they were only reachable
  * through links on Home and Create). The app's menu (DrawerItems.workspace) lists the same rows in the same order.
+ * R1464: Auto-replies once they are open (their own section now, as in the sidebar), and Link in bio for owners.
  */
-export function drawerItems(teammate: boolean, tabsHidden = false): NavItem[] {
+export function drawerItems(teammate: boolean, tabsHidden = false, gates: NavGates = { autoReplies: false }): NavItem[] {
   const tabs = tabsHidden ? TAB_PAGES.map((h) => MAIN.find((m) => m.href === h)!).filter(Boolean) : [];
   return [
     ...tabs,
@@ -27,8 +29,12 @@ export function drawerItems(teammate: boolean, tabsHidden = false): NavItem[] {
     { href: "/intelligence", label: "Intelligence", icon: Sparkles },
     { href: "/profile-review", label: "Profile Review", icon: Activity },
     { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
+    ...(gates.autoReplies ? [{ href: "/auto-replies", label: "Auto-replies", icon: MessageSquareReply }] : []),
     { href: "/agent", label: "Agent", icon: Bot },
-    ...(teammate ? [] : [{ href: "/accounts", label: "Connected accounts", icon: Link2 }]),
+    ...(teammate ? [] : [
+      { href: "/accounts", label: "Connected accounts", icon: Link2 },
+      { href: "/link-in-bio", label: "Link in bio", icon: AtSign },
+    ]),
     { href: "/settings", label: "Settings", icon: Settings },
   ];
 }
@@ -62,6 +68,7 @@ export function MobileDrawer({ className }: { className?: string }) {
   const [open, setOpen] = useState(false);
   const path = usePathname();
   const who = useWho();
+  const features = useFeatures();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -164,7 +171,7 @@ export function MobileDrawer({ className }: { className?: string }) {
                     <Search className={ICON} strokeWidth={1.9} aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">Search</span>
                   </button>
-                  {drawerItems(who.teammate, hidesTabBar(path)).map(link)}
+                  {drawerItems(who.teammate, hidesTabBar(path), features).map(link)}
                 </Section>
                 <Section id="dr-me" title="My account">{account.map(link)}</Section>
                 <InstallOutllyButton layout="menu" onPick={close} />

@@ -3960,10 +3960,27 @@ html:not(.dark) .rail-avatar { background: hsl(var(--card)); box-shadow: inset 0
 .rail-me:focus-visible { box-shadow: none; }
 .rail-me:focus-visible .rail-avatar { box-shadow: 0 0 0 2px var(--rail-bg), 0 0 0 4px hsl(var(--ring)); }
 .rail-bell { color: hsl(var(--foreground) / var(--nav-idle)); }
-/* 1103 theme: the cycle circle while collapsed, a "Theme" row with the three-way switch while open */
-.rail-theme { display: none; align-items: center; justify-content: space-between; gap: 4px; height: 44px; flex-shrink: 0; padding-left: 8px; font-size: 13px; font-weight: 500; color: hsl(var(--foreground) / var(--nav-idle)); white-space: nowrap; }
-html[data-rail="open"] .rail-theme { display: flex; }
-html[data-rail="open"] .rail-theme-cycle { display: none; }
+/* R1464: the footer's row of icons (notices, theme, dock style, log out). Icons only: collapsed, just the bell (the
+   rest are in the account menu); open, all four side by side in one 44px row instead of four stacked rows. */
+.rail-tools { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.rail-tools > .rail-row { display: none; }
+.rail-tools .rail-label { display: none; }
+html[data-rail="open"] .rail-tools { flex-direction: row; align-items: center; justify-content: space-between; }
+html[data-rail="open"] .rail-tools > .rail-row { display: flex; width: 44px; padding: 0; justify-content: center; }
+/* R1464: open, the top is two rows, not four: the logo with the collapse button beside it, then New post with Search
+   beside it. Both side buttons are 44px icons with a tooltip, as they are in the icons-only rail. */
+html[data-rail="open"] .rail-top { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 4px; }
+html[data-rail="open"] .rail-top > .rail-logo { margin-bottom: 0; }
+html[data-rail="open"] .rail-top > .rail-row:not(.rail-logo) { width: 44px; padding: 0; justify-content: center; }
+html[data-rail="open"] .rail-top > .rail-row:not(.rail-logo) .rail-label { display: none; }
+/* R1464: a window under 960 tall (most laptops) packs the section list a little tighter with a mouse, so the whole
+   list fits an open rail on a 1080p screen and far more of it shows on a short one. Touch keeps the 44px rows. */
+@media (max-height: 960px) and (pointer: fine) {
+  .rail-mid .rail-row { height: 40px; }
+  .rail-mid, .rail-mid .rail-group { gap: 2px; }
+  .rail-mid .rail-sep { margin: 8px 10px; }
+  .rail-bottom { padding-top: 12px; }
+}
 /* open and taller than the screen (zoom, short windows): the slim neutral scrollbar from 1064 shows. Collapsed it
    stays hidden, since a 72px rail has no room for one. */
 html[data-rail="open"] .rail-mid.nav-scroll { scrollbar-width: thin; }
@@ -3992,9 +4009,9 @@ html[data-rail="open"] .rail-mid.nav-scroll { scrollbar-width: thin; }
   .rail-row:not(:disabled):active { transform: scale(.96); }
   .rail-label { transition: opacity .16s ease, transform .34s var(--ease-liquid); }
   html[data-rail="open"] .rail-label { transition-delay: .07s; }
-  html[data-rail="open"] .rail-theme { animation: rail-theme-in .24s ease .1s backwards; }
+  html[data-rail="open"] .rail-tools > .rail-row { animation: rail-tools-in .24s ease .1s backwards; }
 }
-@keyframes rail-theme-in { from { opacity: 0; } }
+@keyframes rail-tools-in { from { opacity: 0; } }
 
 /* Rail tooltips: ink chip, slides out a few pixels from the icon. */
 .rail-tip {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Check, SlidersHorizontal } from "lucide-react";
+import { Check, PanelBottom, PanelLeft, SlidersHorizontal } from "lucide-react";
 import { DockItem } from "@/components/ui/motion/Dock";
 import { NAV_TILES, NavPreview } from "@/components/settings/NavStylePref";
 import { useToast } from "@/components/shared/Toast";
@@ -57,7 +57,9 @@ export function NavStyleSwitch({ variant, wrap }: { variant: "rail" | "dock"; wr
     if (!r) return;
     const w = Math.min(300, window.innerWidth - 24);
     if (variant === "rail") {
-      setPos({ left: Math.min(r.right + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
+      // R1464: beside the rail (the button now sits mid-row in the open rail's footer).
+      const edge = trigger()?.closest(".rail")?.getBoundingClientRect().right ?? r.right;
+      setPos({ left: Math.min(edge + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
     } else {
       // Over the dock, centred on the trigger and kept on screen; never covering the dock itself.
       const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12));
@@ -186,5 +188,79 @@ export function NavStyleSwitch({ variant, wrap }: { variant: "rail" | "dock"; wr
           document.body,
         )}
     </>
+  );
+}
+
+const STYLE_ICON: Record<NavStyle, typeof PanelLeft> = { sidebar: PanelLeft, dock: PanelBottom };
+
+/**
+ * R1464: the same choice as a small two-way switch, for the account menu (the rail shows its icon only while open, so
+ * the menu is where it is while the rail is icons only). Arrow keys move between the two, as in the theme switch.
+ * Renders nothing when the admin set the style for everyone.
+ */
+export function DockStyleToggle() {
+  const { style, canSwitch, busy, set } = useNavStyle();
+  const toast = useToast();
+  const group = useRef<HTMLDivElement>(null);
+  if (!canSwitch) return null;
+  const pick = async (next: NavStyle) => {
+    if (busy || next === style) return;
+    // The frame swaps (and this menu with it); the new frame's dock style button takes the focus.
+    refocus = true;
+    try {
+      await set(next, "switcher");
+    } catch (e) {
+      refocus = false;
+      toast(e instanceof ApiError ? e.message : "Couldn't change it. Check your connection and try again.", "error");
+    }
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = NAV_TILES.findIndex((t) => t.id === style);
+    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: NAV_TILES.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const n = NAV_TILES[(to + NAV_TILES.length) % NAV_TILES.length]!;
+    group.current?.querySelector<HTMLElement>(`[data-v="${n.id}"]`)?.focus();
+    void pick(n.id);
+  };
+  return (
+    <div ref={group} role="radiogroup" aria-label="Dock style" onKeyDown={onKeyDown} className="inline-flex items-center gap-0.5 rounded-full bg-secondary/60 p-1">
+      {NAV_TILES.map((t) => {
+        const on = style === t.id;
+        const Icon = STYLE_ICON[t.id];
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            data-v={t.id}
+            tabIndex={on ? 0 : -1}
+            aria-checked={on}
+            aria-label={t.name}
+            title={t.name}
+            disabled={busy}
+            onClick={() => void pick(t.id)}
+            className={cn(
+              "relative inline-flex h-9 min-w-11 items-center justify-center rounded-full text-sm transition-colors duration-200 before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+              on ? "bg-foreground font-medium text-background" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+            )}
+          >
+            <Icon className="h-4 w-4" aria-hidden />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** R1464: the account menu's "Dock style" row, under Theme. Nothing when the admin set the style for everyone. */
+export function DockStyleRow() {
+  const { canSwitch } = useNavStyle();
+  if (!canSwitch) return null;
+  return (
+    <div className="flex items-center justify-between gap-2 px-3 py-1">
+      <span className="text-[13px] text-muted-foreground">Dock style</span>
+      <DockStyleToggle />
+    </div>
   );
 }

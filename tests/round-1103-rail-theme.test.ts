@@ -33,14 +33,17 @@ describe("1103 rail follows the theme", () => {
 });
 
 describe("1103 theme control", () => {
-  test("rail: cycle button collapsed, three-way switch open; the hidden one is display:none", () => {
+  // R1464: the footer is one row of icons. The rail keeps only the cycle button (in that row, shown while open); the
+  // three-way switch lives in the account menu, so the open rail no longer spends a whole row on it.
+  test("rail: the cycle button sits in the footer's icon row; the three-way switch is in the account menu", () => {
     expect(rail).toContain("<RailTheme />");
     expect(rail).toContain('className="rail-row rail-theme-cycle"');
     expect(rail).toContain("aria-label={`Theme: ${cur.label}. Switch to ${nxt.label}`}");
-    expect(rail).toContain("<ThemeToggle compact plain");
-    expect(railCss).toMatch(/\.rail-theme \{ display: none;/);
-    expect(railCss).toContain('html[data-rail="open"] .rail-theme { display: flex; }');
-    expect(railCss).toContain('html[data-rail="open"] .rail-theme-cycle { display: none; }');
+    expect(rail).not.toContain("<ThemeToggle");
+    expect(src("components/shell/AccountMenu.tsx")).toContain("<ThemeToggle compact plain");
+    expect(railCss).not.toContain(".rail-theme {");
+    expect(railCss).toContain(".rail-tools > .rail-row { display: none; }");
+    expect(railCss).toContain('html[data-rail="open"] .rail-tools > .rail-row { display: flex; width: 44px;');
   });
   test("phone top bar: bell then menu (1105 moved the theme switch into the drawer and retired ThemeCycleButton)", () => {
     const bar = nav.slice(nav.indexOf("export function MobileTopBar"));
@@ -107,9 +110,10 @@ describe("1103 review fixes", () => {
   test("the stored theme is read before paint", () => {
     expect(theme).toMatch(/useLayoutEffect\(\(\) => setChoice\(\(document\.documentElement\.dataset\.theme/);
   });
-  test("open theme row fits 204px: 8px inset, 4px gap, switch never shrinks", () => {
-    expect(railCss).toMatch(/\.rail-theme \{[^}]*gap: 4px;[^}]*padding-left: 8px;/);
-    expect(rail).toContain('<ThemeToggle compact plain className="shrink-0" />');
+  test("open footer row fits 204px: four 44px icons spread across it (R1464, was the theme row)", () => {
+    expect(railCss).toContain('html[data-rail="open"] .rail-tools { flex-direction: row; align-items: center; justify-content: space-between; }');
+    const row = rail.slice(rail.indexOf('<div className="rail-tools"'), rail.indexOf("</div>", rail.indexOf('<div className="rail-tools"')));
+    for (const part of ["<NoticesBell", "<RailTheme />", "<NavStyleSwitch", "<SignOutButton"]) expect(row).toContain(part);
   });
   test("palette panel no longer springs", () => {
     expect(src("components/shell/CommandPalette.tsx")).not.toMatch(/type: "spring"/);

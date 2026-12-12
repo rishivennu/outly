@@ -9,7 +9,7 @@ import { asPublisherError, httpFailure } from "../social/types";
 import { fmtHandle } from "../handle";
 import { parsePatch } from "../patch-body";
 import { autoRepliesAccess, lockWords, type AutoRepliesAccess } from "./access";
-import { cleanRule, LIMITS, parseList, POST_MODES, RuleFields, ruleProblem, type HitView, type HitStatus, type PostMode, type RuleInput, type RuleView } from "./core";
+import { cleanRule, LIMITS, parseList, POST_MODES, RuleFields, ruleProblem, summarize, SUMMARY_CAP, SUMMARY_DAYS, type AutoRepliesSummary, type HitDay, type HitView, type HitStatus, type PostMode, type RuleInput, type RuleView } from "./core";
 
 /* R1455: keyword auto-replies, what the studio reads and writes. Every call is the owner's (user.id) and honours a
  * team member's account scope; editors are stopped earlier, in memberBlock. */
@@ -38,6 +38,8 @@ export interface AutoRepliesHome {
   accounts: AccountOption[];
   rules: RuleView[];
   hits: HitView[];
+  /** R1464: the dashboard at the top of the page. */
+  summary: AutoRepliesSummary;
 }
 
 const toInput = (r: CommentRule): RuleInput => ({
@@ -106,9 +108,20 @@ export async function instagramAccounts(ownerId: string, scope: Scope = null): P
   return rows.map((a) => ({ id: a.id, username: fmtHandle(a.username) || a.username, avatar: a.avatar, practice: isPracticeAccount(a) }));
 }
 
-export async function autoRepliesHome(ownerId: string, scope: Scope = null): Promise<AutoRepliesHome> {
-  const [access, accounts, rules, hits] = await Promise.all([autoRepliesAccess(ownerId), instagramAccounts(ownerId, scope), listRules(ownerId, scope), recentHits(ownerId, scope)]);
-  return { access: { ...access, words: lockWords(access.lock) }, accounts, rules, hits };
+/**
+ * R1464: answered comments of the last SUMMARY_DAYS days (a day of slack for any zone), only what the day counts read,
+ * newest first and at most SUMMARY_CAP of them; `capped` says there may be older ones left out.
+ */
+async function recentDays(ownerId: string, scope: Scope): Promise<{ hits: HitDay[]; capped: boolean }> {
+  const since = new Date(Date.now() - (SUMMARY_DAYS + 1) * 86_400_000);
+  const hits = await db.ruleHit.findMany({ where: { rule: scoped(ownerId, scope), createdAt: { gte: since } }, select: { createdAt: true, status: true, dmStatus: true, replyStatus: true, clicks: true }, orderBy: { createdAt: "desc" }, take: SUMMARY_CAP });
+  return { hits, capped: hits.length >= SUMMARY_CAP };
+}
+
+/** Everything the Auto-replies page shows. `tz` is the creator's zone (User.timezone), so the day counts end at their midnight. */
+export async function autoRepliesHome(ownerId: string, scope: Scope = null, tz = "UTC"): Promise<AutoRepliesHome> {
+  const [access, accounts, rules, hits, days] = await Promise.all([autoRepliesAccess(ownerId), instagramAccounts(ownerId, scope), listRules(ownerId, scope), recentHits(ownerId, scope), recentDays(ownerId, scope)]);
+  return { access: { ...access, words: lockWords(access.lock) }, accounts, rules, hits, summary: summarize(rules, days.hits, new Date(), tz, days.capped) };
 }
 
 async function assertOpen(ownerId: string) {

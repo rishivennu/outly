@@ -8,7 +8,8 @@ import { NoticesBell } from "./NoticesBell";
 import { NavStyleSwitch } from "./NavStyleSwitch";
 import { openPalette } from "./CommandPalette";
 import { AccountMenu, useWho } from "./AccountMenu";
-import { MAIN, TOUR, isActive, workspaceItems } from "./nav-items";
+import { TOUR, isActive, studioItems, workspaceItems } from "./nav-items";
+import { useFeatures } from "./Features";
 
 export { DOCK_MAIN_PAD } from "@/lib/nav-config";
 
@@ -26,6 +27,7 @@ function Slot({ children }: { children: React.ReactNode }) {
 export function StudioDock() {
   const path = usePathname();
   const who = useWho();
+  const features = useFeatures();
   const lower = workspaceItems(who.teammate);
   return (
     <div className="studio-dock pointer-events-none fixed inset-x-0 bottom-[max(16px,var(--sa-b))] z-40 hidden justify-center px-3 lg:flex">
@@ -33,7 +35,7 @@ export function StudioDock() {
         <DockItem label="Outlly dashboard" href="/home" className="dock-logo">
           <OutllyLogoIcon size={22} />
         </DockItem>
-        {MAIN.map(({ href, label, icon: Icon }) => {
+        {studioItems(features).map(({ href, label, icon: Icon }) => {
           const create = href === "/create";
           return (
             <DockItem
@@ -66,7 +68,7 @@ export function StudioDock() {
         </Slot>
         <Slot>
           <AccountMenu side="top">
-            <button type="button" aria-label={`Account menu, ${who.name}`} className="dock-me grid h-11 w-11 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" data-tour="account" aria-label={`Account menu, ${who.name}`} className="dock-me grid h-11 w-11 place-items-center rounded-full outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring">
               <OrbAvatar avatar={who.avatar} seed={who.email} size={34} />
             </button>
           </AccountMenu>

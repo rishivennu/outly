@@ -17,7 +17,9 @@ Pricing and marketing copy do not mention it yet. Change them when the switch go
 
 ## Where
 
-- Studio: Agent > Auto-replies (`/agent/auto-replies`). Owners and managers change rules; editors read only.
+- Studio: its own section, Auto-replies (`/auto-replies`, R1464), right after Inbox in the sidebar, the dock, the phone
+  menu and search. It shows only while the switch is on (or to a super admin's studio). The old
+  `/agent/auto-replies` address redirects there. Owners and managers change rules; editors read only.
 - Code: `lib/auto-replies/core.ts` (pure rules and limits), `access.ts`, `store.ts`, `engine.ts`.
 - API: `GET/POST /api/auto-replies`, `PATCH/DELETE /api/auto-replies/<id>`, `GET /api/auto-replies/posts?account=<id>`,
   and the public click link `GET /api/go/<hitId>`.
@@ -62,6 +64,15 @@ The button opens `/api/go/<hitId>`, which counts the tap (not link previews or b
 redirects to the creator's link. An unknown id goes to the home page. One address may open 120 links a minute.
 
 Editing a rule's words or posts, or switching it back on, means it answers comments from then on, not older ones.
+
+## Dashboard (R1464)
+
+The top of the page is an overview for the last 7 or 30 days (a two-way choice, arrow keys move it): comments matched,
+messages sent, public replies and button taps, each with the change on the period before, and the share of messages
+whose button was tapped. A bar per day shows comments matched with the part that got a message in lime; arrow keys
+walk the bars and a line above reads the day out. Days follow the owner's time zone (`summarize()` in `core.ts`;
+`autoRepliesHome()` reads the last 61 days of `RuleHit`). Below it, the rules and the latest answers sit side by side
+on a wide screen.
 
 ## Pricing copy (R1455b)
 

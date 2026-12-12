@@ -27,14 +27,12 @@ const offer: MineOffer = {
 };
 
 describe("R1289 nav: My Partnerships everywhere except the phone tab bar", () => {
-  test("sidebar Workspace group has it before Help centre, for owners and teammates, with the Handshake icon", () => {
+  // R1464: the sidebar's Workspace group dropped it (and Billing and Help centre) to need less scrolling; the account
+  // menu under the profile picture, and the phone drawer, still have it (next test).
+  test("sidebar Workspace group no longer lists it, for owners and teammates; the account menu does", () => {
     for (const teammate of [false, true]) {
-      const items = workspaceItems(teammate);
-      const i = items.findIndex((x) => x.href === HREF);
-      expect(i).toBeGreaterThanOrEqual(0);
-      expect(items[i].label).toBe("My Partnerships");
-      expect(items[i].icon).toBe(Handshake);
-      expect(items[i + 1].href).toBe("/support");
+      expect(workspaceItems(teammate).some((x) => x.href === HREF)).toBe(false);
+      expect(accountItems(teammate).more.some((x) => x.href === HREF && x.label === "My Partnerships")).toBe(true);
     }
   });
   test("account menu / phone drawer 'more' list has it before Help & Support", () => {

@@ -15,9 +15,12 @@ export const MUSIC_FAQ = {
   a: "It can. Instagram and YouTube check the sound in every video against songs that labels and artists own. On Instagram a match can mute the sound, limit who sees the post, or take it down. On YouTube it can bring a copyright claim, which lets the owner block the video or earn from it. Outlly posts the sound already in your file. It can't add music or clear a song for you. Original audio is safest: your own voice, sounds you recorded, or music you made or have a licence for. If a platform mutes a post, it usually stays up without sound. On YouTube you can often remove the claimed song in YouTube Studio. Anywhere else, delete the post and send a version with audio you own. Outlly never mutes or removes anything itself.",
 };
 
+/** R1464: Billing left the sidebar's list for the account menu, so the invoice answer says where it is now. */
+export const INVOICE_FAQ_A_OLD = "Open Billing from the sidebar. Every successful payment has a PDF invoice you can download any time, and a copy is emailed to you the moment the payment goes through.";
+export const INVOICE_FAQ_A = "Open Billing from the account menu (press your profile picture at the bottom of the sidebar, or open the menu on a phone). Every successful payment has a PDF invoice you can download any time, and a copy is emailed to you the moment the payment goes through.";
 const EXTRA: { category: string; q: string; a: string }[] = [
   { category: "Payments", q: "Which payment methods do you accept?", a: "Cards, UPI and net banking through our payment partner. The exact options appear on the checkout screen and depend on your country." },
-  { category: "Payments", q: "Where can I download my invoices?", a: "Open Billing from the sidebar. Every successful payment has a PDF invoice you can download any time, and a copy is emailed to you the moment the payment goes through." },
+  { category: "Payments", q: "Where can I download my invoices?", a: INVOICE_FAQ_A },
   { category: "Payments", q: "My payment failed. Was I charged?", a: "No. A failed payment is never charged. If money left your account anyway, it is usually a temporary hold that your bank releases within 5 to 7 working days. Try again, or use a different method." },
   { category: "Payments", q: "How do I cancel my subscription?", a: "Open Billing and choose Cancel plan. You keep everything until the end of the period you paid for, then the account moves to Free. You can resume any time before that date." },
   { category: "Payments", q: "Can I get a refund?", a: "Yes. Your first payment has a 30-day money-back guarantee: open Billing and press Refund my payment, no reason needed. Your plan ends then and you move to Free, keeping your posts and media. Card, PayPal and Razorpay refunds go back at once (banks take 5 to 10 working days to show them); UPI ones are sent back by hand, usually within 2 working days. After 30 days, or for a later payment, ask our team here and a person will review it." },
@@ -159,6 +162,14 @@ async function addMusicFaq() {
   await db.faqItem.create({ data: { category: MUSIC_FAQ.category, question: MUSIC_FAQ.q, answer: MUSIC_FAQ.a, sortOrder: 200 } });
 }
 
+/** R1464: a row still holding the old invoice answer ("from the sidebar") gets today's, once; an admin's own stays. */
+async function fixInvoiceAnswer() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-invoice-1464" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-invoice-1464", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  await db.faqItem.updateMany({ where: { answer: INVOICE_FAQ_A_OLD }, data: { answer: INVOICE_FAQ_A } });
+}
+
 export async function ensureFaq() {
   if ((await db.faqItem.count()) > 0) {
     await renameBrandInFaq();
@@ -169,6 +180,7 @@ export async function ensureFaq() {
     await fixPlatformAnswers();
     await fixXTextAnswer();
     await addMusicFaq();
+    await fixInvoiceAnswer();
     return fixDeleteAnswer1016();
   }
   // a unique-key lock row: if two processes race (parallel build workers), only one seeds

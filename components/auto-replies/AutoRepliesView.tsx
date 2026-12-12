@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
@@ -13,8 +13,10 @@ import { cn } from "@/lib/utils";
 import { CARD, SMALL_BTN, StatusText, When } from "@/components/agent/bits";
 import { RuleBuilder } from "./RuleBuilder";
 import { arApi, errWords, Toggle } from "./parts";
+import { Overview } from "./Overview";
 
-/** R1455: keyword auto-replies. The list of rules with what they sent, the builder, and the latest answers. */
+/** R1455: keyword auto-replies. The list of rules with what they sent, the builder, and the latest answers. R1464: its own
+ * studio section, with the dashboard (Overview) on top and, on wide screens, the latest answers beside the rules. */
 
 const HIT_LABEL: Record<string, { label: string; tone: "ok" | "warn" | "bad" | "idle" }> = {
   pending: { label: "Waiting", tone: "idle" },
@@ -153,13 +155,20 @@ export function AutoRepliesView({ initial, canEdit }: { initial: AutoRepliesHome
         </section>
       )}
 
+      {home.summary && (rules.length > 0 || hits.length > 0) && <Overview summary={home.summary} />}
+
+      <div className={cn("mt-4", rules.length > 0 && hits.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start lg:gap-4")}>
       {rules.length > 0 && (
-        <ul className="mt-6 grid grid-cols-1 gap-3" aria-label="Auto-replies">
+        <section aria-labelledby="ar-rules" className="min-w-0">
+        <h2 id="ar-rules" className="mb-3 mt-2 text-[15px] font-semibold tracking-tight">
+          Your auto-replies <span className="font-normal text-muted-foreground">({rules.length})</span>
+        </h2>
+        <ul className="grid grid-cols-1 gap-3" aria-label="Auto-replies">
           {rules.map((r) => (
             <li key={r.id} className={CARD}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="text-[15px] font-semibold tracking-tight [overflow-wrap:anywhere]">{ruleTitle(r)}</h2>
+                  <h3 className="text-[15px] font-semibold tracking-tight [overflow-wrap:anywhere]">{ruleTitle(r)}</h3>
                   <p className="mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
                     {handle(r.socialAccountId)} · {postLine(r)}
                   </p>
@@ -212,12 +221,13 @@ export function AutoRepliesView({ initial, canEdit }: { initial: AutoRepliesHome
             </li>
           ))}
         </ul>
+        </section>
       )}
 
       {hits.length > 0 && (
-        <section className={cn(CARD, "mt-4")} aria-labelledby="ar-latest">
-          <h2 id="ar-latest" className="text-[15px] font-semibold tracking-tight">Latest answers</h2>
-          <ul className="mt-3 grid grid-cols-1 gap-2">
+        <section className={cn("min-w-0", rules.length > 0 && "mt-6 lg:mt-0")} aria-labelledby="ar-latest">
+          <h2 id="ar-latest" className="mb-3 mt-2 text-[15px] font-semibold tracking-tight">Latest answers</h2>
+          <ul className={cn(CARD, "grid grid-cols-1 gap-2")}>
             {hits.map((h) => {
               const s = HIT_LABEL[h.status] ?? HIT_LABEL.pending;
               const rule = byId.get(h.ruleId);
@@ -242,6 +252,7 @@ export function AutoRepliesView({ initial, canEdit }: { initial: AutoRepliesHome
           </ul>
         </section>
       )}
+      </div>
 
       {editing && (
         <RuleBuilder
@@ -278,9 +289,6 @@ function Header({ canCreate, onCreate }: { canCreate: boolean; onCreate: () => v
   return (
     <header className="mt-8 flex flex-wrap items-end justify-between gap-4 lg:mt-12">
       <div className="min-w-0">
-        <Link href="/agent" className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-muted-foreground underline-offset-4 [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Agent
-        </Link>
         <h1 className="display st-title">Auto-replies</h1>
         <p className="mt-2 text-[14px] text-muted-foreground">Comment keywords that reply and send a message on Instagram. No monthly limit on paid plans.</p>
       </div>

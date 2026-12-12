@@ -5,8 +5,8 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** R1455: keyword auto-replies of this studio (rules, what they sent lately, who may use them). Editors read only. */
-export const GET = route(async (_req, { user }) => json(await autoRepliesHome(user.id, user.scope), { headers: NO_STORE }), { limit: [60, 60_000] });
+/** R1455: keyword auto-replies of this studio (rules, what they sent lately, who may use them). Editors read only. R1464: and the dashboard's day counts, in the creator's zone. */
+export const GET = route(async (_req, { user }) => json(await autoRepliesHome(user.id, user.scope, user.timezone), { headers: NO_STORE }), { limit: [60, 60_000] });
 
 export const POST = route(
   async (req, { user }) => {

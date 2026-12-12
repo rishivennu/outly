@@ -294,7 +294,9 @@ describe("12 past conversations", () => {
     expect(page).toContain('id="pip-conversations"');
     expect(page).toContain("Your Pip conversations");
     expect(readFileSync("app/(studio)/support/page.tsx", "utf8")).toContain("<PipConversations items={chats} />");
-    expect(readFileSync("components/shell/nav-items.ts", "utf8")).toContain('{ href: "/support", label: "Help centre"');
+    // R1464: Help left the sidebar list for the account menu, under the same page.
+    expect(readFileSync("components/shell/nav-items.ts", "utf8")).toContain('{ href: "/support", label: "Help & Support"');
+    expect(conv.PAST_CHATS_TEXT).toContain("**Help & Support** from the account menu");
   });
   test("the list is the person's own; one opens with its messages; someone else's is not found", async () => {
     const a = await mkUser("lista");

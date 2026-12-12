@@ -41,8 +41,8 @@ export function convStatus(c: { status: string; sendingAt: Date | null }, now = 
 /** Where past chats really live in the studio (1151). Pip says exactly this, never a section that doesn't exist. */
 export const PAST_CHATS_PATH = "/support#pip-conversations";
 export const PAST_CHATS_TEXT =
-  "Your chats with Pip are saved for 90 days. Open **Help centre** in the sidebar, then scroll to **Your Pip conversations** ([open it](/support#pip-conversations)). Press **Continue in Pip** on any of them to pick it up again here.";
-export const PAST_CHATS_VISITOR = "Chats are only saved when you're signed in. Sign in, then open **Help centre** in the sidebar and scroll to **Your Pip conversations**.";
+  "Your chats with Pip are saved for 90 days. Open **Help & Support** from the account menu (your profile picture at the bottom of the sidebar), then scroll to **Your Pip conversations** ([open it](/support#pip-conversations)). Press **Continue in Pip** on any of them to pick it up again here.";
+export const PAST_CHATS_VISITOR = "Chats are only saved when you're signed in. Sign in, then open **Help & Support** from the account menu and scroll to **Your Pip conversations**.";
 
 export type ConvListItem = { id: string; ref: string; subject: string; status: ConvStatus; updatedAt: string; messages: number; sentTo: string | null };
 /** 1151: this person's own saved chats, newest first. Only theirs: keyed by the real signed-in id. */

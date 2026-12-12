@@ -147,7 +147,8 @@ describe("item 5 (changed 11-16): the tab bar shows on /create too, the Create b
     expect(nav).toContain("const off = hidesTabBar(path);");
     expect(nav).toContain('if (off) return <span hidden data-tabbar-off="" />;');
     expect(src("app/(studio)/layout.tsx")).toContain("max-lg:[body:has([data-tabbar-off])_&]:pb-[var(--sa-b)]");
-    expect(src("components/shell/MobileDrawer.tsx")).toContain("drawerItems(who.teammate, hidesTabBar(path))");
+    // R1464: the drawer also passes the feature gates (Auto-replies shows once they are open).
+    expect(src("components/shell/MobileDrawer.tsx")).toContain("drawerItems(who.teammate, hidesTabBar(path), features)");
   });
 });
 

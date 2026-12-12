@@ -36,8 +36,9 @@ const STOP_LIST: Stop[] = [
   { target: "inbox", title: "Inbox", body: "Comments and messages from your platforms in one list, with suggested replies." },
   { target: "approvals", title: "Approvals", body: "Want a client or teammate to check a post first? Send them a review link. Nothing goes out until it's cleared." },
   { target: "accounts", owner: true, title: "Connected accounts", body: "Connect Instagram, YouTube and the rest here. You sign in on their own pages, so Outlly never sees your password." },
-  { target: "billing", owner: true, title: "Billing", body: "Your plan, invoices and upgrades." },
-  { target: "support", title: "Help centre", body: "Guides and answers, or write to us. Our replies show up here too." },
+  // R1464: Billing and Help centre left the sidebar for the account menu under your picture (data-tour="account").
+  { target: "account", owner: true, title: "Billing", body: "Your plan, invoices and upgrades are in this menu." },
+  { target: "account", title: "Help centre", body: "Guides and answers, or write to us, from this menu. Our replies show up in the Help centre too." },
   { target: "settings", title: "Settings", body: "Your profile, two-step sign-in and team. Each page also shows a few tips the first time you open it." },
 ];
 

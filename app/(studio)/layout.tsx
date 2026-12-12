@@ -16,7 +16,7 @@ import { PageGuide } from "@/components/onboarding/PageGuide";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { touchAll } from "@/lib/activity";
 import { studioSettings } from "@/lib/startup-config";
-import { loadKeys } from "@/lib/social/keys";
+import { autoRepliesOn, loadKeys, ownerIsSuperAdmin } from "@/lib/social/keys";
 import { timingContent } from "@/lib/server-timing";
 import { LivePlatformsProvider } from "@/components/shell/LivePlatforms";
 import { FeaturesProvider } from "@/components/shell/Features";
@@ -66,7 +66,7 @@ export default async function StudioLayout({ children }: { children: React.React
   // R1373: the workspaces this person can switch into (one small query, started here so it runs alongside the
   // reads below; the bar is not rendered for none).
   const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
-  const [{ live, site, notice, install, welcome }, h, jar, sid, nav, , r3] = await Promise.all([
+  const [{ live, site, notice, install, welcome }, h, jar, sid, nav, autoReplies, r3] = await Promise.all([
     studioSettings(),
     headers(),
     cookies(),
@@ -76,7 +76,11 @@ export default async function StudioLayout({ children }: { children: React.React
     navFor(),
     // Platform app keys (Admin > Social platforms) into this instance's snapshot, so every studio page can read
     // creds() as before; a shared-cache hit above would otherwise skip it. 15 s cached, runs alongside the others.
-    loadKeys().catch(() => null),
+    // R1464: then whether the Auto-replies section shows (the switch, or a super admin owner; memoised, no query while on).
+    loadKeys()
+      .catch(() => null)
+      .then(() => autoRepliesOn() || ownerIsSuperAdmin(user.id))
+      .catch(() => false),
     // R1446: the Release 3 switches the editor needs (Threads threads), 30 s cached.
     release3().catch(() => null),
   ]);
@@ -96,7 +100,7 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* Perf: how long this layout waited on the account and on the settings, read by the perf collector. No personal data. */}
       <meta name="x-timing" content={timingContent({ user: tUser - t0, cfg: tCfg - tUser })} />
       <LivePlatformsProvider value={live}>
-      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling }}>
+      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies }}>
       {/* R1461: Drive and Dropbox import buttons, when their keys are set. Public keys only. */}
       <CloudKeysProvider value={cloudKeys()}>
       <ToastProvider>

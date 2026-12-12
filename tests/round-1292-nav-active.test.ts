@@ -38,7 +38,9 @@ describe("R1292 rail", () => {
   test("idle rows, bell and theme row use --nav-idle; colour swap on the nav token", () => {
     expect(rule(".rail-row")).toContain("color: hsl(var(--foreground) / var(--nav-idle));");
     expect(css).toContain(".rail-bell { color: hsl(var(--foreground) / var(--nav-idle)); }");
-    expect(rule(".rail-theme")).toContain("color: hsl(var(--foreground) / var(--nav-idle));");
+    // R1464: the theme row is gone; the theme is a cycle button in the footer row, an ordinary .rail-row.
+    expect(rule(".rail-theme")).toBe("");
+    expect(read("components/shell/PulseRail.tsx")).toContain('className="rail-row rail-theme-cycle"');
     expect(css).toContain(".rail-row { transition: color var(--m-nav) var(--m-ease-out),");
     expect(css).not.toMatch(/\.rail-(row|bell|theme) \{[^}]*foreground\) \/ \.68/);
   });

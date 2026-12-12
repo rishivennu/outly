@@ -92,7 +92,9 @@ export function NoticesBell({ placement = "side", className }: { placement?: "si
     const r = btn.current?.getBoundingClientRect();
     if (!r) return;
     const w = Math.min(360, window.innerWidth - 24);
-    if (placement === "side") setPos({ left: Math.min(r.right + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
+    // R1464: beside the rail, not beside the bell: in the open rail the bell sits in a row of icons, so its own right
+    // edge would put the panel over the rail.
+    if (placement === "side") setPos({ left: Math.min((btn.current?.closest(".rail")?.getBoundingClientRect().right ?? r.right) + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
     else if (placement === "above") {
       // Over the dock, centred on the bell and kept on screen; it never covers the dock itself.
       const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12));

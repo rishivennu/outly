@@ -27,6 +27,7 @@ import { RotateCCWIcon } from "./rotate-ccw";
 import { ShieldCheckIcon } from "./shield-check";
 import { SparklesIcon } from "./sparkles";
 import { HandshakeIcon } from "./handshake";
+import { AtSignIcon, MessageSquareReplyIcon } from "./nav-extra";
 
 export type IconHandle = { startAnimation: () => void; stopAnimation: () => void };
 export type AnimatedIcon = ComponentType<HTMLAttributes<HTMLSpanElement> & { size?: number } & RefAttributes<IconHandle>>;
@@ -42,6 +43,9 @@ export const ANIMATED = {
   /** R1238: Content Intelligence. */
   intelligence: SparklesIcon,
   inbox: MessageCircleIcon,
+  /** R1464: Auto-replies and Link in bio (Link in bio fell back to the house before). */
+  reply: MessageSquareReplyIcon,
+  link: AtSignIcon,
   approvals: ClipboardCheckIcon,
   accounts: Link2Icon,
   /** R1289: My Partnerships. */

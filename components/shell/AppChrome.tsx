@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
-import { BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, Monitor, Moon, Plus, Settings, Sun, X } from "lucide-react";
+import { AtSign, BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, Monitor, Moon, Plus, Settings, Sun, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { APP_SELLS_PLANS, appTitle } from "@/lib/app-mode";
 import { APP_MORE_EVENT, haptic, markBack, useAppMode } from "@/lib/client/app-mode";
@@ -12,6 +12,7 @@ import { nativeCall, shellInfo } from "@/lib/client/native";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
 import { useTheme, type ThemeChoice } from "@/components/shared/ThemeToggle";
 import { useUser } from "./UserContext";
+import { useFeatures } from "./Features";
 import { NoticesBell } from "./NoticesBell";
 import { HoverLink } from "./HoverLink";
 import { T } from "@/lib/motion/tokens";
@@ -249,6 +250,7 @@ export function AppMoreSheet() {
   const app = useAppMode();
   const path = usePathname();
   const user = useUser();
+  const features = useFeatures();
   const { choice, set } = useTheme();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -267,8 +269,13 @@ export function AppMoreSheet() {
     [
       { href: "/content", label: "Content", icon: LayoutGrid, tint: "#5e5ce6" },
       { href: "/approvals", label: "Approvals", icon: ClipboardCheck, tint: "#ff9f0a" },
+      // R1464: Auto-replies once they are open, and Link in bio for owners, as in the phone menu.
+      ...(features.autoReplies ? [{ href: "/auto-replies", label: "Auto-replies", icon: MessageSquareReply, tint: "#ff375f" }] : []),
       { href: "/agent", label: "Agent", icon: Bot, tint: "#bf5af2" },
-      ...(owner ? [{ href: "/accounts", label: "Connected accounts", icon: Link2, tint: "#0a84ff" }] : []),
+      ...(owner ? [
+        { href: "/accounts", label: "Connected accounts", icon: Link2, tint: "#0a84ff" },
+        { href: "/link-in-bio", label: "Link in bio", icon: AtSign, tint: "#64d2ff" },
+      ] : []),
     ],
     [
       { href: "/dashboard/partnerships", label: "My Partnerships", icon: Handshake, tint: "#34c759" },

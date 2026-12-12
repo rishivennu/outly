@@ -38,7 +38,9 @@ describe("R1291 NavStyleSwitch", () => {
     expect(sw).toContain('role="dialog" aria-label="Dock style"');
     expect(sw).toContain("glass-strong fixed z-[70] w-[300px] rounded-[20px] p-2 shadow-2xl");
     expect(sw).toContain('usePanelPresence(open, panel, PANEL.rise, variant === "rail" ? "0% 100%" : "50% 100%")');
-    expect(sw).toContain("left: Math.min(r.right + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom)");
+    // R1464: measured from the rail's right edge, since the button now sits mid-row in the open rail's footer.
+    expect(sw).toContain('const edge = trigger()?.closest(".rail")?.getBoundingClientRect().right ?? r.right;');
+    expect(sw).toContain("left: Math.min(edge + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom)");
     expect(sw).toContain("bottom: window.innerHeight - top + 12");
   });
   test("closes on Escape, outside pointerdown and route change; focus goes back", () => {
@@ -86,13 +88,14 @@ describe("R1291 NavStyleSwitch", () => {
 });
 
 describe("R1291 mounts", () => {
-  test("rail: first in rail-bottom, before the theme, in the rail's tooltip", () => {
+  // R1464: one row of icons in rail-bottom: notices, theme, dock style, log out. Its tooltip shows in the open rail too.
+  test("rail: in rail-bottom's row of icons, after the theme and before Log out, in the rail's tooltip", () => {
     const i = rail.indexOf('<div className="rail-bottom">');
     const s = rail.indexOf('<NavStyleSwitch variant="rail"', i);
     expect(i).toBeGreaterThan(0);
-    expect(s).toBeGreaterThan(i);
-    expect(s).toBeLessThan(rail.indexOf("<RailTheme />", i));
-    expect(rail).toContain('wrap={(b) => <Tip label="Change dock style">{b}</Tip>}');
+    expect(s).toBeGreaterThan(rail.indexOf("<RailTheme />", i));
+    expect(s).toBeLessThan(rail.indexOf("<SignOutButton", i));
+    expect(rail).toContain('wrap={(b) => <Tip label="Change dock style" always>{b}</Tip>}');
   });
   test("dock: after the second separator, right before Search", () => {
     const s = dock.indexOf('<NavStyleSwitch variant="dock" />');

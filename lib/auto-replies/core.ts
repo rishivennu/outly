@@ -260,6 +260,134 @@ export interface HitView {
   at: string;
 }
 
+/* R1464: the Auto-replies dashboard. Totals over every rule (all time) and the same counts day by day, in the creator's
+ * own time zone, so "today" ends at their midnight and not the server's. Pure, so it is unit tested. */
+
+/** Days of history the dashboard reads: the longest range it shows (30) and the 30 before it, for the change. */
+export const SUMMARY_DAYS = 60;
+export const SUMMARY_RANGES = [7, 30] as const;
+/** The most answers the dashboard reads (newest first). Past it, the oldest days are left incomplete and say so (`from`). */
+export const SUMMARY_CAP = 20_000;
+export type SummaryRange = (typeof SUMMARY_RANGES)[number];
+
+export interface DayCount {
+  /** The calendar day in the creator's zone, YYYY-MM-DD. */
+  day: string;
+  matched: number;
+  dms: number;
+  replies: number;
+  clicks: number;
+  /** Messages whose button was tapped at least once. */
+  tapped: number;
+  failed: number;
+}
+
+export interface AutoRepliesSummary {
+  /** How many auto-replies there are, and how many are on. */
+  rules: number;
+  active: number;
+  /** All time, every rule. */
+  totals: { matched: number; dms: number; replies: number; clicks: number; failed: number };
+  /** SUMMARY_DAYS days, oldest first, the last one is today. */
+  days: DayCount[];
+  tz: string;
+  /** The first day counted in full when more than SUMMARY_CAP answers came in the window (the older days miss some); null when every day is whole. */
+  from: string | null;
+}
+
+/** One answered comment, as the day counts read it. */
+export interface HitDay {
+  createdAt: Date;
+  status: string;
+  dmStatus: string;
+  replyStatus: string;
+  clicks: number;
+}
+
+/** A zone Intl accepts, or UTC. */
+export function safeZone(tz: string | null | undefined): string {
+  if (!tz) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz });
+    return tz;
+  } catch {
+    return "UTC";
+  }
+}
+
+const DAY_FMT = new Map<string, Intl.DateTimeFormat>();
+
+/** The calendar day of a moment in a zone, YYYY-MM-DD. One formatter per zone, since the day counts call this once per answer. */
+export function dayKey(at: Date, tz: string): string {
+  const zone = safeZone(tz);
+  let fmt = DAY_FMT.get(zone);
+  if (!fmt) DAY_FMT.set(zone, (fmt = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" })));
+  const parts = fmt.formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** The `n` calendar days ending on `now`'s day in `tz`, oldest first. Stepped on the date itself, so a clock change never skips or repeats one. */
+export function lastDays(now: Date, tz: string, n: number): string[] {
+  const [y, m, d] = dayKey(now, tz).split("-").map(Number) as [number, number, number];
+  const end = Date.UTC(y, m - 1, d);
+  return Array.from({ length: Math.max(0, n) }, (_, i) => new Date(end - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10));
+}
+
+/** Answered comments counted per day of the creator's zone; anything older than the window is left out. */
+export function countDays(hits: HitDay[], now: Date, tz: string, n = SUMMARY_DAYS): DayCount[] {
+  const days = lastDays(now, tz, n).map((day) => ({ day, matched: 0, dms: 0, replies: 0, clicks: 0, tapped: 0, failed: 0 }));
+  const at = new Map(days.map((d, i) => [d.day, i]));
+  for (const h of hits) {
+    const i = at.get(dayKey(h.createdAt, tz));
+    if (i === undefined) continue;
+    const c = days[i]!;
+    c.matched += 1;
+    if (h.dmStatus === "sent") c.dms += 1;
+    if (h.replyStatus === "sent") c.replies += 1;
+    if (h.status === "failed") c.failed += 1;
+    c.clicks += Math.max(0, h.clicks || 0);
+    if (h.clicks > 0) c.tapped += 1;
+  }
+  return days;
+}
+
+/**
+ * The dashboard's numbers: all-time totals from each rule's own counts, and the day counts. `capped` says the store hit
+ * SUMMARY_CAP: the answers come newest first, so every day after the oldest one read is whole, and `from` names the first.
+ */
+export function summarize(rules: Pick<RuleView, "active" | "stats">[], hits: HitDay[], now: Date, tz: string, capped = false): AutoRepliesSummary {
+  const totals = { matched: 0, dms: 0, replies: 0, clicks: 0, failed: 0 };
+  for (const r of rules) {
+    totals.matched += r.stats.matched;
+    totals.dms += r.stats.dms;
+    totals.replies += r.stats.replies;
+    totals.clicks += r.stats.clicks;
+    totals.failed += r.stats.failed;
+  }
+  const zone = safeZone(tz);
+  let from: string | null = null;
+  if (capped && hits.length) {
+    const oldest = hits.reduce((a, h) => (h.createdAt < a ? h.createdAt : a), hits[0]!.createdAt);
+    const [y, m, d] = dayKey(oldest, zone).split("-").map(Number) as [number, number, number];
+    from = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  }
+  return { rules: rules.length, active: rules.filter((r) => r.active).length, totals, days: countDays(hits, now, zone), tz: zone, from };
+}
+
+/**
+ * One range of the dashboard: its day counts added up, and the same for the range just before it (null when the history
+ * is too short, or when part of it is past `from`, the first whole day). `partial` says the range itself reaches past it.
+ */
+export function rangeTotals(days: DayCount[], range: number, from: string | null = null): { now: Omit<DayCount, "day">; before: Omit<DayCount, "day"> | null; partial: boolean } {
+  const add = (list: DayCount[]) => list.reduce((s, d) => ({ matched: s.matched + d.matched, dms: s.dms + d.dms, replies: s.replies + d.replies, clicks: s.clicks + d.clicks, tapped: s.tapped + d.tapped, failed: s.failed + d.failed }), { matched: 0, dms: 0, replies: 0, clicks: 0, tapped: 0, failed: 0 });
+  const n = Math.max(1, Math.min(range, days.length));
+  const cur = days.slice(-n);
+  const prev = days.length >= n * 2 ? days.slice(-n * 2, -n) : null;
+  const whole = (list: DayCount[]) => !from || (list[0]?.day ?? "") >= from;
+  return { now: add(cur), before: prev && whole(prev) ? add(prev) : null, partial: !whole(cur) };
+}
+
 /** A short title for a rule that has no name of its own. */
 export function ruleTitle(r: Pick<RuleView, "name" | "keywords" | "postMode">): string {
   if (r.name.trim()) return r.name.trim();

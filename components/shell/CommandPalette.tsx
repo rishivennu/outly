@@ -14,6 +14,7 @@ import { showPageTips } from "@/components/onboarding/PageGuide";
 import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
 import { fmt, useUser } from "./UserContext";
+import { useFeatures } from "./Features";
 
 export const PALETTE_EVENT = "outlly:palette";
 export const openPalette = () => window.dispatchEvent(new Event(PALETTE_EVENT));
@@ -31,6 +32,7 @@ export function CommandPalette() {
   const router = useRouter();
   const toast = useToast();
   const user = useUser();
+  const features = useFeatures();
   const reduce = useReducedMotion();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -97,6 +99,7 @@ export function CommandPalette() {
       { id: "analytics", group: "Go to", label: "Analytics", keywords: "views stats numbers", href: "/analytics" },
       { id: "profile-review", group: "Go to", label: "Profile Review", keywords: "score review pip growth strengths", href: "/profile-review" },
       { id: "inbox", group: "Go to", label: "Inbox", keywords: "comments messages replies", href: "/inbox" },
+      ...(features.autoReplies ? [{ id: "auto-replies", group: "Go to" as const, label: "Auto-replies", keywords: "keyword comment dm instagram automatic message link", href: "/auto-replies" }] : []),
       { id: "approvals", group: "Go to", label: "Approvals", keywords: "review client", href: "/approvals" },
       { id: "agent", group: "Go to", label: "Agent", keywords: "assistant automate workflow replies tasks", href: "/agent" },
       ...(own ? [
@@ -131,7 +134,7 @@ export function CommandPalette() {
       href: p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`,
     }));
     return [...nav, ...ps];
-  }, [user.workspace, letters, posts, router, toast]);
+  }, [user.workspace, features.autoReplies, letters, posts, router, toast]);
 
   // With no query, posts stay out of the way: the five most recent only.
   const shown = useMemo(() => {

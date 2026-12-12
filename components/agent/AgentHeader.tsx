@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
-import { MessageSquareReply, OctagonX, Settings2 } from "lucide-react";
+import { OctagonX, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
@@ -12,7 +11,7 @@ import type { AgentPill } from "./agent-core";
  * The title, the one status word and the Stop button. Stop is rendered in every state (locked, stopped, idle) so it
  * is always where the creator expects it; every team member may press it.
  */
-export function AgentHeader({ pill, stoppedAt, stopReason, canDecide, onChanged, onSettings, autoReplies = false }: { pill: AgentPill; stoppedAt: string | null; stopReason: string | null; canDecide: boolean; onChanged: () => void; onSettings: (() => void) | null; autoReplies?: boolean }) {
+export function AgentHeader({ pill, stoppedAt, stopReason, canDecide, onChanged, onSettings }: { pill: AgentPill; stoppedAt: string | null; stopReason: string | null; canDecide: boolean; onChanged: () => void; onSettings: (() => void) | null }) {
   const toast = useToast();
   const [ask, setAsk] = useState(false);
   const [unschedule, setUnschedule] = useState(false);
@@ -57,15 +56,6 @@ export function AgentHeader({ pill, stoppedAt, stopReason, canDecide, onChanged,
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {/* R1455: keyword auto-replies live on their own page; shown once they are open (or to a super admin trying them). */}
-          {autoReplies && (
-            <Button asChild variant="subtle" size="sm">
-              <Link href="/agent/auto-replies" aria-label="Keyword auto-replies">
-                <MessageSquareReply className="h-4 w-4" aria-hidden />
-                <span className="hidden sm:inline">Auto-replies</span>
-              </Link>
-            </Button>
-          )}
           {onSettings && (
             <Button variant="subtle" size="sm" onClick={onSettings} aria-label="Agent settings">
               <Settings2 className="h-4 w-4" aria-hidden />

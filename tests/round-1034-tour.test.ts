@@ -9,17 +9,20 @@ const targets = [...tour.matchAll(/target: "([a-z-]+)"/g)].map((m) => m[1]);
 
 describe("guided tour", () => {
   test("covers every studio page in nav order, Home first and Settings last", () => {
-    expect(targets).toEqual(["home", "new-post", "content", "calendar", "analytics", "inbox", "approvals", "accounts", "billing", "support", "settings"]);
+    // R1464: Billing and Help centre moved from the sidebar into the account menu, so both stops point at the profile button.
+    expect(targets).toEqual(["home", "new-post", "content", "calendar", "analytics", "inbox", "approvals", "accounts", "account", "account", "settings"]);
   });
   test("every target exists in the nav, and phones fall back to the menu button (1100)", () => {
-    for (const t of targets.filter((t) => t !== "new-post")) expect(nav).toContain(`: "${t}"`);
+    for (const t of targets.filter((t) => t !== "new-post" && t !== "account")) expect(nav).toContain(`: "${t}"`);
+    expect(nav).toContain('data-tour="account"');
+    expect(readFileSync("components/shell/StudioDock.tsx", "utf8")).toContain('data-tour="account"');
     expect(nav).toContain('data-tour="new-post"');
     expect(readFileSync("components/shell/MobileDrawer.tsx", "utf8")).toContain('data-tour="menu"');
     expect(readFileSync("components/onboarding/Spotlight.tsx", "utf8")).toContain('findTarget("menu")');
   });
   test("owner-only pages are skipped for teammates", () => {
     expect(tour).toMatch(/target: "accounts", owner: true/);
-    expect(tour).toMatch(/target: "billing", owner: true/);
+    expect(tour).toMatch(/target: "account", owner: true, title: "Billing"/);
     expect(tour).toContain("filter((s) => !s.owner)");
   });
   test("copy is short and plain: no em dashes, no emoji, one or two sentences", () => {

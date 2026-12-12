@@ -22,7 +22,8 @@ describe("1100 pulse rail", () => {
     expect(rail).toContain('"Collapse sidebar" : "Expand sidebar"');
   });
   test("tooltips only while collapsed, labels shown when open", () => {
-    expect(rail).toContain("open={open && !expanded}");
+    // R1464: `always` is for the footer icons, which stay icons in the open rail too (their label shows above).
+    expect(rail).toContain("open={open && (always || !expanded)}");
     expect(css).toMatch(/html\[data-rail="open"\] \.rail \{ width: 240px;/); // 1179: 80 / 240 per the spacing sheet
   });
   test("every dashboard style gets the rail (1103), desktop only", () => {

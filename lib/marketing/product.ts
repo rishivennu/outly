@@ -205,7 +205,7 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
       "Only top-level comments left after the rule was switched on are answered; replies to other comments are not.",
       "Outlly sends up to 500 messages and 200 public replies an hour per account, under Meta's limits.",
     ],
-    source: "lib/auto-replies/core.ts, lib/auto-replies/engine.ts, app/api/auto-replies, app/(studio)/agent/auto-replies",
+    source: "lib/auto-replies/core.ts, lib/auto-replies/engine.ts, app/api/auto-replies, app/(studio)/auto-replies",
   },
   {
     id: "link-in-bio", name: "Link in bio page", pillar: "workflow", status: "live", plans: "Every plan", platforms: "All",

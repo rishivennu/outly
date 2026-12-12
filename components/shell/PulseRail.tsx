@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
-import { NEXT_THEME, THEME_OPTIONS, ThemeToggle, useTheme } from "@/components/shared/ThemeToggle";
+import { NEXT_THEME, THEME_OPTIONS, useTheme } from "@/components/shared/ThemeToggle";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
 import { OutllyLogoIcon, OutllyWordmark } from "@/components/brand/OutllyBrand";
 import { AnimIcon, useIconPlay } from "@/components/icons/animated";
@@ -15,7 +15,8 @@ import { NavStyleSwitch } from "./NavStyleSwitch";
 import { SignOutButton } from "./SignOutButton";
 import { openPalette } from "./CommandPalette";
 import { AccountMenu, useWho } from "./AccountMenu";
-import { ANIM, MAIN, RAIL_KEY, TOUR, isActive, workspaceItems } from "./nav-items";
+import { ANIM, RAIL_KEY, TOUR, isActive, studioItems, workspaceItems } from "./nav-items";
+import { useFeatures } from "./Features";
 import { T } from "@/lib/motion/tokens";
 import { useHoverPill } from "@/lib/motion/useFluid";
 
@@ -24,15 +25,19 @@ const HOVER_ITEMS = ".rail-row:not(.rail-logo, .rail-me, .rail-new), .rail-bell"
 
 const RailOpen = createContext(false);
 
-/** Label on hover or focus while the rail is icons only; nothing once the labels are showing. */
-function Tip({ label, children }: { label: string; children: React.ReactNode }) {
+/**
+ * Label on hover or focus while the rail is icons only; nothing once the labels are showing. R1464: `always` is for the
+ * footer's icon buttons, which stay icons in the open rail too: there the label shows above the button.
+ */
+function Tip({ label, always = false, children }: { label: string; always?: boolean; children: React.ReactNode }) {
   const expanded = useContext(RailOpen);
   const [open, setOpen] = useState(false);
+  const above = always && expanded;
   return (
-    <Tooltip.Root open={open && !expanded} onOpenChange={setOpen}>
+    <Tooltip.Root open={open && (always || !expanded)} onOpenChange={setOpen}>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content side="right" sideOffset={14} className="rail-tip">
+        <Tooltip.Content side={above ? "top" : "right"} sideOffset={above ? 8 : 14} className="rail-tip">
           {label}
         </Tooltip.Content>
       </Tooltip.Portal>
@@ -80,29 +85,39 @@ function useScrolling() {
 }
 
 /**
- * Theme in the rail (1103). Icons only: one 44px button showing the current theme, which cycles
- * Light > Dark > System (the tooltip names it). Open: a "Theme" row with the three-way switch, so any choice is
- * one click. CSS shows one or the other from html[data-rail], so the hidden one is out of the Tab order.
+ * Theme in the rail (1103). One 44px button showing the current theme, which cycles Light > Dark > System (the
+ * tooltip names it). R1464: it sits in the footer's row of icons; the account menu keeps the three-way switch.
  */
 function RailTheme() {
   const { choice, set } = useTheme();
   const cur = THEME_OPTIONS.find((o) => o.value === choice) ?? THEME_OPTIONS[1];
   const nxt = THEME_OPTIONS.find((o) => o.value === NEXT_THEME[choice])!;
   return (
-    <>
-      <Tip label={`Theme: ${cur.label}`}>
-        <button type="button" onClick={() => set(nxt.value)} aria-label={`Theme: ${cur.label}. Switch to ${nxt.label}`} className="rail-row rail-theme-cycle">
-          <span className="rail-ic">
-            <cur.Icon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
-          </span>
-        </button>
-      </Tip>
-      <div className="rail-theme">
-        <span aria-hidden="true">Theme</span>
-        <ThemeToggle compact plain className="shrink-0" />
-      </div>
-    </>
+    <Tip label={`Theme: ${cur.label}`} always>
+      <button type="button" onClick={() => set(nxt.value)} aria-label={`Theme: ${cur.label}. Switch to ${nxt.label}`} className="rail-row rail-theme-cycle">
+        <span className="rail-ic">
+          <cur.Icon className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+        </span>
+      </button>
+    </Tip>
   );
+}
+
+/**
+ * R1464: keeps the page you are on in sight. Opening a page low in the list (a link, a reload, the palette) used to
+ * leave its lime row below the rail's edge; now the list scrolls just far enough to show it, at once (no motion).
+ */
+function useActiveInView(box: React.RefObject<HTMLDivElement | null>, path: string | null) {
+  useEffect(() => {
+    const el = box.current;
+    const row = el?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!el || !row) return;
+    const b = el.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    // 32px clear of the faded edge, the same room as the rows' scroll-margin.
+    if (r.top < b.top + 8) el.scrollTop -= b.top + 32 - r.top;
+    else if (r.bottom > b.bottom - 8) el.scrollTop += r.bottom - b.bottom + 32;
+  }, [box, path]);
 }
 
 /**
@@ -112,8 +127,12 @@ function RailTheme() {
  * narrows. The choice is kept per device (localStorage) and applied before paint, so navigating never jumps.
  *
  * Brand colours only, following the page theme (1103): a light glass rail with ink icons in light, the ink rail
- * with cream icons in dark, a lime selection in both. Theme sits above the bell; Outlly website is in the account
- * menu. It replaced the classic sidebar in 1103, with the same links, order and tour targets.
+ * with cream icons in dark, a lime selection in both. Outlly website is in the account menu. It replaced the classic
+ * sidebar in 1103, with the same links, order and tour targets.
+ *
+ * R1464: the footer is two rows, not five. A row of icons (notices, theme, dock style, log out; only notices while
+ * the rail is icons only, the rest are in the account menu) and the profile. Billing, My Partnerships and Help
+ * centre live in the account menu, so the sections above fit with far less scrolling.
  */
 export function PulseRail() {
   const path = usePathname();
@@ -123,6 +142,8 @@ export function PulseRail() {
   const out = useIconPlay();
   const settle = useRef(0);
   const scroller = useScrolling();
+  useActiveInView(scroller, path);
+  const features = useFeatures();
   const aside = useRef<HTMLElement>(null);
   const hoverPill = useRef<HTMLSpanElement>(null);
   useHoverPill(aside, hoverPill, { items: HOVER_ITEMS, clip: ".rail-mid" });
@@ -141,7 +162,7 @@ export function PulseRail() {
     window.clearTimeout(settle.current);
     settle.current = window.setTimeout(() => window.dispatchEvent(new Event("resize")), 360);
   };
-  const studio = MAIN.filter((m) => m.href !== "/create");
+  const studio = studioItems(features).filter((m) => m.href !== "/create");
   const lower = workspaceItems(who.teammate);
   return (
     <RailOpen.Provider value={open}>
@@ -156,7 +177,9 @@ export function PulseRail() {
                 </span>
                 <OutllyWordmark className="rail-label rail-word" />
               </HoverLink>
-              <Tip label={open ? "Collapse sidebar" : "Expand sidebar"}>
+              {/* R1464: open, the top packs into two rows (logo with this beside it, New post with Search beside it),
+                  so these two are icons in both states and keep their tooltip. */}
+              <Tip label={open ? "Collapse sidebar" : "Expand sidebar"} always>
                 <button type="button" onClick={toggle} aria-expanded={open} aria-controls="pulse-rail" aria-label={open ? "Collapse sidebar" : "Expand sidebar"} className="rail-row">
                   <span className="rail-ic">{open ? <PanelLeftClose className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" /> : <PanelLeftOpen className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />}</span>
                   <span className="rail-label">Collapse</span>
@@ -175,7 +198,7 @@ export function PulseRail() {
                   </HoverLink>
                 </Tip>
               </Magnetic>
-              <Tip label="Search">
+              <Tip label="Search" always>
                 <button type="button" onClick={openPalette} aria-label="Search or jump" aria-keyshortcuts="Control+K Meta+K" className="rail-row">
                   <span className="rail-ic">
                     <Search className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
@@ -202,12 +225,23 @@ export function PulseRail() {
             </div>
 
             <div className="rail-bottom">
-              {/* R1291: sidebar or dock in one tap; renders nothing when the admin set it for everyone. */}
-              <NavStyleSwitch variant="rail" wrap={(b) => <Tip label="Change dock style">{b}</Tip>} />
-              <RailTheme />
-              <NoticesBell placement="side" className="rail-bell" />
+              {/* R1464: one row of icons. Collapsed, only notices shows; theme, dock style and log out are in the account menu. */}
+              <div className="rail-tools" role="group" aria-label="Notices and quick settings">
+                <NoticesBell placement="side" className="rail-bell" />
+                <RailTheme />
+                {/* R1291: sidebar or dock in one tap; renders nothing when the admin set it for everyone. */}
+                <NavStyleSwitch variant="rail" wrap={(b) => <Tip label="Change dock style" always>{b}</Tip>} />
+                <Tip label="Log out" always>
+                  <SignOutButton {...out.handlers} aria-label="Log out" className="rail-row rail-out">
+                    <span className="rail-ic">
+                      <AnimIcon name="logout" size={20} iconRef={out.ref} />
+                    </span>
+                    <span className="rail-label">Log out</span>
+                  </SignOutButton>
+                </Tip>
+              </div>
               <AccountMenu>
-                <button type="button" aria-label={`Account menu, ${who.name}`} className="rail-row rail-me">
+                <button type="button" data-tour="account" aria-label={`Account menu, ${who.name}`} className="rail-row rail-me">
                   <span className="rail-avatar">
                     <OrbAvatar avatar={who.avatar} seed={who.email} size={34} />
                   </span>
@@ -217,14 +251,6 @@ export function PulseRail() {
                   </span>
                 </button>
               </AccountMenu>
-              <Tip label="Log out">
-                <SignOutButton {...out.handlers} aria-label="Log out" className="rail-row rail-out">
-                  <span className="rail-ic">
-                    <AnimIcon name="logout" size={20} iconRef={out.ref} />
-                  </span>
-                  <span className="rail-label">Log out</span>
-                </SignOutButton>
-              </Tip>
             </div>
           </aside>
         </div>

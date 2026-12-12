@@ -1,9 +1,13 @@
 "use client";
 import { createContext, useContext } from "react";
 
-/** R1446: switches an admin turns on for everyone (Admin, Social platforms, Release 3). Off until a real account test passes. */
-export type Features = { threadChains: boolean; linkedinPdf: boolean; recycling: boolean };
-const OFF: Features = { threadChains: false, linkedinPdf: false, recycling: false };
+/**
+ * R1446: switches an admin turns on for everyone (Admin, Social platforms, Release 3). Off until a real account test passes.
+ * R1464: autoReplies = keyword auto-replies are open on Outlly (or this studio's owner is a super admin trying them), so
+ * the studio shows their section; a Free studio still sees it and gets the plan offer there.
+ */
+export type Features = { threadChains: boolean; linkedinPdf: boolean; recycling: boolean; autoReplies: boolean };
+const OFF: Features = { threadChains: false, linkedinPdf: false, recycling: false, autoReplies: false };
 const Ctx = createContext<Features>(OFF);
 
 export function FeaturesProvider({ value, children }: { value: Features | null; children: React.ReactNode }) {

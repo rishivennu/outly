@@ -11,6 +11,7 @@ import { useUser } from "./UserContext";
 import { useSignOut } from "./SignOutButton";
 import { accountItems, isActive } from "./nav-items";
 import { InstallOutllyButton } from "@/components/pwa/InstallOutllyButton";
+import { DockStyleRow } from "./NavStyleSwitch";
 
 /** Who is signed in, the way every account surface shows it. Teammates get their own orb, never the owner's avatar. */
 export function useWho() {
@@ -42,6 +43,8 @@ const ROW = "group flex h-11 w-full items-center gap-3 rounded-xl px-3 text-left
 /**
  * The menu's rows (1100), shared by the desktop dropdown and the phone drawer: profile links, then billing,
  * help and the website, then theme, then Log out. `onPick` runs as a row is chosen (it closes the surface).
+ * R1464: and Dock style under Theme (desktop only, where this menu opens), since the icons-only rail no longer shows
+ * theme, dock style or log out.
  */
 export function AccountRows({ onPick, onLogout, extra, rowClass }: { onPick: () => void; onLogout: (from: HTMLElement) => void; extra?: React.ReactNode; rowClass?: string }) {
   const who = useWho();
@@ -72,6 +75,7 @@ export function AccountRows({ onPick, onLogout, extra, rowClass }: { onPick: () 
         <span className="text-[13px] text-muted-foreground">Theme</span>
         <ThemeToggle compact plain />
       </div>
+      <DockStyleRow />
       <div className="acct-sep" role="separator" />
       <button type="button" data-mi="" onClick={(e) => onLogout(e.currentTarget)} className={cn(row, "text-foreground/85")}>
         <LogOut className="h-[18px] w-[18px] shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" strokeWidth={1.9} aria-hidden="true" />
