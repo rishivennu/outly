@@ -31,5 +31,8 @@ export const PATCH = route(
   { limit: [120, 60_000] },
 );
 
-/** R1321: discard a clip (its moment goes back to rejected). A published clip is not discarded here. */
+/**
+ * R1321: discard a clip (its moment goes back to rejected). A published clip, or one with a post, is not discarded here.
+ * R1476: a rendered clip goes to Trash with its file instead (POST ./restore brings it back).
+ */
 export const DELETE = route(async (_req, { user, params }) => json({ clip: await discardClip(user.id, params.id, { id: realUserId(user), role: user.role }) }), { limit: [60, 60_000] });

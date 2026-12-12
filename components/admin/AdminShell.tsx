@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Activity, Award, Bug, BarChart3, BadgePercent, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch, Bot, AtSign } from "lucide-react";
+import { Activity, Award, Bug, BarChart3, BadgePercent, BellRing, ShieldAlert, CalendarDays, Gift, BadgeCheck, BookOpen, ChevronRight, Construction, FlaskConical, HeartPulse, Headset, Hourglass, Library, Newspaper, Rocket, PanelsTopLeft, PanelBottom, PanelLeftClose, PanelLeftOpen, Presentation, CreditCard, Globe, Handshake, Share2, SlidersHorizontal, Smartphone, Sparkles, LayoutDashboard, LayoutTemplate, LifeBuoy, LogOut, Mail, Megaphone, Menu, Palette, Plug, Repeat, ShieldCheck, Tag, TrendingUp, Type, Users, Wallet, Wand2, X, BrainCircuit, Gauge, ScanSearch, Bot, AtSign, MessageSquareHeart } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OrbAvatar } from "@/components/brand/OrbAvatar";
 import { OutllyBrand, OutlyMark } from "@/components/brand/Logo";
@@ -63,6 +63,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; area: Admin
   { href: "/admin/live-assist", label: "Live Support", icon: Headset, area: "live", group: "Support" },
   { href: "/admin/faq", label: "FAQ", icon: BookOpen, area: "faq", group: "Support" },
   { href: "/admin/outbox", label: "Email outbox", icon: Mail, area: "outbox", group: "Support" },
+  { href: "/admin/feedback", label: "Feedback", icon: MessageSquareHeart, area: "tickets", group: "Support" },
   { href: "/admin/integrations", label: "Integrations", icon: Plug, area: "integrations", group: "Setup" },
   { href: "/admin/platforms", label: "Social platforms", icon: Share2, area: "platforms", group: "Setup" },
   { href: "/admin/landing", label: "Landing page", icon: PanelsTopLeft, area: "site", group: "Setup" },

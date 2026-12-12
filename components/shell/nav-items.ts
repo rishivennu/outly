@@ -1,4 +1,4 @@
-import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, MessagesSquare, Plus, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, MessagesSquare, Plus, Radio, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 
 /**
  * Navigation data shared by the classic sidebar, the pulse rail (1100), the phone tab bar and the account
@@ -24,14 +24,16 @@ export const MAIN: NavItem[] = [
   { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
   // R1410: the Agent prepares, schedules and answers on the creator's behalf, with approvals, so it sits after them.
   { href: "/agent", label: "Agent", icon: Bot },
+  // R1479: who is on Outlly right now (real counts, countries only). Shown only while its admin switch is on: see studioItems.
+  { href: "/live", label: "Live", icon: Radio },
 ];
 
 /** Sections that show only while a switch is on (FeaturesProvider). */
-export type NavGates = { autoReplies: boolean };
+export type NavGates = { autoReplies: boolean; live?: boolean };
 
-/** MAIN as this studio sees it: R1464 Auto-replies only once they are open (the page itself still answers by link). */
+/** MAIN as this studio sees it: R1464 Auto-replies only once they are open (the page itself still answers by link); R1479 Live only while its switch is on. */
 export function studioItems(gates: NavGates): NavItem[] {
-  return MAIN.filter((m) => m.href !== "/auto-replies" || gates.autoReplies);
+  return MAIN.filter((m) => (m.href !== "/auto-replies" || gates.autoReplies) && (m.href !== "/live" || !!gates.live));
 }
 
 /**
@@ -71,7 +73,7 @@ export function accountItems(teammate: boolean): { account: NavItem[]; more: (Na
 }
 
 /** Animated-icon names for the pulse shell (1080), by route. */
-export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "content", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
+export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "content", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/live": "live", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
 
 export const TOUR: Record<string, string> = { "/home": "home", "/billing": "billing", "/support": "support", "/settings": "settings", "/create": "new-post", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/inbox": "inbox", "/approvals": "approvals", "/accounts": "accounts" };
 
@@ -88,7 +90,7 @@ export function isActive(path: string | null, href: string) {
  */
 const TITLES: [string, string][] = [
   ["/home", "Home"], ["/create", "Create"], ["/content", "Content"], ["/calendar", "Calendar"], ["/analytics", "Analytics"], ["/intelligence", "Intelligence"], ["/clipper", "Clipper"], ["/profile-review", "Profile Review"],
-  ["/inbox", "Inbox"], ["/auto-replies", "Auto-replies"], ["/approvals", "Approvals"], ["/agent", "Agent"], ["/link-in-bio", "Link in bio"], ["/accounts", "Accounts"], ["/billing", "Billing"], ["/support", "Help"], ["/dashboard", "Partnerships"],
+  ["/inbox", "Inbox"], ["/auto-replies", "Auto-replies"], ["/approvals", "Approvals"], ["/agent", "Agent"], ["/live", "Live"], ["/link-in-bio", "Link in bio"], ["/accounts", "Accounts"], ["/billing", "Billing"], ["/support", "Help"], ["/dashboard", "Partnerships"],
   ["/settings", "Settings"], ["/mascot", "Pip"],
 ];
 export function pageTitle(path: string | null) {

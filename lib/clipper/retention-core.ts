@@ -2,7 +2,9 @@
  * R1326 hardening, pure: the clipper's retention and abandonment rules. No Prisma here; `retention.ts` applies them.
  *
  * - A job is CLOSED once nothing more will happen to it: failed, cancelled, or ready with the review done.
- *   `ready/review` is still the creator's desk and is never pruned.
+ *   `ready/review` is still the creator's desk and is never pruned. R1476: a job deleted from history counts as
+ *   closed at `deletedAt`, whatever its status. Nothing here deletes a clip or its file: a deleted clip's render sits
+ *   in the storage Trash (lib/storage/lifecycle.ts), and only that flow keeps or deletes it.
  * - The clock starts when the job closed (`completedAt`, else `updatedAt`), never at creation, so a long review
  *   does not eat into the retention of the clips' material.
  * - Transcripts (the heaviest rows) go TRANSCRIPT_RETENTION_DAYS after close, for cancelled and ready/done jobs only.

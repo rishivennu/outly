@@ -18,6 +18,7 @@ import type { CaptionTrack } from "@/lib/captions/edit";
 import { handoffBatch, takeHandoff, takeSharedFile, validateVideoFile } from "@/lib/client/handoff";
 import { useRouter } from "next/navigation";
 import { BULK_MAX } from "@/lib/posts/bulk";
+import { keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
@@ -275,9 +276,16 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   }, []);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  /** R1478: the launch's Idempotency-Key. Kept while the same launch is sent again after a lost answer, so the server
+   *  replays its success instead of a 409. The fingerprint holds the words too, so an edit after a lost answer gets a
+   *  new key, and the key is dropped once answered and whenever the screen leaves editing (a later Stop + relaunch). */
+  const launchKey = useRef<{ fingerprint: string; key: string } | null>(null);
   /** Why the time picked can't be booked, from Launch's live check; the bar's Schedule post waits on it. */
   const [scheduleIssue, setScheduleIssue] = useState<string | null>(null);
   const [phase, setPhase] = useState<"edit" | "publishing" | "scheduled">(initialPost && LIVE.includes(initialPost.status) ? "publishing" : "edit");
+  useEffect(() => {
+    if (phase !== "edit") launchKey.current = null;
+  }, [phase]);
   const [livePost, setLivePost] = useState<PostView | null>(initialPost && LIVE.includes(initialPost.status) ? initialPost : null);
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
   const [scheduledPost, setScheduledPost] = useState<PostView | null>(null);
@@ -1464,7 +1472,10 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         if (stop) return setLaunchError(stop);
       }
       const queue = how === "schedule" && pickedFromQueue(queuePick, when);
-      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) } });
+      const body = { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) };
+      const idem = (launchKey.current = keyForPayload(launchKey.current, JSON.stringify([id, body, story, hook, drafts]), newIdempotencyKey));
+      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: body, headers: { "idempotency-key": idem.key } });
+      launchKey.current = null;
       track(how === "schedule" ? "post_scheduled" : "post_published", { kind: "video" });
       if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
       if (deviceId.current) void store.remove(deviceId.current); // it's out (or booked): no copy to keep

@@ -10,13 +10,14 @@ import { MobileNav, MobileTopBar } from "@/components/shell/Nav";
 import { NavFrame, NavStyleProvider } from "@/components/shell/NavStyleProvider";
 import { NavIntro } from "@/components/shell/NavIntro";
 import { navFor } from "@/lib/nav-style";
-import { DOCK_MAIN_PAD } from "@/lib/nav-config";
+import { DOCK_MAIN_PAD, parseUiPrefs } from "@/lib/nav-config";
 import { Tour } from "@/components/onboarding/Tour";
 import { PageGuide } from "@/components/onboarding/PageGuide";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { touchAll } from "@/lib/activity";
 import { studioSettings } from "@/lib/startup-config";
 import { autoRepliesOn, loadKeys, ownerIsSuperAdmin } from "@/lib/social/keys";
+import { communityOn } from "@/lib/community/stats";
 import { timingContent } from "@/lib/server-timing";
 import { LivePlatformsProvider } from "@/components/shell/LivePlatforms";
 import { FeaturesProvider } from "@/components/shell/Features";
@@ -27,6 +28,8 @@ import { studioWorkspaces } from "@/lib/workspaces";
 import { joinedBeforeMaintenance } from "@/lib/maintenance";
 import { Countdown } from "@/components/maintenance/Countdown";
 import { WhatsNew } from "@/components/shell/WhatsNew";
+import { FeedbackPrompt } from "@/components/shell/FeedbackPrompt";
+import { shouldAsk } from "@/lib/feedback-core";
 import { SendingPill } from "@/components/shell/SendingPill";
 import { PrivacyNotice } from "@/components/shared/PrivacyNotice";
 import { UpgradeDialog } from "@/components/shared/UpgradeDialog";
@@ -66,6 +69,8 @@ export default async function StudioLayout({ children }: { children: React.React
   // R1373: the workspaces this person can switch into (one small query, started here so it runs alongside the
   // reads below; the bar is not rendered for none).
   const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
+  // R1479: whether the Live tab shows (its switch, 30 s cached; or a super admin owner trying it, memoised).
+  const liveTabP = communityOn().then((on) => on || ownerIsSuperAdmin(user.id)).catch(() => false);
   const [{ live, site, notice, install, welcome }, h, jar, sid, nav, autoReplies, r3] = await Promise.all([
     studioSettings(),
     headers(),
@@ -85,6 +90,7 @@ export default async function StudioLayout({ children }: { children: React.React
     release3().catch(() => null),
   ]);
   const spaces = await spacesP;
+  const liveTab = await liveTabP;
   const tCfg = performance.now();
   const welcomeCfg = normalizeWelcome(welcome);
   // Maintenance: members who joined before it started carry on; anyone newer waits on the maintenance page.
@@ -100,7 +106,7 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* Perf: how long this layout waited on the account and on the settings, read by the perf collector. No personal data. */}
       <meta name="x-timing" content={timingContent({ user: tUser - t0, cfg: tCfg - tUser })} />
       <LivePlatformsProvider value={live}>
-      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies }}>
+      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies, live: liveTab }}>
       {/* R1461: Drive and Dropbox import buttons, when their keys are set. Public keys only. */}
       <CloudKeysProvider value={cloudKeys()}>
       <ToastProvider>
@@ -152,6 +158,9 @@ export default async function StudioLayout({ children }: { children: React.React
       {!viewing && <PageGuide />}
       <CommandPalette />
       {!viewing && <WhatsNew notice={notice} userId={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />}
+      {/* R1475: the private day-1 feedback card, for the account owner only. Decided from the account read above (no
+          extra query); the card asks the server again before it shows. */}
+      {shouldAsk({ joinedAt: user.joinedAt, prefs: parseUiPrefs(user.uiPrefs), viewing, actor: user.actor }) && <FeedbackPrompt />}
       {/* 1122: the promo offer, once per fresh app entry; it fetches its own offer, so this layout stays fast. */}
       {!user.actor && !viewing && <PromoSheet />}
       <AvatarCursor />

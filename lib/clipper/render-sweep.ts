@@ -50,7 +50,7 @@ export async function sweepRenders(now = new Date()) {
     }
   }
   const lost = await db.generatedClip.findMany({
-    where: { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" }, OR: [{ renderHeartbeatAt: { lt: cutoff } }, { renderHeartbeatAt: null }] },
+    where: { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" }, deletedAt: null, OR: [{ renderHeartbeatAt: { lt: cutoff } }, { renderHeartbeatAt: null }] },
     select: { id: true, renderHeartbeatAt: true },
     take: BATCH,
   });
@@ -73,7 +73,7 @@ export async function sweepRenders(now = new Date()) {
   // (requestWorker applies the caps; a capped start is asked for again on the next tick).
   let worker: string | null = null;
   if (can && hostMode() === "job" && !isWorkerProcess()) {
-    const waiting = await db.generatedClip.count({ where: { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" } } });
+    const waiting = await db.generatedClip.count({ where: { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" }, deletedAt: null } });
     if (waiting) {
       const w = await workerState();
       worker = w.worker === "idle" ? (await requestWorker("sweep")).state : w.worker;

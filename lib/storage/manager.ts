@@ -41,12 +41,12 @@ const titleOf = (t: string | null | undefined) => (t?.trim() ? t.trim().slice(0,
 const resume = (p: { id: string; status: string }) => (p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`);
 
 export async function storageFiles(userId: string, sort: StorageSort = "largest", now = new Date()) {
-  const [usage, every, saved] = await Promise.all([
+  const [usage, every, saved, reminder] = await Promise.all([
     storageUsageFor(userId, now),
     db.media.findMany({
       where: { userId, status: { notIn: ["failed", "uploading"] } },
       select: {
-        id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true, workspaceKey: true, uploadedById: true,
+        id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true, trashNoticeAt: true, workspaceKey: true, uploadedById: true,
         posts: { select: { id: true, title: true, status: true } },
         postItems: { select: { post: { select: { id: true, title: true, status: true } } } },
       },
@@ -58,7 +58,9 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
       orderBy: { updatedAt: "desc" },
       take: 500,
     }),
+    db.storageReminder.findUnique({ where: { userId }, select: { snoozeUntil: true } }),
   ]);
+  const snoozeUntil = reminder?.snoozeUntil && reminder.snoozeUntil > now ? reminder.snoozeUntil : null;
   // R1373: a team member limited to some accounts gets the list they could open one by one: no name, size or id of
   // a file in a workspace they may not enter (lib/media/reach.ts), and no draft for an account that is not theirs.
   // The owner, a member with every account and a job get everything, as before.
@@ -72,7 +74,7 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
     const bytes = mediaBytes(m);
     return {
       id: m.id, name: m.originalFilename, kind: m.mimeType.startsWith("image/") ? "image" : "video", bytes, uploadedAt: m.createdAt.toISOString(),
-      status: m.deletedAt ? "trash" : "active", deletedAt: m.deletedAt?.toISOString() ?? null, purgeAt: m.deletedAt ? purgeAt(m.deletedAt).toISOString() : null,
+      status: m.deletedAt ? "trash" : "active", deletedAt: m.deletedAt?.toISOString() ?? null, purgeAt: m.deletedAt ? purgeAt(m.deletedAt, m.trashNoticeAt, now, snoozeUntil).toISOString() : null,
       usedBy: [...users.values()].map((p) => ({ id: p.id, title: titleOf(p.title), status: p.status, href: resume(p) })),
       freesBytes: paid ? bytes : 0,
     };
@@ -105,5 +107,9 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
       files: files.length, trash: files.filter((f) => f.status === "trash").length, drafts: draftRows.length,
     },
     paidStorage: paid,
+    /** R1477: "Remind me" date the owner chose for storage notices, while it is ahead. */
+    reminder: { snoozeUntil: snoozeUntil?.toISOString() ?? null },
+    /** When this list was read: "Keep all" and "Delete all for good" touch only files already in Trash then. */
+    listedAt: now.toISOString(),
   };
 }

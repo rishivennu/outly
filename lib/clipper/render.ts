@@ -5,14 +5,14 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
-import type { GeneratedClip } from "@prisma/client";
+import type { GeneratedClip, Prisma } from "@prisma/client";
 import { db } from "../db";
 import { env } from "../env";
 import { HttpError } from "../http";
 import { withFfmpeg } from "../media/ffmpeg-gate";
 import { ffmpegTools } from "../media/probe";
 import { storage, type StorageDriver } from "../storage";
-import { purgeMedia } from "../storage/lifecycle";
+import { purgeMedia, restoreMedia, trashMedia } from "../storage/lifecycle";
 import { QuotaError, reserveUpload, sizeColumns } from "../storage/quota";
 import type { Cue } from "../captions/cues";
 import { cuesWithin } from "./executor-core";
@@ -119,7 +119,7 @@ async function clipEvent(c: Pick<GeneratedClip, "id" | "jobId" | "ownerId">, typ
 export async function binMedia(ownerId: string, mediaId: string | null | undefined) {
   if (!mediaId) return false;
   try {
-    const r = await purgeMedia(ownerId, mediaId);
+    const r = await purgeMedia(ownerId, mediaId, new Date(), { note: "rerender", actor: "system" });
     return !r.alreadyGone;
   } catch (e) {
     if (!(e instanceof HttpError)) console.error("[clip-render] purge", mediaId, e);
@@ -158,13 +158,13 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
   const tools = await ffmpegTools().catch(() => ({ ffmpeg: null, ffprobe: null }));
   if (!tools.ffmpeg || !tools.ffprobe) return { ok: false, reason: "This server cannot render clips (ffmpeg is not installed).", skipped: true };
   const c0 = await db.generatedClip.findUnique({ where: { id: clipId } });
-  if (!c0 || c0.status === "discarded" || (c0.renderStatus !== "pending" && c0.renderStatus !== "failed")) return { ok: false, reason: "Nothing to render.", skipped: true };
+  if (!c0 || c0.status === "discarded" || c0.deletedAt || (c0.renderStatus !== "pending" && c0.renderStatus !== "failed")) return { ok: false, reason: "Nothing to render.", skipped: true };
   const long = await longSideFor(c0.id);
   const now = new Date();
   // The claim: only a pending or failed clip, unchanged since it was read, becomes "rendering". Two workers (or a
   // click and the sweep) racing for the same clip: one wins, the other skips.
   const won = await db.generatedClip.updateMany({
-    where: { id: c0.id, renderStatus: c0.renderStatus, updatedAt: c0.updatedAt, status: { not: "discarded" } },
+    where: { id: c0.id, renderStatus: c0.renderStatus, updatedAt: c0.updatedAt, status: { not: "discarded" }, deletedAt: null },
     data: { renderStatus: "rendering", renderPhase: "analysing", renderProgress: 0, renderHeartbeatAt: now, renderError: null, renderAttempts: { increment: 1 } },
   });
   if (!won.count) return { ok: false, reason: "Another render has this clip.", skipped: true };
@@ -290,11 +290,16 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     made = null;
 
     const done = await db.generatedClip.updateMany({
-      where: { id: c.id, renderStatus: "rendering", status: { not: "discarded" }, ...cap },
+      where: { id: c.id, renderStatus: "rendering", status: { not: "discarded" }, deletedAt: null, ...cap },
       data: { renderStatus: "rendered", renderPhase: null, renderProgress: 1, renderError: null, renderedAt: new Date(), renderHeartbeatAt: new Date(), mediaId: media.id },
     });
+    if (!done.count && (await keepDeletedRender(c, media.id, cap))) {
+      if (c.mediaId && c.mediaId !== media.id) await binMedia(c.ownerId, c.mediaId);
+      await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long), deleted: true });
+      return { ok: true, mediaId: media.id };
+    }
     if (!done.count) {
-      // Edited (or discarded) while it rendered: this file shows the old cut. It is deleted, the clip stays as the edit left it.
+      // Edited (or discarded) while it rendered: this file shows the old cut, or nobody will see it. It is deleted, the clip stays as the edit left it.
       await binMedia(c.ownerId, keepMade.mediaId);
       await db.generatedClip.updateMany({ where: { id: c.id, renderStatus: "rendering" }, data: { renderStatus: "pending", renderPhase: null, renderProgress: 0 } });
       await clipEvent(c, "render_stale", { mediaId: media.id });
@@ -325,6 +330,25 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     ac.abort();
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/**
+ * R1476 review: a clip deleted from Clipper while it rendered keeps the finished file, in Trash with the clip, so its
+ * Undo (or Keep in Storage) brings it back rendered. Only when the clip is otherwise unchanged (same cut, not
+ * discarded); an edit still makes the file stale.
+ */
+export async function keepDeletedRender(c: GeneratedClip, mediaId: string, cap: Prisma.GeneratedClipWhereInput): Promise<boolean> {
+  const at = new Date();
+  const linked = await db.generatedClip.updateMany({
+    where: { id: c.id, renderStatus: "rendering", status: { not: "discarded" }, deletedAt: { not: null }, ...cap },
+    data: { renderStatus: "rendered", renderPhase: null, renderProgress: 1, renderError: null, renderedAt: at, renderHeartbeatAt: at, mediaId },
+  });
+  if (!linked.count) return false;
+  const row = await db.generatedClip.findUnique({ where: { id: c.id }, select: { deletedAt: true } });
+  await trashMedia(c.ownerId, mediaId, row?.deletedAt ?? at).catch((e) => console.error("[clip-render] trash deleted render", c.id, e));
+  // An Undo that landed between the link and the trash finds the file still active; put it back if so.
+  if (!(await db.generatedClip.count({ where: { id: c.id, deletedAt: { not: null } } }))) await restoreMedia(c.ownerId, mediaId).catch(() => null);
+  return true;
 }
 
 function safeJson(s: string | null | undefined): unknown {

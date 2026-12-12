@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, X } from "lucide-react";
+import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { clipActions } from "@/lib/client/clipper";
 import { mmss } from "@/lib/clipper/executor-core";
@@ -10,11 +10,13 @@ import type { CandidateView, ClipView, JobDetail } from "@/lib/clipper/jobs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Card } from "@/components/intelligence/bits";
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
 import { ClipEditor } from "./ClipEditor";
 import { ClipPlayer } from "./ClipPlayer";
 import { ProgressBar } from "./ClipperStudio";
-import { cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, stateWords, timesLine, type LiveClip } from "./view-core";
+import { DELETE_COPY, cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, stateWords, timesLine, type LiveClip } from "./view-core";
 import { actionProblem, planBanner, type RenderHostView, type ServerClipsView, type Upgrade } from "./plan-core";
 
 type Clip = ClipView & LiveClip;
@@ -70,7 +72,39 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
   );
   const noteFor = (key: string | ((k: string) => boolean)) => (note && (typeof key === "string" ? note.key === key : key(note.key)) ? note : null);
   const banner = planBanner(serverClips);
-  const clips = useMemo(() => detail.clips.map((c) => liveClip(c)), [detail.clips]);
+  // R1476: a deleted clip leaves the grid at once; a refusal brings it back. Undo restores it from Trash.
+  const toast = useToast();
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [asking, setAsking] = useState<ClipView | null>(null);
+  const shown = (id: string, on: boolean) =>
+    setHidden((h) => {
+      const n = new Set(h);
+      if (on) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const undoDelete = async (c: ClipView) => {
+    try {
+      await api(`/api/clipper/clips/${encodeURIComponent(c.id)}/restore`, { method: "POST" });
+      await refresh().catch(() => {});
+      shown(c.id, true);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Couldn't bring the clip back. Try again.", "error");
+    }
+  };
+  const deleteClip = async (c: ClipView) => {
+    shown(c.id, false);
+    if (editing === c.id) setEditing(null);
+    try {
+      await api(`/api/clipper/clips/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+      toast("Clip moved to Trash.", "ok", { action: { label: "Undo", onClick: () => void undoDelete(c) } });
+      await refresh().catch(() => {});
+    } catch (e) {
+      shown(c.id, true);
+      toast(e instanceof ApiError ? e.message : "Couldn't delete the clip. Try again.", "error");
+    }
+  };
+  const clips = useMemo(() => detail.clips.filter((c) => !hidden.has(c.id)).map((c) => liveClip(c)), [detail.clips, hidden]);
   const suggested = useMemo(() => detail.candidates.filter((c) => c.status === "suggested" && !c.clipId), [detail.candidates]);
   const counts = renderCounts(clips, renderer);
   const duration = detail.job.durationSec ?? detail.media?.duration ?? 0;
@@ -104,9 +138,21 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
         <ActionNote note={noteFor("retry")} className="mt-2" />
         <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
           {clips.map((c) => (
-            <ClipCard key={c.id} c={c} renderer={renderer} host={host} busy={busy} act={act} note={noteFor((k) => k.startsWith(`${c.id}:`))} onEdit={() => setEditing(c.id)} onExpired={onReread} />
+            <ClipCard key={c.id} c={c} renderer={renderer} host={host} busy={busy} act={act} note={noteFor((k) => k.startsWith(`${c.id}:`))} onEdit={() => setEditing(c.id)} onDelete={() => setAsking(c)} onExpired={onReread} />
           ))}
         </ul>
+        <ConfirmDialog
+          open={!!asking}
+          onOpenChange={(o) => !o && setAsking(null)}
+          title={DELETE_COPY.clip.title}
+          body={DELETE_COPY.clip.body}
+          confirmLabel={DELETE_COPY.clip.confirm}
+          onConfirm={() => {
+            const c = asking;
+            setAsking(null);
+            if (c) void deleteClip(c);
+          }}
+        />
         <div className="mt-5 flex flex-wrap gap-2">
           {detail.job.status === "ready" && detail.job.stage === "review" && (
             <Button type="button" variant="lime" disabled={busy === "reviewed"} onClick={() => act("reviewed", () => api(`/api/clipper/jobs/${detail.job.id}/stage`, { method: "POST", json: { event: "reviewed" } }))}>
@@ -219,7 +265,7 @@ function CandidateRow({ c, busy, note, canRender, onMake, onReject }: { c: Candi
   );
 }
 
-function ClipCard({ c, renderer, host, busy, act, note, onEdit, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onExpired: () => Promise<unknown> }) {
+function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onDelete: () => void; onExpired: () => Promise<unknown> }) {
   const [more, setMore] = useState(false);
   const state = cardState(c, renderer, host);
   const words = stateWords(state, renderer);
@@ -297,7 +343,11 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onExpired }: { c
         {c.post && (
           <Button asChild variant="outline" size="sm"><Link href={`/create?post=${encodeURIComponent(c.post.id)}`}>Open post</Link></Button>
         )}
-        {c.status !== "published" && !c.post && <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={reject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /> Reject</Button>}
+        {/* R1476: a rendered clip is deleted to Trash (asks first); one that was never rendered is rejected at once. */}
+        {c.status !== "published" && !c.post && c.renderStatus === "rendered" && (
+          <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={onDelete} aria-label={`Delete ${c.title}`}><Trash2 className="h-4 w-4" aria-hidden /> Delete</Button>
+        )}
+        {c.status !== "published" && !c.post && c.renderStatus !== "rendered" && <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={reject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /> Reject</Button>}
       </div>
       <ActionNote note={note} className="mt-2" />
     </li>

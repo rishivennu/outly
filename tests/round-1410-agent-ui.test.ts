@@ -59,7 +59,7 @@ describe("R1410 nav: /agent is everywhere the studio lists its pages", () => {
   });
   test("middleware guards it with a session, hosts keep it, the worker and app-path lists know it", () => {
     expect(STUDIO_PATHS).toContain("/agent");
-    expect(read("middleware.ts")).toContain('"/approvals", "/agent", "/accounts"');
+    expect(read("middleware.ts")).toContain('"/approvals", "/agent", "/live", "/accounts"'); // R1479: /live sits between
     expect(STUDIO_RE.test("/agent")).toBe(true);
     expect(STUDIO_RE.test("/agents")).toBe(false);
     expect(APP_ROOTS).toContain("agent");

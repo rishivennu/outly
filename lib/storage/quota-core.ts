@@ -14,7 +14,12 @@ export const MB = 1024 * 1024;
 export const DEFAULT_MONTHLY_UPLOAD_MB = 2048;
 /** Payments and invoices are in India, so a "calendar" cycle starts on the 1st at midnight here. */
 export const BILLING_TZ = "Asia/Kolkata";
-/** Files stay in Trash this long, then the daily retention job deletes them for good. */
+/**
+ * R1477: a file in Trash this long gets one notice asking to delete it for good or keep it. The daily job deletes
+ * for good only Trash at least TRASH_DAYS old whose notice went out at least TRASH_NOTICE_GRACE_DAYS before.
+ */
+export const TRASH_NOTICE_DAYS = 3;
+export const TRASH_NOTICE_GRACE_DAYS = 7;
 export const TRASH_DAYS = 30;
 export const WARNING_PCT = 80;
 export const CRITICAL_PCT = 95;

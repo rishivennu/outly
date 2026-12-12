@@ -123,6 +123,8 @@ model User {
   topUps         TopUp[]
   experimentEvents ExperimentEvent[]
   appReview       AppReview?
+  appFeedback     AppFeedback[] // R1475 private in-app feedback
+  storageReminder StorageReminder? // R1477 storage notice snooze and throttle
   surveyResponses SurveyResponse[]
   cancelFeedback  CancelFeedback[]
   campaignEvents  CampaignEvent[] // 1122
@@ -238,6 +240,9 @@ model Media {
   createdAt        DateTime @default(now())
   /// R1209: in Trash since then (still counts against storage until purged 30 days later). Null = active.
   deletedAt        DateTime?
+  /// R1477: when the owner was told this file sits in Trash and asked to delete it for good or keep it. The
+  /// 30-day backstop purge only takes files told about at least 7 days earlier. Null = not told yet.
+  trashNoticeAt    DateTime?
   /// R1373: who uploaded it: the person signed in, which in a team is not always the owner. Null = from before
   /// R1373, or made by a job (a rendered clip). No relation on purpose: a member who leaves keeps the file here.
   uploadedById     String?
@@ -1603,6 +1608,36 @@ model ExperimentEvent {
 
   @@unique([experiment, userId, kind])
   @@index([experiment, kind])
+}
+
+/// R1475: private in-app feedback, asked once a day after signing up. Read by staff only (Admin, Feedback); never
+/// shown on the site or quoted (docs/feature-inventory.md: no ratings or testimonials).
+model AppFeedback {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String   @default("day1") // day1
+  rating    Int // 1-5
+  tags      String   @default("[]") // JSON list of preset ids (lib/feedback-core.ts)
+  comment   String   @default("")
+  planSlug  String?
+  source    String   @default("web") // web | app
+  createdAt DateTime @default(now())
+
+  @@unique([userId, kind])
+  @@index([createdAt])
+  @@index([rating, createdAt])
+}
+
+/// R1477: one row per owner for storage notices: the snooze the person chose and what was last sent, so a notice
+/// never repeats before its date and only comes back sooner when usage gets worse.
+model StorageReminder {
+  userId       String    @id
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  snoozeUntil  DateTime?
+  lastLevel    String? // warning | critical | full | trash
+  lastNoticeAt DateTime?
+  updatedAt    DateTime  @updatedAt
 }
 
 /// 1096: Van Westendorp price survey answers, in minor units of `currency`.
@@ -3045,6 +3080,8 @@ model ClipJob {
   language    String?
   heartbeatAt DateTime?
   createdAt   DateTime  @default(now())
+  /// R1476: deleted from Clipper history (its rendered clips go to Trash with it). Null = shown.
+  deletedAt   DateTime?
   updatedAt   DateTime  @updatedAt
   completedAt DateTime?
 
@@ -3137,6 +3174,8 @@ model GeneratedClip {
   /// R1361: what auto-reframe did, one plain sentence.
   reframeNote       String?
   createdAt    DateTime  @default(now())
+  /// R1476: deleted by the owner; its rendered file is in Trash until kept or deleted for good. Null = shown.
+  deletedAt    DateTime?
   updatedAt    DateTime  @updatedAt
 
   job       ClipJob        @relation(fields: [jobId], references: [id], onDelete: Cascade)

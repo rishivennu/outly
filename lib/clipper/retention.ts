@@ -13,11 +13,23 @@ import { ABANDON_BATCH, ABANDON_DAYS, ABANDONED_ERROR, RETENTION_BATCH, retentio
 
 const closedClock = (cutoff: Date): Prisma.ClipJobWhereInput => ({ OR: [{ completedAt: { lte: cutoff } }, { completedAt: null, updatedAt: { lte: cutoff } }] });
 
+/**
+ * R1476: a video the person deleted from history closed when they deleted it (never queued or running: delete
+ * refuses those), but only once nothing of it can come back: while a clip's file is still in Trash, Keep or Undo
+ * returns the video, so its transcript and moments stay too.
+ */
+const DELETED_BEFORE = (cutoff: Date): Prisma.ClipJobWhereInput => ({
+  deletedAt: { not: null, lte: cutoff },
+  status: { notIn: ["queued", "running"] },
+  clips: { none: { deletedAt: { not: null }, media: { is: { deletedAt: { not: null } } } } },
+});
+
 /** Jobs closed at or before `cutoff`: failed/cancelled, or ready with the review done. `completedAt` first, `updatedAt` for failed jobs. */
 const closedBefore = (cutoff: Date): Prisma.ClipJobWhereInput => ({
   OR: [
     { status: { in: ["failed", "cancelled"] }, ...closedClock(cutoff) },
     { status: "ready", stage: "done", ...closedClock(cutoff) },
+    DELETED_BEFORE(cutoff),
   ],
 });
 
@@ -26,6 +38,7 @@ const terminalBefore = (cutoff: Date): Prisma.ClipJobWhereInput => ({
   OR: [
     { status: "cancelled", ...closedClock(cutoff) },
     { status: "ready", stage: "done", ...closedClock(cutoff) },
+    DELETED_BEFORE(cutoff),
   ],
 });
 

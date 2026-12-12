@@ -102,6 +102,7 @@ export function CommandPalette() {
       ...(features.autoReplies ? [{ id: "auto-replies", group: "Go to" as const, label: "Auto-replies", keywords: "keyword comment dm instagram automatic message link", href: "/auto-replies" }] : []),
       { id: "approvals", group: "Go to", label: "Approvals", keywords: "review client", href: "/approvals" },
       { id: "agent", group: "Go to", label: "Agent", keywords: "assistant automate workflow replies tasks", href: "/agent" },
+      ...(features.live ? [{ id: "live", group: "Go to" as const, label: "Live", keywords: "online now community creators world map active", href: "/live" }] : []),
       ...(own ? [
         { id: "accounts", group: "Go to" as const, label: "Connected accounts", keywords: "instagram youtube connect reconnect", href: "/accounts" },
         { id: "billing", group: "Go to" as const, label: "Billing", keywords: "plan upgrade invoice", href: "/billing" },
@@ -134,7 +135,7 @@ export function CommandPalette() {
       href: p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`,
     }));
     return [...nav, ...ps];
-  }, [user.workspace, features.autoReplies, letters, posts, router, toast]);
+  }, [user.workspace, features.autoReplies, features.live, letters, posts, router, toast]);
 
   // With no query, posts stay out of the way: the five most recent only.
   const shown = useMemo(() => {

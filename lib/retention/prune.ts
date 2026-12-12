@@ -3,6 +3,7 @@ import { pruneDeletions } from "../account-cleanup";
 import { db } from "../db";
 import { DRAFT_TTL_DAYS } from "../domain";
 import { purgeTrash, trashOrphanMedia } from "../storage/lifecycle";
+import { notifyTrashDue } from "../storage/monitor";
 import { MAX_ANALYTICS_DAYS } from "../billing/plan-rules";
 import { PIP_CHAT_KEEP_DAYS } from "../support/conversations";
 import { RUN_CHUNK_FEATURE, RUN_FEATURE, RUN_TTL_MS } from "../ai/transcribe";
@@ -11,7 +12,8 @@ import { RUN_CHUNK_FEATURE, RUN_FEATURE, RUN_TTL_MS } from "../ai/transcribe";
  * Housekeeping: rows nobody reads any more. Logs and admin noise go after 90 days, per-post metric
  * samples after MAX_ANALYTICS_DAYS (2 years, the longest plan history, 1096), expired sign-in codes after a day.
  * R1209: saved drafts are kept. Uploads no post or draft uses move to Trash after DRAFT_TTL_DAYS, and Trash is
- * deleted for good after TRASH_DAYS (lib/storage/lifecycle.ts), bucket first.
+ * deleted for good after TRASH_DAYS (lib/storage/lifecycle.ts), bucket first. R1477: only once the owner was told
+ * (a notice after TRASH_NOTICE_DAYS in Trash, lib/storage/monitor.ts) at least a week before.
  * Run from the retention cron; every delete is a plain window on a timestamp, so it is safe to repeat.
  */
 const DAY = 864e5;
@@ -34,6 +36,16 @@ export async function pruneDetachedInvoices(now: Date = new Date()) {
 
 /** Direct messages (1031) are kept for this long after they were sent; a conversation quiet for longer goes with them. */
 export const DM_KEEP_DAYS = 180;
+
+/** R1478 relaunch marks (Setting "relaunch:<postId>") only matter while that launch is near; a week on they go. */
+export const RELAUNCH_KEEP_DAYS = 7;
+
+export async function pruneRelaunchMarks(now: Date = new Date(), batch = 1000) {
+  const rows = await db.setting.findMany({ where: { key: { startsWith: "relaunch:" }, updatedAt: { lt: new Date(now.getTime() - RELAUNCH_KEEP_DAYS * DAY) } }, select: { key: true }, take: batch });
+  if (!rows.length) return 0;
+  const { count } = await db.setting.deleteMany({ where: { key: { in: rows.map((r) => r.key) }, updatedAt: { lt: new Date(now.getTime() - RELAUNCH_KEEP_DAYS * DAY) } } });
+  return count;
+}
 
 export async function pruneOldData(now: Date = new Date()) {
   const before = (days: number) => new Date(now.getTime() - days * DAY);
@@ -59,10 +71,15 @@ export async function pruneOldData(now: Date = new Date()) {
   const deletions = await pruneDeletions(now).catch(() => 0);
   const agent = await pruneAgent(now).catch((e) => (console.error("[prune] agent", e), null));
   // R1209: orphan uploads to Trash, then Trash past its 30 days deleted for good. Never fatal for the rest.
+  // R1477: Trash nobody was told about gets its notice first; the purge takes only files told about a week ago.
   const trashed = await trashOrphanMedia(now).catch((e) => (console.error("[prune] trash", e), 0));
+  const trashNotices = await notifyTrashDue(now).catch((e) => (console.error("[prune] trash notice", e), null));
   const trash = await purgeTrash(now).catch((e) => (console.error("[prune] purge", e), { purged: 0, restored: 0, queued: 0 }));
+  const relaunchMarks = await pruneRelaunchMarks(now).catch((e) => (console.error("[prune] relaunch marks", e), 0));
   return {
+    relaunchMarks,
     trashed,
+    trashNotices,
     trashPurged: trash.purged,
     trashQueued: trash.queued,
     emailLogs: emailLogs.count,

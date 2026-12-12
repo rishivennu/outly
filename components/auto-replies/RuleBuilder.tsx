@@ -128,6 +128,9 @@ function stepProblem(d: Draft, i: number): string | null {
   return null;
 }
 
+/** Centered on screen at lg+: top and bottom 0 with auto margins and a fit-content height (capped by the Sheet's max-h). */
+const WINDOW = "lg:top-0 lg:bottom-0 lg:my-auto lg:h-fit lg:w-[min(720px,calc(100vw-4rem))]";
+
 const OPTION = "flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 hairline transition-colors";
 const RADIO = "mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--lime-ink))]";
 
@@ -198,7 +201,9 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
   const account = accounts.find((a) => a.id === d.socialAccountId);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={rule ? "Edit auto-reply" : "New auto-reply"}>
+    // R1473: a centered window on desktop, wide and as tall as the step needs (up to 88% of the screen), so the whole step
+    // is in view; phones keep the bottom sheet.
+    <Sheet open={open} onOpenChange={onOpenChange} title={rule ? "Edit auto-reply" : "New auto-reply"} side="center" className={WINDOW}>
       <div style={LINE}>
         <ol className="grid grid-cols-4 gap-1 rounded-full bg-secondary/60 p-1 hairline" aria-label="Steps">
           {STEPS.map((s, i) => (
@@ -346,7 +351,7 @@ function PostPicker({ account, d, set }: StepProps & { account: string }) {
       )}
       {posts && posts.length === 0 && <p className="text-[13px] text-muted-foreground">No posts on this account yet. Choose Your next post instead.</p>}
       {posts && posts.length > 0 && (
-        <ul className="grid grid-cols-3 gap-2" aria-label="Posts">
+        <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Posts">
           {posts.map((p) => {
             const on = d.mediaId === p.id;
             return (

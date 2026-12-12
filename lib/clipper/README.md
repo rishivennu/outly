@@ -57,13 +57,16 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
 | --- | --- |
 | `GET/POST jobs` | List; create (201, or 200 for the same `clientKey`). 400 bad source, 409 too many active. |
 | `GET jobs/:id` | Detail: job, source media, cues, candidates, clips. |
+| `DELETE jobs/:id` | R1476: delete the video from history: `{ job, trashed, kept, more }` (`more`: over 500 clips, send DELETE again to finish). Clips without a post go to Trash with their files; published clips and clips with a post stay (the video then stays listed with only those, `job` non-null). 409 `RUNNING` while queued or running. |
+| `POST jobs/:id/restore` | R1476: Undo: `{ job, restored, lost }`; the clips that delete took come back (`lost` = file already deleted for good). |
 | `POST jobs/:id/stage` | Executor reports: `start`, `heartbeat`, `transcribed`, `fail`, `retry`, `reviewed`. |
 | `POST jobs/:id/detect` | Rank moments. Gemini when the key, the entitlement (or an AI grant on "other") allow. R1326: `detector` names what ran and `budget` (`{ allowed, reason: ok | calls | money | unavailable, line, spend, cap }`, null without a key or entitlement) says when the daily cap (or a budget read that failed, R1328) made it the rules. |
 | `POST jobs/:id/candidates` | Cut by text `{ query }`. |
 | `GET/POST jobs/:id/clips` | Clips of a job; manual clip `{ start, end, title }`. |
 | `POST jobs/:id/cancel` | Cancel. |
 | `POST candidates/:id` | `{ action: approve | reject | render }`. Keep an approved clip, drop the moment, or render a preview clip of it. |
-| `GET/PATCH/DELETE clips/:id` | Read, edit, discard. |
+| `GET/PATCH/DELETE clips/:id` | Read, edit, discard. R1476: DELETE of a rendered clip moves it and its file to Trash (`deletedAt`); an unrendered one is discarded as before. 409 `PUBLISHED` / `HAS_POST`. |
+| `POST clips/:id/restore` | R1476: back from Trash with its file; its video comes back to history. 410 `FILE_GONE` once the file was deleted for good. |
 | `POST clips/:id/render` | R1361 `{ action: "start" }`: queue a server render (202; 503 `NO_RENDERER` when this server has no ffmpeg). The in-tab executor's reports stay: `rendering`, `rendered { mediaId }` (owned video Media), `failed { error }`. |
 | `POST clips/:id/keep` | R1361 `{ kept }`: Keep (status `approved`) or un-keep a drafted clip; the same as `PATCH { status }`. |
 | `POST jobs/:id/render` | R1361 `{ action: "retry_failed" }`: every failed clip of the job goes back in the queue (202). |
@@ -106,8 +109,14 @@ heartbeat for 3 minutes -> back in the queue, 3 attempts, then `failed` with a p
   The gate is not re-entrant: never call `probe()` from inside a render.
 - **Quota.** A server render counts against storage bytes while the file exists, but not against the monthly upload
   allowance (`UploadLedger` is bytes the creator uploaded per billing cycle; `reserveUpload(..., { upload: false })`
-  and no ledger row). A render that an edit supersedes, or the render of a rejected or discarded clip, is deleted
-  at once (file and row, `purgeMedia`) unless a post uses it.
+  and no ledger row). A render that an edit supersedes is deleted at once (file and row, `purgeMedia` via
+  `binMedia`) unless a post uses it. R1476: a rendered clip the person deletes or rejects is soft deleted
+  (`GeneratedClip.deletedAt`) and its file goes to the storage Trash (`trashMedia`), never purged here; the Trash
+  flow keeps or deletes it. Deleted clips and jobs are out of every list, count, download and `/create?clip=`;
+  no clip minutes come back. A clip deleted while it renders keeps the finished file, straight into Trash with it.
+  A clip deleted while queued leaves the queue; its restore queues it again through the usual checks (renderer,
+  plan, RENDER_CAP), or it waits for Render. Retention keeps a deleted video's transcript and moments while any of
+  its clip files is still in Trash.
 
 ## Render worker (R1366)
 

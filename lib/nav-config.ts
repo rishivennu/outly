@@ -29,6 +29,8 @@ export interface UiPrefs {
   nav?: NavStyle;
   navTried?: boolean;
   navIntro?: { v: number; state: NavIntroState; at: string };
+  /** R1475: the day-1 feedback card was answered ("done") or closed ("dismissed"); either way it never comes back. */
+  feedback?: { state: "done" | "dismissed"; at: string };
 }
 export const UI_PREFS_EMPTY: UiPrefs = { v: 1 };
 
@@ -43,6 +45,8 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
     const i = o.navIntro as Record<string, unknown> | undefined;
     if (i && typeof i === "object" && typeof i.v === "number" && (i.state === "dismissed" || i.state === "tried"))
       out.navIntro = { v: i.v, state: i.state, at: typeof i.at === "string" ? i.at : "" };
+    const f = o.feedback as Record<string, unknown> | undefined;
+    if (f && typeof f === "object" && (f.state === "done" || f.state === "dismissed")) out.feedback = { state: f.state, at: typeof f.at === "string" ? f.at : "" };
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

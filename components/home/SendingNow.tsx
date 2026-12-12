@@ -6,7 +6,8 @@ import { ArrowUpRight } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
 import type { SendingItem } from "@/lib/retention/pulse";
-import { fetchSending, liveLabel, liveStep, onSendingWake, realPercent, stepText, updatedLabel, type LivePost } from "@/lib/client/sending";
+import { liveLabel, liveStep, onSendingWake, realPercent, stepText, updatedLabel, type LivePost } from "@/lib/client/sending";
+import { api } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
 import { pollable } from "@/lib/client/idle";
 
@@ -29,19 +30,32 @@ const IDLE_MS = 90_000;
 const BUSY_MS = 6000;
 const ACTIVE = ["pending", "queued", "uploading", "processing"];
 
+/** R1478: the feed's `stuck` list, posts still sending after hours. Shown calmly, and never part of the fast poll. */
+type Feed = { posts?: LivePost[]; stuck?: LivePost[] };
+
 export function SendingNow({ items }: { items: SendingItem[] }) {
   const [rows, setRows] = useState<LivePost[] | null>(null);
+  const [stuck, setStuck] = useState<LivePost[]>([]);
+  const [checking, setChecking] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     if (document.hidden) return;
     try {
-      setRows(await fetchSending());
+      const r = await api<Feed>("/api/posts/sending");
+      setRows(r.posts ?? []);
+      setStuck(r.stuck ?? []);
       setNow(Date.now());
     } catch {
       /* signed out or offline: the next wake tries again */
     }
   }, []);
+
+  const checkAgain = async () => {
+    setChecking(true);
+    await load();
+    setChecking(false);
+  };
 
   useEffect(() => {
     void load();
@@ -70,7 +84,7 @@ export function SendingNow({ items }: { items: SendingItem[] }) {
       updatedAt: null,
       targets: p.targets.map((t, i) => ({ id: `${p.id}-${i}`, platform: t.platform, status: t.status, errorCode: null, url: null, updatedAt: null, account: null, practice: false, caption: null })),
     }));
-  if (!posts.length) return null;
+  if (!posts.length && !stuck.length) return null;
 
   return (
     <section aria-label="Sending now" className="la-card relative overflow-hidden rounded-[2rem] p-5 text-white sm:p-6">
@@ -141,6 +155,33 @@ export function SendingNow({ items }: { items: SendingItem[] }) {
           );
         })}
       </ul>
+      {stuck.length > 0 && (
+        <ul className={cn("relative flex flex-col gap-3", posts.length > 0 && "mt-5")} aria-live="polite">
+          {stuck.map((p) => (
+            <li key={p.id} className="rounded-2xl bg-white/[0.06] p-4">
+              <p className="truncate font-semibold">{p.title}</p>
+              <p className="mt-0.5 text-sm text-white/70">This is taking longer than usual. Open the post to see where each one got to.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Link
+                  href={`/create?post=${p.id}`}
+                  className="inline-flex min-h-11 items-center rounded-full bg-white/10 px-4 text-sm font-semibold transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--lime))]"
+                  aria-label={`Open ${p.title}`}
+                >
+                  Open post
+                </Link>
+                <button
+                  type="button"
+                  onClick={checkAgain}
+                  disabled={checking}
+                  className="inline-flex min-h-11 items-center rounded-full px-4 text-sm font-semibold text-white/80 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--lime))] disabled:opacity-60"
+                >
+                  {checking ? "Checking..." : "Check again"}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

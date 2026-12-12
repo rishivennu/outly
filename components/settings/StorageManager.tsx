@@ -1,20 +1,29 @@
 "use client";
 import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { FileImage, FileVideo, HardDrive, Loader2, RotateCcw, Trash2 } from "lucide-react";
+import { BellOff, FileImage, FileVideo, HardDrive, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
 import { QuotaCard, type QuotaView } from "@/components/billing/QuotaCard";
 import { fmtBytes, fmtDay } from "@/lib/storage/quota-core";
+import type { SnoozeDays } from "@/lib/storage/notice-core";
 import { cn } from "@/lib/utils";
 
 type FileRow = { id: string; name: string; kind: "video" | "image"; bytes: number; uploadedAt: string; status: "active" | "trash"; deletedAt: string | null; purgeAt: string | null; usedBy: { id: string; title: string; status: string; href: string }[]; freesBytes: number };
 type DraftRow = { id: string; title: string; updatedAt: string; createdAt: string; href: string; mediaBytes: number; ownBytes: number; files: number };
-type Listing = { usage: QuotaView; files: FileRow[]; drafts: DraftRow[]; totals: { activeBytes: number; trashBytes: number; files: number; trash: number; drafts: number }; paidStorage: boolean };
+type Listing = { usage: QuotaView; files: FileRow[]; drafts: DraftRow[]; totals: { activeBytes: number; trashBytes: number; files: number; trash: number; drafts: number }; paidStorage: boolean; reminder?: { snoozeUntil: string | null }; listedAt?: string };
 type Sort = "largest" | "oldest" | "recent" | "drafts";
-type Pending = { kind: "trash" | "purge"; file: FileRow } | { kind: "draft"; draft: DraftRow } | null;
+type Pending = { kind: "trash" | "purge"; file: FileRow } | { kind: "draft"; draft: DraftRow } | { kind: "purgeAll" } | null;
+type TrashResult = { done: number; failed: { id: string; name: string; error: string; retryable: boolean }[]; left: number; freedBytes: number };
+
+const SNOOZES: { days: SnoozeDays; label: string }[] = [
+  { days: 7, label: "7 days" },
+  { days: 14, label: "14 days" },
+  { days: 21, label: "21 days" },
+  { days: 3, label: "Later" },
+];
 
 const SORTS: { id: Sort; label: string }[] = [
   { id: "largest", label: "Largest" },
@@ -26,7 +35,7 @@ const SORTS: { id: Sort; label: string }[] = [
 /** How a delete touches the plan, said plainly before it happens. */
 function effect(paid: boolean, monthly: boolean, bytes: number, kind: "trash" | "purge" | "draft") {
   const parts: string[] = [];
-  if (kind === "trash") parts.push(paid ? `It still counts toward your storage while it is in Trash. Trash is emptied after 30 days, or delete it for good to free ${fmtBytes(bytes)} now.` : "You can restore it from Trash for 30 days.");
+  if (kind === "trash") parts.push(paid ? `It still counts toward your storage while it is in Trash. Delete it for good to free ${fmtBytes(bytes)} now. We ask you before anything in Trash is deleted for good.` : "You can keep it from Trash any time. We ask you before anything in Trash is deleted for good.");
   else if (paid) parts.push(bytes > 0 ? `This frees ${fmtBytes(bytes)} of your storage.` : "No storage is freed.");
   if (monthly) parts.push("Your monthly upload allowance is not given back by deleting.");
   return parts.join(" ");
@@ -59,7 +68,8 @@ export function StorageManager() {
   const paid = !!data?.paidStorage;
   const monthly = !!data?.usage.monthly && !data.usage.monthly.unlimited;
 
-  const run = async (key: string, fn: () => Promise<{ freedBytes?: number; pendingBytes?: number }>, done: (r: { freedBytes?: number; pendingBytes?: number }) => string) => {
+  type Freed = { freedBytes?: number; pendingBytes?: number };
+  const run = async <R,>(key: string, fn: () => Promise<R>, done: (r: R) => string) => {
     setBusy(key);
     try {
       const r = await fn();
@@ -73,22 +83,46 @@ export function StorageManager() {
     }
   };
 
+  /** Keep all or Delete all for good. Files that fail are named; one the bucket refused stays in Trash and is retried. */
+  const decideAll = (action: "keep" | "purge") =>
+    run("trash-all", () => api<TrashResult>("/api/storage/trash", { method: "POST", json: { action, ids: "all", before: data?.listedAt } }), (t) => {
+      const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+      const head = action === "keep" ? `Kept ${files(t.done)}. ${t.done === 1 ? "It is" : "They are"} back with your files.` : `Deleted ${files(t.done)} for good.${paid && t.freedBytes ? ` ${fmtBytes(t.freedBytes)} of storage freed.` : ""}`;
+      const retry = t.failed.filter((f) => f.retryable).length;
+      const stuck = t.failed.length - retry;
+      const tail = [
+        retry ? `${files(retry)} couldn't be deleted yet. We'll keep trying in the background.` : "",
+        stuck ? `${files(stuck)} couldn't be changed: ${t.failed.find((f) => !f.retryable)!.error}` : "",
+        !t.failed.length && t.left ? `${files(t.left)} still in Trash. Choose it again for the rest.` : "",
+      ].filter(Boolean);
+      return [head, ...tail].join(" ");
+    });
+
+  const snooze = (days: SnoozeDays) =>
+    run(`snooze-${days}`, () => api<{ snoozeUntil: string }>("/api/storage/reminder", { method: "POST", json: { days } }), (r) => `Got it. We'll remind you on ${fmtDay(r.snoozeUntil)}.`);
+
   const confirm = () => {
     const p = pending;
     if (!p) return;
+    if (p.kind === "purgeAll") return decideAll("purge");
     if (p.kind !== "draft") {
       const f = p.file;
-      if (p.kind === "trash") return run(f.id, () => api(`/api/media/${f.id}`, { method: "DELETE" }), () => "Moved to Trash. Restore it any time in the next 30 days.");
-      return run(f.id, () => api(`/api/media/${f.id}?purge=1`, { method: "DELETE" }), (r) => (paid && r.freedBytes ? `Deleted for good. ${fmtBytes(r.freedBytes)} of storage freed.` : "Deleted for good."));
+      if (p.kind === "trash") return run(f.id, () => api(`/api/media/${f.id}`, { method: "DELETE" }), () => "Moved to Trash. You can keep it or delete it for good from here.");
+      return run(f.id, () => api<Freed>(`/api/media/${f.id}?purge=1`, { method: "DELETE" }), (r) => (paid && r.freedBytes ? `Deleted for good. ${fmtBytes(r.freedBytes)} of storage freed.` : "Deleted for good."));
     }
     const d = p.draft;
-    return run(d.id, () => api(`/api/posts/${d.id}?media=${dropMedia ? "delete" : "keep"}`, { method: "DELETE" }), (r) => (dropMedia ? (r.pendingBytes ? "Draft deleted. Its media is still being cleared from storage, so the space frees up shortly." : paid && r.freedBytes ? `Draft and its media deleted. ${fmtBytes(r.freedBytes)} of storage freed.` : "Draft and its media deleted.") : "Draft deleted. Its media is still in your files."));
+    return run(d.id, () => api<Freed>(`/api/posts/${d.id}?media=${dropMedia ? "delete" : "keep"}`, { method: "DELETE" }), (r) => (dropMedia ? (r.pendingBytes ? "Draft deleted. Its media is still being cleared from storage, so the space frees up shortly." : paid && r.freedBytes ? `Draft and its media deleted. ${fmtBytes(r.freedBytes)} of storage freed.` : "Draft and its media deleted.") : "Draft deleted. Its media is still in your files."));
   };
 
-  const restore = (f: FileRow) => run(f.id, () => api(`/api/media/${f.id}/restore`, { method: "POST" }), () => "Restored. It is back with your files.");
+  const restore = (f: FileRow) => run(f.id, () => api(`/api/media/${f.id}/restore`, { method: "POST" }), () => "Kept. It is back with your files.");
 
   const dialog = (() => {
     if (!pending) return null;
+    if (pending.kind === "purgeAll") {
+      const n = data?.totals.trash ?? 0;
+      const bytes = data?.totals.trashBytes ?? 0;
+      return { title: `Delete ${n} file${n === 1 ? "" : "s"} in Trash for good?`, body: `${effect(paid, monthly, bytes, "purge")} This can't be undone.`.trim(), label: "Delete all for good" };
+    }
     if (pending.kind === "draft") {
       const d = pending.draft;
       return {
@@ -118,6 +152,20 @@ export function StorageManager() {
       {data && (
         <>
           <QuotaCard q={data.usage} manageHref="#storage-files" />
+          {data.totals.trash > 0 && (
+            <TrashCard
+              id={`${id}-trash`}
+              files={data.totals.trash}
+              bytes={data.totals.trashBytes}
+              paid={paid}
+              purgeFrom={data.files.filter((f) => f.purgeAt).map((f) => f.purgeAt!).sort()[0] ?? null}
+              snoozeUntil={data.reminder?.snoozeUntil ?? null}
+              busy={busy}
+              onKeep={() => void decideAll("keep")}
+              onPurge={() => setPending({ kind: "purgeAll" })}
+              onSnooze={(d) => void snooze(d)}
+            />
+          )}
           <div role="group" aria-label="Sort files" className="mt-6 flex flex-wrap gap-2">
             {SORTS.map((s) => (
               <button
@@ -183,7 +231,7 @@ export function StorageManager() {
                         </span>
                         <span className="mt-0.5 block text-[12px]">
                           {trash ? (
-                            <span className="font-medium text-[hsl(0_72%_38%)] dark:text-destructive">In Trash, deleted for good on {fmtDay(f.purgeAt!)}</span>
+                            <span className="font-medium text-[hsl(0_72%_38%)] dark:text-destructive">In Trash, deleted for good from {fmtDay(f.purgeAt!)} unless you keep it</span>
                           ) : f.usedBy.length ? (
                             <>
                               Used by{" "}
@@ -203,10 +251,10 @@ export function StorageManager() {
                       <span className="flex flex-wrap gap-2">
                         {trash ? (
                           <>
-                            <Button type="button" size="sm" variant="outline" className="min-h-11" disabled={busy === f.id} onClick={() => restore(f)}>
-                              <RotateCcw className="h-4 w-4" aria-hidden /> Restore
+                            <Button type="button" size="sm" variant="outline" className="min-h-11" aria-label={`Keep ${f.name}`} disabled={busy === f.id} onClick={() => restore(f)}>
+                              <RotateCcw className="h-4 w-4" aria-hidden /> Keep
                             </Button>
-                            <Button type="button" size="sm" variant="ghost" className="min-h-11" disabled={busy === f.id} onClick={() => setPending({ kind: "purge", file: f })}>
+                            <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-label={`Delete ${f.name} for good`} disabled={busy === f.id} onClick={() => setPending({ kind: "purge", file: f })}>
                               Delete for good
                             </Button>
                           </>
@@ -233,6 +281,7 @@ export function StorageManager() {
         title={dialog?.title ?? ""}
         body={dialog?.body ?? ""}
         confirmLabel={dialog?.label ?? "Delete"}
+        cancelLabel={pending?.kind === "purgeAll" ? "Not now" : undefined}
         busy={!!busy}
         onConfirm={() => void confirm()}
         extra={
@@ -251,6 +300,48 @@ export function StorageManager() {
           ) : undefined
         }
       />
+    </section>
+  );
+}
+
+/**
+ * R1477: what is in Trash, what deleting it frees, and the three answers to the Trash notice: Keep all, Delete all
+ * for good, or Remind me (7, 14, 21 days, or Later = 3 days).
+ */
+function TrashCard(p: { id: string; files: number; bytes: number; paid: boolean; purgeFrom: string | null; snoozeUntil: string | null; busy: string | null; onKeep: () => void; onPurge: () => void; onSnooze: (d: SnoozeDays) => void }) {
+  const n = `${p.files} file${p.files === 1 ? "" : "s"}`;
+  const it = p.files === 1 ? "it" : "them";
+  return (
+    <section id="storage-trash" aria-labelledby={p.id} className="mt-6 scroll-mt-24 rounded-2xl bg-secondary/50 p-4 hairline sm:p-5">
+      <h3 id={p.id} className="flex items-center gap-2 text-[15px] font-semibold"><Trash2 className="h-4 w-4" aria-hidden /> Trash: {n}, {fmtBytes(p.bytes)}</h3>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {p.paid ? `${p.files === 1 ? "It still counts" : "They still count"} toward your storage. Delete ${it} for good to free ${fmtBytes(p.bytes)}, or keep ${it}.` : `${p.files === 1 ? "It still takes" : "They still take"} up ${fmtBytes(p.bytes)}. Delete ${it} for good to free that space, or keep ${it}.`}
+        {p.purgeFrom && ` If you do nothing, files are deleted for good from ${fmtDay(p.purgeFrom)}.`}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" className="min-h-11" disabled={!!p.busy} onClick={p.onKeep}>
+          {p.busy === "trash-all" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />} Keep all
+        </Button>
+        <Button type="button" size="sm" variant="danger" className="min-h-11" disabled={!!p.busy} onClick={p.onPurge}>
+          <Trash2 className="h-4 w-4" aria-hidden /> Delete all for good
+        </Button>
+      </div>
+      <div role="group" aria-labelledby={`${p.id}-remind`} className="mt-3 flex flex-wrap items-center gap-2">
+        <span id={`${p.id}-remind`} className="flex items-center gap-1.5 text-[13px] text-muted-foreground"><BellOff className="h-4 w-4" aria-hidden /> Remind me in</span>
+        {SNOOZES.map((s) => (
+          <button
+            key={s.days}
+            type="button"
+            disabled={!!p.busy}
+            onClick={() => p.onSnooze(s.days)}
+            aria-label={s.days === 3 ? "Remind me later, in 3 days" : `Remind me in ${s.label}`}
+            className="min-h-11 rounded-full bg-background/60 px-4 text-[13px] font-medium hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary"
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {p.snoozeUntil && <p className="mt-2 text-[12px] text-muted-foreground" role="status">We'll remind you on {fmtDay(p.snoozeUntil)}.</p>}
     </section>
   );
 }

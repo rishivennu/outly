@@ -1,3 +1,4 @@
+import { realUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { json, route } from "@/lib/http";
 import { mediaMetaSchema } from "@/lib/validation";
@@ -33,7 +34,7 @@ export const PATCH = route(async (req, { user, params }) => {
 export const DELETE = route(
   async (req, { user, params }) => {
     const purge = new URL(req.url).searchParams.get("purge") === "1";
-    return json(purge ? await purgeMedia(user.id, params.id) : await trashMedia(user.id, params.id));
+    return json(purge ? await purgeMedia(user.id, params.id, new Date(), { actor: realUserId(user) }) : await trashMedia(user.id, params.id));
   },
   { limit: [60, 60_000] },
 );

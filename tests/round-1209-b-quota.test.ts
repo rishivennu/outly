@@ -259,7 +259,7 @@ describe("paid: storage capacity", () => {
 });
 
 describe("drafts and their media", () => {
-  test("the retention job keeps drafts, trashes only unused old files, and purges old Trash", async () => {
+  test("the retention job keeps drafts, trashes only unused old files, and purges old Trash once told (R1477)", async () => {
     const { user } = await account({ priceMinor: 0, daysOld: 400 });
     const old = new Date(Date.now() - 200 * DAY);
     const drafted = await mediaRow(user.id, 5 * MB, { createdAt: old });
@@ -269,6 +269,10 @@ describe("drafts and their media", () => {
     expect(await db.post.findUnique({ where: { id: post.id } })).not.toBeNull();
     expect((await db.media.findUnique({ where: { id: drafted.id } }))!.deletedAt).toBeNull();
     expect((await db.media.findUnique({ where: { id: loose.id } }))!.deletedAt).not.toBeNull();
+    // R1477: Trash nobody was told about is never deleted by age alone; told a week ago, it goes.
+    await purgeTrash(new Date(Date.now() + 31 * DAY));
+    expect(await db.media.findUnique({ where: { id: loose.id } })).not.toBeNull();
+    await db.media.update({ where: { id: loose.id }, data: { trashNoticeAt: new Date(Date.now() + 23 * DAY) } });
     await purgeTrash(new Date(Date.now() + 31 * DAY));
     expect(await db.media.findUnique({ where: { id: loose.id } })).toBeNull();
   });

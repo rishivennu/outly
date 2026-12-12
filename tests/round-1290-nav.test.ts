@@ -115,7 +115,7 @@ describe("R1290 StudioDock", () => {
     expect(dock).toContain('className="pointer-events-auto');
   });
   test("every MAIN item, the workspace group, Search, Notices and Account", () => {
-    expect(MAIN.length).toBe(12); // R1321 added Clipper, R1410 Agent, R1464 Auto-replies (gated: studioItems)
+    expect(MAIN.length).toBe(13); // R1321 added Clipper, R1410 Agent, R1464 Auto-replies, R1479 Live (both gated: studioItems)
     expect(dock).toContain("studioItems(features).map(");
     expect(dock).toContain("workspaceItems(who.teammate)");
     expect(dock).toContain("isActive(path, href)");

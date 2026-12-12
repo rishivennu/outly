@@ -617,7 +617,8 @@ describe("retention and the rest of the product", () => {
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
     const lines = src.split(/\r?\n/).filter((l) => l.includes('group: "Support"'));
-    expect(lines.map((l) => /label: "([^"]+)"/.exec(l)![1])).toEqual(["Tickets", "Live Support", "FAQ", "Email outbox"]);
+    // R1475: Feedback (the private day-1 answers) joins Support after Email outbox.
+    expect(lines.map((l) => /label: "([^"]+)"/.exec(l)![1])).toEqual(["Tickets", "Live Support", "FAQ", "Email outbox", "Feedback"]);
     expect(readFileSync("lib/admin/perms.ts", "utf8")).toMatch(/live: \["super", "support"\]/);
   });
 

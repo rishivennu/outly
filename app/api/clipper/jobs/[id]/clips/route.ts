@@ -8,11 +8,11 @@ export const dynamic = "force-dynamic";
 
 const body = z.object({ start: z.number().min(0), end: z.number().min(0), title: z.string().trim().max(120).nullable().optional() });
 
-/** R1321: the clips of a job (drafts, approved, published; discarded ones stay out). */
+/** R1321: the clips of a job (drafts, approved, published; discarded and, R1476, deleted ones stay out). */
 export const GET = route(
   async (_req, { user, params }) => {
     const job = await ownedJob(user.id, params.id);
-    const rows = await db.generatedClip.findMany({ where: { jobId: job.id, ownerId: user.id, status: { not: "discarded" } }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 100 });
+    const rows = await db.generatedClip.findMany({ where: { jobId: job.id, ownerId: user.id, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 100 });
     return json({ clips: await clipsWithPosts(user.id, rows) });
   },
   { limit: [120, 60_000] },

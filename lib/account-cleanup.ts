@@ -41,6 +41,7 @@ export async function runCleanups(opts: { deletionId?: string; limit?: number; b
   let failed = 0;
   const touched = new Set<string>();
   const media = new Set<string>();
+  let stuck = 0;
   for (const row of rows) {
     if (opts.budgetMs && Date.now() - started > opts.budgetMs) break;
     const attempts = row.attempts + 1;
@@ -56,6 +57,8 @@ export async function runCleanups(opts: { deletionId?: string; limit?: number; b
     } catch (e) {
       failed++;
       await db.storageCleanup.update({ where: { id: row.id }, data: { lastError: String((e as Error)?.message ?? e).slice(0, 300) } }).catch(() => {});
+      // R1477: the last try of a Trash or draft file failed (the claim above lets only one sweep reach it).
+      if (row.purpose === "media" && attempts >= CLEANUP_MAX_ATTEMPTS) stuck++;
     }
     if (row.deletionId) touched.add(row.deletionId);
     if (row.mediaId) media.add(row.mediaId);
@@ -66,6 +69,8 @@ export async function runCleanups(opts: { deletionId?: string; limit?: number; b
     for (const id of media) await finishMediaPurge(id).catch((e) => console.error("[cleanup] media", id, e));
   }
   for (const id of touched) await settleDeletion(id).catch((e) => console.error("[cleanup] settle", id, e));
+  if (stuck)
+    await adminEvent("account", "File cleanup needs a hand", `${stuck} file${stuck === 1 ? "" : "s"} deleted from Trash or with a draft could not be removed from storage after ${CLEANUP_MAX_ATTEMPTS} tries, so ${stuck === 1 ? "it still counts" : "they still count"} toward the owner's storage. See StorageCleanup rows with purpose media and doneAt empty.`).catch(() => {});
   return { removed, failed };
 }
 

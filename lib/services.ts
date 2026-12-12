@@ -298,8 +298,15 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   );
   // jobId comes from the claim, not the clock: a duplicate request never gets this far, and a later
   // relaunch of the same post gets a fresh claim (so a new id) instead of being swallowed as a dupe.
-  for (const t of toSend)
-    await enqueue("SOCIAL_UPLOAD", { targetId: t.id, platform: t.platform as Platform, simulate }, { jobId: `up-${t.id}-${stamp}` });
+  // R1478: every destination is already "queued", and the sweeper re-sends a queued one whose job never ran
+  // (QUEUED_STALE_MS). A queue hiccup here is not the creator's error: answering 500 made them retry into a 409.
+  for (const t of toSend) {
+    try {
+      await enqueue("SOCIAL_UPLOAD", { targetId: t.id, platform: t.platform as Platform, simulate }, { jobId: `up-${t.id}-${stamp}` });
+    } catch (e) {
+      console.error(`[launch] post ${post.id}: couldn't queue ${t.id}, the sweeper will pick it up.`, e);
+    }
+  }
 }
 
 /**

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, ArrowUpRight, AtSign, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Search, Settings, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUpRight, AtSign, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Radio, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -31,6 +31,7 @@ export function drawerItems(teammate: boolean, tabsHidden = false, gates: NavGat
     { href: "/approvals", label: "Approvals", icon: ClipboardCheck },
     ...(gates.autoReplies ? [{ href: "/auto-replies", label: "Auto-replies", icon: MessageSquareReply }] : []),
     { href: "/agent", label: "Agent", icon: Bot },
+    ...(gates.live ? [{ href: "/live", label: "Live", icon: Radio }] : []),
     ...(teammate ? [] : [
       { href: "/accounts", label: "Connected accounts", icon: Link2 },
       { href: "/link-in-bio", label: "Link in bio", icon: AtSign },

@@ -228,7 +228,7 @@ export async function farewell(): Promise<boolean> {
   return ok;
 }
 
-const QUEUED = { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" } } as const;
+const QUEUED = { renderStatus: "pending", renderPhase: "queued", status: { not: "discarded" }, deletedAt: null } as const;
 /** Leaves time inside the script's 40 minute loop for the clip in hand to finish. */
 const DRAIN_MAX_MS = 35 * 60_000;
 const OWNERS_PER_ROUND = 50;

@@ -13,8 +13,10 @@ import { UploadCard } from "@/components/create/UploadCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Card } from "@/components/intelligence/bits";
+import { useToast } from "@/components/shared/Toast";
 import { ReviewScreen } from "./ReviewScreen";
-import { POLL_MS, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, screenFor } from "./view-core";
+import { HistoryActions } from "./HistoryActions";
+import { POLL_MS, deletedJobLine, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, withJob } from "./view-core";
 import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } from "./plan-core";
 
 /**
@@ -25,6 +27,8 @@ import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } fr
  */
 
 type Run = { kind: "idle" } | { kind: "uploading"; p: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string } | { kind: "error"; message: string };
+
+const DELETE_ROUNDS = 10;
 
 export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[]; openId: string | null }) {
   const [jobs, setJobs] = useState<JobView[]>(initialJobs);
@@ -74,7 +78,12 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     return () => window.removeEventListener("beforeunload", warn);
   }, [active]);
 
-  const putJob = useCallback((j: JobView) => setJobs((all) => (all.some((x) => x.id === j.id) ? all.map((x) => (x.id === j.id ? j : x)) : [j, ...all])), []);
+  // R1476: videos deleted from this screen; a read that started before the delete must not bring the row back.
+  const gone = useRef(new Set<string>());
+  const putJob = useCallback((j: JobView) => {
+    if (gone.current.has(j.id)) return;
+    setJobs((all) => (all.some((x) => x.id === j.id) ? all.map((x) => (x.id === j.id ? j : x)) : [j, ...all]));
+  }, []);
 
   /** Every read lands through here; a poll that started before a newer read never overwrites it. */
   const seq = useRef(0);
@@ -267,6 +276,61 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     setRun({ kind: "idle" });
   }, [job, putJob]);
 
+  const toast = useToast();
+  /** R1476: the row goes at once; a refusal puts it back where it was and says why. Undo brings the video back. */
+  const undoDelete = useCallback(
+    async (id: string) => {
+      try {
+        const r = await api<{ job: JobView; restored: number; lost: number }>(`/api/clipper/jobs/${encodeURIComponent(id)}/restore`, { method: "POST" });
+        gone.current.delete(id);
+        setJobs((all) => withJob(all, r.job));
+        const lost = restoreLostLine(r);
+        if (lost) toast(lost, "info");
+      } catch (e) {
+        toast(e instanceof ApiError ? e.message : "Couldn't bring the video back. Try again.", "error");
+      }
+    },
+    [toast],
+  );
+  const deleteJob = useCallback(
+    async (j: JobView) => {
+      const wasOpen = current === j.id;
+      gone.current.add(j.id);
+      setJobs((all) => all.filter((x) => x.id !== j.id));
+      if (wasOpen) setCurrent(null);
+      try {
+        type Deleted = { job: JobView | null; trashed: number; kept: number; refused?: number; more?: boolean };
+        const once = () => api<Deleted>(`/api/clipper/jobs/${encodeURIComponent(j.id)}`, { method: "DELETE" });
+        // A very long video takes more than one call; each repeat finishes what is left and changes nothing else.
+        let r = await once();
+        let trashed = r.trashed;
+        let refused = r.refused ?? 0;
+        for (let i = 0; r.more && i < DELETE_ROUNDS; i++) {
+          // The video is already deleted; a failed repeat leaves `more` set, and the toast asks for another delete.
+          const next = await once().catch(() => null);
+          if (!next) break;
+          r = next;
+          trashed += r.trashed;
+          refused = r.refused ?? 0;
+        }
+        r = { ...r, trashed, refused };
+        if (r.job) {
+          // Posted clips stay with their posts, and the video stays listed with just those.
+          gone.current.delete(j.id);
+          const kept = r.job;
+          setJobs((all) => withJob(all, kept));
+        }
+        toast(deletedJobLine(r), "ok", r.trashed > 0 ? { action: { label: "Undo", onClick: () => void undoDelete(j.id) } } : undefined);
+      } catch (e) {
+        gone.current.delete(j.id);
+        setJobs((all) => withJob(all, j));
+        if (wasOpen) setCurrent(j.id);
+        toast(e instanceof ApiError ? e.message : "Couldn't delete the video. Try again.", "error");
+      }
+    },
+    [current, toast, undoDelete],
+  );
+
   const lj = job ? liveJob(job) : null;
   const serverWorks = !active && lj?.executor === "worker";
   const knownRenderer = jobs.some((j) => "renderer" in j) ? liveJob(jobs.find((j) => "renderer" in j)!).renderer : null;
@@ -341,24 +405,29 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
       <aside className="min-w-0">
         <Card id="clipper-jobs" title="Your videos" desc={jobs.length ? undefined : "Nothing clipped yet."}>
           <ul className="mt-3 space-y-2">
-            {jobs.slice(0, 12).map((j) => (
-              <li key={j.id}>
-                <button
-                  type="button"
-                  disabled={active}
-                  title={active ? "Finishes the current video first" : undefined}
-                  onClick={() => setCurrent(j.id)}
-                  aria-current={j.id === current ? "true" : undefined}
-                  className={cn("w-full rounded-2xl p-3 text-left hairline transition disabled:opacity-60", j.id === current ? "bg-secondary/70" : "bg-secondary/30 hover:bg-secondary/50")}
-                >
-                  <div className="flex items-center gap-2 text-[14px] font-medium">
-                    <Scissors className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                    <span className="truncate">{new Date(j.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · {j.durationSec ? mmss(j.durationSec) : "video"}</span>
-                  </div>
-                  <div className="mt-1 text-[12px] text-muted-foreground">{stageWords(j)} · {j.counts.clips} clip{j.counts.clips === 1 ? "" : "s"}</div>
-                </button>
-              </li>
-            ))}
+            {jobs.slice(0, 12).map((j) => {
+              const label = `${new Date(j.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${j.durationSec ? mmss(j.durationSec) : "video"}`;
+              return (
+                // R1476: the actions sit beside the open button, never inside it (no button in a button).
+                <li key={j.id} className={cn("flex items-center gap-1 rounded-2xl pr-1.5 hairline transition", j.id === current ? "bg-secondary/70" : "bg-secondary/30 hover:bg-secondary/50")}>
+                  <button
+                    type="button"
+                    disabled={active}
+                    title={active ? "Finishes the current video first" : undefined}
+                    onClick={() => setCurrent(j.id)}
+                    aria-current={j.id === current ? "true" : undefined}
+                    className="min-w-0 flex-1 rounded-2xl p-3 text-left disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <div className="flex items-center gap-2 text-[14px] font-medium">
+                      <Scissors className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="truncate">{label}</span>
+                    </div>
+                    <div className="mt-1 text-[12px] text-muted-foreground">{stageWords(j)} · {j.counts.clips} clip{j.counts.clips === 1 ? "" : "s"}</div>
+                  </button>
+                  <HistoryActions job={j} label={`video from ${label}`} disabled={active} onDelete={deleteJob} />
+                </li>
+              );
+            })}
           </ul>
           {current && !active && (
             <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setCurrent(null)}>New upload</Button>

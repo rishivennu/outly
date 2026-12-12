@@ -1,6 +1,6 @@
 "use client";
 
-// R1464: two more sidebar icons in the lucide-animated manner (same API as the others: the parent plays them through a
+// R1464: two more sidebar icons (R1479: and a third, Live) in the lucide-animated manner (same API as the others: the parent plays them through a
 // ref). The drawings are lucide's message-square-reply and at-sign (ISC), the ones the dock and the drawer show.
 
 import type { Variants } from "framer-motion";
@@ -73,6 +73,26 @@ export const AtSignIcon = make(
     <>
       <circle cx="12" cy="12" r="4" />
       <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" />
+    </>
+  ),
+);
+
+/** R1479: Live. The dot stays; the waves fade out and back, like a signal going out. */
+export const RadioIcon = make(
+  "RadioIcon",
+  { normal: { scale: 1 }, animate: { scale: 1.04, transition: SETTLE } },
+  { normal: { opacity: 1 }, animate: { opacity: [1, 0.35, 1], transition: { duration: 0.6, ease: "easeInOut" } } },
+  (part) => (
+    <>
+      <circle cx="12" cy="12" r="2" />
+      {part(
+        <>
+          <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
+          <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" />
+          <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5" />
+          <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+        </>,
+      )}
     </>
   ),
 );

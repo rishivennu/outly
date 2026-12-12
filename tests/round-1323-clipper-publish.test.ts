@@ -221,11 +221,11 @@ describe("R1323 publish service", () => {
     // A discarded clip never links.
     const d = await seed();
     await jobs.discardClip(d.user.id, d.clip.id, { id: d.user.id, role: "owner" });
-    // Its render had no post, so discarding deleted it for good (R1361 cycle 3); a post on another file still cannot link it.
-    expect(await db.media.findUnique({ where: { id: d.rendered!.id } })).toBeNull();
+    // Its render had no post, so discarding moves it to Trash (R1476), never purges it; a post on another file still cannot link it.
+    expect((await db.media.findUnique({ where: { id: d.rendered!.id } }))?.deletedAt).toBeInstanceOf(Date);
     const dOther = await db.media.create({ data: { userId: d.user.id, originalFilename: "o.mp4", storageKey: `r1323/other-${d.clip.id}.mp4`, mimeType: "video/mp4", size: 10, status: "ready" } });
     const dPost = await db.post.create({ data: { userId: d.user.id, mediaId: dOther.id, status: "draft" } });
-    expect(await publish.attachClipToPost(d.user.id, d.clip.id, dPost.id)).toEqual({ ok: false, reason: "discarded" });
+    expect(await publish.attachClipToPost(d.user.id, d.clip.id, dPost.id)).toEqual({ ok: false, reason: "deleted" });
   });
 });
 
@@ -276,7 +276,9 @@ describe("R1323 wiring", () => {
     expect(rv).toContain("/api/clipper/clips/${clip.id}/performance");
     expect(rv).toContain("performanceLine(clip.post, [])");
     expect(rv).toContain("The numbers didn't load");
-    expect(rv).toContain('{c.status !== "published" && !c.post && <Button');
+    // R1476: a posted clip offers neither Reject nor Delete.
+    expect(rv).toContain('{c.status !== "published" && !c.post && c.renderStatus !== "rendered" && <Button');
+    expect(rv).toContain('{c.status !== "published" && !c.post && c.renderStatus === "rendered" && (');
     for (const p of ["app/api/clipper/clips/[id]/publish/route.ts", "app/api/clipper/clips/[id]/performance/route.ts"]) expect(read(p)).toContain("export const GET = route(");
     expect(read("lib/clipper/publish.ts")).toContain('import "server-only"');
     expect(read("lib/clipper/publish-core.ts")).not.toContain("prisma");

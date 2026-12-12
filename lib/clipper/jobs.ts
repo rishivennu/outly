@@ -18,6 +18,7 @@ import { cuesWithin } from "./executor-core";
 import { renderer } from "./tools";
 import { enqueue } from "../queue";
 import { storage } from "../storage";
+import { restoreMedia, trashMedia } from "../storage/lifecycle";
 import { binMedia, inLane, scrubbed } from "./render";
 import { MEM_WAIT_NOTE } from "./render-core";
 import { clipAllowance, clipLimitError, releaseClipMinutes, reserveClipMinutes } from "./allowance";
@@ -194,7 +195,7 @@ async function viewJobs(ownerId: string, rows: JobRow[]): Promise<JobView[]> {
     renderer(),
     clipAllowance(ownerId),
     import("./worker").then((w) => w.workerState()),
-    db.generatedClip.groupBy({ by: ["jobId", "renderStatus", "renderPhase"], where: { ownerId, jobId: { in: ids }, status: { not: "discarded" } }, _count: { _all: true } }),
+    db.generatedClip.groupBy({ by: ["jobId", "renderStatus", "renderPhase"], where: { ownerId, jobId: { in: ids }, status: { not: "discarded" }, deletedAt: null }, _count: { _all: true } }),
     mediaIds.length ? db.media.findMany({ where: { id: { in: mediaIds }, userId: ownerId, status: "uploading" }, select: { id: true } }) : [],
   ]);
   const up = new Set(uploading.map((m) => m.id));
@@ -346,8 +347,15 @@ export async function fullClip(ownerId: string, id: string): Promise<ClipView> {
 
 const COUNT = { _count: { select: { candidates: true, clips: true } } } as const;
 
-export async function ownedJob(ownerId: string, id: string) {
-  const j = await db.clipJob.findFirst({ where: { id, ownerId }, include: COUNT });
+/**
+ * R1476: a job the person deleted leaves Clipper history, unless it still has clips to show: the ones that were
+ * published or have a post stay with their posts, so the video stays listed with only those.
+ */
+const SHOWN_JOB: Prisma.ClipJobWhereInput = { OR: [{ deletedAt: null }, { clips: { some: { deletedAt: null, status: { not: "discarded" } } } }] };
+
+/** `deleted: true` also finds a job that left history (delete and restore need it). */
+export async function ownedJob(ownerId: string, id: string, opts: { deleted?: boolean } = {}) {
+  const j = await db.clipJob.findFirst({ where: { id, ownerId, ...(opts.deleted ? {} : SHOWN_JOB) }, include: COUNT });
   if (!j) throw new HttpError(404, "We couldn't find that clipper job.", "NO_JOB");
   return j;
 }
@@ -357,6 +365,7 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
   if (clientKey) {
     const same = await db.clipJob.findUnique({ where: { ownerId_clientKey: { ownerId, clientKey } }, include: COUNT });
     if (same && same.mediaId !== input.mediaId) throw new HttpError(409, "That client key already names a job for another video.", "KEY_IN_USE");
+    if (same?.deletedAt) throw new HttpError(409, "You deleted the Clipper video for this file. Restore it from Trash, or upload the video again.", "DELETED");
     if (same) return { job: await viewJob(ownerId, same), created: false };
   }
   const media = await ownedMedia(ownerId, input.mediaId);
@@ -380,7 +389,7 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
 
 export async function listJobs(ownerId: string, opts: { limit?: number; status?: string } = {}): Promise<JobView[]> {
   const take = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 20) || 20));
-  const rows = await db.clipJob.findMany({ where: { ownerId, ...(opts.status ? { status: opts.status } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take, include: COUNT });
+  const rows = await db.clipJob.findMany({ where: { ownerId, ...SHOWN_JOB, ...(opts.status ? { status: opts.status } : {}) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take, include: COUNT });
   return viewJobs(ownerId, rows);
 }
 
@@ -402,7 +411,7 @@ export async function jobDetail(ownerId: string, id: string, opts: { transcript?
     j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m, { signed: true }) : null)) : null,
     db.clipTranscript.findUnique({ where: { jobId: j.id }, select: { engine: true, language: true, wordCount: true, cues: true } }),
     db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50, include: { clip: { select: { id: true } } } }),
-    db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" } }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 50 }),
+    db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 50 }),
   ]);
   const cues = transcript ? parse<Cue[]>(transcript.cues, []) : [];
   const job = await viewJob(ownerId, j);
@@ -422,6 +431,7 @@ export async function moveJob(ownerId: string, id: string, ev: JobEvent, actor: 
   const j = await ownedJob(ownerId, id);
   const next = nextState(j, ev);
   if (!next) throw new HttpError(409, `This job is ${j.status} at the ${j.stage} stage; "${ev}" does not apply here.`, "BAD_TRANSITION");
+  if (j.deletedAt && (ev === "start" || ev === "retry")) throw new HttpError(409, "You deleted this video. Restore it from Trash first.", "DELETED");
   const now = new Date();
   if (ev === "start" && j.status === "running") {
     // Already running (a second tab, a retry of the same call): only the heartbeat and the executor move.
@@ -635,8 +645,9 @@ async function ownedCandidate(ownerId: string, id: string) {
   return c;
 }
 
-export async function ownedClip(ownerId: string, id: string) {
-  const c = await db.generatedClip.findFirst({ where: { id, ownerId } });
+/** R1476: a clip the person deleted (its file in Trash) reads as gone, unless `deleted: true`. */
+export async function ownedClip(ownerId: string, id: string, opts: { deleted?: boolean } = {}) {
+  const c = await db.generatedClip.findFirst({ where: { id, ownerId, ...(opts.deleted ? {} : { deletedAt: null }) } });
   if (!c) throw new HttpError(404, "We couldn't find that clip.", "NO_CLIP");
   return c;
 }
@@ -646,7 +657,8 @@ export async function approveCandidate(ownerId: string, candidateId: string, act
   const c = await ownedCandidate(ownerId, candidateId);
   if (c.clip) {
     // R1361: Keep on a moment the pipeline already made into a clip: it is kept, and rendered if it is not yet.
-    const row = await ownedClip(ownerId, c.clip.id);
+    const row = await ownedClip(ownerId, c.clip.id, { deleted: true });
+    if (row.deletedAt) throw new HttpError(409, "This clip is in Trash. Restore it first.", "DELETED");
     if (row.status === "draft") {
       await db.generatedClip.updateMany({ where: { id: row.id, ownerId, status: "draft" }, data: { status: "approved" } });
       await db.clipCandidate.updateMany({ where: { id: c.id, ownerId }, data: { status: "approved" } });
@@ -680,7 +692,8 @@ export async function approveCandidate(ownerId: string, candidateId: string, act
 
 export async function rejectCandidate(ownerId: string, candidateId: string, actor: Actor): Promise<CandidateView> {
   const c = await ownedCandidate(ownerId, candidateId);
-  // R1361: rejecting a moment discards its clip and bins the render (a clip with a post keeps the HAS_POST rule).
+  // R1361: rejecting a moment discards its clip (a clip with a post keeps the HAS_POST rule). R1476: a rendered one
+  // goes to Trash with its file, like Delete.
   if (c.clip) await discardClip(ownerId, c.clip.id, actor);
   await db.clipCandidate.updateMany({ where: { id: c.id, ownerId }, data: { status: "rejected" } });
   await event(c.jobId, ownerId, "rejected", { candidateId: c.id }, null, actor.id);
@@ -826,7 +839,7 @@ export async function regenerateMoment(ownerId: string, clipId: string, actor: A
     return g && g.end - g.start >= CLIP_MIN_SEC && g.end - g.start <= CLIP_MAX_SEC ? g : null;
   };
   const [live, unused] = await Promise.all([
-    db.generatedClip.findMany({ where: { jobId: c.jobId, ownerId, status: { not: "discarded" } }, select: { start: true, end: true } }),
+    db.generatedClip.findMany({ where: { jobId: c.jobId, ownerId, status: { not: "discarded" }, deletedAt: null }, select: { start: true, end: true } }),
     db.clipCandidate.findMany({ where: { jobId: c.jobId, ownerId, status: { not: "rejected" }, clip: { is: null } }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50 }),
   ]);
   let pick: { candidateId: string | null; title: string; range: { start: number; end: number } } | null = null;
@@ -877,10 +890,17 @@ export async function regenerateCopy(ownerId: string, clipId: string, actor: Act
   return await fullClip(ownerId, clipId);
 }
 
+/**
+ * Reject (or DELETE) a clip. A clip that was never rendered is discarded as before: its moment goes back to rejected.
+ * R1476: a rendered clip goes to Trash instead (trashClip), so it can be restored; only a superseded render is ever
+ * deleted for good at once (binMedia). Repeating it on a clip already in Trash changes nothing.
+ */
 export async function discardClip(ownerId: string, clipId: string, actor: Actor): Promise<ClipView> {
-  const c = await ownedClip(ownerId, clipId);
+  const c = await ownedClip(ownerId, clipId, { deleted: true });
+  if (c.deletedAt) return clipView(c);
   if (c.status === "published") throw new HttpError(409, "This clip is published; archive the post instead.", "PUBLISHED");
   if (c.postId && c.status !== "discarded") throw new HttpError(409, "This clip has a post. Delete or archive the post first.", "HAS_POST");
+  if (c.status !== "discarded" && hasRender(c)) return clipView((await trashClip(ownerId, c.id, actor)).clip);
   if (c.status !== "discarded") {
     const n = await db.generatedClip.updateMany({ where: { id: c.id, ownerId, status: { notIn: ["published", "discarded"] } }, data: { status: "discarded" } });
     if (!n.count) throw new HttpError(409, "The clip just changed under you. Refresh and try again.", "CONFLICT");
@@ -890,6 +910,168 @@ export async function discardClip(ownerId: string, clipId: string, actor: Actor)
     await settleJob(ownerId, c.jobId);
   }
   return await fullClip(ownerId, clipId);
+}
+
+/* ------------------------------------------------------------------ delete and restore (R1476) */
+
+const hasRender = (c: Pick<GeneratedClip, "renderStatus" | "mediaId">) => c.renderStatus === "rendered" && !!c.mediaId;
+const isMissing = (e: unknown) => e instanceof HttpError && e.status === 404;
+const fileGone = () => new HttpError(410, "This clip's file was already deleted for good, so it can't come back.", "FILE_GONE");
+
+/**
+ * Delete a clip from Clipper: it leaves history and review at once, its rendered file goes to Trash (Settings,
+ * Storage), where it can be kept or deleted for good. Published clips and clips with a post stay: they are part of
+ * their posts. No clip minutes come back. Repeating it changes nothing. `at` stamps the clip (a whole-video delete
+ * stamps every clip it takes with the job's own time, so its restore brings back exactly those).
+ */
+export async function trashClip(ownerId: string, clipId: string, actor: Actor | null, at = new Date()): Promise<{ clip: GeneratedClip; trashed: boolean }> {
+  const c = await ownedClip(ownerId, clipId, { deleted: true });
+  if (c.deletedAt) return { clip: c, trashed: false };
+  if (c.status === "published") throw new HttpError(409, "This clip is published, so it stays with its post.", "PUBLISHED");
+  if (c.postId) throw new HttpError(409, "This clip has a post, so it stays. Delete the post first if you want it gone.", "HAS_POST");
+  if (c.status === "discarded") throw new HttpError(409, "This clip was already rejected.", "DISCARDED");
+  const file = hasRender(c) ? c.mediaId : null;
+  if (file) {
+    await trashMedia(ownerId, file, at).catch((e) => {
+      // A file that is gone (or out of this person's reach) leaves nothing to move; the clip still goes.
+      if (isMissing(e)) return null;
+      if (e instanceof HttpError && e.code === "in_use") throw new HttpError(409, "This clip's file is used by a post, so it stays. Remove it from that post first.", "HAS_POST");
+      throw e;
+    });
+  }
+  // Out of the render queue too, so nothing renders a clip nobody can see (Undo queues it again); a render already
+  // running finishes and its file goes straight to Trash with the clip (render.ts).
+  const queued = c.renderStatus === "pending" && c.renderPhase === "queued";
+  const n = await db.generatedClip.updateMany({
+    where: { id: c.id, ownerId, deletedAt: null, postId: null, status: { notIn: ["published", "discarded"] } },
+    data: { deletedAt: at, ...(c.renderStatus === "pending" ? { renderPhase: null } : {}) },
+  });
+  if (!n.count) {
+    const now = await ownedClip(ownerId, c.id, { deleted: true });
+    if (now.deletedAt) return { clip: now, trashed: false };
+    if (file) await restoreMedia(ownerId, file).catch(() => null);
+    throw new HttpError(409, "The clip just changed under you. Refresh and try again.", "CONFLICT");
+  }
+  await event(c.jobId, ownerId, "deleted", { mediaId: file, ...(queued ? { queued: true } : {}) }, c.id, actor?.id ?? null);
+  return { clip: { ...c, deletedAt: at, ...(c.renderStatus === "pending" ? { renderPhase: null } : {}) }, trashed: true };
+}
+
+/** The delete took this clip out of the render queue (its "deleted" event says so). */
+async function wasQueued(c: GeneratedClip): Promise<boolean> {
+  const e = await db.clipEvent.findFirst({ where: { clipId: c.id, ownerId: c.ownerId, type: "deleted" }, orderBy: { at: "desc" }, select: { data: true } });
+  try {
+    return !!e?.data && JSON.parse(e.data)?.queued === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Back from Trash: the clip and its file (a file already deleted for good is 410), then its moment and its video. */
+async function reviveClip(ownerId: string, c: GeneratedClip, actor: Actor | null): Promise<boolean> {
+  if (!c.deletedAt) return false;
+  if (c.renderStatus === "rendered" && !c.mediaId) throw fileGone();
+  // Claimed before restoreMedia, which also clears deletedAt on every clip of that file, so a repeat counts once.
+  const n = await db.generatedClip.updateMany({ where: { id: c.id, ownerId, deletedAt: { not: null } }, data: { deletedAt: null } });
+  if (!n.count) return false;
+  if (c.renderStatus === "rendered" && c.mediaId) {
+    try {
+      await restoreMedia(ownerId, c.mediaId);
+    } catch (e) {
+      await db.generatedClip.updateMany({ where: { id: c.id, ownerId, deletedAt: null }, data: { deletedAt: c.deletedAt } });
+      throw isMissing(e) ? fileGone() : e;
+    }
+  }
+  if (c.candidateId) await db.clipCandidate.updateMany({ where: { id: c.candidateId, ownerId, status: "rejected" }, data: { status: c.status === "approved" ? "approved" : "suggested" } });
+  await db.clipJob.updateMany({ where: { id: c.jobId, ownerId, deletedAt: { not: null } }, data: { deletedAt: null } });
+  await event(c.jobId, ownerId, "restored", null, c.id, actor?.id ?? null);
+  if (c.renderStatus === "pending" && !c.renderPhase && (await wasQueued(c))) {
+    // Back in line through the same checks as any render (renderer, plan, the job's render cap); else it waits for Render.
+    await renderIfNeeded(c).catch((e) => console.error("[clipper] requeue restored clip", c.id, e));
+  }
+  return true;
+}
+
+/** POST clips/:id/restore (the toast's Undo). Its video comes back to history with it. Repeating it changes nothing. */
+export async function restoreClip(ownerId: string, clipId: string, actor: Actor | null): Promise<ClipView> {
+  await reviveClip(ownerId, await ownedClip(ownerId, clipId, { deleted: true }), actor);
+  return fullClip(ownerId, clipId);
+}
+
+export const JOB_CLIPS_MAX = 500;
+const RESTORE_BATCHES = 10;
+const DELETE_BATCHES = 4;
+
+/**
+ * DELETE jobs/:id: the whole video leaves history. Refused while it is still being worked on (cancel first). Every
+ * clip that is not published and has no post goes to Trash with its file (trashClip, stamped with the job's time);
+ * the others stay with their posts, and then the video stays listed with just those (`job` is its view, else null).
+ * A repeat (or a retry after a partial failure) finishes what is left and changes nothing else.
+ */
+export async function deleteJob(ownerId: string, jobId: string, actor: Actor): Promise<{ job: JobView | null; trashed: number; kept: number; refused: number; more: boolean }> {
+  const j = await ownedJob(ownerId, jobId, { deleted: true });
+  if (isActive(j.status)) throw new HttpError(409, "This video is still being worked on. Cancel it first, then delete it.", "RUNNING");
+  const at = j.deletedAt ?? new Date();
+  if (!j.deletedAt) {
+    const n = await db.clipJob.updateMany({ where: { id: j.id, ownerId, deletedAt: null, status: { notIn: ["queued", "running"] } }, data: { deletedAt: at } });
+    if (!n.count) throw new HttpError(409, "This video just changed. Refresh and try again.", "CONFLICT");
+  }
+  const kept = await db.generatedClip.count({ where: { jobId: j.id, ownerId, deletedAt: null, status: { not: "discarded" }, OR: [{ status: "published" }, { postId: { not: null } }] } });
+  let trashed = 0;
+  let refused = 0;
+  let more = false;
+  // In id order past each batch, so a clip refused with 409 (its file used by another post, or it just changed) is
+  // counted once and passed, never read again; `more` is only clips this call did not reach.
+  let after: string | undefined;
+  for (let batch = 0; ; batch++) {
+    if (batch === DELETE_BATCHES) {
+      more = true;
+      break;
+    }
+    const rows = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, deletedAt: null, postId: null, status: { notIn: ["discarded", "published"] }, ...(after ? { id: { gt: after } } : {}) }, orderBy: { id: "asc" }, take: JOB_CLIPS_MAX });
+    for (const c of rows) {
+      try {
+        if ((await trashClip(ownerId, c.id, actor, at)).trashed) trashed++;
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 409)) throw e;
+        refused++;
+      }
+    }
+    if (rows.length < JOB_CLIPS_MAX) break;
+    after = rows[rows.length - 1].id;
+  }
+  if (!j.deletedAt) await event(j.id, ownerId, "deleted", { trashed, kept, refused }, null, actor.id);
+  const shown = await db.clipJob.findFirst({ where: { id: j.id, ownerId, ...SHOWN_JOB }, include: COUNT });
+  return { job: shown ? await viewJob(ownerId, shown) : null, trashed, kept, refused, more };
+}
+
+/**
+ * POST jobs/:id/restore (Undo): the video and the clips its delete took come back. A clip whose file was already
+ * deleted for good stays gone (`lost`). Clips deleted one by one before keep their own Trash state.
+ */
+export async function restoreJob(ownerId: string, jobId: string, actor: Actor): Promise<{ job: JobView; restored: number; lost: number }> {
+  const j = await ownedJob(ownerId, jobId, { deleted: true });
+  let restored = 0;
+  let lost = 0;
+  if (j.deletedAt) {
+    // In id order, a batch at a time, so a video above JOB_CLIPS_MAX comes back whole before its own deletedAt clears.
+    let after: string | undefined;
+    for (let batch = 0; batch < RESTORE_BATCHES; batch++) {
+      const rows = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, deletedAt: j.deletedAt, ...(after ? { id: { gt: after } } : {}) }, orderBy: { id: "asc" }, take: JOB_CLIPS_MAX });
+      for (const c of rows) {
+        try {
+          if (await reviveClip(ownerId, c, actor)) restored++;
+        } catch (e) {
+          if (!(e instanceof HttpError && (e.status === 404 || e.status === 409 || e.status === 410))) throw e;
+          lost++;
+        }
+      }
+      if (rows.length < JOB_CLIPS_MAX) break;
+      after = rows[rows.length - 1].id;
+    }
+    const n = await db.clipJob.updateMany({ where: { id: j.id, ownerId, deletedAt: { not: null } }, data: { deletedAt: null } });
+    if (n.count || restored) await event(j.id, ownerId, "restored", { restored, lost }, null, actor.id);
+  }
+  return { job: await viewJob(ownerId, await ownedJob(ownerId, j.id)), restored, lost };
 }
 
 /* ------------------------------------------------------------------ render */
@@ -978,7 +1160,7 @@ export async function dispatchRender(clipId: string): Promise<boolean> {
 
 /** Marks the clip asked for and hands it to the render queue. A failed clip goes back to pending. */
 async function queueClip(c: { id: string }, extra: Prisma.GeneratedClipUpdateManyMutationInput = {}) {
-  const n = await db.generatedClip.updateMany({ where: { id: c.id, renderStatus: { in: ["pending", "failed"] }, status: { not: "discarded" } }, data: { renderStatus: "pending", renderPhase: "queued", renderProgress: 0, renderError: null, renderHeartbeatAt: new Date(), ...extra } });
+  const n = await db.generatedClip.updateMany({ where: { id: c.id, renderStatus: { in: ["pending", "failed"] }, status: { not: "discarded" }, deletedAt: null }, data: { renderStatus: "pending", renderPhase: "queued", renderProgress: 0, renderError: null, renderHeartbeatAt: new Date(), ...extra } });
   if (n.count) await dispatchRender(c.id);
   return n.count > 0;
 }
@@ -1025,7 +1207,7 @@ async function releaseIfAllFailed(ownerId: string, jobId: string): Promise<boole
   if (!j || j.clipMinutes <= 0) return false;
   const [open, failed] = await Promise.all([
     db.generatedClip.count({ where: { jobId, ownerId, status: { not: "discarded" }, OR: [{ renderStatus: "rendering" }, { renderStatus: "pending", renderPhase: "queued" }] } }),
-    db.generatedClip.count({ where: { jobId, ownerId, renderStatus: "failed" } }),
+    db.generatedClip.count({ where: { jobId, ownerId, renderStatus: "failed", deletedAt: null } }),
   ]);
   if (open || !failed) return false;
   if (!(await releaseClipMinutes(ownerId, jobId))) return false;
@@ -1050,7 +1232,7 @@ export async function retryFailedRenders(ownerId: string, jobId: string, actor: 
   if (j.status === "cancelled") throw new HttpError(409, "This job was cancelled.", "CANCELLED");
   if ((await renderer()) === "none") throw noRenderer();
   const room = await mayRender(ownerId, j.id);
-  const failed = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, renderStatus: "failed", status: { not: "discarded" } }, select: { id: true }, take: Math.min(50, room) });
+  const failed = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, renderStatus: "failed", status: { not: "discarded" }, deletedAt: null }, select: { id: true }, take: Math.min(50, room) });
   let queued = 0;
   for (const c of failed) if (await queueClip(c, { renderAttempts: 0 })) queued++;
   if (queued) await event(j.id, ownerId, "render_retry", { clips: queued }, null, actor.id);

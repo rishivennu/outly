@@ -47,6 +47,9 @@ export const STUCK_PROCESSING_MS = 10 * 60_000;
 export const PROCESSING_GIVE_UP_MS = 3 * 3600_000;
 /** Upload restarts by the sweeper (on top of the automatic retries) before the target is failed. */
 const MAX_UPLOAD_RESTARTS = 3;
+/** R1478: a post "publishing" this long with no destination in flight lost its run between the claim and the queueing. */
+export const STUCK_POST_MS = STUCK_PROCESSING_MS;
+const IN_FLIGHT = ["queued", "uploading", "processing"];
 /** While bytes are moving, touch updatedAt this often so the sweeper never restarts a live upload (1027 review). */
 const UPLOAD_HEARTBEAT_MS = 60_000;
 /** The sweeper refreshes tokens that expire within this window (was 24 h, so 1-hour YouTube tokens refreshed every minute). */
@@ -612,6 +615,8 @@ async function scheduledPost({ postId }: { postId: string }) {
   });
   if (claimed.count !== 1) return;
   const targets = await db.postTarget.findMany({ where: { postId, platformStatus: "pending" } });
+  // R1478: nothing left to send (every destination removed, stopped or already live): settle it now, not "publishing" forever.
+  if (!targets.length) return void (await syncPost(postId));
   for (const t of targets) {
     if (!isPlatform(t.platform)) continue;
     await db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "queued" } });
@@ -704,7 +709,67 @@ export async function requeueStuckTargets(olderThanMs = QUEUED_STALE_MS, now = D
     else await enqueue("SOCIAL_PUBLISH", data, { jobId: `requeue-pub-${t.id}-${minute}` });
     requeued++;
   }
+  // A bad post must not cost the rest of the sweep (cron cleanups, reminders, webhooks run after this).
+  await recoverStuckPosts(now).catch((e) => console.error("[sweep] stuck posts", e));
   return requeued;
+}
+
+/**
+ * R1478: the post itself stuck "publishing". scheduledPost and launchPost claim the post before they queue its
+ * destinations, so a restart in between left it "publishing" with destinations still "pending" (or untouched), which
+ * none of the target sweeps above look at. Once nothing is in flight for STUCK_POST_MS:
+ *  - pending destinations of a post whose time has passed: the post goes back to "scheduled" and sweepDuePosts
+ *    relaunches it. Once per booked time (a Setting row remembers it), so a post that keeps dying can't loop.
+ *    Pending destinations were never sent (publishRequestedAt is cleared whenever one becomes pending), and
+ *    scheduledPost only sends pending ones, so nothing already live goes out twice.
+ *  - pending destinations otherwise (a send-now that died, or a relaunch that died again): they fail with a plain
+ *    reason, so the creator sees it and can send again.
+ *  - nothing pending: the post is settled from its destinations.
+ * The claim is a conditional update on updatedAt, so parallel sweepers act once.
+ */
+export async function recoverStuckPosts(now = Date.now()) {
+  const idle = { status: "publishing", targets: { none: { platformStatus: { in: IN_FLIGHT } } } };
+  const posts = await db.post.findMany({
+    where: { ...idle, updatedAt: { lte: new Date(now - STUCK_POST_MS) } },
+    select: { id: true, updatedAt: true, scheduledAt: true, targets: { where: { platformStatus: "pending" }, select: { id: true, platform: true } } },
+    take: 25,
+  });
+  let recovered = 0;
+  for (const p of posts) {
+    // One post that throws (a settle, a notice, the Setting write) is logged and the rest still get recovered.
+    try {
+      if (await recoverStuckPost(p, idle, now)) recovered++;
+    } catch (e) {
+      console.error(`[sweep] stuck post ${p.id}`, e);
+    }
+  }
+  return recovered;
+}
+
+type StuckPost = { id: string; updatedAt: Date; scheduledAt: Date | null; targets: { id: string; platform: string }[] };
+async function recoverStuckPost(p: StuckPost, idle: { status: string; targets: { none: { platformStatus: { in: string[] } } } }, now: number) {
+  const won = await db.post.updateMany({ where: { id: p.id, ...idle, updatedAt: p.updatedAt }, data: { updatedAt: new Date(now) } });
+  if (!won.count) return false;
+  if (!p.targets.length) {
+    await syncPost(p.id);
+    return true;
+  }
+  const due = !!p.scheduledAt && p.scheduledAt.getTime() <= now;
+  const mark = `relaunch:${p.id}`;
+  const at = p.scheduledAt?.toISOString() ?? "";
+  const before = due ? await db.setting.findUnique({ where: { key: mark } }) : null;
+  if (due && before?.value !== at) {
+    await db.setting.upsert({ where: { key: mark }, create: { key: mark, value: at }, update: { value: at } });
+    await db.post.updateMany({ where: { id: p.id, ...idle }, data: { status: "scheduled" } });
+    console.warn(`[SWEEP] post ${p.id} was stuck publishing; handed back to the scheduler.`);
+    return true;
+  }
+  for (const t of p.targets) {
+    const name = isPlatform(t.platform) ? PLATFORM_META[t.platform].name : "this account";
+    await failTarget(t.id, p.id, new PublisherError("UNKNOWN", "It didn't start sending", `The send to ${name} stopped before it began. Nothing went out; send it again.`, false));
+  }
+  await syncPost(p.id);
+  return true;
 }
 
 /** Sweeper-driven refresh, ahead of expiry. Shares the single-flight refresh with every other caller. */

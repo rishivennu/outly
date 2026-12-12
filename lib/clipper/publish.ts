@@ -38,7 +38,7 @@ export async function clipForCreate(ownerId: string, clipId: string): Promise<{ 
 
 /**
  * Links a just-created post to the clip it was made from. Idempotent and quiet: a clip that already has another
- * post, a foreign clip or post, a discarded or unrendered clip, or a post whose video is not the clip's render
+ * post, a foreign clip or post, a discarded, deleted (R1476) or unrendered clip, or a post whose video is not the clip's render
  * (the creator swapped the file in Create) is a no-op with a reason (the save must never fail over this).
  */
 export async function attachClipToPost(ownerId: string, clipId: string, postId: string): Promise<{ ok: boolean; reason?: string }> {
@@ -46,6 +46,7 @@ export async function attachClipToPost(ownerId: string, clipId: string, postId: 
   if (!c || !post) return { ok: false, reason: "not_found" };
   if (c.postId === post.id) return { ok: true };
   if (c.postId) return { ok: false, reason: "already_linked" };
+  if (c.deletedAt) return { ok: false, reason: "deleted" };
   if (c.status === "discarded") return { ok: false, reason: "discarded" };
   if (c.renderStatus !== "rendered" || !c.mediaId) return { ok: false, reason: "not_rendered" };
   if (post.mediaId !== c.mediaId) return { ok: false, reason: "media_mismatch" };

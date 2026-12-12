@@ -371,3 +371,56 @@ export function tabExportProblem(c: { aspect: Aspect; reframe: { mode: string } 
   if (c.reframe.mode === "split") return "Exporting in this tab cannot make a split screen. Pick Auto, Crop or Whole picture.";
   return null;
 }
+
+/* ------------------------------------------------------------------ R1476: delete, restore, download from history */
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The confirm dialogs' words. Trash is where a deleted file waits (Settings, Storage) until it is kept or deleted for good. */
+export const DELETE_COPY = {
+  job: {
+    title: "Delete this video?",
+    body: "It leaves your Clipper history and its clips move to Trash with their files. You can bring them back from Trash in Settings, Storage, in the next few days. Clips you already posted stay, because they are part of your posts.",
+    confirm: "Delete video",
+  },
+  clip: {
+    title: "Delete this clip?",
+    body: "It moves to Trash with its file. You can bring it back from Trash in Settings, Storage, in the next few days. Clips you already posted stay, because they are part of your posts.",
+    confirm: "Delete clip",
+  },
+} as const;
+
+export const RUNNING_DELETE = "This video is still being worked on. Cancel it first, then delete it.";
+
+/** A job the server still works on cannot be deleted (DELETE answers 409 RUNNING); the row says so instead of asking. */
+export const deletable = (j: { status: string }) => j.status !== "queued" && j.status !== "running";
+
+/** The toast after a video was deleted, from what the server did. */
+export function deletedJobLine(r: { trashed: number; kept: number; refused?: number; more?: boolean }): string {
+  const refused = r.refused ?? 0;
+  const busy = refused > 0 ? ` ${plural(refused, "clip")} ${refused === 1 ? "is" : "are"} in use by a post or just changed, so ${refused === 1 ? "it stays" : "they stay"}. Try again in a minute.` : "";
+  if (r.more) return `${plural(r.trashed, "clip")} moved to Trash. Some clips are still in the list: delete the video again to finish.${busy}`;
+  if (r.kept > 0 || refused > 0) {
+    const stay = r.kept > 0 ? ` ${plural(r.kept, "posted clip")} ${r.kept === 1 ? "stays" : "stay"} with ${r.kept === 1 ? "its post" : "their posts"}, so the video stays in your list.` : "";
+    return `${r.trashed > 0 ? `${plural(r.trashed, "clip")} moved to Trash.` : "Nothing moved to Trash."}${stay}${busy}`;
+  }
+  return r.trashed > 0 ? `Video deleted. ${plural(r.trashed, "clip")} moved to Trash.` : "Video deleted.";
+}
+
+/** Said only when an Undo could not bring every clip back (their files were already deleted for good). */
+export function restoreLostLine(r: { lost: number }): string | null {
+  return r.lost > 0 ? `${plural(r.lost, "clip")} couldn't come back: ${r.lost === 1 ? "its file was" : "their files were"} already deleted for good.` : null;
+}
+
+/** The attachment download of one rendered clip (Content-Disposition from the server, so the page stays put). */
+export const clipFileUrl = (id: string) => `/api/clipper/clips/${encodeURIComponent(id)}/download?file=1`;
+
+/** The clips that have a file this person can download (a file in Trash or out of reach reads as no media). */
+export function renderedOnly<T extends { renderStatus: string; media: unknown }>(clips: readonly T[]): T[] {
+  return clips.filter((c) => c.renderStatus === "rendered" && !!c.media);
+}
+
+/** The list with `j` in it once, newest first (how the server lists them), for a rollback or an Undo. */
+export function withJob<T extends { id: string; createdAt: string }>(all: readonly T[], j: T): T[] {
+  return [...all.filter((x) => x.id !== j.id), j].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
+}

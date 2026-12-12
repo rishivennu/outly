@@ -19,7 +19,16 @@ const PENDING = "pending";
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 export const REPLAYED_HEADER = "Idempotent-Replayed";
 
-const sweep = () => db.setting.deleteMany({ where: { key: { startsWith: PREFIX }, updatedAt: { lt: new Date(Date.now() - IDEMPOTENCY_TTL_MS) } } }).catch(() => {});
+// R1478: the expired-answer sweep is a range delete, so it runs at most once a minute per process instead of on
+// every call. An expired row it hasn't reached yet is treated as gone where it is read (see `stale` below).
+const SWEEP_EVERY_MS = 60_000;
+let lastSweep = 0;
+const sweep = async () => {
+  const now = Date.now();
+  if (now - lastSweep < SWEEP_EVERY_MS) return;
+  lastSweep = now;
+  await db.setting.deleteMany({ where: { key: { startsWith: PREFIX }, updatedAt: { lt: new Date(now - IDEMPOTENCY_TTL_MS) } } }).catch(() => {});
+};
 const isPending = (v: string) => v === PENDING || v.startsWith(`${PENDING}:`);
 const release = (key: string) => db.setting.deleteMany({ where: { key, value: { startsWith: PENDING } } }).catch(() => {});
 const claim = (key: string, value: string) => db.setting.create({ data: { key, value }, select: { key: true } }).then(() => true, () => false);
@@ -40,7 +49,8 @@ export async function idempotent(req: NextRequest, userId: string, scope: string
   const pending = fp ? `${PENDING}:${fp}` : PENDING;
   if (!(await claim(key, pending))) {
     const row = await db.setting.findUnique({ where: { key } });
-    const stale = !!row && isPending(row.value) && Date.now() - row.updatedAt.getTime() > PENDING_MS;
+    const age = row ? Date.now() - row.updatedAt.getTime() : 0;
+    const stale = !!row && ((isPending(row.value) && age > PENDING_MS) || age > IDEMPOTENCY_TTL_MS);
     if (stale) await db.setting.deleteMany({ where: { key, updatedAt: row.updatedAt } });
     if (!stale || !(await claim(key, pending))) {
       if (row && fp && fingerprintOf(row.value) !== fp)

@@ -238,7 +238,7 @@ describe("R1464 Auto-replies is a studio section", () => {
     const hrefs = nav.MAIN.map((m) => m.href);
     expect(hrefs.indexOf("/auto-replies")).toBe(hrefs.indexOf("/inbox") + 1);
     expect(nav.studioItems({ autoReplies: false }).map((m) => m.href)).not.toContain("/auto-replies");
-    expect(nav.studioItems({ autoReplies: true }).map((m) => m.href)).toEqual(hrefs);
+    expect(nav.studioItems({ autoReplies: true, live: true }).map((m) => m.href)).toEqual(hrefs); // R1479: Live has its own gate
     expect(nav.pageTitle("/auto-replies")).toBe("Auto-replies");
     expect(nav.pageTitle("/link-in-bio")).toBe("Link in bio");
     const { ANIMATED } = await import("../components/icons/animated");
@@ -248,7 +248,7 @@ describe("R1464 Auto-replies is a studio section", () => {
   test("the switch reaches every shell through FeaturesProvider", () => {
     const layout = src("app/(studio)/layout.tsx");
     expect(layout).toContain(".then(() => autoRepliesOn() || ownerIsSuperAdmin(user.id))");
-    expect(layout).toContain("recycling: !!r3?.recycling, autoReplies }}");
+    expect(layout).toContain("recycling: !!r3?.recycling, autoReplies, live: liveTab }}"); // R1479 added the Live gate
     expect(src("components/shell/Features.tsx")).toContain("autoReplies: boolean");
     expect(src("components/shell/PulseRail.tsx")).toContain("studioItems(features)");
     expect(src("components/shell/StudioDock.tsx")).toContain("studioItems(features)");

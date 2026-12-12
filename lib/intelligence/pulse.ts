@@ -81,11 +81,11 @@ export async function clipperPulse(ownerId: string, now = Date.now()): Promise<C
   const any = await db.clipJob.findFirst({ where: { ownerId }, select: { id: true } });
   if (!any) return null;
   const [queued, running, review, failed, readyToPost, published] = await Promise.all([
-    db.clipJob.count({ where: { ownerId, status: "queued" } }),
-    db.clipJob.count({ where: { ownerId, status: "running" } }),
-    db.clipJob.count({ where: { ownerId, status: "ready", stage: "review" } }),
-    db.clipJob.count({ where: { ownerId, status: "failed", updatedAt: { gte: new Date(now - FAILED_WINDOW_DAYS * DAY_MS) } } }),
-    db.generatedClip.count({ where: { ownerId, status: "approved", renderStatus: "rendered", postId: null } }),
+    db.clipJob.count({ where: { ownerId, status: "queued", deletedAt: null } }),
+    db.clipJob.count({ where: { ownerId, status: "running", deletedAt: null } }),
+    db.clipJob.count({ where: { ownerId, status: "ready", stage: "review", deletedAt: null } }),
+    db.clipJob.count({ where: { ownerId, status: "failed", deletedAt: null, updatedAt: { gte: new Date(now - FAILED_WINDOW_DAYS * DAY_MS) } } }),
+    db.generatedClip.count({ where: { ownerId, status: "approved", renderStatus: "rendered", postId: null, deletedAt: null } }),
     db.generatedClip.count({ where: { ownerId, OR: [{ status: "published" }, { status: { in: ["draft", "approved"] }, post: { status: { in: ["published", "partial"] } } }] } }),
   ]);
   return { queued, running, review, readyToPost, published, failed };
