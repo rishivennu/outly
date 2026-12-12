@@ -8,6 +8,7 @@ export const LANDING_SECTIONS = [
   { id: "how", anchor: "how", label: "How it works", shows: "Three steps from one upload to every platform" },
   { id: "engine", anchor: "intelligence", label: "Intelligence Engine", shows: "The kiln: a live pixel heat field spelling the engine, its four parts and what it learns from" },
   { id: "features", anchor: "features", label: "Features", shows: "The feature bento: AI captions, scheduling, tracking" },
+  { id: "facts", anchor: "facts", label: "Product facts", shows: "The dark board: platforms live today, what each one gets and the product's own limits, read from the code. No usage numbers" },
   { id: "time", anchor: "time-saved", label: "Time saved", shows: "The time-saved calculator, the visitor's own numbers" },
   { id: "demo", anchor: "demo", label: "Live demo", shows: "The animated upload, tailor and publish flow" },
   { id: "why", anchor: "why", label: "Why it's different", shows: "The differentiation cards" },

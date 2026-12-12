@@ -14,6 +14,7 @@ import { Demo } from "@/components/marketing/Demo";
 import { Comparison } from "@/components/marketing/Comparison";
 import { Pricing } from "@/components/marketing/Pricing";
 import { TimeSaved } from "@/components/marketing/TimeSaved";
+import { FactsLive } from "@/components/marketing/FactsLive";
 import { Trust } from "@/components/marketing/Trust";
 import { Faq } from "@/components/marketing/Faq";
 import { FinalCta } from "@/components/marketing/FinalCta";
@@ -180,6 +181,8 @@ export default async function LandingPage() {
       {on("features") && <Panel><Features /></Panel>}
       {/* R1261: rides the Features switch (Admin > Landing page has no switch of its own for it yet). */}
       {on("features") && <Panel><GrowthEngine /></Panel>}
+      {/* R1472: Product facts, the dark live board (platforms today, what each gets, the product's own limits). Its own switch. */}
+      {on("facts") && <Panel><FactsLive live={live} keyed={keyed} /></Panel>}
       {on("time") && <Panel><TimeSaved /></Panel>}
       {on("demo") && <Panel><Demo /></Panel>}
       {on("why") && <Panel><Difference beta={beta} /></Panel>}
