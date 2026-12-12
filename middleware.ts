@@ -37,6 +37,11 @@ export const noIndex = (p: string) => NOINDEX.some((s) => p === s || p.startsWit
 // for "Outlly pricing" instead of a redirect to an anchor.
 const SECTION_ALIASES: Record<string, string> = { "/faq": "/#faq" };
 
+// R1465: Search Console listed /$ and /& as pages. They are not links: React's streaming script holds the text
+// "/$" and "/&", and Google reads them as addresses. No route has these characters, so they answer a plain 404
+// instead of the waitlist redirect (which Google reported as a redirect and a noindex page).
+export const JUNK_PATH = /[$&<>{}|\\^`"]/;
+
 const HINT = "outlly_in";
 // Readable "waitlist is on" hint, so cached marketing pages can relabel their signup buttons.
 const WL_HINT = "outlly_wl";
@@ -351,6 +356,7 @@ async function route(req: NextRequest, headers: Headers, ev: NextFetchEvent | un
   const pass = () => NextResponse.next({ request: { headers } });
   const bounce = appBounce(req);
   if (bounce) return bounce;
+  if (JUNK_PATH.test(pathname)) return pass();
   const alias = SECTION_ALIASES[pathname];
   if (alias) return NextResponse.redirect(new URL(alias, req.url), 308);
   const adminArea = pathname === "/admin" || pathname.startsWith("/admin/");

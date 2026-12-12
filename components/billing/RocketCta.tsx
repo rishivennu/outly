@@ -68,6 +68,8 @@ export function RocketCta({
   return (
     <Link
       href={to}
+      // R1465: a paid-plan button leads into the signed-in studio (noindex), so a crawler is told not to follow it.
+      rel={signup ? undefined : "nofollow"}
       onClick={onClick}
       data-bounce=""
       data-go={go ? "1" : undefined}
