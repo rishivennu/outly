@@ -118,10 +118,22 @@ async function recentDays(ownerId: string, scope: Scope): Promise<{ hits: HitDay
   return { hits, capped: hits.length >= SUMMARY_CAP };
 }
 
-/** Everything the Auto-replies page shows. `tz` is the creator's zone (User.timezone), so the day counts end at their midnight. */
+/**
+ * Everything the Auto-replies page shows. `tz` is the creator's zone (User.timezone), so the day counts end at their midnight.
+ * R1466: a locked studio (no paid plan, or the feature switched off) still gets its rules, since it may switch them off or
+ * delete them (updateRule and deleteRule allow both), but none of the history: no latest answers and empty day counts.
+ * So the dashboard is closed on the server too, not only in the view.
+ */
 export async function autoRepliesHome(ownerId: string, scope: Scope = null, tz = "UTC"): Promise<AutoRepliesHome> {
   const [access, accounts, rules, hits, days] = await Promise.all([autoRepliesAccess(ownerId), instagramAccounts(ownerId, scope), listRules(ownerId, scope), recentHits(ownerId, scope), recentDays(ownerId, scope)]);
-  return { access: { ...access, words: lockWords(access.lock) }, accounts, rules, hits, summary: summarize(rules, days.hits, new Date(), tz, days.capped) };
+  const open = access.allowed;
+  return {
+    access: { ...access, words: lockWords(access.lock) },
+    accounts,
+    rules,
+    hits: open ? hits : [],
+    summary: summarize(rules, open ? days.hits : [], new Date(), tz, open && days.capped),
+  };
 }
 
 async function assertOpen(ownerId: string) {

@@ -155,7 +155,7 @@ export function AutoRepliesView({ initial, canEdit }: { initial: AutoRepliesHome
         </section>
       )}
 
-      {home.summary && (rules.length > 0 || hits.length > 0) && <Overview summary={home.summary} />}
+      {access.allowed && home.summary && (rules.length > 0 || hits.length > 0) && <Overview summary={home.summary} />}
 
       <div className={cn("mt-4", rules.length > 0 && hits.length > 0 && "lg:grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start lg:gap-4")}>
       {rules.length > 0 && (

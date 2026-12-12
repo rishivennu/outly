@@ -64,12 +64,11 @@ describe("R1464 day counts in the creator's zone", () => {
     expect(days.reduce((s, d) => s + d.matched, 0)).toBe(3);
   });
 
-  test("summarize adds every rule's all-time counts and keeps the zone it counted in", () => {
-    const st = (matched: number, dms: number, replies: number, clicks: number, failed: number) => ({ matched, sent: dms, dms, replies, clicks, failed, lastAt: null });
-    const s = core.summarize([{ active: true, stats: st(10, 8, 9, 4, 1) }, { active: false, stats: st(5, 5, 5, 2, 0) }], [], new Date("2026-12-12T06:00:00Z"), "Nowhere/Land");
+  test("summarize counts the rules and the ones that are on, and keeps the zone it counted in", () => {
+    const s = core.summarize([{ active: true }, { active: false }], [], new Date("2026-12-12T06:00:00Z"), "Nowhere/Land");
     expect(s.rules).toBe(2);
     expect(s.active).toBe(1);
-    expect(s.totals).toEqual({ matched: 15, dms: 13, replies: 14, clicks: 6, failed: 1 });
+    expect(s).not.toHaveProperty("totals"); // R1466: dropped, nothing read them
     expect(s.days).toHaveLength(core.SUMMARY_DAYS);
     expect(s.tz).toBe("UTC");
   });
@@ -165,7 +164,7 @@ afterAll(async () => {
 });
 
 describe("R1464 autoRepliesHome carries the dashboard", () => {
-  test("all-time totals from the rules, the last 60 days by day, a scope sees only its accounts", async () => {
+  test("the rules, the last 60 days by day, a scope sees only its accounts", async () => {
     const { encrypt } = await import("../lib/crypto");
     const stamp = `${Date.now()}`;
     const email = `r1464-${stamp}@test.dev`;
@@ -180,14 +179,13 @@ describe("R1464 autoRepliesHome carries the dashboard", () => {
     const a = await mk("a", ago(1), { clicks: 2 });
     await mk("b", ago(3 * 24), { status: "failed", dmStatus: "failed", replyStatus: "" });
     await mk("c", ago(40 * 24));
-    await mk("d", ago(90 * 24)); // all time only
+    await mk("d", ago(90 * 24)); // older than the day counts
 
     const home = await store.autoRepliesHome(user.id, null, "Asia/Kolkata");
     const s = home.summary;
     expect(s.tz).toBe("Asia/Kolkata");
     expect(s.rules).toBe(1);
     expect(s.active).toBe(1);
-    expect(s.totals).toEqual({ matched: 4, dms: 3, replies: 3, clicks: 2, failed: 1 });
     expect(s.days).toHaveLength(core.SUMMARY_DAYS);
     expect(s.days.at(-1)!.day).toBe(core.dayKey(new Date(), "Asia/Kolkata"));
     const dayA = s.days.find((d) => d.day === core.dayKey(a.createdAt, "Asia/Kolkata"))!;
@@ -291,7 +289,7 @@ describe("R1464 sidebar needs less scrolling", () => {
     const bottom = rail.slice(rail.indexOf('<div className="rail-bottom">'));
     const tools = bottom.slice(0, bottom.indexOf("<AccountMenu>"));
     expect(tools).toContain('<div className="rail-tools" role="group" aria-label="Notices and quick settings">');
-    for (const part of ['<NoticesBell placement="side" className="rail-bell" />', "<RailTheme />", '<NavStyleSwitch variant="rail"', "<SignOutButton"]) expect(tools).toContain(part);
+    for (const part of ['<NoticesBell placement="side" className="rail-bell"', "<RailTheme />", '<NavStyleSwitch variant="rail"', "<SignOutButton"]) expect(tools).toContain(part);
     expect(bottom.slice(bottom.indexOf("</AccountMenu>"))).not.toContain("SignOutButton");
     expect(rail).not.toContain("<ThemeToggle"); // the hook comes from that module; the three-way switch is in the account menu
     expect(rail).not.toContain('className="rail-theme"');

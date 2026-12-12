@@ -227,7 +227,7 @@ export function PulseRail() {
             <div className="rail-bottom">
               {/* R1464: one row of icons. Collapsed, only notices shows; theme, dock style and log out are in the account menu. */}
               <div className="rail-tools" role="group" aria-label="Notices and quick settings">
-                <NoticesBell placement="side" className="rail-bell" />
+                <NoticesBell placement="side" className="rail-bell" wrap={(b) => <Tip label="Notices" always>{b}</Tip>} />
                 <RailTheme />
                 {/* R1291: sidebar or dock in one tap; renders nothing when the admin set it for everyone. */}
                 <NavStyleSwitch variant="rail" wrap={(b) => <Tip label="Change dock style" always>{b}</Tip>} />

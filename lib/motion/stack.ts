@@ -71,6 +71,7 @@ export function stackCards(list: HTMLElement, items: HTMLElement[], sheet: HTMLE
   });
 
   // Room at the end of the list so the last card lands before a pinned sheet stops scrolling.
+  let given = 0; // the room set last time, px (0: none)
   const room = () => {
     list.style.paddingBottom = "";
     if (!sheet) return;
@@ -84,7 +85,12 @@ export function stackCards(list: HTMLElement, items: HTMLElement[], sheet: HTMLE
     const after = end - (pageTop(list) + list.offsetHeight);
     // the last card's bottom sits `after + base` above the sheet's bottom; it must land by the time that reaches the screen's
     const need = innerHeight - line(n - 1) - items[n - 1].offsetHeight - after - base;
-    if (need > 0) list.style.paddingBottom = `${Math.ceil(base + need)}px`;
+    const want = need > 0 ? Math.ceil(base + need) : 0;
+    // R1466: the same layout can measure a pixel apart from one refresh to the next (the sheets have fractional heights
+    // and offsets round), and every 1px flip resized the page, which asked for another refresh: an endless re-measure
+    // on phones. So a new room within 2px of the one given keeps the one given.
+    if (!(given && want && Math.abs(want - given) <= 2)) given = want;
+    if (given) list.style.paddingBottom = `${given}px`;
   };
   room();
   ScrollTrigger.addEventListener("refreshInit", room);

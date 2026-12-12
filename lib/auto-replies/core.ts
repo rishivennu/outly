@@ -286,8 +286,6 @@ export interface AutoRepliesSummary {
   /** How many auto-replies there are, and how many are on. */
   rules: number;
   active: number;
-  /** All time, every rule. */
-  totals: { matched: number; dms: number; replies: number; clicks: number; failed: number };
   /** SUMMARY_DAYS days, oldest first, the last one is today. */
   days: DayCount[];
   tz: string;
@@ -353,18 +351,11 @@ export function countDays(hits: HitDay[], now: Date, tz: string, n = SUMMARY_DAY
 }
 
 /**
- * The dashboard's numbers: all-time totals from each rule's own counts, and the day counts. `capped` says the store hit
- * SUMMARY_CAP: the answers come newest first, so every day after the oldest one read is whole, and `from` names the first.
+ * The dashboard's numbers: how many rules (and how many on), and the day counts. `capped` says the store hit SUMMARY_CAP:
+ * the answers come newest first, so every day after the oldest one read is whole, and `from` names the first. R1466: no
+ * all-time totals; nothing read them, and every number on the dashboard comes from the day counts.
  */
-export function summarize(rules: Pick<RuleView, "active" | "stats">[], hits: HitDay[], now: Date, tz: string, capped = false): AutoRepliesSummary {
-  const totals = { matched: 0, dms: 0, replies: 0, clicks: 0, failed: 0 };
-  for (const r of rules) {
-    totals.matched += r.stats.matched;
-    totals.dms += r.stats.dms;
-    totals.replies += r.stats.replies;
-    totals.clicks += r.stats.clicks;
-    totals.failed += r.stats.failed;
-  }
+export function summarize(rules: Pick<RuleView, "active">[], hits: HitDay[], now: Date, tz: string, capped = false): AutoRepliesSummary {
   const zone = safeZone(tz);
   let from: string | null = null;
   if (capped && hits.length) {
@@ -372,7 +363,7 @@ export function summarize(rules: Pick<RuleView, "active" | "stats">[], hits: Hit
     const [y, m, d] = dayKey(oldest, zone).split("-").map(Number) as [number, number, number];
     from = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
   }
-  return { rules: rules.length, active: rules.filter((r) => r.active).length, totals, days: countDays(hits, now, zone), tz: zone, from };
+  return { rules: rules.length, active: rules.filter((r) => r.active).length, days: countDays(hits, now, zone), tz: zone, from };
 }
 
 /**

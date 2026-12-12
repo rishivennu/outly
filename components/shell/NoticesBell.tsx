@@ -47,7 +47,11 @@ function fetchNotices(fresh = false): Promise<NoticeList> {
   return p;
 }
 
-export function NoticesBell({ placement = "side", className }: { placement?: "side" | "below" | "above"; className?: string }) {
+/**
+ * `wrap` puts the bell button inside something, the rail's hover label (R1466): it gets the button itself, as the bell
+ * renders a fragment (button and panel). A wrapped bell drops its title, so it never shows two labels.
+ */
+export function NoticesBell({ placement = "side", className, wrap }: { placement?: "side" | "below" | "above"; className?: string; wrap?: (trigger: React.ReactElement) => React.ReactNode }) {
   const path = usePathname();
   const id = useId();
   const btn = useRef<HTMLButtonElement>(null);
@@ -148,25 +152,28 @@ export function NoticesBell({ placement = "side", className }: { placement?: "si
   const label = unread ? `Notices, ${unread} unread` : "Notices";
   // R1288: a rising count (a push, or a reload that found more) rocks the bell; the first load never does.
   const shake = useArrivalShake(unread, items !== null);
+  const trigger = (
+    <button
+      ref={btn}
+      type="button"
+      aria-label={label}
+      title={wrap ? undefined : "Notices"}
+      aria-expanded={open}
+      aria-controls={open ? `${id}-panel` : undefined}
+      onClick={() => setOpen((v) => !v)}
+      className={cn("ripple-host relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground", open && "bg-secondary text-foreground", className)}
+    >
+      <BellShake shake={shake}><Bell className="h-[18px] w-[18px]" aria-hidden="true" /></BellShake>
+      {unread > 0 && (
+        <span aria-hidden="true" className="absolute right-1.5 top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-destructive px-1 text-[10.5px] font-bold leading-none text-destructive-foreground">
+          <BadgeCount value={unread > 9 ? "9+" : unread} />
+        </span>
+      )}
+    </button>
+  );
   return (
     <>
-      <button
-        ref={btn}
-        type="button"
-        aria-label={label}
-        title="Notices"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-panel` : undefined}
-        onClick={() => setOpen((v) => !v)}
-        className={cn("ripple-host relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground", open && "bg-secondary text-foreground", className)}
-      >
-        <BellShake shake={shake}><Bell className="h-[18px] w-[18px]" aria-hidden="true" /></BellShake>
-        {unread > 0 && (
-          <span aria-hidden="true" className="absolute right-1.5 top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-destructive px-1 text-[10.5px] font-bold leading-none text-destructive-foreground">
-            <BadgeCount value={unread > 9 ? "9+" : unread} />
-          </span>
-        )}
-      </button>
+      {wrap ? wrap(trigger) : trigger}
       {shown &&
         createPortal(
           <div

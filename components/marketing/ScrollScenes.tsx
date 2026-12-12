@@ -420,9 +420,19 @@ export function ScrollScenes() {
         ScrollTrigger.create({ trigger: fc, start: "top 88%", once: true, onEnter: () => tl.play() });
       }
 
-      // Accordions, images and fonts change the page height after load: re-measure, at most once a frame.
+      // Accordions, images and fonts change the page height after load: re-measure, at most once a frame. A height change
+      // of 2px or less is skipped (R1466): a refresh can move the page by a pixel itself (rounded pins and room), and
+      // refreshing for that pixel fed an endless re-measure on phones. Compared with the size at the last re-measure, so
+      // small changes that add up still get one.
       let raf = 0;
+      let seenW = -1;
+      let seenH = -1;
       const ro = new ResizeObserver(() => {
+        const w = main.offsetWidth;
+        const h = main.offsetHeight;
+        if (w === seenW && Math.abs(h - seenH) <= 2) return;
+        seenW = w;
+        seenH = h;
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(() => ScrollTrigger.refresh());
       });
