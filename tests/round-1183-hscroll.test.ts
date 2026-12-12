@@ -17,12 +17,13 @@ const css = read("app/globals.css");
 const lenis = read("components/marketing/SmoothScroll.tsx");
 
 describe("horizontal galleries (1183)", () => {
-  test("What you get puts every feature card, lead first, in one gallery", () => {
-    expect(features).toContain("<HScroll");
-    expect(features).toContain('className="hs-item feat-lead"');
-    expect(features).toContain("rest.map((f) => (");
-    expect(features).not.toContain("lg:grid-cols-3");
-    expect(features).toContain('eyebrow="What you get"');
+  // The refresh replaced the feature gallery with four plain links to the feature pages.
+  test("Features is a short list of real feature-page links, not a gallery", () => {
+    expect(features).not.toContain("<HScroll");
+    expect(features).toContain('id="features"');
+    expect(features).toContain('aria-labelledby="features-title"');
+    for (const h of ["/features/ai-caption-generator", "/features/ai-shorts-clipper", "/features/social-media-scheduler", "/features/social-media-analytics", '"/features"']) expect(features).toContain(h);
+    expect(features).toContain("focus-visible:outline");
   });
 
   test("Try it lays every card in one gallery: your idea, three ideas, three drafts, keep them", () => {

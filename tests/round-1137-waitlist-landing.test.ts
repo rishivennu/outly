@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { middleware } from "../middleware";
 import { joinHref } from "../components/marketing/useWaitlist";
 import { WaitlistJoin } from "../components/marketing/WaitlistJoin";
-import { WAITLIST_STEPS, waitlistPerks } from "../lib/marketing/waitlist-copy";
+import { WAITLIST_STEPS } from "../lib/marketing/waitlist-copy";
 
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const realFetch = globalThis.fetch;
@@ -102,25 +102,27 @@ describe("1137 the waitlist section on the landing page", () => {
     const p = src("app/(marketing)/page.tsx");
     expect(p).toContain('const signedIn = (await cookies()).get("outlly_in")?.value === "1";');
     expect(p).toContain('const joinOpen = site.waitlist && !signedIn;');
-    expect(p).toMatch(/<FinalCta beta=\{beta\} \/>\}\n\s+\{joinOpen && <WaitlistJoin beta=\{beta\} total=\{joined\} \/>\}/);
-    // every product section is still there
-    for (const s of ["<Hero ", "<HowItWorks", "<Features", "<Demo", "<Platforms", "<Pricing", "<Faq", "<FinalCta"]) expect(p).toContain(s);
+    // The closing call to action was retired: the form is the last section, straight after the FAQ.
+    expect(p).toMatch(/<Faq items=\{faqs\} \/>\}\r?\n\s+\{joinOpen && <WaitlistJoin beta=\{beta\} total=\{joined\} \/>\}/);
+    // every retained product section is still there
+    for (const s of ["<Hero ", "<HowItWorks", "<Features", "<Platforms", "<Pricing", "<Faq"]) expect(p).toContain(s);
+    for (const s of ["<Demo", "<FinalCta"]) expect(p).not.toContain(s);
   });
-  test("renders the form, the why-join copy and the steps under #join", () => {
+  test("renders one introduction and the form under #join; perks and steps live on /waitlist", () => {
     const html = renderToStaticMarkup(createElement(WaitlistJoin, { beta: true, total: 40 }));
     expect(html).toContain('id="join"');
-    expect(html).toContain("Why join the waitlist?");
+    expect(html).toContain('aria-labelledby="join-title"');
     expect(html).toContain('name="email"');
     expect(html).toContain("Join the waitlist");
     expect(html).toContain("40 creators have joined so far.");
-    for (const t of waitlistPerks(true)) expect(html).toContain(t);
-    for (const [t] of WAITLIST_STEPS) expect(html).toContain(t);
+    expect(html).not.toContain("Why join the waitlist?");
+    for (const [, body] of WAITLIST_STEPS) expect(html).not.toContain(body);
     expect(renderToStaticMarkup(createElement(WaitlistJoin, { beta: false, total: 3 }))).not.toContain("creators have joined");
   });
   test("phones get the form right under the heading, and the scroll aims at it there", () => {
     const html = renderToStaticMarkup(createElement(WaitlistJoin, { beta: false, total: 0 }));
     expect(html.indexOf("wlj-head")).toBeLessThan(html.indexOf("data-join-form"));
-    expect(html.indexOf("data-join-form")).toBeLessThan(html.indexOf("wlj-more"));
+    expect(html).not.toContain("wlj-more");
     expect(src("components/waitlist/WaitlistForm.tsx")).toContain('form.querySelector<HTMLElement>("[data-join-form]")');
   });
   test("arriving on /#section from another page keeps the section in place while the page settles", () => {

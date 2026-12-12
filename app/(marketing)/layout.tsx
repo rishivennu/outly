@@ -13,6 +13,7 @@ import type { Viewport } from "next";
 import { THEME_COOKIE, themeColorFor } from "@/lib/theme/colors";
 import { JsonLd } from "@/components/blog/JsonLd";
 import { siteJsonLd } from "@/lib/marketing/site-jsonld";
+import { siteStatus } from "@/lib/site";
 import { siteUrl } from "@/lib/site-url";
 
 /**
@@ -29,10 +30,10 @@ export default async function MarketingLayout({ children }: { children: React.Re
   // No cookies() here: reading a cookie on the server would make every public page render per
   // request. The nav and footer read the signed-in hint in the browser instead (useSignedIn).
   // The beta switch is a DB setting, not a cookie, so pages stay cacheable; the admin toggle revalidates them.
-  const beta = await isBeta();
+  const [beta, site] = await Promise.all([isBeta(), siteStatus().catch(() => null)]);
   // R1357: the links the admin switched off (Admin > Landing page), so the menu's first HTML leaves them out for
   // crawlers too (R1358: the footer gets the same list). Same 15 s in-process cache as the landing page; a database hiccup shows every link, as before.
-  const hide = await getConfig("landing").then(hiddenAnchors).catch(() => [] as string[]);
+  const hide = await getConfig("landing").then(hiddenAnchors).catch(() => hiddenAnchors(null));
   return (
     <BetaProvider value={beta}>
     <div className="sky-host min-h-dvh">
@@ -49,7 +50,7 @@ export default async function MarketingLayout({ children }: { children: React.Re
       <LiquidNav hide={hide} />
       {/* R1262: no scroll wrapper; the one Lenis in the root layout scrolls the window, so the sticky nav and sticky bars stick natively. */}
       <main id="main" tabIndex={-1} className="outline-none">{children}</main>
-      <MarketingFooter hide={hide} />
+      <MarketingFooter hide={hide} waitlistOn={site?.waitlist ?? false} />
       <MotionFx />
       <TextFx />
       <CursorFx />

@@ -88,7 +88,7 @@ export const BLOG_BRAND_LINES_DEFAULT = [
 const RETIRED_FEATURES: BlogFeatureRef[] = [
   { id: "scheduler", name: "Cross-platform scheduler", helpsWith: "posting the same piece to Instagram, YouTube, X, TikTok, Facebook, Threads and LinkedIn from one place", href: "/#features" },
   { id: "captions", name: "AI captions", helpsWith: "turning a rough idea into platform-sized captions and hashtags", href: "/#features" },
-  { id: "subtitles", name: "Caption Studio", helpsWith: "burning accurate, styled subtitles into short videos", href: "/#demo" },
+  { id: "subtitles", name: "Caption Studio", helpsWith: "burning accurate, styled subtitles into short videos", href: "/features/ai-shorts-clipper" },
   { id: "clipper", name: "Clip cutter", helpsWith: "cutting a long recording into vertical clips", href: "/#features" },
   { id: "analytics", name: "Unified analytics", helpsWith: "seeing what performed across every platform in one view", href: "/#features" },
   { id: "ideas", name: "Idea assistant", helpsWith: "getting out of a content rut with ideas based on what already worked", href: "/#features" },

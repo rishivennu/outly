@@ -27,5 +27,5 @@ export default async function SettingsPage(props: { searchParams?: Promise<{ tab
       ]);
   const identity = own ? { handle: own.handle, bio: own.bio, niche: own.niche } : null;
   const perks = { digest: !e || hasPerk(e, "weekly-digest"), spike: !e || hasPerk(e, "spike-alerts") };
-  return <SettingsView weeklyReport={own?.weeklyReport ?? true} alerts={parseAlertPrefs(own?.alertPrefs)} perks={perks} billing={billing} identity={identity} initialTab={typeof searchParams?.tab === "string" ? searchParams.tab : undefined} />;
+  return <SettingsView canReviewOutlly={!user.actor && !user.viewAs} weeklyReport={own?.weeklyReport ?? true} alerts={parseAlertPrefs(own?.alertPrefs)} perks={perks} billing={billing} identity={identity} initialTab={typeof searchParams?.tab === "string" ? searchParams.tab : undefined} />;
 }

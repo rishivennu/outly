@@ -19,7 +19,7 @@ import { cleanupKeys } from "./account-cleanup-core";
 /** Everything we hold about one creator. Explicit selects only: no password hash, no authenticator
  * secret, no recovery codes, and no platform tokens, so a leaked export cannot be used to sign in or post. */
 export async function exportUser(id: string) {
-  const [profile, accounts, posts, media, ideas, snippets, subscriptions, invoices, dmThreads, pipChats, notices] = await Promise.all([
+  const [profile, accounts, posts, media, ideas, snippets, subscriptions, invoices, dmThreads, pipChats, notices, appReview] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id },
       select: { id: true, name: true, email: true, avatar: true, timezone: true, postingGoal: true, weeklyReport: true, notifyPrefs: true, signupSource: true, referralCode: true, createdAt: true, lastActiveAt: true },
@@ -82,6 +82,10 @@ export async function exportUser(id: string) {
       select: { kind: true, tone: true, title: true, body: true, href: true, readAt: true, hiddenAt: true, createdAt: true },
       orderBy: { createdAt: "asc" },
     }),
+    db.appReview.findUnique({
+      where: { userId: id },
+      select: { quote: true, byline: true, status: true, consentAt: true, reviewedAt: true, updatedAt: true },
+    }),
   ]);
   // Support tickets: the ones linked to this account, plus any raised from the same address while signed out.
   const tickets = await db.ticket.findMany({
@@ -134,6 +138,7 @@ export async function exportUser(id: string) {
     pipChats,
     supportTickets: tickets,
     notices,
+    appReview,
     agent,
   };
 }

@@ -4,12 +4,12 @@ import { ExternalLink, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
 import { adminApi } from "@/lib/client/admin-api";
-import { LANDING_COMPETITORS, LANDING_GROUPS, LANDING_SECTIONS, type LandingConfig } from "@/lib/landing";
+import { LANDING_SECTIONS, type LandingConfig } from "@/lib/landing";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Pill } from "./ui";
 import { Switch } from "./Switch";
 
-type Part = keyof LandingConfig;
+type Part = "sections";
 
 const State = ({ on }: { on: boolean }) => (
   <Pill tone={on ? "ok" : "muted"}>
@@ -19,8 +19,7 @@ const State = ({ on }: { on: boolean }) => (
 );
 
 /**
- * Admin table of everything on the landing page with a show/hide switch per row, plus the comparison
- * table's own columns and row groups. Saves one switch at a time (optimistic, rolls back on error).
+ * Landing section visibility. Saves one switch at a time and rolls back on error.
  */
 export function LandingToggles({ initial }: { initial: LandingConfig }) {
   const toast = useToast();
@@ -45,9 +44,6 @@ export function LandingToggles({ initial }: { initial: LandingConfig }) {
 
   const isOn = (part: Part, key: string) => (cfg[part] as Record<string, boolean>)?.[key] !== false;
   const shownCount = LANDING_SECTIONS.filter((s) => isOn("sections", s.id)).length;
-  const compareOn = isOn("sections", "compare");
-  const colsOn = LANDING_COMPETITORS.filter((c) => isOn("competitors", c.id)).length;
-  const groupsOn = LANDING_GROUPS.filter((g) => isOn("groups", g)).length;
 
   return (
     <div className="grid gap-4">
@@ -99,56 +95,6 @@ export function LandingToggles({ initial }: { initial: LandingConfig }) {
         </div>
       </Card>
 
-      <Card className={cn(!compareOn && "opacity-80")}>
-        <CardTitle
-          hint={compareOn ? `${colsOn} of ${LANDING_COMPETITORS.length} competitors and ${groupsOn} of ${LANDING_GROUPS.length} row groups shown. Outlly's own column always stays.` : "The comparison section is hidden, so these only apply once you switch it back on."}
-          action={<Pill tone={compareOn ? "ok" : "muted"}>{compareOn ? "Section shown" : "Section hidden"}</Pill>}
-        >
-          Comparison table
-        </CardTitle>
-        <div className="grid gap-5 md:grid-cols-2">
-          <fieldset>
-            <legend className="mb-2 text-[12px] font-semibold text-muted-foreground">Columns</legend>
-            <ul className="grid gap-2">
-              <li className="flex min-h-[52px] items-center justify-between gap-3 rounded-[16px] bg-secondary/40 px-4">
-                <span className="font-medium">Outlly</span>
-                <span className="text-[12px] text-muted-foreground">Always shown</span>
-              </li>
-              {LANDING_COMPETITORS.map((c) => {
-                const on = isOn("competitors", c.id);
-                const last = on && colsOn === 1;
-                return (
-                  <li key={c.id} className="flex min-h-[52px] items-center justify-between gap-3 rounded-[16px] bg-secondary/25 px-4">
-                    <span className="min-w-0">
-                      <span className="font-medium">{c.label}</span>
-                      {last && <span className="block text-[11.5px] text-muted-foreground">Keep at least one to compare against</span>}
-                    </span>
-                    <Switch on={on} disabled={busy === `competitors.${c.id}` || last} label={`Show the ${c.label} column`} onChange={(v) => flip("competitors", c.id, v, `The ${c.label} column`)} />
-                  </li>
-                );
-              })}
-            </ul>
-          </fieldset>
-          <fieldset>
-            <legend className="mb-2 text-[12px] font-semibold text-muted-foreground">Row groups</legend>
-            <ul className="grid gap-2">
-              {LANDING_GROUPS.map((g) => {
-                const on = isOn("groups", g);
-                const last = on && groupsOn === 1;
-                return (
-                  <li key={g} className="flex min-h-[52px] items-center justify-between gap-3 rounded-[16px] bg-secondary/25 px-4">
-                    <span className="min-w-0">
-                      <span className="font-medium">{g}</span>
-                      {last && <span className="block text-[11.5px] text-muted-foreground">Hide the whole section instead</span>}
-                    </span>
-                    <Switch on={on} disabled={busy === `groups.${g}` || last} label={`Show the ${g} rows`} onChange={(v) => flip("groups", g, v, `The ${g} rows`)} />
-                  </li>
-                );
-              })}
-            </ul>
-          </fieldset>
-        </div>
-      </Card>
     </div>
   );
 }

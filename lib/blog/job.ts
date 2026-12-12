@@ -46,7 +46,7 @@ export const STATIC_LINKS: { href: string; label: string }[] = [
   { href: "/#platforms", label: "Platforms Outlly posts to" },
   { href: "/#pricing", label: "Outlly pricing" },
   { href: "/#faq", label: "Outlly FAQ" },
-  { href: "/#demo", label: "Outlly demo" },
+  { href: "/#how", label: "How Outlly works" },
   { href: "/help", label: "Help centre" },
   { href: "/changelog", label: "What's new in Outlly" },
   { href: "/blog", label: "Outlly blog" },

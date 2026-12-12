@@ -217,7 +217,7 @@ describe("R1374 the words", () => {
   test("the pages that list destinations name all six, and TikTok only as waiting", () => {
     expect(content.FEATURES[0].title).toBe("One upload, every place you post"); // R1469: no count while two are limited
     expect(content.FINAL_CTA.title).toBe("One video. Every channel. One afternoon back.");
-    expect(read("components/marketing/Footer.tsx")).toMatch(/Threads/);
+    expect(read("components/marketing/Footer.tsx")).not.toMatch(/Threads|TikTok|Facebook/); // the refreshed footer links /integrations instead of listing destinations
     expect(read("components/marketing/NavProduct.tsx")).not.toMatch(/\b(six|Six|6) (platforms|places|destinations)\b|Threads, Facebook/); // R1469: no fixed list or count in the menu
     const integ = read("app/(marketing)/integrations/page.tsx");
     expect(integ).toContain("const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API.");

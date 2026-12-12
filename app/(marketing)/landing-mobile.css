@@ -12,65 +12,14 @@
   .lp-panel .rv-head > .rv-eyebrow { margin-bottom: 16px; }
   .lp-panel .rv-head .rv-body { margin-top: 12px; }
 
-  /* The ticker sits closer under the hero, so it starts at the fold instead of below it. */
-  .lp-panel > section.lt { padding-top: 32px; }
-
-  /* Why Outlly: the four smaller cards put their number beside the title. */
-  .lp-panel #why-outlly .usp-grid { margin-top: 32px; gap: 12px; }
-  .lp-panel #why-outlly .usp-card { padding: 20px; }
-  .lp-panel #why-outlly .usp-card:first-child > div { margin-top: 20px; }
-  .lp-panel #why-outlly .usp-card:not(:first-child) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: baseline; }
-  .lp-panel #why-outlly .usp-card:not(:first-child) > h3 { margin-top: 0; }
-  .lp-panel #why-outlly .usp-card:not(:first-child) > :nth-child(n + 3) { grid-column: 1 / -1; }
-  .lp-panel #why-outlly .usp-card:not(:first-child) > div { padding-top: 16px; }
-  .lp-panel #why-outlly .usp-grid ~ div { margin-top: 40px; }
-  .lp-panel #why-outlly .usp-grid ~ div > div:last-child { margin-top: 20px; }
+  /* Platforms: compact labels and ticker directly after the hero. */
+  .lp-panel > #platforms { padding-top: 16px; padding-bottom: 32px; }
 
   /* How it works: a smaller step number, tighter steps. */
   .lp-panel #how ol { margin-top: 32px; }
   .lp-panel #how .how-step { padding: 20px; }
   .lp-panel #how .how-n { font-size: 2rem; }
   .lp-panel #how .how-n + div { margin-top: 10px; }
-
-  /* Intelligence Engine: the heat field keeps its own room, a little shorter. */
-  .lp-panel #intelligence [data-ek-head] { margin-top: 200px; }
-
-  /* What you get, Try it: the row a little closer to its head. */
-  .lp-panel #features .hs { margin-top: 32px; }
-
-  /* Growth engine: the loop and the card stack closer to the head. */
-  .lp-panel #growth .ge-loop { margin-top: 32px; }
-  .lp-panel #growth .ge-note { margin-top: 20px; }
-  .lp-panel #growth .ge-scrolly > ul { margin-top: 28px; }
-  .lp-panel #growth .ge-card { padding: 20px; gap: 20px; }
-
-  /* Why it feels different: closer columns and points. */
-  .lp-panel #why > div > .grid { row-gap: 32px; }
-  .lp-panel #why .grid > div:first-child > p { margin-top: 20px; }
-  .lp-panel #why .stk-wrap { margin-top: 28px; }
-  .lp-panel #why ul.divide-y > li [data-flick] { gap: 16px; padding-block: 16px; }
-
-  /* Platforms: the call-to-action tile needs no more room than its words. */
-  .lp-panel #platforms .bx-lime { min-height: 150px; }
-
-  /* Trust: the receipt as it was, the three zeros smaller and closer. */
-  .lp-panel #trust .tr-stage { gap: 32px; }
-  .lp-panel #trust .tr-zero { gap: 16px; padding: 16px 0; }
-  .lp-panel #trust .tr-zero:first-child { padding-top: 0; }
-  .lp-panel #trust .tr-digit { font-size: 3.5rem; }
-
-  /* Pricing: the currency note, the plans and the link a little closer. */
-  .lp-panel #pricing .rv-head ~ div, .lp-panel #pricing .rv-head ~ p { margin-top: 20px; }
-
-  /* FAQ: the questions closer to the head. */
-  .lp-panel #faq > div { row-gap: 32px; }
-
-  /* Final call to action and the waitlist: less empty room around the card, the phone cropped a little higher. */
-  .lp-panel > section[aria-labelledby="cta-title"] { padding-bottom: 48px; }
-  .lp-panel > section[aria-labelledby="cta-title"] .ap-canvas { padding-top: 40px; }
-  .lp-panel > section[aria-labelledby="cta-title"] .ap-canvas > div[aria-hidden="true"]:not(.fc-stage) { margin-top: 28px; }
-  .lp-panel > section[aria-labelledby="cta-title"] .fc-stage { height: 320px; margin-top: 24px; }
-  .lp-panel > #join { padding-bottom: 64px; }
 }
 /* R1397 card stacks: lib/motion/stack.ts marks a list data-stk only on a phone with motion on, when its cards are one
    column and fit the screen. How it works' joined board then becomes three separate cards, so each can slide up over

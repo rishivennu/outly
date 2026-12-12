@@ -33,7 +33,7 @@ describe("one smooth scroll for the whole app (1181, Lenis only since R1262)", (
 
   test("public pages render main and the footer straight in the layout, no scroll wrapper", () => {
     expect(layout).not.toContain("Smoother");
-    expect(layout).toMatch(/<main id="main" tabIndex=\{-1\} className="outline-none">\{children\}<\/main>\s*<MarketingFooter hide=\{hide\} \/>/); // R1358: the footer gets the server-read hidden list too
+    expect(layout).toMatch(/<main id="main" tabIndex=\{-1\} className="outline-none">\{children\}<\/main>\s*<MarketingFooter hide=\{hide\} waitlistOn=\{site\?\.waitlist \?\? false\} \/>/); // R1358: the footer gets the server-read hidden list too
   });
 
   test("the glide keeps the one curve", () => {
@@ -78,9 +78,13 @@ describe("pinned panels with overscroll (1181)", () => {
   const page = read("app/(marketing)/page.tsx");
   const scenes = read("components/marketing/ScrollScenes.tsx");
 
-  test("every landing section is a sheet of the stack", () => {
-    expect(page).toContain('<div className="lp-panel" data-panel={flow ? "flow" : "pin"}>');
-    expect((page.match(/<Panel[ >]/g) ?? []).length).toBeGreaterThan(8);
+  // The refresh keeps the stack for the hero/platforms sheet and How it works; the short proof, pricing and FAQ sections flow normally.
+  test("the hero and How it works are sheets of the stack; the rest flow", () => {
+    expect(page).toContain('<div className="lp-spacer"><div className="lp-panel" data-panel="pin">{children}</div></div>');
+    expect((page.match(/<Panel[ >]/g) ?? []).length).toBe(2);
+    expect(page).toMatch(/<Panel>\s*\{on\("hero"\) && <Hero /);
+    expect(page).toContain('{on("how") && <Panel><HowItWorks');
+    for (const s of ["<TryIt", "<Features", "<Pricing", "<Faq items"]) expect(page).not.toMatch(new RegExp(`<Panel>${s}`));
   });
 
   test("a sheet stays put while the next slides over it, and sinks away", () => {

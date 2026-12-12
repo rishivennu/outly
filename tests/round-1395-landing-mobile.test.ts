@@ -44,9 +44,11 @@ describe("landing mobile (R1395)", () => {
   test("the landing page loads the phone CSS and no swipe-row helper", () => {
     expect(page).toContain('import "./landing-mobile.css";');
     expect(page).not.toContain("SwipeRows");
-    // every section and conversion point is still on the page
-    for (const s of ["<Hero ", "<LogoTicker ", "<WhyOutlly ", "<TryIt />", "<HowItWorks ", "<IntelligenceEngine ", "<Features />", "<GrowthEngine />", "<TimeSaved />", "<Demo />", "<Difference ", "<Platforms ", "<Comparison ", "<Trust />", "<Pricing />", "<Faq ", "<FinalCta ", "<WaitlistJoin "])
+    // every retained section and conversion point is still on the page; the retired home sections are gone
+    for (const s of ["<Hero ", "<Platforms ", "<HowItWorks ", "<TryIt />", "<Features />", "<Trust />", "<Pricing ", "<Faq ", "<WaitlistJoin "])
       expect(page).toContain(s);
+    for (const s of ["<WhyOutlly ", "<IntelligenceEngine ", "<GrowthEngine ", "<TimeSaved ", "<Demo ", "<Difference ", "<Comparison ", "<FinalCta "])
+      expect(page).not.toContain(s);
   });
 
   test("the phone CSS only applies under 768px and on the landing's own sheets", () => {
@@ -93,7 +95,8 @@ describe("landing mobile (R1395)", () => {
     expect(growth).not.toContain("ge-list");
     expect(growth).not.toContain("ge-swipe-hint");
     expect(growth).toContain('<span className="ge-hint mt-1 block');
-    expect(css).toContain(".lp-panel #growth .ge-scrolly > ul { margin-top: 28px; }");
+    // The growth loop left the home page, so the phone CSS no longer styles it.
+    expect(css).not.toContain("#growth");
   });
 
   test("Demo: phones read the format in the card head instead of a repeated file row", () => {
@@ -102,10 +105,13 @@ describe("landing mobile (R1395)", () => {
     expect(demo).toContain("max-sm:mt-3 max-sm:min-h-[6.5rem]");
   });
 
-  test("tighter spacing is phone-only and every section keeps its padding", () => {
+  test("tighter spacing is phone-only, every pinned section keeps its padding, and only retained sections are styled", () => {
     const phone = blocks(css).find(([h]) => h === "@media (max-width: 639px)")?.[1] ?? "";
     expect(phone).toContain(".lp-panel > section[id]:not(#join) { padding-top: 48px; padding-bottom: 48px; }");
-    expect(phone).toContain(".lp-panel > section.lt { padding-top: 32px; }");
-    expect(phone).toContain(".lp-panel #trust .tr-digit { font-size: 3.5rem; }");
+    expect(phone).toContain(".lp-panel > #platforms {");
+    expect(phone).toContain(".lp-panel #how ol { margin-top: 32px; }");
+    // Only the hero, platforms and How it works sheets stay pinned; no rule is left for a retired or unpinned section.
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const id of ["#why-outlly", "#intelligence", "#growth", "#time-saved", "#demo", "#why", "#compare", "#trust", "#features", "#pricing", "#faq", "#try", ".lt"]) expect(rules).not.toMatch(new RegExp(`${id.replace(".", "\\.")}(?![\\w-])`));
   });
 });

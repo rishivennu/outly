@@ -218,8 +218,8 @@ describe("R1355 guides: pages, sitemap and footer", () => {
     expect(reg).toContain('...GUIDES.map((g) => ({ path: `/guides/${g.slug}`, label: g.title, group: "guide" as const');
     expect(reg).toContain('updated: g.updated, changefreq: "monthly" as const, priority: 0.6 }))');
     const footer = read("components/marketing/Footer.tsx");
-    const support = footer.split('title: "Support"')[1].split("]")[0];
-    expect(support).toContain('{ href: "/guides", label: "Guides" }');
+    // The refreshed footer renamed the Support group to Resources.
+    expect(footer.split("\n").find((l) => l.includes('title: "Resources"'))).toContain('["/guides", "Guides"]');
     const home = read("app/(marketing)/page.tsx");
     for (const k of ['"how to schedule instagram reels"', '"how to schedule youtube shorts"', '"how to plan a week of content"']) expect(home).toContain(k);
   });

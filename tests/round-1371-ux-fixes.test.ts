@@ -145,8 +145,8 @@ describe("R1371 landing sheets keep their place in the page (no hero replay)", (
   const page = src("app/(marketing)/page.tsx");
   const panels = src("lib/motion/panels.ts");
   test("every sheet that may pin is rendered inside its own pin-spacer", () => {
-    expect(page).toContain('return flow ? sheet : <div className="lp-spacer">{sheet}</div>;');
-    expect(page).toContain('<div className="lp-panel" data-panel={flow ? "flow" : "pin"}>');
+    // The refresh keeps only pinned sheets (hero/platforms and How it works), each wrapped in its spacer from the first render.
+    expect(page).toContain('return <div className="lp-spacer"><div className="lp-panel" data-panel="pin">{children}</div></div>;');
     expect(panels).toContain('export const SPACER_CLASS = "lp-spacer";');
   });
   test("GSAP is handed that spacer, so it styles it and never moves the sheet", () => {

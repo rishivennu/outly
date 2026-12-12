@@ -170,7 +170,8 @@ describe("R1357 blog titles", () => {
 describe("R1357 the menu never links to a page that is switched off", () => {
   test("the layout reads the switches on the server and hands them to the nav", () => {
     const layout = read("app/(marketing)/layout.tsx");
-    expect(layout).toContain('const hide = await getConfig("landing").then(hiddenAnchors).catch(() => [] as string[]);');
+    // A database hiccup falls back to the defaults' hidden list (the same switches a fresh install has), not to every link.
+    expect(layout).toContain('const hide = await getConfig("landing").then(hiddenAnchors).catch(() => hiddenAnchors(null));');
     expect(layout).toContain("<LiquidNav hide={hide} />");
     // still no cookie read in the layout body: only generateViewport reads one
     expect(layout.slice(layout.indexOf("export default async function MarketingLayout"))).not.toContain("await cookies()");

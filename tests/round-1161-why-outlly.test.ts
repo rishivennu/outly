@@ -8,31 +8,23 @@ import { CORE_PLATFORMS, EXTRA_PLATFORMS } from "../lib/domain";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
-describe("1161 registry", () => {
-  test("usp sits right after try, so the hero and the live box keep their places", () => {
-    const ids = LANDING_SECTIONS.map((s) => s.id);
-    expect(ids.indexOf("try")).toBe(1);
-    expect(ids.indexOf("usp")).toBe(2);
-    expect(ids.indexOf("how")).toBe(3);
+// The Why Outlly section was retired from the home page; the component and its copy stay (checked below) for reuse.
+describe("1161 registry (section retired from the home page)", () => {
+  test("usp is no longer a landing section, so no switch or anchor points at it", () => {
+    const ids: string[] = LANDING_SECTIONS.map((s) => s.id);
+    expect(ids).not.toContain("usp");
+    expect(LANDING_SECTIONS.some((s) => (s.anchor as string) === "why-outlly" || (s.anchor as string) === "why")).toBe(false);
+    expect(hiddenAnchors(LANDING_DEFAULT)).not.toContain("why-outlly");
+    expect(shown(LANDING_DEFAULT, "try")).toBe(true);
   });
-  test("its anchor is why-outlly and does not collide with the older why section", () => {
-    const usp = LANDING_SECTIONS.find((s) => s.id === "usp")!;
-    expect(usp.anchor).toBe("why-outlly");
-    expect(LANDING_SECTIONS.filter((s) => s.anchor === "why").length).toBe(1);
-    expect(shown(LANDING_DEFAULT, "usp")).toBe(true);
-    expect(hiddenAnchors({ ...LANDING_DEFAULT, sections: { ...LANDING_DEFAULT.sections, usp: false } })).toEqual(["why-outlly"]);
-  });
-  test("the page renders it after the ticker and before Try it, behind its switch", () => {
+  test("the page no longer renders it", () => {
     const page = read("app/(marketing)/page.tsx");
-    const a = page.indexOf("<LogoTicker");
-    const b = page.search(/\{on\("usp"\) && <(Panel><)?WhyOutlly/); // 1181: each section is wrapped in a <Panel> sheet
-    const c = page.indexOf("<TryIt");
-    expect(a).toBeGreaterThan(0);
-    expect(b).toBeGreaterThan(a);
-    expect(c).toBeGreaterThan(b);
+    expect(page).not.toContain("WhyOutlly");
+    expect(page).not.toMatch(/on\("usp"\)/);
+    expect(page.indexOf("<TryIt")).toBeGreaterThan(0);
   });
-  test("footer and scroll scenes know the anchor", () => {
-    expect(read("components/marketing/Footer.tsx")).toContain('"/#why-outlly"');
+  test("the footer no longer links the retired anchor", () => {
+    expect(read("components/marketing/Footer.tsx")).not.toContain("#why-outlly");
     expect(read("components/marketing/ScrollScenes.tsx")).toContain('sec("#why-outlly")');
   });
 });

@@ -18,6 +18,7 @@ export type ExportData = {
   snippets: { kind: string; name: string; body: string; uses: number; createdAt: Date | string }[];
   subscriptions: { status: string; priceMinor: number; currency: string; interval: string; provider?: string | null; currentPeriodEnd?: Date | string | null; cancelAtPeriodEnd?: boolean | null; canceledAt?: Date | string | null; createdAt: Date | string; plan?: { name: string } | null }[];
   invoices: { number: string; description?: string | null; amountMinor: number; currency: string; issuedAt: Date | string }[];
+  appReview?: { quote: string; byline: string; status: string; consentAt: Date | string; reviewedAt: Date | string | null; updatedAt: Date | string } | null;
   directMessages: { platform: string; account: string; with: string | null; handle?: string | null; lastMessageAt?: Date | string | null; messages: { direction: string; text: string; attachments: unknown; sentAt: Date | string }[] }[];
 };
 
@@ -203,6 +204,7 @@ export function renderExportPdf(data: ExportData): Buffer {
     ["Invoices", plural(data.invoices.length, "invoice")],
     ["Direct messages", `${plural(data.directMessages.length, "conversation")}, ${plural(dmCount, "message")}`],
   ];
+  if (data.appReview) rows.push(["App review", "Your review and display permission"]);
   for (const [k, v] of rows) d.kv(k, v);
   d.y -= 6;
   d.para("Never in here, because we never store them or they stay secret: your password, platform access tokens, and card or bank details. Times are shown in your time zone. This PDF font can't draw emoji (left out) or non-Latin scripts (shown as \"?\"). For an exact, machine-readable copy, pick the JSON option under Download PDF in Settings > Your data.", { size: 9.5, rgb: SOFT });
@@ -283,6 +285,17 @@ export function renderExportPdf(data: ExportData): Buffer {
       d.para(`${when(m.sentAt)}  ${m.direction === "out" ? "You" : who}: ${m.text || ""}${att}`, { indent: 4, gap: 2, rgb: m.direction === "out" ? INK : [0.18, 0.2, 0.26] });
     }
     d.y -= 6;
+  }
+
+  const review = data.appReview;
+  if (review) {
+    d.h1("App review");
+    d.kv("Public display name", review.byline);
+    d.kv("Moderation status", cap(review.status));
+    d.kv("Permission given", when(review.consentAt));
+    if (review.reviewedAt) d.kv("Reviewed", when(review.reviewedAt));
+    d.kv("Last updated", when(review.updatedAt));
+    d.para(review.quote);
   }
 
   return d.build(`Outlly data copy for ${data.profile.name || data.profile.email}`);

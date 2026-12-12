@@ -121,7 +121,7 @@ describe("OutllyBrand API", () => {
 describe("every brand slot uses the system", () => {
   test("public site header and footer", () => {
     expect(src("components/marketing/Nav.tsx")).toContain('<OutlyLogo className="text-[17.4px]" compactBelow={360} />');
-    expect(src("components/marketing/Footer.tsx")).toContain("<OutlyLogo size={28}");
+    expect(src("components/marketing/Footer.tsx")).toContain('<OutlyLogo size={30} tone="light" />');
     expect(src("components/brand/Logo.tsx")).toContain('return <OutllyBrand variant="full" tone={tone} className={className} compactBelow={compactBelow} />;');
   });
 

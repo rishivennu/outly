@@ -36,7 +36,7 @@ describe("R1283 block", () => {
   test("public pages keep clear of a landscape cutout and the home indicator, with margins (each page keeps its padding)", () => {
     expect(block).toContain(".sky-host:not(.admin-root) > :is(main, footer) { margin-left: var(--sa-l); margin-right: var(--sa-r); }");
     expect(block).toContain(".sky-host:not(.admin-root) > footer { margin-bottom: var(--sa-b); }");
-    expect(src("app/(marketing)/layout.tsx")).toMatch(/<div className="sky-host min-h-dvh">[\s\S]*<main id="main"[\s\S]*<MarketingFooter hide=\{hide\} \/>/); // R1358: the footer gets the server-read hidden list too
+    expect(src("app/(marketing)/layout.tsx")).toMatch(/<div className="sky-host min-h-dvh">[\s\S]*<main id="main"[\s\S]*<MarketingFooter hide=\{hide\} waitlistOn=\{site\?\.waitlist \?\? false\} \/>/); // R1358: the footer gets the server-read hidden list too
   });
 });
 

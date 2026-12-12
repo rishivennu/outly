@@ -122,6 +122,7 @@ model User {
   recycleRules   RecycleRule[] // R1447 automatic reposting
   topUps         TopUp[]
   experimentEvents ExperimentEvent[]
+  appReview       AppReview?
   surveyResponses SurveyResponse[]
   cancelFeedback  CancelFeedback[]
   campaignEvents  CampaignEvent[] // 1122
@@ -994,6 +995,22 @@ model EmailOptOut {
   createdAt DateTime @default(now())
 
   @@id([email, list])
+}
+
+/// One voluntary product review per account. Public only after consent and approval of that exact revision.
+model AppReview {
+  userId     String    @id
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revision   String
+  quote      String
+  byline     String
+  consentAt  DateTime
+  status     String    @default("pending") // pending | published | hidden
+  reviewedAt DateTime?
+  reviewedBy String?
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status, reviewedAt])
 }
 
 /// Key/value config. Secret fields inside `value` are AES-256-GCM encrypted by lib/settings.ts.

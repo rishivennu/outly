@@ -16,23 +16,19 @@ const card = read("components/marketing/intelligence/EngineCard.tsx");
 const css = read("app/globals.css");
 const block = css.slice(css.indexOf("/* R1341 intelligence kiln */"), css.indexOf("/* end R1341 intelligence kiln */"));
 
-describe("R1341 registry", () => {
-  test("engine sits after How it works, before Features, shown by default, with its own anchor", () => {
-    const ids = LANDING_SECTIONS.map((s) => s.id);
-    expect(ids.indexOf("how")).toBe(3);
-    expect(ids.indexOf("engine")).toBe(4);
-    expect(ids.indexOf("features")).toBe(5);
-    const e = LANDING_SECTIONS.find((s) => s.id === "engine")!;
-    expect(e.anchor).toBe("intelligence");
-    expect(e.label).toBe("Intelligence Engine");
-    expect(shown(LANDING_DEFAULT, "engine")).toBe(true);
-    expect(shown(null, "engine")).toBe(true);
-    expect(hiddenAnchors({ ...LANDING_DEFAULT, sections: { ...LANDING_DEFAULT.sections, engine: false } })).toEqual(["intelligence"]);
+// The Intelligence Engine section was retired from the home page; the kiln component, copy and maths stay (checked below).
+describe("R1341 registry (section retired from the home page)", () => {
+  test("engine is no longer a landing section, so no switch or anchor points at it", () => {
+    const ids: string[] = LANDING_SECTIONS.map((s) => s.id);
+    expect(ids).not.toContain("engine");
+    expect(LANDING_SECTIONS.some((s) => (s.anchor as string) === "intelligence")).toBe(false);
+    expect(hiddenAnchors(LANDING_DEFAULT)).not.toContain("intelligence");
+    expect(ids.indexOf("how")).toBeLessThan(ids.indexOf("features"));
   });
-  test("the page wires it on its own switch, after How it works, and hands it the Features switch for the second button", () => {
-    expect(page).toContain('{on("engine") && <Panel><IntelligenceEngine showGrowth={on("features")} /></Panel>}');
-    expect(page.indexOf("<HowItWorks")).toBeLessThan(page.indexOf("<IntelligenceEngine"));
-    expect(page.indexOf("<IntelligenceEngine")).toBeLessThan(page.indexOf("<Features"));
+  test("the page no longer renders it", () => {
+    expect(page).not.toContain("IntelligenceEngine");
+    expect(page).not.toMatch(/on\("engine"\)/);
+    expect(page.indexOf("<HowItWorks")).toBeLessThan(page.indexOf("<Features"));
   });
 });
 

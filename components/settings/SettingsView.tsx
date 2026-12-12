@@ -210,7 +210,7 @@ function Note({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, perks = { digest: true, spike: true }, billing = null, identity = null, initialTab }: { weeklyReport?: boolean; alerts?: AlertPrefs; perks?: { digest: boolean; spike: boolean }; billing?: BillingSummary | null; identity?: ProfileIdentity | null; initialTab?: string }) {
+export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, perks = { digest: true, spike: true }, billing = null, identity = null, initialTab, canReviewOutlly = false }: { weeklyReport?: boolean; alerts?: AlertPrefs; perks?: { digest: boolean; spike: boolean }; billing?: BillingSummary | null; identity?: ProfileIdentity | null; initialTab?: string; canReviewOutlly?: boolean }) {
   const user = useUser();
   const ws = user.workspace;
   const owner = ws?.ownerName ?? "the owner";
@@ -230,6 +230,7 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
           <CreatorProfileCard identity={identity} />
           <ProfileForm />
           <AvatarPicker />
+          {canReviewOutlly && <Link href="/settings/review" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Review Outlly</Link>}
         </>
       ),
     },

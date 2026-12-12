@@ -1,25 +1,27 @@
-import { Shell, SectionHead } from "./bits";
-import { TrustLive } from "./TrustLive";
-import { Reveal } from "./Reveal";
-import { trustCounts } from "@/lib/marketing/trust-stats";
-import { floorNice } from "@/lib/marketing/trust-core";
+import Link from "next/link";
+import { ArrowUpRight, Radio } from "lucide-react";
+import { Shell } from "./bits";
+import { publishProof } from "@/lib/marketing/publish-proof";
+import styles from "./landing-proof.module.css";
 
-/**
- * Trust (1048 redesign, "the receipt"): a till receipt printed live, with the real counts at the top and every
- * safeguard as a line item, beside three big zeros. Each line is something the code does today
- * (lib/crypto.ts, Settings > Two-step, Settings > Your data, the gateways). No logos, quotes or ratings.
- */
 export async function Trust() {
-  const c = await trustCounts().catch(() => ({ creators: 0, posts: 0, platforms: 0 }));
-  const posts = c.posts > 0 ? `${floorNice(c.posts).toLocaleString("en-US")}${c.posts >= 10 ? "+" : ""}` : null;
+  const counts = await publishProof().catch(() => null);
+  if (!counts) return null;
   return (
-    <section id="trust" className="scroll-mt-24 overflow-hidden py-16 sm:py-20" aria-labelledby="trust-title">
+    <section id="trust" aria-labelledby="trust-title" className="scroll-mt-24 py-10 sm:py-16">
       <Shell>
-        <SectionHead id="trust-title" eyebrow="Trust" title="Your accounts, kept safe." body="Here's the receipt: the real numbers, and what Outlly does with the keys to your channels." />
-        {/* The printer rises into place through its mask; the receipt then prints on its own (TrustLive). */}
-        <Reveal>
-          <TrustLive creators={c.creators} posts={posts} platforms={c.platforms} />
-        </Reveal>
+        <div className={styles.proof}>
+          <div className={styles.proofCopy}>
+            <p className={styles.proofLabel}><Radio size={16} aria-hidden="true" /> Last 30 days</p>
+            <h2 id="trust-title" className="display text-balance">Publishing on Outlly</h2>
+            <p>Confirmed sends to social platforms. Practice runs are excluded.</p>
+            <Link href="/security" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold underline-offset-4 hover:underline">How we protect your accounts <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          </div>
+          <dl className={styles.metrics}>
+            <div><dt>Creators who published</dt><dd>{counts.publishers.toLocaleString("en-US")}+</dd></div>
+            <div><dt>Successful sends</dt><dd>{counts.deliveries.toLocaleString("en-US")}+</dd></div>
+          </dl>
+        </div>
       </Shell>
     </section>
   );

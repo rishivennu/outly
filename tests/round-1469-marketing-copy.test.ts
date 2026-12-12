@@ -73,9 +73,18 @@ describe("R1469 marketing copy", () => {
   });
 
   test("footer, nav and stickers use neutral destination words", () => {
+    // The refreshed footer drops the destinations strip: it links /integrations directly and makes no availability claims.
     const footer = read("components/marketing/Footer.tsx");
-    expect(footer).toContain('aria-label="Supported destinations"');
-    expect(footer).toContain("{ACCESS_LIMITED_LINE}");
+    expect(footer).toContain('["/integrations", "Integrations"]');
+    expect(footer).not.toContain('aria-label="Supported destinations"');
+    expect(footer).not.toMatch(/PlatformGlyph|ACCESS_LIMITED_LINE|TIKTOK_PENDING|LINKEDIN_PAGES_NOTE|Reels|Shorts|\bsupported\b/i);
+    // The access disclosure moved to the landing Platforms section, next to the destinations it qualifies.
+    const platforms = read("components/marketing/Platforms.tsx");
+    // Each note shows only while it is true: Meta access while Threads or Facebook is not public, TikTok until it is live.
+    expect(platforms).toMatch(/\{LIMITED_EXTRA\.some\(\(p\) => !live\.includes\(p\)\)[^}]*&& `\$\{ACCESS_LIMITED_LINE\} `\}/);
+    expect(platforms).toContain('{!live.includes("tiktok") && TIKTOK_PENDING}');
+    expect(platforms).toMatch(/\{live\.includes\("linkedin"\) && <>[^<]*\{LINKEDIN_PAGES_NOTE\}<\/>\}/);
+    expect(platforms).toContain("publicLive(configured)");
     expect(read("components/marketing/NavProduct.tsx")).toContain('desc: "The destinations Outlly supports"');
     expect(read("components/marketing/Difference.tsx")).toContain('label: "Multi-platform"');
   });
