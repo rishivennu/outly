@@ -7,6 +7,7 @@ import { acceptAttr, acceptedFormats, formatBytes, formatProblem, formatSpeed, t
 import { cn } from "@/lib/utils";
 import { fmtBytes, fmtDay, type UsageState } from "@/lib/storage/quota-core";
 import type { UploadState } from "./types";
+import { CloudButtons } from "@/components/cloud/CloudButtons";
 import { fileHeadline, videoShape, zoneCopy, type ZoneMode } from "./step1/upload-view";
 
 /**
@@ -214,6 +215,8 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
                 <Button type="button" variant="primary" className="min-h-11 px-5" onClick={() => input.current?.click()} aria-describedby={cn(factsId, shownError && errId) || undefined}>
                   <UploadCloud className="h-4 w-4" aria-hidden="true" /> {replace ? "Choose another file" : "Choose File"}
                 </Button>
+                {/* R1461: or bring it in from Google Drive or Dropbox (shown only when their keys are set). */}
+                <CloudButtons kinds={["video"]} multiple={!compact} room={batchMax} caps={{ video: limits?.maxBytes ?? null }} disabled={!limits && !limitsFailed} onFiles={take} />
               </>
             )}
           </div>

@@ -92,9 +92,9 @@ describe("1296 wiring", () => {
     expect(CAN.tiktok).toEqual(["views", "likes", "comments", "shares", "engagementRate"]);
     expect(SYNCABLE).toContain("tiktok");
     const post = src("lib/insights/post.ts");
-    expect(post).toContain('"tiktok", "bluesky", "x"]'); // R1432: X joined behind its own switch
+    expect(post).toContain('"tiktok", "bluesky", "x", "linkedin"]'); // R1432: X joined behind its own switch; R1463 LinkedIn behind its own
     expect(post).toContain("https://open.tiktokapis.com/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count");
-    expect(post).toContain("threads, tiktok, bluesky }");
+    expect(post).toContain("threads, tiktok, bluesky, linkedin }");
   });
   test("the connect asks for exactly the scopes the app review lists, and the admin card says the same", () => {
     expect(src("lib/social/tiktok.ts")).toContain('scope: "user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload"');

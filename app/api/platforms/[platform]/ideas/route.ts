@@ -18,6 +18,7 @@ export const GET = route(
     const asked = req.nextUrl.searchParams.get("account");
     const own = asked ? (await listProfiles(user.id, user.scope)).find((x) => x.platform === p && x.id === asked)?.id : undefined;
     const picked = own ?? (await dashboardAccount(user, p));
+    if (user.viewAs) return json({ suggestions: [] }); // R1459: viewing as never spends the creator's AI allowance
     await chargeAi(realUserId(user), "ai", undefined, undefined, "content");
     return json({ suggestions: await platformIdeas(user.id, p, picked === "none" ? null : picked) });
   },

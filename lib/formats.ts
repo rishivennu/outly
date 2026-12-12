@@ -5,22 +5,36 @@ import { PLATFORM_META, type Platform } from "./domain";
  * the other three are built from one or more slides (PostMedia rows). Client-safe: the composer and the
  * publish worker read the same rules, so the app never offers what the platform will refuse.
  */
-export const POST_FORMATS = ["video", "photo", "carousel", "story", "text"] as const;
+export const POST_FORMATS = ["video", "photo", "carousel", "story", "text", "document"] as const;
 export type PostFormat = (typeof POST_FORMATS)[number];
 /** The formats with their own composer (photo, carousel, Story). Lives here, not in the composer: a server page
  *  can't read values out of a "use client" file (it gets a client reference, and /create crashed on it). */
-export type SlideFormat = Exclude<PostFormat, "video" | "text">;
+export type SlideFormat = Exclude<PostFormat, "video" | "text" | "document">;
 export const SLIDE_FORMATS: readonly SlideFormat[] = ["story", "photo", "carousel"];
 export const isSlideFormat = (v: unknown): v is SlideFormat => typeof v === "string" && (SLIDE_FORMATS as readonly string[]).includes(v);
 export const isPostFormat = (x: unknown): x is PostFormat => typeof x === "string" && (POST_FORMATS as readonly string[]).includes(x);
 
-export const FORMAT_LABEL: Record<PostFormat, string> = { video: "Video", photo: "Photo", carousel: "Carousel", story: "Story", text: "Text" };
+export const FORMAT_LABEL: Record<PostFormat, string> = { video: "Video", photo: "Photo", carousel: "Carousel", story: "Story", text: "Text", document: "Document" };
 
 /** R1425: a post made of words only, with no file. Bluesky and Telegram take one too (R1426/R1427). */
 export const TEXT_PLATFORMS: readonly Platform[] = ["x", "threads", "facebook", "linkedin", "bluesky", "telegram"];
 export const isTextFormat = (v: unknown): v is "text" => v === "text";
 /** Names only the four that are always live, so the sentence stays true while Bluesky or Telegram is switched off. */
 export const TEXT_WHERE = "Text posts go to X, Threads, Facebook and LinkedIn.";
+
+/**
+ * R1445: one PDF that LinkedIn shows as pages to swipe through. LinkedIn takes up to 100 MB and 300 pages; Outlly
+ * takes 40 MB for now (the server reads the whole file to count its pages). Behind the Release 3 switch "linkedinPdf".
+ */
+export const DOCUMENT_PLATFORMS: readonly Platform[] = ["linkedin"];
+export const isDocumentFormat = (v: unknown): v is "document" => v === "document";
+export const DOC_MIME = "application/pdf";
+export const isPdfMime = (m: string | null | undefined) => m === DOC_MIME;
+/** A picked file that is a PDF, by its type or (some systems send no type) its name. */
+export const isPdfFile = (f: { name: string; type: string }) => isPdfMime(f.type) || /\.pdf$/i.test(f.name);
+export const MAX_DOC_BYTES = 40 * 1024 * 1024;
+export const MAX_DOC_PAGES = 300;
+export const DOC_WHERE = "Documents go to LinkedIn only.";
 
 /** Instagram takes up to 20 slides in one carousel (images, videos or a mix). */
 export const MAX_SLIDES = 20;
@@ -68,6 +82,7 @@ const SUPPORT: Record<Exclude<PostFormat, "video">, readonly Platform[]> = {
   photo: SLIDE_PLATFORMS,
   carousel: SLIDE_PLATFORMS,
   text: TEXT_PLATFORMS,
+  document: DOCUMENT_PLATFORMS,
 };
 export function supportsFormat(p: Platform, f: PostFormat) {
   return f === "video" || SUPPORT[f].includes(p);
@@ -88,6 +103,8 @@ export interface SlideFacts {
   duration?: number | null;
   width?: number | null;
   height?: number | null;
+  /** R1445: a PDF's pages (null when not known). */
+  pages?: number | null;
 }
 export interface FormatIssue {
   level: "error" | "warning";
@@ -97,6 +114,7 @@ export interface FormatIssue {
 /** The format a set of files makes by default: one video a video, one image a photo, several a carousel. */
 export function defaultFormat(items: Pick<SlideFacts, "mimeType">[]): PostFormat {
   if (items.length > 1) return "carousel";
+  if (items[0] && isPdfMime(items[0].mimeType)) return "document";
   return items[0] && isImageMime(items[0].mimeType) ? "photo" : "video";
 }
 
@@ -104,6 +122,7 @@ export function defaultFormat(items: Pick<SlideFacts, "mimeType">[]): PostFormat
 export function formatsFor(items: Pick<SlideFacts, "mimeType">[]): PostFormat[] {
   if (items.length > 1) return ["carousel"];
   if (!items[0]) return ["text"];
+  if (isPdfMime(items[0].mimeType)) return ["document"];
   return isImageMime(items[0].mimeType) ? ["photo", "story"] : ["video", "story"];
 }
 
@@ -125,6 +144,19 @@ export function formatIssues(p: Platform, f: PostFormat, items: SlideFacts[]): F
     // The words themselves (empty, over the limit) are checked by lib/posts/limits.ts and the save rules.
     if (!supportsFormat(p, f)) return [{ level: "error", message: `${PLATFORM_META[p].name} needs a photo or a video. ${TEXT_WHERE}` }];
     return items.length ? [{ level: "error", message: "A text post has no files. Make it a photo or video post to add one." }] : [];
+  }
+  if (f === "document") {
+    if (!supportsFormat(p, f)) return [{ level: "error", message: `${PLATFORM_META[p].name} can't take a document from Outlly yet. ${DOC_WHERE}` }];
+    if (!items.length) return [{ level: "error", message: "Add a PDF first." }];
+    const issues: FormatIssue[] = [];
+    if (items.length > 1) issues.push({ level: "error", message: "A document post is one PDF." });
+    const s = items[0];
+    if (!isPdfMime(s.mimeType)) issues.push({ level: "error", message: "A document post needs a PDF." });
+    else {
+      if (s.size > MAX_DOC_BYTES) issues.push({ level: "error", message: `The PDF is over ${MAX_DOC_BYTES / MB} MB. Outlly takes PDFs up to ${MAX_DOC_BYTES / MB} MB for now.` });
+      if (s.pages != null && s.pages > MAX_DOC_PAGES) issues.push({ level: "error", message: `The PDF has ${s.pages} pages. LinkedIn takes up to ${MAX_DOC_PAGES}.` });
+    }
+    return issues;
   }
   const out: FormatIssue[] = [];
   const rules = RULES[p];
@@ -176,7 +208,8 @@ export function formatIssues(p: Platform, f: PostFormat, items: SlideFacts[]): F
     if (isImageMime(s.mimeType)) {
       imageCheck(s, where);
       if (outsideFeed(s)) out.push({ level: "error", message: `${where} is outside 4:5 to 1.91:1. Upload it again and Outlly will crop it to fit.` });
-    } else if (rules.carouselVideo) videoCheck(s, where, rules.carouselVideo.max, rules.carouselVideo.bytes);
+    } else if (isPdfMime(s.mimeType)) out.push({ level: "error", message: `${where} is a PDF. A PDF goes up on its own, as a LinkedIn document.` });
+    else if (rules.carouselVideo) videoCheck(s, where, rules.carouselVideo.max, rules.carouselVideo.bytes);
     else videos++;
   });
   if (videos) out.push({ level: "error", message: `${name} can't mix a video into a post with several photos. Take out the ${videos === 1 ? "video" : "videos"} or switch ${name} off for this post.` });

@@ -8,11 +8,11 @@ export type CopyShape = {
   title?: string | null;
   story?: string | null;
   hook?: string | null;
-  targets?: { platform: string; title?: string | null; caption?: string | null; description?: string | null; hashtags?: string | null; firstComment?: string | null; options?: string | null }[];
+  targets?: { platform: string; title?: string | null; caption?: string | null; description?: string | null; hashtags?: string | null; firstComment?: string | null; options?: string | null; thread?: string | null }[];
 };
 
 const norm = (v: string | null | undefined) => (v ?? "").trim();
-const FIELDS = ["title", "caption", "description", "hashtags", "firstComment", "options"] as const;
+const FIELDS = ["title", "caption", "description", "hashtags", "firstComment", "options", "thread"] as const;
 
 /**
  * Did the words, the video or the destinations change? Autosave sends the whole draft every few seconds,

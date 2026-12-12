@@ -29,7 +29,9 @@ export function buildCsp(nonce: string, dev = process.env.NODE_ENV !== "producti
     // transcriber reads the just-uploaded video back from its local object URL (fetch(blob:)) before the CDN copy exists.
     "connect-src 'self' https: wss: blob:",
     // accounts.google.com: Google One Tap draws its prompt in an iframe (components/auth/GoogleOneTap.tsx).
-    "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com",
+    // R1461: docs.google.com draws the Google Drive picker (apis.google.com and content.googleapis.com carry its
+    // messages on some builds); www.dropbox.com the Dropbox chooser when it opens in place.
+    "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com https://docs.google.com https://apis.google.com https://content.googleapis.com https://www.dropbox.com",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",

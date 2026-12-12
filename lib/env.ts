@@ -73,6 +73,11 @@ const schema = z.object({
   META_WEBHOOK_VERIFY_TOKEN: z.string().optional().default(""),
   YOUTUBE_CLIENT_ID: z.string().optional().default(""),
   YOUTUBE_CLIENT_SECRET: z.string().optional().default(""),
+  /** R1461: import from Dropbox (the Chooser's app key) and Google Drive (browser API key, project number, and a web client; empty = the YouTube one). Public values. */
+  DROPBOX_APP_KEY: z.string().optional().default(""),
+  GOOGLE_PICKER_API_KEY: z.string().optional().default(""),
+  GOOGLE_PICKER_APP_ID: z.string().optional().default(""),
+  GOOGLE_PICKER_CLIENT_ID: z.string().optional().default(""),
   /** Sign in with Apple (1153). All four or the button stays hidden. CLIENT_ID is the Services ID (e.g. com.outlly.web), not the App ID. */
   APPLE_CLIENT_ID: z.string().optional().default(""),
   APPLE_TEAM_ID: z.string().optional().default(""),

@@ -89,13 +89,20 @@ async function sweep(req: NextRequest) {
   const clipRenders = await import("@/lib/clipper/render-sweep").then((m) => m.sweepRenders(now)).catch((e) => (console.error("[sweep] clip renders", e), null));
   // R1424 webhooks every tick: due retries sent (25 a run); the 30-day delivery log pruned on the housekeeping slot (never fatal).
   const webhooks = await import("@/lib/webhooks").then((m) => m.sweepWebhooks(now, { prune: plan.housekeeping })).catch((e) => (console.error("[sweep] webhooks", e), null));
+  // R1446 Threads threads every tick: a part left waiting by a lost job goes again once the part before it is live (never fatal).
+  const threadParts = await import("@/lib/posts/thread-chain").then((m) => m.sweepThreadParts(now.getTime())).catch((e) => (console.error("[sweep] thread parts", e), null));
   // R1410 Outlly Agent: a few due agent runs (at most agent:config maxRunsPerTick within sweepBudgetMs); skipped when shed (never fatal).
   const agents = shed ? null : await import("@/lib/agent/engine").then((m) => m.sweepAgents(now)).catch((e) => (console.error("[sweep] agents", e), null));
   // R1455 keyword auto-replies every tick: queued and retried messages and public replies, then the 15-minute backup read of
   // each rule's posts (8 s budget); skipped when shed (never fatal). Two small queries when no rule is due.
   const autoReplies = shed ? null : await import("@/lib/auto-replies/engine").then((m) => m.sweepAutoReplies(now)).catch((e) => (console.error("[sweep] auto-replies", e), null));
+  // R1447 automatic reposting: due repeats booked into the next free queue slot (20 a run, 15 s budget) and old finished
+  // rules pruned, on the housekeeping slot, so never when the heap is shed (never fatal). One query when nothing is due.
+  const repeats = plan.housekeeping ? await import("@/lib/recycle/run").then((m) => m.runDueRecycles(now, { prune: true })).catch((e) => (console.error("[sweep] repeats", e), null)) : null;
   // R1329 app crash reports: rows older than 90 days pruned on the housekeeping slot (never fatal).
   const crashes = plan.housekeeping ? await import("@/lib/crash/server").then((m) => m.sweepCrashes(now)).catch((e) => (console.error("[sweep] crashes", e), null)) : null;
+  // R1460 Admin, Errors: occurrences after 14 days, day counts after 30, rows not seen for 90, on the housekeeping slot (never fatal).
+  if (plan.housekeeping) await import("@/lib/errors/admin").then((m) => m.sweepErrors(now)).catch((e) => console.error("[sweep] errors", e));
   // R1309 workshops: the 24 h reminder emails and marking finished sessions completed, on the housekeeping slot (never fatal).
   if (plan.housekeeping) await import("@/lib/workshops/server").then((m) => m.sweepWorkshops(now)).catch((e) => console.error("[sweep] workshops", e));
   // R1314 Infrastructure & Costs: book due renewals, warn a week ahead, raise budget steps once a month (never fatal).
@@ -120,7 +127,7 @@ async function sweep(req: NextRequest) {
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
   // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
   const after = readHeap();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, agents }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

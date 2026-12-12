@@ -41,6 +41,11 @@ export function memberBlock(role: WorkspaceRole, method: string, path: string): 
     if (path === "/api/agent/knowledge" || path.startsWith("/api/agent/knowledge/")) return "Editors can't change brand knowledge. Ask the owner or a manager.";
     // R1455: an auto-reply answers comments and sends messages for the brand, so it is the owner's or a manager's to set.
     if (path === "/api/auto-replies" || path.startsWith("/api/auto-replies/")) return "Editors can't change auto-replies. Ask the owner or a manager.";
+    // R1458: editors may make short links (by hand or from Create), but changing or removing one changes where
+    // already-published posts send people, so that is the owner's or a manager's.
+    if (/^\/api\/links\/[^/]+$/.test(path) && path !== "/api/links/shorten") return "Editors can't change or remove short links. Ask the owner or a manager.";
+    // R1447: a repeat books posts on its own, so it is a launch set up ahead of time.
+    if (path === "/api/recycle" || path.startsWith("/api/recycle/")) return "Editors can't set up repeats. Ask the owner or a manager.";
   }
   return null;
 }

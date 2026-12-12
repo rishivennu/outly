@@ -1,4 +1,5 @@
 import "server-only";
+import { parseThread } from "./thread-parts";
 import type { Media, Post, PostMedia, PostTarget, ReviewRequest, SocialAccount } from "@prisma/client";
 import { db } from "./db";
 import { HttpError } from "./http";
@@ -17,7 +18,9 @@ import { approvalCurrent } from "./collab-core";
 import { lifecycleOf, type VerifyState } from "./posts/lifecycle";
 import { coverPreviewUrl, fromApp, previewUrl, type PreviewOpts } from "./media/preview";
 import { assertPlatformsOpen } from "./social/switch";
+import { assertDocumentsOpen } from "./release3";
 import { viewOptions } from "./target-options";
+import { isPdfMime } from "./formats";
 
 /* ---------- client-safe shapes (no tokens, no storage keys) ---------- */
 
@@ -27,8 +30,12 @@ export type MediaView = Awaited<ReturnType<typeof mediaView>>;
 export async function mediaView(m: Media, opts: PreviewOpts = {}) {
   // 1131: a photo is its own thumbnail (no second file to keep or clean up).
   const image = m.mimeType.startsWith("image/");
+  // R1445: a PDF for a LinkedIn document post. The Android app knows photos and videos only, so it gets a "video"
+  // with no link (it shows the name and never plays it); the app can't make document posts.
+  const doc = isPdfMime(m.mimeType);
+  const app = doc && (opts.app ?? (await fromApp()));
   // both in parallel (and, for direct links, batched with every other view on the page)
-  const [url, thumbnailUrl] = await Promise.all([previewUrl(m, "file", opts), m.thumbnailKey ? previewUrl(m, "thumb", opts) : null]);
+  const [url, thumbnailUrl] = await Promise.all([app ? "" : previewUrl(m, "file", opts), m.thumbnailKey ? previewUrl(m, "thumb", opts) : null]);
   return {
     id: m.id,
     filename: m.originalFilename,
@@ -41,7 +48,9 @@ export async function mediaView(m: Media, opts: PreviewOpts = {}) {
     createdAt: m.createdAt.toISOString(),
     url,
     thumbnailUrl: thumbnailUrl ?? (image ? url : null),
-    kind: image ? ("image" as const) : ("video" as const),
+    kind: image ? ("image" as const) : doc && !app ? ("document" as const) : ("video" as const),
+    /** R1445: pages in a PDF; null for a photo or a video. */
+    pages: m.pages,
   };
 }
 
@@ -64,6 +73,7 @@ export function appTextMedia(p: Pick<Post, "title" | "createdAt"> & { targets: P
     url: "",
     thumbnailUrl: null,
     kind: "none" as const,
+    pages: null,
   };
 }
 
@@ -81,6 +91,10 @@ export function targetView(t: PostTarget) {
     /** posted | failed | waiting (set, not yet live) | null (none). */
     firstCommentState: !t.firstComment?.trim() ? null : t.firstCommentId ? ("posted" as const) : t.firstCommentError ? ("failed" as const) : ("waiting" as const),
     firstCommentError: t.firstCommentError,
+    /** R1446: Threads: the thread's parts after the first reply ([] for none), how many of its replies are live, and why it stopped. */
+    thread: parseThread(t.thread),
+    threadLive: t.threadLive,
+    threadError: t.threadError,
     /** 1083: the post's cover image went on here (coverSet), or why it didn't (the post is unaffected). */
     coverSet: !!t.coverSetAt,
     coverError: t.coverError,
@@ -366,6 +380,8 @@ export async function retryTarget(userId: string, targetId: string) {
   const t = await ownedTarget(userId, targetId);
   if (t.platformStatus !== "failed") throw new HttpError(409, "Nothing to retry here.");
   await assertPlatformsOpen(userId, [t.platform]);
+  // R1445: a document goes again only while LinkedIn document posts are open.
+  if (t.post.format === "document") await assertDocumentsOpen();
   // The destination's own account first (multi-account plans, 1037), else the platform default.
   const all = await db.socialAccount.findMany({ where: { userId, platform: t.platform }, orderBy: { createdAt: "asc" } });
   const acct = accountForTarget(t, all, await requestScope(userId));

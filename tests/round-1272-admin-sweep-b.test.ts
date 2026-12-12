@@ -75,7 +75,7 @@ describe("R1272 sweep B: shared controls", () => {
     const users = ["BetaPanel", "FoundingPanel", "CampaignsPanel", "LandingToggles", "WaitlistToggle", "MaintenanceToggle", "WelcomeScreenSettings", "UpdatesEditor", "DashboardStylePicker", "InstallPromptSettings", "PlatformKeysForm"];
     for (const n of users) expect({ n, ok: read(`components/admin/${n}.tsx`).includes('import { Switch } from "./Switch";') }).toEqual({ n, ok: true });
     expect((read("components/admin/FoundingPanel.tsx").match(/<Switch /g) ?? []).length).toBe(2);
-    expect((read("components/admin/PlatformKeysForm.tsx").match(/<Switch /g) ?? []).length).toBe(3); // R1455 added the keyword auto-replies switch
+    expect((read("components/admin/PlatformKeysForm.tsx").match(/<Switch /g) ?? []).length).toBe(5); // R1455 added the keyword auto-replies switch, R1462 Facebook comments, R1463 LinkedIn numbers
     expect(read("app/admin/(panel)/subscriptions/_components/shared.tsx")).toContain('import { Switch as AdminSwitch } from "@/components/admin/Switch";');
     expect(read("components/admin/LandingToggles.tsx")).not.toContain("function Switch(");
   });

@@ -1,6 +1,6 @@
 import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, textRef, type ConnectOptions, type ConnectedProfile, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
-import { creds } from "./keys";
+import { creds, linkedinNumbersOn } from "./keys";
 import { littleText } from "./linkedin-text";
 import { PLATFORM_META } from "../domain";
 
@@ -12,6 +12,8 @@ const REST = "https://api.linkedin.com/rest";
 const VERSION = "202611";
 const MEMBER_SCOPES = "openid profile email w_member_social";
 export const PAGE_SCOPES = "w_organization_social rw_organization_admin r_basicprofile";
+/** R1463: a member's own post numbers (memberCreatorPostAnalytics). Asked only while the LinkedIn numbers switch is on. */
+export const MEMBER_NUMBERS_SCOPE = "r_member_postAnalytics";
 const ORG = "urn:li:organization:";
 
 const h = (token: string, json = true) => ({
@@ -27,6 +29,56 @@ export { escapeLittleText } from "./linkedin-text";
 /** R1401: a company page account keeps the full organization urn as its id; a member OpenID sub never looks like one. */
 export const isOrgAccount = (platformUserId: string) => platformUserId.startsWith(ORG);
 export const ownerUrn = (platformUserId: string) => (isOrgAccount(platformUserId) ? platformUserId : `urn:li:person:${platformUserId}`);
+
+/**
+ * R1463: the member app's scopes. LinkedIn grants r_member_postAnalytics only to apps it approved for it, and asking
+ * for a scope the app does not have fails the whole sign-in for everyone (LinkedIn has no app roles, so not even a
+ * super admin is spared). It is asked only while the admin switch is on (Admin > Social platforms > LinkedIn).
+ */
+export function memberScopes(): string {
+  return linkedinNumbersOn() ? `${MEMBER_SCOPES} ${MEMBER_NUMBERS_SCOPE}` : MEMBER_SCOPES;
+}
+
+/** R1463: one LinkedIn post's numbers. null = LinkedIn did not report that one. */
+export type LinkedInPostNumbers = { impressions: number | null; reach: number | null; likes: number | null; comments: number | null; shares: number | null; clicks: number | null };
+
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const MEMBER_QUERIES = { impressions: "IMPRESSION", reach: "MEMBERS_REACHED", likes: "REACTION", comments: "COMMENT", shares: "RESHARE" } as const;
+
+/**
+ * R1463: the numbers LinkedIn keeps for a post, read with the account that posted it. A company page asks
+ * organizationalEntityShareStatistics (rw_organization_admin, already part of the pages sign-in); a member asks
+ * memberCreatorPostAnalytics once per number (r_member_postAnalytics). Only urn:li:share and urn:li:ugcPost ids
+ * have numbers; anything else is refused before a call is made.
+ */
+export async function linkedinPostNumbers(token: string, platformUserId: string, urn: string): Promise<LinkedInPostNumbers> {
+  const share = urn.startsWith("urn:li:share:");
+  if (!share && !urn.startsWith("urn:li:ugcPost:")) throw new PublisherError("MEDIA_REJECTED", "LinkedIn has no numbers for this kind of post", `linkedin numbers: unsupported id ${urn.split(":").slice(0, 3).join(":")}`, false);
+  const signal = () => AbortSignal.timeout(10_000);
+  if (isOrgAccount(platformUserId)) {
+    const q = `q=organizationalEntity&organizationalEntity=${encodeURIComponent(platformUserId)}&${share ? "shares" : "ugcPosts"}=List(${encodeURIComponent(urn)})`;
+    const r = await fetch(`${REST}/organizationalEntityShareStatistics?${q}`, { headers: h(token, false), signal: signal(), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "linkedin page post statistics");
+    const j = (await r.json()) as { elements?: { totalShareStatistics?: Record<string, unknown> }[] };
+    const s = j.elements?.[0]?.totalShareStatistics;
+    // No row is not proof the post is gone (a very new post has none yet): a plain refusal, never a delete.
+    if (!s) throw new PublisherError("UNKNOWN", "LinkedIn returned no numbers for this post yet", "linkedin page post statistics: no row", true);
+    return { impressions: count(s.impressionCount), reach: count(s.uniqueImpressionsCount), likes: count(s.likeCount), comments: count(s.commentCount), shares: count(s.shareCount), clicks: count(s.clickCount) };
+  }
+  const entity = `(${share ? "share" : "ugc"}:${encodeURIComponent(urn)})`;
+  const one = async (type: string) => {
+    const r = await fetch(`${REST}/memberCreatorPostAnalytics?q=entity&entity=${entity}&queryType=${type}&aggregation=TOTAL`, { headers: h(token, false), signal: signal(), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "linkedin member post analytics");
+    const j = (await r.json()) as { elements?: { count?: unknown }[] };
+    return count(j.elements?.[0]?.count);
+  };
+  // Impressions first and alone: a member who has not granted the scope (or a refused post) costs one call, not five.
+  const out: LinkedInPostNumbers = { impressions: await one(MEMBER_QUERIES.impressions), reach: null, likes: null, comments: null, shares: null, clicks: null };
+  const rest = (Object.keys(MEMBER_QUERIES) as (keyof typeof MEMBER_QUERIES)[]).filter((k) => k !== "impressions");
+  const got = await Promise.all(rest.map((k) => one(MEMBER_QUERIES[k])));
+  rest.forEach((k, i) => (out[k] = got[i] ?? null));
+  return out;
+}
 
 /** R1401: the organizations a login administers, from GET /rest/organizationAcls. At most 10. */
 export function adminOrgs(body: unknown): string[] {
@@ -48,6 +100,19 @@ const IMAGES_SESSION = "session:liimg:";
  * answer it can't look, so it never sends again and asks the creator to check instead.
  */
 const TEXT = "litext:";
+/**
+ * R1445: a document post (one PDF LinkedIn shows as pages). documents?action=initializeUpload -> PUT the bytes ->
+ * wait until AVAILABLE -> POST /rest/posts with content.media { title, id }. Upload ref "lidoc:<urn>", checkpointed.
+ */
+const DOC = "lidoc:";
+/** R1445: saved right before POST /rest/posts, so a lost answer is never sent twice and a failed status read is not "unconfirmed". */
+const DOC_SENT = "lidocsent:";
+export const DOC_REJECTED = "LinkedIn couldn't use the PDF. Check that it opens, then send it again.";
+/** The title LinkedIn shows on the document: the creator's, else the file's name, else "Document". */
+export function documentTitle(ctx: Pick<PublishContext, "content" | "media">) {
+  const name = (ctx.media?.filename ?? "").replace(/\.pdf$/i, "").trim();
+  return ((ctx.content.title ?? "").trim() || name || "Document").slice(0, 200);
+}
 // The limit checks count the escaped words (lib/client/checks.ts platformLength), so the cut here never bites a checked post.
 const textOf = (ctx: PublishContext) => [ctx.content.caption || ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
 
@@ -58,7 +123,7 @@ export class LinkedInPublisher implements SocialPublisher {
     const state = newState();
     const page = opts.kind === "page";
     const u = new URL("https://www.linkedin.com/oauth/v2/authorization");
-    u.search = new URLSearchParams({ response_type: "code", client_id: app(page).clientId, redirect_uri: redirectUri, state, scope: page ? PAGE_SCOPES : MEMBER_SCOPES }).toString();
+    u.search = new URLSearchParams({ response_type: "code", client_id: app(page).clientId, redirect_uri: redirectUri, state, scope: page ? PAGE_SCOPES : memberScopes() }).toString();
     return { url: u.toString(), state };
   }
 
@@ -117,6 +182,7 @@ export class LinkedInPublisher implements SocialPublisher {
   async upload(ctx: PublishContext) {
     const format = ctx.format ?? "video";
     if (format === "text") return textRef(TEXT, textOf(ctx));
+    if (format === "document") return this.document(ctx);
     if (format === "photo" || format === "carousel") return this.images(ctx);
     if (ctx.resumeRef && !ctx.resumeRef.startsWith("session:")) return ctx.resumeRef;
     const tok = ctx.account.accessToken;
@@ -166,6 +232,36 @@ export class LinkedInPublisher implements SocialPublisher {
     return `${IMAGES}${done.join(",")}`;
   }
 
+  /** R1445: the PDF up, owned by the member or the company page the post goes out as. A re-run goes on from the ref. */
+  private async document(ctx: PublishContext) {
+    if (ctx.resumeRef?.startsWith(DOC) || ctx.resumeRef?.startsWith(DOC_SENT)) return ctx.resumeRef;
+    const tok = ctx.account.accessToken;
+    const init = await fetch(`${REST}/documents?action=initializeUpload`, { method: "POST", headers: h(tok), body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx) } }) });
+    if (!init.ok) throw await httpFailure(init, "linkedin document initializeUpload");
+    const v = ((await init.json()) as { value: { uploadUrl: string; document: string } }).value;
+    const put = await fetch(v.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${tok}`, "content-type": "application/octet-stream" }, body: new Uint8Array(await mainMedia(ctx).readAll()) });
+    if (!put.ok) throw await httpFailure(put, "linkedin document upload");
+    const ref = `${DOC}${v.document}`;
+    await ctx.checkpoint?.(ref);
+    return ref;
+  }
+
+  /** R1445: once LinkedIn has made the pages, the post with the document. */
+  private async documentPost(ctx: PublishContext, ref: string): Promise<RemoteState> {
+    const urn = ref.slice(DOC.length);
+    const s = await fetch(`${REST}/documents/${encodeURIComponent(urn)}`, { headers: h(ctx.account.accessToken, false) });
+    if (s.status >= 500) return { state: "processing", ref };
+    if (s.ok) {
+      const status = ((await s.json().catch(() => ({}))) as { status?: string }).status;
+      if (status === "PROCESSING_FAILED") return { state: "failed", code: "MEDIA_REJECTED", message: DOC_REJECTED };
+      if (status !== "AVAILABLE") return { state: "processing", ref };
+    } else if (s.status !== 401 && s.status !== 403 && s.status !== 404) throw await httpFailure(s, "linkedin document status");
+    // As with images: a token that may not read the document back goes on to the post, where LinkedIn decides.
+    // The checkpoint first: from here on a lost answer means "maybe live", never a second post.
+    await ctx.checkpoint?.(`${DOC_SENT}${urn}`);
+    return this.createPost(ctx, { media: { title: documentTitle(ctx), id: urn } }, ref);
+  }
+
   /** R1408: once LinkedIn has every image ready, the post with them (alt text from the slides, in order). */
   private async imagePost(ctx: PublishContext, ref: string): Promise<RemoteState> {
     const tok = ctx.account.accessToken;
@@ -213,6 +309,8 @@ export class LinkedInPublisher implements SocialPublisher {
 
   async publish(ctx: PublishContext, videoUrn: string) {
     if (videoUrn.startsWith(TEXT)) return ctx.publishUnconfirmed ? this.unconfirmed(ctx) : this.createPost(ctx, null, videoUrn);
+    // R1445: the post was asked for and the answer lost: LinkedIn can't be read back here, so the creator is asked to check.
+    if (videoUrn.startsWith(DOC_SENT)) return this.unconfirmed(ctx);
     return this.getStatus(ctx, videoUrn);
   }
 
@@ -225,6 +323,8 @@ export class LinkedInPublisher implements SocialPublisher {
     if (ref.startsWith(TEXT)) return this.unconfirmed(ctx);
     if (ref.startsWith("urn:li:share:") || ref.startsWith("urn:li:ugcPost:")) return { state: "published", platformPostId: ref, url: `https://www.linkedin.com/feed/update/${ref}` };
     if (ref.startsWith(IMAGES)) return this.imagePost(ctx, ref);
+    if (ref.startsWith(DOC_SENT)) return this.unconfirmed(ctx);
+    if (ref.startsWith(DOC)) return this.documentPost(ctx, ref);
     const tok = ctx.account.accessToken;
     const s = await fetch(`${REST}/videos/${encodeURIComponent(ref)}`, { headers: h(tok, false) });
     if (!s.ok) throw await httpFailure(s, "linkedin video status");

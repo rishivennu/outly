@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
 import { firstCommentLine } from "@/lib/client/first-comment";
+import { threadLine, threadState } from "@/lib/thread-parts";
 import { optionLabels } from "@/lib/target-options";
 import { coverLine } from "@/lib/client/cover";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check, Copy, Eye, EyeOff, ExternalLink, Link as LinkIcon, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check, Copy, Eye, EyeOff, ExternalLink, FileText, Link as LinkIcon, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -99,6 +100,14 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
       onChange(r.post);
       setView("detail");
       toast(r.post.status === "draft" ? "Taken off the schedule. It's a draft again." : "Taken off the schedule.", "info");
+    });
+
+  /** R1446: a Threads thread that stopped part way: the parts not live yet go again (live ones never do). */
+  const retryThread = () =>
+    run(async () => {
+      const r = await api<{ post: PostView }>(`/api/posts/${post.id}/thread/retry`, { method: "POST" });
+      onChange(r.post);
+      toast("Sending the rest of the thread.");
     });
 
   const recover = (t: TargetView, a: RecoveryAction) => {
@@ -218,6 +227,11 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
             <div className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-2xl bg-secondary hairline">
               {post.format === "text" ? (
                 <TextTile text={postText(post)} className="absolute inset-0" />
+              ) : post.format === "document" ? (
+                <span className="grid h-full w-full place-items-center text-muted-foreground">
+                  <FileText className="h-7 w-7" aria-hidden="true" />
+                  <span className="sr-only">PDF document</span>
+                </span>
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 post.media?.thumbnailUrl && <img src={post.media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />
@@ -239,6 +253,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
             {post.targets.map((t) => {
               const h = t.status === "failed" ? targetErrorCopy(t.platform, t.errorCode, t.options) : null;
               const fc = t.status === "failed" ? null : firstCommentLine(t);
+              const tl = t.status === "published" ? threadLine(threadState(t)) : null;
               const cv = coverLine(t, !!post.coverUrl);
               const ol = optionLabels(t.platform, t.options, post.format);
               return (
@@ -247,11 +262,17 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 text-sm font-medium">
                       <span className="truncate">
-                        {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{post.format === "text" ? "Text post" : PLATFORM_META[t.platform].format}</span>
+                        {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{post.format === "text" ? "Text post" : post.format === "document" ? "Document" : PLATFORM_META[t.platform].format}</span>
                       </span>
                     </p>
                     <p className={h ? "text-xs text-destructive" : "truncate text-xs text-muted-foreground"}>{h ? h.title : targetLine(t, post.status === "scheduled")}</p>
                     {fc && <p className={fc.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{fc.text}</p>}
+                    {tl && <p className={tl.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{tl.text}</p>}
+                    {(tl?.tone === "bad" || tl?.paused) && (
+                      <div className="mt-2">
+                        <Button type="button" variant="subtle" size="sm" onClick={retryThread}>Try the rest again</Button>
+                      </div>
+                    )}
                     {cv && <p className={cv.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{cv.text}</p>}
                     {ol.length > 0 && <p className="mt-0.5 truncate text-xs text-muted-foreground">{ol.join(" · ")}</p>}
                     {h && (

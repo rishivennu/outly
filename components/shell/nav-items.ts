@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessagesSquare, Plus, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessagesSquare, Plus, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 
 /**
  * Navigation data shared by the classic sidebar, the pulse rail (1100), the phone tab bar and the account
@@ -28,6 +28,8 @@ export function workspaceItems(teammate: boolean): NavItem[] {
   return [
     ...(teammate ? [] : [
       { href: "/accounts", label: "Connected accounts", icon: Link2 },
+      // R1457: the creator's public page at /@handle.
+      { href: "/link-in-bio", label: "Link in bio", icon: AtSign },
       { href: "/billing", label: "Billing", icon: CreditCard },
     ]),
     { href: "/dashboard/partnerships", label: "My Partnerships", icon: Handshake },

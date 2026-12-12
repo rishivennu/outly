@@ -67,7 +67,8 @@ describe("sec: admin surface is guarded server-side", () => {
         expect(s).toContain("safeEqual(expected, state)");
         return;
       }
-      expect(f).toMatch(/app\/api\/admin\/(login|logout)\/route\.ts/);
+      // R1459: stopping View as only removes a cookie, like signing out (origin check, no limit needed).
+      expect(f).toMatch(/app\/api\/admin\/(login|logout|view-as\/end)\/route\.ts/);
       expect(s).toContain("assertSameOrigin");
       // Signing in is brute-forceable, so it also carries a limit; signing out only needs the origin check.
       if (f.includes("/login/")) expect(s).toMatch(/rateLimit|limitShared/);

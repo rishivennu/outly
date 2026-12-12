@@ -15,10 +15,12 @@ const Body = z.object({
   clientSecret: secret,
   /** Instagram and Facebook only (1031f): false = don't ask for the messaging permissions. */
   dms: z.boolean().optional(),
-  /** Instagram only (R1199): true = ask every creator for the insights permission. */
+  /** Instagram (R1199): true = ask every creator for the insights permission. LinkedIn (R1463): post numbers for everyone. */
   insights: z.boolean().optional(),
   /** Instagram only (R1455): true = keyword auto-replies open to every paid plan. */
   autoReplies: z.boolean().optional(),
+  /** Facebook only (R1462): true = Page comments in the inbox for everyone (asks for the comment permissions). */
+  comments: z.boolean().optional(),
 });
 /** R1426/R1427: Bluesky and Telegram have no app keys, only an on or off switch (off by default). */
 const Switch = z.object({ platform: z.enum(CREDENTIAL_PLATFORMS), on: z.boolean() }).strict();
@@ -55,9 +57,10 @@ export const PUT = adminRoute("platforms", async (req, { admin }) => {
       );
   }
   const dmCapable = b.platform === "instagram" || b.platform === "facebook";
-  const storeInsights = b.platform === "instagram" && b.insights !== undefined;
+  const storeInsights = (b.platform === "instagram" || b.platform === "linkedin") && b.insights !== undefined;
   const storeAuto = b.platform === "instagram" && b.autoReplies !== undefined;
-  const v = await saveConfig("platforms", { [b.platform]: { clientId: b.clientId, clientSecret: b.clientSecret, ...(dmCapable && b.dms !== undefined ? { dms: b.dms } : {}), ...(storeInsights ? { insights: b.insights } : {}), ...(storeAuto ? { autoReplies: b.autoReplies } : {}) } });
+  const storeComments = b.platform === "facebook" && b.comments !== undefined;
+  const v = await saveConfig("platforms", { [b.platform]: { clientId: b.clientId, clientSecret: b.clientSecret, ...(dmCapable && b.dms !== undefined ? { dms: b.dms } : {}), ...(storeInsights ? { insights: b.insights } : {}), ...(storeAuto ? { autoReplies: b.autoReplies } : {}), ...(storeComments ? { comments: b.comments } : {}) } });
   await loadKeys();
   // R1455b: the plan cards name keyword auto-replies only while they are on, so the pricing pages follow at once.
   if (storeAuto) revalidatePricing();
@@ -66,7 +69,7 @@ export const PUT = adminRoute("platforms", async (req, { admin }) => {
   const name = PLATFORM_META[b.platform].name;
   const saved = v[b.platform];
   const status = platformStatus({ core: isCorePlatform(b.platform), ready: ready.includes(b.platform), idSet: !!saved?.clientId, secretSet: !!saved?.clientSecret });
-  await adminEvent("integration", `${admin.name} updated ${name} keys`, `${name}: ${PLATFORM_STATUS[status].label}${dmCapable && b.dms !== undefined ? `, direct messages ${b.dms ? "on" : "off"}` : ""}${storeInsights ? `, insights ${b.insights ? "on" : "off"}` : ""}${storeAuto ? `, keyword auto-replies ${b.autoReplies ? "on" : "off"}` : ""}`, "/admin/platforms");
+  await adminEvent("integration", `${admin.name} updated ${name} keys`, `${name}: ${PLATFORM_STATUS[status].label}${dmCapable && b.dms !== undefined ? `, direct messages ${b.dms ? "on" : "off"}` : ""}${storeInsights ? `, ${b.platform === "linkedin" ? "post numbers" : "insights"} ${b.insights ? "on" : "off"}` : ""}${storeAuto ? `, keyword auto-replies ${b.autoReplies ? "on" : "off"}` : ""}${storeComments ? `, Page comments ${b.comments ? "on" : "off"}` : ""}`, "/admin/platforms");
   return json({ platforms: redact("platforms", v), live, ready, switches: switches() });
 }, [30, 60_000]);
 

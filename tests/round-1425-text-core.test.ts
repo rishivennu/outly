@@ -326,7 +326,7 @@ describe("postView", () => {
     expect((await services.postView(row)).media).toBeNull();
     reqHeaders = new Headers({ "x-outlly-client": "android/3.16.2+36" });
     try {
-      expect((await services.postView(row)).media).toEqual({ id: "", filename: "Big news from the studio today,", mimeType: "", size: 0, duration: 0, width: null, height: null, status: "ready", createdAt: row.createdAt.toISOString(), url: "", thumbnailUrl: null, kind: "none" });
+      expect((await services.postView(row)).media).toEqual({ id: "", filename: "Big news from the studio today,", mimeType: "", size: 0, duration: 0, width: null, height: null, status: "ready", createdAt: row.createdAt.toISOString(), url: "", thumbnailUrl: null, kind: "none", pages: null });
     } finally {
       reqHeaders = new Headers();
     }

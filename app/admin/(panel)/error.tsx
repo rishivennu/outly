@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/admin/ui";
+import { reportError } from "@/lib/client/report-error";
 
 /**
  * 1163: when an admin page throws (a query times out, an integration is down) the sidebar stays and the content
@@ -11,6 +12,7 @@ import { ErrorState } from "@/components/admin/ui";
 export default function AdminError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error("[admin]", error);
+    reportError(error); // R1460: Admin, Errors
   }, [error]);
   return (
     <div className="mx-auto mt-10 max-w-xl">

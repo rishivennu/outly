@@ -99,7 +99,8 @@ describe("perf B2: the root's client pieces", () => {
       expect(rc).not.toMatch(new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from`, "m"));
     }
     expect(rc).toContain("useEffect(() => whenSettled(() => setSettled(true)), []);");
-    expect(rc).toContain("{settled && (");
+    // R1457: and never on a creator's link-in-bio page.
+    expect(rc).toContain("{settled && !bio && (");
   });
   test("a launch fired before the veil loaded is handed to it", () => {
     expect(rc).toContain("window.addEventListener(LAUNCH_EVENT, on, { once: true });");

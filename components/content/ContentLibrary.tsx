@@ -7,11 +7,12 @@ import { ListChecks, Loader2, Plus, RefreshCw, Search, Trash2, X } from "lucide-
 import { Button } from "@/components/ui/button";
 import { Icon3D, type IconName } from "@/components/brand/Icon3D";
 import { Thumb } from "@/components/shared/Thumb";
-import { TextTile, postText } from "@/components/shared/TextTile";
+import { DocTile, TextTile, postText } from "@/components/shared/TextTile";
 import { CardWall } from "@/components/shared/CardWall";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { fmt, useUser } from "@/components/shell/UserContext";
+import { useFeatures } from "@/components/shell/Features";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { ReelAnalytics } from "@/components/content/ReelAnalytics";
 import { DeviceDrafts } from "@/components/create/DeviceDrafts";
@@ -118,6 +119,7 @@ export function ContentLibrary({
     setViews((v) => ({ ...v, ...initialViews }));
   }, [initial, initialViews]);
   const [open, setOpen] = useState<PostView | null>(null);
+  const { recycling } = useFeatures();
   // 1088: a post that is live somewhere opens its analytics first; "Details and actions" leads on to the sheet.
   const [stats, setStats] = useState<PostView | null>(null);
   // ?open=<id> (from the command palette) opens that post. One beat after arriving: the palette hands
@@ -362,6 +364,12 @@ export function ContentLibrary({
           <Link href="/content/library" data-library-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             Open the media library
           </Link>
+          {recycling && (
+            // R1447: the studio's repeats (automatic reposting), while that switch is on.
+            <Link href="/content/repeats" data-repeats-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              Repeats
+            </Link>
+          )}
         </p>
       </header>
 
@@ -459,6 +467,9 @@ export function ContentLibrary({
                   <div className={cn("relative aspect-[9/16] overflow-hidden rounded-[24px] hairline transition", p.format === "text" && "bg-muted", "duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_30px_60px_-30px_hsl(var(--energy-b)/0.6)]", selected.has(p.id) && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}>
                     {p.format === "text" ? (
                       <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-[3.6rem]" />
+                    ) : p.format === "document" ? (
+                      // R1445: a PDF has no picture and is not a video: a page icon stands in for the thumbnail.
+                      <DocTile className="absolute inset-0" />
                     ) : (
                       <Thumb src={p.media?.thumbnailUrl ?? null} video={!p.media || p.media.kind === "image" ? null : p.media.url} alt="" className="absolute inset-0" />
                     )}

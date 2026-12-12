@@ -255,7 +255,7 @@ describe("R1326 wiring", () => {
   test("sweep slot, detect fallback, docs", () => {
     const sweep = read("app/api/cron/sweep/route.ts");
     expect(sweep).toContain("plan.housekeeping ? await import(\"@/lib/clipper/retention\").then((m) => m.sweepClipper(now))");
-    expect(sweep).toContain("rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, agents }"); // R1329 added crashes, R1361 clipRenders, R1424 webhooks, R1410 agents
+    expect(sweep).toContain("rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, agents, repeats }"); // R1329 added crashes, R1361 clipRenders, R1424 webhooks, R1410 agents, R1446 threadParts, R1447 repeats
     const detect = read("app/api/clipper/jobs/[id]/detect/route.ts");
     expect(detect).toContain("budget = await clipperBudget(uid).catch(() => unavailableVerdict(clipperCap()));"); // R1328: a read failure fails closed to the rules
     expect(detect).toContain("if (budget.allowed) {");

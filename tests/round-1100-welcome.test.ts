@@ -22,7 +22,7 @@ describe("1100 when the welcome shows", () => {
     for (const s of ['hasAttribute("data-app")', "(display-mode: standalone)", "localStorage"]) expect(welcomeScript).not.toContain(s);
     const layout = src("app/layout.tsx");
     expect(layout.indexOf("__html: welcomeScript")).toBeGreaterThan(layout.indexOf("__html: appScript"));
-    expect(src("app/(studio)/layout.tsx")).toContain("{welcomeCfg.enabled && <PwaWelcome config={welcomeCfg} />}");
+    expect(src("app/(studio)/layout.tsx")).toContain("{welcomeCfg.enabled && !viewing && <PwaWelcome config={welcomeCfg} />}"); // R1459
   });
 });
 

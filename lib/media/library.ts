@@ -1,8 +1,10 @@
 import "server-only";
 import { db } from "../db";
 import { HttpError } from "../http";
-import { previewUrl } from "./preview";
+import { fromApp, previewUrl } from "./preview";
 import { mediaBytes } from "../storage/quota";
+import { DOC_MIME, isPdfMime } from "../formats";
+import { featureOn } from "../release3";
 import { checkPerkOn, entitlements } from "../billing/entitlements";
 import { hasPerk } from "../billing/plan-rules";
 import type { Scope } from "../profiles-core";
@@ -46,7 +48,10 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
   const and: Record<string, unknown>[] = [libraryScope(a.who)];
   if (q) and.push({ originalFilename: { contains: q, ...ci } });
   if (opts.kind === "image") and.push({ mimeType: { startsWith: "image/" } });
-  if (opts.kind === "video") and.push({ NOT: { mimeType: { startsWith: "image/" } } });
+  if (opts.kind === "video") and.push({ NOT: { mimeType: { startsWith: "image/" } } }, { NOT: { mimeType: DOC_MIME } });
+  if (opts.kind === "document") and.push({ mimeType: DOC_MIME });
+  // R1445: PDFs are listed only while LinkedIn document posts are open, and never to the Outlly app (it can't use them).
+  if ((await fromApp()) || !(await featureOn("linkedinPdf"))) and.push({ NOT: { mimeType: DOC_MIME } });
   // "Mine" is a team extra; without it everything listed is the owner's own anyway.
   if (opts.mine && a.shared) and.push({ uploadedById: a.me });
   const rows = await db.media.findMany({
@@ -55,7 +60,7 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
     take: MEDIA_PAGE + 1,
     ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
     select: {
-      id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, duration: true, width: true, height: true, createdAt: true,
+      id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, duration: true, width: true, height: true, pages: true, createdAt: true,
       storageKey: true, thumbnailKey: true, uploadedById: true, workspaceKey: true,
       posts: { select: { id: true } },
       postItems: { select: { postId: true } },
@@ -76,11 +81,12 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
       return {
         id: m.id,
         name: m.originalFilename,
-        kind: image ? ("image" as const) : ("video" as const),
+        kind: image ? ("image" as const) : isPdfMime(m.mimeType) ? ("document" as const) : ("video" as const),
         bytes: mediaBytes(m),
         duration: m.duration,
         width: m.width,
         height: m.height,
+        pages: m.pages,
         createdAt: m.createdAt.toISOString(),
         thumbnailUrl: thumb,
         uploader: m.uploadedById ? (names.get(m.uploadedById) ?? null) : null,

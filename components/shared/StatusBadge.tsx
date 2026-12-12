@@ -24,6 +24,11 @@ const MAP: Record<string, { label: string; dot: string; text: string }> = {
   deleted: { label: "Deleted", dot: "bg-muted-foreground", text: "text-muted-foreground" },
   needs_verification: { label: "Needs verification", dot: "bg-warning", text: "text-warning-ink" },
   unavailable: { label: "Can't check", dot: "bg-muted-foreground", text: "text-muted-foreground" },
+  // R1447: a repeat (automatic reposting).
+  active: { label: "Active", dot: "bg-success", text: "text-success-ink" },
+  paused: { label: "Paused", dot: "bg-warning", text: "text-warning-ink" },
+  done: { label: "Done", dot: "bg-muted-foreground", text: "text-muted-foreground" },
+  stopped: { label: "Stopped", dot: "bg-muted-foreground", text: "text-muted-foreground" },
 };
 
 /** Status is always dot + word, never colour alone. */

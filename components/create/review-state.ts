@@ -30,7 +30,8 @@ export const APPROVE: Pick<Draft, "reviewed" | "edited" | "reopened"> = { review
  */
 export function withEditState(d: Draft, patch: Partial<Draft>): Partial<Draft> {
   if ("reviewed" in patch) return patch;
-  const typed = EDIT_KEYS.some((k) => typeof patch[k] === "string" && patch[k] !== d[k]);
+  // R1446: a Threads thread is a list; changing a part is typing too.
+  const typed = EDIT_KEYS.some((k) => typeof patch[k] === "string" && patch[k] !== d[k]) || (patch.thread !== undefined && JSON.stringify(patch.thread) !== JSON.stringify(d.thread ?? []));
   if (!typed) return patch;
   if (d.reviewed) return { ...patch, reviewed: false, edited: false, reopened: true };
   if (d.reopened) return patch;

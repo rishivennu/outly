@@ -115,6 +115,11 @@ model User {
   apiKeys        ApiKey[]          @relation("ApiKeyUser") // R1424
   webhooks       Webhook[]         @relation("WebhookUser") // R1424
   commentRules   CommentRule[]     @relation("CommentRuleUser") // R1455
+  bioPage        BioPage? // R1457 link-in-bio page
+  linkStats      LinkStatDay[] // R1457 daily views and taps
+  shortLinks     ShortLink[] // R1458 tracked short links
+  errorHits      ErrorHit[] // R1460 Admin, Errors (kept without the person when the account goes)
+  recycleRules   RecycleRule[] // R1447 automatic reposting
   topUps         TopUp[]
   experimentEvents ExperimentEvent[]
   surveyResponses SurveyResponse[]
@@ -226,6 +231,8 @@ model Media {
   duration         Float?
   width            Int?
   height           Int?
+  /// R1445: pages of a PDF, counted when it is stored. Null for photos and videos.
+  pages            Int?
   status           String   @default("uploaded") // uploading | uploaded | processing | ready | failed
   createdAt        DateTime @default(now())
   /// R1209: in Trash since then (still counts against storage until purged 30 days later). Null = active.
@@ -382,6 +389,7 @@ model Post {
   items   PostMedia[]
   variation ContentVariation? // R1233: this post as a variation of a ContentItem (relation only, no column)
   clip      GeneratedClip? // R1321: the Shorts Clipper clip this post was made from
+  recycleRules RecycleRule[] @relation("RecycleSource") // R1447: repeats of this post
 
   @@index([userId, status])
   @@index([userId, scheduledAt])
@@ -420,6 +428,9 @@ model PostTarget {
   firstCommentId  String? // the platform's id for that comment, once posted
   firstCommentError String? // why the first comment didn't go up (the post itself is unaffected)
   options         String? // R1438: per-destination platform choices as compact JSON (lib/target-options.ts); null = all defaults
+  thread          String? // R1446: Threads only: the thread's parts after the first reply, a JSON list of texts (lib/thread-parts.ts); null = no thread
+  threadLive      Int       @default(0) // R1446: how many of the thread's replies are live (PostTargetPart rows published)
+  threadError     String? // R1446: why the thread stopped, in plain words (the post itself is unaffected)
   coverSetAt      DateTime? // 1083: when the platform took the post's cover image
   coverError      String? // why the cover didn't go on (the post itself is unaffected)
   platformStatus  String    @default("pending") // pending | queued | uploading | processing | published | failed
@@ -452,10 +463,37 @@ model PostTarget {
   socialAccount SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
   metrics       TargetMetric[]
   feature       ContentFeature? // R1318: the derived feature row of this destination
+  parts         PostTargetPart[] // R1446: the thread's replies as they went out
 
   @@unique([postId, platform])
   @@index([platformStatus])
   @@index([verifyState])
+}
+
+/// R1446: one reply of a Threads thread (lib/posts/thread-chain.ts). Position 1 replies to the post, each later one to the
+/// one before it. A part is claimed (publishRequestedAt) before the call that makes it public, so a repeat looks it up first.
+model PostTargetPart {
+  id                 String    @id @default(cuid())
+  targetId           String
+  position           Int // 1 = the first reply (the first reply field when there is one), then 2, 3, ...
+  text               String
+  mediaId            String? // kept for later: a part with a photo (not offered yet)
+  platformStatus     String    @default("pending") // pending | publishing | published | failed
+  platformPostId     String?
+  platformUrl        String?
+  errorCode          String?
+  errorMessage       String?
+  attempts           Int       @default(0)
+  publishRequestedAt DateTime?
+  publishedAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  target PostTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@unique([targetId, position])
+  @@index([targetId, platformStatus])
+  @@index([platformStatus, updatedAt])
 }
 
 model TargetMetric {
@@ -3495,4 +3533,184 @@ model RuleHit {
   @@index([ruleId, createdAt])
   @@index([status, nextAttemptAt])
   @@index([socialAccountId, sentAt])
+}
+
+/// R1457: the creator's public link-in-bio page at /@handle. One per account. Name, picture, cover, bio and the public
+/// profile links come from User (the profile card, 1120); the page adds its own buttons (BioLink). The page answers
+/// 404 until it is published, while an admin has turned it off, and while the account is suspended.
+model BioPage {
+  userId      String    @id
+  publishedAt DateTime? // null = not published
+  theme       String    @default("paper") // lib/bio/core.ts BIO_THEMES
+  showSocial  Boolean   @default(true) // the row of profile icons under the bio
+  blockedAt   DateTime? // an admin turned the page off (Admin, Link pages); 404 while set
+  blockedBy   String?
+  blockedNote String?
+  views       Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  links BioLink[]
+
+  @@index([publishedAt])
+}
+
+/// R1457: one button on a link-in-bio page. Taps go through /api/bio/go/<id>, which counts them and redirects.
+model BioLink {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String
+  url       String // https only (lib/bio/core.ts cleanBioUrl)
+  position  Int      @default(0)
+  enabled   Boolean  @default(true)
+  clicks    Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  page BioPage @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId, position])
+}
+
+/// R1457: views and taps per day, for the small charts on the link page editor (and R1458 short links).
+/// day = YYYY-MM-DD in the creator's time zone. refId = the userId for page views, the BioLink id for taps.
+model LinkStatDay {
+  id     String @id @default(cuid())
+  userId String
+  kind   String // "bio-view" | "bio-tap" | "short-tap"
+  refId  String
+  day    String
+  n      Int    @default(0)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([kind, refId, day])
+  @@index([userId, day])
+}
+
+/// R1458: a tracked short link, outlly.com/l/<code>. Made by hand on Analytics, Links, or by Create's "Track links".
+/// code = 7 lower-case letters and digits (lib/short-links/core.ts). Taps per day live in LinkStatDay (kind "short-tap").
+model ShortLink {
+  id          String    @id @default(cuid())
+  userId      String
+  code        String    @unique
+  url         String // https only (lib/bio/core.ts cleanBioUrl)
+  label       String?
+  source      String? // "manual" | "create" | "create:<platform>"
+  enabled     Boolean   @default(true)
+  clicks      Int       @default(0)
+  lastTapAt   DateTime?
+  blockedAt   DateTime? // an admin turned it off (Admin, Link pages)
+  blockedBy   String?
+  blockedNote String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// R1460: Admin, Errors. One row per bug: every tagged server log line ("[route]", "[sweep]"...), every request the
+/// framework could not answer and every error screen a browser showed, grouped by fingerprint (lib/errors/core.ts).
+/// Marked fixed by an admin; a new occurrence after that opens it again ("Back again"). Pruned 90 days after last seen.
+model ErrorGroup {
+  id          String    @id @default(cuid())
+  fingerprint String    @unique
+  kind        String // server | browser
+  source      String // the log tag ("route", "sweep"), "request", "browser"
+  title       String // scrubbed first line
+  stack       String?
+  path        String?
+  count       Int       @default(0)
+  firstSeen   DateTime
+  lastSeen    DateTime
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  note        String?
+  reopenedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  days ErrorDay[]
+  hits ErrorHit[]
+
+  @@index([lastSeen])
+  @@index([resolvedAt, lastSeen])
+}
+
+/// R1460: how often a bug happened on one UTC day (14-day bars, today, 7 days). Pruned after 30 days.
+model ErrorDay {
+  groupId String
+  day     String // YYYY-MM-DD, UTC
+  count   Int    @default(0)
+
+  group ErrorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day])
+  @@index([day])
+}
+
+/// R1460: the last few times a bug happened (20 per group, 14 days): where, the reference people see on the error
+/// screen ("Ref ...", the digest), and who, if signed in. Deleting the account keeps the row without them.
+model ErrorHit {
+  id      String   @id @default(cuid())
+  groupId String
+  at      DateTime
+  path    String?
+  digest  String?
+  userId  String?
+
+  group ErrorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([groupId, at])
+  @@index([digest])
+  @@index([at])
+}
+
+/// R1447: automatic reposting. "Repeat this post every N weeks, M times": each repeat is a copy of the post booked into
+/// the studio's next free queue slot (never "now"), made by the minute sweep on its housekeeping slot (lib/recycle/run.ts).
+/// Behind the Release 3 switch "recycling". Stopped and finished rules are pruned 90 days after their last change.
+model RecycleRule {
+  id           String    @id @default(cuid())
+  userId       String // the studio (owner id); a repeat is booked as the owner
+  sourcePostId String
+  status       String    @default("active") // active | paused | done | stopped
+  everyWeeks   Int       @default(4) // 2..26
+  maxRuns      Int       @default(3) // 1..12
+  runs         Int       @default(0) // repeats booked so far
+  platforms    String // JSON list of the platforms that repeat (LinkedIn only in v1)
+  nextAt       DateTime // earliest time the next repeat is made (a day, not a slot: the queue picks the slot)
+  lastPostId   String? // the newest repeat
+  lastRunAt    DateTime?
+  pausedReason String? // plain sentence shown in the list
+  lockUntil    DateTime? // claim, so two sweeps never make the same repeat
+  createdById  String? // the teammate who set it up (null = the owner)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source Post          @relation("RecycleSource", fields: [sourcePostId], references: [id], onDelete: Cascade)
+  copies RecycleCopy[]
+
+  @@index([status, nextAt])
+  @@index([userId, status])
+  @@index([sourcePostId])
+}
+
+/// R1447: one repeat of a rule. The row is written before the copy is made, so (ruleId, runNo) being unique means a
+/// retried or doubled sweep can never book the same repeat twice. postId is cleared when the copy is deleted.
+model RecycleCopy {
+  id      String   @id @default(cuid())
+  ruleId  String
+  postId  String?
+  runNo   Int
+  outcome String // booking | booked
+  at      DateTime @default(now())
+
+  rule RecycleRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, runNo])
+  @@index([postId])
 }

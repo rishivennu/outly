@@ -166,7 +166,7 @@ describe("tracking wiring (1122)", () => {
     }
   });
   test("popup mounts only for real users, once per entry", () => {
-    expect(read("app/(studio)/layout.tsx")).toContain("{!user.actor && <PromoSheet />}");
+    expect(read("app/(studio)/layout.tsx")).toContain("{!user.actor && !viewing && <PromoSheet />}"); // R1459: not while an admin views as the creator
     expect(read("components/promo/PromoSheet.tsx")).toContain("PROMO_SESSION_KEY");
   });
 });

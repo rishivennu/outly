@@ -39,7 +39,7 @@ const schemas = {
   list_accounts: z.object({}).strict(),
   list_media: z
     .object({
-      kind: z.enum(["image", "video"]).optional().describe("Only images or only videos."),
+      kind: z.enum(["image", "video", "document"]).optional().describe("Only images, only videos or only PDF documents."),
       query: z.string().max(200).optional().describe("Words to look for in the file name."),
       cursor: cuid.optional().describe("nextCursor from the page before."),
     })
@@ -59,7 +59,7 @@ const schemas = {
       mediaId: cuid.optional().describe("A file from list_media. For a carousel, the first slide. Leave it out for a text post."),
       title: text(200),
       // R1425: the same formats as POST /api/v1/posts. savePost (lib/validation.ts savePostSchema) holds each to its rules.
-      format: z.enum(POST_FORMATS).optional().describe('video (the default), photo, carousel, story or text. A text post is words only: no mediaId, no items, a caption on every target.'),
+      format: z.enum(POST_FORMATS).optional().describe('video (the default), photo, carousel, story, text or document. A text post is words only: no mediaId, no items, a caption on every target. A document is one PDF from list_media, for LinkedIn only, while document posts are open.'),
       items: z
         .array(z.object({ mediaId: cuid, altText: text(1000) }).strict())
         .max(MAX_SLIDES)
@@ -76,6 +76,7 @@ const schemas = {
               description: text(5000),
               hashtags: text(1000),
               firstComment: text(10000),
+              thread: z.array(z.string().max(1000)).max(9).optional().describe("Threads only: the replies after the first reply, in order, each sent as a reply to the one before it once the post is live (up to 10 parts with the post and the first reply, 500 characters each). Ignored while thread posting is paused."),
               options: targetOptionsField.describe(OPTIONS_HELP),
             })
             .strict()
@@ -175,7 +176,7 @@ const TOOLS: { [N in ToolName]: Tool<N> } = {
     run: async (a, { user }) => {
       const lib = await mediaLibrary(user, { kind: a.kind, q: a.query, cursor: a.cursor });
       return {
-        data: lib.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind, bytes: f.bytes, duration: f.duration, width: f.width, height: f.height, createdAt: f.createdAt, thumbnailUrl: f.thumbnailUrl, uses: f.uses })),
+        data: lib.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind, bytes: f.bytes, duration: f.duration, width: f.width, height: f.height, pages: f.pages, createdAt: f.createdAt, thumbnailUrl: f.thumbnailUrl, uses: f.uses })),
         nextCursor: lib.nextCursor,
       };
     },

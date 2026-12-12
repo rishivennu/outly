@@ -105,11 +105,12 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   const user = await getCurrentUser();
   if (!user) redirect("/api/auth/expired?next=/billing");
   if (user.actor) redirect("/home"); // billing belongs to the workspace owner
-  await expireSubscriptions(user.id);
+  if (!user.viewAs) await expireSubscriptions(user.id); // R1459: viewing as only looks
 
   let notice: ReturnNotice | null = null;
   let cancelledId: string | null = null;
-  if (searchParams.checkout === "return" && searchParams.session_id) notice = await handleStripeReturn(user.id, searchParams.session_id);
+  if (user.viewAs) notice = null;
+  else if (searchParams.checkout === "return" && searchParams.session_id) notice = await handleStripeReturn(user.id, searchParams.session_id);
   else if (searchParams.checkout === "paypal" && searchParams.token) notice = await handlePaypalReturn(user.id, searchParams.token);
   else if (searchParams.checkout === "youpi" && searchParams.p) notice = await handleYoupiReturn(user.id, searchParams.p.slice(0, 64));
   else if (searchParams.checkout === "cancelled") {

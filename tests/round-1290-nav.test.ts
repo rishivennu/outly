@@ -79,7 +79,7 @@ describe("R1290 layout: the server picks rail or dock", () => {
   });
   test("layout reads navFor alongside the other reads and passes the style", () => {
     expect(layout).toContain('import { navFor } from "@/lib/nav-style";');
-    expect(layout).toMatch(/sid, nav\] = await Promise\.all\(\[/);
+    expect(layout).toMatch(/sid, nav[\],][^=]*= await Promise\.all\(\[/); // release 3 reads its switches in the same Promise.all
     expect(layout).toContain("navFor(),");
     // R1291: the frame is client state (NavStyleProvider + NavFrame), seeded by the server, so a switch needs no reload.
     expect(layout).toContain("<NavStyleProvider initial={nav}>");

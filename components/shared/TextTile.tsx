@@ -1,3 +1,4 @@
+import { FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** R1425: the first lines of a text post, at most six of them. */
@@ -30,5 +31,14 @@ export function TextTile({ text, className }: { text: string; className?: string
         {tileLines(text) || "Text post"}
       </p>
     </div>
+  );
+}
+
+/** R1445: stands where a thumbnail would be for a PDF document post (it has no picture and is not a video). */
+export function DocTile({ className }: { className?: string }) {
+  return (
+    <span aria-hidden="true" data-doc-tile="" className={cn("grid place-items-center bg-secondary text-muted-foreground", className)}>
+      <FileText className="h-[40%] max-h-10 w-[40%] max-w-10" />
+    </span>
   );
 }

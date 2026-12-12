@@ -126,11 +126,11 @@ export function ReferralCard() {
             <input
               id="ref-url"
               readOnly
-              value={s?.url ?? "Loading…"}
+              value={s ? s.url || "No link made yet" : "Loading…"}
               onFocus={(e) => e.currentTarget.select()}
               className="h-12 min-w-0 flex-1 basis-64 rounded-2xl bg-secondary/60 px-4 text-sm text-foreground hairline focus-visible:outline-2"
             />
-            <Button variant="outline" onClick={copy} disabled={!s} className="h-12">
+            <Button variant="outline" onClick={copy} disabled={!s?.url} className="h-12">
               <CopyGlyph copied={copied} />
               {/* both labels hold the same cell, so the button keeps its width */}
               <span className="inline-grid">
@@ -140,7 +140,7 @@ export function ReferralCard() {
             </Button>
             <span role="status" className="sr-only">{copied ? "Invite link copied" : ""}</span>
           </div>
-          <Button variant="lime" onClick={invite} disabled={!s} className="mt-3 h-12 w-full sm:w-auto">
+          <Button variant="lime" onClick={invite} disabled={!s?.url} className="mt-3 h-12 w-full sm:w-auto">
             <Share2 className="h-4 w-4" aria-hidden="true" /> Invite a Friend &amp; Earn {cta} Free
           </Button>
           <p className="mt-2 text-sm italic text-muted-foreground">Share your link, invite a friend, and unlock your free {unit} when they become a paying customer.</p>

@@ -1,5 +1,7 @@
 "use client";
 
+import { VIEW_AS_WORDS } from "@/lib/view-as-words";
+
 export class ApiError extends Error {
   /** `data` = the whole error body, for routes that send more than a message (e.g. the post's new state). */
   constructor(public status: number, message: string, public code?: string, public data?: Record<string, unknown>) {
@@ -90,9 +92,16 @@ export function forgetCached(prefix?: string) {
   for (const k of Array.from(memo.keys())) if (k.startsWith(prefix)) memo.delete(k);
 }
 
+/** R1459: an admin viewing as a creator (the banner marks the page): changes are refused here, before any request. */
+const viewingAs = () => typeof document !== "undefined" && document.documentElement.hasAttribute("data-view-as");
+const refuseWhileViewing = (url: string) => {
+  if (viewingAs() && !url.startsWith("/api/admin/view-as/end")) throw new ApiError(403, VIEW_AS_WORDS, "VIEW_AS");
+};
+
 export async function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
+  if (writes) refuseWhileViewing(url);
   if (writes) (memo.clear(), (wroteAt = Date.now()));
   const res = await fetch(url, {
     ...rest,
@@ -119,6 +128,7 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
  * answers with plain JSON (an older deploy) still works. Gives up after `timeoutMs` of silence.
  */
 export async function streamApi<T>(url: string, json: unknown, onEvent: (ev: { t: string } & Record<string, unknown>) => void, { signal, timeoutMs = 30_000 }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
+  refuseWhileViewing(url);
   memo.clear();
   wroteAt = Date.now();
   const quiet = new AbortController();
@@ -177,6 +187,7 @@ export async function streamApi<T>(url: string, json: unknown, onEvent: (ev: { t
 /** Streams a file with real progress (fetch has no upload progress). */
 export function uploadWithProgress<T>(url: string, file: File, onProgress: (p: number) => void, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
+    refuseWhileViewing(url);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
     xhr.setRequestHeader("content-type", file.type || "video/mp4");

@@ -37,6 +37,8 @@ export interface DeviceTarget {
   accountId?: string | null;
   /** R1438: missing on drafts saved before platform options existed (the save then leaves the stored ones alone). */
   options?: Record<string, unknown> | null;
+  /** R1446: Threads: the thread's parts after the first reply; missing on older drafts (the save then keeps the stored ones). */
+  thread?: string[];
 }
 
 export interface DeviceDraft {

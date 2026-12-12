@@ -2,6 +2,7 @@ import "server-only";
 import "./env-clean";
 import { PrismaClient } from "@prisma/client";
 import { BUILD_PHASE, buildPoolUrl } from "./db-pool";
+import { installViewAsGuard } from "./view-as-guard";
 
 const g = globalThis as unknown as { __prisma?: PrismaClient };
 /**
@@ -34,3 +35,5 @@ const url = poolUrl();
 const log: ("query" | "warn" | "error")[] = process.env.PRISMA_QUERY_LOG ? ["query", "warn", "error"] : ["warn", "error"];
 export const db = g.__prisma ?? new PrismaClient({ log, ...(url ? { datasources: { db: { url } } } : {}) });
 if (process.env.NODE_ENV !== "production") g.__prisma = db;
+// R1459: while an admin views as a creator, nothing is written for them (lib/view-as-guard.ts).
+installViewAsGuard(db);

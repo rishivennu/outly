@@ -31,6 +31,9 @@ export const COMMENT_PAGES = {
   threads: { maxPages: 10, maxItems: COMMENT_CAP },
   threadsAccount: { maxPages: 4, maxItems: 200 },
   youtubeChannel: { maxPages: 3, maxItems: 300 },
+  /** R1462 Facebook Page posts (Graph, 50 a page, like Instagram). */
+  facebook: { maxPages: 10, maxItems: COMMENT_CAP },
+  facebookAccount: { maxPages: 4, maxItems: 200 },
 } satisfies Record<string, PageCaps>;
 
 export async function collectPages<T>(load: (cursor: string | null) => Promise<Page<T>>, caps: PageCaps): Promise<{ items: T[]; complete: boolean }> {

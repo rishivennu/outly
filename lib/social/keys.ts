@@ -82,6 +82,39 @@ export function autoRepliesOn(): boolean {
   return g.__pkeys?.instagram?.autoReplies === true;
 }
 
+/**
+ * R1462 Facebook Page comments in the inbox. OFF unless an admin switched them on in Admin > Social platforms >
+ * Facebook: reading other people's comments needs pages_read_user_content and answering or hiding them
+ * pages_manage_engagement, and asking for permissions Meta has not approved blocks the login for the public. While
+ * off, only a studio owned by a super admin reads them (their login is asked for both), for the review recording.
+ */
+export function fbCommentsOn(): boolean {
+  return g.__pkeys?.facebook?.comments === true;
+}
+
+/**
+ * R1463 LinkedIn post numbers. OFF unless an admin switched them on in Admin > Social platforms > LinkedIn: a
+ * member's numbers need r_member_postAnalytics, which LinkedIn grants only to approved apps, and asking for it
+ * fails the sign-in otherwise. Stored as `insights` on the LinkedIn keys. While off, only a studio owned by a super
+ * admin reads them: company page posts answer at once (rw_organization_admin comes with the pages sign-in), while a
+ * member's own posts answer only once the scope is approved and asked for (lib/social/linkedin.ts memberScopes).
+ */
+export function linkedinNumbersOn(): boolean {
+  return g.__pkeys?.linkedin?.insights === true;
+}
+
+/** R1463: may this owner's LinkedIn posts show live numbers right now? */
+export async function linkedinNumbersUsable(ownerUserId: string | null | undefined): Promise<boolean> {
+  if (linkedinNumbersOn()) return true;
+  return !!ownerUserId && (await ownerIsSuperAdmin(ownerUserId));
+}
+
+/** R1462: may this owner's inbox read and answer Facebook comments right now? */
+export async function fbCommentsUsable(ownerUserId: string | null | undefined): Promise<boolean> {
+  if (fbCommentsOn()) return true;
+  return !!ownerUserId && (await ownerIsSuperAdmin(ownerUserId));
+}
+
 /** The settings cache's own window (lib/settings.ts getConfig), so a super admin removed in the console stops counting as soon as a switch change would. */
 const SUPER_OWNER_TTL_MS = 15_000;
 

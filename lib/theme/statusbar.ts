@@ -27,9 +27,15 @@ function welcomeColor() {
   return w ? opaqueHex(getComputedStyle(w).backgroundColor) : null;
 }
 
+/** R1457: a page with a fixed look of its own (a creator's link-in-bio page) names its colour on [data-status-color]. */
+function pageColor() {
+  const c = document.querySelector<HTMLElement>("[data-status-color]")?.dataset.statusColor;
+  return c && /^#[0-9a-f]{6}$/i.test(c) ? c : null;
+}
+
 export function syncStatusBar(dark = document.documentElement.classList.contains("dark")) {
   const el = document.documentElement;
-  const color = welcomeColor() ?? statusBarColor(dark, document.querySelector(".sky-host") ? "sky" : "app");
+  const color = welcomeColor() ?? pageColor() ?? statusBarColor(dark, document.querySelector(".sky-host") ? "sky" : "app");
   if (el.dataset.tc !== color) el.dataset.tc = color;
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
     if (m.getAttribute("content") !== color) m.setAttribute("content", color);

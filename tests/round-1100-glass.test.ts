@@ -87,7 +87,7 @@ describe("1100 welcome review fixes", () => {
   const comp = read("components/shell/PwaWelcome.tsx");
   const route = read("app/api/admin/welcome/route.ts");
   test("rendered from normalised config, before the notices that wait for it", () => {
-    expect(layout).toContain("{welcomeCfg.enabled && <PwaWelcome config={welcomeCfg} />}");
+    expect(layout).toContain("{welcomeCfg.enabled && !viewing && <PwaWelcome config={welcomeCfg} />}"); // R1459: not while an admin views as the creator
     const at = layout.indexOf("<PwaWelcome");
     expect(at).toBeLessThan(layout.indexOf("<PrivacyNotice"));
     expect(at).toBeLessThan(layout.indexOf("<SendingPill"));

@@ -1,8 +1,9 @@
 import { fmtHandle } from "@/lib/handle";
 import "server-only";
-import { httpFailure, type AccountContext, type PlatformComment } from "../social/types";
+import { asPublisherError, httpFailure, type AccountContext, type PlatformComment } from "../social/types";
 import { instagramMedia, threadsMedia, youtubeEmbed, youtubeThumb, type CommentMedia } from "../inbox-media";
 import { threadsConversation } from "../social/threads";
+import { facebookComments } from "../social/facebook";
 import { collectPages, COMMENT_PAGES } from "../social/paging";
 import { foldHeld, heldBack, youtubeHeld } from "../social/youtube";
 
@@ -116,6 +117,45 @@ export async function youtubeThreads(acct: AccountContext, skip: Set<string>, he
     };
     return { mediaId: id, title: sn?.title ?? "A video on your channel", url: `https://www.youtube.com/watch?v=${id}`, comments, media };
   });
+}
+
+const FB = "https://graph.facebook.com/v21.0";
+
+/**
+ * R1462 Facebook: the Page's newest posts that have comments, each with its conversation. A Reel or video sent through
+ * Outlly is tracked by its video id, and its Page post carries that id as the attachment target, so those are skipped
+ * here as well and never show twice. No `expected`: the Instagram development-mode hint does not apply to Pages.
+ */
+export async function facebookThreads(acct: AccountContext, skip: Set<string>, maxPosts = 8): Promise<AccountThread[]> {
+  const t = encodeURIComponent(acct.accessToken);
+  const fields = encodeURIComponent("id,message,permalink_url,created_time,full_picture,attachments{target{id}},comments.summary(true).limit(0)");
+  const r = await fetch(`${FB}/${encodeURIComponent(acct.platformUserId)}/published_posts?fields=${fields}&limit=25&access_token=${t}`, { signal: AbortSignal.timeout(12_000), cache: "no-store" });
+  if (!r.ok) throw await httpFailure(r, "facebook posts");
+  type FbA = { target?: { id?: string }; subattachments?: { data?: FbA[] } };
+  type FbP = { id: string; message?: string; permalink_url?: string; created_time?: string; full_picture?: string; attachments?: { data?: FbA[] }; comments?: { summary?: { total_count?: number } } };
+  const posts = ((await r.json()) as { data?: FbP[] }).data ?? [];
+  // A post Outlly published is tracked by its post id, its video id (Reels and videos) or the "{page}_{post}" form.
+  const ids = (p: FbP) => [p.id, p.id.split("_")[1], ...(p.attachments?.data ?? []).flatMap((a) => [a.target?.id, ...(a.subattachments?.data ?? []).map((s) => s.target?.id)])];
+  const ours = (p: FbP) => ids(p).some((id) => !!id && skip.has(id));
+  const busy = posts.filter((p) => (p.comments?.summary?.total_count ?? 0) > 0 && !ours(p)).slice(0, maxPosts);
+  // One post Graph refuses (deleted meanwhile, comments off) must not hide the others; a refused token or permission
+  // is the same for every post, so that one is still reported (with its reconnect hint).
+  const settled = await Promise.allSettled(
+    busy.map(async (p): Promise<AccountThread> => {
+      const caption = (p.message ?? "").trim() || null;
+      return {
+        mediaId: p.id,
+        title: (caption ?? "").split("\n")[0].trim() || "A post on your Page",
+        url: p.permalink_url ? (p.permalink_url.startsWith("http") ? p.permalink_url : `https://www.facebook.com${p.permalink_url}`) : null,
+        media: p.full_picture ? { kind: "image", thumbnailUrl: p.full_picture, videoUrl: null, embedUrl: null, caption, width: null, height: null, postedAt: p.created_time ?? null, account: acct.username || null } : null,
+        comments: await facebookComments(p.id, acct.accessToken, COMMENT_PAGES.facebookAccount),
+      };
+    }),
+  );
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === "rejected").map((s) => asPublisherError(s.reason));
+  const blocked = failed.find((e) => e.code === "AUTH_EXPIRED" || e.code === "FORBIDDEN");
+  if (blocked || (failed.length && failed.length === settled.length)) throw blocked ?? failed[0];
+  return settled.flatMap((s) => (s.status === "fulfilled" && s.value.comments.length > 0 ? [s.value] : []));
 }
 
 /**

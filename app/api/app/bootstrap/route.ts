@@ -26,7 +26,7 @@ export const GET = route(async (req, { user }) => {
   track("app_open", me);
   const native = nativeClient(req);
   const installId = installIdOf(req.headers.get(INSTALL_HEADER));
-  if (native && installId) {
+  if (native && installId && !user.viewAs) {
     const client = clientInfo({ ua: req.headers.get("user-agent"), native: { platform: native.platform, version: native.version } });
     after(() => registerInstall({ id: installId, userId: me, platform: native.platform, source: "app_signin", client }).catch(() => false));
   }

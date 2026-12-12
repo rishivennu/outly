@@ -19,6 +19,8 @@ import { studioSettings } from "@/lib/startup-config";
 import { loadKeys } from "@/lib/social/keys";
 import { timingContent } from "@/lib/server-timing";
 import { LivePlatformsProvider } from "@/components/shell/LivePlatforms";
+import { FeaturesProvider } from "@/components/shell/Features";
+import { release3 } from "@/lib/release3";
 import { WorkspaceBar } from "@/components/shell/WorkspaceBar";
 import { WorkspaceSwitcher } from "@/components/shell/WorkspaceSwitcher";
 import { studioWorkspaces } from "@/lib/workspaces";
@@ -42,6 +44,10 @@ import "@/app/(studio)/studio-mobile.css";
 import { normalizeWelcome } from "@/lib/pwa-welcome";
 import { PromoSheet } from "@/components/promo/PromoSheet";
 import { PostHogIdentify } from "@/components/analytics/PostHogIdentify";
+import { ViewAsBanner } from "@/components/shell/ViewAsBanner";
+import { VIEW_AS_COOKIE } from "@/lib/view-as-core";
+import { CloudKeysProvider } from "@/components/cloud/CloudContext";
+import { cloudKeys } from "@/lib/cloud-keys";
 
 export default async function StudioLayout({ children }: { children: React.ReactNode }) {
   const t0 = performance.now();
@@ -49,13 +55,18 @@ export default async function StudioLayout({ children }: { children: React.React
   const user = await getCurrentUser();
   const tUser = performance.now();
   // Signed cookie the database refuses: clear it on the way to sign-in, or middleware bounces /login back here (1042).
+  // R1459: a View as cookie that no longer holds (the admin signed out, or 30 minutes passed) is cleared first, or every
+  // write here would be refused for no reason.
+  const viewCookie = !!(await cookies()).get(VIEW_AS_COOKIE)?.value;
+  if (viewCookie && !user?.viewAs) redirect("/api/admin/view-as/end");
   if (!user) redirect(`/api/auth/expired?next=${encodeURIComponent((await headers()).get("x-path") ?? "/home")}`);
+  const viewing = user.viewAs;
   // Site-wide admin settings (live platforms, maintenance, the notice, install and welcome cards) come from the shared
   // cache (lib/startup-config.ts), expired the moment an admin saves one, so a cold instance does not wait on them.
   // R1373: the workspaces this person can switch into (one small query, started here so it runs alongside the
   // reads below; the bar is not rendered for none).
   const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
-  const [{ live, site, notice, install, welcome }, h, jar, sid, nav] = await Promise.all([
+  const [{ live, site, notice, install, welcome }, h, jar, sid, nav, , r3] = await Promise.all([
     studioSettings(),
     headers(),
     cookies(),
@@ -66,6 +77,8 @@ export default async function StudioLayout({ children }: { children: React.React
     // Platform app keys (Admin > Social platforms) into this instance's snapshot, so every studio page can read
     // creds() as before; a shared-cache hit above would otherwise skip it. 15 s cached, runs alongside the others.
     loadKeys().catch(() => null),
+    // R1446: the Release 3 switches the editor needs (Threads threads), 30 s cached.
+    release3().catch(() => null),
   ]);
   const spaces = await spacesP;
   const tCfg = performance.now();
@@ -76,12 +89,16 @@ export default async function StudioLayout({ children }: { children: React.React
   // sent, never during the render. cookies() and headers() are off limits inside after(), so they are read above.
   const actorId = user.actor?.id ?? user.id;
   const seen = new Headers(h);
-  after(() => touchAll({ userId: user.id, actorId, sid, header: (n) => seen.get(n) }));
+  // R1459: an admin viewing as the creator leaves no trace on them: not active, not online, no session, no place.
+  if (!viewing) after(() => touchAll({ userId: user.id, actorId, sid, header: (n) => seen.get(n) }));
   return (
-    <UserProvider user={{ id: user.id, name: user.name, email: user.email, avatar: user.avatar, timezone: user.timezone, workspace: user.actor ? { ownerName: user.name, role: user.role === "manager" ? "manager" : "editor", me: { name: user.actor.name, email: user.actor.email } } : null, view: jar.get(ACCT_COOKIE)?.value ?? null, ws: user.ws }}>
+    <UserProvider user={{ id: user.id, name: user.name, email: user.email, avatar: user.avatar, timezone: user.timezone, workspace: user.actor ? { ownerName: user.name, role: user.role === "manager" ? "manager" : "editor", me: { name: user.actor.name, email: user.actor.email } } : null, view: viewing ? null : (jar.get(ACCT_COOKIE)?.value ?? null), ws: user.ws }}>
       {/* Perf: how long this layout waited on the account and on the settings, read by the perf collector. No personal data. */}
       <meta name="x-timing" content={timingContent({ user: tUser - t0, cfg: tCfg - tUser })} />
       <LivePlatformsProvider value={live}>
+      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling }}>
+      {/* R1461: Drive and Dropbox import buttons, when their keys are set. Public keys only. */}
+      <CloudKeysProvider value={cloudKeys()}>
       <ToastProvider>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
         Skip to main content
@@ -91,6 +108,7 @@ export default async function StudioLayout({ children }: { children: React.React
       <NavFrame>
         {/* A column that is exactly the screen when the page is short: no empty scroll below the content (1053). */}
         <div className="flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip">
+          {viewing && <ViewAsBanner name={user.name} email={user.email} admin={viewing.adminName} exp={viewing.exp} />}
           <WorkspaceBar />
           <WorkspaceSwitcher list={spaces.list} canSwitch={spaces.canSwitch} />
           {site.maintenance && site.endsAt && (
@@ -117,31 +135,35 @@ export default async function StudioLayout({ children }: { children: React.React
       <AppMoreSheet />
       <AppEffects />
       <NativeBridge />
-      <PushBridge owner={!user.actor} />
+      {/* R1459: none of these run while an admin views as the creator: they would subscribe this browser to the
+          creator's pushes, tie it to them in analytics, or save their onboarding and notice state. */}
+      {!viewing && <PushBridge owner={!user.actor} />}
       {/* Before the other popups: it decides in a layout effect, so they already see it pending (1100). Off in
           Admin = not rendered at all, so a head-script flag has nothing to show and nothing waits on it. */}
-      {welcomeCfg.enabled && <PwaWelcome config={welcomeCfg} />}
+      {welcomeCfg.enabled && !viewing && <PwaWelcome config={welcomeCfg} />}
       <SendingPill />
       <PrivacyNotice />
       <UpgradeDialog />
-      <Tour />
-      <PageGuide />
+      {!viewing && <Tour />}
+      {!viewing && <PageGuide />}
       <CommandPalette />
-      <WhatsNew notice={notice} userId={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />
+      {!viewing && <WhatsNew notice={notice} userId={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />}
       {/* 1122: the promo offer, once per fresh app entry; it fetches its own offer, so this layout stays fast. */}
-      {!user.actor && <PromoSheet />}
+      {!user.actor && !viewing && <PromoSheet />}
       <AvatarCursor />
-      <PostHogIdentify id={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />
+      {!viewing && <PostHogIdentify id={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />}
       {/* 1114: preloads every primary tab in the background; the server's clock lets pages judge their age. */}
       <WarmUp serverNow={Date.now()} />
       {/* Perf: one startup timing beacon per load (no PII); read-out in Admin > Startup speed. */}
-      <PerfBeacon />
+      {!viewing && <PerfBeacon />}
       {/* R1387: a video whose short preview link lapsed loads a fresh one and carries on. */}
       <MediaRefresh />
       {/* R1308: page views, heartbeats and the installed-web-app signal for Admin > App Analytics (no PII). */}
-      <ActivityTracker />
+      {!viewing && <ActivityTracker />}
       <InstallPrompt config={normalizeInstall(install)} />
       </ToastProvider>
+      </CloudKeysProvider>
+      </FeaturesProvider>
       </LivePlatformsProvider>
     </UserProvider>
   );

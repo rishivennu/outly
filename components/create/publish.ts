@@ -2,6 +2,7 @@ import { fmtHandle } from "@/lib/handle";
 import { blocking, checksFor, composedCopy, countHashtags, type Draft } from "@/lib/client/checks";
 import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { sendableOptions } from "@/lib/target-options";
+import { supportsThread, threadRest } from "@/lib/thread-parts";
 
 type Drafts = Record<Platform, Draft>;
 type Media = { duration?: number | null; width?: number | null; height?: number | null } | null;
@@ -28,6 +29,8 @@ export function targetPayload(drafts: Drafts, choices: readonly Choice[] = []) {
     description: drafts[p].description || null,
     hashtags: drafts[p].hashtags || null,
     firstComment: drafts[p].firstComment?.trim() || null,
+    // R1446: a Threads thread, only once it was loaded here (unset keeps the stored one).
+    ...(supportsThread(p) && drafts[p].thread !== undefined ? { thread: threadRest(drafts[p].thread) } : {}),
   }));
 }
 

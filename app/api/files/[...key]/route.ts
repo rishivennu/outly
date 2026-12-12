@@ -5,7 +5,7 @@ import { storage, verifySignedKey } from "@/lib/storage";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const TYPES: Record<string, string> = { mp4: "video/mp4", mov: "video/quicktime", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", svg: "image/svg+xml" };
+const TYPES: Record<string, string> = { mp4: "video/mp4", mov: "video/quicktime", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", svg: "image/svg+xml", pdf: "application/pdf" };
 
 /**
  * Private storage gateway. The HMAC signature IS the authorization (platforms like
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest, props: { params: Promise<{ key: stri
   // R1387: no-store, so a signed link that has lapsed is never answered from a cache.
   // A file opened straight from this origin must never run script (an SVG can carry <script>).
   headers["content-security-policy"] = "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox";
+  // R1445: a PDF (a LinkedIn document) is saved, never opened here: a sandboxed page can't run a PDF viewer anyway.
+  if (type === "application/pdf") headers["content-disposition"] = "attachment";
 
   const range = req.headers.get("range")?.match(/bytes=(\d*)-(\d*)/);
   if (range) {

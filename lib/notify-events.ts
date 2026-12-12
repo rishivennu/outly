@@ -9,6 +9,7 @@ import { notify } from "./retention/notices";
 import { crossed, milestoneLabel } from "./notify-core";
 import { dayStamp } from "./alerts-core";
 import { commentCapable } from "./inbox-state";
+import { fbCommentsUsable } from "./social/keys";
 
 /*
  * 1118: the notices that came with the notification settings. Each one is raised only where the server has
@@ -164,11 +165,12 @@ export function noticeNewComment(
   c: { accountId: string; platform: string; commentId: string; replyTo: string; mediaId: string; targetId: string; postTitle: string | null; from: string; text: string },
   now = new Date(),
 ) {
-  // Phase 2: only where Inbox can show the comment it links to. Facebook's API has no comment listing in Outlly,
-  // so a Facebook comment notice would open on nothing.
-  if (!commentCapable(c.platform)) return Promise.resolve(null);
+  // Phase 2: only where Inbox can show the comment it links to. R1462: Facebook only while its comments are open
+  // (fbCommentsUsable), or the notice would open on nothing.
+  if (!commentCapable(c.platform) && c.platform !== "facebook") return Promise.resolve(null);
   return quiet(
     (async () => {
+      if (c.platform === "facebook" && !(await fbCommentsUsable(userId))) return;
       const base = `cm:${c.accountId}:${c.mediaId}:`;
       // Once per comment, ever: a late retry from Meta must not bring an old notice back as new.
       if (await db.notice.findUnique({ where: { key: base + c.commentId }, select: { id: true } })) return;

@@ -8,6 +8,7 @@ import { accountForTarget, connectedAccounts, ownedPost } from "../services";
 import { requestScope } from "../profiles";
 import { publisherForAccount } from "../social/registry";
 import { assertPlatformsOpen } from "../social/switch";
+import { assertDocumentsOpen } from "../release3";
 import { CONFLICT_WINDOW_MS, SAME_TEXT_WINDOW_MS, conflictMessage, sameTextClashes, sameTextMessage, scheduleConflicts, type ScheduleConflict } from "./conflicts";
 import { PUBLISH_CAPS, capIssue, copyLimitIssues, mediaLimitIssues, overMovingCap, type LimitIssue, type TargetCopy } from "./limits";
 
@@ -24,7 +25,7 @@ export interface GuardResult {
   warnings: GuardIssue[];
 }
 
-type MediaFacts = Pick<Media, "mimeType" | "size" | "duration" | "width" | "height">;
+type MediaFacts = Pick<Media, "mimeType" | "size" | "duration" | "width" | "height" | "pages">;
 export interface BookingTarget extends TargetCopy {
   account: SocialAccount | null;
 }
@@ -144,7 +145,7 @@ export async function checkPostSchedule(userId: string, postId: string, at: Date
     const pick = <K extends keyof TargetCopy>(k: K) => (edit[k] !== undefined ? edit[k] : (t as unknown as TargetCopy)[k]);
     const account = accountForTarget(t, accounts.all, scope);
     if (!account || account.status !== "connected") early.push({ code: "not_connected", message: `${t.platform === "x" ? "X" : t.platform[0].toUpperCase() + t.platform.slice(1)} needs you to reconnect first.`, platform: t.platform as Platform });
-    return { platform: t.platform as Platform, title: pick("title"), caption: pick("caption"), description: pick("description"), hashtags: pick("hashtags"), firstComment: pick("firstComment"), account };
+    return { platform: t.platform as Platform, title: pick("title"), caption: pick("caption"), description: pick("description"), hashtags: pick("hashtags"), firstComment: pick("firstComment"), thread: pick("thread"), account };
   });
   const format: PostFormat = isPostFormat(post.format) ? post.format : "video";
   const r = await bookingIssues({ userId, postId: post.id, mediaId: post.mediaId, media: post.media, format, slides: post.items.map((i) => i.media), at, targets });
@@ -160,11 +161,12 @@ export async function assertPostSendable(userId: string, postId: string) {
   const post = await ownedPost(userId, postId);
   const format: PostFormat = isPostFormat(post.format) ? post.format : "video";
   if (format === "video") return;
+  if (format === "document") await assertDocumentsOpen(); // R1445
   const slides = post.items.length ? post.items.map((i) => i.media) : post.media ? [post.media] : [];
   for (const t of post.targets) {
     if (t.platformStatus === "published" || !isPlatform(t.platform)) continue;
     const copy = t as unknown as TargetCopy;
-    const limits = [...copyLimitIssues({ platform: t.platform, title: copy.title, caption: copy.caption, description: copy.description, hashtags: copy.hashtags, firstComment: copy.firstComment }, format), ...mediaLimitIssues(t.platform, formatIssues(t.platform, format, slides))];
+    const limits = [...copyLimitIssues({ platform: t.platform, title: copy.title, caption: copy.caption, description: copy.description, hashtags: copy.hashtags, firstComment: copy.firstComment, thread: copy.thread }, format), ...mediaLimitIssues(t.platform, formatIssues(t.platform, format, slides))];
     if (limits[0]) throw new HttpError(422, limits[0].message, "platform_limit", { platform: limits[0].platform });
   }
 }
@@ -174,5 +176,7 @@ export async function assertPostSchedulable(userId: string, postId: string, at: 
   // R1426/R1427: after the ownership check inside checkPostSchedule, before the PATCH writes a new time.
   const open = await db.postTarget.findMany({ where: { postId, platformStatus: { not: "published" } }, select: { platform: true } });
   await assertPlatformsOpen(userId, open.map((t) => t.platform));
+  // R1445: a LinkedIn document is booked only while document posts are open.
+  if ((await db.post.findUnique({ where: { id: postId }, select: { format: true } }))?.format === "document") await assertDocumentsOpen();
   throwGuard(r);
 }

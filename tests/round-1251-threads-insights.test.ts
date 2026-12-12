@@ -111,7 +111,7 @@ describe("1251 Threads joins the per-post readers", () => {
     expect(SYNCABLE).toContain("threads");
     expect(src("lib/posts/reconcile.ts")).toContain('["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky"]');
     const post = src("lib/insights/post.ts");
-    expect(post).toContain('const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x"];'); // R1432
+    expect(post).toContain('const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x", "linkedin"];'); // R1432; R1463 LinkedIn (behind its switch)
     expect(post).toContain("metric=views,likes,replies,reposts,quotes,shares");
   });
   test("the OAuth request asks for threads_manage_insights (1252 added the two reply scopes; nothing Outlly does not use)", () => {

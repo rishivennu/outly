@@ -1,6 +1,7 @@
-import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
-import { newState } from "./oauth";
-import { creds, dmsOn } from "./keys";
+import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type CommentTarget, type ConnectOptions, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { formPost, newState } from "./oauth";
+import { creds, dmsOn, fbCommentsOn } from "./keys";
+import { collectPages, COMMENT_PAGES, type PageCaps } from "./paging";
 
 // Facebook Page Reels: video_reels start -> rupload with a hosted file_url -> video_reels finish (PUBLISHED) -> poll status.
 // We connect the creator's first Page; its token is derived from a long-lived user token, so it doesn't expire.
@@ -10,9 +11,53 @@ const FB_BASE_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts
 /** pages_messaging + pages_manage_metadata (1031): read and answer the Page's Messenger conversations, and subscribe the Page to our webhook. */
 export const FB_DM_SCOPES = "pages_messaging,pages_manage_metadata";
 
+/**
+ * R1462: read the comments people leave on the Page's posts (pages_read_user_content) and answer, hide or delete them
+ * (pages_manage_engagement). Asked for only while the admin switch is on, or for a super admin (see fbCommentsOn).
+ */
+export const FB_COMMENT_SCOPES = "pages_read_user_content,pages_manage_engagement";
+
 export const FACEBOOK_SCOPES = `${FB_BASE_SCOPES},${FB_DM_SCOPES}`;
-/** Left without the messaging pair when the admin switches DMs off (1031f). */
-export const facebookScopes = (dms: boolean) => (dms ? FACEBOOK_SCOPES : FB_BASE_SCOPES);
+/** Left without the messaging pair when the admin switches DMs off (1031f); the comment pair only when asked (R1462). */
+export const facebookScopes = (dms: boolean, comments = false) => [FB_BASE_SCOPES, ...(dms ? [FB_DM_SCOPES] : []), ...(comments ? [FB_COMMENT_SCOPES] : [])].join(",");
+
+/** R1462: one Page comment as Graph returns it (comments edge, with its own replies one level down). */
+export type FbComment = { id: string; message?: string; from?: { id?: string; name?: string }; created_time?: string; like_count?: number; is_hidden?: boolean; comments?: { data?: FbComment[] } };
+export const FB_COMMENT_FIELDS = "id,message,from{id,name},created_time,like_count,is_hidden,comments.limit(25){id,message,from{id,name},created_time,like_count,is_hidden}";
+export const fbComment = (c: FbComment, parentId: string | null = null): PlatformComment => ({
+  id: c.id,
+  text: c.message ?? "",
+  // Without pages_read_user_content Graph leaves `from` out for people; never invent a name.
+  authorName: c.from?.name?.trim() || "Someone on Facebook",
+  createdAt: c.created_time ?? new Date().toISOString(),
+  likeCount: c.like_count,
+  parentId,
+  ...(c.is_hidden ? { hidden: true } : {}),
+});
+
+/** R1462: the top-level comment a reply sits under (the comment itself when it is top-level, or when Graph won't say). */
+export async function facebookTopComment(commentId: string, token: string): Promise<string> {
+  try {
+    const r = await fetch(`${GRAPH}/${encodeURIComponent(commentId)}?fields=parent{id}&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(8_000), cache: "no-store" });
+    if (!r.ok) return commentId;
+    return ((await r.json()) as { parent?: { id?: string } }).parent?.id || commentId;
+  } catch {
+    return commentId;
+  }
+}
+
+/** R1462: every top-level comment on one Page post (newest first), each with its replies. Follows Graph's cursor. */
+export async function facebookComments(postId: string, token: string, caps: PageCaps = COMMENT_PAGES.facebook): Promise<PlatformComment[]> {
+  const q = new URLSearchParams({ fields: FB_COMMENT_FIELDS, filter: "toplevel", order: "reverse_chronological", limit: "50", access_token: token });
+  const base = `${GRAPH}/${encodeURIComponent(postId)}/comments?${q}`;
+  const { items } = await collectPages<FbComment>(async (after) => {
+    const r = await fetch(after ? `${base}&after=${encodeURIComponent(after)}` : base, { signal: AbortSignal.timeout(12_000), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "facebook comments");
+    const j = (await r.json()) as { data?: FbComment[]; paging?: { next?: string; cursors?: { after?: string } } };
+    return { items: j.data ?? [], next: (j.paging?.next && j.paging.cursors?.after) || null };
+  }, caps);
+  return items.map((c) => ({ ...fbComment(c), replies: (c.comments?.data ?? []).map((x) => fbComment(x, c.id)) }));
+}
 
 type FbPage = { id: string; name: string; access_token: string; picture?: { data?: { url?: string } } };
 
@@ -56,7 +101,7 @@ export class FacebookPublisher implements SocialPublisher {
     const state = newState();
     const u = new URL(`https://www.facebook.com/${V}/dialog/oauth`);
     // 1095: reauthenticate makes Facebook ask for the login again instead of continuing as whoever is signed in.
-    u.search = new URLSearchParams({ client_id: creds("facebook").clientId, redirect_uri: redirectUri, state, response_type: "code", scope: facebookScopes(dmsOn("facebook")), ...(opts.fresh ? { auth_type: "reauthenticate" } : {}) }).toString();
+    u.search = new URLSearchParams({ client_id: creds("facebook").clientId, redirect_uri: redirectUri, state, response_type: "code", scope: facebookScopes(dmsOn("facebook"), fbCommentsOn() || !!opts.comments), ...(opts.fresh ? { auth_type: "reauthenticate" } : {}) }).toString();
     return { url: u.toString(), state };
   }
 
@@ -237,6 +282,23 @@ export class FacebookPublisher implements SocialPublisher {
       return { state: "published", platformPostId: videoId, url };
     }
     return { state: "processing", ref: videoId };
+  }
+
+  /** R1462: the comments on a Page post or Reel. The inbox only asks while fbCommentsUsable says so. */
+  async listComments(target: CommentTarget, account: AccountContext): Promise<PlatformComment[]> {
+    return facebookComments(target.platformPostId, account.accessToken);
+  }
+
+  /**
+   * R1462: the Page answers a comment (POST /{comment}/comments, pages_manage_engagement). Page comments nest one
+   * level only, so an answer to a reply is posted under that reply's top-level comment, as Facebook itself does.
+   */
+  async replyToComment(account: AccountContext, commentId: string, text: string): Promise<PlatformComment> {
+    const top = await facebookTopComment(commentId, account.accessToken);
+    const r = await formPost(`${GRAPH}/${encodeURIComponent(top)}/comments`, { message: text, access_token: account.accessToken });
+    if (!r.ok) throw await httpFailure(r, "facebook comment reply");
+    const { id } = (await r.json()) as { id: string };
+    return { id, text, authorName: account.username, createdAt: new Date().toISOString(), parentId: top };
   }
 
   /** 1083: the creator's cover on a live Reel: POST /{video-id}/thumbnails with the image and is_preferred. */

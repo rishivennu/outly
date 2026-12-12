@@ -207,7 +207,7 @@ describe("1114 review fixes", () => {
     const s = src("components/shell/UserContext.tsx");
     expect(s).toMatch(/typeof window !== "undefined" && claimFor\(userKey\(user\)\)\) \{\s*forgetCached\(\);\s*coolPages\(\);\s*forgetVisits\(\);/);
     // perf A2: cookies() is read once, alongside the shared settings
-    expect(src("app/(studio)/layout.tsx")).toContain("view: jar.get(ACCT_COOKIE)?.value ?? null");
+    expect(src("app/(studio)/layout.tsx")).toContain("(jar.get(ACCT_COOKIE)?.value ?? null)"); // R1459: null while viewing as
     expect(src("components/shell/WarmUp.tsx")).not.toContain("claimFor(");
   });
   test("a new account's numbers never move on from the last one's", () => {

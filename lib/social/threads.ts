@@ -177,6 +177,16 @@ export class ThreadsPublisher implements SocialPublisher {
     return { id: await this.textReply(account, postId, text, "threads first reply") };
   }
 
+  /** R1446: a thread part whose answer was lost may be up already: the creator's own reply with the same words under the part before it. */
+  async findReply(account: AccountContext, replyToId: string, text: string) {
+    const q = new URLSearchParams({ fields: "id,text,username", access_token: account.accessToken });
+    const r = await fetch(`${GRAPH}/${replyToId}/replies?${q}`);
+    if (!r.ok) throw await httpFailure(r, "threads replies lookup");
+    const j = (await r.json()) as { data?: { id: string; text?: string; username?: string }[] };
+    const me = (account.username ?? "").replace(/^@/, "").toLowerCase();
+    return (j.data ?? []).find((x) => sameText(text, x.text) && (!me || (x.username ?? "").toLowerCase() === me))?.id ?? null;
+  }
+
   private async textReply(account: AccountContext, replyToId: string, text: string, what: string) {
     const c = await formPost(`${GRAPH}/${account.platformUserId}/threads`, { media_type: "TEXT", text, reply_to_id: replyToId, access_token: account.accessToken });
     if (!c.ok) throw await httpFailure(c, `${what} container`);

@@ -1,6 +1,8 @@
 import type { Media, Post, PostMedia, PostTarget } from "@prisma/client";
 import { PLATFORMS, type Platform, type PostStatus } from "./domain";
 import { viewOptions } from "./target-options";
+import { parseThread } from "./thread-parts";
+import { isPdfMime } from "./formats";
 
 /*
  * R1424: the shapes the public API and the webhooks send. Pure and stable on purpose: they are a contract with code
@@ -21,6 +23,8 @@ export function apiTarget(t: PostTarget) {
     description: t.description,
     hashtags: t.hashtags,
     firstComment: t.firstComment,
+    /** R1446: Threads: the replies after the first reply ([] for none). */
+    thread: parseThread(t.thread),
     /** R1438: the choices that differ from the platform's defaults ({} when none), null for a platform without options. */
     options: viewOptions(t.platform, t.options),
     url: t.platformUrl,
@@ -57,13 +61,15 @@ export function apiMedia(m: Media) {
   return {
     id: m.id,
     name: m.originalFilename,
-    kind: m.mimeType.startsWith("image/") ? ("image" as const) : ("video" as const),
+    kind: m.mimeType.startsWith("image/") ? ("image" as const) : isPdfMime(m.mimeType) ? ("document" as const) : ("video" as const),
     mimeType: m.mimeType,
     bytes: Number(m.sizeBytes ?? m.size),
     status: m.status === "uploaded" ? "ready" : m.status,
     duration: m.duration,
     width: m.width,
     height: m.height,
+    /** R1445: pages in a PDF; null for a photo or a video. */
+    pages: m.pages,
     createdAt: m.createdAt.toISOString(),
     inTrash: m.deletedAt != null,
   };

@@ -2,6 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import { cookies, headers } from "next/headers";
 import { db } from "../db";
+import { viewingNow } from "../view-as-guard";
 import { touchActivity } from "../activity";
 import { touchPresence } from "../presence";
 import { currentSessionId } from "../auth";
@@ -122,7 +123,9 @@ export async function recordEvents(userId: string, events: EventInput[], p: Plac
  */
 export function track(name: EventName, userId: string, meta?: unknown, o: { key?: string | null } = {}): void {
   const placement = requestPlacement();
+  const viewing = viewingNow(); // R1459: an admin viewing as this person is not them being active
   later(async () => {
+    if (await viewing) return;
     const p = await placement;
     // Sign-in sets the session cookie in this very response, so the caller hands the new sid over (o.key).
     const withKey = o.key !== undefined ? { ...(p ?? { client: SERVER, installId: null }), key: o.key ?? null } : p;

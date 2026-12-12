@@ -13,6 +13,9 @@ import { WSP_COOKIE, narrowScope } from "./workspaces-core";
 import { deviceLabel, ipPlace, placeLabel } from "./geo";
 import { NATIVE_CLIENT_HEADER, parseNativeClient } from "./native-client";
 import { apiPrincipal } from "./api-principal";
+import { VIEW_AS_COOKIE } from "./view-as-core";
+import { markViewing } from "./view-as-guard";
+import type { ViewAs } from "./view-as";
 export { SESSION_COOKIE };
 const secret = new TextEncoder().encode(env.AUTH_SECRET);
 const MAX_AGE = 60 * 60 * 24 * 14; // 14 days
@@ -176,6 +179,17 @@ const USER_SELECT = { id: true, name: true, email: true, avatar: true, timezone:
  * scoped by user.id just works; `actor` is the real person signed in and `role` what they may do.
  */
 const cookieUser = cache(async () => {
+  // R1459: an admin viewing as a creator (Admin, Users) is that creator here, read only: no workspace, no member role.
+  // Only while the same admin is still signed in and allowed (lib/view-as.ts); a stale cookie is ignored here and
+  // every write is refused while it is set (middleware, lib/http route()).
+  if ((await cookies()).get(VIEW_AS_COOKIE)?.value) {
+    const va = await (await import("./view-as")).viewAsClaims();
+    if (va) {
+      markViewing(va.exp);
+      const t = await db.user.findUnique({ where: { id: va.userId }, select: USER_SELECT });
+      if (t) return inWorkspace({ ...t, joinedAt: t.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope, viewAs: { adminId: va.adminId, adminName: va.admin.name, adminLogin: va.admin.login, exp: va.exp } as ViewAs | null }, undefined);
+    }
+  }
   const claims = await readSessionClaims();
   if (!claims) return null;
   const id = claims.id;
@@ -191,10 +205,10 @@ const cookieUser = cache(async () => {
     const seat = await db.teamMember.findFirst({ where: { ownerId: ws, userId: id, status: "active" }, select: { role: true, accountIds: true, owner: { select: USER_SELECT } } });
     if (seat && (TEAM_ROLES as readonly string[]).includes(seat.role))
       // uiPrefs stay the real person's (R1291): the dock is their pick, not the workspace owner's.
-      return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds) }, picked);
+      return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds), viewAs: null as ViewAs | null }, picked);
   }
   // scope (1037): the accounts this person may work on in this workspace; null = all of them (always for the owner)
-  return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope }, picked);
+  return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope, viewAs: null as ViewAs | null }, picked);
 });
 
 /** R1424: an /api/v1 request acts as its API key's person (lib/api-principal.ts) and never reads a cookie. */
@@ -207,10 +221,10 @@ export const getCurrentUser = async (): Promise<SessionUser | null> => apiPrinci
 export async function apiKeyUser(userId: string, ownerId: string): Promise<SessionUser | null> {
   const me = await db.user.findUnique({ where: { id: userId }, select: USER_SELECT });
   if (!me) return null;
-  if (ownerId === userId) return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope }, undefined);
+  if (ownerId === userId) return inWorkspace({ ...me, joinedAt: me.createdAt, actor: null as Actor | null, role: "owner" as WorkspaceRole, scope: null as Scope, viewAs: null as ViewAs | null }, undefined);
   const seat = await db.teamMember.findFirst({ where: { ownerId, userId, status: "active" }, select: { role: true, accountIds: true, owner: { select: USER_SELECT } } });
   if (!seat || !(TEAM_ROLES as readonly string[]).includes(seat.role)) return null;
-  return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds) }, undefined);
+  return inWorkspace({ ...seat.owner, uiPrefs: me.uiPrefs, joinedAt: me.createdAt, actor: { id: me.id, name: me.name, email: me.email } as Actor | null, role: seat.role as WorkspaceRole, scope: parseScope(seat.accountIds), viewAs: null as ViewAs | null }, undefined);
 }
 
 /**

@@ -44,7 +44,8 @@ export interface NoticeInput {
     | "agent_failed"
     | "agent_escalation"
     | "agent_stopped"
-    | "agent_needs_info";
+    | "agent_needs_info"
+    | "recycle"; // R1447: a repeat could not be booked and its rule paused
   tone: "danger" | "warn" | "info";
   title: string;
   body: string;

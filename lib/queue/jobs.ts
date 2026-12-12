@@ -13,6 +13,7 @@ export const JOBS = {
   SET_COVER: "SET_COVER",
   CLIP_RENDER: "CLIP_RENDER",
   WEBHOOK_DELIVER: "WEBHOOK_DELIVER",
+  THREAD_PART: "THREAD_PART",
 } as const;
 export type JobName = keyof typeof JOBS;
 
@@ -30,6 +31,8 @@ export interface JobPayloads {
   CLIP_RENDER: { clipId: string };
   /** R1424: send one outgoing webhook delivery (lib/webhooks.ts). */
   WEBHOOK_DELIVER: { deliveryId: string };
+  /** R1446: send one reply of a Threads thread (lib/posts/thread-chain.ts). The platform puts it on the Threads queue. */
+  THREAD_PART: { targetId: string; platform: Platform; position: number; attempt?: number };
 }
 
 /** Queue topology: one queue per platform so a slow YouTube upload never blocks an X post. */

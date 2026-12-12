@@ -5,10 +5,10 @@ import { inScope, type Scope } from "./profiles-core";
 import { db } from "./db";
 import { HttpError } from "./http";
 import { liveAccount } from "./live/account";
-import { instagramThreads, threadsThreads, youtubeThreads, type AccountThread } from "./live/comments";
+import { facebookThreads, instagramThreads, threadsThreads, youtubeThreads, type AccountThread } from "./live/comments";
 import { isPlatform, type ErrorCode, type Platform } from "./domain";
 import { isPracticeAccount, publisherForAccount } from "./social/registry";
-import { credentialPlatformUsable } from "./social/keys";
+import { credentialPlatformUsable, fbCommentsUsable } from "./social/keys";
 import { asPublisherError, type AccountContext, type PlatformComment, type SocialPublisher } from "./social/types";
 import { mediaView } from "./services";
 import { youtubeEmbed, type CommentMedia } from "./inbox-media";
@@ -26,6 +26,18 @@ export function parseAccountTarget(id: string) {
 }
 
 export const COMMENT_CACHE_MS = 60_000;
+
+/**
+ * R1462: Facebook comments are read only while the switch is on (or for a super admin's studio). Practice Pages always
+ * show their sample comments, as before. Everything else is unchanged.
+ */
+export const fbReadable = (platform: string, practice: boolean, fbOk: boolean) => platform !== "facebook" || practice || fbOk;
+
+/** R1462: a Page connected before the comment permissions were asked for. Plain words instead of Graph's. */
+export const FB_COMMENTS_HINT = "Facebook isn't letting Outlly read this Page's comments. Reconnect Facebook in Accounts and allow everything it asks for.";
+function fbProblemHint(platform: Platform, code: ErrorCode) {
+  return platform === "facebook" && (code === "FORBIDDEN" || code === "AUTH_EXPIRED") ? { hint: FB_COMMENTS_HINT } : {};
+}
 
 export interface InboxComment extends PlatformComment {
   targetId: string;
@@ -168,6 +180,7 @@ async function targetMedia(l: LoadedTarget): Promise<CommentMedia | null> {
 }
 
 function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMedia | null = null): InboxComment[] {
+  // Only called for a target whose comments were read, so replying is on wherever the publisher has the call.
   const decorate = (c: PlatformComment): InboxComment => ({
     ...c,
     practice: c.practice ?? l.target.practice,
@@ -190,13 +203,13 @@ function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMed
  * never as an empty thread: a real account must never be shown invented comments.
  */
 export async function inbox(userId: string, platform?: Platform, scope: Scope = null) {
-  const [{ targets, problems }, mod] = await Promise.all([publishedTargets(userId, platform, scope), loadModeration(userId)]);
+  const [{ targets, problems }, mod, fbOk] = await Promise.all([publishedTargets(userId, platform, scope), loadModeration(userId), fbCommentsUsable(userId)]);
   const comments: InboxComment[] = [];
   const errors = [...problems];
   // Fetch every destination at once; results are folded back in the original order.
   const results = await Promise.allSettled(
     targets.map((l) =>
-      l.publisher.listComments
+      l.publisher.listComments && fbReadable(l.target.platform, l.target.practice, fbOk)
         ? cachedComments(l.target.id, () =>
             l.publisher.listComments!({ platformPostId: l.target.platformPostId, practice: l.target.practice, held: mod.hiddenOn.has(l.target.accountId) }, l.account).then(async (c) => {
               await meterXReads(userId, l.target.platform, c.length, l.target.practice); // R1331: only on a cache miss, so a real X read
@@ -208,23 +221,30 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   );
   // Sign media only for posts that have something to show; a missing file just means no preview.
   const media = await Promise.all(results.map((r, i) => (r.status === "fulfilled" && r.value?.length ? targetMedia(targets[i]).catch(() => null) : null)));
+  // R1446: a Threads thread's own parts after the first reply are the creator's post, not comments to answer.
+  const threaded = targets.filter((l) => l.target.platform === "threads").map((l) => l.target.id);
+  const ours = new Set(threaded.length ? (await db.postTargetPart.findMany({ where: { targetId: { in: threaded }, position: { gte: 1 }, platformPostId: { not: null } }, select: { platformPostId: true } })).map((x) => x.platformPostId!) : []);
+  const notOurs = (list: PlatformComment[]) => (ours.size ? list.filter((c) => !ours.has(c.id)).map((c) => (c.replies ? { ...c, replies: c.replies.filter((x) => !ours.has(x.id)) } : c)) : list);
   results.forEach((r, i) => {
     const l = targets[i];
     if (r.status === "fulfilled") {
       // Phase 2: a platform whose API has no comment listing (Facebook) is simply not shown, never reported as broken.
-      if (r.value !== null) comments.push(...flatten(l, r.value, media[i]));
+      if (r.value !== null) comments.push(...flatten(l, notOurs(r.value), media[i]));
     } else {
       const pe = asPublisherError(r.reason);
-      errors.push({ targetId: l.target.id, platform: l.target.platform, postTitle: l.target.postTitle, code: pe.code, detail: pe.technical ?? pe.message });
+      errors.push({ targetId: l.target.id, platform: l.target.platform, postTitle: l.target.postTitle, code: pe.code, detail: pe.technical ?? pe.message, ...fbProblemHint(l.target.platform, pe.code) });
     }
   });
   // Then everything else on the creator's own accounts: comments on posts made outside Outlly.
   const skip = new Set(targets.map((l) => l.target.platformPostId));
-  const own = await accountComments(userId, skip, platform, scope, mod.hiddenOn);
-  comments.push(...own.comments);
+  const own = await accountComments(userId, skip, platform, scope, mod.hiddenOn, fbOk);
+  // R1462: a post can come back under another id than the one Outlly stored (a Facebook Reel's Page post vs its
+  // video), so a comment already shown under its Outlly post is not shown again under "a post on your Page".
+  const shown = new Set(comments.map((c) => stateKey(c.accountId, c.id)));
+  comments.push(...own.comments.filter((c) => !shown.has(stateKey(c.accountId, c.id))));
   errors.push(...own.errors);
   comments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  const [states, platforms] = await Promise.all([loadCommentStates(userId, comments.map((c) => c.accountId)), commentPlatforms(userId, scope)]);
+  const [states, platforms] = await Promise.all([loadCommentStates(userId, comments.map((c) => c.accountId)), commentPlatforms(userId, scope, fbOk)]);
   for (const c of comments) Object.assign(c, states.get(stateKey(c.accountId, c.id)) ?? NO_STATE);
   for (const c of comments) if (!platforms.includes(c.platform)) platforms.push(c.platform);
   return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms };
@@ -239,10 +259,10 @@ export function applyModeration(comments: InboxComment[], marks: Map<string, Mod
 }
 
 /** Phase 2: the filter chips. Connected accounts on a platform whose API lists comments, whatever filter is on. */
-async function commentPlatforms(userId: string, scope: Scope = null): Promise<Platform[]> {
+async function commentPlatforms(userId: string, scope: Scope = null, fbOk = false): Promise<Platform[]> {
   const accts = await db.socialAccount.findMany({ where: { userId, status: "connected", ...(scope ? { id: { in: scope } } : {}) }, select: { platform: true } });
   const out: Platform[] = [];
-  for (const a of accts) if (isPlatform(a.platform) && commentCapable(a.platform) && !out.includes(a.platform)) out.push(a.platform);
+  for (const a of accts) if (isPlatform(a.platform) && (commentCapable(a.platform) || (a.platform === "facebook" && fbOk)) && !out.includes(a.platform)) out.push(a.platform);
   return out;
 }
 
@@ -253,9 +273,10 @@ const OWN_LOADERS: Partial<Record<Platform, (a: AccountContext, skip: Set<string
   instagram: instagramThreads,
   youtube: youtubeThreads,
   threads: threadsThreads,
+  facebook: facebookThreads,
 };
 
-async function accountComments(userId: string, skip: Set<string>, platform?: Platform, scope: Scope = null, hiddenOn: Set<string> = new Set()) {
+async function accountComments(userId: string, skip: Set<string>, platform?: Platform, scope: Scope = null, hiddenOn: Set<string> = new Set(), fbOk = false) {
   const accts = await db.socialAccount.findMany({ where: { userId, status: "connected", ...(platform ? { platform } : {}), ...(scope ? { id: { in: scope } } : {}) } });
   const comments: InboxComment[] = [];
   const errors: InboxProblem[] = [];
@@ -264,7 +285,7 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
     accts.map(async (a) => {
       if (!isPlatform(a.platform) || isPracticeAccount(a)) return;
       const load = OWN_LOADERS[a.platform];
-      if (!load) return;
+      if (!load || !fbReadable(a.platform, false, fbOk)) return;
       const p = a.platform;
       try {
         const ctx = await liveAccount(a);
@@ -292,11 +313,17 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
         }
       } catch (e) {
         const pe = asPublisherError(e);
-        errors.push({ targetId: `a:${a.id}`, platform: p, postTitle: null, code: pe.code, detail: pe.technical ?? pe.message });
+        errors.push({ targetId: `a:${a.id}`, platform: p, postTitle: null, code: pe.code, detail: pe.technical ?? pe.message, ...fbProblemHint(p, pe.code) });
       }
     }),
   );
   return { comments, errors, threads };
+}
+
+/** R1462: a real Facebook Page while comments are switched off: refused with the same words everywhere. */
+async function fbOpen(userId: string, platform: string, acct: { platformUserId: string }) {
+  if (platform !== "facebook" || isPracticeAccount(acct) || (await fbCommentsUsable(userId))) return;
+  throw new HttpError(409, "Facebook comments aren't open in Outlly yet. Answer this one on Facebook.", "FORBIDDEN");
 }
 
 /** scope (1037): a member limited to some accounts gets the same 404 for any other account as for a missing one. */
@@ -306,6 +333,7 @@ export async function replyToComment(userId: string, targetId: string, commentId
     const acct = await db.socialAccount.findFirst({ where: { id: own.accountId, userId } });
     if (!acct || !isPlatform(acct.platform) || !inScope(scope, acct.id)) throw new HttpError(404, "We couldn't find that account.");
     if (acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+    await fbOpen(userId, acct.platform, acct);
     const publisher = publisherForAccount(acct.platform, acct);
     if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");
     const reply = await publisher.replyToComment(await liveAccount(acct), commentId, text);
@@ -316,6 +344,7 @@ export async function replyToComment(userId: string, targetId: string, commentId
   if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  await fbOpen(userId, t.platform, acct);
   const publisher = publisherForAccount(t.platform, acct);
   if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");
   const reply = await publisher.replyToComment(await liveAccount(acct), commentId, text);
@@ -347,6 +376,7 @@ async function targetAccount(userId: string, targetId: string, scope: Scope) {
  */
 export async function moderateComment(userId: string, targetId: string, commentId: string, action: ModAction, scope: Scope = null) {
   const { acct, platform } = await targetAccount(userId, targetId, scope);
+  await fbOpen(userId, platform, acct);
   if (!canModerate(platform, action)) throw new HttpError(409, moderationUnavailable(platform, action), "FORBIDDEN");
   const practice = isPracticeAccount(acct);
   try {

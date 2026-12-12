@@ -96,15 +96,15 @@ describe("R1199 wiring", () => {
 
   test("the admin route saves the switch for Instagram only and logs it", () => {
     expect(admin).toContain("insights: z.boolean().optional(),");
-    expect(admin).toContain('const storeInsights = b.platform === "instagram" && b.insights !== undefined;');
-    expect(admin).toContain('`, insights ${b.insights ? "on" : "off"}`');
+    expect(admin).toContain('const storeInsights = (b.platform === "instagram" || b.platform === "linkedin") && b.insights !== undefined;'); // R1463: LinkedIn post numbers share the field
+    expect(admin).toContain('`, ${b.platform === "linkedin" ? "post numbers" : "insights"} ${b.insights ? "on" : "off"}`'); // R1463
   });
 
   test("the Instagram card has the switch, off by default, and the scopes line follows it", () => {
     expect(form).toContain("Ask creators for Instagram insights");
     expect(form).toContain("useState(saved.insights === true)");
     expect(form).toContain('describedBy="instagram-insights-hint"');
-    expect(form).toContain("...(ig ? { insights } : {})");
+    expect(form).toContain("...(ig || li ? { insights } : {})"); // R1463
     expect(form).toContain("`${baseScopes}, instagram_business_manage_insights`");
   });
 });

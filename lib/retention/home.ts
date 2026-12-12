@@ -43,7 +43,7 @@ export async function homeRetention(u: { id: string; postingGoal: number; timezo
   const recyclePosts = picks.length ? await db.post.findMany({ where: { id: { in: picks.map((p) => p.id) }, userId: u.id }, include: { targets: true, media: true } }) : [];
   const views = new Map(picks.map((p) => [p.id, p]));
   const recycle = (await Promise.all(recyclePosts.map(postView)))
-    .map((p) => ({ id: p.id, title: label(p), thumb: p.media?.thumbnailUrl ?? null, words: p.format === "text" ? postText(p) : null, views: views.get(p.id)?.views ?? 0, publishedAt: views.get(p.id)?.publishedAt?.toISOString() ?? null, platforms: p.targets.map((t) => t.platform) }))
+    .map((p) => ({ id: p.id, title: label(p), thumb: p.media?.thumbnailUrl ?? null, words: p.format === "text" ? postText(p) : null, doc: p.format === "document", views: views.get(p.id)?.views ?? 0, publishedAt: views.get(p.id)?.publishedAt?.toISOString() ?? null, platforms: p.targets.map((t) => t.platform) }))
     .sort((a, b) => b.views - a.views);
 
   const steps = nextSteps({

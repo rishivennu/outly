@@ -1,4 +1,5 @@
 import { charactersOver, countNote, FIRST_COMMENT_LIMIT, firstCommentLabel, PLATFORM_META, platformLength, supportsFirstComment, type Platform } from "../domain";
+import { supportsThread, threadIssues, threadRest } from "../thread-parts";
 import { composedCopy, mediaCaptionLimit } from "../client/checks";
 import { BSKY_MAX_BYTES, utf8Length } from "../social/bluesky-text";
 import { takesCaption, type PostFormat } from "../formats";
@@ -38,6 +39,8 @@ export interface TargetCopy {
   description?: string | null;
   hashtags?: string | null;
   firstComment?: string | null;
+  /** R1446: Threads: the parts after the first reply, as stored (JSON text) or as a client holds them. */
+  thread?: string | string[] | null;
 }
 
 const issue = (platform: Platform, message: string): LimitIssue => ({ code: "platform_limit", platform, message });
@@ -53,6 +56,8 @@ export function copyLimitIssues(t: TargetCopy, format: PostFormat = "video"): Li
     out.push(issue(t.platform, `The ${meta.name} title is ${charactersOver((t.title ?? "").length - meta.titleLimit)} its ${meta.titleLimit} character limit.`));
   // R1425: a text post is its words, so a place with none would get an empty post (the platforms refuse those).
   if (format === "text" && !(t.caption ?? "").trim()) out.push(issue(t.platform, `The ${meta.name} post has no words yet. Write something for it.`));
+  // R1445: a LinkedIn document goes up with words of its own (the post above the pages).
+  if (format === "document" && !(t.caption ?? "").trim()) out.push(issue(t.platform, `The ${meta.name} post has no words yet. Write something to go with the document.`));
   if (takesCaption(format)) {
     const words = composedCopy(t.platform, { caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "" });
     const full = platformLength(t.platform, words);
@@ -69,6 +74,8 @@ export function copyLimitIssues(t: TargetCopy, format: PostFormat = "video"): Li
     const n = platformLength(t.platform, fc);
     if (n > lim) out.push(issue(t.platform, `The ${firstCommentLabel(t.platform).toLowerCase()} on ${meta.name} is ${charactersOver(n - lim)} its ${lim} character limit.${countNote(t.platform, fc)}`));
   }
+  // R1446: each part of a Threads thread is its own post, held to Threads' 500.
+  if (supportsThread(t.platform)) for (const i of threadIssues(t.platform, threadRest(t.thread), fc ? 3 : 2)) out.push(issue(t.platform, i.message));
   return out;
 }
 

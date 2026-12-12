@@ -1,7 +1,7 @@
 "use client";
 import { HoverLink as Link } from "@/components/shell/HoverLink";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard } from "lucide-react";
+import { LayoutDashboard, Link2 } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
@@ -20,7 +20,8 @@ import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";
 export function PlatformTabs({ connected }: { connected: Partial<Record<Platform, boolean>> }) {
   const path = usePathname();
   const live = useLivePlatforms();
-  const tabs = [{ href: "/analytics", label: "Overview", platform: null as Platform | null }, ...live.map((p) => ({ href: `/analytics/${p}`, label: PLATFORM_META[p].name, platform: p }))];
+  // R1458: Links (tracked short links) sits after Overview, before the platforms.
+  const tabs = [{ href: "/analytics", label: "Overview", platform: null as Platform | null }, { href: "/analytics/links", label: "Links", platform: null as Platform | null }, ...live.map((p) => ({ href: `/analytics/${p}`, label: PLATFORM_META[p].name, platform: p }))];
   const row = useEdgeFade<HTMLElement>(path);
   return (
     <nav ref={row} aria-label="Analytics views" data-route-tabs="" className="edge-fade -mx-[var(--frame-gutter)] overflow-x-auto overflow-y-hidden px-[var(--frame-gutter)] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -33,7 +34,7 @@ export function PlatformTabs({ connected }: { connected: Partial<Record<Platform
                 {/* R1288: EasyUI's shared-layout pill (springMorph), still one layoutId across Overview and every platform. */}
                 {active && <AnimatedTabIndicator layoutId="an-tab" className="gseg-pane hairline" />}
                 <span className="relative flex items-center gap-2">
-                  {t.platform ? <PlatformOrb platform={t.platform} size={22} /> : <LayoutDashboard className="h-4 w-4" aria-hidden="true" />}
+                  {t.platform ? <PlatformOrb platform={t.platform} size={22} /> : t.href === "/analytics/links" ? <Link2 className="h-4 w-4" aria-hidden="true" /> : <LayoutDashboard className="h-4 w-4" aria-hidden="true" />}
                   {t.label}
                   {t.platform && (
                     <span className={cn("h-1.5 w-1.5 rounded-full", connected[t.platform] ? "bg-success" : "bg-muted-foreground/40")} aria-label={connected[t.platform] ? "connected" : "not connected"} role="img" />

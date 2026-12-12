@@ -1,4 +1,8 @@
 import { startSweeper } from "./lib/queue/sweeper";
+import { installErrorCapture } from "./lib/errors/server";
+
+// R1460: tagged console.error lines are also saved for Admin, Errors (not under tests; ERRORS_CAPTURE=0 turns it off).
+if (process.env.NODE_ENV !== "test") installErrorCapture();
 
 // A promise nobody awaited, or a throw outside any request, would otherwise vanish without a trace.
 const tagged = globalThis as { __outllyErrHooks?: boolean };

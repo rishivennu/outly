@@ -5516,3 +5516,7 @@ html[data-contrast="more"]:not([data-app]) .mmain :is(.glass, .pulse-card, .card
   .ek-pixel, .ek-part[aria-expanded="true"] .ek-num { color: Highlight; }
 }
 /* end R1341 intelligence kiln */
+
+/* R1459: while an admin views as a creator, the amber banner (components/shell/ViewAsBanner.tsx) owns the top edge
+   and the safe area; the phone top bar sticks just under it. */
+html[data-view-as] .mtop { top: var(--va-h, 0px); padding-top: 0; }

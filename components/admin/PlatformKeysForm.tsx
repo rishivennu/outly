@@ -20,7 +20,7 @@ import { CopyRow, SecretField, type Secret, type SecretEdit } from "./Integratio
  */
 type KeyedPlatform = keyof typeof PLATFORM_SETUP;
 const KEYED = Object.keys(PLATFORM_SETUP) as KeyedPlatform[];
-type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean; autoReplies?: boolean }>;
+type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean; autoReplies?: boolean; comments?: boolean }>;
 
 /** The messaging permissions, dropped from the Scopes line when DMs are switched off (1031f). */
 const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pages_manage_metadata"];
@@ -62,15 +62,21 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
   // R1199: off unless switched on. Off still asks a signed-in super admin, so the review screencast can be recorded.
   const [insights, setInsights] = useState(saved.insights === true);
   const ig = p === "instagram";
-  const insightsChanged = ig && insights !== (saved.insights === true);
+  // R1463: LinkedIn keeps its post numbers switch in the same field, off unless switched on.
+  const li = p === "linkedin";
+  const insightsChanged = (ig || li) && insights !== (saved.insights === true);
   // R1455: keyword auto-replies, off unless switched on. Off still lets a super admin's own studio use them.
   const [autoReplies, setAutoReplies] = useState(saved.autoReplies === true);
   const autoChanged = ig && autoReplies !== (saved.autoReplies === true);
+  // R1462: Facebook Page comments in the inbox, off unless switched on. Off still lets a super admin's own studio read them.
+  const fb = p === "facebook";
+  const [comments, setComments] = useState(saved.comments === true);
+  const commentsChanged = fb && comments !== (saved.comments === true);
   const core = CORE_PLATFORMS.includes(p as never);
   const dmsChanged = !!dm && dms !== (saved.dms !== false);
-  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged || autoChanged;
+  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged || autoChanged || commentsChanged;
   const baseScopes = dm && !dms ? s.scopes.split(",").map((x) => x.trim()).filter((x) => !DM_SCOPES.includes(x)).join(", ") : s.scopes;
-  const scopes = ig && insights ? `${baseScopes}, instagram_business_manage_insights` : baseScopes;
+  const scopes = ig && insights ? `${baseScopes}, instagram_business_manage_insights` : fb && comments ? `${baseScopes}, pages_read_user_content, pages_manage_engagement` : li && insights ? `${baseScopes}, r_member_postAnalytics` : baseScopes;
   const status = platformStatus({ core, ready, idSet: !!saved.clientId, secretSet: saved.clientSecret.set });
   const idNext = !!id.trim();
   const secretNext = secret === null ? false : saved.clientSecret.set || !!secret;
@@ -82,7 +88,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
     try {
       const r = await adminApi<{ platforms: Keys; ready: Platform[] }>("/api/admin/platforms", {
         method: "PUT",
-        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig ? { insights } : {}), ...(ig ? { autoReplies } : {}) },
+        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig || li ? { insights } : {}), ...(ig ? { autoReplies } : {}), ...(fb ? { comments } : {}) },
       });
       onSaved(r.platforms, r.ready);
       setSecret(undefined);
@@ -127,7 +133,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
         <CopyRow label="Callback" value={`${base}/api/accounts/${p}/callback`} />
         {deletion && <CopyRow label="Delete and uninstall callback URL" value={deletion} />}
         {dm && (
-          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" aria-label="Direct messages setup">
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Direct messages setup">
             <p className="text-[12.5px] font-semibold text-foreground">Direct messages</p>
             <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
               <span className="min-w-0">
@@ -147,7 +153,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
           </div>
         )}
         {ig && (
-          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" aria-label="Instagram insights">
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Instagram insights">
             <p className="text-[12.5px] font-semibold text-foreground">Insights</p>
             <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
               <span className="min-w-0">
@@ -164,7 +170,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
           </div>
         )}
         {ig && (
-          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" aria-label="Keyword auto-replies">
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Keyword auto-replies">
             <p className="text-[12.5px] font-semibold text-foreground">Keyword auto-replies</p>
             <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
               <span className="min-w-0">
@@ -178,6 +184,40 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
               <Switch on={autoReplies} onChange={setAutoReplies} label="Open keyword auto-replies to paid plans" describedBy="instagram-auto-hint" />
             </label>
             {autoChanged && <p className="text-[12px] text-muted-foreground">Press Save to apply. Turning it off stops every rule from sending; the rules are kept.</p>}
+          </div>
+        )}
+        {fb && (
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Facebook comments">
+            <p className="text-[12.5px] font-semibold text-foreground">Comments</p>
+            <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium">Show Page comments in the inbox</span>
+                <span id="facebook-comments-hint" className="block text-[12px] leading-snug text-muted-foreground">
+                  {comments
+                    ? "On: creators are asked to let Outlly read and answer their Page's comments at login, and the inbox shows them. Leave this on only once Meta has approved pages_read_user_content and pages_manage_engagement."
+                    : "Off: creators are not asked, so login keeps working while Meta reviews them. A super admin signed in here is still asked, and their own studio shows Page comments, for the review recording."}
+                </span>
+              </span>
+              <Switch on={comments} onChange={setComments} label="Show Page comments in the inbox" describedBy="facebook-comments-hint" />
+            </label>
+            {commentsChanged && <p role="status" className="text-[12px] text-muted-foreground">Press Save to apply. Creators who are already connected see comments after they reconnect Facebook once.</p>}
+          </div>
+        )}
+        {li && (
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="LinkedIn post numbers">
+            <p className="text-[12.5px] font-semibold text-foreground">Post numbers</p>
+            <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium">Show LinkedIn post numbers</span>
+                <span id="linkedin-numbers-hint" className="block text-[12px] leading-snug text-muted-foreground">
+                  {insights
+                    ? "On: members are asked to share their post numbers at login, and Analytics reads impressions, reach, reactions, comments and reposts for profile and page posts. Leave this on only once LinkedIn has approved r_member_postAnalytics for your app."
+                    : "Off: members are not asked, so login keeps working while LinkedIn reviews it. A super admin's own studio still shows numbers for company page posts, which need no extra permission, to try it first."}
+                </span>
+              </span>
+              <Switch on={insights} onChange={setInsights} label="Show LinkedIn post numbers" describedBy="linkedin-numbers-hint" />
+            </label>
+            {insightsChanged && <p role="status" className="text-[12px] text-muted-foreground">Press Save to apply. Members who are already connected see numbers after they reconnect LinkedIn once; company pages need no reconnect.</p>}
           </div>
         )}
         <p className="text-[12.5px] leading-relaxed text-muted-foreground">

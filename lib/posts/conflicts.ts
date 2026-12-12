@@ -1,4 +1,5 @@
 import { copyChanged, type CopyShape } from "../collab-core";
+import { parseThread } from "../thread-parts";
 
 /** Two bookings of the same media on one account closer than this are treated as the same post twice. */
 export const CONFLICT_WINDOW_MS = 10 * 60_000;
@@ -12,7 +13,7 @@ export interface ServerDraft {
   hook: string | null;
   updatedAt: string;
   /** R1438: options = the stored column (lib/target-options.ts), compact JSON or null. */
-  targets: { platform: string; socialAccountId: string | null; title: string | null; caption: string | null; description: string | null; hashtags: string | null; firstComment: string | null; options?: string | null; enabled: boolean }[];
+  targets: { platform: string; socialAccountId: string | null; title: string | null; caption: string | null; description: string | null; hashtags: string | null; firstComment: string | null; options?: string | null; thread?: string[]; enabled: boolean }[];
 }
 
 type StoredPost = {
@@ -23,7 +24,7 @@ type StoredPost = {
   storyMeta?: string | null;
   hook: string | null;
   updatedAt: Date;
-  targets: { platform: string; socialAccountId: string | null; title: string | null; caption: string | null; description: string | null; hashtags: string | null; firstComment: string | null; options?: string | null }[];
+  targets: { platform: string; socialAccountId: string | null; title: string | null; caption: string | null; description: string | null; hashtags: string | null; firstComment: string | null; options?: string | null; thread?: string | null }[];
 };
 
 /** The stored version, as the device needs it to show "theirs" next to "yours". Every stored target is switched on. */
@@ -35,7 +36,7 @@ export function serverDraft(p: StoredPost): ServerDraft {
     ...(p.storyMeta != null ? { storyMeta: p.storyMeta } : {}),
     hook: p.hook,
     updatedAt: p.updatedAt.toISOString(),
-    targets: p.targets.map((t) => ({ platform: t.platform, socialAccountId: t.socialAccountId, title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags, firstComment: t.firstComment, ...(t.options != null ? { options: t.options } : {}), enabled: true })),
+    targets: p.targets.map((t) => ({ platform: t.platform, socialAccountId: t.socialAccountId, title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags, firstComment: t.firstComment, ...(t.options != null ? { options: t.options } : {}), ...(t.thread != null ? { thread: parseThread(t.thread) } : {}), enabled: true })),
   };
 }
 

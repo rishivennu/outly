@@ -15,6 +15,8 @@ export function startSweeper(intervalMs = 15_000) {
       await import("../clipper/render-sweep").then((m) => m.sweepRenders()).catch((e) => console.error("[sweeper] clip renders", e));
       // R1424: webhook retries further out than the in-process queue holds a timer.
       await import("../webhooks").then((m) => m.sweepWebhooks()).catch((e) => console.error("[sweeper] webhooks", e));
+      // R1446: a Threads thread part left waiting by a lost job or a restart goes again once the part before it is live.
+      await import("../posts/thread-chain").then((m) => m.sweepThreadParts()).catch((e) => console.error("[sweeper] thread parts", e));
       const { recordSweep } = await import("./health");
       await recordSweep("inproc");
       const { maybeSendWeeklyReports } = await import("../reports/weekly");

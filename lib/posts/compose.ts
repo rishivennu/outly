@@ -11,7 +11,7 @@ import { copyChanged } from "../collab-core";
 import { recordEdit } from "../collab";
 import { realUserId, type SessionUser } from "../auth";
 import { track } from "../analytics/activity";
-import { FORMAT_LABEL, isImageMime, supportsFormat, takesFirstComment, TEXT_WHERE, type PostFormat } from "../formats";
+import { DOC_WHERE, FORMAT_LABEL, isImageMime, isPdfMime, supportsFormat, takesFirstComment, TEXT_WHERE, type PostFormat } from "../formats";
 import { DRAFT_CONFLICT_MESSAGE, draftConflict, serverDraft, StaleDraftError } from "./conflicts";
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { attachClipToPost } from "../clipper/publish";
@@ -22,6 +22,8 @@ import { noticeScheduleChange } from "../notify-events";
 import { assertPlatformsOpen } from "../social/switch";
 import { bookNextSlot } from "../slots-server";
 import { mergeOptions, storeOptions } from "../target-options";
+import { formatTakesThread, storeThread, supportsThread } from "../thread-parts";
+import { assertDocumentsOpen, featureOn } from "../release3";
 import type { SimulationMode } from "../social/types";
 
 /*
@@ -44,6 +46,7 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
   const since = opts.credentialSince === undefined ? CREDENTIAL_PLATFORMS_APP_VERSION : opts.credentialSince;
   const keepsCredential = !!opts.native && !appSendsCredentialPlatforms(opts.native.version, since);
   await assertPlatformsOpen(user.id, body.targets.map((t) => t.platform));
+  const threadsOpen = body.targets.some((t) => t.thread?.length) ? await featureOn("threadChains") : true;
   // Phase 2: a device syncing a draft it made offline sends the same clientKey every try. The first one creates it;
   // a retry (its answer lost, maybe with words typed since) saves into that draft and says so with deduped.
   const twinOf = () => (!body.postId && body.clientKey ? db.post.findFirst({ where: { userId: user.id, clientKey: body.clientKey }, select: { id: true } }) : Promise.resolve(null));
@@ -55,7 +58,8 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
     // What the save is compared with: the stored post without the targets it can't see, so they are never an edit or a conflict.
     const seen = existing && kept.length ? { ...existing, targets: existing.targets.filter((t) => !kept.includes(t.platform)) } : existing;
     // Phase 2: an edit made on an older copy than the one stored, that would overwrite a different change, waits for the creator.
-    const edit = withStoredOptions(body);
+    // R1446: while Threads threads are paused, a sent thread is left out (the stored one stays as it is).
+    const edit = withStoredOptions(body, threadsOpen);
     const theirs = existing ? draftConflict(seen!, edit, body.baseUpdatedAt, { replaceTargets: true }) : null;
     if (theirs) throw new HttpError(409, DRAFT_CONFLICT_MESSAGE, "draft_conflict", { server: theirs });
     // 1131: what the post is. Not sent keeps the saved format (older clients only ever send video).
@@ -63,10 +67,20 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
     // R1425: a text post is words only. savePostSchema already holds an explicit "text" to that; this covers a save
     // that leaves the format out on a post saved as text.
     if (format === "text" && (body.mediaId || body.items?.length)) throw new HttpError(400, "A text post has no files. Make it a photo or video post to add one.");
-    if (format !== "text" && !body.mediaId) throw new HttpError(400, "Add a photo or video first.");
+    if (format !== "text" && !body.mediaId) throw new HttpError(400, format === "document" ? "Add a PDF first." : "Add a photo or video first.");
+    // R1445: LinkedIn documents are behind the Release 3 switch, and made on the web only (the app can't show a PDF yet).
+    if (format === "document") {
+      await assertDocumentsOpen();
+      if (opts.native) throw new HttpError(409, "Document posts are made on outlly.com for now.", "WEB_ONLY");
+    }
     const mediaId = format === "text" ? null : body.mediaId!;
     const main = mediaId ? await ownedMedia(user.id, mediaId) : null;
-    const items = format === "video" || format === "text" ? [] : (body.items ?? existing?.items?.map((i) => ({ mediaId: i.mediaId, altText: i.altText })) ?? []);
+    const items =
+      format === "video" || format === "text"
+        ? []
+        : format === "document"
+          ? [{ mediaId: mediaId!, altText: null }]
+          : (body.items ?? existing?.items?.map((i) => ({ mediaId: i.mediaId, altText: i.altText })) ?? []);
     if (format === "text") {
       const off = body.targets.find((t) => !supportsFormat(t.platform, format));
       if (off) throw new HttpError(400, `${PLATFORM_META[off.platform].name} needs a photo or a video. ${TEXT_WHERE}`, "FORMAT_UNSUPPORTED");
@@ -76,9 +90,13 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
       if (owned.length !== items.length) throw new HttpError(404, "We couldn't find one of those photos or videos.");
       if (!items.length || items[0].mediaId !== body.mediaId) throw new HttpError(400, "The first slide has to be the post's main photo or video.");
       if (format === "photo" && !isImageMime(main!.mimeType)) throw new HttpError(400, "A photo post needs an image.");
+      if (format === "document" && !isPdfMime(main!.mimeType)) throw new HttpError(400, "A document post needs a PDF.");
+      if (format !== "document" && owned.some((m) => isPdfMime(m.mimeType))) throw new HttpError(400, "That's a PDF. Post it as a document.");
       const off = body.targets.find((t) => !supportsFormat(t.platform, format));
+      if (off && format === "document") throw new HttpError(400, `${PLATFORM_META[off.platform].name} can't take a document. ${DOC_WHERE} Switch it off for this post.`, "FORMAT_UNSUPPORTED");
       if (off) throw new HttpError(400, `${PLATFORM_META[off.platform].name} can't take a ${FORMAT_LABEL[format].toLowerCase()} from Outlly yet. Switch it off for this post.`, "FORMAT_UNSUPPORTED");
     } else if (isImageMime(main!.mimeType)) throw new HttpError(400, "That's a photo. Post it as a photo, carousel or Story.");
+    else if (isPdfMime(main!.mimeType)) throw new HttpError(400, "That's a PDF. Post it as a document.");
     const itemsBefore = JSON.stringify((existing?.items ?? []).map((i) => [i.mediaId, i.altText ?? ""]));
     const itemsAfter = JSON.stringify(items.map((i) => [i.mediaId, i.altText ?? ""]));
     // 1037: each destination is tied to the account it goes out on (active profile, or a member's own accounts)
@@ -105,7 +123,7 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
         await tx.postTarget.deleteMany({ where: { postId: id, platform: { notIn: [...keepPlatforms(body.targets), ...kept] } } });
         for (const t of edit.targets) {
           // R1438: options left out (older apps, bulk, CSV, the public API) keep what is stored.
-          const data = { title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null, ...(t.options !== undefined ? { options: t.options } : {}) };
+          const data = { title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null, ...(t.options !== undefined ? { options: t.options } : {}), ...(t.thread !== undefined ? { thread: formatTakesThread(format) ? t.thread : null } : {}) };
           const pin = pins[t.platform] ? { socialAccountId: pins[t.platform] } : {};
           await tx.postTarget.upsert({ where: { postId_platform: { postId: id, platform: t.platform } }, create: { postId: id, platform: t.platform, ...data, ...pin }, update: { ...data, ...pin } });
         }
@@ -136,8 +154,16 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
 }
 
 /** R1438: each sent options object as its column value, so a compare and a write see the same thing. */
-function withStoredOptions<B extends { targets: { platform: string; options?: Record<string, unknown> | null }[] }>(body: B) {
-  return { ...body, targets: body.targets.map((t) => ({ ...t, options: t.options === undefined ? undefined : storeOptions(t.platform, t.options) })) };
+function withStoredOptions<B extends { targets: { platform: string; options?: Record<string, unknown> | null; thread?: string[] | null; firstComment?: string | null }[] }>(body: B, threads = true) {
+  return {
+    ...body,
+    targets: body.targets.map((t) => ({
+      ...t,
+      options: t.options === undefined ? undefined : storeOptions(t.platform, t.options),
+      // R1446: and the thread as its column value (Threads only; null clears it), or left out to keep the stored one.
+      thread: t.thread === undefined || !threads ? undefined : supportsThread(t.platform) ? storeThread(t.thread, t.firstComment) : null,
+    })),
+  };
 }
 
 /**

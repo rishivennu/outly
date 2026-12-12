@@ -72,7 +72,7 @@ curl https://www.outlly.com/api/v1/accounts -H "Authorization: Bearer outl_YOUR_
 ## Media
 
 `GET /media`: the media library, newest first.
-Query: `kind` (`image` or `video`), `q` (file name), `cursor` (the `nextCursor` of the page before).
+Query: `kind` (`image`, `video` or `document`), `q` (file name), `cursor` (the `nextCursor` of the page before).
 
 ```sh
 curl "https://www.outlly.com/api/v1/media?kind=video" -H "Authorization: Bearer outl_YOUR_KEY"
@@ -98,9 +98,11 @@ limit and storage, the same as an upload in the app. A file over either is refus
 with `file_too_big`, `quota_monthly` or `quota_storage` as the code and the plan's numbers in the message.
 
 **Small files (up to 8 MB): one call.** `POST /media` with the file as the body. Set `Content-Type` to `video/mp4`,
-`video/quicktime` or `image/jpeg`, send a `Content-Length` (without it the answer is `411`) and put the file name in
-`?name=`. A `multipart/form-data` body with the file in a field named `file` works too. A JPEG may be up to 4 MB.
-A photo is `ready` at once; a video is `processing` for a short while. A file over 8 MB is refused with `413`
+`video/quicktime`, `image/jpeg` or `application/pdf`, send a `Content-Length` (without it the answer is `411`) and
+put the file name in `?name=`. A `multipart/form-data` body with the file in a field named `file` works too. A JPEG may
+be up to 4 MB. A PDF is a LinkedIn document (format `document`, LinkedIn only, while document posts are open): up to
+8 MB through the API and 300 pages; a locked or unreadable PDF is refused with `415`.
+A photo or a PDF is `ready` at once; a video is `processing` for a short while. A file over 8 MB is refused with `413`
 `use_uploads`: send it the large way. Control characters in the name (a line break, a NUL, a
 right to left override) are left out, and a name with nothing else in it gets the default (`video.mp4`, `video.mov`
 or `photo.jpg`).

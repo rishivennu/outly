@@ -4,4 +4,5 @@ import { realUserId } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-export const GET = route(async (_req, { user }) => json(await referralSummary(realUserId(user))));
+// R1459: an admin viewing as the creator sees their link, and never makes one for them.
+export const GET = route(async (_req, { user }) => json(await referralSummary(realUserId(user), { make: !user.viewAs })));

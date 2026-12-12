@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "../db";
+import { viewingNow } from "../view-as-guard";
 import { HttpError } from "../http";
 import { cached, invalidate } from "../cache";
 import { limitShared } from "../rate-limit";
@@ -317,7 +318,7 @@ export async function customerPoll(userId: string, o: { conversationId: string; 
   const online = s?.status === "waiting" ? await agentsOnline(now) : null;
   const position = s?.status === "waiting" ? 1 + (await db.supportSession.count({ where: { status: "waiting", requestedAt: { lt: s.requestedAt }, customerSeenAt: { gt: new Date(now - QUEUE_SEEN_MS) } } })) : null;
 
-  if (s && open) {
+  if (s && open && !(await viewingNow())) {
     // Receipts only move forward. Each write happens only when it changes something (most polls write nothing).
     const writes: Promise<unknown>[] = [];
     if (cursor > s.custDeliveredSeq) writes.push(db.supportSession.updateMany({ where: { id: s.id, custDeliveredSeq: { lt: cursor } }, data: { custDeliveredSeq: cursor } }));

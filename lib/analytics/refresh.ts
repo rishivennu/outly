@@ -5,7 +5,7 @@ import { invalidate } from "../cache";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { invalidateDashboards, platformDashboard } from "../live";
 import { isPracticeAccount } from "../social/registry";
-import { SYNCABLE, syncMetrics, type SyncOutcome } from "./sync";
+import { syncablePlatforms, syncMetrics, type SyncOutcome } from "./sync";
 
 /**
  * 1151: Refresh Data. A person asked for fresh numbers, so every account in scope is asked right now: the
@@ -70,7 +70,8 @@ export async function refreshData(o: { ownerId: string; scope: string[] | null; 
   if (!accts.length) return { ok: false, complete: false, at: now.toISOString(), items: [], message: "There's no connected account to refresh. Connect one in Connected accounts first." };
 
   const live = accts.filter((a) => a.status === "connected");
-  const syncIds = live.filter((a) => (SYNCABLE as string[]).includes(a.platform)).map((a) => a.id);
+  const syncable = syncablePlatforms() as string[];
+  const syncIds = live.filter((a) => syncable.includes(a.platform)).map((a) => a.id);
   invalidateDashboards(o.ownerId);
   const [report, boards] = await Promise.all([
     syncIds.length ? syncMetrics({ accountIds: syncIds, force: true, budgetMs: BUDGET_MS, now }).catch(() => null) : Promise.resolve(null),
@@ -93,7 +94,7 @@ export async function refreshData(o: { ownerId: string; scope: string[] | null; 
   const items: RefreshItem[] = accts.map((a) => {
     const p = a.platform as Platform;
     const v = verdict({
-      syncable: (SYNCABLE as string[]).includes(p),
+      syncable: syncable.includes(p),
       outcome: outcomes.get(a.id) ?? null,
       cooldownUntil: a.syncState?.cooldownUntil ?? null,
       liveOk: liveOk.get(a.id) ?? false,

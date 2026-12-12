@@ -53,7 +53,8 @@ describe("1108 status bar on every surface, iPhone and Android", () => {
     expect(opaqueHex("rgba(0, 0, 0, 0)")).toBeNull();
     expect(opaqueHex("rgba(10, 10, 10, 0.5)")).toBeNull();
     const sb = src("lib/theme/statusbar.ts");
-    expect(sb).toContain('const color = welcomeColor() ?? statusBarColor(');
+    // R1457: a page with its own fixed look (link-in-bio) names its colour between the two.
+    expect(sb).toContain('const color = welcomeColor() ?? pageColor() ?? statusBarColor(');
     const sync = src("components/shared/StatusBarSync.tsx");
     expect(sync).toContain('mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-welcome"] });');
     expect(sync).toContain("return () => mo.disconnect();");

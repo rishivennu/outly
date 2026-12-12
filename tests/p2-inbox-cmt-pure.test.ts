@@ -49,9 +49,10 @@ describe("search", () => {
 });
 
 describe("comment-capable platforms", () => {
-  test("exactly the publishers in lib/social that implement listComments", () => {
+  test("exactly the publishers in lib/social that implement listComments, except Facebook (behind its R1462 switch)", () => {
     const real = PLATFORMS.filter((p) => /async listComments\(/.test(src(`lib/social/${p}.ts`)));
-    expect([...COMMENT_PLATFORMS].sort()).toEqual([...real].sort());
+    expect(real).toContain("facebook");
+    expect([...COMMENT_PLATFORMS].sort()).toEqual(real.filter((p) => p !== "facebook").sort());
     expect(commentCapable("facebook")).toBe(false);
   });
 });

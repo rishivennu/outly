@@ -1,6 +1,7 @@
 import "server-only";
 import type { SocialAccount } from "@prisma/client";
 import { db } from "../db";
+import { viewingNow } from "../view-as-guard";
 import { decrypt, encrypt } from "../crypto";
 import { isPlatform } from "../domain";
 import { publisherForAccount } from "../social/registry";
@@ -45,6 +46,9 @@ export async function freshAccount(acct: SocialAccount, aheadMs = REFRESH_AHEAD_
 }
 
 async function refreshNow(stale: SocialAccount, aheadMs: number, retried = false): Promise<SocialAccount> {
+  // R1459: an admin viewing as the creator never refreshes their tokens. Platforms that rotate the refresh token
+  // (X, TikTok, Bluesky) would hand over a new one that the read-only guard then could not save.
+  if (await viewingNow()) return stale;
   const cur = (await db.socialAccount.findUnique({ where: { id: stale.id } })) ?? stale;
   if (!isPlatform(cur.platform) || !expiresWithin(cur, aheadMs)) return cur;
   if (cur.status !== "connected") throw new PublisherError("AUTH_EXPIRED", "Authorization expired", `The ${cur.platform} account needs reconnecting.`, false);

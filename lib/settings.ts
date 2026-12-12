@@ -44,9 +44,12 @@ export interface PaymentConfig {
 export const KEYED_PLATFORMS = ["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"] as const;
 export type KeyedPlatform = (typeof KEYED_PLATFORMS)[number];
 /** `dms` (Instagram and Facebook only, 1031f): false = don't ask for the messaging permissions. Unset = on.
- * `insights` (Instagram only, R1199): true = ask every creator for instagram_business_manage_insights. Unset = off.
- * `autoReplies` (Instagram only, R1455): true = keyword auto-replies open to every paid plan. Unset = off. */
-export type PlatformKeys = Record<KeyedPlatform, { clientId: string; clientSecret: string; dms?: boolean; insights?: boolean; autoReplies?: boolean }>;
+ * `insights` (Instagram, R1199): true = ask every creator for instagram_business_manage_insights. Unset = off.
+ *   (LinkedIn, R1463): true = post numbers for everyone, members asked for r_member_postAnalytics. Unset = off.
+ * `autoReplies` (Instagram only, R1455): true = keyword auto-replies open to every paid plan. Unset = off.
+ * `comments` (Facebook only, R1462): true = Page comments in the inbox for everyone (asks for pages_read_user_content
+ * and pages_manage_engagement at login). Unset = off. */
+export type PlatformKeys = Record<KeyedPlatform, { clientId: string; clientSecret: string; dms?: boolean; insights?: boolean; autoReplies?: boolean; comments?: boolean }>;
 /** R1426/R1427: Bluesky and Telegram have no app keys, only an admin switch. Unset = off. Stored in the same "platforms" config. */
 export type CredentialSwitches = Partial<Record<CredentialPlatform, { on?: boolean }>>;
 

@@ -126,11 +126,11 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "Later is a visual planner built around Instagram, with TikTok, Pinterest and a Link in Bio page. It does not publish to X. Outlly publishes Reels, Shorts and X posts from one upload, and Threads, Facebook and LinkedIn posts too. Its free plan covers any three platforms except X, and X is on its paid plans.",
     answer: [
       "The clearest difference is X. Later's pricing page lists Instagram, Facebook, TikTok, Threads, YouTube, Pinterest, LinkedIn and Snapchat, and X is not among them. If X is one of your destinations, Later cannot be your only tool. X is on Outlly's paid plans.",
-      "Later is the better fit for Instagram-first planning: a drag-and-drop calendar, an unlimited media library and a Link in Bio page, plus TikTok, Pinterest and Snapchat, which Outlly does not reach. Its pricing page lists paid plans only. Outlly's free plan covers any three platforms except X. Both meter AI captions: Later in monthly credits, Outlly in a monthly allowance on every plan.",
+      "Later is the better fit for Instagram-first planning: a drag-and-drop calendar, an unlimited media library and a Link in Bio page with linked posts and email forms, plus TikTok, Pinterest and Snapchat, which Outlly does not reach. Its pricing page lists paid plans only. Outlly's free plan covers any three platforms except X. Both meter AI captions: Later in monthly credits, Outlly in a monthly allowance on every plan.",
     ],
     pickThem: [
       "You also post to TikTok, Pinterest or Snapchat. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
-      "You want a Link in Bio page from the same tool. Outlly does not have one.",
+      "You want a Link in Bio page with linked posts and email sign-up forms. Outlly's link page has buttons and profile icons, with no linked posts or forms.",
       "You want Facebook or TikTok conversations in your inbox. Later lists Instagram, Facebook and TikTok conversations on its Growth and Scale plans. Outlly's inbox covers comments on your Instagram, YouTube, X and Threads posts, and direct messages for Instagram only.",
       "You do not post to X.",
     ],
@@ -141,7 +141,7 @@ export const COMPARE_PAGES: ComparePage[] = [
       "You want to see what happened on each destination and retry only the one that failed. Later's pricing page does not say how it handles this.",
     ],
     faq: [
-      { q: "Is Outlly a Later alternative?", a: "If you post short video to X as well as Reels, Shorts, Threads, Facebook or LinkedIn, yes: of the two it is the one that reaches X, on its paid plans. If your work is Instagram-first with TikTok, Pinterest and a Link in Bio page, Later covers more of it." },
+      { q: "Is Outlly a Later alternative?", a: "If you post short video to X as well as Reels, Shorts, Threads, Facebook or LinkedIn, yes: of the two it is the one that reaches X, on its paid plans. If your work is Instagram-first with TikTok and Pinterest, or you want linked posts and email forms on your Link in Bio page, Later covers more of it." },
       { q: "Does Later post to X (Twitter)?", a: "Not according to its pricing page, which lists Instagram, Facebook, TikTok, Threads, YouTube, Pinterest, LinkedIn and Snapchat. Outlly publishes to X alongside Reels and Shorts, on its paid plans." },
       { q: "Does Later have a free plan?", a: "Its pricing page lists paid Starter, Growth and Scale plans only. Outlly's free plan covers any three platforms except X, with limits on posts, storage and AI captions." },
     ],
@@ -191,7 +191,6 @@ export const COMPARE_PAGES: ComparePage[] = [
     pickThem: [
       "You also post to TikTok, Pinterest, Bluesky or Mastodon. Outlly does not publish to them today; TikTok switches on once TikTok approves the Outlly app.",
       "You recycle posts on a timer or post from RSS feeds. Publer lists both, and Outlly does neither; its bulk planner reads a CSV file for up to ten videos at a time.",
-      "You want a link in bio page from the same tool. Outlly does not have one.",
       "You want AI Assist without a monthly allowance. Publer lists unlimited AI prompts on its Business plan; Outlly meters AI drafting on every plan.",
     ],
     pickOutlly: [

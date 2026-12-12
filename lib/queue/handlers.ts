@@ -3,11 +3,13 @@ import "server-only";
 import { db } from "../db";
 import { accountContext, freshAccount } from "../live/account";
 import { env } from "../env";
+import { supportsThread } from "../thread-parts";
 import { COVER_AFTER_LIVE, derivePostStatus, FIRST_COMMENT_LIMIT, firstCommentIsReply, isCredentialPlatform, isPlatform, PLATFORM_META, platformLength, supportsCover, type Platform, type TargetStatus } from "../domain";
 import { storage } from "../storage";
 import { probe, thumbnail } from "../media/probe";
 import { isPracticeAccount, publisherForAccount } from "../social/registry";
 import { asPublisherError, notConfirmed, PublisherError, type MediaContext, type PublishContext, type RemoteState, type SimulationMode } from "../social/types";
+import { DOCUMENTS_OFF, featureOn } from "../release3";
 import { switchedOffFailure } from "../social/switch";
 import { formatIssues, isPostFormat, supportsFormat, type PostFormat } from "../formats";
 import { copyLimitIssues } from "../posts/limits";
@@ -81,6 +83,8 @@ async function dispatch<N extends JobName>(name: N, data: JobPayloads[N]) {
       return clipRender(data as JobPayloads["CLIP_RENDER"]);
     case "WEBHOOK_DELIVER":
       return import("../webhooks").then((m) => m.deliverWebhook((data as JobPayloads["WEBHOOK_DELIVER"]).deliveryId));
+    case "THREAD_PART":
+      return import("../posts/thread-chain").then((m) => m.threadPart(data as JobPayloads["THREAD_PART"]));
   }
 }
 
@@ -161,6 +165,14 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     await failTarget(t.id, t.postId, new PublisherError(asked ? "UNKNOWN" : "PLATFORM_OFF", words, words, false));
     return null;
   }
+  // R1445: a LinkedIn document while document posts are switched off is not sent. Once we asked LinkedIn to publish
+  // it may be out, so then it says "check your profile", as above.
+  if (t.post.format === "document" && !(await featureOn("linkedinPdf"))) {
+    const asked = !!t.publishRequestedAt;
+    const words = asked ? notConfirmed(PLATFORM_META[t.platform].name).message : `${DOCUMENTS_OFF} This one wasn't sent.`;
+    await failTarget(t.id, t.postId, new PublisherError(asked ? "UNKNOWN" : "PLATFORM_OFF", words, words, false));
+    return null;
+  }
   let publisher;
   try {
     publisher = publisherForAccount(t.platform, acct);
@@ -183,6 +195,8 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     width: m.width,
     height: m.height,
     altText: altText ?? null,
+    filename: m.originalFilename,
+    pages: m.pages,
     publicUrl: async () => absolute(await storage.signedUrl(m.storageKey, PUBLISH_URL_TTL_S)),
     open: async () => storage.read(m.storageKey),
     readAll: () => readKey(m.storageKey),
@@ -242,8 +256,11 @@ export async function setTarget(id: string, postId: string, status: TargetStatus
   if (status === "published" && t.post?.userId) track("post_published", t.post.userId, { platform: t.platform, format: t.post.format ?? "video" });
   // R1407: a post that went live proves the platform's API credit is there again.
   if (status === "published" && isPlatform(t.platform)) await import("../social/credits").then((m) => m.noteCredits(t.platform as Platform, false)).catch(() => {});
+  // R1446: live with a Threads thread to send: the thread takes over the first reply (it is the thread's first reply).
+  // Without one, or while threads are paused, the first reply goes on its own as before.
+  const threaded = status === "published" && !!t.thread && supportsThread(t.platform) ? await import("../posts/thread-chain").then((m) => m.startThread(t)).catch((e) => (console.error("[thread] start", e), false)) : false;
   // Live with a first comment waiting: post it a few seconds later (a brand-new video can refuse comments for a moment).
-  if (status === "published" && t.firstComment?.trim() && !t.firstCommentId && isPlatform(t.platform))
+  if (!threaded && status === "published" && t.firstComment?.trim() && !t.firstCommentId && isPlatform(t.platform))
     await enqueue("FIRST_COMMENT", { targetId: id, platform: t.platform }, { delayMs: 5000, jobId: `fc-${id}` });
   // 1083: live with a cover waiting on a platform that takes it afterwards (YouTube, Facebook).
   if (status === "published" && t.post?.coverKey && (t.post.format ?? "video") === "video" && !t.coverSetAt && isPlatform(t.platform) && COVER_AFTER_LIVE.includes(t.platform))

@@ -8,7 +8,8 @@ import { asPublisherError, httpFailure, PublisherError } from "../social/types";
 import type { AccountContext } from "../social/types";
 import { blueskyPostNumbers } from "../social/bluesky";
 import { platformErrorRef, postState, stateAfter } from "../social/post-gone";
-import { credentialPlatformUsable } from "../social/keys";
+import { credentialPlatformUsable, linkedinNumbersOn, linkedinNumbersUsable } from "../social/keys";
+import { linkedinPostNumbers } from "../social/linkedin";
 import { engagementNote, engagementRate, type MetricKey, type PostInsights, type TargetInsights } from "./post-core";
 import { X_CAN, xNumbersConfig, xTargetInsights } from "./x-numbers";
 
@@ -24,7 +25,8 @@ const SNAPSHOT_EVERY_MS = 30 * 60_000;
 const T = () => AbortSignal.timeout(10_000);
 
 // R1432: X only while the admin switch "X post numbers" is on (lib/insights/x-numbers.ts).
-const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x"];
+// R1463: LinkedIn only while its switch is on (or for a super admin's own studio), lib/social/keys.ts linkedinNumbersUsable.
+const SUPPORTED: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok", "bluesky", "x", "linkedin"];
 
 /** Per platform, what its API can ever give for a single video. Used to label the rest "not available". */
 export const CAN: Record<string, MetricKey[]> = {
@@ -35,6 +37,7 @@ export const CAN: Record<string, MetricKey[]> = {
   tiktok: ["views", "likes", "comments", "shares", "engagementRate"],
   bluesky: ["likes", "comments", "shares"],
   x: X_CAN,
+  linkedin: ["views", "reach", "likes", "comments", "shares", "engagementRate"],
 };
 const ALL: MetricKey[] = ["views", "reach", "impressions", "likes", "comments", "shares", "saves", "engagementRate", "watchTimeMin", "avgWatchSec"];
 
@@ -261,7 +264,28 @@ async function bluesky(_acct: AccountContext, uri: string): Promise<Fetched> {
   return { metrics: { likes: n.likes, comments: n.replies, shares: n.reposts + n.quotes }, notes: ["Bluesky does not report views, reach or saves for a post."] };
 }
 
-const FETCH: Partial<Record<Platform, (a: AccountContext, id: string) => Promise<Fetched>>> = { instagram, youtube, facebook, threads, tiktok, bluesky };
+/* ------------------------------------------------------------ LinkedIn */
+
+/** R1463: LinkedIn calls its views impressions; reach is the members who saw it (unique impressions on a page). */
+async function linkedin(acct: AccountContext, urn: string): Promise<Fetched> {
+  const n = await linkedinPostNumbers(acct.accessToken, acct.platformUserId, urn);
+  const m: Metrics = {};
+  const put = (k: MetricKey, x: number | null) => {
+    if (x !== null) m[k] = x;
+  };
+  put("views", n.impressions);
+  put("reach", n.reach);
+  put("likes", n.likes);
+  put("comments", n.comments);
+  put("shares", n.shares);
+  const er = engagementRate(m, "views");
+  if (er !== null) m.engagementRate = er;
+  const notes = [engagementNote(m, "views"), "LinkedIn counts views as impressions and every reaction as a like. It does not report saves or watch time for a post."];
+  if (n.clicks !== null) notes.push(`${n.clicks.toLocaleString("en-US")} clicks on the post's content or link.`);
+  return { metrics: m, notes: notes.filter((x): x is string => !!x) };
+}
+
+const FETCH: Partial<Record<Platform, (a: AccountContext, id: string) => Promise<Fetched>>> = { instagram, youtube, facebook, threads, tiktok, bluesky, linkedin };
 
 /* ------------------------------------------------------------ one destination */
 
@@ -296,7 +320,8 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
   const run = FETCH[platform];
   // X has no live fetcher: every read is billed, so xTargetInsights below rations them.
   const xOff = platform === "x" && !(await xNumbersConfig()).enabled;
-  if ((!run && platform !== "x") || !SUPPORTED.includes(platform) || xOff) return { ...base, status: "unavailable", message: `Outlly can't read per-post analytics from ${name} yet. Open the post on ${name} to see them.` };
+  const liOff = platform === "linkedin" && !(await linkedinNumbersUsable(t.socialAccount?.userId));
+  if ((!run && platform !== "x") || !SUPPORTED.includes(platform) || xOff || liOff) return { ...base, status: "unavailable", message: `Outlly can't read per-post analytics from ${name} yet. Open the post on ${name} to see them.` };
   const acct = t.socialAccount;
   if (!acct || acct.status !== "connected") return { ...base, status: "error", code: "NOT_CONNECTED", message: `Reconnect ${name} in Accounts to see this post's numbers.` };
   // R1426/R1427: switched off: no call, no error, so the sync and reconcile pass over it quietly.
@@ -326,13 +351,15 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
     const msg =
       pe.code === "AUTH_EXPIRED"
         ? `${name} needs you to sign in again. Reconnect it in Accounts.`
-        : pe.code === "FORBIDDEN"
-          ? `${name} didn't give Outlly permission to read this post's insights. Reconnect it once to allow it.`
-          : pe.code === "RATE_LIMITED"
-            ? `${name} asked us to slow down. Try again in a few minutes.`
-            : pe.code === "NETWORK" || pe.code === "PLATFORM_DOWN"
-              ? `We couldn't reach ${name} just now. Try again in a minute.`
-              : `${name} didn't return numbers for this post.`;
+        : pe.code === "FORBIDDEN" && platform === "linkedin" && !linkedinNumbersOn()
+          ? "LinkedIn numbers for profile posts aren't open on Outlly yet. Company page posts show theirs."
+          : pe.code === "FORBIDDEN"
+            ? `${name} didn't give Outlly permission to read this post's insights. Reconnect it once to allow it.`
+            : pe.code === "RATE_LIMITED"
+              ? `${name} asked us to slow down. Try again in a few minutes.`
+              : pe.code === "NETWORK" || pe.code === "PLATFORM_DOWN"
+                ? `We couldn't reach ${name} just now. Try again in a minute.`
+                : `${name} didn't return numbers for this post.`;
     const ref = platformErrorRef(pe.technical);
     console.warn(`[insights] ${platform} ${t.id}: ${pe.code}${ref ? ` (${ref})` : ""}`); // the platform's error numbers only: no token, no body
     return { ...base, status: "error", code: pe.code, message: msg, ...(flagged === "up" ? { seen: true } : {}) };

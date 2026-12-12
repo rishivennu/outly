@@ -6,7 +6,7 @@ import { Check, Clock, MessageSquareWarning, Plus, ShieldQuestion } from "lucide
 import { Button } from "@/components/ui/button";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { Thumb } from "@/components/shared/Thumb";
-import { TextTile, postText } from "@/components/shared/TextTile";
+import { DocTile, TextTile, postText } from "@/components/shared/TextTile";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { fmt, useUser } from "@/components/shell/UserContext";
@@ -95,7 +95,7 @@ export function ApprovalsBoard({ initial }: { initial: PostView[] }) {
                   <motion.li key={p.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}>
                     <button onClick={() => setOpen(p)} className="glass group flex w-full gap-3 rounded-2xl p-2.5 text-left transition-transform duration-200 hover:-translate-y-0.5">
                       <span className="relative block h-[72px] w-12 shrink-0 overflow-hidden rounded-xl bg-secondary">
-                        {p.format === "text" ? <TextTile text={postText(p)} className="absolute inset-0" /> : <Thumb src={p.media?.thumbnailUrl ?? null} alt="" className="absolute inset-0" playOnHover={false} />}
+                        {p.format === "text" ? <TextTile text={postText(p)} className="absolute inset-0" /> : p.format === "document" ? <DocTile className="absolute inset-0" /> : <Thumb src={p.media?.thumbnailUrl ?? null} alt="" className="absolute inset-0" playOnHover={false} />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="line-clamp-2 text-sm font-medium leading-snug">{p.title ?? p.hook?.split("\n")[0] ?? "Untitled"}</span>

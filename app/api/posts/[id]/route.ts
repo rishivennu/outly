@@ -15,6 +15,8 @@ import { deleteDraftWithMedia } from "@/lib/storage/lifecycle";
 import { track } from "@/lib/analytics/activity";
 import { realUserId } from "@/lib/auth";
 import { mergeOptions } from "@/lib/target-options";
+import { featureOn } from "@/lib/release3";
+import { formatTakesThread, storeThread, supportsThread } from "@/lib/thread-parts";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,12 @@ export const PATCH = route(async (req, { user, params }) => {
   if (post.format === "text" && body.targets?.some((t) => typeof t.caption === "string" && !t.caption.trim())) throw new HttpError(400, "Write something for the post.");
   // R1438: options sent are merged onto the stored ones key by key; a target that leaves them out keeps them.
   const stored = new Map(post.targets.map((t) => [t.platform, t.options]));
-  const targets = body.targets?.map((t) => ({ ...t, options: t.options === undefined ? undefined : t.options === null ? null : mergeOptions(t.platform, stored.get(t.platform), t.options) }));
+  const firsts = new Map(post.targets.map((t) => [t.platform, t.firstComment]));
+  // R1446: a thread is stored as its column value (Threads only; null clears it). While threads are paused a sent one is left out.
+  const threadsOpen = body.targets?.some((t) => t.thread?.length) ? await featureOn("threadChains") : true;
+  const threadOf = (t: { platform: string; thread?: string[] | null; firstComment?: string | null }) =>
+    t.thread === undefined || !threadsOpen ? undefined : supportsThread(t.platform) && formatTakesThread(post.format) ? storeThread(t.thread, t.firstComment !== undefined ? t.firstComment : firsts.get(t.platform)) : null;
+  const targets = body.targets?.map((t) => ({ ...t, options: t.options === undefined ? undefined : t.options === null ? null : mergeOptions(t.platform, stored.get(t.platform), t.options), thread: threadOf(t) }));
   const edit = { title: body.title, story: body.story, hook: body.hook, targets };
   // Phase 2: an edit made on an older copy than the one stored, that would overwrite a different change, changes nothing.
   const theirs = draftConflict(post, edit, body.baseUpdatedAt);
@@ -65,6 +72,7 @@ export const PATCH = route(async (req, { user, params }) => {
             hashtags: t.hashtags ?? undefined,
             ...(t.firstComment !== undefined && supportsFirstComment(t.platform) ? { firstComment: t.firstComment?.trim() || null } : {}),
             ...(t.options !== undefined ? { options: t.options } : {}),
+            ...(t.thread !== undefined ? { thread: t.thread } : {}),
           },
         });
       }

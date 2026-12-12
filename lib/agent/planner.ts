@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "../db";
-import { isImageMime } from "../formats";
+import { isImageMime, isPdfMime } from "../formats";
 import { agentModel } from "./ai";
 import { agentConfig } from "./config";
 import { accountCapabilities } from "./capabilities";
@@ -44,6 +44,8 @@ export async function planRun(p: {
   const media: PlanMedia[] = p.mediaIds
     .map((id) => mediaRows.find((m) => m.id === id))
     .filter((m): m is (typeof mediaRows)[number] => !!m)
+    // R1445: a PDF (a LinkedIn document) isn't something the assistant can post or read yet, so it is left out.
+    .filter((m) => !isPdfMime(m.mimeType))
     .map((m) => ({ id: m.id, kind: isImageMime(m.mimeType) ? "image" : "video", name: m.originalFilename }));
   const tools = plannerTools();
   const planTools: PlanTool[] = tools.map((t) => ({ name: t.name, input: t.input, approval: t.approval, category: t.category, sideEffect: t.sideEffect }));

@@ -12,7 +12,11 @@ import type { PublisherError } from "./social/types";
  * platform's own comment id. Archive only hides it in Outlly: no platform is told anything.
  */
 
-/** Platforms whose publisher in lib/social really lists comments. Facebook has no listComments, so it is left out. */
+/**
+ * Platforms whose publisher in lib/social lists comments for everyone. Facebook lists them too (R1462) but only behind
+ * its admin switch, so it stays out of this list: every Facebook read goes through lib/inbox.ts fbReadable / fbOpen.
+ * Never add it here without that gate (the agent and notices trust this list).
+ */
 export const COMMENT_PLATFORMS = ["instagram", "youtube", "x", "threads"] as const satisfies readonly Platform[];
 export const commentCapable = (p: string): p is (typeof COMMENT_PLATFORMS)[number] => (COMMENT_PLATFORMS as readonly string[]).includes(p);
 

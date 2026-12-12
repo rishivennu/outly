@@ -8,7 +8,8 @@ import { bytesHash, BUSY_RETRY_SECONDS, cleanName, hashHead, withUploadSlot } fr
 import type { NextRequest } from "next/server";
 import { realUserId, type SessionUser } from "@/lib/auth";
 import { idempotent } from "@/lib/idempotency";
-import { isVideoFile, JPEG_MAX_BYTES, photoTooBig, storeJpeg, storeVideoStream } from "@/lib/media/upload-server";
+import { isVideoFile, JPEG_MAX_BYTES, photoTooBig, storeDocument, storeJpeg, storeVideoStream } from "@/lib/media/upload-server";
+import { DOC_MIME } from "@/lib/formats";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ export const GET = apiRoute(
     const p = mediaListQuery.parse(Object.fromEntries(req.nextUrl.searchParams));
     const lib = await mediaLibrary(user, { kind: p.kind, q: p.q, cursor: p.cursor });
     return apiJson({
-      data: lib.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind, bytes: f.bytes, duration: f.duration, width: f.width, height: f.height, createdAt: f.createdAt, thumbnailUrl: f.thumbnailUrl, uses: f.uses })),
+      data: lib.files.map((f) => ({ id: f.id, name: f.name, kind: f.kind, bytes: f.bytes, duration: f.duration, width: f.width, height: f.height, pages: f.pages, createdAt: f.createdAt, thumbnailUrl: f.thumbnailUrl, uses: f.uses })),
       nextCursor: lib.nextCursor,
     });
   },
@@ -28,11 +29,13 @@ export const GET = apiRoute(
 
 const MB = (n: number) => `${Math.round(n / (1024 * 1024))} MB`;
 const CAP = { bytes: SMALL_UPLOAD_BYTES, code: "USE_UPLOADS", message: `Files over ${MB(SMALL_UPLOAD_BYTES)} go straight to storage: start with POST /api/v1/media/uploads.` };
-const wrongType = () => new HttpError(415, "Send an MP4 or MOV video, or a JPEG photo.", "UNSUPPORTED_TYPE");
+const wrongType = () => new HttpError(415, "Send an MP4 or MOV video, a JPEG photo or a PDF.", "UNSUPPORTED_TYPE");
+/** R1445: a PDF only comes in one call (the uploads route takes videos), so this is its limit through the API. */
+const pdfTooBig = () => new HttpError(413, `A PDF sent through the API can be up to ${MB(SMALL_UPLOAD_BYTES)} for now.`, "FILE_TOO_BIG");
 
 /**
  * R1433: one file in one request, through the studio's own pipeline (lib/media/upload-server.ts). The body is the
- * file (Content-Type video/mp4, video/quicktime or image/jpeg, name in ?name=), or multipart/form-data with the file
+ * file (Content-Type video/mp4, video/quicktime, image/jpeg or application/pdf, name in ?name=), or multipart/form-data with the file
  * in a "file" field. apiRoute has checked the key, the plan and the member's role before this reads a byte, and only
  * ONE_CALL_IN_FLIGHT of these run at once in a process (503 uploads_busy past it, before the body is read).
  */
@@ -71,6 +74,7 @@ async function oneCall(req: NextRequest, user: SessionUser, type: string, declar
       const mime = file.type.split(";")[0]!.toLowerCase();
       const filename = name ?? cleanName(file.name) ?? defaultName(mime);
       if (mime === "image/jpeg") return created(await storeJpeg(user, { filename, bytes: new Uint8Array(await file.arrayBuffer()), signal }));
+      if (mime === DOC_MIME) return created(await storeDocument(user, { filename, declared: file.size, body: new Uint8Array(await file.arrayBuffer()), signal }));
       if (!isVideoFile(mime, filename)) throw wrongType();
       return created(await storeVideoStream(user, { filename, mime, declared: file.size, body: file.stream() }, { ...CAP, signal }));
     });
@@ -81,6 +85,12 @@ async function oneCall(req: NextRequest, user: SessionUser, type: string, declar
     if (!bytes) throw photoTooBig();
     return keyed(bytesHash(bytes), async () => created(await storeJpeg(user, { filename: name ?? defaultName(type), bytes, signal })));
   }
+  if (type === DOC_MIME) {
+    if (declared > SMALL_UPLOAD_BYTES) throw pdfTooBig();
+    const bytes = await readBytesCapped(req, SMALL_UPLOAD_BYTES);
+    if (!bytes) throw pdfTooBig();
+    return keyed(bytesHash(bytes), async () => created(await storeDocument(user, { filename: name ?? defaultName(type), declared: bytes.length, body: bytes, signal })));
+  }
   const filename = name ?? defaultName(type);
   if (!isVideoFile(type, filename)) throw wrongType();
   // Over the one-call cap it is refused before a byte is read, so there is nothing to hash.
@@ -88,6 +98,6 @@ async function oneCall(req: NextRequest, user: SessionUser, type: string, declar
   return keyed(head?.hash ?? "", async () => created(await storeVideoStream(user, { filename, mime: type, declared, body: head ? head.body : req.body }, { ...CAP, signal })));
 }
 
-const defaultName = (mime: string) => (mime === "image/jpeg" ? "photo.jpg" : mime === "video/quicktime" ? "video.mov" : "video.mp4");
+const defaultName = (mime: string) => (mime === "image/jpeg" ? "photo.jpg" : mime === DOC_MIME ? "document.pdf" : mime === "video/quicktime" ? "video.mov" : "video.mp4");
 
 const created = (m: Parameters<typeof apiMedia>[0]) => apiJson({ data: apiMedia(m) }, 201);

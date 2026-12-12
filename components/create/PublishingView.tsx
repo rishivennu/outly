@@ -2,6 +2,7 @@
 import { fmtHandle } from "@/lib/handle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { firstCommentLine } from "@/lib/client/first-comment";
+import { threadLine, threadState } from "@/lib/thread-parts";
 import { coverLine } from "@/lib/client/cover";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -90,7 +91,7 @@ export function PublishingView({ initial, onAnother }: { initial: PostView; onAn
   const g = useGroove(active);
   /** A live post whose first comment is still on its way keeps a slow poll going, for five minutes at most. */
   // 1083: a cover still going on (YouTube, Facebook set it after live) counts the same way.
-  const commentWait = post.targets.some((t) => (t.status === "published" && t.firstCommentState === "waiting") || coverLine(t, !!post.coverUrl)?.tone === "wait");
+  const commentWait = post.targets.some((t) => (t.status === "published" && t.firstCommentState === "waiting") || !!threadState(t)?.waiting || coverLine(t, !!post.coverUrl)?.tone === "wait");
   const [commentGaveUp, setCommentGaveUp] = useState(false);
   useEffect(() => {
     if (!commentWait) return;
@@ -548,6 +549,7 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
   const bad = t.status === "failed";
   const reason = bad && !canceled ? platformReason(t.errorDetail) : null;
   const fc = firstCommentLine(t);
+  const tl = t.status === "published" ? threadLine(threadState(t)) : null;
   const cv = coverLine(t, !!post.coverUrl);
   const returnTo = encodeURIComponent(`/create?post=${post.id}`);
   const words = postWords(post.format, post.items.length);
@@ -642,6 +644,11 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
           <span className={cn("text-xs font-bold uppercase tracking-[0.1em]", bad && !canceled ? "text-[#ff8a80]" : "text-[hsl(var(--lime))]")}>{accent}</span>
           {seen && <span className="text-xs font-semibold text-white/45">{seen}</span>}
         </p>
+        {tl && !canceled && (
+          <p className={cn("mt-2 text-[13px] leading-snug", tl.tone === "bad" ? "text-[#ff8a80]" : tl.tone === "ok" ? "text-white/85" : "text-white/65")} aria-live="polite">
+            {tl.text}
+          </p>
+        )}
         {fc && !canceled && (
           <p className={cn("mt-2 text-[13px] leading-snug", fc.tone === "bad" ? "text-[#ff8a80]" : fc.tone === "ok" ? "text-white/85" : "text-white/65")} aria-live="polite">
             {fc.text}
@@ -811,6 +818,7 @@ function WhatHappened({ post, className }: { post: PostView; className?: string 
                 {why && <span className="font-normal text-muted-foreground">. {why}</span>}
               </p>
               {t.status === "published" && firstCommentLine(t) && <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{firstCommentLine(t)!.text}</p>}
+              {t.status === "published" && threadLine(threadState(t)) && <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{threadLine(threadState(t))!.text}</p>}
               {coverLine(t, !!post.coverUrl) && <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{coverLine(t, !!post.coverUrl)!.text}</p>}
             </div>
             {t.status === "published" && !t.practice && t.url ? (

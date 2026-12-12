@@ -33,10 +33,10 @@ export async function referralConfig(): Promise<ReferralConfig> {
   return normalizeReferral(await getConfig("referral"), plans.map((p) => p.slug));
 }
 
-/** Every user gets one stable share code, made the first time they look for it. */
-export async function ensureReferralCode(userId: string) {
+/** Every user gets one stable share code, made the first time they look for it. `make: false` only reads (R1459 View as). */
+export async function ensureReferralCode(userId: string, make = true) {
   const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { referralCode: true } });
-  if (u.referralCode) return u.referralCode;
+  if (u.referralCode || !make) return u.referralCode ?? "";
   for (let i = 0; i < 5; i++) {
     const code = makeCode();
     try {
@@ -259,8 +259,8 @@ export async function adminRevokeReferral(id: string, reason: string, actor: Act
 }
 
 /** The Refer & Earn card: link, counts, history with friendly statuses, and the terms in force. */
-export async function referralSummary(userId: string) {
-  const [code, cfg] = await Promise.all([ensureReferralCode(userId), referralConfig()]);
+export async function referralSummary(userId: string, opts: { make?: boolean } = {}) {
+  const [code, cfg] = await Promise.all([ensureReferralCode(userId, opts.make !== false), referralConfig()]);
   const now = new Date();
   const [rows, plan, eligible, earned] = await Promise.all([
     db.referral.findMany({
@@ -290,7 +290,7 @@ export async function referralSummary(userId: string) {
   const count = (s: string) => history.filter((h) => h.status === s).length;
   return {
     code,
-    url: referralUrl(code),
+    url: code ? referralUrl(code) : "",
     enabled: cfg.enabled,
     terms: { plan: plan?.name ?? "Creator", days: cfg.rewardDays, eligible: eligible.map((p) => p.name) },
     stats: {

@@ -17,6 +17,13 @@ export function looksLikeIsoBmff(head: Uint8Array) {
   return ["ftyp", "moov", "mdat", "wide", "free", "skip"].includes(box);
 }
 
+/** R1445: a PDF starts with "%PDF-" (readers allow up to 1024 bytes of anything before it). */
+export function looksLikePdf(head: Uint8Array) {
+  const end = Math.min(head.length, 1024 + 5);
+  for (let i = 0; i + 5 <= end; i++) if (head[i] === 0x25 && head[i + 1] === 0x50 && head[i + 2] === 0x44 && head[i + 3] === 0x46 && head[i + 4] === 0x2d) return true;
+  return false;
+}
+
 async function which(bin: string, explicit: string) {
   if (explicit && existsSync(explicit)) return explicit;
   try {

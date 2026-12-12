@@ -6,6 +6,8 @@ import { buildCsp, CSP_REPORT_PATH, newNonce } from "./lib/csp";
 import { REF_COOKIE, REF_DAYS, REF_VISITOR, isCode } from "./lib/referral-core";
 import { middlewareTiming, type FlagSource } from "./lib/server-timing";
 import { hostOf, routeHost } from "./lib/hosts";
+import { bioRoute } from "./lib/bio/core";
+import { VIEW_AS_COOKIE, VIEW_AS_HEADER, isConsolePath, readViewAs, viewAsBlock } from "./lib/view-as-core";
 import { retryAfterSeconds, wantsHtml, wrapHeaders } from "./lib/maintenance/respond";
 
 const AUTH_PAGES = ["/login", "/signup"];
@@ -19,16 +21,16 @@ const AUTH_PAGES = ["/login", "/signup"];
 const OPEN = ["/", "/privacy", "/terms", "/contact", "/help", "/changelog", "/status", "/security", "/waitlist", "/maintenance", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about"];
 // A review link is its own credential: the reviewer has no account here.
 // A share link (/r/code) and a team invite must work before the visitor has an account.
-const OPEN_PREFIX = ["/review/", "/r/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
+const OPEN_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
 // Pages that need a session. Anything not listed here and not public is either a real public file
 // (og image, icons) or a typo, and a typo deserves the 404 page, not a sign-in wall.
-const STUDIO = ["/home", "/create", "/content", "/calendar", "/analytics", "/intelligence", "/clipper", "/profile-review", "/inbox", "/approvals", "/agent", "/accounts", "/billing", "/settings", "/support", "/mascot", "/share-target", "/app-share", "/dashboard"];
+const STUDIO = ["/home", "/link-in-bio", "/create", "/content", "/calendar", "/analytics", "/intelligence", "/clipper", "/profile-review", "/inbox", "/approvals", "/agent", "/accounts", "/billing", "/settings", "/support", "/mascot", "/share-target", "/app-share", "/dashboard"];
 const needsSession = (p: string) => STUDIO.some((s) => p === s || p.startsWith(s + "/"));
 // 1143: pages that must never show up in Google. robots.txt used to block them, but a blocked URL can still be
 // indexed from a link ("Indexed, though blocked by robots.txt", /home, Search Console 11-06) and Google never sees a
 // noindex it may not fetch. So robots.txt now lets them be crawled and every answer here says noindex, the
 // sign-in and waitlist redirects included. Public pages (/, legal, help, contact, waitlist) are not in this list.
-const NOINDEX = [...STUDIO, ...AUTH_PAGES, "/admin", "/review", "/r", "/team", "/maintenance", "/unsubscribe", "/account-deleted", "/app-auth", "/verify-invoice"];
+const NOINDEX = [...STUDIO, ...AUTH_PAGES, "/admin", "/review", "/r", "/l", "/team", "/maintenance", "/unsubscribe", "/account-deleted", "/app-auth", "/verify-invoice"];
 export const noIndex = (p: string) => NOINDEX.some((s) => p === s || p.startsWith(s + "/"));
 // Old or guessed marketing URLs that point at a section of the home page.
 // R1367: /pricing and /features were here; they are pages of their own now, so a search engine has a URL to rank
@@ -48,7 +50,7 @@ const WAITLIST_OPEN = ["/", "/help", "/contact", "/changelog", "/status", "/secu
 // Maintenance on: strangers only reach these. /login lets members back in; nobody can sign up.
 // /unsubscribe: leaving a mailing list must work whatever mode the site is in.
 const MAINTENANCE_OPEN = ["/maintenance", "/status", "/login", "/privacy", "/terms", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice"];
-const WAITLIST_PREFIX = ["/review/", "/r/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
+const WAITLIST_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
 
 function sync(req: NextRequest, res: NextResponse, name: string, on: boolean, maxAge: number) {
   const has = req.cookies.get(name)?.value === "1";
@@ -273,12 +275,29 @@ export function hostResponse(req: NextRequest, headers: Headers = req.headers): 
 export async function middleware(req: NextRequest, ev?: NextFetchEvent) {
   // 1150: bots probing for WordPress, PHP and dotfiles get a bare 404 here, before any function (and its CPU) runs.
   if (isScannerPath(req.nextUrl.pathname)) return new NextResponse(null, { status: 404, headers: { "cache-control": "public, max-age=3600" } });
+  // R1459: while an admin views as a creator, nothing may be changed. The matcher sends /api here only when that
+  // cookie is set (nobody else pays for it). Its mere presence is enough to refuse: a stale or forged one is refused too.
+  // The header tells lib/view-as-guard.ts to refuse database writes for this request (the admin console is never marked).
+  const viewing = !!req.cookies.get(VIEW_AS_COOKIE);
+  if (viewing) {
+    const no = viewAsBlock(req.method, req.nextUrl.pathname);
+    if (no) return NextResponse.json({ error: no, code: "VIEW_AS" }, { status: 403, headers: { "cache-control": "no-store" } });
+    if (req.nextUrl.pathname.startsWith("/api/")) {
+      const api = new Headers(req.headers);
+      api.delete(VIEW_AS_HEADER);
+      if (!isConsolePath(req.nextUrl.pathname)) api.set(VIEW_AS_HEADER, "1");
+      // The cdn, media and webhooks hosts keep their own rules (1185): a cookie must not open what they close.
+      return hostResponse(req, api) ?? NextResponse.next({ request: { headers: api } });
+    }
+  }
   // Per-request nonce (1033). Next reads it from the request's CSP header and stamps it on its own inline
   // scripts; the root layout reads x-nonce for ours. Every page answer, rewrites included, carries the policy.
   const nonce = newNonce();
   const csp = buildCsp(nonce);
   const headers = new Headers(req.headers);
   headers.set("x-nonce", nonce);
+  headers.delete(VIEW_AS_HEADER);
+  if (viewing && !isConsolePath(req.nextUrl.pathname)) headers.set(VIEW_AS_HEADER, "1");
   headers.set("x-path", req.nextUrl.pathname + req.nextUrl.search); // where a stale session should return to after signing in (1042)
   headers.set("content-security-policy", csp);
   const hosted = hostResponse(req, headers);
@@ -349,10 +368,13 @@ async function route(req: NextRequest, headers: Headers, ev: NextFetchEvent | un
       authed = false;
     }
   }
+  // R1459: an admin viewing as a creator reaches the studio without a sign-in cookie of their own (the studio checks the rest).
+  if (!authed && (await readViewAs(req.cookies.get(VIEW_AS_COOKIE)?.value, process.env.AUTH_SECRET ?? ""))) authed = true;
   // Maintenance on (10-13): members keep using the whole site and keep posting. Everyone else sees the
   // maintenance page, except sign-in (so a member can get back in) and the legal pages it links to.
   // No account can be created while it is on, and the APIs re-check the member's join date.
-  if (flags?.maintenance && !authed && !MAINTENANCE_OPEN.includes(pathname) && !(await isAdmin(req))) {
+  // R1458: a short link (/l/<code>) in a published post keeps working; if the database is away it goes to the home page.
+  if (flags?.maintenance && !authed && !MAINTENANCE_OPEN.includes(pathname) && !pathname.startsWith("/l/") && !(await isAdmin(req))) {
     const seconds = retryAfterSeconds(flags.endsAt);
     if (!wantsHtml(req.method, req.headers.get("accept"))) {
       return NextResponse.json({ error: "maintenance" }, { status: 503, headers: { "retry-after": String(seconds), "cache-control": "no-store" } });
@@ -364,6 +386,11 @@ async function route(req: NextRequest, headers: Headers, ev: NextFetchEvent | un
     return res;
   }
   if (flags?.maintenance && authed && pathname === "/maintenance" && !req.nextUrl.searchParams.has("preview")) return hint(req, NextResponse.redirect(new URL("/home", req.url)), authed);
+  // R1457: a creator's link-in-bio page, /@handle, is public in waitlist mode too (it is their page, not a sign-up
+  // page). Served by app/bio/[handle]; a typed /bio/<handle> or /@Name goes to the one lowercase /@handle address.
+  const bio = bioRoute(pathname);
+  if (bio?.kind === "redirect") return NextResponse.redirect(new URL(bio.to + req.nextUrl.search, req.url), 308);
+  if (bio) return NextResponse.rewrite(new URL(bio.to + req.nextUrl.search, req.url), { request: { headers } });
   // Waitlist on: any other public page sends signed-out visitors to the waitlist. People who already
   // have an account keep working: /login stays open, and a signed-in creator is never bounced out
   // of the studio (the signup API still refuses strangers on its own).
@@ -408,5 +435,7 @@ export const config = {
   matcher: [
     "/((?!api|ingest|_next/static|_next/image|favicon.ico|opengraph-image|twitter-image|\\.well-known|.*\\.(?:svg|png|jpg|gif|webp|ico|txt|xml|js|css|woff2?|html|webmanifest)$).*)",
     { source: "/:path*", has: [{ type: "host", value: "(?:api|webhooks|media|cdn)\\.outlly\\.com" }] },
+    // R1459: the API too, but only for a browser carrying an admin's View as cookie (writes are refused there).
+    { source: "/api/:path*", has: [{ type: "cookie", key: "outly_viewas" }] },
   ],
 };

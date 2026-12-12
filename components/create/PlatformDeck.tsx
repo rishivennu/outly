@@ -14,7 +14,11 @@ import { cn } from "@/lib/utils";
 import { SnippetBar } from "./SnippetBar";
 import { PlatformPreview } from "./PlatformPreview";
 import { SuggestionCard } from "./SuggestionCard";
+import { TrackLinks } from "./TrackLinks";
 import { focusOptionProblem, TargetOptions } from "./TargetOptions";
+import { ThreadParts } from "./ThreadParts";
+import { useFeatures } from "@/components/shell/Features";
+import { supportsThread } from "@/lib/thread-parts";
 import { bodyKey, bodyRoom, clipTo, fieldsFor, nextIndex, normalizeTags, previewDraft, previewNote, type FieldKey } from "./deck-logic";
 import { enabledPlatforms, launchGate } from "./publish";
 import type { Proposal, Undo } from "./proposal";
@@ -506,6 +510,7 @@ function PlatformStage(p: StageProps) {
   const previewOnly = !connected && !d.enabled;
   const [flash, setFlash] = useState(false);
   const [fcOpen, setFcOpen] = useState(!!d.firstComment.trim());
+  const { threadChains } = useFeatures();
   const has = (field: CheckField) => p.checks.some((c) => c.field === field && c.level !== "ok");
   const bad = (field: CheckField) => p.checks.some((c) => c.field === field && c.level === "error");
 
@@ -641,6 +646,8 @@ function PlatformStage(p: StageProps) {
           <p id={`${id}-body-h`} className="mt-1.5 text-[13px] text-muted-foreground">
             {f.hashtags && d.hashtags.trim() ? "The count includes your hashtags." : pl === "x" ? "X has no hashtag field. Put any tags in the post." : "Only this place gets these words."}
           </p>
+          {/* R1458: swap the caption's https links for tracked short links (not on Instagram or TikTok, where links can't be tapped). */}
+          <TrackLinks text={d[f.body.key]} platform={pl} onDone={(t) => editBody(t)} />
           <FieldChecks checks={p.checks} field="body" id={`${id}-body-c`} />
         </div>
 
@@ -706,6 +713,14 @@ function PlatformStage(p: StageProps) {
               <MessageSquarePlus className="h-4 w-4" aria-hidden="true" /> Add a {f.firstComment.label.toLowerCase()}
             </Button>
           ))}
+
+        {/* R1446: more of a Threads thread after the first reply (Admin, Social platforms, New post types). */}
+        {threadChains && supportsThread(pl) && (
+          <div>
+            <ThreadParts platform={pl} parts={d.thread ?? []} firstReply={d.firstComment} onChange={(thread) => set({ thread })} />
+            <FieldChecks checks={p.checks} field="thread" id={`${id}-th-c`} />
+          </div>
+        )}
 
         <TargetOptions platform={pl} options={d.options} onChange={(options) => set({ options })} />
 

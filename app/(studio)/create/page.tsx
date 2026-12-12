@@ -6,7 +6,8 @@ import { inLibraryView } from "@/lib/media/reach";
 import { CreateWorkspace } from "@/components/create/CreateWorkspace";
 import { FormatComposer } from "@/components/create/FormatComposer";
 import { entitlements } from "@/lib/billing/entitlements";
-import { isSlideFormat, isTextFormat, type PostFormat } from "@/lib/formats";
+import { isDocumentFormat, isSlideFormat, isTextFormat, type PostFormat } from "@/lib/formats";
+import { featureOn } from "@/lib/release3";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Create" };
@@ -39,12 +40,16 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
   // 1131: Instagram Stories, photos and carousels have their own composer (no story, hooks or per-platform copy).
   // A photo from the library can only be a photo post, so it opens that composer even without ?format=.
   // R1425: a text post (?format=text, or a saved one) opens it too, with no file.
-  const asked = isSlideFormat(searchParams.format) || (isTextFormat(searchParams.format) && !fromLibrary) ? searchParams.format : fromLibrary?.kind === "image" ? "photo" : null;
+  // R1445: a LinkedIn document (?format=document, or a PDF from the library) while document posts are open.
+  const docAsked = isDocumentFormat(searchParams.format) || fromLibrary?.kind === "document";
+  const docs = docAsked && (await featureOn("linkedinPdf"));
+  const asked = docs ? ("document" as const) : isSlideFormat(searchParams.format) || (isTextFormat(searchParams.format) && !fromLibrary) ? searchParams.format : fromLibrary?.kind === "image" ? "photo" : null;
   const slideFormat = post ? (post.format !== "video" ? (post.format as Exclude<PostFormat, "video">) : null) : asked;
   if (slideFormat) {
     const [choices, plan] = await Promise.all([platformAccounts(user, "instagram").then((xs) => xs.map(accountView)), entitlements(user.id)]);
     // A single photo post takes a photo; a story or carousel takes either; a text post takes none.
-    const first = fromLibrary && slideFormat !== "text" && (fromLibrary.kind === "image" || slideFormat !== "photo") ? fromLibrary : null;
+    // R1445: a PDF only opens as a document, and a document takes only a PDF.
+    const first = fromLibrary && slideFormat !== "text" && (fromLibrary.kind === "document") === (slideFormat === "document") && (fromLibrary.kind === "image" || slideFormat !== "photo") ? fromLibrary : null;
     return <FormatComposer key={post?.id ?? `new-${slideFormat}`} accounts={accounts.map(accountView)} choices={choices} initialPost={post} initialFormat={slideFormat} tz={user.timezone} connected={searchParams.connected ?? null} initialMedia={first} noX={plan.xPostLimit < 0 ? plan.planName : null} />;
   }
   // A story to start from: text shared from another app, or an idea picked from the idea bank on Home.

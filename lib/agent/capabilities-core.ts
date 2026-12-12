@@ -99,6 +99,7 @@ export const PLATFORM_CAPS: Record<Platform, Record<Capability, CapSupport>> = {
     reply_comments: no("Outlly can't reply to LinkedIn comments yet. Reply on LinkedIn."),
     read_dms: no("Outlly doesn't read LinkedIn messages."),
     reply_dms: no("Outlly doesn't send LinkedIn messages."),
+    // R1463: LinkedIn post numbers exist behind an admin switch (off). Change this line only when the switch goes on for everyone.
     analytics: partial("Only what Outlly recorded itself. LinkedIn doesn't share post numbers with Outlly."),
   },
   bluesky: agentAbsent("Bluesky"),

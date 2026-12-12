@@ -32,6 +32,8 @@ export interface ConnectOptions {
   insights?: boolean;
   /** LinkedIn only (R1401): sign in through the company pages app instead of the member app. */
   kind?: "page";
+  /** Facebook only (R1462): also ask for the Page comment permissions, even while the admin switch is off. */
+  comments?: boolean;
 }
 
 /** Decrypted account handed to a publisher. Exists only inside workers, never serialised to the client. */
@@ -58,6 +60,10 @@ export interface MediaContext {
   readAll: () => Promise<Buffer>;
   /** 1131: image alt text (Instagram feed photos and carousel images), when the creator wrote one. */
   altText?: string | null;
+  /** R1445: the file's name as uploaded (a LinkedIn document's title when the creator wrote none). */
+  filename?: string | null;
+  /** R1445: pages in a PDF. */
+  pages?: number | null;
 }
 
 export interface TargetContent {
@@ -220,6 +226,8 @@ export interface SocialPublisher {
   replyToComment?(account: AccountContext, commentId: string, text: string): Promise<PlatformComment>;
   /** The creator's own first comment on their just-published post (a reply to it on X and Threads). */
   postComment?(account: AccountContext, platformPostId: string, text: string): Promise<{ id: string }>;
+  /** R1446: the creator's own reply with these words under `replyToId`, when one is there (a thread part whose answer was lost). */
+  findReply?(account: AccountContext, replyToId: string, text: string): Promise<string | null>;
   /** 1083: set the creator's cover image on a post that is already up (YouTube thumbnails.set, Facebook thumbnails). */
   setCover?(account: AccountContext, platformPostId: string, jpeg: Buffer): Promise<void>;
 }

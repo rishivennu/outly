@@ -7,6 +7,9 @@ import IORedis from "ioredis";
 import { QUEUE_NAMES, type JobName } from "../lib/queue/jobs";
 import { requeueStuckTargets, runJob, sweepDuePosts } from "../lib/queue/handlers";
 import { recordSweep } from "../lib/queue/health";
+import { installErrorCapture } from "../lib/errors/server";
+
+installErrorCapture(); // R1460: the workers' tagged error lines show in Admin, Errors too
 
 const url = process.env.REDIS_URL;
 if (!url) throw new Error("REDIS_URL is required for the worker process");

@@ -53,6 +53,7 @@ export const postCreateBody = z
             description: text(5000),
             hashtags: text(1000),
             firstComment: text(10000),
+            thread: z.array(z.string().max(1000)).max(9).optional().describe("Threads only: the replies after the first reply, in order, each sent as a reply to the one before it once the post is live (up to 10 parts with the post and the first reply, 500 characters each). Ignored while thread posting is paused."),
             options: targetOptionsField.describe(OPTIONS_HELP),
           })
           .strict()
@@ -86,7 +87,7 @@ export const postPatchBody = z
   .refine((b) => b.scheduledAt || b.schedule || b.targets, { path: ["scheduledAt"], message: 'Send scheduledAt, or "schedule": "queue" for the next open queue slot, or targets with options.' });
 
 export const mediaListQuery = z.object({
-  kind: z.enum(["image", "video"]).optional(),
+  kind: z.enum(["image", "video", "document"]).optional(),
   q: z.string().max(200).optional(),
   cursor: z.string().regex(/^[A-Za-z0-9]{1,40}$/, "Bad cursor.").optional(),
 });

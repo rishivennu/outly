@@ -365,7 +365,7 @@ describe("pure rules and wiring", () => {
     const src = readFileSync("app/api/cron/sweep/route.ts", "utf8");
     expect(src).toMatch(/const agents = shed \? null : await import\("@\/lib\/agent\/engine"\)\.then\(\(m\) => m\.sweepAgents\(now\)\)\.catch\(/);
     expect(src.match(/sweepAgents/g)?.length).toBe(1);
-    expect(src).toMatch(/webhooks, agents \}/);
+    expect(src).toMatch(/webhooks, threadParts, agents, repeats \}/); // R1446 added threadParts, R1447 repeats
   });
 
   test("retention prunes old agent rows and keeps open ones", async () => {

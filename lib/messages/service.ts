@@ -14,6 +14,7 @@ import type { DmEvent } from "./webhook";
 import { dmFailure } from "./errors";
 import { clampTake, decodeCursor, encodeCursor, MESSAGE_PAGE, olderThan, THREAD_PAGE, THREAD_PAGE_MAX } from "./paging";
 import { noticeNewMessage } from "../notify-events";
+import { viewingNow } from "../view-as-guard";
 
 /**
  * Direct messages (1031): storage and the rules around it.
@@ -408,7 +409,7 @@ export async function getThread(userId: string, id: string, scope: Scope = null,
   const page = rows.slice(0, MESSAGE_PAGE);
   const oldest = page[page.length - 1];
   const olderCursor = rows.length > MESSAGE_PAGE && oldest ? encodeCursor(oldest.sentAt, oldest.id) : null;
-  if (!before && t.unread) await db.dmThread.update({ where: { id: t.id }, data: { unread: 0 } });
+  if (!before && t.unread && !(await viewingNow())) await db.dmThread.update({ where: { id: t.id }, data: { unread: 0 } });
   const messages: MessageView[] = page.reverse().map((m) => {
     let attachments: Att[] = [];
     try {

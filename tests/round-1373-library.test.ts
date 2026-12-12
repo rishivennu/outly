@@ -114,7 +114,7 @@ describe("R1373 library rules", () => {
   test("page size, kinds and the search length", () => {
     expect(MEDIA_PAGE).toBe(48);
     expect(MEDIA_Q_MAX).toBe(100);
-    expect([...MEDIA_KINDS]).toEqual(["all", "video", "image"]);
+    expect([...MEDIA_KINDS]).toEqual(["all", "video", "image", "document"]);
     expect(["all", "video", "image"].every(isMediaKind)).toBe(true);
     for (const bad of ["audio", "", null, undefined, 3]) expect(isMediaKind(bad)).toBe(false);
   });
@@ -186,7 +186,7 @@ describe("R1373 the Media columns", () => {
     for (const f of ["app/api/media/route.ts", "app/api/media/image/route.ts", "app/api/media/direct/route.ts"]) expect([f, read(f).includes('from "@/lib/media/upload-server";')]).toEqual([f, true]);
     const up = read("lib/media/upload-server.ts");
     expect(up).toContain('import { fileOrigin } from "../workspaces-core";');
-    expect(up.match(/media\.create\(\{ data: \{[^\n]*\.\.\.fileOrigin\(user\) \} \}\)/g)?.length).toBe(3);
+    expect(up.match(/media\.create\(\{ data: \{[^\n]*\.\.\.fileOrigin\(user\) \} \}\)/g)?.length).toBe(4);
     // A rendered clip is filed where the video it was cut from is.
     expect(read("lib/clipper/render.ts")).toContain("uploadedById: src.uploadedById, workspaceKey: src.workspaceKey");
   });

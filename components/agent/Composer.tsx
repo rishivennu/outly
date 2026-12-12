@@ -77,7 +77,10 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
 
   const fromLibrary = (f: LibraryFile) => {
     if (files.some((x) => x.id === f.id) || files.length >= MAX_FILES) return;
-    setFiles((xs) => [...xs, { key: `lib-${f.id}`, id: f.id, name: f.name, kind: f.kind, progress: 1, thumb: f.thumbnailUrl, problem: null }]);
+    // R1445: documents are posted from Create; the assistant works with photos and videos.
+    if (f.kind === "document") return toast("The assistant works with photos and videos. Post a PDF from Create.", "info");
+    const kind = f.kind;
+    setFiles((xs) => [...xs, { key: `lib-${f.id}`, id: f.id, name: f.name, kind, progress: 1, thumb: f.thumbnailUrl, problem: null }]);
   };
 
   const send = async (e?: React.FormEvent) => {

@@ -483,7 +483,7 @@ const MEASURING: ProductPage[] = [
       { q: "Why does a number say unavailable instead of zero?", a: "Because the platform did not return it. Outlly shows a missing number as unavailable so it is never confused with a post that got no views or likes." },
     ],
     related: ["/guides/track-reels-shorts-analytics", "/features/content-intelligence", "/compare/outlly-vs-metricool", "/pricing"],
-    features: ["analytics", "csv-export", "client-reports"],
+    features: ["analytics", "short-links", "csv-export", "client-reports"],
     updated: UPDATED,
   },
   {
@@ -632,7 +632,7 @@ const MEASURING: ProductPage[] = [
       { q: "Can I keep each client's accounts apart?", a: "Yes, on plans with workspaces. Group a client's connected accounts into a workspace and switch the studio into it. The calendar, the posts, the inbox and the analytics then show that client's accounts only." },
     ],
     related: ["/for/agencies", "/guides/reply-to-comments-one-inbox", "/features/social-media-scheduler", "/compare/outlly-vs-hootsuite"],
-    features: ["inbox", "ai-replies", "keyword-replies", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install", "api"],
+    features: ["inbox", "ai-replies", "keyword-replies", "link-in-bio", "media-library", "shared-library", "team", "workspaces", "approvals", "review-links", "install", "api"],
     updated: UPDATED,
   },
 ];

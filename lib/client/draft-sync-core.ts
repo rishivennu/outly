@@ -113,6 +113,8 @@ export interface ServerTarget {
   firstComment?: string | null;
   /** R1438: the stored options column (compact JSON) from the server, the object the editor holds locally. */
   options?: string | Record<string, unknown> | null;
+  /** R1446: Threads: the thread's parts after the first reply. */
+  thread?: string[] | null;
   enabled?: boolean;
 }
 export interface ServerDraft {
@@ -189,6 +191,9 @@ export function diffDrafts(local: LocalDraft, server: ServerDraft, names: (platf
       const words = (o: unknown) => optionLabels(p, o).join(", ") || "Usual settings";
       out.push({ key: `${p}.options`, label: `${names(p)} settings`, platform: p, mine: words(a.options), theirs: words(b.options) });
     }
+    // R1446: a thread is a list, so it is compared part by part and shown one part a paragraph.
+    if (a.thread !== undefined && JSON.stringify(a.thread ?? []) !== JSON.stringify(b.thread ?? []))
+      out.push({ key: `${p}.thread`, label: `${names(p)} thread`, platform: p, mine: (a.thread ?? []).join("\n\n"), theirs: (b.thread ?? []).join("\n\n") });
   }
   return out;
 }

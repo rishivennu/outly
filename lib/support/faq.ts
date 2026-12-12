@@ -4,6 +4,7 @@ import { cached, invalidate } from "../cache";
 import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
+import { viewingNow } from "../view-as-guard";
 
 export const FAQ_CATEGORIES = ["Payments", "Account", "Publishing", "Technical"] as const;
 
@@ -181,21 +182,28 @@ export async function ensureFaq() {
 }
 
 export async function listFaq(opts: { all?: boolean } = {}) {
+  // R1459: View as is read only, and the one-time FAQ fixes in ensureFaq() write. An admin viewing as someone reads
+  // the FAQ as it is (not cached, so a normal request still runs the fixes and fills the cache).
+  if (await viewingNow()) return readFaq(opts);
   // The chatbot reads the FAQ on every message; cache it so chat stays fast under load.
   return cached(opts.all ? "faq:all" : "faq:published", 30_000, async () => {
     await ensureFaq();
-    const rows = await db.faqItem.findMany({ where: opts.all ? {} : { published: true }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }] });
-    // R1352: readers (the help centre, Pip) get the size answer with the live plan's numbers; the admin list keeps the stored text.
-    if (opts.all) return rows;
-    const plans = await copyPlans();
-    // R1366: the clip-minute answer is built from the plans too, and only exists while a visible plan sells clips.
-    const clip = rows.some((r) => r.question === CLIP_FAQ_Q) ? "" : clipAnswer(plans);
-    const at = new Date(0);
-    const extra = clip ? [{ id: "plan-clip-minutes", category: "Technical", question: CLIP_FAQ_Q, answer: clip, sortOrder: 999, published: true, createdAt: at, updatedAt: at }] : [];
-    if (!rows.some((r) => r.answer === SIZE_FAQ_A)) return [...rows, ...extra];
-    const answer = sizeAnswer(plans);
-    return [...rows.map((r) => (r.answer === SIZE_FAQ_A ? { ...r, answer } : r)), ...extra];
+    return readFaq(opts);
   });
+}
+
+async function readFaq(opts: { all?: boolean }) {
+  const rows = await db.faqItem.findMany({ where: opts.all ? {} : { published: true }, orderBy: [{ category: "asc" }, { sortOrder: "asc" }] });
+  // R1352: readers (the help centre, Pip) get the size answer with the live plan's numbers; the admin list keeps the stored text.
+  if (opts.all) return rows;
+  const plans = await copyPlans();
+  // R1366: the clip-minute answer is built from the plans too, and only exists while a visible plan sells clips.
+  const clip = rows.some((r) => r.question === CLIP_FAQ_Q) ? "" : clipAnswer(plans);
+  const at = new Date(0);
+  const extra = clip ? [{ id: "plan-clip-minutes", category: "Technical", question: CLIP_FAQ_Q, answer: clip, sortOrder: 999, published: true, createdAt: at, updatedAt: at }] : [];
+  if (!rows.some((r) => r.answer === SIZE_FAQ_A)) return [...rows, ...extra];
+  const answer = sizeAnswer(plans);
+  return [...rows.map((r) => (r.answer === SIZE_FAQ_A ? { ...r, answer } : r)), ...extra];
 }
 
 /** Call after any FAQ edit so this instance serves the change on the next request. */

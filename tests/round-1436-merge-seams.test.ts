@@ -245,7 +245,8 @@ describe("R1436 2a: a studio text post through wave 1 and R1431", () => {
     await setSlots(p.user.id, hourlySlots());
     const key = await apiKey(p.user.id);
     const { formats, required } = await platformEnum(key);
-    expect(formats).toEqual(["video", "photo", "carousel", "story", "text"]);
+    // R1445 added "document" (a LinkedIn PDF; refused while its switch is off).
+    expect(formats).toEqual(["video", "photo", "carousel", "story", "text", "document"]);
     expect(required).not.toContain("mediaId");
     const draft = await tool(key, "create_post", { format: "text", targets: [{ platform: "threads", caption: "Words only." }, { platform: "x", caption: "Words only." }] });
     expect(draft.isError).toBe(false);

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { CheckCircle2, Clock, MessageSquareWarning } from "lucide-react";
+import { CheckCircle2, Clock, FileText, MessageSquareWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
@@ -51,6 +51,14 @@ export function ReviewPage({ token, data }: { token: string; data: ReviewPackage
         <div className={`relative w-full max-w-[220px] shrink-0 overflow-hidden rounded-3xl bg-secondary hairline ${text ? "aspect-square" : "aspect-[9/16]"}`}>
           {text ? (
             <TextTile text={postText(data.post)} className="absolute inset-0" />
+          ) : media?.kind === "document" ? (
+            <div className="grid h-full place-items-center p-4 text-center text-xs text-muted-foreground">
+              <span className="flex flex-col items-center gap-2">
+                <FileText className="h-8 w-8" aria-hidden="true" />
+                <span className="break-all font-medium text-foreground">{media.filename}</span>
+                {media.pages ? <span>{media.pages === 1 ? "1 page" : `${media.pages} pages`}</span> : null}
+              </span>
+            </div>
           ) : media?.url && media.kind !== "image" ? (
             <video src={media.url} poster={media.thumbnailUrl ?? undefined} controls playsInline preload="metadata" className="h-full w-full object-cover" />
           ) : media?.thumbnailUrl ? (

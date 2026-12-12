@@ -1,15 +1,16 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Film, ImageIcon, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, FileText, Film, ImageIcon, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
 import { useUser } from "@/components/shell/UserContext";
+import { useFeatures } from "@/components/shell/Features";
 import { api, ApiError } from "@/lib/client/api";
 import { fileLine, MEDIA_KINDS, MEDIA_Q_MAX, useInPostHref, usesLine, type LibraryFile, type LibraryView, type MediaKind } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 
-const KIND_LABEL: Record<MediaKind, string> = { all: "All", video: "Videos", image: "Photos" };
+const KIND_LABEL: Record<MediaKind, string> = { all: "All", video: "Videos", image: "Photos", document: "Documents" };
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const SHARED = "";
 
@@ -21,6 +22,9 @@ const SHARED = "";
 export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null; blocked: string | null }) {
   const toast = useToast();
   const { timezone, workspace: team } = useUser();
+  // R1445: the Documents filter shows while LinkedIn document posts are open.
+  const { linkedinPdf } = useFeatures();
+  const kinds = MEDIA_KINDS.filter((k) => k !== "document" || linkedinPdf);
   const [view, setView] = useState<LibraryView | null>(initial);
   const [files, setFiles] = useState<LibraryFile[]>(initial?.files ?? []);
   const [next, setNext] = useState<string | null>(initial?.nextCursor ?? null);
@@ -179,7 +183,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
           />
         </div>
         <div role="group" aria-label="Kind of file" className="flex gap-1 rounded-full bg-secondary/50 p-1 hairline">
-          {MEDIA_KINDS.map((k) => (
+          {kinds.map((k) => (
             <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={cn("min-h-[36px] touch:min-h-11 rounded-full px-4 text-sm transition-colors", FOCUS, kind === k ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
               {KIND_LABEL[k]}
             </button>
@@ -228,7 +232,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
       ) : (
         <ul data-library-grid className={cn("mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5", loading && "opacity-60")}>
           {files.map((f) => {
-            const Icon = f.kind === "image" ? ImageIcon : Film;
+            const Icon = f.kind === "image" ? ImageIcon : f.kind === "document" ? FileText : Film;
             const inUse = f.uses > 0;
             return (
               <li key={f.id} data-file={f.id} className="flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-card/70 hairline">
@@ -242,7 +246,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
                     </div>
                   )}
                   <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-background/85 px-2.5 py-1 text-xs font-medium backdrop-blur">
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {f.kind === "image" ? "Photo" : "Video"}
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {f.kind === "image" ? "Photo" : f.kind === "document" ? "Document" : "Video"}
                   </span>
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">

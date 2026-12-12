@@ -20,4 +20,9 @@ export function onRequestError(
     JSON.stringify({ method: request.method, path: request.path, route: context.routePath, type: context.routeType, digest: e?.digest, message: e?.message }),
     e?.stack ?? "",
   );
+  // R1460: and saved for Admin, Errors, with the page and the digest the error screen shows as "Ref ...".
+  if (process.env.NEXT_RUNTIME === "nodejs")
+    void import("./lib/errors/server")
+      .then((m) => m.recordError({ kind: "server", source: "request", title: `${(err as Error)?.name || "Error"}: ${e?.message || "(no message)"}`, stack: e?.stack ?? null, path: request.path, digest: e?.digest ?? null }))
+      .catch(() => {});
 }

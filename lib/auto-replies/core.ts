@@ -215,8 +215,10 @@ export function failureWords(code: string, part: "dm" | "reply"): string {
   return part === "dm" ? "Instagram refused the message." : "Instagram refused the public reply.";
 }
 
-/** Bots and link previews are not people tapping the button. */
-export const isBotAgent = (ua: string | null) => !ua || /bot|crawl|spider|slurp|preview|facebookexternalhit|facebookcatalog|whatsapp|telegram|curl|wget|python|headless/i.test(ua);
+/** Bots and link previews are not people tapping the button. R1458 review: plus the card fetchers of Bluesky (Cardyb) and
+ * Mastodon (http.rb), and plain HTTP libraries (undici, Node, Go, okhttp, axios, Java) and embed services. */
+export const isBotAgent = (ua: string | null) =>
+  !ua || /bot|crawl|spider|slurp|preview|facebookexternalhit|facebookcatalog|whatsapp|telegram|curl|wget|python|headless|cardyb|mastodon|http\.rb|undici|node-fetch|^node$|go-http-client|okhttp|axios|java\/|embedly|iframely/i.test(ua);
 
 export const parseList = (raw: string | null | undefined): string[] => {
   try {

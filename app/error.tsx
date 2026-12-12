@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ErrorScreen, ghostPill, pill } from "@/components/shared/ErrorScreen";
 import { isChunkError, reloadOnce } from "@/lib/client/chunk-reload";
+import { reportError } from "@/lib/client/report-error";
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error(error);
+    reportError(error); // R1460: Admin, Errors
     // 1079: an old build's chunk is gone after a deploy; one reload picks up the new build.
     if (isChunkError(error)) reloadOnce();
   }, [error]);

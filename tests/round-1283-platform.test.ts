@@ -76,7 +76,8 @@ describe("R1283 fresh on resume", () => {
     const r = src("components/shared/RootClient.tsx");
     expect(r.match(/<FreshOnResume \/>/g)?.length).toBe(1);
     expect(r).toContain('import("@/components/pwa/FreshOnResume")');
-    expect(r.indexOf("<FreshOnResume />")).toBeGreaterThan(r.indexOf("{settled && ("));
+    expect(r.indexOf("{settled && !bio && (")).toBeGreaterThan(0);
+    expect(r.indexOf("<FreshOnResume />")).toBeGreaterThan(r.indexOf("{settled && !bio && ("));
   });
   test("the toast hosts pick the request up from the window", () => {
     const t = src("components/shared/Toast.tsx");

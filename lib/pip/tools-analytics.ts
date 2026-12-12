@@ -13,7 +13,7 @@ import { dayLabel, parseRange, previousRange, type DateRange } from "./range";
 import { at, base, plural, type PipArgs, type PipCtx } from "./tools-core";
 import { accountsInScope, dashboards, type Acct } from "./tools-content";
 import { compareVerdict, HISTORICAL_RE, statusOf, type AcctStatus, type PlatformData } from "./compare-core";
-import { SYNCABLE, SYNC_FRESH_MS } from "../analytics/sync";
+import { syncablePlatforms, SYNC_FRESH_MS } from "../analytics/sync";
 import { sweeperHealth } from "../queue/health";
 import type { PipResult, PipTool } from "./types";
 
@@ -221,7 +221,8 @@ export async function addFreshness(ctx: PipCtx, r: PipResult, platform: string |
   const all = (await accountHealth(ctx)).filter((h) => !platform || h.platform === platform);
   if (!all.length) return;
   const now = ctx.now.getTime();
-  const synced = all.filter((h) => h.status === "connected" && (SYNCABLE as string[]).includes(h.platform));
+  const syncable = syncablePlatforms() as string[];
+  const synced = all.filter((h) => h.status === "connected" && syncable.includes(h.platform));
   const rows: NonNullable<PipResult["sync"]>["accounts"] = [];
   for (const h of synced) {
     const name = `${pname(h.platform)} ${at(h.username)}`;

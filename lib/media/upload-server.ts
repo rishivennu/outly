@@ -7,7 +7,7 @@ import { db } from "../db";
 import { env } from "../env";
 import { HttpError } from "../http";
 import { storage, UploadTooLargeError } from "../storage";
-import { ALLOWED_EXT, ALLOWED_VIDEO_MIME, looksLikeIsoBmff } from "./probe";
+import { ALLOWED_EXT, ALLOWED_VIDEO_MIME, looksLikeIsoBmff, looksLikePdf } from "./probe";
 import { jpegSize } from "./jpeg";
 import { enqueue } from "../queue";
 import { mediaView, ownedMedia } from "../services";
@@ -16,7 +16,8 @@ import { recordUpload, reserveUpload, sizeColumns } from "../storage/quota";
 import { track } from "../analytics/activity";
 import { realUserId, type SessionUser } from "../auth";
 import { fileOrigin } from "../workspaces-core";
-import { MAX_IMAGE_BYTES } from "../formats";
+import { DOC_MIME, MAX_DOC_BYTES, MAX_DOC_PAGES, MAX_IMAGE_BYTES } from "../formats";
+import { assertDocumentsOpen } from "../release3";
 import { claimFinalize, legacyPartSize, recordParts, releaseFinalize, sessionClosed, SESSION_TTL_MS } from "./upload-session";
 
 /*
@@ -197,6 +198,130 @@ export async function storeJpeg(user: SessionUser, f: { filename: string; bytes:
   const media = await db.media.update({ where: { id: held.id }, data: { status: "ready" } });
   await recordUpload(media, bytes.length);
   track("video_uploaded", realUserId(user), { kind: "image" });
+  return media;
+}
+
+/* ---------------- R1445: one PDF for a LinkedIn document post ---------------- */
+
+const docTooBig = () => new HttpError(413, "Outlly takes PDFs up to 40 MB for now.", "FILE_TOO_BIG");
+
+/** Reads a body whole, or gives null once it passes `max` (the rest is cancelled, nothing more is buffered). */
+async function readCapped(body: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * One PDF is read, parsed and stored at a time in a process: the whole file and pdf-lib's objects sit in memory while
+ * it is checked (the server has a small heap). A few more wait their turn; past that the upload is turned away.
+ */
+const pdfGate = globalThis as unknown as { __pdfGate?: Promise<unknown>; __pdfWaiting?: number };
+export const PDF_WAITING_MAX = 4;
+function onePdfAtATime<T>(run: () => Promise<T>): Promise<T> {
+  if ((pdfGate.__pdfWaiting ?? 0) >= PDF_WAITING_MAX) return Promise.reject(new HttpError(503, "Outlly is checking other PDFs right now. Try again in a minute.", "UPLOADS_BUSY"));
+  pdfGate.__pdfWaiting = (pdfGate.__pdfWaiting ?? 0) + 1;
+  const next = (pdfGate.__pdfGate ?? Promise.resolve())
+    .catch(() => {})
+    .then(run)
+    .finally(() => {
+      pdfGate.__pdfWaiting = Math.max(0, (pdfGate.__pdfWaiting ?? 1) - 1);
+    });
+  pdfGate.__pdfGate = next.catch(() => {});
+  return next;
+}
+
+/** Pages in a PDF, read by pdf-lib. A locked or broken file is refused with a reason the person can act on. */
+export async function countPdfPages(bytes: Uint8Array): Promise<number> {
+  return onePdfAtATime(() => pagesOf(bytes));
+}
+
+async function pagesOf(bytes: Uint8Array): Promise<number> {
+  const { PDFDocument, EncryptedPDFError } = await import("pdf-lib");
+  try {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: false, updateMetadata: false, throwOnInvalidObject: false });
+    return doc.getPageCount();
+  } catch (e) {
+    if (e instanceof EncryptedPDFError || /is encrypted/i.test((e as Error)?.message ?? "")) throw new HttpError(415, "That PDF has a password. Save a copy without one, then upload that.", "PDF_LOCKED");
+    throw new HttpError(415, "We couldn't read that PDF. Save it again from the app that made it, then upload the new copy.", "PDF_UNREADABLE");
+  }
+}
+
+/**
+ * R1445: one PDF for a LinkedIn document post, behind the Release 3 switch "linkedinPdf". It is read whole (up to
+ * 40 MB, or the plan's per-file limit if that is lower), checked to be a PDF, its pages counted (1 to 300, LinkedIn's
+ * most), then counted against storage and stored ready to use. Nothing is processed after: LinkedIn makes the pages.
+ */
+export async function storeDocument(
+  user: SessionUser,
+  f: { filename: string; declared: number; body: ReadableStream<Uint8Array> | Uint8Array | null; signal?: AbortSignal },
+): Promise<Media> {
+  await assertDocumentsOpen();
+  const lim = await uploadLimitBytes(user.id);
+  const max = Math.min(lim.bytes, MAX_DOC_BYTES);
+  if (f.declared > max) {
+    if (f.declared > lim.bytes) await assertUploadSize(user.id, f.declared);
+    throw docTooBig();
+  }
+  if (!f.body) throw new HttpError(400, "The upload arrived empty.");
+  const body = f.body;
+  // The read, the check and the store all inside the gate, so only one PDF is in memory at a time.
+  return onePdfAtATime(() => keepDocument(user, f, body, max));
+}
+
+async function keepDocument(
+  user: SessionUser,
+  f: { filename: string; declared: number; signal?: AbortSignal },
+  body: ReadableStream<Uint8Array> | Uint8Array,
+  max: number,
+): Promise<Media> {
+  const bytes = body instanceof Uint8Array ? (body.byteLength > max ? null : body) : await readCapped(body, max);
+  if (!bytes) {
+    if (max < MAX_DOC_BYTES) await assertUploadSize(user.id, max + 1);
+    throw docTooBig();
+  }
+  if (!bytes.byteLength) throw new HttpError(400, "The upload arrived empty.");
+  // A body shorter than it said it was got cut off on the way: never keep half a file.
+  if (f.declared > 0 && bytes.byteLength !== f.declared) throw new HttpError(400, "The upload was cut short. Try again.", "UPLOAD_INCOMPLETE");
+  if (!looksLikePdf(bytes.subarray(0, 1029))) throw new HttpError(415, "That file says it's a PDF, but it doesn't look like one.", "NOT_PDF");
+  const pages = await pagesOf(bytes);
+  if (pages < 1) throw new HttpError(422, "That PDF has no pages.", "NO_PAGES");
+  if (pages > MAX_DOC_PAGES) throw new HttpError(422, `That PDF has ${pages} pages. LinkedIn takes up to ${MAX_DOC_PAGES}.`, "TOO_MANY_PAGES");
+
+  const filename = /\.pdf$/i.test(f.filename) ? f.filename : `${f.filename}.pdf`;
+  const key = `docs/${user.id}/${randomUUID()}.pdf`;
+  const held = await reserveUpload(user.id, bytes.byteLength, (tx) =>
+    tx.media.create({ data: { userId: user.id, originalFilename: filename, storageKey: key, mimeType: DOC_MIME, ...sizeColumns(bytes.byteLength), pages, status: "uploading", ...fileOrigin(user) } }),
+  );
+  try {
+    await unlessAborted(storage.put(key, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), DOC_MIME, MAX_DOC_BYTES), f.signal, () => storage.remove(key));
+  } catch (e) {
+    await db.media.deleteMany({ where: { id: held.id, status: "uploading" } }).catch(() => {});
+    await storage.remove(key).catch(() => {});
+    if (e instanceof Abandoned) throw uploadTimeout();
+    if (e instanceof UploadTooLargeError) throw docTooBig();
+    throw e;
+  }
+  const media = await db.media.update({ where: { id: held.id }, data: { status: "ready" } });
+  await recordUpload(media, bytes.byteLength);
+  track("video_uploaded", realUserId(user), { kind: "document" });
   return media;
 }
 

@@ -13,18 +13,21 @@
  */
 export const MEDIA_PAGE = 48;
 export const MEDIA_Q_MAX = 100;
-export const MEDIA_KINDS = ["all", "video", "image"] as const;
+export const MEDIA_KINDS = ["all", "video", "image", "document"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 export const isMediaKind = (v: unknown): v is MediaKind => typeof v === "string" && (MEDIA_KINDS as readonly string[]).includes(v);
 
 export interface LibraryFile {
   id: string;
   name: string;
-  kind: "video" | "image";
+  /** R1445: "document" is a PDF for a LinkedIn document post. */
+  kind: "video" | "image" | "document";
   bytes: number;
   duration: number | null;
   width: number | null;
   height: number | null;
+  /** Pages in a PDF; null for a photo or a video. */
+  pages: number | null;
   createdAt: string;
   thumbnailUrl: string | null;
   /** The uploader's name. Null when it is not known (a file from before R1373) or the plan has no shared library. */
@@ -86,11 +89,20 @@ export function fileLength(seconds: number | null | undefined): string {
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
-/** Where "Use in a post" goes: a video opens the video composer, a photo the photo composer. */
-export const useInPostHref = (f: { id: string; kind: "video" | "image" }) => (f.kind === "image" ? `/create?format=photo&media=${encodeURIComponent(f.id)}` : `/create?media=${encodeURIComponent(f.id)}`);
+/** Where "Use in a post" goes: a video opens the video composer, a photo the photo composer, a PDF the document one. */
+export const useInPostHref = (f: { id: string; kind: LibraryFile["kind"] }) => {
+  const id = encodeURIComponent(f.id);
+  if (f.kind === "image") return `/create?format=photo&media=${id}`;
+  if (f.kind === "document") return `/create?format=document&media=${id}`;
+  return `/create?media=${id}`;
+};
 
-/** The line under a file's name: "Video · 0:42 · 12.4 MB". */
-export function fileLine(f: Pick<LibraryFile, "kind" | "bytes" | "duration">): string {
+/** "1 page" / "12 pages". Empty when it isn't known. */
+export const pagesLine = (n: number | null | undefined) => (typeof n === "number" && n > 0 ? `${n} ${n === 1 ? "page" : "pages"}` : "");
+
+/** The line under a file's name: "Video · 0:42 · 12.4 MB", "Document · 12 pages · 2.1 MB". */
+export function fileLine(f: Pick<LibraryFile, "kind" | "bytes" | "duration"> & { pages?: number | null }): string {
+  if (f.kind === "document") return ["Document", pagesLine(f.pages), fileSize(f.bytes)].filter(Boolean).join(" \u00b7 ");
   return [f.kind === "image" ? "Photo" : "Video", fileLength(f.duration), fileSize(f.bytes)].filter(Boolean).join(" \u00b7 ");
 }
 

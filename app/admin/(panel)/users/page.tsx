@@ -17,6 +17,9 @@ import { looksRelayed, placeLabel } from "@/lib/geo";
 import { can } from "@/lib/admin/perms";
 import { aiAccessRows } from "@/lib/ai/entitlements";
 import { AiAccessButton } from "@/components/admin/AiAccessPanel";
+import { ViewAsButton } from "@/components/admin/users/ViewAsButton";
+import { canViewAs } from "@/lib/view-as-core";
+import { adminHost } from "@/lib/hosts";
 
 export const metadata = { title: "Users" };
 export const dynamic = "force-dynamic"; // Refresh must always read fresh rows
@@ -62,6 +65,7 @@ const pick = (v: string | undefined, list: { value: string }[]) => (v && list.so
 export default async function Users(props: { searchParams: Promise<Params> }) {
   const searchParams = await props.searchParams;
   const admin = await requireAdmin("users");
+  const viewAs = canViewAs(admin.role) && !adminHost({ ADMIN_HOST: process.env.ADMIN_HOST, APP_URL: process.env.APP_URL }); // R1459: support and super admins can open a creator's studio, read only
   const q = searchParams.q?.trim().slice(0, 120);
   const f = ["paying", "active", "dormant"].includes(searchParams.f ?? "") ? searchParams.f! : "";
   const plans = await db.plan.findMany({ orderBy: { sortOrder: "asc" }, select: { slug: true, name: true } });
@@ -222,6 +226,7 @@ export default async function Users(props: { searchParams: Promise<Params> }) {
                       {u.totpEnabledAt && <Pill className="ml-2">2-step</Pill>}
                     </span>
                     <span className="block text-[12px] text-muted-foreground">{u.email}</span>
+                    {viewAs && <ViewAsButton userId={u.id} name={u.name} />}
                   </td>
                   <td>{s ? <span className="flex flex-wrap items-center gap-1.5"><Pill tone="lime">{s.plan.name}</Pill><span className="text-[12px] text-muted-foreground">{formatMoney(s.priceMinor, s.currency)}</span>{s.cancelAtPeriodEnd && <Pill tone="warn">cancelling</Pill>}</span> : <span className="text-muted-foreground">Free</span>}</td>
                   <td className="min-w-[11rem]"><AiCell row={ai.get(u.id)} userId={u.id} name={u.name} manage={manageAi} /></td>

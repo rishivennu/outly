@@ -14,6 +14,8 @@ import { httpFailure, PublisherError, type AccountContext } from "./social/types
  *    YouTube never lets back to published. comments.delete only works for the comment's author, so it is not used.
  *  - X: nothing. Hiding replies needs tweet.moderate.write and liking needs like.write; connect() asks for neither, and
  *    nobody can delete someone else's post.
+ *  - Facebook (R1462, pages_manage_engagement): POST /<comment> is_hidden=, DELETE /<comment>. Any comment on the Page's
+ *    own posts. Only reached while Facebook comments are open (lib/inbox.ts fbOpen).
  * Like is offered nowhere: Instagram, Threads and YouTube have no API call to like a comment.
  */
 export const MOD_ACTIONS = ["hide", "unhide", "delete"] as const;
@@ -23,6 +25,7 @@ const MODERATION: Partial<Record<Platform, { hide: "any" | "top"; delete: boolea
   instagram: { hide: "any", delete: true },
   threads: { hide: "top", delete: false },
   youtube: { hide: "any", delete: true },
+  facebook: { hide: "any", delete: true },
 };
 
 export function canModerate(platform: Platform, action: ModAction) {
@@ -45,6 +48,7 @@ export const inboxModerateSchema = z.object({
 const IG = "https://graph.instagram.com/v21.0";
 const TH = "https://graph.threads.net/v1.0";
 const YT = "https://www.googleapis.com/youtube/v3";
+const FB = "https://graph.facebook.com/v21.0";
 
 /** The comment is not there any more (or the token can no longer see it). Kept apart so the creator is told so. */
 export class CommentGoneError extends PublisherError {
@@ -87,6 +91,10 @@ export async function moderateOnPlatform(platform: Platform, account: AccountCon
   if (platform === "instagram") {
     if (action === "delete") return check(await send(`${IG}/${id}?access_token=${encodeURIComponent(token)}`, { method: "DELETE" }), "instagram comment delete");
     return check(await send(`${IG}/${id}`, form({ hide: String(action === "hide"), access_token: token })), `instagram comment ${action}`);
+  }
+  if (platform === "facebook") {
+    if (action === "delete") return check(await send(`${FB}/${id}?access_token=${encodeURIComponent(token)}`, { method: "DELETE" }), "facebook comment delete");
+    return check(await send(`${FB}/${id}`, form({ is_hidden: String(action === "hide"), access_token: token })), `facebook comment ${action}`);
   }
   if (platform === "threads") return check(await send(`${TH}/${id}/manage_reply`, form({ hide: String(action === "hide"), access_token: token })), `threads reply ${action}`);
   const q = new URLSearchParams({ id: commentId, moderationStatus: YT_STATUS[action] });

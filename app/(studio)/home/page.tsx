@@ -76,8 +76,9 @@ const CARD_MS = 1500;
 const PULSE_MS = 5000;
 
 /** Free, owner-level accounts that are new or haven't published yet get the subscribe greeting once. */
-async function welcomeOffer(user: { id: string; createdAt: Date; actor: unknown }) {
+async function welcomeOffer(user: { id: string; createdAt: Date; actor: unknown; viewAs?: unknown }) {
   if (user.actor) return null; // billing belongs to the workspace owner
+  if (user.viewAs) return null; // R1459: an admin viewing as the creator gets no offer sheet over the banner
   const [ent, published, plans] = await Promise.all([
     entitlements(user.id),
     db.post.count({ where: { userId: user.id, status: { in: ["published", "partial"] } } }),

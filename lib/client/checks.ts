@@ -1,6 +1,7 @@
 import { charactersOver, countNote, FIRST_COMMENT_LIMIT, firstCommentLabel, PLATFORM_META, platformLength, supportsFirstComment, type Platform } from "@/lib/domain";
 import { TG_CAPTION_MAX } from "@/lib/social/telegram-text";
 import { optionProblems } from "@/lib/target-options";
+import { supportsThread, threadIssues, threadRest } from "@/lib/thread-parts";
 
 export interface Draft {
   enabled: boolean;
@@ -24,10 +25,12 @@ export interface Draft {
   accountId?: string | null;
   /** R1438: this place's platform choices (lib/target-options.ts). Unset = never loaded here, so a save leaves the stored ones. */
   options?: Record<string, unknown> | null;
+  /** R1446: Threads: the thread's parts after the first reply. Unset = never loaded here, so a save leaves the stored ones. */
+  thread?: string[];
 }
 
 /** Which field a check is about, so the deck can show it right under that field. */
-export type CheckField = "title" | "body" | "hashtags" | "firstComment" | "media" | "account" | "options";
+export type CheckField = "title" | "body" | "hashtags" | "firstComment" | "thread" | "media" | "account" | "options";
 
 export interface Check {
   level: "ok" | "warning" | "error";
@@ -83,6 +86,8 @@ export function checksFor(p: Platform, d: Draft, media: { duration?: number | nu
     const n = platformLength(p, fc);
     if (n > lim) out.push({ level: "error", text: `${firstCommentLabel(p)} is ${charactersOver(n - lim)} ${meta.name}'s limit.${countNote(p, fc)}`, field: "firstComment" });
   }
+  // R1446: every part of a Threads thread is held to Threads' 500, as the server holds it.
+  if (supportsThread(p) && d.thread?.length) for (const i of threadIssues(p, threadRest(d.thread), fc ? 3 : 2)) out.push({ level: "error", text: i.message, field: "thread" });
   if (media?.duration && media.duration > meta.maxDurationSec) out.push({ level: "error", text: `${meta.name} takes up to ${meta.maxDurationSec}s. This video is ${Math.round(media.duration)}s.`, field: "media" });
   if (p !== "x" && media?.width && media?.height && media.width >= media.height) out.push({ level: "warning", text: "Horizontal video. It will show with bars on a vertical screen.", field: "media" });
   if (!out.length) out.push({ level: "ok", text: `${meta.format} looks good` });

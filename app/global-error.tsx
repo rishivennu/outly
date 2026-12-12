@@ -1,11 +1,13 @@
 "use client";
 import { useEffect } from "react";
 import { isChunkError, reloadOnce } from "@/lib/client/chunk-reload";
+import { reportError } from "@/lib/client/report-error";
 
 /** Last resort when the root layout itself fails: no app CSS is guaranteed, so styles are inline. */
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     if (isChunkError(error)) reloadOnce();
+    reportError(error); // R1460: Admin, Errors
   }, [error]);
   return (
     <html lang="en">

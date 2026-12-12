@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { AlertCircle, CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, Film, GalleryHorizontalEnd, ImageIcon, ImagePlus, Lock, RefreshCw, Rocket, Send, Smartphone, Sparkles, X } from "lucide-react";
+import { AlertCircle, CalendarClock, CalendarDays, Check, ChevronLeft, ChevronRight, FileText, Film, GalleryHorizontalEnd, ImageIcon, ImagePlus, Lock, RefreshCw, Rocket, Send, Smartphone, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/field";
 import { Sheet } from "@/components/shared/Sheet";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DateTimePicker, defaultSchedule } from "@/components/shared/DateTimePicker";
@@ -14,14 +15,16 @@ import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { fmt, tzShort } from "@/components/shell/UserContext";
-import { api, ApiError } from "@/lib/client/api";
+import { api, ApiError, uploadWithProgress } from "@/lib/client/api";
+import { fileSize, pagesLine } from "@/lib/media/library-core";
 import { track } from "@/lib/analytics/track";
 import { uploadVideo } from "@/lib/client/upload";
-import { validateVideoFile } from "@/lib/client/handoff";
-import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
-import { carouselMaxFor, carouselTakesVideo, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type PostFormat, type SlideFormat } from "@/lib/formats";
+import { MAX_MB, validateVideoFile } from "@/lib/client/handoff";
+import { looksLikePhoto, MAX_SOURCE_BYTES, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
+import { carouselMaxFor, carouselTakesVideo, DOC_MIME, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, isPdfFile, MAX_DOC_BYTES, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type PostFormat, type SlideFormat } from "@/lib/formats";
 import { FIRST_COMMENT_LIMIT, firstCommentIsReply, isPlatform, PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { CloudButtons } from "@/components/cloud/CloudButtons";
 import { T } from "@/lib/motion/tokens";
 import { createFont } from "./font";
 import { focusOptionProblem, TargetOptions } from "./TargetOptions";
@@ -33,6 +36,8 @@ import { ScheduledView } from "./LaunchPanel";
 import { SaveDraft } from "./SaveDraft";
 import { PostKindSwitch, plainClick, type PostKind } from "./PostKindSwitch";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
+import { useFeatures } from "@/components/shell/Features";
+import { ThreadParts } from "./ThreadParts";
 import { countLine, countSummary, formatGate, hashtagCount, IG_CAPTION_MAX, leaveSaveRequest, shapeOk, slideCopy, TEXT_PLACES_LINE, textCounts, textDraftBody, tightestCount, xLocked } from "./format-gate";
 import type { AccountView, MediaView, PostView } from "./types";
 
@@ -46,9 +51,12 @@ import type { AccountView, MediaView, PostView } from "./types";
 export type { SlideFormat };
 type ComposerFormat = Exclude<PostFormat, "video">;
 
+/** R1445: the picks in the "What are you posting?" row; "document" shows while LinkedIn document posts are open. */
+type PickFormat = SlideFormat | "document";
+
 interface Slide {
   key: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "document";
   name: string;
   preview: string | null;
   poster: string | null;
@@ -62,6 +70,8 @@ interface Slide {
   width: number | null;
   height: number | null;
   duration: number | null;
+  /** R1445: pages in a PDF, once the server has counted them. */
+  pages?: number | null;
   file?: File;
   /** How the photo was cropped: for the feed (4:5 to 1.91:1) or as a Story (9:16). */
   fit?: "feed" | "story";
@@ -107,19 +117,22 @@ interface Props {
 
 const LIVE = ["publishing", "published", "partial", "failed"];
 const VIDEO_ACCEPT = "video/mp4,video/quicktime,.mp4,.mov";
+const DOC_ACCEPT = "application/pdf,.pdf";
+const docName = (n: string) => n.replace(/\.pdf$/i, "");
 let seq = 0;
 const newKey = () => `s${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-const ABOUT: Record<SlideFormat, { icon: typeof Smartphone; line: string }> = {
+const ABOUT: Record<PickFormat, { icon: typeof Smartphone; line: string }> = {
   story: { icon: Smartphone, line: "One photo or video, full screen, for 24 hours" },
   photo: { icon: ImageIcon, line: "One picture in your feed" },
   carousel: { icon: GalleryHorizontalEnd, line: `2 to ${MAX_SLIDES} photos and videos to swipe` },
+  document: { icon: FileText, line: "A PDF for LinkedIn, up to 300 pages" },
 };
 
 function fromMedia(m: MediaView, altText?: string | null): Slide {
   return {
     key: newKey(), kind: m.kind, name: m.filename ?? "file", preview: m.url, poster: m.thumbnailUrl, media: m, status: "done", progress: 1,
-    altText: altText ?? "", mimeType: m.mimeType, size: m.size, width: m.width, height: m.height, duration: m.duration,
+    altText: altText ?? "", mimeType: m.mimeType, size: m.size, width: m.width, height: m.height, duration: m.duration, pages: m.pages,
   };
 }
 
@@ -148,12 +161,13 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     if (initialPost?.targets.length) return PLATFORMS.filter((p) => initialPost.targets.some((t) => t.platform === p) || back.includes(p));
     const ready = (p: Platform) => (p === "instagram" ? options.some((a) => a.status === "connected") : accounts.some((a) => a.platform === p && a.status === "connected"));
     const open = platformsFor(format, live).filter((p) => !lockedX(p));
-    const start = format === "text" ? (open.find(ready) ?? open[0] ?? "threads") : ready("instagram") ? "instagram" : (open.find(ready) ?? "instagram");
+    const start = format === "text" || format === "document" ? (open.find(ready) ?? open[0] ?? (format === "text" ? "threads" : "linkedin")) : ready("instagram") ? "instagram" : (open.find(ready) ?? "instagram");
     return PLATFORMS.filter((p) => p === start || back.includes(p));
   });
   // Only places the studio offers right now (an admin can switch a platform off); a saved post keeps its own.
   const places = platformsFor(format, PLATFORMS).filter((p) => live.includes(p) || !!initialPost?.targets.some((t) => t.platform === p));
-  const on = format === "story" ? (["instagram"] as Platform[]) : dest.filter((p) => places.includes(p) && !lockedX(p));
+  // A Story is Instagram's and a document LinkedIn's: the one place that takes it.
+  const on = format === "story" ? (["instagram"] as Platform[]) : format === "document" ? places.filter((p) => !lockedX(p)) : dest.filter((p) => places.includes(p) && !lockedX(p));
   const toggle = (p: Platform) => setDest((d) => (d.includes(p) ? d.filter((x) => x !== p) : PLATFORMS.filter((x) => x === p || d.includes(x))));
   const igOn = on.includes("instagram");
   const [slides, setSlides] = useState<Slide[]>(() => (initialPost?.items?.length ? initialPost.items.map((i) => fromMedia(i, i.altText)) : initialPost?.media && initialPost.media.kind !== "none" ? [fromMedia(initialPost.media)] : initialMedia ? [fromMedia(initialMedia)] : []));
@@ -165,10 +179,18 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const [picked, setPicked] = useState(0);
   const [caption, setCaption] = useState(target?.caption ?? "");
   const [hashtags, setHashtags] = useState(target?.hashtags ?? "");
+  // R1445: the title LinkedIn shows on a document (empty = the file's name).
+  const [docTitle, setDocTitle] = useState(initialPost?.format === "document" ? (initialPost.targets.find((t) => t.platform === "linkedin")?.title ?? "") : "");
   // R1425/R1434: X and Threads take a first reply on a text post, as they do on a video.
   const [firstComment, setFirstComment] = useState(initialPost?.targets.find((t) => firstCommentIsReply(t.platform) && t.firstComment)?.firstComment ?? "");
   // R1438: a text post's Threads topic and link card.
   const [threadsOpts, setThreadsOpts] = useState<Record<string, unknown> | undefined>(initialPost?.targets.find((t) => t.platform === "threads")?.options ?? undefined);
+  // R1446: a text post's Threads thread after the first reply (unset until there is one, so a save keeps the stored one).
+  const [thread, setThread] = useState<string[] | undefined>(() => {
+    const t = initialPost?.targets.find((x) => x.platform === "threads")?.thread;
+    return t?.length ? t : undefined;
+  });
+  const { threadChains, linkedinPdf } = useFeatures();
   const aborts = useRef(new Map<string, AbortController>());
   // Local previews (object URLs), let go of when the page closes.
   const urls = useRef(new Set<string>());
@@ -226,7 +248,12 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       aborts.current.set(s.key, ctrl);
       patch(s.key, { status: "working", progress: 0, error: undefined, file });
       try {
-        if (s.kind === "image") {
+        if (s.kind === "document") {
+          const pdf = new File([file], file.name, { type: DOC_MIME });
+          const r = await uploadWithProgress<{ media: MediaView }>(`/api/media?name=${encodeURIComponent(file.name)}`, pdf, (p) => patch(s.key, { progress: p }), ctrl.signal);
+          if (ctrl.signal.aborted) return;
+          patch(s.key, { media: r.media, status: "done", progress: 1, mimeType: r.media.mimeType, size: r.media.size, pages: r.media.pages });
+        } else if (s.kind === "image") {
           const r = await uploadPhoto(file, fit, ctrl.signal);
           if (ctrl.signal.aborted) return;
           keep(r.preview);
@@ -257,6 +284,20 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     (list: FileList | File[]) => {
       let files = Array.from(list);
       if (!files.length) return;
+      // R1445: a document is one PDF; a new pick replaces it.
+      if (format === "document") {
+        const f = files[0];
+        if (!isPdfFile(f)) return void toast("PDF only for now.", "error");
+        if (f.size > MAX_DOC_BYTES) return void toast("Outlly takes PDFs up to 40 MB for now.", "error");
+        for (const c of aborts.current.values()) c.abort();
+        aborts.current.clear();
+        const s: Slide = { key: newKey(), kind: "document", name: f.name, preview: null, poster: null, media: null, status: "working", progress: 0, altText: "", mimeType: DOC_MIME, size: f.size, width: null, height: null, duration: null, pages: null, file: f };
+        count.current = 1;
+        setSlides([s]);
+        setPicked(0);
+        void run(s, f, "feed");
+        return;
+      }
       const bad: string[] = [];
       files = files.filter((f) => {
         if (looksLikePhoto(f)) return true;
@@ -300,6 +341,14 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   const switchFormat = (f: ComposerFormat) => {
     if (f === format) return;
     setFormat(f);
+    // R1445: a PDF is only a document, and a document only a PDF, so moving in or out of it starts the files again.
+    if ((f === "document") !== (format === "document")) {
+      for (const c of aborts.current.values()) c.abort();
+      aborts.current.clear();
+      setSlides([]);
+      setPicked(0);
+      return;
+    }
     const fit = f === "story" ? "story" : "feed";
     const redo = slides.filter((s) => s.kind === "image" && s.file && s.fit && s.fit !== fit && s.status !== "working");
     void redo.reduce((p, s) => p.then(() => run(s, s.file!, fit)), Promise.resolve());
@@ -333,13 +382,13 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   /* ================= checks ================= */
   const readyKey = on.map((p) => `${p}:${accountFor(p)?.status === "connected" ? 1 : 0}`).join(",");
   const gate = useMemo(
-    () => formatGate(format, slides, { caption, hashtags, firstComment, threads: threadsOpts }, readyKey ? readyKey.split(",").map((x) => ({ platform: x.split(":")[0] as Platform, connected: x.endsWith(":1") })) : []),
-    [format, slides, caption, hashtags, firstComment, threadsOpts, readyKey],
+    () => formatGate(format, slides, { caption, hashtags, firstComment, threads: threadsOpts, thread }, readyKey ? readyKey.split(",").map((x) => ({ platform: x.split(":")[0] as Platform, connected: x.endsWith(":1") })) : []),
+    [format, slides, caption, hashtags, firstComment, threadsOpts, thread, readyKey],
   );
   const done = useMemo(() => slides.filter((s) => s.media && s.status === "done"), [slides]);
   const savable = isText ? !!caption.trim() : shapeOk(format, done.length) && done.length === slides.length;
   // What is on screen, to save as you go once the files are up and the post has its shape (a text post: its words).
-  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, isText ? firstComment : null, isText ? threadsOpts ?? null : null, many ? ig?.id : null, on]);
+  const fingerprint = JSON.stringify([format, done.map((s) => [s.media!.id, s.altText]), caption, hashtags, isText ? firstComment : null, isText ? threadsOpts ?? null : null, isText ? thread ?? null : null, many ? ig?.id : null, on, format === "document" ? docTitle : null]);
   // The last copy autosave tried, and the last one the server really has (R1425: a failed save is not "saved").
   const lastSaved = useRef<string | null>(initialPost ? fingerprint : null);
   const stored = useRef<string | null>(initialPost ? fingerprint : null);
@@ -373,7 +422,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           const to = withAccount.length ? withAccount : on.length ? on : (["instagram"] as Platform[]);
           const r = await api<{ post: PostView }>("/api/posts", {
             method: "POST",
-            json: isText ? textDraftBody(postIdRef.current, draftKey.current, { caption, hashtags, firstComment, threads: threadsOpts }, to) : {
+            json: isText ? textDraftBody(postIdRef.current, draftKey.current, { caption, hashtags, firstComment, threads: threadsOpts, thread }, to) : {
               postId: postIdRef.current ?? undefined,
               mediaId: items[0].mediaId,
               title: (words.split("\n")[0] || (to.length === 1 ? `${PLATFORM_META[to[0]].name} ${FORMAT_LABEL[format].toLowerCase()}` : `${FORMAT_LABEL[format]} post`)).slice(0, 120),
@@ -384,6 +433,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
                 ...(p === "instagram" && many && ig ? { accountId: ig.id } : {}),
                 caption: (p === "x" ? slideCopy({ caption: words, hashtags: tags }) : words) || null,
                 hashtags: p === "x" ? null : tags || null,
+                ...(format === "document" ? { title: docTitle.trim() || null } : {}),
               })),
             },
           });
@@ -409,7 +459,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       return next as Promise<string | null>;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [savable, uploading, gate.errors, done, format, caption, hashtags, firstComment, threadsOpts, toast, many, ig, on.join(","), places.join(","), fingerprint],
+    [savable, uploading, gate.errors, done, format, caption, hashtags, docTitle, firstComment, threadsOpts, thread, toast, many, ig, on.join(","), places.join(","), fingerprint],
   );
 
   // R1425: a text post's words live only in this tab until the server has them. A failed save tries again when the
@@ -435,7 +485,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     if (!isText || phase !== "edit") return null;
     const withAccount = on.filter((p) => accountFor(p));
     const to = withAccount.length ? withAccount : on;
-    const copy = { caption, hashtags, firstComment, threads: threadsOpts };
+    const copy = { caption, hashtags, firstComment, threads: threadsOpts, thread };
     const shown = fingerprint;
     return () => {
       const send = () => {
@@ -470,7 +520,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   };
   const pickKind = (kind: PostKind, href: string) => {
     if (!isText || kind === "text") return true;
-    if (firstComment.trim() || (unsaved && !on.length)) {
+    if (firstComment.trim() || thread?.some((x) => x.trim()) || (unsaved && !on.length)) {
       setLeaving({ kind, href });
       return false;
     }
@@ -652,7 +702,9 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     );
   }
 
-  const accept = format === "photo" ? PHOTO_ACCEPT : `${PHOTO_ACCEPT},${VIDEO_ACCEPT}`;
+  const accept = format === "document" ? DOC_ACCEPT : format === "photo" ? PHOTO_ACCEPT : `${PHOTO_ACCEPT},${VIDEO_ACCEPT}`;
+  // R1445: "Document" joins the row while LinkedIn document posts are open and LinkedIn is offered (or this is one).
+  const picks: readonly PickFormat[] = linkedinPdf && (live.includes("linkedin") || format === "document") ? [...SLIDE_FORMATS, "document"] : SLIDE_FORMATS;
   const selIndex = Math.min(picked, slides.length - 1);
   const sel = slides[selIndex];
   // Instagram crops every carousel slide to the first one's shape: the strip shows that crop.
@@ -693,8 +745,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           <p className="mt-3 text-center text-sm text-muted-foreground">{TEXT_PLACES_LINE}</p>
         ) : (
         <>
-        <div role="radiogroup" aria-label="What are you posting?" onKeyDown={radioKeys(SLIDE_FORMATS, format as SlideFormat, switchFormat)} className="mx-auto mt-8 grid max-w-xl grid-cols-3 gap-2 rounded-[22px] bg-secondary/60 p-1.5 hairline">
-          {SLIDE_FORMATS.map((f) => {
+        <div role="radiogroup" aria-label="What are you posting?" onKeyDown={radioKeys(picks, format as PickFormat, switchFormat)} className={cn("mx-auto mt-8 grid max-w-xl gap-2 rounded-[22px] bg-secondary/60 p-1.5 hairline", picks.length > 3 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")}>
+          {picks.map((f) => {
             const Icon = ABOUT[f].icon;
             const on = format === f;
             return (
@@ -706,27 +758,56 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
             );
           })}
         </div>
-        <p className="mt-3 text-center text-sm text-muted-foreground">{ABOUT[format as SlideFormat].line}</p>
+        <p className="mt-3 text-center text-sm text-muted-foreground">{ABOUT[format as PickFormat].line}</p>
 
         <input ref={fileInput} type="file" className="sr-only" tabIndex={-1} aria-hidden="true" accept={accept} multiple={format === "carousel"}
           onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
 
         <section aria-label="Your files" className="mt-8">
           {slides.length === 0 ? (
+            <>
             <button type="button" onClick={pick}
               onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
               onDrop={(e) => { e.preventDefault(); setDragging(false); add(e.dataTransfer.files); }}
               className={cn("glass flex w-full flex-col items-center justify-center gap-3 rounded-[28px] px-6 py-14 text-center transition hairline", dragging && "ring-2 ring-lime")}>
-              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-secondary"><ImagePlus className="h-6 w-6" aria-hidden="true" /></span>
-              <span className="text-lg font-semibold">{format === "photo" ? "Pick a photo" : format === "story" ? "Pick a photo or video" : "Pick your photos and videos"}</span>
+              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-secondary">{format === "document" ? <FileText className="h-6 w-6" aria-hidden="true" /> : <ImagePlus className="h-6 w-6" aria-hidden="true" />}</span>
+              <span className="text-lg font-semibold">{format === "document" ? "Pick a PDF" : format === "photo" ? "Pick a photo" : format === "story" ? "Pick a photo or video" : "Pick your photos and videos"}</span>
               <span className="max-w-sm text-sm text-muted-foreground">
-                {format === "photo"
+                {format === "document"
+                  ? "Up to 40 MB and 300 pages. LinkedIn shows it as pages to swipe through."
+                  : format === "photo"
                   ? "JPEG, PNG or WebP. We crop it to between 4:5 tall and 1.91:1 wide, so it shows in full in the feed."
                   : format === "story"
                     ? "Tall 9:16 looks best. Videos up to 60 seconds."
                     : `Up to ${slideMax}${slideMax < MAX_SLIDES ? ` with ${PLATFORM_META[on.find((p) => carouselMaxFor(p) === slideMax)!].name} on` : ""}.${photosOnly ? " Photos only for " + on.filter((p) => !carouselTakesVideo(p)).map((p) => PLATFORM_META[p].name).join(", ") + "." : igOn ? " Every slide takes the shape of the first one." : ""}`}
               </span>
             </button>
+            {/* R1461: or from Google Drive or Dropbox (only when their keys are set); lands in add() like a file from here. */}
+            <CloudButtons className="mt-4" kinds={format === "document" ? ["pdf"] : format === "photo" || photosOnly ? ["image"] : ["image", "video"]} multiple={format === "carousel"} room={format === "carousel" ? MAX_SLIDES - slides.length : 1} caps={{ pdf: MAX_DOC_BYTES, image: MAX_SOURCE_BYTES, video: MAX_MB * 1024 * 1024 }} onFiles={add} />
+            </>
+          ) : format === "document" ? (
+            <div className="flex flex-col items-center">
+              <div className="relative min-h-[148px] w-full max-w-md overflow-hidden rounded-[28px] bg-secondary/60 p-5 hairline">
+                <div className="flex items-center gap-4">
+                  <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-background/70"><FileText className="h-6 w-6" aria-hidden="true" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold" title={slides[0].name}>{slides[0].name}</span>
+                    <span className="block text-sm tabular text-muted-foreground">{[pagesLine(slides[0].pages), fileSize(slides[0].size)].filter(Boolean).join(" \u00b7 ")}</span>
+                  </span>
+                </div>
+                <SlideState s={slides[0]} onRetry={() => retry(slides[0])} />
+              </div>
+              <div className="mt-3 flex gap-2">
+                <Button variant="subtle" onClick={pick}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Replace</Button>
+                <Button variant="ghost" onClick={() => remove(slides[0].key)}><X className="h-4 w-4" aria-hidden="true" /> Remove</Button>
+              </div>
+              <div className="mt-4 w-full max-w-md">
+                <label htmlFor="doc-title" className="block text-sm font-medium">
+                  Document title <span className="font-normal text-muted-foreground">(optional)</span>
+                </label>
+                <Input id="doc-title" value={docTitle} maxLength={200} onChange={(e) => setDocTitle(e.target.value)} placeholder={docName(slides[0].name)} className="mt-1.5" />
+              </div>
+            </div>
           ) : format === "carousel" ? (
             <div>
               <ol className="flex snap-x gap-3 overflow-x-auto pb-3" aria-label="Slides, in order">
@@ -848,6 +929,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
                 </p>
               </>
             )}
+            {threadChains && on.includes("threads") && <div className="mt-3"><ThreadParts platform="threads" parts={thread ?? []} firstReply={firstComment} onChange={setThread} /></div>}
             {on.includes("threads") && <div className="mt-3"><TargetOptions platform="threads" options={threadsOpts} onChange={setThreadsOpts} text /></div>}
           </section>
         ) : takesCaption(format) ? (
@@ -856,12 +938,12 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
               <h2 id="cap-title" className="text-base font-semibold">
                 <label htmlFor="ig-caption">Caption</label>
               </h2>
-              <Button type="button" variant="subtle" size="md" disabled={!canWrite || ai === "reading"} onClick={() => void writeWithAi(false)}>
+              {format !== "document" && <Button type="button" variant="subtle" size="md" disabled={!canWrite || ai === "reading"} onClick={() => void writeWithAi(false)}>
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
                 {ai === "reading" ? "Reading your photos…" : ai === "done" ? "Write again" : "Write with assistant"}
-              </Button>
+              </Button>}
             </div>
-            <p aria-live="polite" className="mt-1 text-xs text-muted-foreground">
+            {format !== "document" && <p aria-live="polite" className="mt-1 text-xs text-muted-foreground">
               {ai === "reading"
                 ? "The Outlly assistant is looking at your photos and reading any words in them."
                 : ai === "done"
@@ -869,7 +951,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
                   : canWrite
                     ? "The assistant can write this from your photos."
                     : "Add photos and the assistant writes the caption for you."}
-            </p>
+            </p>}
             <textarea id="ig-caption" value={caption} onChange={(e) => setCaption(e.target.value)} rows={5} placeholder="Say what this is about. The first line shows before 'more'."
               className="mt-3 w-full resize-y rounded-2xl bg-background/60 p-3 text-base leading-relaxed hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
             <label htmlFor="ig-tags" className="mt-3 block text-sm font-medium">Hashtags</label>
@@ -1032,6 +1114,7 @@ const limitOf = (p: Platform) => (p === "instagram" ? IG_CAPTION_MAX : PLATFORM_
 /** R1408: what the post becomes on each place, in the row's second line. */
 function goesUpAs(p: Platform, format: ComposerFormat) {
   if (format === "text") return "Goes up as a text post";
+  if (format === "document") return "Goes up as a document";
   if (format !== "carousel") return `Goes up as a ${FORMAT_LABEL[format].toLowerCase()}`;
   if (p === "instagram" || p === "threads") return "Goes up as a carousel to swipe";
   return p === "x" ? "Up to 4 photos in one post" : "Goes up as one post with every photo";

@@ -1,6 +1,7 @@
 import { countNote, PLATFORM_META, supportsFirstComment, type Platform } from "@/lib/domain";
 import { formatIssues, MAX_SLIDES, takesCaption, TEXT_PLATFORMS, TEXT_WHERE, type PostFormat, type SlideFacts } from "@/lib/formats";
 import { optionProblems, sendableOptions } from "@/lib/target-options";
+import { supportsThread, threadRest } from "@/lib/thread-parts";
 import { copyLimitIssues, platformLength, textLimit } from "@/lib/posts/limits";
 
 /**
@@ -39,6 +40,8 @@ export interface TextCopy {
   firstComment?: string;
   /** R1438: the Threads settings (topic, link card). Unset = never loaded here, so the stored ones stay. */
   threads?: Record<string, unknown> | null;
+  /** R1446: the Threads thread's parts after the first reply. Unset = never loaded here, so the stored ones stay. */
+  thread?: string[];
 }
 export const TEXT_NEEDS_MEDIA = "Instagram, YouTube and TikTok need a photo or a video.";
 export const TEXT_PLACES_LINE = TEXT_WHERE;
@@ -56,6 +59,7 @@ export function textTargets(copy: TextCopy, to: readonly Platform[]) {
       caption: (platform === "x" ? slideCopy({ caption: words, hashtags: tags }) : words) || null,
       hashtags: platform === "x" ? null : tags || null,
       firstComment: reply && supportsFirstComment(platform) ? reply : null,
+      ...(supportsThread(platform) && copy.thread !== undefined ? { thread: threadRest(copy.thread) } : {}),
     };
     // R1438: a topic that can't go yet stays out of the save (the stored one is kept), so the words still save.
     const o = platform === "threads" ? sendableOptions("threads", copy.threads) : undefined;
@@ -138,7 +142,9 @@ export function formatGate(format: Exclude<PostFormat, "video">, slides: GateSli
   if (format === "text") return textGate(copy, dests);
   const errors: string[] = [];
   const warnings: string[] = [];
-  if (!slides.length) errors.push(format === "photo" ? "Add a photo." : format === "story" ? "Add a photo or video." : "Add at least 2 photos or videos.");
+  if (!slides.length) errors.push(format === "document" ? "Add a PDF." : format === "photo" ? "Add a photo." : format === "story" ? "Add a photo or video." : "Add at least 2 photos or videos.");
+  // R1445: a LinkedIn document goes up with words of its own.
+  if (format === "document" && !copy.caption.trim()) errors.push("Write something to go with the document.");
   if (slides.some((s) => s.status === "working")) errors.push("Still uploading. It takes a moment.");
   const failed = slides.filter((s) => s.status === "failed").length;
   if (failed) errors.push(failed === 1 ? "One file didn't upload. Try it again or take it out." : `${failed} files didn't upload. Try them again or take them out.`);

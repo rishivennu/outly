@@ -11,7 +11,7 @@ import { Connectivity, Ripples } from "./Connectivity";
 import { LazyChat } from "@/components/support/LazyChat";
 import { LAUNCH_EVENT } from "@/lib/client/launch-event";
 import { whenSettled } from "@/lib/client/when-idle";
-import { isAppPath } from "@/lib/client/routes";
+import { isAppPath, isBioPage } from "@/lib/client/routes";
 
 // Nothing on the first paint needs these: they load once the page has loaded and the browser is idle.
 const PostHogProvider = dynamic(() => import("@/components/analytics/PostHogProvider").then((m) => m.PostHogProvider), { ssr: false });
@@ -34,6 +34,9 @@ export function RootClient({ children }: { children: React.ReactNode }) {
   const [appStart] = useState(() => isAppPath(path));
   const [settled, setSettled] = useState(false);
   const [launch, setLaunch] = useState<string | undefined>(undefined);
+  // R1457: a creator's link-in-bio page is theirs. No Pip, no cookie banner, no Outlly analytics or promos on it
+  // (its own view and tap counts are first-party and set no cookie).
+  const bio = isBioPage(path);
   useEffect(() => whenSettled(() => setSettled(true)), []);
   useEffect(() => {
     if (settled) return;
@@ -51,11 +54,11 @@ export function RootClient({ children }: { children: React.ReactNode }) {
       <PageScrollbar />
       <div className="sa-band" aria-hidden="true" />
       {children}
-      <LazyChat />
-      <CookieBanner />
+      {!bio && <LazyChat />}
+      {!bio && <CookieBanner />}
       <Connectivity />
       <Ripples />
-      {settled && (
+      {settled && !bio && (
         <>
           <PostHogProvider />
           <DeviceHint />

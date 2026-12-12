@@ -134,7 +134,7 @@ describe("inbox() merges the stored state into the live comments", () => {
     expect(same.read).toBe("read");
   });
 
-  test("a platform whose API lists no comments is neither a chip nor an error", async () => {
+  test("Facebook while its comments switch is off (R1462) is neither a chip nor an error", async () => {
     const f = await fixture("facebook");
     await db.postTarget.update({ where: { id: f.target.id }, data: { practice: false } });
     await db.socialAccount.update({ where: { id: f.acct.id }, data: { platformUserId: `fb-real-${n}` } });
@@ -185,7 +185,7 @@ describe("comment notifications", () => {
     expect(row.href).toBe(`/inbox?comment=deep1&target=${encodeURIComponent(`a:${f.acct.id}:m1`)}`);
   });
 
-  test("Facebook comments do not notify: Inbox has no way to open them", async () => {
+  test("Facebook comments do not notify while the switch is off (R1462): Inbox would not open them", async () => {
     const f = await fixture();
     await events.noticeNewComment(f.user.id, ev(f, "fb1", "facebook"));
     expect(await db.notice.count({ where: { userId: f.user.id } })).toBe(0);

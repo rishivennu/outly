@@ -88,7 +88,8 @@ const HIGHER = "Higher paid plans";
 const CORE_NAMES = PUBLISH_NAMES;
 /** lib/inbox-state.ts COMMENT_PLATFORMS: the platforms whose comments the inbox reads. */
 const COMMENT_NAMES = "Instagram, YouTube, X and Threads";
-/** lib/analytics/sync.ts SYNCABLE without TikTok (not open yet). X and LinkedIn return no post numbers. */
+/** lib/analytics/sync.ts SYNCABLE without TikTok (not open yet). X and LinkedIn return no post numbers.
+ * R1463: LinkedIn numbers sit behind an admin switch (off); add LinkedIn here only when it is on for everyone. */
 const NUMBER_NAMES = "Instagram, YouTube, Facebook and Threads";
 const MEASURED = `Platforms that report numbers (${NUMBER_NAMES})`;
 
@@ -205,6 +206,29 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
       "Outlly sends up to 500 messages and 200 public replies an hour per account, under Meta's limits.",
     ],
     source: "lib/auto-replies/core.ts, lib/auto-replies/engine.ts, app/api/auto-replies, app/(studio)/agent/auto-replies",
+  },
+  {
+    id: "link-in-bio", name: "Link in bio page", pillar: "workflow", status: "live", plans: "Every plan", platforms: "All",
+    summary: "One public page at outlly.com/@yourhandle with your name, picture, cover, bio, profile icons and your own buttons, in one of five themes. Outlly counts the page's views and the taps on each button.",
+    limits: [
+      "Up to 20 buttons, each to an https web address.",
+      "Buttons and profile icons only: no linked posts, shop items or email forms.",
+      "A visitor counts once every 30 minutes for views and every 10 minutes for each button; link previews and crawlers are not counted.",
+      "Every page ends with a small Made with Outlly line.",
+    ],
+    source: "lib/bio/core.ts, lib/bio/index.ts, app/bio/[handle]/page.tsx, app/(studio)/link-in-bio/page.tsx",
+  },
+  {
+    id: "short-links", name: "Tracked short links", pillar: "analytics", status: "live", plans: "Every plan", platforms: "All, where the platform makes links tappable",
+    summary: "Short outlly.com/l/ links that count their taps. Make one by hand in Analytics, Links, or press Track links under a caption in Create to swap its web addresses for short links, so each post's taps show on their own.",
+    limits: [
+      "Up to 500 short links per account, each to an https web address.",
+      "Track links is not offered for Instagram and TikTok captions, where links can't be tapped.",
+      "A visitor counts once every 10 minutes for each link; known link previews and crawlers are not counted.",
+      "New accounts keep up to 25 short links until their email is proven and the account is a week old.",
+      "Taps only: no location, device or referrer reports.",
+    ],
+    source: "lib/short-links/core.ts, lib/short-links/index.ts, app/l/[code]/route.ts, app/(studio)/analytics/links/page.tsx",
   },
   {
     id: "team", name: "Team seats and roles", pillar: "workflow", status: "limited", plans: "Plans with team seats", platforms: "All",

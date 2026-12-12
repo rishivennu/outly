@@ -8,6 +8,8 @@ import { getConfig } from "./settings";
 import { getAdmin } from "./admin/auth";
 import { loadKeys } from "./social/keys";
 import { memberBlock } from "./team/roles";
+import { VIEW_AS_COOKIE, VIEW_AS_HEADER, VIEW_AS_WORDS, viewAsBlock } from "./view-as-words";
+import { ViewAsWriteError, viewingSeen } from "./view-as-guard";
 import { joinedBeforeMaintenance } from "./maintenance";
 import { nativeClient } from "./native-client";
 
@@ -147,6 +149,9 @@ export function route<C = { params: Record<string, string> }>(
       assertSameOrigin(req);
       const [limit, windowMs] = opts.limit ?? [120, 60_000];
       const path = req.nextUrl.pathname;
+      // R1459: viewing as a creator is read only, signed in or not (middleware refuses the same; this holds if it is skipped).
+      if (req.cookies.get(VIEW_AS_COOKIE)?.value && viewAsBlock(req.method, path)) return json({ error: VIEW_AS_WORDS, code: "VIEW_AS" }, { status: 403 });
+      viewingSeen(req.headers.get(VIEW_AS_HEADER));
       const ipKey = `${clientKey(req)}:${path}:${req.method}`;
       const hasSession = !!req.cookies.get(SESSION_COOKIE)?.value;
       const ip = ipBudget(limit, opts, hasSession);
@@ -173,17 +178,20 @@ export function route<C = { params: Record<string, string> }>(
         }
         const ul = await limitShared(userKey(user.id, path, req.method), limit, windowMs);
         if (!ul.ok) return slowDown(ul.retryAfter);
+        // R1459: viewing as a creator is read only. Middleware already refuses these; this holds if a path slips past it.
+        if (user.viewAs && !["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase())) return json({ error: VIEW_AS_WORDS, code: "VIEW_AS" }, { status: 403 });
         const blocked = memberBlock(user.role, req.method, req.nextUrl.pathname);
         if (blocked) return json({ error: blocked, code: "ROLE" }, { status: 403 });
       }
       return await handler(req, { ...ctx, user: user as SessionUser });
     } catch (e) {
       if (e instanceof HttpError) return json({ ...e.extra, error: e.message, code: e.code }, { status: e.status });
+      if (e instanceof ViewAsWriteError) return json({ error: VIEW_AS_WORDS, code: "VIEW_AS" }, { status: 403 });
       if (e instanceof ZodError)
         return json({ error: e.issues[0]?.message ?? "Invalid input", issues: e.issues, code: "VALIDATION" }, { status: 400 });
       // req.json() on a broken body: the caller's mistake, not ours (and not worth an error log).
       if (e instanceof SyntaxError) return json({ error: "That request couldn't be read. Refresh and try again.", code: "BAD_JSON" }, { status: 400 });
-      console.error("[route]", e);
+      console.error("[route]", `${req.method} ${req.nextUrl.pathname}`, e); // R1460: the path is the row's page in Admin, Errors
       return json({ error: "Something got in the way.", code: "INTERNAL" }, { status: 500 });
     }
   };

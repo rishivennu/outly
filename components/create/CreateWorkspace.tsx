@@ -202,7 +202,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     for (const p of PLATFORMS) {
       const t = initialPost?.targets.find((x) => x.platform === p);
       out[p] = t
-        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.options ? { options: t.options } : {}), note: NOTES[p], reviewed: false }
+        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.options ? { options: t.options } : {}), ...(t.thread?.length ? { thread: t.thread } : {}), note: NOTES[p], reviewed: false }
         : emptyDraft(initialPost ? false : !!defaults[p] && live.includes(p));
     }
     if (initialPost && connected && (PLATFORMS as readonly string[]).includes(connected)) out[connected as Platform].enabled = true;
@@ -929,7 +929,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       for (const t of server.targets ?? []) {
         const p = t.platform as Platform;
         if (!out[p]) continue;
-        out[p] = { ...out[p], enabled: t.enabled ?? out[p].enabled, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(hasOptions(p) ? { options: compactOptions(p, t.options) ?? {} } : {}), reviewed: false };
+        out[p] = { ...out[p], enabled: t.enabled ?? out[p].enabled, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.thread ? { thread: t.thread } : {}), ...(hasOptions(p) ? { options: compactOptions(p, t.options) ?? {} } : {}), reviewed: false };
       }
       return out;
     });
@@ -956,7 +956,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       const targets: Record<string, DeviceTarget> = {};
       for (const p of PLATFORMS) {
         const x = drafts[p];
-        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}) };
+        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}), ...(x.thread !== undefined ? { thread: x.thread } : {}) };
       }
       const schedule = { at: mode === "schedule" ? when.toISOString() : null, tz };
       // R1330: a video Outlly already holds (a Clipper render has no file in this tab at all) is remembered by id, with the

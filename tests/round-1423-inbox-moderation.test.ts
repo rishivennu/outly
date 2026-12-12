@@ -102,14 +102,15 @@ const acct = (accessToken = "tok") => ({ id: "acc1", platformUserId: "me1", user
 const failure = async (res: Response, what = "x") => types.httpFailure(res, what);
 
 describe("what each platform offers", () => {
-  test("Instagram and YouTube hide and delete any comment; Threads hides top-level replies only; X offers nothing", () => {
+  test("Instagram, YouTube and Facebook hide and delete any comment; Threads hides top-level replies only; X offers nothing", () => {
     expect(mod.moderationFor("instagram", false)).toEqual({ canHide: true, canDelete: true });
     expect(mod.moderationFor("instagram", true)).toEqual({ canHide: true, canDelete: true });
     expect(mod.moderationFor("youtube", true)).toEqual({ canHide: true, canDelete: true });
     expect(mod.moderationFor("threads", false)).toEqual({ canHide: true, canDelete: false });
     expect(mod.moderationFor("threads", true)).toEqual({ canHide: false, canDelete: false });
     expect(mod.moderationFor("x", false)).toEqual({ canHide: false, canDelete: false });
-    expect(mod.moderationFor("facebook", false)).toEqual({ canHide: false, canDelete: false });
+    // R1462: a Page hides and deletes comments on its own posts (only reached while Facebook comments are open).
+    expect(mod.moderationFor("facebook", false)).toEqual({ canHide: true, canDelete: true });
     expect(mod.canModerate("threads", "delete")).toBe(false);
     expect(mod.canModerate("x", "hide")).toBe(false);
     expect(mod.MOD_ACTIONS).toEqual(["hide", "unhide", "delete"]);

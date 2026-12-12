@@ -57,6 +57,8 @@ export const targetDraftSchema = z.object({
   hashtags: textish(1000),
   /** Per-platform limits (FIRST_COMMENT_LIMIT) are checked in the editor; this is only the outer bound so autosave never fails mid-typing. */
   firstComment: textish(10000),
+  /** R1446: Threads only: the thread's parts after the first reply (each up to 500 as Threads counts, checked in the editor). Ignored while threads are paused. */
+  thread: z.array(z.string().max(1000)).max(9).optional().nullable(),
   options: targetOptionsField,
   /** Multi-account plans (1037): send this destination from a specific connected account. */
   accountId: z.string().cuid().optional().nullable(),
@@ -97,8 +99,14 @@ export const savePostSchema = z.object({
 }).superRefine((b, ctx) => {
   if (b.format === "text") return textPostRules(b, ctx);
   // R1425: with no file and no format the post reads as a video. A text post must say format "text" on every save.
-  if (!b.mediaId) return void ctx.addIssue({ code: "custom", path: ["mediaId"], message: b.format ? "Add a photo or video first." : "Send format: text for a text post." });
+  if (!b.mediaId) return void ctx.addIssue({ code: "custom", path: ["mediaId"], message: b.format === "document" ? "Add a PDF first." : b.format ? "Add a photo or video first." : "Send format: text for a text post." });
   if (!b.format || b.format === "video") return;
+  // R1445: a LinkedIn document is one PDF, sent as mediaId (items may repeat it, or be left out).
+  if (b.format === "document") {
+    const n = b.items?.length ?? 0;
+    if (n > 1 || (n === 1 && b.items![0].mediaId !== b.mediaId)) ctx.addIssue({ code: "custom", path: ["items"], message: "A document post is one PDF." });
+    return;
+  }
   const n = b.items?.length ?? 0;
   if (n === 0) return void ctx.addIssue({ code: "custom", path: ["items"], message: "Add a photo or video first." });
   if (b.items![0].mediaId !== b.mediaId) ctx.addIssue({ code: "custom", path: ["items"], message: "The first slide must be the post's media." });

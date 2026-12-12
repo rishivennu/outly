@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { isPlatform, type Platform } from "../domain";
 import { isPracticeAccount } from "../social/registry";
-import { credentialPlatformUsable } from "../social/keys";
+import { credentialPlatformUsable, linkedinNumbersOn } from "../social/keys";
 import { snapshotTarget, targetInsights } from "../insights/post";
 import { applyVerify, noteMissing } from "../posts/reconcile";
 import { platformDashboard } from "../live";
@@ -25,6 +25,13 @@ import { syncXNumbers, X_PASS_BUDGET_MS, type XSyncReport } from "../insights/x-
 
 /** Platforms whose per-post numbers Outlly can read (lib/insights/post.ts SUPPORTED). */
 export const SYNCABLE: Platform[] = ["instagram", "youtube", "facebook", "threads", "tiktok"];
+/**
+ * R1463: SYNCABLE plus LinkedIn while its numbers switch is on. While it is off nothing reads LinkedIn in the
+ * background, not even a super admin's account: their insights sheet still reads it live and stores what it saw.
+ */
+export function syncablePlatforms(): Platform[] {
+  return linkedinNumbersOn() ? [...SYNCABLE, "linkedin"] : SYNCABLE;
+}
 /** A target whose newest stored row is younger than this is already fresh enough. */
 export const TARGET_STALE_MS = 6 * 3600_000;
 /**
@@ -78,7 +85,7 @@ type Pick_ = { id: string; userId: string; platform: string; lastTriedAt: number
 /** Accounts worth asking about, least recently tried first, skipping anything in cooldown. */
 async function candidates(now: Date, accountIds?: string[]): Promise<Pick_[]> {
   const rows = await db.socialAccount.findMany({
-    where: { status: "connected", platform: { in: SYNCABLE }, ...(accountIds ? { id: { in: accountIds } } : {}) },
+    where: { status: "connected", platform: { in: syncablePlatforms() }, ...(accountIds ? { id: { in: accountIds } } : {}) },
     select: { id: true, userId: true, platform: true, platformUserId: true, username: true, syncState: { select: { lastTriedAt: true, cooldownUntil: true } } },
   });
   return rows
@@ -171,6 +178,15 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
           stop = ins.code;
           break;
         }
+        // R1463: LinkedIn refuses a member's numbers for the whole account until they reconnect with the scope, so one
+        // refusal stops the account and cools it, instead of every post asking again each run.
+        if (ins.code === "FORBIDDEN" && a.platform === "linkedin") {
+          await applyVerify(t, { error: "FORBIDDEN" }, now).catch(() => {});
+          bad++;
+          r.failed++;
+          stop = "LINKEDIN_FORBIDDEN";
+          break;
+        }
         // R1454: "gone" worked out from the platform's existence check (Instagram), which answers the same way for
         // a post the app may no longer read. This sync only flags it; the creator's own check records the delete.
         if (ins.code === "GONE" && ins.inferred) await noteMissing(t, now).catch(() => {});
@@ -198,6 +214,11 @@ export async function syncMetrics(opts: { budgetMs?: number; now?: Date; account
       r.cooled++;
       await noteSync(a.id, { lastTriedAt: now, lastError: stop, cooldownUntil: new Date(now.getTime() + COOLDOWN_MS), targetsDone: ok });
       r.outcomes.push({ accountId: a.id, ok: false, code: "RATE_LIMITED", synced: ok, failed: bad });
+      continue;
+    }
+    if (stop === "LINKEDIN_FORBIDDEN") {
+      await noteSync(a.id, { lastTriedAt: now, lastError: "FORBIDDEN", cooldownUntil: new Date(now.getTime() + COOLDOWN_MS), targetsDone: ok });
+      r.outcomes.push({ accountId: a.id, ok: false, code: "FETCH_FAILED", synced: ok, failed: bad });
       continue;
     }
     if (stop === "AUTH_EXPIRED") {
