@@ -27,6 +27,7 @@ import { AccountDrill, ReportButtons } from "./AccountDrill";
 import { Standouts } from "./Standouts";
 import { Compare } from "./Compare";
 import { AnalyticsStacks } from "./StacksPanels";
+import { AccountHistory } from "./AccountHistory";
 import { combinedNote, DAY_MS, dayKey, headline as buildHeadline, kpiMetrics, METRIC_TITLE, rangeLabel, rangePhrase } from "@/lib/analytics/core";
 import { leadPlatform, pointsTrend, trend, TREND_SHORT } from "@/lib/analytics/trend";
 import { useEdgeFade } from "@/lib/client/edge-fade";
@@ -121,7 +122,7 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
 }
 
 /** renderedAt: when the server built this page; a copy prefetched from the nav (1039) can be a while old. */
-export function AnalyticsView({ initial, connected, focusAccount = null, renderedAt, maxDays = 90, reports = { csv: true, pdf: true } }: { initial: AnalyticsSummary; connected: Partial<Record<Platform, boolean>>; focusAccount?: string | null; renderedAt?: number; maxDays?: number; reports?: { csv: boolean; pdf: boolean } }) {
+export function AnalyticsView({ initial, connected, focusAccount = null, renderedAt, maxDays = 90, reports = { csv: true, pdf: true }, historyScope = null }: { initial: AnalyticsSummary; connected: Partial<Record<Platform, boolean>>; focusAccount?: string | null; renderedAt?: number; maxDays?: number; reports?: { csv: boolean; pdf: boolean }; historyScope?: string | null }) {
   const url = (d: number, acct: string | null, c: Custom | null = null) => `/api/analytics?days=${d}${c ? `&from=${c.from}&to=${c.to}` : ""}${acct ? `&account=${encodeURIComponent(acct)}` : ""}`;
   // 1114: the range and account you left Analytics on come back with you from another tab (a ?account= link wins).
   // A kept range paints in the first frame when its numbers are still remembered, else it loads like a click.
@@ -141,6 +142,8 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
 
   // 1037 drilldown: the combined list is remembered so picking one account never hides the others.
   const [drill, setDrill] = useState<string | null>(null);
+  // History can drill even if the account has not published through Outlly yet.
+  const [historyAccount, setHistoryAccount] = useState<string | null>(() => focusAccount ?? start?.acct ?? null);
   const [accounts, setAccounts] = useState(data.byAccount);
   // 1140: your own dates, and which metric the chart draws. Both only re-cut numbers that are already here.
   const [custom, setCustom] = useState<Custom | null>(null);
@@ -182,7 +185,13 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const pick = (d: number) => (d === data.rangeDays && !custom ? undefined : load(d, drill));
-  const pickAccount = (id: string | null) => (id === drill ? undefined : load(data.rangeDays, id, false, custom));
+  const pickAccount = (id: string | null) => {
+    if (id === drill && id === historyAccount) return;
+    setHistoryAccount(id);
+    void load(data.rangeDays, id, false, custom).catch(() => {
+      setHistoryAccount((current) => current === id ? drill : current);
+    });
+  };
   const applyCustom = (c: Custom) => load(data.rangeDays, drill, false, c);
   const clearCustom = () => {
     setOpenCustom(false);
@@ -234,6 +243,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
           </Button>
         </section>
         <LiveStrip connected={connected} />
+        {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} />}
       </div>
     );
   }
@@ -564,6 +574,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
       {/* R1456: since your last visit, views by account and where the interactions come from. */}
       <AnalyticsStacks data={data} rangeText={spanText} phrase={range.phrase} />
       <Standouts posts={data.standouts} avgViews={data.avgViews} />
+      {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} />}
       {!drill && <Compare accounts={accounts} />}
     </div>
   );

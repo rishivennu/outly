@@ -1,4 +1,10 @@
 import { PLATFORM_META, platformCut, platformLength, type Platform } from "../domain";
+import { copyLimitIssues } from "./limits";
+
+export type BulkPageKind = "video" | "photo" | "text";
+
+/** Query selection for the server-rendered batch routes. */
+export const bulkKindOf = (v: string | undefined): BulkPageKind => (v === "photo" || v === "text" ? v : "video");
 
 /** One video in a batch, as the creator typed it. Client-safe and pure. */
 export interface BulkItemCopy {
@@ -19,23 +25,26 @@ export function titleFromFilename(name: string) {
 /**
  * The same copy shaped for each destination: titles where the platform has them, the caption within each
  * platform's limit (X gets its 280 with hashtags folded in only if they fit), YouTube's caption as its description.
+ * `exact` (photo and text batches): the words go as written, never cut and never the title in their place, so a
+ * caption over a limit is refused at booking with the platform's own message instead of going out shortened.
  */
-export function bulkTargets(item: BulkItemCopy, platforms: Platform[]) {
+export function bulkTargets(item: BulkItemCopy, platforms: Platform[], { exact = false } = {}) {
   const title = item.title?.trim() || null;
   const caption = item.caption?.trim() || "";
   const tags = item.hashtags?.trim() || "";
+  const cut = exact ? (s: string) => s : clip;
   return platforms.map((platform) => {
     const meta = PLATFORM_META[platform];
     if (platform === "x") {
       const withTags = tags && platformLength(platform, `${caption} ${tags}`) <= meta.captionLimit ? `${caption} ${tags}`.trim() : caption;
-      return { platform, title: null, caption: clip(withTags || title || "", meta.captionLimit, platform) || null, description: null, hashtags: null };
+      return { platform, title: null, caption: cut(withTags || (exact ? "" : title) || "", meta.captionLimit, platform) || null, description: null, hashtags: null };
     }
     if (platform === "youtube")
       return { platform, title: title ? clip(title, meta.titleLimit ?? 100) : null, caption: null, description: caption ? clip(caption, meta.captionLimit) : null, hashtags: tags || null };
     return {
       platform,
       title: meta.titleLimit && title ? clip(title, meta.titleLimit) : null,
-      caption: caption ? clip(caption, meta.captionLimit, platform) : null,
+      caption: caption ? cut(caption, meta.captionLimit, platform) : null,
       description: null,
       hashtags: meta.hashtagStyle === "none" ? null : tags || null,
     };
@@ -49,6 +58,28 @@ export function tooLongFor(durationSec: number | null | undefined, platforms: Pl
 }
 
 export const BULK_MAX = 10;
+
+/** A text batch pasted in one go: posts are separated by a blank line, each trimmed, empty ones dropped. */
+export function splitTextPosts(text: string) {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split(/\n[ \t]*\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * What stops one photo or text post in a batch before booking, worked out exactly as the server will (the copy
+ * shaped by bulkTargets with `exact`, then the same per-platform text rules as Create). Empty = good to go.
+ */
+export function bulkCopyIssues(item: BulkItemCopy, platforms: Platform[], format: "photo" | "text") {
+  if (format === "text" && !item.caption?.trim()) return ["Write something for this post."];
+  return [...new Set(bulkTargets(item, platforms, { exact: true }).flatMap((t) => copyLimitIssues(t, format).map((i) => i.message)))];
+}
+
+/** A working title for a text post (the Content library and Calendar show it): its first line, shortened. */
+export const titleFromText = (text: string) => clip(text.trim().split("\n")[0]!.trim(), 80) || "Untitled";
+
 /** Most accounts one batch can go to (1037). 10 videos x 10 accounts is already 100 posts. */
 export const BULK_ACCOUNTS_MAX = 10;
 

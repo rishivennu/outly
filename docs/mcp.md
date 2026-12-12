@@ -243,7 +243,8 @@ The earliest open time in the posting queue set in Outlly. Use it as `scheduledA
 Answer, the same body as `GET /api/v1/queue/next`:
 `{ "data": { "at": "2026-12-20T18:30:00.000Z", "slots": 7, "timezone": "Asia/Kolkata", "reason": null } }`. `at` is
 `null` when no queue times are set (`slots` is `0`) or every one in the next 8 weeks is taken; `reason` says which in
-plain words.
+plain words. Like the public API, MCP uses the studio's queue, never a workspace's own times, for this tool and for
+`send: "queue"` alike.
 
 ## Answers and errors
 

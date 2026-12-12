@@ -8,9 +8,15 @@ import { tzShort } from "@/components/shell/UserContext";
 import { api, ApiError } from "@/lib/client/api";
 import { focusAfterRemove, MAX_SLOTS, normaliseSlots, slotLabel, SLOT_STEP_MIN, timeLabel, WEEK_ORDER, WEEKDAYS, type Slot } from "@/lib/slots";
 
-type Answer = { slots: Slot[]; timezone: string; canEdit: boolean };
+type Answer = { slots: Slot[]; timezone: string; canEdit: boolean; workspace: string | null; inherited: boolean; active: string | null; workspaces: { key: string; name: string }[] };
 
-/** R1421: the weekly times posts go out at. Create's "Next queue slot" books the first free one. Saves on every change. */
+/** The answer for one queue: the studio's (""), a workspace's (its key), or, left out, the one the studio is in now. */
+export const slotsUrl = (workspace?: string | null) => `/api/queue/slots?scoped=1${workspace === undefined ? "" : `&workspace=${encodeURIComponent(workspace ?? "")}`}`;
+
+/**
+ * R1421: the weekly times posts go out at. Create's "Next queue slot" books the first free one. Saves on every change.
+ * Brand queues: each workspace can keep its own times; one without them uses the studio's.
+ */
 export function QueueSlotsCard() {
   const toast = useToast();
   const id = useId();
@@ -22,12 +28,19 @@ export function QueueSlotsCard() {
   const [error, setError] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
   const [refocus, setRefocus] = useState<{ label: string } | null>(null);
+  const asked = useRef(0);
+  const picked = useRef<string | undefined>(undefined);
 
-  const load = () => {
+  // Only the latest pick lands: an answer for a queue left meanwhile is dropped.
+  const load = (workspace?: string | null) => {
+    const n = ++asked.current;
     setFailed(false);
-    api<Answer>("/api/queue/slots").then(setData).catch(() => setFailed(true));
+    setError(null);
+    api<Answer>(slotsUrl(workspace))
+      .then((a) => n === asked.current && setData(a))
+      .catch(() => n === asked.current && setFailed(true));
   };
-  useEffect(load, []);
+  useEffect(() => load(), []);
 
   // A removed slot's button unmounts with it, so keyboard users would land on the page body.
   useEffect(() => {
@@ -37,7 +50,7 @@ export function QueueSlotsCard() {
     (target ?? document.getElementById(`${id}-day`))?.focus();
   }, [refocus, busy, id]);
 
-  async function save(next: Slot[], done: string) {
+  async function save(next: Slot[], done: string | ((a: Answer) => string | null)) {
     if (!data) return false;
     const checked = normaliseSlots(next);
     if (!checked.ok) {
@@ -46,9 +59,16 @@ export function QueueSlotsCard() {
     }
     setBusy(true);
     setError(null);
+    const n = ++asked.current;
     try {
-      setData(await api<Answer>("/api/queue/slots", { method: "PUT", json: { base: data.slots, slots: checked.slots } }));
-      toast(done, "ok");
+      const a = await api<Answer>("/api/queue/slots", { method: "PUT", json: { workspace: data.workspace, base: data.slots, slots: checked.slots } });
+      if (n === asked.current) setData(a);
+      const said = typeof done === "string" ? done : done(a);
+      if (said === null) {
+        setError("These times were changed somewhere else just now. Check them and try again.");
+        return false;
+      }
+      toast(said, "ok");
       return true;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save your slots. Check your connection and try again.");
@@ -74,6 +94,18 @@ export function QueueSlotsCard() {
     setRefocus({ label: target ? `Remove ${slotLabel(target)}` : "" });
   }
 
+  async function backToStudio() {
+    if (!data) return;
+    await save([], (a) => (a.inherited ? "Back on the studio's times." : null));
+  }
+
+  const pick = (key: string) => {
+    if (busy) return;
+    picked.current = key;
+    setData(null);
+    load(key);
+  };
+
   const days = data ? WEEK_ORDER.map((d) => ({ d, slots: data.slots.filter((s) => s.day === d) })).filter((g) => g.slots.length) : [];
   const full = !!data && data.slots.length >= MAX_SLOTS;
 
@@ -94,12 +126,31 @@ export function QueueSlotsCard() {
       {failed ? (
         <div className="flex flex-wrap items-center gap-3">
           <p role="alert" className="text-sm text-muted-foreground">Couldn&apos;t load your slots. Check your connection and try again.</p>
-          <Button variant="outline" size="sm" onClick={load}>Try again</Button>
+          <Button variant="outline" size="sm" onClick={() => load(picked.current)}>Try again</Button>
         </div>
       ) : !data ? (
         <div className="skeleton h-24 rounded-2xl" aria-hidden="true" />
       ) : (
         <>
+          {data.workspaces.length > 0 && (
+            <div className="mb-5 max-w-xs">
+              <Label htmlFor={`${id}-ws`}>Queue for</Label>
+              <select id={`${id}-ws`} value={data.workspace ?? ""} disabled={busy} onChange={(e) => pick(e.target.value)} className="h-12 w-full rounded-2xl bg-secondary/60 px-4 text-base text-foreground hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60">
+                <option value="">All workspaces</option>
+                {data.workspaces.map((w) => (
+                  <option key={w.key} value={w.key}>{w.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {data.workspace && (
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <p className="text-sm text-muted-foreground">{data.inherited ? "Uses the studio's times." : "Has its own times."}</p>
+              {!data.inherited && data.canEdit && (
+                <Button variant="outline" size="sm" onClick={backToStudio} disabled={busy}>Use studio times</Button>
+              )}
+            </div>
+          )}
           {data.canEdit ? (
             <form onSubmit={add} className="flex flex-wrap items-end gap-3">
               <div className="min-w-[160px] flex-1 sm:flex-none">

@@ -11,7 +11,8 @@ import { retryable } from "./clipper/allowance";
 import type { SessionUser } from "./auth";
 import type { SimulationMode } from "./social/types";
 
-type U = Pick<SessionUser, "id" | "scope"> & { timezone: string };
+/** `ws` is the workspace the request is in (lib/auth inWorkspace, already checked there); none = the studio's queue. */
+type U = Pick<SessionUser, "id" | "scope"> & { timezone: string; ws?: { key: string } | null };
 
 /** A studio's slots, sorted. They belong to the owner (a member works on the owner's), like every other studio setting. */
 export async function loadSlots(ownerId: string): Promise<Slot[]> {
@@ -19,14 +20,30 @@ export async function loadSlots(ownerId: string): Promise<Slot[]> {
   return rows.map((r) => ({ day: r.day, time: toTime(r.minute) }));
 }
 
+type Row = { day: number; minute: number };
 const minuteOf = (s: Slot) => Number(s.time.slice(0, 2)) * 60 + Number(s.time.slice(3));
-const keyOf = (s: { day: number; minute: number }) => s.day * 1440 + s.minute;
+const keyOf = (s: Row) => s.day * 1440 + s.minute;
+const rowOf = (s: Slot): Row => ({ day: s.day, minute: minuteOf(s) });
+const slotOf = (r: Row): Slot => ({ day: r.day, time: toTime(r.minute) });
 
 function checked(input: unknown): Slot[] {
   const r = normaliseSlots(input);
   if (!r.ok) throw new HttpError(400, r.error, "VALIDATION");
   return r.slots;
 }
+
+/** The change a save makes to `cur` (see saveSlots): with `from` a merge, without it a replace. */
+function diff(cur: Row[], want: Slot[], from: Slot[] | null) {
+  const wantKeys = new Set(want.map((s) => keyOf(rowOf(s))));
+  const fromKeys = from ? new Set(from.map((s) => keyOf(rowOf(s)))) : null;
+  const drop = fromKeys ? cur.filter((r) => fromKeys.has(keyOf(r)) && !wantKeys.has(keyOf(r))) : cur.filter((r) => !wantKeys.has(keyOf(r)));
+  const have = new Set(cur.map(keyOf));
+  const add = want.map(rowOf).filter((r) => !have.has(keyOf(r)) && (!fromKeys || !fromKeys.has(keyOf(r))));
+  if (cur.length - drop.length + add.length > MAX_SLOTS) throw new HttpError(400, `You can keep up to ${MAX_SLOTS} slots. Remove some first.`, "LIMIT");
+  return { drop, add };
+}
+
+const CONFLICT_MESSAGE = "Your slots were changed somewhere else just now. Reload the page and try again.";
 
 /**
  * Saves a change to the list. With `base` (the list the client loaded) only the difference is applied to the rows
@@ -40,12 +57,7 @@ export async function saveSlots(ownerId: string, input: unknown, base?: unknown)
     try {
       const rows = await db.$transaction(async (tx) => {
         const cur = await tx.queueSlot.findMany({ where: { userId: ownerId }, select: { day: true, minute: true } });
-        const wantKeys = new Set(want.map((s) => keyOf({ day: s.day, minute: minuteOf(s) })));
-        const fromKeys = from ? new Set(from.map((s) => keyOf({ day: s.day, minute: minuteOf(s) }))) : null;
-        const drop = fromKeys ? cur.filter((r) => fromKeys.has(keyOf(r)) && !wantKeys.has(keyOf(r))) : cur.filter((r) => !wantKeys.has(keyOf(r)));
-        const have = new Set(cur.map(keyOf));
-        const add = want.map((s) => ({ day: s.day, minute: minuteOf(s) })).filter((r) => !have.has(keyOf(r)) && (!fromKeys || !fromKeys.has(keyOf(r))));
-        if (cur.length - drop.length + add.length > MAX_SLOTS) throw new HttpError(400, `You can keep up to ${MAX_SLOTS} slots. Remove some first.`, "LIMIT");
+        const { drop, add } = diff(cur, want, from);
         if (drop.length) await tx.queueSlot.deleteMany({ where: { userId: ownerId, OR: drop.map((r) => ({ day: r.day, minute: r.minute })) } });
         for (const r of add) await tx.queueSlot.create({ data: { userId: ownerId, ...r } });
         return tx.queueSlot.findMany({ where: { userId: ownerId }, select: { day: true, minute: true }, orderBy: [{ day: "asc" }, { minute: "asc" }] });
@@ -55,11 +67,123 @@ export async function saveSlots(ownerId: string, input: unknown, base?: unknown)
       // Two saves at once added the same slot: the second reads the first one's row and has nothing left to add.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
         if (attempt < 2) continue;
-        throw new HttpError(409, "Your slots were changed somewhere else just now. Reload the page and try again.", "CONFLICT");
+        throw new HttpError(409, CONFLICT_MESSAGE, "CONFLICT");
       }
       throw e;
     }
   }
+}
+
+/*
+ * A workspace's own queue (one client or brand, lib/workspaces.ts) is one Setting row, so no table changes. It is keyed
+ * by the workspace row's id, not its key: a workspace deleted and made again under the same key starts on the studio's
+ * times instead of reviving old ones. A workspace with no own list uses the studio's, as every workspace did before.
+ */
+const ownKey = (workspaceId: string) => `queue-slots:${workspaceId}`;
+const encode = (rows: Row[]) => JSON.stringify({ v: 1, slots: rows.map(slotOf) });
+
+function decode(value: string | null | undefined): Row[] | null {
+  if (!value) return null;
+  try {
+    const r = normaliseSlots((JSON.parse(value) as { slots?: unknown })?.slots);
+    return r.ok && r.slots.length ? r.slots.map(rowOf) : null;
+  } catch {
+    return null;
+  }
+}
+
+const sorted = (rows: Row[]) => [...rows].sort((a, b) => keyOf(a) - keyOf(b));
+
+async function ownSlots(workspaceId: string): Promise<Slot[] | null> {
+  const rows = decode((await db.setting.findUnique({ where: { key: ownKey(workspaceId) } }))?.value);
+  return rows ? sorted(rows).map(slotOf) : null;
+}
+
+const workspaceId = async (ownerId: string, key: string) =>
+  (await db.brandProfile.findUnique({ where: { ownerId_scopeKey: { ownerId, scopeKey: key } }, select: { id: true } }))?.id ?? null;
+
+export type QueueTarget = { id: string; key: string; name: string } | null;
+
+/**
+ * The queue a request runs on: inside a workspace with its own list that one, else the studio's. Preview (next slot)
+ * and booking both read it from the same `ws`, so they always agree; an API key carries no workspace, so the public
+ * API and MCP stay on the studio's queue.
+ */
+export async function effectiveQueue(user: Pick<U, "id" | "ws">): Promise<{ slots: Slot[]; target: QueueTarget }> {
+  const key = user.ws?.key;
+  if (key) {
+    const id = await workspaceId(user.id, key);
+    const own = id ? await ownSlots(id) : null;
+    if (id && own) return { slots: own, target: { id, key, name: key } };
+  }
+  return { slots: await loadSlots(user.id), target: null };
+}
+
+export const queueSlotsFor = async (user: Pick<U, "id" | "ws">) => (await effectiveQueue(user)).slots;
+
+const NO_WORKSPACE = () => new HttpError(404, "We couldn't find that workspace.", "NO_WORKSPACE");
+
+/**
+ * Which queue Settings may read or change, named by the client: null or "" is the studio's; a key must be one of this
+ * owner's workspaces, on a plan that has them, that this person can see (a member limited to some accounts only
+ * reaches workspaces that hold one of theirs). Anything else is the same 404, so keys can't be probed.
+ */
+export async function queueTarget(user: Pick<SessionUser, "id" | "scope"> & { baseScope?: SessionUser["baseScope"] }, key: string | null | undefined): Promise<QueueTarget> {
+  if (key === null || key === undefined || key === "") return null;
+  const { resolveWorkspace } = await import("./workspaces");
+  const { visibleWorkspaces } = await import("./workspaces-core");
+  const w = await resolveWorkspace(user.id, key);
+  const base = user.baseScope === undefined ? user.scope : user.baseScope;
+  if (!w || !visibleWorkspaces([w], base).length) throw NO_WORKSPACE();
+  const id = await workspaceId(user.id, w.key);
+  if (!id) throw NO_WORKSPACE();
+  return { id, key: w.key, name: w.name };
+}
+
+/** What Settings shows for one queue. `inherited`: a workspace on the studio's times (the list shown is the studio's). */
+export async function loadQueue(ownerId: string, target: QueueTarget): Promise<{ slots: Slot[]; inherited: boolean }> {
+  if (!target) return { slots: await loadSlots(ownerId), inherited: false };
+  const own = await ownSlots(target.id);
+  return own ? { slots: own, inherited: false } : { slots: await loadSlots(ownerId), inherited: true };
+}
+
+/**
+ * saveSlots for a workspace's own list, with the same merge. The row is written only if it still holds what was read
+ * (compare and swap), so two saves at once never lose one another's change: the loser reads again and re-applies.
+ * An empty result removes the row, and the workspace is back on the studio's times. While a workspace is on the studio's
+ * times the client was shown the studio's list, so `base` is ignored and `input` becomes its own list as sent. Like the
+ * studio's merge, a time another tab added meanwhile survives a save that removes everything, so the answer's
+ * `inherited` is what really happened.
+ */
+export async function saveWorkspaceSlots(ownerId: string, target: NonNullable<QueueTarget>, input: unknown, base?: unknown): Promise<{ slots: Slot[]; inherited: boolean }> {
+  const want = checked(input);
+  const from = base === undefined ? null : checked(base);
+  const key = ownKey(target.id);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const row = await db.setting.findUnique({ where: { key } });
+    // A damaged or empty row reads as the studio's times, so it is saved the same way as no row at all.
+    const own = decode(row?.value);
+    const cur = own ?? [];
+    const { drop, add } = diff(cur, want, own ? from : null);
+    const gone = new Set(drop.map(keyOf));
+    const next = sorted([...cur.filter((r) => !gone.has(keyOf(r))), ...add]);
+    const value = encode(next);
+    let wrote: boolean;
+    if (!row) {
+      if (!next.length) return loadQueue(ownerId, target);
+      wrote = await db.setting.create({ data: { key, value } }).then(
+        () => true,
+        (e) => {
+          if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return false;
+          throw e;
+        },
+      );
+    } else if (!next.length) wrote = (await db.setting.deleteMany({ where: { key, value: row.value } })).count === 1;
+    else if (value === row.value) wrote = true;
+    else wrote = (await db.setting.updateMany({ where: { key, value: row.value }, data: { value } })).count === 1;
+    if (wrote) return next.length ? { slots: next.map(slotOf), inherited: false } : loadQueue(ownerId, target);
+  }
+  throw new HttpError(409, CONFLICT_MESSAGE, "CONFLICT");
 }
 
 /**
@@ -112,7 +236,7 @@ export async function nextSlotWithReason(user: U, now = new Date(), exclude?: st
 
 export async function nextSlotFor(user: U, now = new Date(), exclude?: string | null) {
   const timezone = safeTz(user.timezone);
-  const slots = await loadSlots(user.id);
+  const slots = await queueSlotsFor(user);
   if (!slots.length) return { at: null, slots: 0, timezone };
   const at = nextOpenSlot(slots, timezone, now, await takenTimes(user, now, exclude));
   return { at: at?.toISOString() ?? null, slots: slots.length, timezone };
@@ -179,7 +303,7 @@ async function book(user: SessionUser, postId: string, opts: { prefer?: Date | n
   const was = before.status === "scheduled" && before.scheduledAt ? before.scheduledAt : null;
   const now = opts.now ?? new Date();
   const timezone = safeTz(user.timezone);
-  const slots = await loadSlots(user.id);
+  const slots = await queueSlotsFor(user);
   if (!slots.length) throw new HttpError(409, NO_SLOTS_REASON, "NO_QUEUE_SLOTS");
   const where = await takenWhere(user, now, postId);
   const taken = await timesIn(db, where);

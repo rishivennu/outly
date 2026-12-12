@@ -294,6 +294,10 @@ The queue is the calendar the key's person sees: a team member limited to some a
 profile, only count the posts shown to them, the same as `GET /queue/next` and the studio's Next queue slot button.
 A post scheduled at a time you pick is never moved by the queue, and it may sit on a queue time.
 
+An API key always uses the studio's queue, never a workspace's own times: a key carries no workspace pick, so
+`GET /queue/next` and `"schedule": "queue"` read the same queue. A workspace (client or brand) with its own times in
+**Settings > Queue slots** uses them only in the studio while that workspace is picked.
+
 ```sh
 curl https://www.outlly.com/api/v1/posts \
   -H "Authorization: Bearer outl_YOUR_KEY" \

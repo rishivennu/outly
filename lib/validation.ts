@@ -140,25 +140,47 @@ export const updatePostSchema = z.object({
   baseUpdatedAt,
 });
 
-/** Bulk scheduling: up to 10 videos, the same destinations, each with its own time. */
-export const bulkScheduleSchema = z.object({
-  platforms: z.array(platformSchema).min(1, "Pick at least one place to send them.").max(PLATFORMS.length),
-  // 1037: specific accounts (several per platform for a manager). When set, these decide where it goes.
-  accountIds: z.array(z.string().cuid()).max(10, "Ten accounts at a time, please.").optional(),
-  items: z
-    .array(
-      z.object({
-        mediaId: z.string().cuid(),
-        title: z.string().trim().max(200).optional().nullable(),
-        caption: z.string().max(5000).optional().nullable(),
-        hashtags: z.string().max(1000).optional().nullable(),
-        scheduledAt: z.string().datetime(),
-      }),
-    )
-    .min(1, "Add at least one video.")
-    .max(10, "Ten videos at a time, please.")
-    .refine((xs) => new Set(xs.map((x) => x.mediaId)).size === xs.length, "The same video is in the batch twice."),
-});
+/** Bulk scheduling: up to 10 posts of one kind, the same destinations, each with its own time. */
+export const BULK_FORMATS = ["video", "photo", "text"] as const;
+export type BulkFormat = (typeof BULK_FORMATS)[number];
+const BULK_NOUN: Record<BulkFormat, string> = { video: "video", photo: "photo", text: "post" };
+
+export const bulkScheduleSchema = z
+  .object({
+    platforms: z.array(platformSchema).min(1, "Pick at least one place to send them.").max(PLATFORMS.length),
+    // 1037: specific accounts (several per platform for a manager). When set, these decide where it goes.
+    accountIds: z.array(z.string().cuid()).max(10, "Ten accounts at a time, please.").optional(),
+    /** Not sent = video, so older clients keep working. A photo batch is one image per post; a text batch has no files. */
+    format: z.enum(BULK_FORMATS).optional(),
+    items: z
+      .array(
+        z.object({
+          mediaId: z.string().cuid().optional().nullable(),
+          title: z.string().trim().max(200).optional().nullable(),
+          caption: z.string().max(5000).optional().nullable(),
+          hashtags: z.string().max(1000).optional().nullable(),
+          scheduledAt: z.string().datetime(),
+        }),
+      )
+      .min(1, "Add at least one post.")
+      .max(10, "Ten posts at a time, please."),
+  })
+  .superRefine((b, ctx) => {
+    const format = b.format ?? "video";
+    const noun = BULK_NOUN[format];
+    const label = noun[0].toUpperCase() + noun.slice(1);
+    b.items.forEach((it, i) => {
+      if (format === "text") {
+        if (it.mediaId) ctx.addIssue({ code: "custom", path: ["items", i, "mediaId"], message: `${label} ${i + 1}: a text post has no files.` });
+        if (!(it.caption ?? "").trim()) ctx.addIssue({ code: "custom", path: ["items", i, "caption"], message: `${label} ${i + 1}: write something for it.` });
+      } else if (!it.mediaId) ctx.addIssue({ code: "custom", path: ["items", i, "mediaId"], message: `${label} ${i + 1}: add the ${noun} first.` });
+    });
+    const files = b.items.map((x) => x.mediaId).filter(Boolean);
+    if (new Set(files).size !== files.length) ctx.addIssue({ code: "custom", path: ["items"], message: `The same ${noun} is in the batch twice.` });
+    // Two posts with the same words go out as duplicates, which X and Threads turn down.
+    const words = format === "text" ? b.items.map((x) => (x.caption ?? "").trim()).filter(Boolean) : [];
+    if (new Set(words).size !== words.length) ctx.addIssue({ code: "custom", path: ["items"], message: "Two posts in the batch have the same words." });
+  });
 
 export const reviewDecisionSchema = z
   .object({

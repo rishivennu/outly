@@ -14,6 +14,7 @@ import { api, ApiError } from "@/lib/client/api";
 import { uploadVideo } from "@/lib/client/upload";
 import { takeBatch, validateVideoFile } from "@/lib/client/handoff";
 import { fileKey } from "./UploadCard";
+import { BulkKindTabs } from "./BulkKindTabs";
 import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, titleFromFilename, tooLongFor } from "@/lib/posts/bulk";
 import { CSV_MAX_BYTES, bookingGroups, bookingOutcome, bookingSummary, claimFiles, csvTemplate, decodeCsv, firstTooSoon, importCsv, joinAnd, matchRows, sameFile, splitMatches, type CsvMatch, type CsvRow, type GroupAnswer } from "@/lib/posts/csv";
@@ -372,6 +373,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
       <Link href="/create" className="inline-flex min-h-[44px] items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ChevronLeft className="h-4 w-4" /> One video instead
       </Link>
+      <BulkKindTabs current="video" count={rows.length + missing.length} locked={busy} />
       <p className="eyebrow mb-3 mt-4">Plan a batch · {tzShort(tz)}</p>
       <h1 className="display st-title">{rows.length ? `${rows.length} video${rows.length === 1 ? "" : "s"}, one go.` : "A week of posts, one go."}</h1>
       <p className="mt-4 max-w-lg text-muted-foreground">Drop up to {BULK_MAX} videos. We space them over the days ahead at your best times, and you can change any time before booking, or drag them on the Calendar later.</p>

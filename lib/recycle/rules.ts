@@ -67,7 +67,8 @@ export async function repeatOptions(user: SessionUser, postId: string, now = new
   const [paid, slots, existing] = await Promise.all([onPaidPlan(user.id), loadSlots(user.id), db.recycleRule.findFirst({ where: { sourcePostId: src.id, status: { in: OPEN } }, orderBy: { createdAt: "desc" } })]);
   const can = repeatable(src);
   const firstAt = firstRepeatAt(now, lastOut(can, src.publishedAt), RECYCLE_DEFAULTS.everyWeeks);
-  const slot = slots.length ? (await nextSlotFor(user, firstAt).catch(() => null))?.at ?? null : null;
+  // Repeats are booked by the sweep with no workspace picked (run.ts), so on the studio's queue: preview that one too.
+  const slot = slots.length ? (await nextSlotFor({ ...user, ws: null }, firstAt).catch(() => null))?.at ?? null : null;
   return {
     postId: src.id,
     title: src.title ?? "",
