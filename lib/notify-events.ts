@@ -25,11 +25,11 @@ const money = (minor: number, cur: string) => formatMoney(minor, cur as Currency
 export function noticePaymentOk(paymentId: string) {
   return quiet(
     (async () => {
-      const p = await db.payment.findUnique({ where: { id: paymentId }, select: { userId: true, amountMinor: true, currency: true, sample: true, purpose: true, planId: true } });
+      const p = await db.payment.findUnique({ where: { id: paymentId }, select: { userId: true, amountMinor: true, currency: true, sample: true, purpose: true, planId: true, provider: true } });
       if (!p || p.sample) return;
       const plan = p.planId ? ((await db.plan.findUnique({ where: { id: p.planId }, select: { name: true } }))?.name ?? "Your plan") : "Your plan";
       const what = p.purpose === "topup" ? "Your top-up" : p.purpose === "renewal" ? `${plan} renewal` : plan;
-      await notify(p.userId, { kind: "payment_ok", tone: "info", title: "Payment successful", body: `${what} payment of ${money(p.amountMinor, p.currency)} went through. The invoice is in Billing.`, href: "/billing", action: "See invoice", key: `pay_ok:${paymentId}` });
+      await notify(p.userId, { kind: "payment_ok", tone: "info", title: "Payment successful", body: `${what} payment of ${money(p.amountMinor, p.currency)} went through. ${p.provider === "dodo" ? "Dodo Payments emails you the tax invoice, and it is in Billing too." : "The invoice is in Billing."}`, href: "/billing", action: "See invoice", key: `pay_ok:${paymentId}` });
     })(),
   );
 }

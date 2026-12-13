@@ -9,7 +9,7 @@ import { hasYearly, priceFor, yearlySaving } from "@/lib/billing/cycle";
 import { normalizeDisplay } from "@/lib/billing/display";
 import { formatMoney } from "@/lib/billing/money";
 import { stripe } from "@/lib/billing/providers";
-import { activeGateway, capturePaypal, completePayment, confirmYoupi, expireSubscriptions, failPayment, VERIFYING_HOLD_MS } from "@/lib/billing/service";
+import { activeGateway, capturePaypal, completePayment, confirmDodo, confirmYoupi, expireSubscriptions, failPayment, VERIFYING_HOLD_MS } from "@/lib/billing/service";
 import { BillingView, type ReturnNotice } from "@/components/billing/BillingView";
 import { paymentReceipt } from "@/lib/billing/receipt";
 import type { Receipt } from "@/lib/billing/receipt-core";
@@ -82,7 +82,24 @@ async function handleYoupiReturn(userId: string, paymentId: string): Promise<Ret
   }
 }
 
-type Sp = { checkout?: string; session_id?: string; token?: string; p?: string; plan?: string; paid?: string; cycle?: string; founding?: string; campaign?: string; review?: string };
+/**
+ * R1482: Dodo sends the buyer back with ?p={our payment id}&payment_id=... The payment id only says where to look:
+ * confirmDodo reads it from Dodo with the server key and judges it against our row. The webhook does the same.
+ */
+async function handleDodoReturn(userId: string, paymentId: string, gatewayPaymentId: string | undefined): Promise<ReturnNotice> {
+  try {
+    const r = await confirmDodo(paymentId, userId, gatewayPaymentId);
+    if (r.state === "paid") return { tone: "ok", text: "Payment received. Dodo Payments emails you the tax invoice, and it's in your billing history below." };
+    if (r.state === "pending") return { tone: "info", text: "We're confirming your payment with Dodo Payments. Your plan switches on as soon as it clears. Refresh in a minute." };
+    if (r.state === "failed") return { tone: "error", text: "The payment didn't go through. You weren't charged. Try again or use another card." };
+    if (r.state === "mismatch") return { tone: "error", text: "We received a payment we couldn't match to this plan. Our team will check it by hand and get back to you. You don't need to pay again." };
+    return { tone: "error", text: "We couldn't match that checkout to your account. If you were charged, contact support." };
+  } catch {
+    return { tone: "info", text: "We're confirming your payment with Dodo Payments. Refresh in a minute." };
+  }
+}
+
+type Sp = { checkout?: string; session_id?: string; token?: string; p?: string; payment_id?: string; plan?: string; paid?: string; cycle?: string; founding?: string; campaign?: string; review?: string };
 
 /** The receipt slip for whatever checkout just came back (1053), read from our own payment row. */
 async function receiptFor(userId: string, sp: Sp, cancelledId: string | null): Promise<Receipt | null> {
@@ -90,7 +107,7 @@ async function receiptFor(userId: string, sp: Sp, cancelledId: string | null): P
   let id: string | null = null;
   if (sp.checkout === "return" && sp.session_id) id = (await db.payment.findFirst({ where: { provider: "stripe", providerRef: sp.session_id, userId }, select: { id: true } }))?.id ?? null;
   else if (sp.checkout === "paypal" && sp.token) id = (await db.payment.findFirst({ where: { provider: "paypal", providerRef: sp.token, userId }, select: { id: true } }))?.id ?? null;
-  else if (sp.checkout === "youpi" && sp.p) id = sp.p.slice(0, 64);
+  else if ((sp.checkout === "youpi" || sp.checkout === "dodo") && sp.p) id = sp.p.slice(0, 64);
   else if (sp.paid) id = (await db.invoice.findFirst({ where: { number: sp.paid.slice(0, 40), userId }, select: { paymentId: true } }))?.paymentId ?? null;
   // 1386: a Razorpay payment still being confirmed keeps its slip on the page (a refresh or a second tab), for 24 h.
   if (!id) id = (await verifyingPayment(userId))?.id ?? null;
@@ -113,10 +130,11 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   else if (searchParams.checkout === "return" && searchParams.session_id) notice = await handleStripeReturn(user.id, searchParams.session_id);
   else if (searchParams.checkout === "paypal" && searchParams.token) notice = await handlePaypalReturn(user.id, searchParams.token);
   else if (searchParams.checkout === "youpi" && searchParams.p) notice = await handleYoupiReturn(user.id, searchParams.p.slice(0, 64));
+  else if (searchParams.checkout === "dodo" && searchParams.p) notice = await handleDodoReturn(user.id, searchParams.p.slice(0, 64), typeof searchParams.payment_id === "string" ? searchParams.payment_id : undefined);
   else if (searchParams.checkout === "cancelled") {
-    // PayPal's cancel URL carries the order id; Stripe's doesn't, so take the latest pending redirect checkout.
+    // PayPal's cancel URL carries the order id; Stripe's and Dodo's don't, so take the latest pending redirect checkout.
     const pending = await db.payment.findFirst({
-      where: { userId: user.id, status: "pending", ...(searchParams.token ? { provider: "paypal", providerRef: searchParams.token } : { provider: { in: ["stripe", "paypal"] } }) },
+      where: { userId: user.id, status: "pending", ...(searchParams.token ? { provider: "paypal", providerRef: searchParams.token } : { provider: { in: ["stripe", "paypal", "dodo"] } }) },
       orderBy: { createdAt: "desc" },
     });
     if (pending) {
@@ -159,7 +177,8 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
     db.teamMember.count({ where: { ownerId: user.id } }),
     // 1098: the plan that ended most recently, for "Expired"; after 60 days the page just says Free.
     // 1098: failed and UPI-pending payments have no invoice but belong in the history.
-    db.payment.findMany({ where: { userId: user.id, status: { in: ["failed", "pending"] }, sample: false, invoice: null, createdAt: { gt: new Date(now.getTime() - 60 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 20 }),
+    // R1482: so do Dodo payments, whose tax invoice comes from Dodo (merchant of record), not from us.
+    db.payment.findMany({ where: { userId: user.id, sample: false, invoice: null, OR: [{ status: { in: ["failed", "pending"] }, createdAt: { gt: new Date(now.getTime() - 60 * 86_400_000) } }, { provider: "dodo", status: { in: ["succeeded", "refunded"] } }] }, orderBy: { createdAt: "desc" }, take: 50 }),
     db.subscription.findFirst({ where: { userId: user.id, priceMinor: { gt: 0 }, provider: { notIn: [...GIFT_PROVIDERS] }, currentPeriodEnd: { lte: now, gt: new Date(now.getTime() - 60 * 86_400_000) } }, include: { plan: true }, orderBy: { currentPeriodEnd: "desc" } }),
     // 1386: a plan on hold over a dispute, or one a refund or chargeback ended in the last 30 days.
     db.subscription.findFirst({ where: { userId: user.id, OR: [{ status: "suspended" }, { status: "canceled", endReason: { in: ["refunded", "chargeback"] }, canceledAt: { gt: new Date(now.getTime() - 30 * 86_400_000) } }] }, include: { plan: { select: { name: true } } }, orderBy: { createdAt: "desc" } }),

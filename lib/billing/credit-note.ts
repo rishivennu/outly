@@ -63,7 +63,7 @@ export async function issueCreditNote(invoiceId: string, reason: string | null =
  */
 export async function backfillCreditNotes(limit = 50) {
   const missing = await db.invoice.findMany({
-    where: { creditNote: null, payment: { status: "refunded" } },
+    where: { creditNote: null, payment: { status: "refunded", provider: { not: "dodo" } } },
     select: { id: true },
     orderBy: { issuedAt: "asc" },
     take: limit,

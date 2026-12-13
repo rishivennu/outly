@@ -236,6 +236,12 @@ const PILL: Record<HistoryRow["status"], string> = {
 };
 
 function Downloads({ r }: { r: HistoryRow }) {
+  if (r.taxInvoice)
+    return (
+      <a href={`/api/billing/dodo-invoice/${encodeURIComponent(r.taxInvoice)}`} className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium hairline transition-colors hover:bg-secondary sm:h-9 touch:h-11" aria-label="Download the tax invoice from Dodo Payments (PDF)">
+        <Download className="h-4 w-4" aria-hidden /> Tax invoice from Dodo Payments
+      </a>
+    );
   if (!r.number) return <span className="text-[12.5px] text-muted-foreground">No invoice</span>;
   return (
     <span className="flex flex-wrap justify-end gap-1.5">
@@ -279,7 +285,7 @@ export function BillingHistory({ rows, email, cachedAt }: { rows: HistoryRow[]; 
             <AnimatedList as="tbody" itemAs="tr" className="divide-y divide-border" itemClassName="align-middle" items={shown} keyOf={(r) => r.id}>
               {(r) => (
                 <>
-                  <td className="py-3 pr-3 font-mono text-[12.5px]">{r.number ?? "Not issued"}</td>
+                  <td className="py-3 pr-3 font-mono text-[12.5px]">{r.number ?? (r.taxInvoice ? "Dodo Payments" : "Not issued")}</td>
                   <td className="py-3 pr-3 whitespace-nowrap tabular text-muted-foreground">{day(r.date)}</td>
                   <td className="py-3 pr-3"><span className="line-clamp-1">{r.plan}</span>{r.note && <span className="block text-[12px] text-muted-foreground">{r.note}</span>}</td>
                   <td className={cn("py-3 text-right font-semibold whitespace-nowrap tabular", r.status === "refunded" && "text-muted-foreground line-through")}>{formatMoney(r.amountMinor, r.currency)}</td>

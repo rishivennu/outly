@@ -4,6 +4,7 @@ import { safeEqual } from "../../crypto";
 import type { PaymentConfig } from "../../settings";
 import { safeCheckoutUrl, youpiBase, youpiOrderMatches, youpiSigHex, type YoupiStatus } from "../youpi";
 import { assertPublicUrl } from "../../net/assert-public";
+import { dodoBase, dodoKeyMode, productBody, productGone, verifyStandardWebhook, type DodoPayment, type DodoProductRef } from "../dodo-core";
 
 export type CheckoutStart =
   | { kind: "redirect"; url: string; providerRef?: string }
@@ -18,6 +19,8 @@ export interface StartArgs {
   appUrl: string;
   /** 1118: Razorpay customer, so Checkout can offer and save cards (tokenised by Razorpay, never by us). */
   customerId?: string;
+  /** R1482: the Dodo product made for this exact price (Dodo charges a product, never a bare amount). */
+  productId?: string;
 }
 
 const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -431,5 +434,91 @@ export const youpi = {
     if (!r) return { ok: false, message: `Could not reach the gateway at ${base}.` };
     // An unknown id must come back 404: that proves the payment API is answering.
     return r.status === 404 || r.ok ? { ok: true, message: `Gateway is answering at ${base}. Do one real Rs 1 test payment before going live.` } : { ok: false, message: `The gateway answered ${r.status}.` };
+  },
+};
+
+// ---------------------------------------------------------------- dodo (merchant of record, REST, no SDK)
+async function dd(cfg: PaymentConfig, path: string, opts: { method?: string; body?: unknown; timeout?: number } = {}) {
+  const r = await fetch(`${dodoBase(cfg.mode)}${path}`, {
+    method: opts.method ?? "GET",
+    headers: { authorization: `Bearer ${cfg.dodo.apiKey}`, ...(opts.body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+    cache: "no-store",
+    signal: AbortSignal.timeout(opts.timeout ?? 15_000),
+  });
+  const j: any = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, j };
+}
+const ddError = (j: any, status: number) => String(j?.message ?? j?.error?.message ?? j?.code ?? `Dodo ${status}`).slice(0, 200);
+
+export const dodo = {
+  async createProduct(cfg: PaymentConfig, ref: DodoProductRef, currency: string, amountMinor: number): Promise<string> {
+    const r = await dd(cfg, "/products", { method: "POST", body: productBody(ref, currency, amountMinor) });
+    if (!r.ok || !r.j?.product_id) throw new Error(r.ok ? "Dodo returned no product id." : ddError(r.j, r.status));
+    return String(r.j.product_id);
+  },
+  /** The product, or null when Dodo no longer sells it (deleted or archived). */
+  async product(cfg: PaymentConfig, id: string): Promise<any | null> {
+    const r = await dd(cfg, `/products/${encodeURIComponent(id)}`);
+    if (productGone(r.status, r.j)) return null;
+    if (!r.ok) throw new Error(ddError(r.j, r.status));
+    return r.j;
+  },
+  async start(cfg: PaymentConfig, a: StartArgs): Promise<CheckoutStart> {
+    if (!a.productId) throw new Error("No Dodo product for this price.");
+    const r = await dd(cfg, "/checkouts", {
+      method: "POST",
+      body: {
+        product_cart: [{ product_id: a.productId, quantity: 1 }],
+        customer: { email: a.user.email, name: a.user.name },
+        return_url: `${a.appUrl}/billing?checkout=dodo&p=${encodeURIComponent(a.paymentId)}`,
+        cancel_url: `${a.appUrl}/billing?checkout=cancelled`,
+        metadata: { paymentId: a.paymentId },
+        // Nothing on the page may change what is charged: no discount codes, no currency switch.
+        feature_flags: { allow_discount_code: false, allow_currency_selection: false },
+        billing_currency: a.currency,
+      },
+    });
+    if (!r.ok) throw new Error(ddError(r.j, r.status));
+    if (typeof r.j?.checkout_url !== "string" || !r.j.checkout_url.startsWith("https://") || !r.j.session_id) throw new Error("Dodo didn't return a checkout link.");
+    return { kind: "redirect", url: r.j.checkout_url, providerRef: String(r.j.session_id).slice(0, 100) };
+  },
+  /** Server-to-server read. This, never the return URL or the webhook body alone, is what grants a plan. */
+  async payment(cfg: PaymentConfig, id: string): Promise<DodoPayment | null> {
+    const r = await dd(cfg, `/payments/${encodeURIComponent(id)}`);
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(ddError(r.j, r.status));
+    return r.j as DodoPayment;
+  },
+  /** Full refund of a Dodo payment. Dodo, as merchant of record, sends the buyer the refund document. */
+  async refund(cfg: PaymentConfig, paymentId: string, reason: string) {
+    const r = await dd(cfg, "/refunds", { method: "POST", body: { payment_id: paymentId, ...(reason ? { reason: reason.slice(0, 500) } : {}) } });
+    if (!r.ok) throw new Error(ddError(r.j, r.status));
+    if (!r.j?.refund_id) throw new Error("Dodo returned no refund id.");
+    return String(r.j.refund_id);
+  },
+  /** Dodo's tax invoice for a payment, as a PDF. */
+  async invoicePdf(cfg: PaymentConfig, paymentId: string): Promise<Buffer | null> {
+    const r = await fetch(`${dodoBase(cfg.mode)}/invoices/payments/${encodeURIComponent(paymentId)}`, { headers: { authorization: `Bearer ${cfg.dodo.apiKey}` }, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`Dodo ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    return buf.subarray(0, 5).toString() === "%PDF-" ? buf : null;
+  },
+  verifyWebhook(secret: string, raw: string, h: Headers, nowMs = Date.now()) {
+    return verifyStandardWebhook(secret, raw, { id: h.get("webhook-id"), timestamp: h.get("webhook-timestamp"), signature: h.get("webhook-signature") }, nowMs);
+  },
+  async test(cfg: PaymentConfig) {
+    const { apiKey, webhookSecret } = cfg.dodo;
+    if (!apiKey) return { ok: false, message: "Add the Dodo API key first." };
+    const keyMode = dodoKeyMode(apiKey);
+    if (cfg.mode === "live" && keyMode === "test") return { ok: false, message: "Mode is Live but this is a test key (dodo_test_)." };
+    if (cfg.mode === "test" && keyMode === "live") return { ok: false, message: "Mode is Test but this is a live key (dodo_live_)." };
+    const r = await dd(cfg, "/products?page_size=1", { timeout: 10_000 }).catch(() => null);
+    if (!r) return { ok: false, message: "Could not reach Dodo Payments." };
+    if (r.status === 401 || r.status === 403)
+      return { ok: false, message: `Dodo rejected the API key for ${cfg.mode === "live" ? "live" : "test"} mode. A test-mode key only works with Mode Test, a live key only with Mode Live.` };
+    if (!r.ok) return { ok: false, message: `Dodo answered ${r.status}.` };
+    return { ok: true, message: `Connected to Dodo Payments (${cfg.mode === "live" ? "live" : "test"} mode).${webhookSecret ? "" : " Add the webhook secret: checkout stays on the simulated gateway until it is set."}` };
   },
 };

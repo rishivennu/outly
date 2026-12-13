@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { DrawnCheck } from "@/components/ui/easy/PaymentStatus";
 import { NumberTicker } from "@/components/ui/number-ticker";
 
-const GATEWAY: Record<string, string> = { stripe: "Card or wallet (Stripe)", razorpay: "Razorpay", paypal: "PayPal", youpi: "UPI", mock: "Test checkout" };
+const GATEWAY: Record<string, string> = { stripe: "Card or wallet (Stripe)", razorpay: "Razorpay", paypal: "PayPal", youpi: "UPI", dodo: "Dodo Payments", mock: "Test checkout" };
 const POLL_MS = 4_000;
 const noSub = () => () => {};
 const POLL_MAX = 30; // two minutes, then hand over to email
@@ -166,6 +166,13 @@ export function PaymentReceipt({ initial, onClose, onRetry }: { initial: Receipt
               <Button asChild variant="primary">
                 <a href={`/api/billing/invoices/${r.invoice}`} aria-label={`Download invoice ${r.invoice} (PDF)`}>
                   <Download className="h-4 w-4" aria-hidden="true" /> Invoice PDF
+                </a>
+              </Button>
+            )}
+            {r.state === "paid" && r.provider === "dodo" && (
+              <Button asChild variant="primary">
+                <a href={`/api/billing/dodo-invoice/${encodeURIComponent(r.paymentId)}`} aria-label="Download the tax invoice from Dodo Payments (PDF)">
+                  <Download className="h-4 w-4" aria-hidden="true" /> Tax invoice from Dodo Payments
                 </a>
               </Button>
             )}

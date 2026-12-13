@@ -33,7 +33,7 @@ const OFFERED: Record<string, MethodId[]> = {
   youpi: ["upi", "gpay"],
   mock: ["visa", "mc", "apple", "gpay", "upi"],
 };
-const GATEWAY: Record<string, string> = { stripe: "Stripe", razorpay: "Razorpay", paypal: "PayPal", youpi: "UPI", mock: "Test checkout" };
+const GATEWAY: Record<string, string> = { stripe: "Stripe", razorpay: "Razorpay", paypal: "PayPal", youpi: "UPI", dodo: "Dodo Payments", mock: "Test checkout" };
 const gwName = (g: string) => GATEWAY[g] ?? g;
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const cycle = (i: string) => (i === "year" ? "year" : "month");

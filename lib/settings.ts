@@ -27,7 +27,7 @@ import { SEO_DEFAULT, type SeoConfig } from "./seo/crawlers";
  * Secret fields are encrypted at rest (AES-256-GCM, same key as social tokens) and are
  * never returned to the browser: the admin UI only ever sees "•••• last4".
  */
-export type PaymentProvider = "mock" | "stripe" | "razorpay" | "paypal" | "youpi";
+export type PaymentProvider = "mock" | "stripe" | "razorpay" | "paypal" | "youpi" | "dodo";
 export type EmailProvider = "mock" | "resend";
 
 export interface PaymentConfig {
@@ -38,6 +38,8 @@ export interface PaymentConfig {
   paypal: { clientId: string; clientSecret: string; webhookId: string };
   /** Self-hosted UPI gateway (YOUPI PG). */
   youpi: YoupiConfig;
+  /** R1482: Dodo Payments, merchant of record (it invoices the buyer and handles the tax). */
+  dodo: { apiKey: string; webhookSecret: string };
   business: { name: string; address: string; gstin: string; taxPercent: number };
 }
 /** Every platform, keyed the same way so the admin form and the registry stay generic. */
@@ -102,7 +104,7 @@ export interface WhatsAppConfig {
 }
 
 const SECRET_PATHS: Record<string, string[]> = {
-  payments: ["stripe.secretKey", "stripe.webhookSecret", "razorpay.keySecret", "razorpay.webhookSecret", "paypal.clientSecret", "youpi.webhookSecret"],
+  payments: ["stripe.secretKey", "stripe.webhookSecret", "razorpay.keySecret", "razorpay.webhookSecret", "paypal.clientSecret", "youpi.webhookSecret", "dodo.apiKey", "dodo.webhookSecret"],
   platforms: ["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"].map((p) => `${p}.clientSecret`),
   email: ["resend.apiKey", "resend.webhookSecret"],
   whatsapp: ["token"],
@@ -117,6 +119,7 @@ export const DEFAULTS = {
     razorpay: { keyId: "", keySecret: "", webhookSecret: "" },
     paypal: { clientId: "", clientSecret: "", webhookId: "" },
     youpi: { ...YOUPI_DEFAULT },
+    dodo: { apiKey: "", webhookSecret: "" },
     business: { name: "Outlly", address: "Gowthami Enclave, G-24, opposite ESI Hospital, Cantonment, Vizianagaram, Andhra Pradesh 535003, India", gstin: "", taxPercent: 0 },
   } as PaymentConfig,
   email: { provider: "mock", from: "Outlly <hello@mail.outlly.com>", marketingFrom: "", replyTo: SUPPORT_EMAIL, resend: { apiKey: "", webhookSecret: "" } } as EmailConfig,

@@ -8,6 +8,7 @@ import { Label, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { api } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
+import { gatewayName } from "@/lib/billing/overview-core";
 import { track } from "@/lib/analytics/track";
 import { REVIEW_HREF, VERIFY_HREF, budgetCopy, trialCopy, type BudgetView, type CheckoutSummary, type TrialView } from "./offer-core";
 
@@ -174,7 +175,9 @@ export function payMarks(gateway: string, currency: string): PayMark[] {
  * Outlly never takes card or UPI details itself, so the marks are a plain list, not fields or buttons: Razorpay's
  * own window asks for those next.
  */
-export function CheckoutSummaryView({ s, planName, marks = [] }: { s: CheckoutSummary; planName: string; marks?: PayMark[] }) {
+export function CheckoutSummaryView({ s, planName, marks = [], gateway }: { s: CheckoutSummary; planName: string; marks?: PayMark[]; gateway?: string }) {
+  // R1482: the secure-payment line names the gateway that really opens next (Razorpay when only its marks say so).
+  const next = gateway && gateway !== "mock" ? gateway : marks.length > 0 ? "razorpay" : null;
   return (
     <div className="mt-4">
       {marks.length > 0 && (
@@ -212,10 +215,10 @@ export function CheckoutSummaryView({ s, planName, marks = [] }: { s: CheckoutSu
           <dd className="text-right text-[17px] font-semibold tracking-tight tabular">{s.amount}</dd>
         </div>
       </dl>
-      {marks.length > 0 && (
+      {next && (
         <p className="mt-3 flex items-start gap-1.5 text-[12px] leading-snug text-muted-foreground">
           <Lock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Razorpay opens next and takes the payment securely. Outlly never sees your card or UPI details.
+          {gatewayName(next)} opens next and takes the payment securely. Outlly never sees your {next === "razorpay" || next === "youpi" ? "card or UPI" : "card"} details.
         </p>
       )}
     </div>

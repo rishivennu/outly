@@ -29,13 +29,18 @@ const RAZORPAY_EVENTS = [
 ] as const;
 
 export type Secret = { set: boolean; last4: string };
+const NOT_SET: Secret = { set: false, last4: "" };
+
+/** R1482: the Dodo events the webhook acts on (a plan or pack only switches on from Dodo's own record). */
+const DODO_EVENTS = ["payment.succeeded", "payment.failed", "payment.cancelled", "refund.succeeded", "dispute.opened", "dispute.won", "dispute.lost", "dispute.accepted", "dispute.expired", "dispute.cancelled"] as const;
 type Pay = {
-  provider: "mock" | "stripe" | "razorpay" | "paypal" | "youpi";
+  provider: "mock" | "stripe" | "razorpay" | "paypal" | "youpi" | "dodo";
   mode: "test" | "live";
   stripe: { publishableKey: string; secretKey: Secret; webhookSecret: Secret };
   razorpay: { keyId: string; keySecret: Secret; webhookSecret: Secret };
   paypal: { clientId: string; clientSecret: Secret; webhookId: string };
   youpi: { gatewayUrl: string; merchantId: string; webhookSecret: Secret; minVerification: 1 | 2 };
+  dodo?: { apiKey: Secret; webhookSecret: Secret };
   business: { name: string; address: string; gstin: string; taxPercent: number };
 };
 type Mailer = { provider: "mock" | "resend"; from: string; marketingFrom?: string; replyTo: string; resend: { apiKey: Secret; webhookSecret?: Secret } };
@@ -114,7 +119,7 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay; email: Mailer; webhooks: { stripe: string; razorpay: string; paypal: string; youpi: string } }) {
+export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay; email: Mailer; webhooks: { stripe: string; razorpay: string; paypal: string; youpi: string; dodo: string } }) {
   const toast = useToast();
   // ---- payments
   const [pay, setPay] = useState(payments);
@@ -140,6 +145,7 @@ export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay;
     : p.provider === "razorpay" ? !p.rzpId || !(pay.razorpay.keySecret.set || sec("razorpay.keySecret")) || ps["razorpay.keySecret"] === null
     : p.provider === "paypal" ? !p.ppId || !(pay.paypal.clientSecret.set || sec("paypal.clientSecret")) || ps["paypal.clientSecret"] === null
     : p.provider === "youpi" ? !p.ypUrl || !p.ypId || !(pay.youpi?.webhookSecret.set || sec("youpi.webhookSecret")) || ps["youpi.webhookSecret"] === null || (p.mode === "live" && !/^https:\/\//i.test(p.ypUrl))
+    : p.provider === "dodo" ? (["apiKey", "webhookSecret"] as const).some((k) => !(pay.dodo?.[k].set || sec(`dodo.${k}`)) || ps[`dodo.${k}`] === null)
     : false;
 
   async function savePay() {
@@ -157,6 +163,7 @@ export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay;
             razorpay: { keyId: p.rzpId, keySecret: sec("razorpay.keySecret"), webhookSecret: sec("razorpay.webhookSecret") },
             paypal: { clientId: p.ppId, clientSecret: sec("paypal.clientSecret"), webhookId: p.ppHook },
             youpi: { gatewayUrl: p.ypUrl, merchantId: p.ypId, webhookSecret: sec("youpi.webhookSecret"), minVerification: p.ypLevel },
+            dodo: { apiKey: sec("dodo.apiKey"), webhookSecret: sec("dodo.webhookSecret") },
             business: { ...p.business, taxPercent: Number(p.business.taxPercent) || 0 },
           },
         },
@@ -225,6 +232,7 @@ export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay;
             { logo: "razorpay", value: "razorpay", title: "Razorpay", body: "UPI, cards, netbanking in India. Popup checkout.", badge: "India" },
             { logo: "paypal", value: "paypal", title: "PayPal", body: "PayPal balance and cards in 200+ countries. Redirect checkout.", badge: "global" },
             { logo: "upi", value: "youpi", title: "YOUPI (UPI)", body: "Your own UPI gateway on your server. No fees, INR only, no refund API.", badge: "self-hosted" },
+            { logo: "dodo", value: "dodo", title: "Dodo Payments", body: "Merchant of record: Dodo handles global tax and sends invoices.", badge: "global" },
           ]}
         />
 
@@ -321,6 +329,25 @@ export function IntegrationsForm({ payments, email, webhooks }: { payments: Pay;
                   <div className="sm:col-span-2">
                     <p className="mb-2 text-[13px] text-muted-foreground">In YOUPI Merchant Admin, set the webhook URL to this address. Prices are charged in INR. Refunds are not automatic: send them back by UPI from your bank app.</p>
                     <CopyRow label="YOUPI" value={webhooks.youpi} />
+                  </div>
+                </div>
+              )}
+              {p.provider === "dodo" && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SecretField id="dd-key" label="API key" saved={pay.dodo?.apiKey ?? NOT_SET} value={ps["dodo.apiKey"]} onChange={(v) => setPs((x) => ({ ...x, "dodo.apiKey": v }))} placeholder={p.mode === "live" ? "dodo_live_…" : "dodo_test_…"} />
+                  <SecretField id="dd-wh" label="Webhook secret" saved={pay.dodo?.webhookSecret ?? NOT_SET} value={ps["dodo.webhookSecret"]} onChange={(v) => setPs((x) => ({ ...x, "dodo.webhookSecret": v }))} placeholder="whsec_…" />
+                  <div className="sm:col-span-2">
+                    <p className="mb-2 text-[12.5px] text-muted-foreground">
+                      In Dodo Payments → Developer → Webhooks, add this URL and tick every one of these events:{" "}
+                      {DODO_EVENTS.map((e, i) => (
+                        <span key={e}>
+                          {i ? ", " : ""}
+                          <code>{e}</code>
+                        </span>
+                      ))}
+                      . Then paste its signing secret above. Test and live mode have separate keys and webhooks; match the mode. Dodo emails each buyer the tax invoice, so Outlly issues none for these payments.
+                    </p>
+                    <CopyRow label="Dodo" value={webhooks.dodo} />
                   </div>
                 </div>
               )}

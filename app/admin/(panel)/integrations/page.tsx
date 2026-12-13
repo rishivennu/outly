@@ -25,7 +25,7 @@ export default async function Integrations() {
         title="Integrations"
         body="Switch payment gateways and email providers. Keys are encrypted and never shown again."
       />
-      <IntegrationsForm payments={redact("payments", p)} email={redact("email", e)} webhooks={{ stripe: `${base}/api/billing/webhooks/stripe`, razorpay: `${base}/api/billing/webhooks/razorpay`, paypal: `${base}/api/billing/webhooks/paypal`, youpi: `${base}/api/billing/webhooks/youpi` }} />
+      <IntegrationsForm payments={redact("payments", p)} email={redact("email", e)} webhooks={{ stripe: `${base}/api/billing/webhooks/stripe`, razorpay: `${base}/api/billing/webhooks/razorpay`, paypal: `${base}/api/billing/webhooks/paypal`, youpi: `${base}/api/billing/webhooks/youpi`, dodo: `${base}/api/billing/webhooks/dodo` }} />
       <div className="mt-5">
         <WhatsAppCard initial={redact("whatsapp", w)} />
       </div>

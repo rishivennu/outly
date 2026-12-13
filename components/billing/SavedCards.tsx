@@ -10,7 +10,7 @@ import type { SavedCard } from "@/lib/billing/saved-cards-core";
 import { SavedPaymentCard, cardLabel } from "./SavedPaymentCard";
 
 type View = { supported: boolean; gateway: string; cards: SavedCard[]; lookupFailed: boolean };
-const GW: Record<string, string> = { stripe: "Stripe", paypal: "PayPal", youpi: "UPI", mock: "Test checkout" };
+const GW: Record<string, string> = { stripe: "Stripe", paypal: "PayPal", youpi: "UPI", dodo: "Dodo Payments", mock: "Test checkout" };
 
 /**
  * 1118: "Saved Payment Methods". Real cards only: what Razorpay lists for this customer.

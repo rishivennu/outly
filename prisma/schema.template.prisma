@@ -653,7 +653,7 @@ model Payment {
   planId         String?
   amountMinor    Int
   currency       String
-  provider       String // mock | stripe | razorpay
+  provider       String // mock | stripe | razorpay | paypal | youpi | dodo
   interval       String   @default("month") // the billing cycle bought: month | year
   providerRef    String? // gateway payment / session id: the idempotency key
   status         String   @default("pending") // pending | succeeded | failed | refunded

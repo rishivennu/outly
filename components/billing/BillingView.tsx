@@ -536,7 +536,7 @@ export function BillingView(props: { offerNote?: { tone: "ok" | "info"; text: st
             confirmIcon={<Lock className="h-4 w-4" aria-hidden />}
             busy={!!busy}
             onConfirm={() => summary && void choose(summary, true)}
-            extra={summary && q ? <CheckoutSummaryView s={checkoutSummary(q, summary.name, props.offer?.graceDays ?? 7)} planName={summary.name} marks={payMarks(props.gateway, q.currency)} /> : null}
+            extra={summary && q ? <CheckoutSummaryView s={checkoutSummary(q, summary.name, props.offer?.graceDays ?? 7)} planName={summary.name} marks={payMarks(props.gateway, q.currency)} gateway={props.gateway} /> : null}
           />
         );
       })()}

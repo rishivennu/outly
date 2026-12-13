@@ -99,7 +99,7 @@ export type MethodKind = "card" | "upi" | "netbanking" | "wallet" | "emi" | "pay
 export type MethodView = { kind: MethodKind; label: string };
 
 const NETWORK: Record<string, string> = { visa: "Visa", mastercard: "Mastercard", "american express": "Amex", amex: "Amex", rupay: "RuPay", maestro: "Maestro", "diners club": "Diners", dinersclub: "Diners", discover: "Discover", jcb: "JCB", unknown: "Card" };
-const GATEWAY: Record<string, string> = { razorpay: "Razorpay", stripe: "Stripe", paypal: "PayPal", youpi: "UPI", mock: "Test checkout" };
+const GATEWAY: Record<string, string> = { razorpay: "Razorpay", stripe: "Stripe", paypal: "PayPal", youpi: "UPI", dodo: "Dodo Payments", mock: "Test checkout" };
 export const gatewayName = (p: string) => GATEWAY[p] ?? (p ? p.charAt(0).toUpperCase() + p.slice(1) : "Checkout");
 
 /**
@@ -200,6 +200,8 @@ export type HistoryRow = {
   status: HistoryStatus;
   creditNote: string | null;
   note: string | null;
+  /** R1482: our payment id when the tax invoice comes from Dodo Payments (merchant of record), not from us. */
+  taxInvoice?: string | null;
 };
 
 type PlanRef = { id: string; name: string };
@@ -228,6 +230,13 @@ export function historyRows(
     status: i.payment?.status === "refunded" ? "refunded" : "paid", creditNote: i.creditNote, note: null,
   }));
   for (const p of payments) {
+    if (p.provider === "dodo" && (p.status === "succeeded" || p.status === "refunded")) {
+      rows.push({
+        id: p.id, number: null, date: p.createdAt.toISOString(), plan: paymentFor(p, plans, "Payment"), amountMinor: p.amountMinor, currency: p.currency,
+        status: p.status === "refunded" ? "refunded" : "paid", creditNote: null, note: null, taxInvoice: p.id,
+      });
+      continue;
+    }
     if (!showUninvoiced(p, now)) continue;
     rows.push({
       id: p.id, number: null, date: p.createdAt.toISOString(), plan: paymentFor(p, plans, "Payment"), amountMinor: p.amountMinor, currency: p.currency,

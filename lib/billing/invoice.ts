@@ -59,6 +59,8 @@ export async function issueInvoice(paymentId: string, opts: { email?: boolean } 
   }
   const p = await db.payment.findUniqueOrThrow({ where: { id: paymentId }, include: { user: true, subscription: { include: { plan: true } } } });
   if (p.status !== "succeeded") throw new Error("Invoices are only issued for successful payments");
+  // R1482: Dodo is the merchant of record and invoices the buyer itself; a second invoice would double the tax.
+  if (p.provider === "dodo") throw new Error("Dodo Payments issues the invoice for its payments");
   // 1096: a top-up pack names the pack; a renewal reads like the plan it renews.
   const topUp = p.purpose === "topup" ? (() => { try { return JSON.parse(p.meta ?? "{}") as { label?: string }; } catch { return {}; } })() : null;
   const description = topUp ? `Top-up: ${topUp.label || "usage pack"}` : p.subscription ? `${p.subscription.plan.name} plan, 1 ${p.subscription.interval}${p.purpose === "renewal" ? " (renewal)" : ""}` : "Outlly subscription";

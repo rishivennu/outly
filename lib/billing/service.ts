@@ -14,7 +14,8 @@ import { onPaidFounding, releaseUnpaidFounding } from "../founding";
 import { normalizeDisplay } from "./display";
 import { issueInvoice } from "./invoice";
 import { sendEmail, templates } from "../email";
-import { mock, paypal, razorpay, stripe, youpi, type CheckoutStart } from "./providers";
+import { dodo, mock, paypal, razorpay, stripe, youpi, type CheckoutStart } from "./providers";
+import { ensureDodoProduct, judgeDodo } from "./dodo";
 import { youpiReady, youpiVerdict, type YoupiVerdict } from "./youpi";
 import { revokeReferralForPayment, rewardReferredFriend } from "../referral";
 import { accessFor, expireGrants, restackReferralGrants } from "./access";
@@ -48,7 +49,9 @@ export async function activeGateway() {
     (cfg.provider === "stripe" && !!cfg.stripe.secretKey) ||
     (cfg.provider === "razorpay" && !!cfg.razorpay.keyId && !!cfg.razorpay.keySecret) ||
     (cfg.provider === "paypal" && !!cfg.paypal.clientId && !!cfg.paypal.clientSecret) ||
-    (cfg.provider === "youpi" && youpiReady(cfg.youpi, cfg.mode));
+    (cfg.provider === "youpi" && youpiReady(cfg.youpi, cfg.mode)) ||
+    // R1482: without the webhook secret a buyer who closes the tab would pay and get nothing, so both are required.
+    (cfg.provider === "dodo" && !!cfg.dodo.apiKey && !!cfg.dodo.webhookSecret);
   return { cfg, provider: ready ? cfg.provider : ("mock" as const), misconfigured: !ready };
 }
 
@@ -178,6 +181,7 @@ export async function startCheckout(userId: string, planSlug: string, wanted?: C
       : provider === "razorpay" ? await razorpay.start(cfg, args)
       : provider === "paypal" ? await paypal.start(cfg, args)
       : provider === "youpi" ? await youpi.start(cfg, args)
+      : provider === "dodo" ? await dodo.start(cfg, { ...args, productId: await ensureDodoProduct(cfg, { kind: "plan", ref: plan.slug, cycle: payment.interval === "year" ? "year" : "month", label: plan.name }, payment.currency, payment.amountMinor) })
       : await mock.start(args);
   } catch (e) {
     await failPayment(payment.id, `Gateway error: ${(e as Error).message}`);
@@ -244,6 +248,7 @@ export async function startTopUp(userId: string, packId: string, wanted?: Curren
       : provider === "razorpay" ? await razorpay.start(cfg, args)
       : provider === "paypal" ? await paypal.start(cfg, args)
       : provider === "youpi" ? await youpi.start(cfg, args)
+      : provider === "dodo" ? await dodo.start(cfg, { ...args, productId: await ensureDodoProduct(cfg, { kind: "topup", ref: pack.id, cycle: "once", label: pack.label }, payment.currency, payment.amountMinor) })
       : await mock.start(args);
   } catch (e) {
     await failPayment(payment.id, `Gateway error: ${(e as Error).message}`);
@@ -292,8 +297,12 @@ export function carryOverMs(
   return Math.floor(left * Math.min(1, oldRate / newRate));
 }
 
-/** Invoice for a paid payment. A failure is logged, never thrown: the money is in, the plan must be on. */
-async function invoiceFor(p: { id: string; sample: boolean }) {
+/**
+ * Invoice for a paid payment. A failure is logged, never thrown: the money is in, the plan must be on.
+ * R1482: none for Dodo, the merchant of record, which sends the buyer its own tax invoice.
+ */
+async function invoiceFor(p: { id: string; sample: boolean; provider: string }) {
+  if (p.provider === "dodo") return null;
   return issueInvoice(p.id, { email: !p.sample }).catch((e) => {
     console.error("[billing] invoice failed for payment", p.id, e);
     return null;
@@ -509,6 +518,38 @@ export async function confirmYoupi(paymentId: string, userId: string | null, ses
   return { state: v.state, reason: v.reason };
 }
 
+/**
+ * R1482: the Dodo return URL and webhook land here. Neither is trusted on its own: Dodo's payment is read with
+ * the server key and judged against our row and the product made for its price. `userId` scopes the return URL;
+ * `gatewayPaymentId` is the payment Dodo named (query string or webhook), only ever used as a lookup.
+ */
+export async function confirmDodo(paymentId: string, userId: string | null, gatewayPaymentId: string | null | undefined, via: "return" | "webhook" = "return") {
+  const p = await db.payment.findFirst({ where: { id: paymentId, provider: "dodo", ...(userId ? { userId } : {}) } });
+  if (!p) return { state: "unknown" as const };
+  if (p.status === "succeeded") return { state: "paid" as const, invoice: null };
+  if (p.status !== "pending" && p.status !== "failed") return { state: "unknown" as const };
+  const gid = (gatewayPaymentId ?? "").trim().slice(0, 100);
+  if (!/^[A-Za-z0-9_-]+$/.test(gid)) return { state: "pending" as const };
+  const cfg = await getConfig("payments");
+  const { pay, verdict: v } = await judgeDodo(cfg, p, gid);
+  if (!pay) return { state: "pending" as const };
+  if (v.ok) {
+    await completePayment(p.id, undefined, { gatewayPaymentId: v.gatewayPaymentId, via });
+    return { state: "paid" as const, invoice: null };
+  }
+  if (v.pending) return { state: "pending" as const };
+  if (v.failed) {
+    if (p.status === "pending") await failPayment(p.id, `Dodo: ${v.reason}`);
+    return { state: "failed" as const, reason: v.reason };
+  }
+  const ev = await claimEvent("dodo", `review:${gid.slice(0, 50)}`, "payment_review", p.id);
+  if (ev) {
+    await settleEvent(ev, "mismatch", { paymentId: p.id, note: v.reason });
+    await adminEvent("payment_review", `Check a Dodo payment by hand: ${p.id}`, `${formatMoney(p.amountMinor, p.currency)} on ${gid}: ${v.reason}. Nothing was granted.`, "/admin/payments");
+  }
+  return { state: "mismatch" as const, reason: v.reason };
+}
+
 export async function failPayment(paymentId: string, reason: string) {
   const p = await db.payment.findUnique({ where: { id: paymentId }, include: { user: { select: { name: true } } } });
   if (!p || p.status === "succeeded") return;
@@ -578,10 +619,14 @@ export async function refundPayment(paymentId: string, by: string, reason: strin
     const cfg = await getConfig("payments");
     if (p.provider === "youpi") throw new HttpError(409, "UPI payments through YOUPI have no refund API. Send the money back by UPI from your bank app, then cancel the plan from the user's page.", "NO_REFUND_API");
     if (!p.providerRef) throw new HttpError(409, "This payment has no gateway reference. Refund it from the gateway dashboard.", "NO_REF");
+    // R1482: Dodo refunds the payment, not the checkout session that providerRef holds.
+    if (p.provider === "dodo" && !p.gatewayPaymentId) throw new HttpError(409, "This Dodo payment has no Dodo payment id. Refund it from the Dodo dashboard.", "NO_REF");
+    if (!["stripe", "paypal", "razorpay", "dodo"].includes(p.provider)) throw new HttpError(409, `No refund path for ${p.provider} payments. Refund it from the gateway dashboard.`, "NO_REFUND_API");
     try {
       ref =
         p.provider === "stripe" ? await stripe.refund(cfg, p.providerRef)
         : p.provider === "paypal" ? await paypal.refund(cfg, p.providerRef)
+        : p.provider === "dodo" ? await dodo.refund(cfg, p.gatewayPaymentId!, reason)
         : await razorpay.refund(cfg, p.providerRef);
     } catch (e) {
       throw new HttpError(502, `The gateway refused the refund: ${(e as Error).message}`, "GATEWAY");

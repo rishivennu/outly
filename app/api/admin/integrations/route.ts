@@ -5,7 +5,7 @@ import { getConfig, redact, saveConfig } from "@/lib/settings";
 
 const secret = z.union([z.string().trim().max(400), z.null()]).optional();
 const Payments = z.object({
-  provider: z.enum(["mock", "stripe", "razorpay", "paypal", "youpi"]).optional(),
+  provider: z.enum(["mock", "stripe", "razorpay", "paypal", "youpi", "dodo"]).optional(),
   mode: z.enum(["test", "live"]).optional(),
   stripe: z.object({ publishableKey: z.string().trim().max(400).optional(), secretKey: secret, webhookSecret: secret }).optional(),
   razorpay: z.object({ keyId: z.string().trim().max(100).optional(), keySecret: secret, webhookSecret: secret }).optional(),
@@ -18,6 +18,7 @@ const Payments = z.object({
       minVerification: z.union([z.literal(1), z.literal(2)]).optional(),
     })
     .optional(),
+  dodo: z.object({ apiKey: secret, webhookSecret: secret }).optional(),
   business: z.object({ name: z.string().trim().max(80).optional(), address: z.string().trim().max(160).optional(), gstin: z.string().trim().max(20).optional(), taxPercent: z.number().min(0).max(40).optional() }).optional(),
 });
 const SENDER = /^(.+<[^@\s]+@[^@\s]+\.[^@\s]+>|[^@\s]+@[^@\s]+\.[^@\s]+)$/;
