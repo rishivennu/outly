@@ -3,7 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { isCredentialPlatform, isPlatform } from "@/lib/domain";
 import { formConnectAllowed, getPublisher, hasCredentials, loadKeys, practiceAllowed } from "@/lib/social/registry";
-import { fbCommentsOn, insightsOn, instagramIdLooksLikeMetaAppId, linkedinPagesReady } from "@/lib/social/keys";
+import { fbCommentsOn, fbInsightsOn, insightsOn, instagramIdLooksLikeMetaAppId, linkedinPagesReady } from "@/lib/social/keys";
 import { isOrgAccount } from "@/lib/social/linkedin";
 import { db } from "@/lib/db";
 import { getAdmin } from "@/lib/admin/auth";
@@ -84,7 +84,9 @@ export async function GET(req: NextRequest, props: { params: Promise<{ platform:
   const insights = params.platform === "instagram" && !insightsOn() && (await getAdmin())?.role === "super";
   // R1462: the same for Facebook Page comments while their switch is off.
   const comments = params.platform === "facebook" && !fbCommentsOn() && (await getAdmin())?.role === "super";
-  const start = await getPublisher(params.platform).connect(redirectUri, { fresh, ...(insights ? { insights: true } : {}), ...(comments ? { comments: true } : {}), ...(kind ? { kind } : {}) });
+  // R1481: and for Facebook Page insights (read_insights), so the review recording can show them.
+  const fbInsights = params.platform === "facebook" && !fbInsightsOn() && (await getAdmin())?.role === "super";
+  const start = await getPublisher(params.platform).connect(redirectUri, { fresh, ...(insights ? { insights: true } : {}), ...(fbInsights ? { insights: true } : {}), ...(comments ? { comments: true } : {}), ...(kind ? { kind } : {}) });
   await saveOAuthState(params.platform, { state: start.state, verifier: start.codeVerifier, returnTo: safeReturnTo(sp.get("returnTo")), intent, expect, ...(kind ? { kind } : {}) });
   return NextResponse.redirect(start.url);
 }

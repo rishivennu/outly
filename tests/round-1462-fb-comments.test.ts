@@ -97,7 +97,7 @@ describe("scopes and the switch", () => {
     expect(fb.facebookScopes(true)).toBe(fb.FACEBOOK_SCOPES);
     expect(fb.facebookScopes(false)).not.toContain("pages_messaging");
     expect(fb.facebookScopes(true, true).split(",")).toEqual([...fb.FACEBOOK_SCOPES.split(","), "pages_read_user_content", "pages_manage_engagement"]);
-    expect(fb.facebookScopes(false, true)).toMatch(/publish_video,read_insights,pages_read_user_content,pages_manage_engagement$/);
+    expect(fb.facebookScopes(false, true)).toMatch(/pages_manage_posts,pages_read_user_content,pages_manage_engagement$/); // R1481: publish_video and read_insights left the base
   });
   test("unset and false are off; true is on", () => {
     on();

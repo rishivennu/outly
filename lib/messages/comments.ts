@@ -5,6 +5,18 @@ import { isPracticeAccount } from "../social/registry";
 import { noticeNewComment } from "../notify-events";
 import type { CommentEvent } from "./webhook";
 
+/** Where Inbox shows a post's comments: the Outlly destination when it was published through Outlly, else the account's own post. */
+export async function inboxTargetFor(acct: { id: string; userId: string }, platform: string, mediaId: string) {
+  const target = await db.postTarget.findFirst({
+    where: { platformPostId: mediaId, platform, socialAccountId: acct.id, post: { userId: acct.userId } },
+    select: { id: true, post: { select: { title: true, hook: true } } },
+  });
+  return {
+    targetId: target?.id ?? accountTargetId(acct.id, mediaId),
+    postTitle: target ? (target.post.title || target.post.hook?.split("\n")[0] || null) : null,
+  };
+}
+
 /**
  * 1136: comments arriving on the Meta webhook (lib/messages/webhook.ts parseCommentWebhook).
  *
@@ -29,12 +41,7 @@ export async function ingestComments(events: CommentEvent[]) {
       // Practice accounts are sample data: a real webhook for one would be someone else's account.
       if (isPracticeAccount(acct)) continue;
       // Published through Outlly? Then the inbox target is that destination, and we know the post's name.
-      const target = await db.postTarget.findFirst({
-        where: { platformPostId: ev.mediaId, platform: ev.platform, socialAccountId: acct.id, post: { userId: acct.userId } },
-        select: { id: true, post: { select: { title: true, hook: true } } },
-      });
-      const targetId = target?.id ?? accountTargetId(acct.id, ev.mediaId);
-      const postTitle = target ? (target.post.title || target.post.hook?.split("\n")[0] || null) : null;
+      const { targetId, postTitle } = await inboxTargetFor(acct, ev.platform, ev.mediaId);
       // A reply inside a thread is answered on its parent comment; a top-level one on itself.
       await noticeNewComment(acct.userId, {
         accountId: acct.id,

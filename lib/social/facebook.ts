@@ -1,13 +1,14 @@
 import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type CommentTarget, type ConnectOptions, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
-import { creds, dmsOn, fbCommentsOn } from "./keys";
+import { creds, dmsOn, fbCommentsOn, fbInsightsOn } from "./keys";
 import { collectPages, COMMENT_PAGES, type PageCaps } from "./paging";
 
 // Facebook Page Reels: video_reels start -> rupload with a hosted file_url -> video_reels finish (PUBLISHED) -> poll status.
 // We connect the creator's first Page; its token is derived from a long-lived user token, so it doesn't expire.
 const V = "v21.0";
 const GRAPH = `https://graph.facebook.com/${V}`;
-const FB_BASE_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts,publish_video,read_insights";
+/** R1481: publish_video is gone (Meta: Page Reels need only these three) and read_insights is asked separately, below. */
+const FB_BASE_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts";
 /** pages_messaging + pages_manage_metadata (1031): read and answer the Page's Messenger conversations, and subscribe the Page to our webhook. */
 export const FB_DM_SCOPES = "pages_messaging,pages_manage_metadata";
 
@@ -17,9 +18,16 @@ export const FB_DM_SCOPES = "pages_messaging,pages_manage_metadata";
  */
 export const FB_COMMENT_SCOPES = "pages_read_user_content,pages_manage_engagement";
 
+/**
+ * R1481: Page insights (reach, impressions, Reel plays). Meta turned read_insights down on 12-13, so it is asked only
+ * while the admin switch is on (fbInsightsOn), or for a super admin, whose login the review recording needs.
+ */
+export const FB_INSIGHTS_SCOPE = "read_insights";
+
 export const FACEBOOK_SCOPES = `${FB_BASE_SCOPES},${FB_DM_SCOPES}`;
-/** Left without the messaging pair when the admin switches DMs off (1031f); the comment pair only when asked (R1462). */
-export const facebookScopes = (dms: boolean, comments = false) => [FB_BASE_SCOPES, ...(dms ? [FB_DM_SCOPES] : []), ...(comments ? [FB_COMMENT_SCOPES] : [])].join(",");
+/** Left without the messaging pair when the admin switches DMs off (1031f); the comment pair (R1462) and insights (R1481) only when asked. */
+export const facebookScopes = (dms: boolean, comments = false, insights = false) =>
+  [FB_BASE_SCOPES, ...(dms ? [FB_DM_SCOPES] : []), ...(comments ? [FB_COMMENT_SCOPES] : []), ...(insights ? [FB_INSIGHTS_SCOPE] : [])].join(",");
 
 /** R1462: one Page comment as Graph returns it (comments edge, with its own replies one level down). */
 export type FbComment = { id: string; message?: string; from?: { id?: string; name?: string }; created_time?: string; like_count?: number; is_hidden?: boolean; comments?: { data?: FbComment[] } };
@@ -101,7 +109,7 @@ export class FacebookPublisher implements SocialPublisher {
     const state = newState();
     const u = new URL(`https://www.facebook.com/${V}/dialog/oauth`);
     // 1095: reauthenticate makes Facebook ask for the login again instead of continuing as whoever is signed in.
-    u.search = new URLSearchParams({ client_id: creds("facebook").clientId, redirect_uri: redirectUri, state, response_type: "code", scope: facebookScopes(dmsOn("facebook"), fbCommentsOn() || !!opts.comments), ...(opts.fresh ? { auth_type: "reauthenticate" } : {}) }).toString();
+    u.search = new URLSearchParams({ client_id: creds("facebook").clientId, redirect_uri: redirectUri, state, response_type: "code", scope: facebookScopes(dmsOn("facebook"), fbCommentsOn() || !!opts.comments, fbInsightsOn() || !!opts.insights), ...(opts.fresh ? { auth_type: "reauthenticate" } : {}) }).toString();
     return { url: u.toString(), state };
   }
 

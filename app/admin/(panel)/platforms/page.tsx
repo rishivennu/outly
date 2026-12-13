@@ -6,6 +6,7 @@ import { PlatformKeysForm } from "@/components/admin/PlatformKeysForm";
 import { PLATFORMS } from "@/lib/domain";
 import { hasCredentials, loadKeys } from "@/lib/social/registry";
 import { webhookVerifyToken } from "@/lib/messages/webhook";
+import { lastDelivery } from "@/lib/threads/ingest";
 import { credentialPlatformOn } from "@/lib/social/keys";
 import { CredentialPlatformSwitches } from "@/components/admin/CredentialPlatformSwitches";
 import { XNumbersCard } from "@/components/admin/XNumbersCard";
@@ -24,8 +25,9 @@ export default async function PlatformsAdmin() {
   const ready = PLATFORMS.filter(hasCredentials);
   const keys = redact("platforms", await getConfig("platforms"));
   const base = env.APP_URL.replace(/\/$/, "");
-  const [xConfig, xStatus, r3, liveTab] = await Promise.all([xNumbersConfig(), xNumbersStatus(), release3(), communityOn().catch(() => false)]);
+  const [xConfig, xStatus, r3, liveTab, threadsLast] = await Promise.all([xNumbersConfig(), xNumbersStatus(), release3(), communityOn().catch(() => false), lastDelivery()]);
   const dm = { webhook: `${base}/api/webhooks/meta`, verifyToken: webhookVerifyToken(), deletion: `${base}/api/webhooks/meta/deletion` };
+  const threadsHook = { webhook: `${base}/api/webhooks/threads`, verifyToken: webhookVerifyToken(), last: threadsLast };
   return (
     <>
       <PageHead
@@ -36,7 +38,7 @@ export default async function PlatformsAdmin() {
       <div className="mb-6">
         <CredentialPlatformSwitches initial={{ bluesky: credentialPlatformOn("bluesky"), telegram: credentialPlatformOn("telegram") }} />
       </div>
-      <PlatformKeysForm keys={keys} ready={ready} base={base} dm={dm} />
+      <PlatformKeysForm keys={keys} ready={ready} base={base} dm={dm} threadsHook={threadsHook} />
       <XNumbersCard initial={xConfig} status={xStatus} />
       <Release3Card initial={r3} />
       <CommunityLiveCard initial={liveTab} />

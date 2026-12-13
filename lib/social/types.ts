@@ -28,7 +28,7 @@ export interface ConnectedProfile {
 export interface ConnectOptions {
   /** "Connect a different account": ask the platform for a fresh sign-in or its account picker where it has one. */
   fresh?: boolean;
-  /** Instagram only (R1199): also ask for the insights permission, even while the admin switch is off. */
+  /** Instagram (R1199) and Facebook (R1481, read_insights): also ask for the insights permission, even while the admin switch is off. */
   insights?: boolean;
   /** LinkedIn only (R1401): sign in through the company pages app instead of the member app. */
   kind?: "page";

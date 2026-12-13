@@ -223,7 +223,7 @@ describe("R1426/R1427 the admin switches", () => {
     const page = read("app/admin/(panel)/platforms/page.tsx");
     expect(page).toContain("<CredentialPlatformSwitches");
     expect(page).toContain('credentialPlatformOn("bluesky")');
-    expect(page).toContain("<PlatformKeysForm keys={keys} ready={ready} base={base} dm={dm} />");
+    expect(page).toContain("<PlatformKeysForm keys={keys} ready={ready} base={base} dm={dm} threadsHook={threadsHook} />"); // R1481: Threads webhook rows
     // the key form stays on the platforms that have keys, so neither new platform gets an empty key card
     const keysForm = read("components/admin/PlatformKeysForm.tsx");
     expect(keysForm).toContain("const KEYED = Object.keys(PLATFORM_SETUP) as KeyedPlatform[];");

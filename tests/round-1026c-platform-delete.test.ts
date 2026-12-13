@@ -281,7 +281,9 @@ describe("dashboards", () => {
     expect(d.headline.find((h) => h.key === "followers")?.value).toBe(120);
     expect(d.posts[0].likes).toBe(4);
     expect(d.posts[0].url).toBe("https://www.facebook.com/reel/v1");
-    expect(d.notes.some((x) => x.text.includes("Reconnect Facebook"))).toBe(true);
+    expect(d.notes.some((x) => x.text.includes("isn't sharing"))).toBe(true);
+    // R1481: creators are not asked for read_insights, so reconnecting would not help (switch-on note: round-1481-fb-insights).
+    expect(d.notes.some((x) => x.text.includes("Reconnect Facebook"))).toBe(false);
     keys.__setKeys(undefined);
   });
 

@@ -46,6 +46,7 @@ const METRIC_HELP: Record<string, string> = {
   subscribers: "People subscribed to this channel right now. A lifetime count, not limited to the reporting period.",
   views: "Times your content was played or shown in the reporting period, as the platform counts it.",
   reach: "Unique accounts that saw any of your content in the reporting period.",
+  impressions: "Times anything from this Page came on someone's screen in the reporting period. One person can count more than once.",
   engaged: "Unique accounts that liked, commented, saved or shared something of yours in the reporting period.",
   interactions: "Likes, comments, shares and saves added together for the reporting period.",
   profile: "Times your profile was opened in the reporting period.",

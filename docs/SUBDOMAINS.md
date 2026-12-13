@@ -32,7 +32,7 @@ push, IndexedDB device drafts and Google One Tap origins all depend on it.
 | pricing.outlly.com | redirect | /#pricing | Query goes before the hash |
 | admin.outlly.com | serve | /admin | `/` -> admin.outlly.com/admin; /admin/** served through the normal pipeline (CSP, admin cookie check); /api/**, /_next/**, files served in place (middleware matcher skips them); any other page -> 307 to www, same path |
 | api.outlly.com | serve | /api | /x rewritten to /api/x, /api/x as is; `/` -> `{"service":"outlly-api","docs":"https://www.outlly.com/help"}`; X-Robots-Tag noindex; no CORS change |
-| webhooks.outlly.com | serve | webhook routes | Rewrites (never redirects): /meta, /meta/deletion, /resend -> /api/webhooks/…; /razorpay, /stripe, /paypal, /youpi -> /api/billing/webhooks/…; the full /api/… paths also work; anything else 404; noindex |
+| webhooks.outlly.com | serve | webhook routes | Rewrites (never redirects): /meta, /meta/deletion, /threads, /resend -> /api/webhooks/…; /razorpay, /stripe, /paypal, /youpi -> /api/billing/webhooks/…; the full /api/… paths also work; anything else 404; noindex |
 | media.outlly.com, cdn.outlly.com | serve | static only | /_next/static/**, files under public/ (audio, brand, brands, samples, root files) by extension; everything else 404, including /api/files (private media needs the www session) and /.well-known; noindex |
 | outlly.com, www.outlly.com | unchanged | | |
 

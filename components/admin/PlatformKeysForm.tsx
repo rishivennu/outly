@@ -12,6 +12,7 @@ import { platformHint, platformStatus, savedToast, saveLabel } from "@/lib/admin
 import { Card, Pill, StatusBadge, Tooltip } from "./ui";
 import { Switch } from "./Switch";
 import { CopyRow, SecretField, type Secret, type SecretEdit } from "./IntegrationsForm";
+import { LocalTime } from "./LocalTime";
 
 /**
  * R1426/R1427: Bluesky and Telegram connect with a form and have no keys, so this form stays on the platforms that
@@ -20,7 +21,7 @@ import { CopyRow, SecretField, type Secret, type SecretEdit } from "./Integratio
  */
 type KeyedPlatform = keyof typeof PLATFORM_SETUP;
 const KEYED = Object.keys(PLATFORM_SETUP) as KeyedPlatform[];
-type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean; autoReplies?: boolean; comments?: boolean }>;
+type Keys = Record<KeyedPlatform, { clientId: string; clientSecret: Secret; dms?: boolean; insights?: boolean; autoReplies?: boolean; comments?: boolean; pageInsights?: boolean }>;
 
 /** The messaging permissions, dropped from the Scopes line when DMs are switched off (1031f). */
 const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pages_manage_metadata"];
@@ -28,8 +29,10 @@ const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pag
 /** One card per platform: app ID, secret, the callback URL to paste into the platform's console, and whether it is live. */
 /** Meta direct-message setup (1031): pasted into the Meta dashboard's Webhooks and App settings. */
 export type DmSetup = { webhook: string; verifyToken: string; deletion: string };
+/** R1481: Threads webhooks (field "replies") and the last delivery seen, for the review recording. */
+export type ThreadsHookSetup = { webhook: string; verifyToken: string; last: { at: string; fields: string[]; replies: number; matched: boolean } | null };
 
-export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm }: { keys: Keys; ready: Platform[]; base: string; dm?: DmSetup }) {
+export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm, threadsHook }: { keys: Keys; ready: Platform[]; base: string; dm?: DmSetup; threadsHook?: ThreadsHookSetup }) {
   const [keys, setKeys] = useState(initial);
   const [ready, setReady] = useState(initialReady);
   return (
@@ -43,6 +46,7 @@ export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm 
           base={base}
           dm={p === "instagram" || p === "facebook" ? dm : undefined}
           deletion={p === "threads" ? dm?.deletion : undefined}
+          threadsHook={p === "threads" ? threadsHook : undefined}
           clash={p === "instagram" && !!keys.instagram?.clientId && keys.instagram.clientId === keys.facebook?.clientId}
           onSaved={(k, r) => { setKeys(k); setReady(r); }}
         />
@@ -51,7 +55,7 @@ export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm 
   );
 }
 
-function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: { p: KeyedPlatform; saved: Keys[KeyedPlatform]; ready: boolean; base: string; dm?: DmSetup; deletion?: string; clash?: boolean; onSaved: (k: Keys, r: Platform[]) => void }) {
+function PlatformCard({ p, saved, ready, base, dm, deletion, threadsHook, clash, onSaved }: { p: KeyedPlatform; saved: Keys[KeyedPlatform]; ready: boolean; base: string; dm?: DmSetup; deletion?: string; threadsHook?: ThreadsHookSetup; clash?: boolean; onSaved: (k: Keys, r: Platform[]) => void }) {
   const toast = useToast();
   const meta = PLATFORM_META[p];
   const s = PLATFORM_SETUP[p];
@@ -72,11 +76,14 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
   const fb = p === "facebook";
   const [comments, setComments] = useState(saved.comments === true);
   const commentsChanged = fb && comments !== (saved.comments === true);
+  // R1481: Facebook Page insights (read_insights), off unless switched on. Off still asks a signed-in super admin, for the review recording.
+  const [pageInsights, setPageInsights] = useState(saved.pageInsights === true);
+  const pageInsightsChanged = fb && pageInsights !== (saved.pageInsights === true);
   const core = CORE_PLATFORMS.includes(p as never);
   const dmsChanged = !!dm && dms !== (saved.dms !== false);
-  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged || autoChanged || commentsChanged;
+  const dirty = id.trim() !== saved.clientId || (secret !== undefined && secret !== "") || dmsChanged || insightsChanged || autoChanged || commentsChanged || pageInsightsChanged;
   const baseScopes = dm && !dms ? s.scopes.split(",").map((x) => x.trim()).filter((x) => !DM_SCOPES.includes(x)).join(", ") : s.scopes;
-  const scopes = ig && insights ? `${baseScopes}, instagram_business_manage_insights` : fb && comments ? `${baseScopes}, pages_read_user_content, pages_manage_engagement` : li && insights ? `${baseScopes}, r_member_postAnalytics` : baseScopes;
+  const scopes = (ig && insights ? `${baseScopes}, instagram_business_manage_insights` : fb && comments ? `${baseScopes}, pages_read_user_content, pages_manage_engagement` : li && insights ? `${baseScopes}, r_member_postAnalytics` : baseScopes) + (fb && pageInsights ? ", read_insights" : "");
   const status = platformStatus({ core, ready, idSet: !!saved.clientId, secretSet: saved.clientSecret.set });
   const idNext = !!id.trim();
   const secretNext = secret === null ? false : saved.clientSecret.set || !!secret;
@@ -88,7 +95,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
     try {
       const r = await adminApi<{ platforms: Keys; ready: Platform[] }>("/api/admin/platforms", {
         method: "PUT",
-        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig || li ? { insights } : {}), ...(ig ? { autoReplies } : {}), ...(fb ? { comments } : {}) },
+        json: { platform: p, clientId: id.trim(), clientSecret: secret === undefined || secret === "" ? undefined : secret, ...(dm ? { dms } : {}), ...(ig || li ? { insights } : {}), ...(ig ? { autoReplies } : {}), ...(fb ? { comments } : {}), ...(fb ? { pageInsights } : {}) },
       });
       onSaved(r.platforms, r.ready);
       setSecret(undefined);
@@ -132,6 +139,7 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
         <SecretField id={`${p}-secret`} label={s.secretLabel} saved={saved.clientSecret} value={secret} onChange={setSecret} placeholder={`Paste the ${s.secretLabel.toLowerCase()}`} />
         <CopyRow label="Callback" value={`${base}/api/accounts/${p}/callback`} />
         {deletion && <CopyRow label="Delete and uninstall callback URL" value={deletion} />}
+        {threadsHook && <ThreadsWebhook setup={threadsHook} />}
         {dm && (
           <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Direct messages setup">
             <p className="text-[12.5px] font-semibold text-foreground">Direct messages</p>
@@ -203,6 +211,23 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
             {commentsChanged && <p role="status" className="text-[12px] text-muted-foreground">Press Save to apply. Creators who are already connected see comments after they reconnect Facebook once.</p>}
           </div>
         )}
+        {fb && (
+          <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Facebook Page insights">
+            <p className="text-[12.5px] font-semibold text-foreground">Page insights</p>
+            <label className="flex min-h-[3.25rem] cursor-pointer items-center justify-between gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5">
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium">Ask creators for Page insights</span>
+                <span id="facebook-insights-hint" className="block text-[12px] leading-snug text-muted-foreground">
+                  {pageInsights
+                    ? "On: every creator is asked to share their Page's reach, impressions and Reel plays at login. Leave this on only once Meta has approved read_insights for your app."
+                    : "Off: creators are not asked, so login keeps working while Meta reviews read_insights. A super admin signed in here is still asked, for the review recording."}
+                </span>
+              </span>
+              <Switch on={pageInsights} onChange={setPageInsights} label="Ask creators for Page insights" describedBy="facebook-insights-hint" />
+            </label>
+            {pageInsightsChanged && <p role="status" className="text-[12px] text-muted-foreground">Press Save to apply. Creators who are already connected see Page insights after they reconnect Facebook once.</p>}
+          </div>
+        )}
         {li && (
           <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="LinkedIn post numbers">
             <p className="text-[12.5px] font-semibold text-foreground">Post numbers</p>
@@ -235,5 +260,27 @@ function PlatformCard({ p, saved, ready, base, dm, deletion, clash, onSaved }: {
         </a>
       </div>
     </Card>
+  );
+}
+
+function ThreadsWebhook({ setup }: { setup: ThreadsHookSetup }) {
+  const last = setup.last;
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-2 [&>*]:min-w-0" role="group" aria-label="Threads webhooks">
+      <p className="text-[12.5px] font-semibold text-foreground">Webhooks</p>
+      <CopyRow label="Threads webhook URL" value={setup.webhook} />
+      <CopyRow label="Verify token" value={setup.verifyToken} />
+      <p className="rounded-2xl bg-secondary/40 px-4 py-2.5 text-[12.5px] leading-snug text-muted-foreground" aria-live="polite">
+        {last ? (
+          <>
+            <span className="font-medium text-foreground">Last delivery at <LocalTime at={new Date(last.at)} seconds until="a moment ago" /></span>
+            {`, field ${last.fields.join(", ") || "unknown"}. `}
+            {last.matched ? "It matched a connected Threads account." : "It matched no connected account, as a test delivery does."}
+          </>
+        ) : (
+          "No delivery yet. Press Test next to replies in the Meta dashboard to send one."
+        )}
+      </p>
+    </div>
   );
 }

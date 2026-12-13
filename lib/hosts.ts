@@ -66,6 +66,7 @@ export const ALL_PATH_HOSTS = [API_HOST, WEBHOOK_HOST, ...STATIC_HOSTS];
 export const WEBHOOK_ROUTES: Record<string, string> = {
   "/meta": "/api/webhooks/meta",
   "/meta/deletion": "/api/webhooks/meta/deletion",
+  "/threads": "/api/webhooks/threads",
   "/resend": "/api/webhooks/resend",
   "/razorpay": "/api/billing/webhooks/razorpay",
   "/stripe": "/api/billing/webhooks/stripe",

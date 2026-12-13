@@ -42,11 +42,12 @@ describe("DM switch", () => {
     expect(s).toEqual(["instagram_business_basic", "instagram_business_content_publish", "instagram_business_manage_comments"]);
   });
 
-  test("off: Facebook keeps publishing and insights but drops the Messenger pair", async () => {
+  test("off: Facebook keeps publishing but drops the Messenger pair", async () => {
     set(false);
     const s = scopeOf((await new fb.FacebookPublisher().connect("https://x.test/cb")).url);
     expect(s).toContain("pages_manage_posts");
-    expect(s).toContain("read_insights");
+    // R1481: read_insights is asked only while its own switch is on (tests/round-1481-fb-scopes.test.ts).
+    expect(s).not.toContain("read_insights");
     expect(s).not.toContain("pages_messaging");
     expect(s).not.toContain("pages_manage_metadata");
   });

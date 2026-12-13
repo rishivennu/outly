@@ -96,6 +96,9 @@ async function sweep(req: NextRequest) {
   // R1455 keyword auto-replies every tick: queued and retried messages and public replies, then the 15-minute backup read of
   // each rule's posts (8 s budget); skipped when shed (never fatal). Two small queries when no rule is due.
   const autoReplies = shed ? null : await import("@/lib/auto-replies/engine").then((m) => m.sweepAutoReplies(now)).catch((e) => (console.error("[sweep] auto-replies", e), null));
+  // R1481 Threads auto hide every tick: each account with the rule on is read at most every 3 minutes (3 newest posts,
+  // 5 accounts, 8 s budget), because Threads webhooks are not delivered while the app is unpublished. Skipped when shed (never fatal).
+  const autoHide = shed ? null : await import("@/lib/threads/auto-hide").then((m) => m.sweepAutoHide(now)).catch((e) => (console.error("[sweep] auto hide", e), null));
   // R1447 automatic reposting: due repeats booked into the next free queue slot (20 a run, 15 s budget) and old finished
   // rules pruned, on the housekeeping slot, so never when the heap is shed (never fatal). One query when nothing is due.
   const repeats = plan.housekeeping ? await import("@/lib/recycle/run").then((m) => m.runDueRecycles(now, { prune: true })).catch((e) => (console.error("[sweep] repeats", e), null)) : null;
@@ -127,7 +130,7 @@ async function sweep(req: NextRequest) {
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
   // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
   const after = readHeap();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

@@ -93,6 +93,16 @@ export function fbCommentsOn(): boolean {
 }
 
 /**
+ * R1481 Facebook Page insights (read_insights). OFF unless an admin switched it on in Admin > Social platforms >
+ * Facebook: Meta turned the permission down on 12-13, and asking for it would block the login for the public. While
+ * off only a signed-in super admin connecting is asked (app/api/accounts/[platform]/connect), for the review
+ * recording. Stored as `pageInsights` on the Facebook keys. Without it the dashboard shows dashes and says why.
+ */
+export function fbInsightsOn(): boolean {
+  return g.__pkeys?.facebook?.pageInsights === true;
+}
+
+/**
  * R1463 LinkedIn post numbers. OFF unless an admin switched them on in Admin > Social platforms > LinkedIn: a
  * member's numbers need r_member_postAnalytics, which LinkedIn grants only to approved apps, and asking for it
  * fails the sign-in otherwise. Stored as `insights` on the LinkedIn keys. While off, only a studio owned by a super

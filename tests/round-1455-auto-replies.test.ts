@@ -477,7 +477,7 @@ describe("source checks", () => {
     expect(hook).toMatch(/await soon\(async \(\) => \{\n\s+const queued = await enqueueComments\(comments\);/);
     const sweep = src("app/api/cron/sweep/route.ts");
     expect(sweep).toContain('const autoReplies = shed ? null : await import("@/lib/auto-replies/engine").then((m) => m.sweepAutoReplies(now)).catch(');
-    expect(sweep).toContain("subs, health, autoReplies, rollup");
+    expect(sweep).toContain("subs, health, autoReplies, autoHide, rollup"); // R1481: Threads auto hide sits beside it
   });
   test("the click link is public and https only", () => {
     const s = src("app/api/go/[id]/route.ts");

@@ -17,6 +17,7 @@ import { useFresh } from "@/components/shell/PageFresh";
 import type { InboxComment, InboxProblem } from "@/lib/inbox";
 import { MessagesView, threadsWaiting, type DmData } from "./MessagesView";
 import { hasPreview, usePreview, VideoPreview } from "./VideoPreview";
+import { AutoHideButton } from "./AutoHideSheet";
 import { ago, ConnectionStrip, InboxRow, InboxTabs, isTyping, isWide, joinNames, Kbd, PersonAvatar, ScopeBar, stripButton, Tag, useMobileLock, type InboxTab, type PaneProps, type ScopeView } from "./InboxList";
 
 /** platforms (Phase 2): connected platforms whose API lists comments, for the filter chips. */
@@ -122,6 +123,7 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
         <Button variant="ghost" size="icon" onClick={() => setSearchOpen((v) => !v)} aria-label={searchOpen ? "Close search" : "Search the inbox"} aria-expanded={searchOpen} className="text-foreground lg:hidden">
           {searchOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Search className="h-5 w-5" aria-hidden="true" />}
         </Button>
+        {tab === "comments" && !readOnly && initial.platforms?.includes("threads") && <AutoHideButton onChanged={() => setRefreshTick((n) => n + 1)} />}
         <Button variant="outline" onClick={() => setRefreshTick((n) => n + 1)} disabled={busy} aria-label={busy ? "Checking for new comments and messages" : "Refresh"} className="h-11 w-11 px-0 lg:w-auto lg:rounded-xl lg:px-4">
           <RefreshCw className={cn("h-4 w-4", busy && "animate-spin")} aria-hidden="true" />
           <span className="hidden lg:inline">{busy ? "Checking…" : "Refresh"}</span>
