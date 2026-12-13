@@ -184,6 +184,8 @@ export interface PlatformComment {
   id: string;
   text: string;
   authorName: string;
+  /** R1483: the author's id on the platform when it sends one (YouTube channel id, Facebook from.id). */
+  authorId?: string;
   createdAt: string;
   likeCount?: number;
   /** Set on replies so the UI can nest them under their parent. */

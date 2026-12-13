@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, Eye, EyeOff, Image as ImageIcon, Lightbulb, Link2, Mail, MailOpen, MessagesSquare, Play, RefreshCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, Eye, EyeOff, Image as ImageIcon, Lightbulb, Link2, Mail, MailOpen, MessagesSquare, Play, RefreshCw, Reply, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -138,15 +138,30 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
 const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/^@+/, "").toLowerCase();
 
 /** The creator's own handles, as the platforms print them. A reply from one of these means the comment is answered. */
-function ownNames(comments: InboxComment[]) {
+export function ownNames(comments: InboxComment[]) {
   const s = new Set<string>();
-  for (const c of comments) if (c.media?.account) s.add(norm(c.media.account));
+  for (const c of comments) {
+    if (c.media?.account) s.add(norm(c.media.account));
+    // R1483: a text post has no media, so the account's own names come with every comment too.
+    for (const o of c.owner ?? []) s.add(norm(o));
+  }
   return s;
 }
-const hasOwnReply = (c: InboxComment, mine: Set<string>) => (c.replies ?? []).some((r) => mine.has(norm(r.authorName)));
+/** R1483: the platform's author id decides when both sides have one (a stranger may share a Page's name); else the name. */
+export const byOwner = (author: Pick<InboxComment, "authorName" | "authorId">, c: InboxComment, mine: Set<string>) =>
+  author.authorId && c.ownerId ? author.authorId === c.ownerId : mine.has(norm(author.authorName)) || (c.owner ?? []).some((o) => norm(o) === norm(author.authorName));
+export const hasOwnReply = (c: InboxComment, mine: Set<string>) => (c.replies ?? []).some((r) => byOwner(r, c, mine));
 /** The creator's own comment under their post: nothing to answer. */
-const isOwn = (c: InboxComment, mine: Set<string>) => mine.has(norm(c.authorName));
-function commentsWaiting(comments: InboxComment[]) {
+export const isOwn = (c: InboxComment, mine: Set<string>) => byOwner(c, c, mine);
+/**
+ * R1483: Threads answers a reply under a comment directly (Meta's "reply to any reply under the root post").
+ * Instagram only answers top-level comments and Facebook posts an answer to a reply under its top-level comment,
+ * so their replies keep no Reply action of their own.
+ */
+export const canAnswerReply = (c: InboxComment, r: InboxComment, mine: Set<string>) => c.platform === "threads" && c.canReply && !byOwner(r, c, mine);
+/** What the reply box sends: the reply chosen under the comment (with the comment as its root), else the comment. */
+export const replyBody = (c: InboxComment, to: InboxComment | null, text: string) => (to ? { targetId: c.targetId, commentId: to.id, rootId: c.id, text } : { targetId: c.targetId, commentId: c.id, text });
+export function commentsWaiting(comments: InboxComment[]) {
   const mine = ownNames(comments);
   return comments.filter((c) => !c.archived && !c.hidden && !hasOwnReply(c, mine) && !isOwn(c, mine)).length;
 }
@@ -886,11 +901,21 @@ function CommentDetail({
   const [ideas, setIdeas] = useState<{ label: string; text: string }[] | null>(null);
   const [thinking, setThinking] = useState(false);
   const [saved, setSaved] = useState(false);
+  // R1483: a reply under the comment that the box answers instead of the comment itself (Threads).
+  const [to, setTo] = useState<InboxComment | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const pname = PLATFORM_META[comment.platform].name;
   const lockId = `comment-lock-${comment.targetId}-${comment.id}`;
-  const first = comment.authorName.replace(/^@/, "").split(/\s+/)[0];
+  const first = (to ?? comment).authorName.replace(/^@/, "").split(/\s+/)[0];
+  const answerReply = (r: InboxComment) => {
+    setTo(r);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  const answerComment = () => {
+    setTo(null);
+    requestAnimationFrame(() => input.current?.focus());
+  };
 
   // A question in the comments is often the next video. Keep it in the idea bank on Home.
   const saveIdea = async () => {
@@ -941,9 +966,10 @@ function CommentDetail({
     setErr(null);
     setSendState("idle");
     try {
-      const r = await api<{ reply: InboxComment; repliesLeft?: number | null }>("/api/inbox/reply", { method: "POST", json: { targetId: comment.targetId, commentId: comment.id, text: text.trim() } });
-      onReplied(comment, { ...r.reply, targetId: comment.targetId, postId: comment.postId, platform: comment.platform, postTitle: comment.postTitle, postUrl: comment.postUrl });
+      const r = await api<{ reply: InboxComment; repliesLeft?: number | null }>("/api/inbox/reply", { method: "POST", json: replyBody(comment, to, text.trim()) });
+      onReplied(comment, { ...r.reply, parentId: r.reply.parentId ?? to?.id ?? comment.id, targetId: comment.targetId, postId: comment.postId, platform: comment.platform, postTitle: comment.postTitle, postUrl: comment.postUrl });
       setText("");
+      setTo(null);
       setIdeas(null);
       setLeft(typeof r.repliesLeft === "number" ? r.repliesLeft : null);
       setSendState("sent");
@@ -1028,7 +1054,8 @@ function CommentDetail({
             {(comment.replies ?? []).length > 0 && (
               <ul aria-label="Replies" className="ml-[52px] mt-4 space-y-3 border-l-2 border-border pl-3.5">
                 {(comment.replies as InboxComment[]).map((r) => {
-                  const me = mine.has(norm(r.authorName));
+                  const me = byOwner(r, comment, mine);
+                  const up = r.parentId && r.parentId !== comment.id ? (comment.replies as InboxComment[]).find((x) => x.id === r.parentId) : null;
                   return (
                     <li key={r.id} className="flex gap-2.5">
                       <PersonAvatar name={r.authorName} size={28} />
@@ -1038,9 +1065,16 @@ function CommentDetail({
                           {me && <span className="ml-1.5 rounded-full bg-lime/25 px-1.5 py-px text-xs font-semibold text-lime-ink">You</span>}
                           {r.hidden && <span className="ml-1.5"><Tag>Hidden</Tag></span>}
                         </p>
+                        {up && <p className="text-xs text-muted-foreground">Replying to {up.authorName}</p>}
                         <p className={cn("whitespace-pre-wrap break-words text-[14px]", r.hidden && "text-muted-foreground")}>{r.text}</p>
                         {!readOnly && !me && (
                           <div role="group" aria-label={`Actions for ${r.authorName}'s reply`} className="-ml-3 flex flex-wrap items-center gap-1">
+                            {canAnswerReply(comment, r, mine) && (
+                              <button type="button" onClick={() => answerReply(r)} aria-pressed={to?.id === r.id} aria-label={`Reply to ${r.authorName}'s reply`} className={actBtn}>
+                                <Reply className="h-4 w-4" aria-hidden="true" />
+                                Reply
+                              </button>
+                            )}
                             <ModerationButtons comment={r} parent={comment} className={actBtn} busy={pending.has(keyOf(r))} onModerate={onModerate} />
                           </div>
                         )}
@@ -1101,6 +1135,17 @@ function CommentDetail({
           </div>
         )}
 
+        {to && !readOnly && (
+          <div role="status" className="mb-2 flex min-w-0 items-center gap-2 rounded-2xl bg-secondary/60 py-0.5 pl-3.5 pr-1 text-sm">
+            <Reply className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <p className="min-w-0 flex-1 truncate">
+              Replying to <span className="font-medium">{to.authorName}</span>
+            </p>
+            <button type="button" onClick={answerComment} aria-label={`Cancel, reply to ${comment.authorName}'s comment instead`} className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {(comment.canReply || readOnly) && (
         <form onSubmit={send} className="flex min-w-0 items-center gap-1.5 rounded-[18px] bg-card p-1.5 hairline focus-within:ring-2 focus-within:ring-foreground/25">
           <Button type="button" variant="ghost" size="icon" onClick={suggest} disabled={thinking || readOnly} aria-busy={thinking} aria-label={thinking ? "Writing reply ideas" : ideas ? "More reply ideas" : "Suggest replies"} title="Suggest replies" data-thinking={thinking ? "" : undefined} className="ai-orb shrink-0 rounded-[13px] disabled:opacity-100">
@@ -1114,7 +1159,7 @@ function CommentDetail({
             dir="auto"
             disabled={readOnly}
             placeholder={readOnly ? "Editors can't reply" : `Reply to ${first}…`}
-            aria-label={`Reply to ${comment.authorName}`}
+            aria-label={`Reply to ${(to ?? comment).authorName}`}
             aria-describedby={readOnly ? lockId : undefined}
             className="h-11 min-w-0 flex-1 bg-transparent px-1 text-[16px] text-foreground outline-none placeholder:text-muted-foreground lg:text-[15px]"
           />

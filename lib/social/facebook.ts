@@ -37,6 +37,7 @@ export const fbComment = (c: FbComment, parentId: string | null = null): Platfor
   text: c.message ?? "",
   // Without pages_read_user_content Graph leaves `from` out for people; never invent a name.
   authorName: c.from?.name?.trim() || "Someone on Facebook",
+  ...(c.from?.id ? { authorId: c.from.id } : {}),
   createdAt: c.created_time ?? new Date().toISOString(),
   likeCount: c.like_count,
   parentId,

@@ -17,7 +17,7 @@ export const POST = route(
     const slot = await reserveReply(user.id, `${body.commentId}:${randomUUID()}`);
     let reply: Awaited<ReturnType<typeof replyToComment>>;
     try {
-      reply = await replyToComment(user.id, body.targetId, body.commentId, body.text, user.scope);
+      reply = await replyToComment(user.id, body.targetId, body.commentId, body.text, user.scope, body.rootId ?? null);
     } catch (err) {
       await slot.release();
       // 1258: the creator sees a plain sentence; the platform's own words go to the log so a refusal can be traced.
@@ -28,7 +28,7 @@ export const POST = route(
       throw err;
     }
     // Answered means seen: the comment stops showing as unread.
-    await setCommentStates(user.id, { items: [{ accountId: reply.accountId, itemId: body.commentId }], read: true }, user.scope).catch((e) => console.error("[inbox] mark read", e));
+    await setCommentStates(user.id, { items: [{ accountId: reply.accountId, itemId: body.rootId ?? body.commentId }], read: true }, user.scope).catch((e) => console.error("[inbox] mark read", e));
     // Practice accounts are for trying things out, so their replies don't use the weekly allowance.
     if (reply.practice) await slot.release();
     const left = slot.replyLimit > 0 ? (reply.practice ? Math.min(slot.replyLimit, slot.left + 1) : slot.left) : null;

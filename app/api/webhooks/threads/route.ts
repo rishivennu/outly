@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
     return json({ error: "bad json" }, { status: 400 });
   }
   const parsed = parseThreadsWebhook(body);
+  console.info("[threads webhook] shape", parsed.shape, "fields", parsed.fields.join(",") || "none"); // key names only, no PII
   try {
     const done = await ingestThreadsReplies(parsed.replies.slice(0, MAX_EVENTS));
     await recordDelivery(parsed, done.notified > 0);

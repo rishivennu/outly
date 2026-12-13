@@ -30,7 +30,7 @@ const DM_SCOPES = ["instagram_business_manage_messages", "pages_messaging", "pag
 /** Meta direct-message setup (1031): pasted into the Meta dashboard's Webhooks and App settings. */
 export type DmSetup = { webhook: string; verifyToken: string; deletion: string };
 /** R1481: Threads webhooks (field "replies") and the last delivery seen, for the review recording. */
-export type ThreadsHookSetup = { webhook: string; verifyToken: string; last: { at: string; fields: string[]; replies: number; matched: boolean } | null };
+export type ThreadsHookSetup = { webhook: string; verifyToken: string; last: { at: string; fields: string[]; replies: number; matched: boolean; shape?: string } | null };
 
 export function PlatformKeysForm({ keys: initial, ready: initialReady, base, dm, threadsHook }: { keys: Keys; ready: Platform[]; base: string; dm?: DmSetup; threadsHook?: ThreadsHookSetup }) {
   const [keys, setKeys] = useState(initial);
@@ -274,7 +274,9 @@ function ThreadsWebhook({ setup }: { setup: ThreadsHookSetup }) {
         {last ? (
           <>
             <span className="font-medium text-foreground">Last delivery at <LocalTime at={new Date(last.at)} seconds until="a moment ago" /></span>
-            {`, field ${last.fields.join(", ") || "unknown"}. `}
+            {`, field ${last.fields.join(", ") || "unknown"}`}
+            {last.shape ? <>, shape <code className="break-all text-xs">{last.shape}</code></> : null}
+            {". "}
             {last.matched ? "It matched a connected Threads account." : "It matched no connected account, as a test delivery does."}
           </>
         ) : (

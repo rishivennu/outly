@@ -194,6 +194,8 @@ export const inboxReplySchema = z.object({
   // A published Outlly target (cuid) or a post on the creator's own account (a:<accountId>:<mediaId>).
   targetId: z.string().refine((v) => /^c[a-z0-9]{20,}$/.test(v) || /^a:c[a-z0-9]{20,}:[\w.-]{1,120}$/.test(v), "Unknown post"),
   commentId: z.string().min(1).max(200),
+  /** R1483: the top-level comment, when commentId is a reply under it (Threads). */
+  rootId: z.string().min(1).max(200).optional(),
   text: z.string().trim().min(1, "Write something first.").max(1000),
 });
 

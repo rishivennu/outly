@@ -66,11 +66,12 @@ export async function instagramThreads(acct: AccountContext, skip: Set<string>, 
   return threads;
 }
 
-type YtC = { id: string; snippet: { textOriginal?: string; textDisplay?: string; authorDisplayName?: string; publishedAt?: string; likeCount?: number; parentId?: string; moderationStatus?: string } };
+type YtC = { id: string; snippet: { textOriginal?: string; textDisplay?: string; authorDisplayName?: string; authorChannelId?: { value?: string }; publishedAt?: string; likeCount?: number; parentId?: string; moderationStatus?: string } };
 const ytC = (c: YtC): PlatformComment => ({
   id: c.id,
   text: c.snippet.textOriginal ?? c.snippet.textDisplay ?? "",
   authorName: c.snippet.authorDisplayName ?? "Someone on YouTube",
+  ...(c.snippet.authorChannelId?.value ? { authorId: c.snippet.authorChannelId.value } : {}),
   createdAt: c.snippet.publishedAt ?? new Date().toISOString(),
   likeCount: c.snippet.likeCount,
   parentId: c.snippet.parentId ?? null,

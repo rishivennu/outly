@@ -248,13 +248,18 @@ export function nestThreadsReplies(postId: string, rows: ThreadsReply[]): Platfo
 }
 
 export async function threadsConversation(postId: string, token: string, pages = COMMENT_PAGES.threads): Promise<PlatformComment[]> {
+  return (await threadsConversationRead(postId, token, pages)).comments;
+}
+
+/** R1483: the same read, saying whether it reached the end (false: cut at the page cap or a later page failed). */
+export async function threadsConversationRead(postId: string, token: string, pages = COMMENT_PAGES.threads): Promise<{ comments: PlatformComment[]; complete: boolean }> {
   const base = `${GRAPH}/${postId}/conversation?fields=${threadsReplyFields}&reverse=false&limit=50&access_token=${encodeURIComponent(token)}`;
-  const { items } = await collectPages<ThreadsReply>(async (after) => {
+  const { items, complete } = await collectPages<ThreadsReply>(async (after) => {
     const r = await fetch(after ? `${base}&after=${encodeURIComponent(after)}` : base, { signal: AbortSignal.timeout(12_000), cache: "no-store" });
     if (!r.ok) throw await httpFailure(r, "threads replies");
     const j = (await r.json()) as { data?: ThreadsReply[]; paging?: { next?: string; cursors?: { after?: string } } };
     return { items: j.data ?? [], next: (j.paging?.next && j.paging.cursors?.after) || null };
   }, pages);
-  return nestThreadsReplies(postId, items);
+  return { comments: nestThreadsReplies(postId, items), complete };
 }
 

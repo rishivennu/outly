@@ -21,6 +21,8 @@ export interface LastDelivery {
   fields: string[];
   replies: number;
   matched: boolean;
+  /** Key names and types only (shapeOf), so the admin card shows what Meta really sent. */
+  shape: string;
 }
 
 async function accountsFor(ev: ThreadsReplyEvent) {
@@ -66,7 +68,7 @@ export async function ingestThreadsReplies(events: ThreadsReplyEvent[]) {
 
 /** What the admin card shows as "last delivery". Cheap and never fatal. */
 export async function recordDelivery(w: ThreadsWebhook, matched: boolean, now = new Date()) {
-  const value = JSON.stringify({ at: now.toISOString(), fields: w.fields.slice(0, 10), replies: w.replies.length, matched } satisfies LastDelivery);
+  const value = JSON.stringify({ at: now.toISOString(), fields: w.fields.slice(0, 10), replies: w.replies.length, matched, shape: w.shape.slice(0, 400) } satisfies LastDelivery);
   await db.setting.upsert({ where: { key: LAST_DELIVERY_KEY }, update: { value }, create: { key: LAST_DELIVERY_KEY, value } }).catch((e) => console.error("[threads webhook] record", e));
 }
 
@@ -75,7 +77,7 @@ export async function lastDelivery(): Promise<LastDelivery | null> {
   if (!row) return null;
   try {
     const v = JSON.parse(row.value) as LastDelivery;
-    return typeof v.at === "string" ? { at: v.at, fields: Array.isArray(v.fields) ? v.fields.map(String) : [], replies: Number(v.replies) || 0, matched: v.matched === true } : null;
+    return typeof v.at === "string" ? { at: v.at, fields: Array.isArray(v.fields) ? v.fields.map(String) : [], replies: Number(v.replies) || 0, matched: v.matched === true, shape: typeof v.shape === "string" ? v.shape.slice(0, 400) : "" } : null;
   } catch {
     return null;
   }

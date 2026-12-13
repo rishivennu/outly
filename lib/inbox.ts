@@ -14,9 +14,10 @@ import { mediaView } from "./services";
 import { youtubeEmbed, type CommentMedia } from "./inbox-media";
 import { commentCapable, loadCommentStates, loadModeration, NO_STATE, stateKey, type ModerationMark, type ReadMark } from "./inbox-state";
 import { canModerate, moderateOnPlatform, moderationFailure, moderationFor, moderationUnavailable, type ModAction } from "./inbox-moderate";
-import type { Media } from "@prisma/client";
+import type { Media, SocialAccount } from "@prisma/client";
 import { meterXReads } from "./costs/x-reads";
 import { forgetHeld } from "./social/youtube";
+import { threadsConversationRead } from "./social/threads";
 
 /** Inbox ids for comments on the creator's own account (not published through Outlly): a:<accountId>:<mediaId>. */
 export const accountTargetId = (accountId: string, mediaId: string) => `a:${accountId}:${mediaId}`;
@@ -59,6 +60,20 @@ export interface InboxComment extends PlatformComment {
   /** R1423: what lib/inbox-moderate.ts can do to it with the account's current permissions. */
   canHide: boolean;
   canDelete: boolean;
+  /**
+   * R1483: the names the account itself comments under (ownerNames). A reply by one of these means the comment is
+   * answered, also after a reload and on a text post (which has no media, so no media.account to compare with).
+   */
+  owner?: string[];
+  /** R1483: the account's own id on the platform. Where a comment carries authorId, that decides, not the name. */
+  ownerId?: string;
+}
+
+/** YouTube and Facebook print a channel or Page by its name; the others by the handle. */
+export function ownerNames(acct: { platform: string; username: string; displayName?: string | null }): string[] {
+  const named = acct.platform === "youtube" || acct.platform === "facebook";
+  const out = [acct.username, named ? acct.displayName : null].map((v) => (v ?? "").trim()).filter(Boolean);
+  return Array.from(new Set(out));
 }
 
 export interface InboxProblem {
@@ -99,14 +114,37 @@ async function cachedComments(targetId: string, load: () => Promise<PlatformComm
 }
 
 type LoadedTarget = {
-  target: { id: string; postId: string; accountId: string; platform: Platform; platformPostId: string; platformUrl: string | null; postTitle: string | null; practice: boolean };
+  target: { id: string; postId: string; accountId: string; platform: Platform; platformPostId: string; platformUrl: string | null; postTitle: string | null; practice: boolean; owner: string[]; ownerId: string };
   account: AccountContext;
   publisher: SocialPublisher;
   /** Raw pieces for the preview; only signed when the post actually has comments. */
   source: { media: Media | null; caption: string | null; postedAt: Date | null; account: string | null };
 };
 
-/** Every published destination that still has a connected account behind it. */
+const handleKey = (u: string) => u.trim().replace(/^@+/, "").toLowerCase();
+
+/**
+ * R1483: a disconnect and a new connect can leave a post's destination on the old, disconnected row while the same
+ * account is connected again as a new row (a reconnect with the same platform user id reuses the row, so the new row
+ * has another id from the platform). Such a post is read and answered through the connected one: the same user and
+ * platform, the same platform user id, else (reads only) the only connected account there with the same handle.
+ * A write (reply, hide, unhide, delete) acts only through the same platform user id. Null when none.
+ */
+export async function connectedStandIn(acct: SocialAccount | null, platform: string, scope: Scope = null, memo?: Map<string, SocialAccount | null>, write = false): Promise<SocialAccount | null> {
+  if (!acct) return null;
+  if (acct.status === "connected") return acct;
+  if (memo?.has(acct.id)) return memo.get(acct.id)!;
+  const live = await db.socialAccount.findMany({ where: { userId: acct.userId, platform, status: "connected", NOT: { id: acct.id } }, take: 50 });
+  const same = live.find((a) => a.platformUserId === acct.platformUserId);
+  const handle = handleKey(acct.username);
+  const named = handle ? live.filter((a) => handleKey(a.username) === handle) : [];
+  const found = same ?? (!write && named.length === 1 ? named[0] : null);
+  const out = found && inScope(scope, found.id) ? found : null;
+  memo?.set(acct.id, out);
+  return out;
+}
+
+/** Every published destination that still has a connected account behind it (R1483: or a stand-in for it). */
 async function publishedTargets(userId: string, platform?: Platform, scope: Scope = null) {
   const rows = await db.postTarget.findMany({
     // A post deleted from the platform has no comments left to read; a hidden (private) YouTube video still does.
@@ -118,11 +156,12 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
   });
   const out: LoadedTarget[] = [];
   const problems: InboxProblem[] = [];
+  const standIns = new Map<string, SocialAccount | null>();
   for (const t of rows) {
     if (!isPlatform(t.platform) || !t.platformPostId) continue;
     const title = t.post.title ?? t.post.hook?.split("\n")[0] ?? null;
-    const acct = t.socialAccount;
-    if (!acct || acct.status !== "connected") {
+    const acct = await connectedStandIn(t.socialAccount, t.platform, scope, standIns);
+    if (!acct) {
       problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED" });
       continue;
     }
@@ -143,7 +182,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
       continue;
     }
     out.push({
-      target: { id: t.id, postId: t.postId, accountId: acct.id, platform: t.platform, platformPostId: t.platformPostId, platformUrl: t.platformUrl, postTitle: title, practice: isPracticeAccount(acct) },
+      target: { id: t.id, postId: t.postId, accountId: acct.id, platform: t.platform, platformPostId: t.platformPostId, platformUrl: t.platformUrl, postTitle: title, practice: isPracticeAccount(acct), owner: ownerNames(acct), ownerId: acct.platformUserId },
       account,
       publisher,
       source: {
@@ -190,6 +229,8 @@ function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMed
     postTitle: l.target.postTitle,
     postUrl: l.target.platformUrl,
     accountId: l.target.accountId,
+    owner: l.target.owner,
+    ownerId: l.target.ownerId,
     canReply: !!l.publisher.replyToComment,
     ...NO_STATE,
     hidden: !!c.hidden,
@@ -308,7 +349,8 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
           if (!th.comments.length) continue;
           threads++;
           const canReply = !!publisherForAccount(p, a).replyToComment;
-          const decorate = (c: PlatformComment): InboxComment => ({ ...c, practice: false, targetId: accountTargetId(a.id, th.mediaId), postId: "", platform: p, postTitle: th.title, postUrl: th.url, accountId: a.id, canReply, ...NO_STATE, hidden: !!c.hidden, ...moderationFor(p, !!c.parentId) });
+          const owner = ownerNames(a);
+          const decorate = (c: PlatformComment): InboxComment => ({ ...c, practice: false, targetId: accountTargetId(a.id, th.mediaId), postId: "", platform: p, postTitle: th.title, postUrl: th.url, accountId: a.id, owner, ownerId: a.platformUserId, canReply, ...NO_STATE, hidden: !!c.hidden, ...moderationFor(p, !!c.parentId) });
           comments.push(...th.comments.map((c) => ({ ...decorate(c), media: th.media ?? null, replies: (c.replies ?? []).map(decorate) })));
         }
       } catch (e) {
@@ -326,8 +368,33 @@ async function fbOpen(userId: string, platform: string, acct: { platformUserId: 
   throw new HttpError(409, "Facebook comments aren't open in Outlly yet. Answer this one on Facebook.", "FORBIDDEN");
 }
 
+/**
+ * R1483: Threads answers any post by id (reply_to_id), so a reply only goes to a comment that is in this post's own
+ * conversation: the top-level comment, or a reply under it (rootId, when given, must be the comment it sits under).
+ * Read fresh from the platform (12 s a page, up to 500 replies), so a caller can never aim a reply at another media id.
+ * A failed read, or an id missing from a conversation cut short at the cap, is a 502 to try again, never a false 404.
+ */
+export const CONVERSATION_UNCHECKED = "Couldn't check that reply on Threads. Try again.";
+async function assertInConversation(platform: Platform, ctx: AccountContext, platformPostId: string, commentId: string, rootId?: string | null) {
+  // Deliberate bypass: only Threads replies by bare id. Instagram and YouTube answer a comment id of their own, Facebook
+  // answers under its top-level comment, and a practice account sends nothing, so none of them pay for this read.
+  if (platform !== "threads" || isPracticeAccount(ctx)) return;
+  let read: Awaited<ReturnType<typeof threadsConversationRead>>;
+  try {
+    read = await threadsConversationRead(platformPostId, ctx.accessToken);
+  } catch (e) {
+    console.warn("[inbox] threads conversation check", asPublisherError(e).code);
+    throw new HttpError(502, CONVERSATION_UNCHECKED);
+  }
+  const has = (c: PlatformComment) => c.id === commentId || (c.replies ?? []).some((r) => r.id === commentId);
+  const ok = rootId ? read.comments.some((c) => c.id === rootId && has(c)) : read.comments.some(has);
+  if (ok) return;
+  if (!read.complete) throw new HttpError(502, CONVERSATION_UNCHECKED);
+  throw new HttpError(404, "We couldn't find that reply under this post. Refresh the Inbox and try again.");
+}
+
 /** scope (1037): a member limited to some accounts gets the same 404 for any other account as for a missing one. */
-export async function replyToComment(userId: string, targetId: string, commentId: string, text: string, scope: Scope = null) {
+export async function replyToComment(userId: string, targetId: string, commentId: string, text: string, scope: Scope = null, rootId: string | null = null) {
   const own = parseAccountTarget(targetId);
   if (own) {
     const acct = await db.socialAccount.findFirst({ where: { id: own.accountId, userId } });
@@ -336,18 +403,22 @@ export async function replyToComment(userId: string, targetId: string, commentId
     await fbOpen(userId, acct.platform, acct);
     const publisher = publisherForAccount(acct.platform, acct);
     if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");
-    const reply = await publisher.replyToComment(await liveAccount(acct), commentId, text);
+    const ctx = await liveAccount(acct);
+    await assertInConversation(acct.platform, ctx, own.mediaId, commentId, rootId);
+    const reply = await publisher.replyToComment(ctx, commentId, text);
     ownCache.delete(`own:${acct.id}`);
     return { ...reply, practice: false, accountId: acct.id };
   }
   const t = await db.postTarget.findFirst({ where: { id: targetId, post: { userId } }, include: { socialAccount: true } });
   if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
-  const acct = t.socialAccount;
-  if (!acct || acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  const acct = await connectedStandIn(t.socialAccount, t.platform, scope, undefined, true);
+  if (!acct) throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
   await fbOpen(userId, t.platform, acct);
   const publisher = publisherForAccount(t.platform, acct);
   if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");
-  const reply = await publisher.replyToComment(await liveAccount(acct), commentId, text);
+  const ctx = await liveAccount(acct);
+  if (t.platformPostId) await assertInConversation(t.platform, ctx, t.platformPostId, commentId, rootId);
+  const reply = await publisher.replyToComment(ctx, commentId, text);
   // The thread changed, so the cached copy is stale.
   invalidateComments(targetId);
   return { ...reply, practice: reply.practice ?? isPracticeAccount(acct), accountId: acct.id };
@@ -364,8 +435,8 @@ async function targetAccount(userId: string, targetId: string, scope: Scope) {
   }
   const t = await db.postTarget.findFirst({ where: { id: targetId, post: { userId } }, include: { socialAccount: true } });
   if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
-  const acct = t.socialAccount;
-  if (!acct || acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  const acct = await connectedStandIn(t.socialAccount, t.platform, scope, undefined, true);
+  if (!acct) throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
   return { acct, platform: t.platform };
 }
 
