@@ -119,11 +119,21 @@ export function uaInfo(ua: string | null | undefined): { device: Device; os: str
   return { device, os, browser };
 }
 
-export const SHELL_COOKIE = "outly_shell";
+export { INSTALL_HEADER, SHELL_COOKIE, SHELL_HEADER, runningInstalled, shellOf } from "./shell";
+
+/** R1486: browsers never report an uninstall, so an installed web app counts as installed while opened in the last 30 days. */
+export const PWA_IDLE_DAYS = 30;
+
+/** Whether an install still counts: until a dead push token marks it uninstalled; an installed web app also needs a recent visit. */
+export function installState(r: { platform: string; status: string; lastSeenAt: Date | string }, now = new Date()): "active" | "idle" | "uninstalled" {
+  if (r.status === "uninstalled") return "uninstalled";
+  if (r.platform === "pwa" && now.getTime() - new Date(r.lastSeenAt).getTime() > PWA_IDLE_DAYS * 86_400_000) return "idle";
+  return "active";
+}
 
 /**
  * Where a request comes from. The native app names itself (x-outlly-client, lib/native-client.ts); an installed web app
- * says so through the shell cookie the browser tracker keeps while it runs standalone; everything else is the web app.
+ * says so through the shell header (or, failing that, the cookie) the browser tracker keeps; everything else is the web app.
  */
 export function clientInfo(o: { ua: string | null | undefined; native: { platform: "android" | "ios"; version: string } | null; shell?: string | null }): ClientInfo {
   const base = uaInfo(o.ua);

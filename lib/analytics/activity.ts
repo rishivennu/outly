@@ -8,7 +8,7 @@ import { touchPresence } from "../presence";
 import { currentSessionId } from "../auth";
 import { dayKey } from "../admin/activation";
 import { NATIVE_CLIENT_HEADER, parseNativeClient } from "../native-client";
-import { cleanMeta, clientInfo, qualifies, sameSession, SHELL_COOKIE, type ClientInfo, type EventName, type Platform } from "./activity-core";
+import { cleanMeta, clientInfo, INSTALL_HEADER, qualifies, sameSession, SHELL_COOKIE, SHELL_HEADER, shellOf, type ClientInfo, type EventName, type Platform } from "./activity-core";
 
 /**
  * R1308 App Analytics, the write side. Every meaningful thing a person does becomes one ActivityEvent row, attached
@@ -18,7 +18,7 @@ import { cleanMeta, clientInfo, qualifies, sameSession, SHELL_COOKIE, type Clien
  * The event names and the rules (which events count as "active", how sessions are cut) live in activity-core.ts.
  */
 
-export const INSTALL_HEADER = "x-outlly-install";
+export { INSTALL_HEADER };
 export const INSTALL_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 export const installIdOf = (v: string | null | undefined) => (v && INSTALL_ID_RE.test(v.trim()) ? v.trim() : null);
 
@@ -38,7 +38,7 @@ export function requestPlacement(): Promise<Placement | null> {
     try {
       const [h, c, sid] = await Promise.all([hp, cp, sp]);
       const native = parseNativeClient(h.get(NATIVE_CLIENT_HEADER));
-      const client = clientInfo({ ua: h.get("user-agent"), native: native ? { platform: native.platform, version: native.version } : null, shell: c.get(SHELL_COOKIE)?.value ?? null });
+      const client = clientInfo({ ua: h.get("user-agent"), native: native ? { platform: native.platform, version: native.version } : null, shell: shellOf(h.get(SHELL_HEADER), c.get(SHELL_COOKIE)?.value) });
       return { client, key: sid, installId: installIdOf(h.get(INSTALL_HEADER)) };
     } catch {
       return null;
@@ -139,7 +139,7 @@ export async function heartbeat(userId: string, p: Placement | null, now = new D
     await touchPresence(userId, now.getTime());
     const key = p?.key ?? p?.installId;
     if (key && p) await session(userId, key, p.client, now, 0, false);
-    if (p?.installId) await db.appInstall.updateMany({ where: { id: p.installId }, data: { lastSeenAt: now, userId } });
+    if (p?.installId) await db.appInstall.updateMany({ where: { id: p.installId }, data: { lastSeenAt: now, userId } }).catch(() => {});
   } catch (e) {
     console.warn("[activity] heartbeat", e instanceof Error ? e.message : e);
   }
@@ -175,6 +175,14 @@ export async function registerInstall(o: { id: string; userId: string | null; pl
     console.warn("[activity] install", e instanceof Error ? e.message : e);
     return false;
   }
+}
+
+/** R1486: whether an install row exists for this id (false on any error), so /api/track can tell the client its report is stored. */
+export async function installKnown(id: string): Promise<boolean> {
+  return db.appInstall
+    .findUnique({ where: { id }, select: { id: true } })
+    .then((r) => r !== null)
+    .catch(() => false);
 }
 
 /** FCM said these phones' tokens are gone: the installs they belonged to are, as far as we can tell, uninstalled. */

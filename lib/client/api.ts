@@ -1,6 +1,7 @@
 "use client";
 
 import { VIEW_AS_WORDS } from "@/lib/view-as-words";
+import { SHELL_HEADER, runningInstalled } from "@/lib/analytics/shell";
 
 export class ApiError extends Error {
   /** `data` = the whole error body, for routes that send more than a message (e.g. the post's new state). */
@@ -102,6 +103,9 @@ const refuseWhileViewing = (url: string) => {
  * R1484: `upsell: false` keeps a 402 or 413 quiet (no upgrade popup) for a background read the creator did not ask
  * for, e.g. the Launch forecast; the caller still gets the ApiError and decides what to show.
  */
+/** R1486: same-origin calls name the shell (installed web app or browser tab), so the server files their analytics right. */
+const shellHeader = (url: string): Record<string, string> => (typeof window !== "undefined" && url.startsWith("/") && !url.startsWith("//") ? { [SHELL_HEADER]: runningInstalled() ? "pwa" : "web" } : {});
+
 export async function api<T>(url: string, init?: RequestInit & { json?: unknown; upsell?: boolean }): Promise<T> {
   const { json, upsell = true, ...rest } = init ?? {};
   const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
@@ -109,7 +113,7 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown;
   if (writes) (memo.clear(), (wroteAt = Date.now()));
   const res = await fetch(url, {
     ...rest,
-    headers: { ...(json !== undefined ? { "content-type": "application/json" } : {}), ...rest.headers },
+    headers: { ...(json !== undefined ? { "content-type": "application/json" } : {}), ...shellHeader(url), ...rest.headers },
     body: json !== undefined ? JSON.stringify(json) : rest.body,
     credentials: "same-origin",
   });

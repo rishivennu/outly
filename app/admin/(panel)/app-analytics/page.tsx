@@ -12,7 +12,7 @@ import { RangeControls } from "@/components/admin/app-analytics/RangeControls";
 import { LivePanel } from "@/components/admin/app-analytics/LivePanel";
 import { TabBar } from "@/components/admin/app-analytics/TabBar";
 import { BreakdownCard, CohortGrid, ExportLinks, KpiGrid, RetentionCards, StatusPill, fmtDur, n, pct } from "@/components/admin/app-analytics/parts";
-import { DEFINITIONS, PLATFORM_LABEL, parseRange } from "@/lib/analytics/activity-core";
+import { DEFINITIONS, PLATFORM_LABEL, PWA_IDLE_DAYS, parseRange } from "@/lib/analytics/activity-core";
 import { USER_JOINED, USER_PLATFORMS, USER_SORTS, USER_STATUS, activeSeries, engagement, live, overview, parseQuery, parseUserFilters, platforms, retention, usersPage } from "@/lib/admin/app-analytics";
 import { crashGroups } from "@/lib/crash/server";
 
@@ -145,22 +145,27 @@ export default async function AppAnalyticsPage(props: { searchParams: Promise<Pa
               </Card>
               <Card data-enter as="div">
                 <CardTitle hint={DEFINITIONS.find((d) => d.key === "install")?.rule}>Installs</CardTitle>
-                <Table label="Installs by platform" head={["Platform", "Installed now", `New in range`, "Change", "Uninstalled"]} align={[undefined, "right", "right", "right", "right"]}>
+                {/* R1486: four short number columns fit a half-width card; the 640px default made Uninstalled scroll out of view. */}
+                <Table label="Installs by platform" minWidth={500} head={["Platform", "Installed now", `New in range`, "Idle", "Uninstalled"]} align={[undefined, "right", "right", "right", "right"]}>
                   {ov.installs.map((r) => {
                     const d = r.prev > 0 ? (r.inRange - r.prev) / r.prev : null;
                     return (
                       <tr key={r.platform}>
                         <td className="font-medium">{PLATFORM_LABEL[r.platform]}</td>
                         <td>{n(r.active)}</td>
-                        <td>{n(r.inRange)}</td>
-                        <td className="text-muted-foreground">{d === null ? (r.inRange ? "new" : "") : `${d >= 0 ? "+" : ""}${Math.round(d * 100)}%`}</td>
+                        <td>
+                          {n(r.inRange)}
+                          {/* R1486: the change sits in this cell so the card keeps five columns (six cut off Uninstalled). */}
+                          {(d !== null || r.inRange > 0) && <span className="ml-1.5 text-[12px] text-muted-foreground">{d === null ? "new" : `${d >= 0 ? "+" : ""}${Math.round(d * 100)}%`}</span>}
+                        </td>
+                        <td>{r.platform === "pwa" ? n(r.idle) : <span className="text-muted-foreground">-</span>}</td>
                         <td>{n(r.uninstalled)}</td>
                       </tr>
                     );
                   })}
                 </Table>
                 <p className="mt-3 text-[12.5px] text-muted-foreground">
-                  Android installs are counted when the app first signs in with its install id (the app sends it from its next release). Uninstalls are inferred when the phone&apos;s push token is reported dead, so they lag and undercount. iOS has no app yet.
+                  Android installs are counted when the app signs in with its install id; app builds up to 3.17.0 do not send it yet, so Android shows 0 until one does. Uninstalls are inferred when the phone&apos;s push token is reported dead, so they lag and undercount. An installed web app counts while it was opened in the last {PWA_IDLE_DAYS} days; browsers never report an uninstall, so one left unopened longer moves to Idle. iOS has no app yet.
                 </p>
                 {plat.installs.some((p) => p.versions.length > 0) && (
                   <div className="mt-4 grid gap-3 sm:grid-cols-3">

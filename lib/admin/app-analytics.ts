@@ -9,7 +9,7 @@ import { ONLINE_WINDOW_MS } from "../presence-core";
 import { trackingSince } from "../analytics/rollup";
 import {
   EVENTS, EVENT_NAMES, FEATURES, PLATFORM_LABEL, QUALIFYING,
-  bucketLabel, bucketOf, bucketSum, bucketUnique, change, eventLabel, featureOf, isEventName, isPlatform, parseGranularity, rangeDays, ratio, returningIn, rolling, toCsv, uniqueIn,
+  bucketLabel, installState, bucketOf, bucketSum, bucketUnique, change, eventLabel, featureOf, isEventName, isPlatform, parseGranularity, rangeDays, ratio, returningIn, rolling, toCsv, uniqueIn,
   type EventName, type Granularity, type Platform, type Range,
 } from "../analytics/activity-core";
 
@@ -69,7 +69,8 @@ export type Kpi = { key: string; label: string; value: number; prev: number | nu
 export type Overview = {
   range: Range; platform: PlatformFilter; now: string; trackingSince: string | null;
   kpis: Kpi[];
-  installs: { platform: Platform; active: number; uninstalled: number; inRange: number; prev: number }[];
+  /** `idle` (R1486): an installed web app not opened in PWA_IDLE_DAYS; it no longer counts as installed now. */
+  installs: { platform: Platform; active: number; idle: number; uninstalled: number; inRange: number; prev: number }[];
   downloads: { available: false; reason: string };
 };
 
@@ -93,7 +94,7 @@ export const overview = (q: Query, now = new Date()): Promise<Overview> => cache
     firstDays(),
     db.user.count({ where: { ...real, lastSeenAt: { gte: new Date(now.getTime() - ONLINE_WINDOW_MS) } } }),
     cached("aa:since", TTL, trackingSince),
-    db.appInstall.findMany({ select: { platform: true, status: true, firstSeenAt: true }, take: CAP }),
+    db.appInstall.findMany({ select: { platform: true, status: true, firstSeenAt: true, lastSeenAt: true }, take: CAP }),
   ]);
   const days = rangeDays(range);
   const dauSeries = rolling(days, byDay, 1).map((r) => r.value);
@@ -126,7 +127,8 @@ export const overview = (q: Query, now = new Date()): Promise<Overview> => cache
   const installs = plats.map((p) => {
     const rows = installRows.filter((r) => r.platform === p);
     const inWin = (from: string, to: string) => rows.filter((r) => dayKey(r.firstSeenAt) >= from && dayKey(r.firstSeenAt) <= to).length;
-    return { platform: p, active: rows.filter((r) => r.status === "active").length, uninstalled: rows.filter((r) => r.status === "uninstalled").length, inRange: inWin(range.from, range.to), prev: inWin(range.prev.from, range.prev.to) };
+    const count = (s: ReturnType<typeof installState>) => rows.filter((r) => installState(r, now) === s).length;
+    return { platform: p, active: count("active"), idle: count("idle"), uninstalled: count("uninstalled"), inRange: inWin(range.from, range.to), prev: inWin(range.prev.from, range.prev.to) };
   });
   return { range, platform, now: now.toISOString(), trackingSince: since?.toISOString() ?? null, kpis, installs, downloads: { available: false, reason: "Outlly does not serve the APK itself and the Play listing is not live, so there is no download count to show. Installs are counted from real signals instead." } };
 });
@@ -297,7 +299,7 @@ export const platforms = (q: Query): Promise<Platforms> => cached(`aa:plat:${q.r
   const pm = await peopleMap();
   const [events, installs] = await Promise.all([
     db.activityEvent.findMany({ where: { day: { gte: range.from, lte: range.to }, userId: { not: null }, name: { in: QUAL } }, select: { userId: true, platform: true, device: true, os: true, browser: true, version: true }, take: CAP }),
-    db.appInstall.findMany({ select: { platform: true, status: true, version: true }, take: CAP }),
+    db.appInstall.findMany({ select: { platform: true, status: true, version: true, lastSeenAt: true }, take: CAP }),
   ]);
   type Ev = (typeof events)[number];
   const build = (pickKey: (e: Ev) => string | null | undefined, label: (k: string) => string): Breakdown => {
@@ -332,8 +334,10 @@ export const platforms = (q: Query): Promise<Platforms> => cached(`aa:plat:${q.r
     installs: (["android", "ios", "pwa"] as Platform[]).map((p) => {
       const rows = installs.filter((r) => r.platform === p);
       const v = new Map<string, number>();
-      for (const r of rows) if (r.status === "active") v.set(r.version ?? "unknown", (v.get(r.version ?? "unknown") ?? 0) + 1);
-      return { platform: p, label: PLATFORM_LABEL[p], active: rows.filter((r) => r.status === "active").length, uninstalled: rows.filter((r) => r.status === "uninstalled").length, versions: [...v].map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count).slice(0, 10) };
+      const now = new Date();
+      // R1486: the installed web app always runs the current site, so it has no versions to list.
+      if (p !== "pwa") for (const r of rows) if (installState(r, now) === "active") v.set(r.version ?? "unknown", (v.get(r.version ?? "unknown") ?? 0) + 1);
+      return { platform: p, label: PLATFORM_LABEL[p], active: rows.filter((r) => installState(r, now) === "active").length, uninstalled: rows.filter((r) => r.status === "uninstalled").length, versions: [...v].map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count).slice(0, 10) };
     }),
     tracked: events.length > 0,
   };
