@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { AlertTriangle, CalendarClock, CalendarDays, Check, CircleCheck, Film, Flame, LayoutGrid, Link2, Loader2, Pencil, Plus, Send, X } from "lucide-react";
+import { AlertTriangle, Ban, CalendarClock, CalendarDays, Check, CircleAlert, CircleCheck, Clock, Film, Flame, LayoutGrid, Link2, Loader2, Pencil, Plus, Send, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { Pip } from "@/components/brand/Pip";
@@ -18,7 +18,8 @@ import { api } from "@/lib/client/api";
 import { MIN_SAMPLES, type BestTimes } from "@/lib/schedule/best-time";
 import type { AccountView, Draft, PostView } from "./types";
 import { calendarHref } from "@/lib/client/post-words";
-import { confirmRows, diffRows, enabledPlatforms, FIX_LABEL, readinessLine, scheduleProblem, type Fix } from "./publish";
+import { composedCopy } from "@/lib/client/checks";
+import { confirmRows, diffRows, enabledPlatforms, FIX_LABEL, launchSummary, readinessLine, ROW_KIND_LABEL, scheduleProblem, type Fix, type RowKind } from "./publish";
 import { MusicNote } from "./MusicNote";
 import { CoverPicker } from "./CoverPicker";
 import { OFFLINE_SEND } from "./ActionBar";
@@ -32,8 +33,14 @@ interface Props {
   hook: string;
   /** The draft's name, the same one Content lists it under. */
   title: string;
-  /** Where the draft stands right now, e.g. "Draft saved 5:45 PM". */
-  status: string;
+  /** The main caption from Your Story; the hook stands in while there is none. */
+  caption?: string;
+  /** The uploaded video, played in the preview card. */
+  src?: string | null;
+  /** The preview dialog is open: the page's player pauses so two never play at once. */
+  hold?: boolean;
+  /** R1484: the forecast card, placed after the destinations it is about. */
+  forecast?: React.ReactNode;
   tz: string;
   when: Date;
   onWhen: (d: Date) => void;
@@ -100,15 +107,36 @@ export function bestTimesWaitLine(b: Pick<BestAnswer, "samples" | "needed">) {
 
 export const realSlots = (b: BestAnswer | null) => (b && b.source === "yours" ? b.slots : []);
 
-/** R1480: one line under Publish now / Schedule for later, so the choice says what happens next. */
-export const MODE_NOTE = { now: "Goes out as soon as you press Publish.", schedule: "Goes out at the time you pick, even if you close this tab." } as const;
+/** R1480: what each of Publish now and Schedule for later does, under its own choice (R1484: inside each card). */
+export const MODE_NOTE = { now: "Publishes as soon as you confirm.", schedule: "Goes out at the time you pick, even if you close this tab." } as const;
 export const MULTI_LINE = "One video, with each place's own words. Each place posts on its own, so one that fails never stops the others.";
 
 const ease = "ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
+const BAD = "text-[hsl(0_72%_42%)] dark:text-destructive";
+
+/** R1484: each destination's state, as an icon and words (never colour alone). */
+const KIND_LOOK: Record<RowKind, { Icon: typeof Check; tone: string }> = {
+  ready: { Icon: CircleCheck, tone: "bg-success/10 text-success-ink" },
+  approval: { Icon: Clock, tone: "bg-warning/15 text-warning-ink" },
+  missing: { Icon: CircleAlert, tone: `bg-destructive/10 ${BAD}` },
+  connection: { Icon: Unplug, tone: `bg-destructive/10 ${BAD}` },
+  restriction: { Icon: Ban, tone: `bg-destructive/10 ${BAD}` },
+};
+
+/** Every hashtag the selected places will send, once each, in the order they first appear. */
+export function postHashtags(drafts: Record<Platform, Draft>, targets: readonly Platform[]): string[] {
+  const seen = new Map<string, string>();
+  for (const t of targets) for (const m of composedCopy(t, drafts[t]).match(/#[\p{L}\p{N}_]+/gu) ?? []) if (!seen.has(m.toLowerCase())) seen.set(m.toLowerCase(), m);
+  return [...seen.values()];
+}
+
+/** The two choices on Launch, as a radio group that arrow keys move through. */
+const MODES = ["now", "schedule"] as const;
 
 /**
- * Step 4. The same shape as Everywhere: the summary and the choices on the left, cover and music on the right.
- * It has no send button of its own: the action bar below carries the one Publish or Schedule button.
+ * Step 4, as a bento: the final preview with the real video, the timing and the cover and music cards beside it,
+ * then every destination with its own state. It has no send button of its own: the action bar below carries the
+ * one Publish or Schedule button.
  */
 export function LaunchPanel(p: Props) {
   const [picking, setPicking] = useState(false);
@@ -117,11 +145,19 @@ export function LaunchPanel(p: Props) {
   const rows = confirmRows(p.drafts, p.accounts, p.media, p.proposed);
   const sending = rows.filter((r) => r.sending);
   const diffs = diffRows(p.drafts, rows.map((r) => r.platform));
+  const sum = launchSummary(rows);
+  const tags = postHashtags(p.drafts, targets);
   const [best, setBest] = useState<BestAnswer | null>(null);
   const slots = realSlots(best);
   const peaks = best?.source === "yours" ? best.peakHours : [];
   const online = p.online ?? true;
   const [check, setCheck] = useState<{ busy: boolean; line: string | null; ok: boolean }>({ busy: false, line: null, ok: false });
+  const video = useRef<HTMLVideoElement>(null);
+  const radios = useRef<Record<string, HTMLButtonElement | null>>({});
+  // One player on this step: it stops while the preview dialog plays its own.
+  useEffect(() => {
+    if (p.hold) video.current?.pause();
+  }, [p.hold]);
   // The device's own zone, read after mount (the server render has none): a phone abroad still books in the profile's zone.
   const [deviceTz, setDeviceTz] = useState<string | null>(null);
   useEffect(() => {
@@ -184,217 +220,287 @@ export function LaunchPanel(p: Props) {
 
   const thumb = p.coverUrl ?? p.poster;
   const lead = p.mode === "now" ? "Publishing to" : "Scheduling for";
+  const w = p.media?.width || 9;
+  const h = p.media?.height || 16;
+  const ratio = w / h;
+  const words = (p.caption || p.hook).trim();
+
+  const pickMode = (m: "now" | "schedule", open: boolean) => {
+    if (p.busy) return;
+    p.onMode(m);
+    if (m === "schedule" && open) setPicking(true);
+  };
+  const onRadioKey = (e: React.KeyboardEvent, m: "now" | "schedule") => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next = m === "now" ? "schedule" : "now";
+    pickMode(next, false);
+    radios.current[next]?.focus();
+  };
 
   return (
-    <div className="w-full">
-      <p className="eyebrow mb-3">04 · Launch</p>
-      <h2 className="display text-[clamp(2.2rem,5vw,3.6rem)]">
-        Ready when <span className="energy-text">you are.</span>
-      </h2>
+    <div className="bento w-full" data-testid="launch-bento">
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 lg:mb-5">
+        <div className="min-w-0">
+          <p className="eyebrow mb-2">04 · Launch</p>
+          <h2 className="display text-[clamp(1.9rem,3.4vw,2.75rem)]">
+            Ready when <span className="energy-text">you are.</span>
+          </h2>
+          <p className="mt-2 text-[15px] leading-snug text-muted-foreground">Review your content and choose when it goes live.</p>
+        </div>
+        <dl data-testid="bento-launch-summary" aria-label="Publishing summary" className="flex flex-wrap gap-2 text-[13px]">
+          <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
+            <dt className="text-muted-foreground">Platforms</dt>
+            <dd className="font-semibold tabular-nums">{sum.platforms}</dd>
+          </div>
+          <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
+            <dt className="text-muted-foreground">Ready</dt>
+            <dd className="font-semibold tabular-nums">
+              {sum.ready} of {sum.platforms}
+            </dd>
+          </div>
+          <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
+            <dt className="text-muted-foreground">Warnings</dt>
+            <dd className="font-semibold tabular-nums">{sum.warnings}</dd>
+          </div>
+          <div className={cn("flex min-h-9 items-center gap-1.5 rounded-full px-3 font-semibold", sum.platforms && !sum.attention ? KIND_LOOK.ready.tone : "bg-warning/15 text-warning-ink")}>
+            <dt className="sr-only">Overall</dt>
+            <dd className="flex items-center gap-1.5" role="status" aria-live="polite">
+              {sum.platforms && !sum.attention ? <CircleCheck className="h-4 w-4" aria-hidden="true" /> : <AlertTriangle className="h-4 w-4" aria-hidden="true" />}
+              {sum.overall}
+            </dd>
+          </div>
+        </dl>
+      </header>
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] lg:items-start">
-        <div className="min-w-0 space-y-5">
-          <section aria-labelledby="launch-summary" className="glass flex gap-4 rounded-[28px] p-4">
-            <div className="relative aspect-[9/16] w-20 shrink-0 overflow-hidden rounded-2xl bg-secondary sm:w-24">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {thumb && <img src={thumb} alt="" decoding="async" className="h-full w-full object-cover" />}
+      <div className="bento-grid">
+        <section data-testid="bento-launch-preview" aria-labelledby="launch-summary" className="glass bento-card lp-preview b-7">
+          <div className="lp-preview-row grid gap-4" data-shape={ratio < 1 ? "tall" : "wide"}>
+            <div className="mx-auto w-full overflow-hidden rounded-[18px] bg-black hairline" style={{ aspectRatio: `${w} / ${h}`, maxWidth: `calc(min(540px, 62dvh) * ${ratio})` }}>
+              {p.src ? (
+                <video ref={video} src={p.src} poster={thumb ?? undefined} controls playsInline preload="metadata" className="h-full w-full object-contain" aria-label="Your video" />
+              ) : thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumb} alt="" decoding="async" className="h-full w-full object-cover" />
+              ) : null}
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0">
               <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <h3 id="launch-summary" className="line-clamp-2 text-base font-semibold leading-snug sm:text-lg">
-                    {p.title}
-                  </h3>
-                  {p.hook && p.hook !== p.title && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{p.hook}</p>}
-                </div>
+                <h3 id="launch-summary" className="min-w-0 flex-1 text-lg font-semibold leading-snug">
+                  {p.title}
+                </h3>
                 <Button variant="subtle" size="sm" onClick={p.onEdit} className="min-h-11 shrink-0" aria-label="Edit the post in Everywhere">
                   <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
                 </Button>
               </div>
-              {diffs.length > 0 ? (
-                <ul className="mt-3 divide-y divide-border/60" aria-label="What each place gets">
-                  {diffs.map((r) => {
-                    const handle = rows.find((x) => x.platform === r.platform)?.handle;
-                    return (
-                      <li key={r.platform} className="flex min-w-0 items-start gap-2 py-2 text-sm first:pt-0 last:pb-0">
-                        <PlatformOrb platform={r.platform} size={22} className="mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <p className="flex min-w-0 items-baseline gap-2">
-                            <span className="shrink-0 font-medium">{PLATFORM_META[r.platform].name}</span>
-                            <span className="min-w-0 truncate text-[13px] text-muted-foreground">{handle ?? "Not connected"}</span>
-                          </p>
-                          <p className="truncate text-[13px] text-foreground/90" title={r.firstLine || undefined}>
-                            <span className="sr-only">First line: </span>
-                            {r.firstLine || <span className="text-muted-foreground">No words yet</span>}
-                          </p>
-                          <p className="text-xs tabular-nums text-muted-foreground">
-                            {r.format} · {r.hashtags === 0 ? "No hashtags" : r.hashtags === 1 ? "1 hashtag" : `${r.hashtags} hashtags`}
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  })}
+              {words && words !== p.title && (
+                <p className="mt-2 line-clamp-6 whitespace-pre-line text-[15px] leading-relaxed text-foreground/90" title={words}>
+                  <span className="sr-only">Caption: </span>
+                  {words}
+                </p>
+              )}
+              {tags.length > 0 && (
+                <ul aria-label="Hashtags" className="mt-3 flex flex-wrap gap-1.5">
+                  {tags.slice(0, 10).map((t) => (
+                    <li key={t} className="rounded-full bg-secondary/70 px-2.5 py-1 text-[13px] font-medium text-foreground/90">
+                      {t}
+                    </li>
+                  ))}
+                  {tags.length > 10 && <li className="px-1 py-1 text-[13px] text-muted-foreground tabular-nums">and {tags.length - 10} more</li>}
                 </ul>
-              ) : (
-                <ul className="mt-3 space-y-1.5" aria-label="Where it's going">
-                  {rows.map((r) => (
-                    <li key={r.platform} className="flex min-w-0 items-center gap-2 text-sm">
-                      <PlatformOrb platform={r.platform} size={22} />
-                      <span className="shrink-0 font-medium">{PLATFORM_META[r.platform].name}</span>
-                      <span className="min-w-0 truncate text-muted-foreground">
-                        {[PLATFORM_META[r.platform].format, r.handle ?? "Not connected"].join(" · ")}
-                      </span>
+              )}
+              {targets.length > 0 && (
+                <ul aria-label="Formats" className="mt-4 space-y-2 border-t border-border/60 pt-3">
+                  {targets.map((t) => (
+                    <li key={t} className="flex min-w-0 items-center gap-2 text-sm">
+                      <PlatformOrb platform={t} size={22} />
+                      <span className="shrink-0 font-medium">{PLATFORM_META[t].name}</span>
+                      <span className="min-w-0 truncate text-muted-foreground">{PLATFORM_META[t].format}</span>
                     </li>
                   ))}
                 </ul>
               )}
-              <p className="mt-3 text-xs text-muted-foreground" aria-live="polite">
-                {p.status}
-              </p>
             </div>
-          </section>
-
-          <div className="space-y-2">
-            <div role="radiogroup" aria-label="When should this go live?" aria-describedby="launch-mode-note" className="gseg grid grid-cols-2 gap-1.5 rounded-full bg-secondary/60 p-1.5 hairline">
-              {(["now", "schedule"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={p.mode === m}
-                  disabled={p.busy}
-                  onClick={() => p.onMode(m)}
-                  className={cn("relative min-h-11 rounded-full px-2 text-sm font-semibold outline-none transition-[color] duration-200 focus-visible:ring-2 focus-visible:ring-ring", ease, p.mode === m ? "text-background max-lg:text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
-                >
-                  {p.mode === m && <motion.span layoutId="launch-mode" className="gseg-pane absolute inset-0 rounded-full bg-foreground" transition={T.nav} />}
-                  <span className="relative inline-flex items-center gap-2">
-                    {m === "now" ? <Send className="h-4 w-4" aria-hidden="true" /> : <CalendarClock className="h-4 w-4" aria-hidden="true" />}
-                    {m === "now" ? "Publish now" : "Schedule for later"}
-                  </span>
-                </button>
-              ))}
-            </div>
-            {/* R1480: scheduled posts are sent by the server's sweep, so closing the tab doesn't stop them. */}
-            <p id="launch-mode-note" className="px-1 text-[13px] leading-snug text-muted-foreground">
-              {MODE_NOTE[p.mode]}
-            </p>
           </div>
+        </section>
 
-          {p.mode === "schedule" && (
-            <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={T.nav} aria-label="Pick a time" className="space-y-3">
-              <button
-                type="button"
-                onClick={() => setPicking(true)}
-                className={cn("glass flex min-h-11 w-full items-center gap-4 rounded-[24px] p-4 text-left outline-none transition-[background-color] duration-200 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:bg-secondary/60", ease)}
-              >
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-warning/15 text-warning-ink">
-                  <CalendarDays className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs text-muted-foreground">Goes live</span>
-                  <span className="block text-base font-semibold tabular-nums sm:text-lg">
-                    {fmt(p.when, p.tz, { weekday: "long", month: "short", day: "numeric" })}, {fmt(p.when, p.tz, { hour: "numeric", minute: "2-digit" })}{" "}
-                    <span className="text-sm font-normal text-muted-foreground">{tzShort(p.tz)}</span>
-                  </span>
-                </span>
-                <span className="text-sm font-medium text-muted-foreground">Change</span>
-              </button>
-
-              <NextSlotButton onPick={p.onQueuePick ?? p.onWhen} value={p.when} exclude={p.postId} />
-
-              {deviceTz && deviceTz !== p.tz && tzShort(deviceTz) !== tzShort(p.tz) && (
-                <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-                  Times are in {tzShort(p.tz)}, the time zone on your Outlly profile. This device is on {tzShort(deviceTz)}.
-                </p>
-              )}
-
-              <p className={cn("flex items-start gap-2 px-1 text-[13px] leading-snug", check.line ? "text-[hsl(0_72%_42%)] dark:text-destructive" : "text-muted-foreground")} role="status" aria-live="polite">
-                {check.busy ? (
-                  <>
-                    <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Checking that time for {sending.length === 1 ? PLATFORM_META[sending[0].platform].name : "each place"}
-                  </>
-                ) : check.line ? (
-                  <>
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {check.line}
-                  </>
-                ) : check.ok ? (
-                  <>
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" /> That time works for every place it&apos;s going.
-                  </>
-                ) : null}
-              </p>
-
-              {best && slots.length === 0 && (
-                <p className="flex items-start gap-2 rounded-[20px] px-4 py-3 text-xs leading-relaxed text-muted-foreground hairline">
-                  <Flame className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">{bestTimesWaitLine(best)}</span>
-                </p>
-              )}
-
-              {best && slots.length > 0 && (
-                <section aria-labelledby="best-times" className="rounded-[24px] p-4 hairline">
-                  <h3 id="best-times" className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                    <Flame className="h-4 w-4 text-accent" aria-hidden="true" /> Best times to post
-                    <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">From your posts</span>
-                  </h3>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {slots.map((s) => {
-                      const on = Math.abs(new Date(s.at).getTime() - p.when.getTime()) < 60_000;
-                      return (
-                        <button key={s.at} type="button" aria-pressed={on} onClick={() => p.onWhen(new Date(s.at))} className={cn("h-11 rounded-full px-4 text-sm font-semibold tabular-nums outline-none transition-[background-color,color] duration-200 focus-visible:ring-2 focus-visible:ring-ring hairline", ease, on ? "bg-foreground text-background" : "[@media(hover:hover)]:hover:bg-secondary/70")}>
-                          {s.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{best.reason}</p>
-                </section>
-              )}
-            </motion.section>
-          )}
-
-          <section aria-labelledby="launch-confirm" className="rounded-[24px] p-4 hairline sm:p-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <h3 id="launch-confirm" className="text-sm font-semibold">
-                {lead}:
-              </h3>
-              {rows.length > 0 && (
-                <p className={cn("flex items-center gap-1.5 text-[13px] font-medium tabular-nums", sending.length === rows.length ? "text-success-ink" : "text-muted-foreground")} role="status" aria-live="polite">
-                  {sending.length === rows.length && <CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />}
-                  {readinessLine(rows)}
-                </p>
-              )}
+        <div className="b-5 flex min-w-0 flex-col gap-4 lg:gap-5">
+          <section data-testid="bento-launch-when" aria-labelledby="launch-when-h" className="glass bento-card">
+            <h3 id="launch-when-h" className="bento-title">
+              When should this go live?
+            </h3>
+            <div role="radiogroup" aria-labelledby="launch-when-h" className="mt-3 grid grid-cols-2 gap-2">
+              {MODES.map((m) => {
+                const on = p.mode === m;
+                return (
+                  <button
+                    key={m}
+                    ref={(el) => {
+                      radios.current[m] = el;
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    aria-describedby={`launch-mode-${m}-note`}
+                    tabIndex={on ? 0 : -1}
+                    disabled={p.busy}
+                    onClick={() => pickMode(m, true)}
+                    onKeyDown={(e) => onRadioKey(e, m)}
+                    className={cn(
+                      "flex min-h-11 min-w-0 flex-col items-start gap-1.5 rounded-2xl p-3 text-left outline-none transition-[background-color,box-shadow] duration-200 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-60 sm:p-3.5",
+                      ease,
+                      on ? "bg-[hsl(var(--lime)/0.12)] shadow-[inset_0_0_0_2px_hsl(var(--lime))]" : "bg-secondary/40 hairline [@media(hover:hover)]:hover:bg-secondary/70",
+                    )}
+                  >
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span className={cn("grid h-8 w-8 place-items-center rounded-full", on ? "lime-bg" : "bg-secondary text-muted-foreground")} aria-hidden="true">
+                        {m === "now" ? <Send className="h-4 w-4" /> : <CalendarClock className="h-4 w-4" />}
+                      </span>
+                      {on && <CircleCheck className="h-5 w-5 text-primary" aria-hidden="true" />}
+                    </span>
+                    <span className="text-[15px] font-semibold leading-tight">{m === "now" ? "Publish now" : "Schedule for later"}</span>
+                    <span id={`launch-mode-${m}-note`} className="text-[13px] leading-snug text-muted-foreground">
+                      {MODE_NOTE[m]}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            {rows.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">Nothing is switched on. Pick at least one place in Everywhere.</p>
-            ) : (
-              <ul className="mt-3 space-y-2.5">
-                {rows.map((r) => (
-                  <li key={r.platform} className="flex flex-wrap items-start gap-x-3 gap-y-2">
-                    <PlatformOrb platform={r.platform} size={28} className={cn(!r.sending && "opacity-60")} />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
-                        <span className="font-semibold">{PLATFORM_META[r.platform].name}</span>
-                        {r.handle && <span className="min-w-0 truncate text-muted-foreground">{r.handle}</span>}
-                        {r.practice && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice account</span>}
+
+            {p.mode === "schedule" && (
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={T.nav} role="group" aria-label="Pick a time" className="mt-4 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setPicking(true)}
+                  className={cn("flex min-h-11 w-full items-center gap-3 rounded-2xl bg-secondary/50 p-3 text-left outline-none transition-[background-color] duration-200 focus-visible:ring-2 focus-visible:ring-ring hairline [@media(hover:hover)]:hover:bg-secondary", ease)}
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-warning/15 text-warning-ink">
+                    <CalendarDays className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs text-muted-foreground">Goes live</span>
+                    <span className="block text-base font-semibold tabular-nums">
+                      {fmt(p.when, p.tz, { weekday: "long", month: "short", day: "numeric" })}, {fmt(p.when, p.tz, { hour: "numeric", minute: "2-digit" })}{" "}
+                      <span className="text-sm font-normal text-muted-foreground">{tzShort(p.tz)}</span>
+                    </span>
+                  </span>
+                  <span className="text-sm font-medium text-muted-foreground">Change</span>
+                </button>
+
+                <NextSlotButton onPick={p.onQueuePick ?? p.onWhen} value={p.when} exclude={p.postId} />
+
+                {deviceTz && deviceTz !== p.tz && tzShort(deviceTz) !== tzShort(p.tz) && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Times are in {tzShort(p.tz)}, the time zone on your Outlly profile. This device is on {tzShort(deviceTz)}.
+                  </p>
+                )}
+
+                <p className={cn("flex items-start gap-2 text-[13px] leading-snug", check.line ? BAD : "text-muted-foreground")} role="status" aria-live="polite">
+                  {check.busy ? (
+                    <>
+                      <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Checking that time for {sending.length === 1 ? PLATFORM_META[sending[0].platform].name : "each place"}
+                    </>
+                  ) : check.line ? (
+                    <>
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {check.line}
+                    </>
+                  ) : check.ok ? (
+                    <>
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" /> That time works for every place it&apos;s going.
+                    </>
+                  ) : null}
+                </p>
+
+                {best && slots.length === 0 && (
+                  <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                    <Flame className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">{bestTimesWaitLine(best)}</span>
+                  </p>
+                )}
+
+                {best && slots.length > 0 && (
+                  <div role="group" aria-labelledby="best-times" className="border-t border-border/60 pt-3">
+                    <h4 id="best-times" className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                      <Flame className="h-4 w-4 text-accent" aria-hidden="true" /> Best times to post
+                      <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">From your posts</span>
+                    </h4>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {slots.map((s) => {
+                        const on = Math.abs(new Date(s.at).getTime() - p.when.getTime()) < 60_000;
+                        return (
+                          <button key={s.at} type="button" aria-pressed={on} onClick={() => p.onWhen(new Date(s.at))} className={cn("h-11 rounded-full px-4 text-sm font-semibold tabular-nums outline-none transition-[background-color,color] duration-200 focus-visible:ring-2 focus-visible:ring-ring hairline", ease, on ? "bg-foreground text-background" : "[@media(hover:hover)]:hover:bg-secondary/70")}>
+                            {s.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">{best.reason}</p>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </section>
+          <CoverPicker targets={targets} coverUrl={p.coverUrl} ensurePost={p.ensurePost} onChange={p.onCover} />
+          <MusicNote platforms={targets} onReplace={p.onReplaceVideo} />
+        </div>
+
+        <section data-testid="bento-launch-destinations" aria-labelledby="launch-confirm" className="glass bento-card b-12">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h3 id="launch-confirm" className="bento-title">
+              {lead}
+            </h3>
+            {rows.length > 0 && (
+              <p className={cn("flex items-center gap-1.5 text-[13px] font-medium tabular-nums", sending.length === rows.length ? "text-success-ink" : "text-muted-foreground")} role="status" aria-live="polite">
+                {sending.length === rows.length && <CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+                {readinessLine(rows)}
+              </p>
+            )}
+          </div>
+          {rows.length === 0 ? (
+            <p className="mt-2 text-sm text-muted-foreground">Nothing is switched on. Pick at least one place in Everywhere.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-border/60" aria-label="Destinations">
+              {rows.map((r) => {
+                const d = diffs.find((x) => x.platform === r.platform);
+                const look = KIND_LOOK[r.kind];
+                return (
+                  <li key={r.platform} data-testid="launch-row" data-kind={r.kind} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-1 last:pb-0">
+                    <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
+                      <PlatformOrb platform={r.platform} size={32} className={cn("mt-0.5", !r.sending && "opacity-70")} />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
+                          <span className="font-semibold">{PLATFORM_META[r.platform].name}</span>
+                          <span className="min-w-0 truncate text-muted-foreground">{r.handle ?? "Not connected"}</span>
+                          {r.practice && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice account</span>}
+                        </p>
+                        <p className="text-[13px] tabular-nums text-muted-foreground">
+                          {PLATFORM_META[r.platform].format}
+                          {d && <> · {d.hashtags === 0 ? "No hashtags" : d.hashtags === 1 ? "1 hashtag" : `${d.hashtags} hashtags`}</>}
+                        </p>
+                        {d && (
+                          <p className="truncate text-[13px] text-foreground/90" title={d.firstLine || undefined}>
+                            <span className="sr-only">First line: </span>
+                            {d.firstLine || <span className="text-muted-foreground">No words yet</span>}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0 basis-60 pl-11 sm:flex-1 sm:pl-0">
+                      <p className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold", look.tone)}>
+                        <look.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {ROW_KIND_LABEL[r.kind]}
                       </p>
-                      {r.sending ? (
-                        <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                          <Check className="h-3.5 w-3.5 text-success-ink" aria-hidden="true" /> {p.mode === "now" ? "Goes out when you publish" : "Goes out at that time"}
-                        </p>
-                      ) : (
-                        <p className="mt-0.5 flex items-start gap-1.5 text-[13px] text-[hsl(0_72%_42%)] dark:text-destructive">
-                          <X className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Not sending. {r.reason}
-                        </p>
-                      )}
-                      {r.warnings.map((w) => (
-                        <p key={w} className="mt-0.5 flex items-start gap-1.5 text-[13px] text-warning-ink">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {w}
+                      <p className={cn("mt-1 text-[13px] leading-snug", r.sending ? "text-muted-foreground" : "text-foreground/90")}>
+                        {r.sending ? (p.mode === "now" ? "Approved. Goes out when you publish." : "Approved. Goes out at that time.") : <>Not sending. {r.reason}</>}
+                      </p>
+                      {r.warnings.map((wn) => (
+                        <p key={wn} className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {wn}
                         </p>
                       ))}
                     </div>
                     {!r.sending && (
-                      <div className="flex w-full flex-wrap gap-1.5 pl-[40px] sm:w-auto sm:pl-0">
+                      <div className="flex w-full flex-wrap gap-1.5 pl-11 sm:ml-auto sm:w-auto sm:pl-0">
                         {r.fix && <FixButton fix={r.fix} name={PLATFORM_META[r.platform].name} disabled={p.busy || ((r.fix === "connect" || r.fix === "reconnect") && !online)} onClick={() => (r.fix === "connect" || r.fix === "reconnect" ? p.onConnect(r.platform) : r.fix === "video" ? p.onReplaceVideo() : p.onFix(r.platform))} />}
                         <Button variant="ghost" size="sm" className="min-h-11" onClick={() => p.onLeaveOut(r.platform)} disabled={p.busy}>
                           Leave it out <span className="sr-only">{PLATFORM_META[r.platform].name}</span>
@@ -402,23 +508,19 @@ export function LaunchPanel(p: Props) {
                       </div>
                     )}
                   </li>
-                ))}
-              </ul>
-            )}
-            {sending.length > 1 && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{MULTI_LINE}</p>}
-            {!online && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{OFFLINE_SEND}</p>}
-            {p.error && (
-              <p role="alert" className="mt-3 text-sm text-[hsl(0_72%_42%)] dark:text-destructive">
-                {p.error}
-              </p>
-            )}
-          </section>
-        </div>
-
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-6">
-          <CoverPicker targets={targets} coverUrl={p.coverUrl} ensurePost={p.ensurePost} onChange={p.onCover} />
-          <MusicNote platforms={targets} onReplace={p.onReplaceVideo} />
-        </div>
+                );
+              })}
+            </ul>
+          )}
+          {sending.length > 1 && <p className="mt-3 border-t border-border/60 pt-3 text-[13px] leading-relaxed text-muted-foreground">{MULTI_LINE}</p>}
+          {!online && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{OFFLINE_SEND}</p>}
+          {p.error && (
+            <p role="alert" className={cn("mt-3 text-sm", BAD)}>
+              {p.error}
+            </p>
+          )}
+        </section>
+        {p.forecast}
       </div>
 
       <Sheet open={picking} onOpenChange={setPicking} title="When should this go live?" description={`Times are in ${tzShort(p.tz)}.${peaks.length ? " Dots mark your best times to post." : ""}`} side="center">

@@ -2,13 +2,17 @@ import type { UploadState } from "../types";
 
 /** R1364: what Step 1's upload card shows, read off the real upload state only. Pure, so the rules are tested. */
 
-/** Empty: the drop zone is the whole card. With a video: the drop zone beside the file, two columns where there is room. */
-export type CardLayout = "drop" | "split";
-export const cardLayout = (hasMedia: boolean): CardLayout => (hasMedia ? "split" : "drop");
+/**
+ * R1484: one container, one view at a time. Empty: the drop zone is the whole card. With a video: the same card is
+ * the picked file (preview and progress), and a drop on the page replaces it. Never the drop zone and the file together.
+ */
+export type CardLayout = "drop" | "file";
+export const cardLayout = (hasMedia: boolean): CardLayout => (hasMedia ? "file" : "drop");
 
 /**
- * What a drop or a pick does. "pick" starts the first upload (several go to the batch planner); "replace" asks
- * before swapping the video; "locked" while bytes are moving, the same rule as the Replace button (paused may replace).
+ * What a drop or a pick does. "pick" starts the first upload (several go to the batch planner) through the drop zone;
+ * with a video in, the file card takes the drop: "replace" asks before swapping the video; "locked" while bytes are
+ * moving, the same rule as the Replace button (paused may replace).
  */
 export type ZoneMode = "pick" | "replace" | "locked";
 export function zoneMode(hasMedia: boolean, upload: UploadState["kind"]): ZoneMode {

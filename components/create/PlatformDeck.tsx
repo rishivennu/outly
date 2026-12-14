@@ -1,12 +1,12 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import * as Switch from "@radix-ui/react-switch";
-import { AlertCircle, Check, ChevronDown, CircleAlert, ImageIcon, Link2, MessageSquarePlus, Pencil, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, CircleAlert, CircleCheck, CircleMinus, Clock, ImageIcon, Link2, MessageSquarePlus, Pencil, RefreshCw, RotateCcw, Sparkles, Unplug, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Counter, Input, Label, Textarea } from "@/components/ui/field";
-import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
+import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { blocking, bodyCount, checksFor, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type CheckField } from "@/lib/client/checks";
 import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
@@ -25,9 +25,10 @@ import { useToast } from "@/components/shared/Toast";
 import type { Proposal, Undo } from "./proposal";
 import type { AccountView, Draft, PlatformCopy } from "./types";
 import { copyKey, type AdaptTone } from "@/lib/ai/adapt-core";
-import { CaptionCards } from "./CaptionCards";
+import { CaptionCards, CARD_ICON, CARD_LABEL, cardKind, type CardKind } from "./CaptionCards";
 import { APPROVE, REVIEW_LABEL, reviewKind } from "./review-state";
-import { ease } from "@/lib/motion/tokens";
+import { ease, T } from "@/lib/motion/tokens";
+import { hasOptions, optionLabels, optionProblems } from "@/lib/target-options";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 
 interface Props {
@@ -71,17 +72,9 @@ interface Props {
   onStopWriting?: () => void;
 }
 
-const SURFACE: Record<Platform, string> = {
-  instagram: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(330_85%_62%/0.12),transparent_60%)]",
-  youtube: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(0_88%_60%/0.12),transparent_60%)]",
-  x: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(var(--foreground)/0.05),transparent_60%)]",
-  tiktok: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(178_85%_45%/0.10),transparent_60%)]",
-  threads: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(var(--foreground)/0.05),transparent_60%)]",
-  facebook: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(214_89%_55%/0.11),transparent_60%)]",
-  linkedin: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(201_100%_40%/0.11),transparent_60%)]",
-  bluesky: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(211_100%_50%/0.11),transparent_60%)]",
-  telegram: "bg-[radial-gradient(120%_80%_at_0%_0%,hsl(200_80%_50%/0.11),transparent_60%)]",
-};
+/** R1484: one publish switch look for the platform cards and the editor. */
+const SWITCH = "relative h-7 w-12 shrink-0 rounded-full bg-secondary transition-colors duration-press hairline motion-reduce:transition-none data-[state=checked]:bg-lime data-[state=checked]:shadow-[0_0_0_1px_hsl(var(--lime)/0.5)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+const THUMB = "block h-5 w-5 translate-x-1 rounded-full bg-muted-foreground shadow transition-transform duration-press motion-reduce:transition-none data-[state=checked]:translate-x-6 data-[state=checked]:bg-[hsl(var(--lime-foreground))]";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
 const fieldDom = (id: string, k: FieldKey) => `${id}-${k}`;
@@ -124,6 +117,8 @@ export function PlatformDeck(p: Props) {
   const mainId = useId();
   const cards = useRef<Partial<Record<Platform, HTMLButtonElement | null>>>({});
   const toast = useToast();
+  const [groups, setGroups] = useState<Partial<Record<string, boolean>>>({});
+  const onGroup = (pl: Platform, k: GroupKey, v: boolean) => setGroups((g) => ({ ...g, [`${pl}:${k}`]: v }));
   const latest = useRef(p.drafts);
   latest.current = p.drafts;
   /** R1480: every place switched on and connected. While Pip still writes one, the button waits, so nothing is written twice. */
@@ -177,6 +172,7 @@ export function PlatformDeck(p: Props) {
   const editOne = (pl: Platform) => {
     setActive(pl);
     setShut(false);
+    onGroup(pl, "caption", true);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const panel = document.getElementById(`panel-${pl}`);
@@ -196,38 +192,39 @@ export function PlatformDeck(p: Props) {
     cards.current[pl]?.focus();
   };
 
-  /* 1182: one editor for the picked connected account. Under 640px it opens right under its card; wider, under the cards. */
+  /* 1182: one editor for the picked connected account. R1484: editor and live preview are two bento cards, side by
+     side (7 + 5 of 12) from 940px of the step's own width, stacked under it. */
   const editor = linked.length ? (
       <motion.div
         key={active}
         role="region"
         id={`panel-${active}`}
         aria-labelledby={`tab-${active}`}
+        data-testid="bento-editor"
         initial={reduce ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: ease("out") }}
-        className="glass relative overflow-hidden rounded-[32px] p-4 sm:p-6"
+        transition={T.card}
+        className="bento-grid scroll-mt-24"
       >
-        <span className={cn("pointer-events-none absolute inset-0", SURFACE[active])} aria-hidden="true" />
-        <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_clamp(260px,36%,380px)] lg:items-start lg:gap-8">
-          <div className="min-w-0 lg:order-2">
-            <PlatformPreview platform={active} draft={look.draft} media={p.media} account={p.accounts[active]} writing={p.writing.includes(active)} previewOnly={previewOnly ? previewNote(active, look.source) : undefined} />
-          </div>
-          <div className="min-w-0 lg:order-1">
-            <PlatformStage
-              {...p}
-              platform={active}
-              checks={status[active].checks}
-              onReviewed={() => markReviewed(active)}
-            />
-          </div>
+        <div className="glass bento-card b-7" data-testid="bento-editor-form">
+          <PlatformStage
+            {...p}
+            platform={active}
+            checks={status[active].checks}
+            onReviewed={() => markReviewed(active)}
+            groups={groups}
+            onGroup={onGroup}
+          />
+        </div>
+        <div className="eb-prev b-5" data-testid="bento-preview">
+          <PlatformPreview platform={active} draft={look.draft} media={p.media} account={p.accounts[active]} writing={p.writing.includes(active)} previewOnly={previewOnly ? previewNote(active, look.source) : undefined} />
         </div>
       </motion.div>
   ) : null;
 
   return (
-    <div className="w-full min-w-0">
-      <header className="mb-6">
+    <div className="bento w-full min-w-0" data-testid="everywhere-bento">
+      <header className="mb-5">
         <p className="eyebrow mb-2">03 · Everywhere</p>
         <h2 className="display text-[clamp(1.9rem,3.6vw,2.8rem)]">
           Now let&apos;s make it <span className="energy-text">fit everywhere.</span>
@@ -245,9 +242,10 @@ export function PlatformDeck(p: Props) {
         )}
       </header>
 
-      <section aria-labelledby={`${mainId}-dest`} className="mb-6">
+      <div className="bento-grid">
+      <section aria-labelledby={`${mainId}-dest`} data-testid="bento-platforms" className="glass bento-card">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h3 id={`${mainId}-dest`} className="text-base font-semibold">Your platforms</h3>
+          <h3 id={`${mainId}-dest`} className="bento-title">Your platforms</h3>
           <p className="tabular-nums text-[13px] text-muted-foreground">{linked.length === 0 ? "None yet" : enabled.length === 0 ? "Pick at least one" : `${enabled.length} selected`}</p>
         </div>
         {linked.length === 0 ? (
@@ -255,9 +253,10 @@ export function PlatformDeck(p: Props) {
             No accounts connected yet, so there is nowhere to send this post. Connect one under Connect more platforms; your draft and its copy stay as they are.
           </p>
         ) : (
-          /* R1198: a compact horizontal switcher. Selecting a card picks the one platform you edit (a second tap folds
-             it); the checkbox under it decides if it is sent. Siblings, never nested. Only connected accounts get a card. */
-          <div role="group" aria-label="Destinations" onKeyDown={onCardKeys} className="-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain px-1 pb-2 [scrollbar-width:thin]">
+          /* R1198: selecting a card picks the one platform you edit (a second tap folds it); the switch under it decides
+             if it is sent. Siblings, never nested. Only connected accounts get a card. R1484: a row that scrolls sideways
+             under 700px of the step's width, an even grid of same height cards from there (globals.css R1484b). */
+          <div role="group" aria-label="Destinations" onKeyDown={onCardKeys} className="eb-cards">
             {linked.map((pl) => {
               const s = status[pl];
               const on = active === pl;
@@ -267,86 +266,97 @@ export function PlatformDeck(p: Props) {
               const connected = acct?.status === "connected";
               const who = acct ? `${fmtHandle(acct.username)}${acct.mock ? " (practice)" : ""}` : "No account yet";
               const choice = connected && acct ? p.options?.[pl] : undefined;
+              // Two separate facts: where its caption stands (approval) and whether it goes out (publishing).
+              const kind = cardKind({ busy: p.writing.includes(pl), proposal: !!p.proposals[pl], draft: d });
+              const KindIcon = CARD_ICON[kind];
+              const send = sendState(d.enabled, !!d.reviewed, s.blocked);
               return (
-                <Fragment key={pl}>
-                  <div
-                    className={cn(
-                      "relative flex w-[min(80vw,236px)] shrink-0 snap-start flex-col rounded-3xl border transition-[background-color,border-color,box-shadow] duration-nav ease-out motion-reduce:transition-none",
-                      on ? "border-foreground/35 bg-card shadow-[0_18px_50px_-30px_var(--halo)]" : "border-border/70 bg-secondary/30",
-                    )}
-                    style={{ ["--halo" as string]: PLATFORM_HALO[pl] }}
+                <div
+                  key={pl}
+                  data-testid={`platform-card-${pl}`}
+                  data-selected={d.enabled ? "true" : "false"}
+                  className={cn(
+                    "relative flex min-w-0 flex-col rounded-2xl border transition-[background-color,border-color] duration-nav ease-out motion-reduce:transition-none",
+                    open ? "border-foreground/35" : "border-border/60",
+                    d.enabled ? "bg-lime/[0.05] shadow-[inset_3px_0_0_hsl(var(--lime))]" : "bg-secondary/20",
+                  )}
+                >
+                  <button
+                    type="button"
+                    id={`tab-${pl}`}
+                    data-card="1"
+                    ref={(el) => {
+                      cards.current[pl] = el;
+                    }}
+                    tabIndex={on ? 0 : -1}
+                    aria-expanded={open}
+                    aria-controls={open ? `panel-${pl}` : undefined}
+                    aria-label={`Edit ${PLATFORM_META[pl].name}. ${who}. ${CARD_LABEL[kind]}. ${send.label}.`}
+                    onClick={() => (on ? setShut((v) => !v) : (setActive(pl), setShut(false)))}
+                    className={cn("relative flex min-w-0 flex-1 items-start gap-2.5 rounded-t-2xl p-3 pr-9 text-left transition-[background-color] duration-hover ease-out motion-reduce:transition-none", open && "pr-[76px]", FOCUS, !on && "[@media(hover:hover)]:hover:bg-secondary/40")}
                   >
-                    <button
-                      type="button"
-                      id={`tab-${pl}`}
-                      data-card="1"
-                      ref={(el) => {
-                        cards.current[pl] = el;
-                      }}
-                      tabIndex={on ? 0 : -1}
-                      aria-expanded={open}
-                      aria-controls={open ? `panel-${pl}` : undefined}
-                      aria-label={`Edit ${PLATFORM_META[pl].name}. ${who}. ${p.writing.includes(pl) && d.enabled ? "Writing" : s.label}.`}
-                      onClick={() => (on ? setShut((v) => !v) : (setActive(pl), setShut(false)))}
-                      className={cn("relative flex min-h-[64px] min-w-0 items-center gap-2.5 rounded-t-3xl p-3 pr-9 text-left", open && "pr-[76px]", " transition-[background-color] duration-hover ease-out motion-reduce:transition-none", FOCUS, !on && "[@media(hover:hover)]:hover:bg-secondary/60")}
-                    >
-                      <PlatformOrb platform={pl} size={30} />
-                      <span className="min-w-0 flex-1" aria-hidden="true">
-                        <span className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold">
-                          <span className="truncate">{PLATFORM_META[pl].name}</span>
-                          <span className="shrink-0 text-[13px] font-normal text-muted-foreground">{PLATFORM_META[pl].format}</span>
-                        </span>
-                        <span className="block truncate text-[13px] text-muted-foreground" title={who}>{who}</span>
-                        <span className={cn("block truncate text-xs", s.tone === "done" ? "text-success-ink" : s.tone === "warn" ? "text-warning-ink" : "text-muted-foreground")}>
-                          {p.writing.includes(pl) && d.enabled ? "Writing" : s.label}
-                        </span>
+                    <PlatformOrb platform={pl} size={32} className={d.enabled ? undefined : "opacity-70"} />
+                    <span className="min-w-0 flex-1" aria-hidden="true">
+                      <span className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold">
+                        <span className="truncate">{PLATFORM_META[pl].name}</span>
+                        <span className="shrink-0 text-[13px] font-normal text-muted-foreground">{PLATFORM_META[pl].format}</span>
                       </span>
-                      {open && <span className="absolute right-3 top-3 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background" aria-hidden="true">Editing</span>}
-                      <ChevronDown className={cn("absolute bottom-3.5 right-3 h-4 w-4 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
-                    </button>
-                    <div className="flex min-h-11 items-center justify-between gap-2 border-t border-border/60 pl-3.5 pr-1.5">
-                      <label htmlFor={`send-${pl}`} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-[13px] font-semibold">
-                        <input
-                          id={`send-${pl}`}
-                          type="checkbox"
-                          checked={d.enabled}
-                          onChange={(e) => p.onDraft(pl, { enabled: e.target.checked })}
-                          className={cn("h-5 w-5 shrink-0 cursor-pointer accent-lime", FOCUS)}
-                        />
-                        <span className={d.enabled ? "text-foreground" : "text-muted-foreground"}>
-                          {d.enabled ? "Sending" : "Not sending"} <span className="sr-only">to {PLATFORM_META[pl].name}</span>
-                        </span>
-                      </label>
-                      {/* 1162: several accounts on this platform: which one. A native select, so it works the same on a phone. */}
-                      {choice && acct && (
-                        <span className="relative flex h-11 max-w-[46%] shrink-0 items-center">
-                          <select
-                            aria-label={`Which ${PLATFORM_META[pl].name} account`}
-                            value={acct.id}
-                            onChange={(e) => p.onDraft(pl, { accountId: e.target.value })}
-                            className={cn("h-9 touch:h-11 w-full cursor-pointer appearance-none truncate rounded-full bg-secondary pl-3 pr-7 text-[13px] font-semibold text-foreground hairline", FOCUS, "[@media(hover:hover)]:hover:bg-secondary/70")}
-                          >
-                            {choice.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {fmtHandle(a.username)}{a.mock ? " (practice)" : ""}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                        </span>
-                      )}
-                    </div>
+                      <span className="block truncate text-[13px] text-muted-foreground" title={who}>{who}</span>
+                      <span className={cn("mt-1.5 flex min-w-0 items-center gap-1.5 text-xs font-medium", KIND_INK[kind])}>
+                        <KindIcon className={cn("h-3.5 w-3.5 shrink-0", kind === "writing" && "motion-safe:animate-pulse")} />
+                        <span className="truncate">{CARD_LABEL[kind]}</span>
+                      </span>
+                      <span className={cn("mt-0.5 flex min-w-0 items-center gap-1.5 text-xs font-medium", send.ink)}>
+                        <send.Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{send.label}</span>
+                      </span>
+                    </span>
+                    {open && <span className="absolute right-3 top-3 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background" aria-hidden="true">Editing</span>}
+                    <ChevronDown className={cn("absolute bottom-3.5 right-3 h-4 w-4 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
+                  </button>
+                  <div className="flex min-h-11 items-center justify-between gap-2 border-t border-border/60 pl-3 pr-1.5">
+                    <label htmlFor={`send-${pl}`} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-[13px] font-semibold">
+                      <Switch.Root id={`send-${pl}`} checked={d.enabled} onCheckedChange={(v) => p.onDraft(pl, { enabled: v })} className={SWITCH}>
+                        <Switch.Thumb className={THUMB} />
+                      </Switch.Root>
+                      <span className={d.enabled ? "text-foreground" : "text-muted-foreground"}>
+                        Publish <span className="sr-only">to {PLATFORM_META[pl].name}</span>
+                      </span>
+                    </label>
+                    {/* 1162: several accounts on this platform: which one. A native select, so it works the same on a phone. */}
+                    {choice && acct && (
+                      <span className="relative flex h-11 max-w-[52%] shrink-0 items-center">
+                        <select
+                          aria-label={`Which ${PLATFORM_META[pl].name} account`}
+                          value={acct.id}
+                          onChange={(e) => p.onDraft(pl, { accountId: e.target.value })}
+                          className={cn("h-9 touch:h-11 w-full cursor-pointer appearance-none truncate rounded-full bg-secondary pl-3 pr-7 text-[13px] font-semibold text-foreground hairline", FOCUS, "[@media(hover:hover)]:hover:bg-secondary/70")}
+                        >
+                          {choice.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {fmtHandle(a.username)}{a.mock ? " (practice)" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      </span>
+                    )}
                   </div>
-                </Fragment>
+                </div>
               );
             })}
           </div>
         )}
-        {off.length > 0 && (
-          <button type="button" onClick={toOff} className={cn("mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[13px] font-semibold text-muted-foreground underline-offset-4 transition-[color] duration-hover ease-out motion-reduce:transition-none [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline", FOCUS)}>
-            <Link2 className="h-4 w-4" aria-hidden="true" /> Connect more platforms
-          </button>
-        )}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            {enabled.length === 0 ? "Pick at least one place to send it." : ready ? "All set. Nothing goes out until you publish." : pendingLine(pending, linked)}
+          </p>
+          {off.length > 0 && (
+            <button type="button" onClick={toOff} className={cn("inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[13px] font-semibold text-muted-foreground underline-offset-4 transition-[color] duration-hover ease-out motion-reduce:transition-none [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline", FOCUS)}>
+              <Link2 className="h-4 w-4" aria-hidden="true" /> Connect more platforms
+            </button>
+          )}
+        </div>
       </section>
 
       {linked.length > 0 && (
@@ -369,35 +379,37 @@ export function PlatformDeck(p: Props) {
 
       {!shut && editor}
 
-      <p className="mt-4 text-sm text-muted-foreground" aria-live="polite">
-        {enabled.length === 0 ? "Pick at least one place to send it." : ready ? "All set. Nothing goes out until you publish." : pendingLine(pending, linked)}
-      </p>
-
       {/* 1182: places with no live account are one compact row each: what it is, that it is not connected, and Connect.
-          No card, no empty preview. A place still switched on from an older draft can be left out right here. */}
+          No card, no empty preview, muted so it never reads as a destination. A place still switched on from an older
+          draft can be left out right here. Connect only ever runs on a tap. */}
       {off.length > 0 && (
-        <section ref={offRef} aria-labelledby={`${mainId}-off`} className="mt-8 scroll-mt-24">
+        <section ref={offRef} aria-labelledby={`${mainId}-off`} data-testid="bento-connect" className="glass bento-card scroll-mt-24">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h3 id={`${mainId}-off`} className="text-base font-semibold">Connect more platforms</h3>
+            <h3 id={`${mainId}-off`} className="bento-title">Connect more platforms</h3>
             <p className="text-[13px] text-muted-foreground">Preview only until you connect. Nothing is sent there.</p>
           </div>
-          <ul className="grid gap-2 md:grid-cols-2">
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2">
             {off.map((pl) => {
               const d = p.drafts[pl];
               const acct = p.accounts[pl];
               const name = PLATFORM_META[pl].name;
               const format = PLATFORM_META[pl].format;
               return (
-                <li key={pl} className="flex min-h-16 max-h-[76px] min-w-0 items-center gap-3 rounded-2xl border border-border/60 bg-secondary/20 py-2 pl-3 pr-1.5">
-                  <PlatformOrb platform={pl} size={36} />
+                <li key={pl} data-testid={`connect-row-${pl}`} className="flex min-h-16 max-h-[76px] min-w-0 items-center gap-3 rounded-2xl border border-border/60 bg-secondary/20 py-2 pl-3 pr-1.5">
+                  <span className="shrink-0 opacity-60">
+                    <PlatformOrb platform={pl} size={36} />
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">
                       {name}
                       {format && <span className="font-normal text-muted-foreground"> · {format}</span>}
                     </span>
-                    <span className={cn("block truncate text-[13px]", d.enabled ? "text-warning-ink" : "text-muted-foreground")}>
-                      {acct ? "Needs a reconnect" : "Not connected"}
-                      {d.enabled ? ", still switched on" : ""}
+                    <span className={cn("flex min-w-0 items-center gap-1.5 text-[13px]", d.enabled ? "text-warning-ink" : "text-muted-foreground")}>
+                      <Unplug className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {acct ? "Needs a reconnect" : "Not connected"}
+                        {d.enabled ? ", still switched on" : ""}
+                      </span>
                     </span>
                   </span>
                   {d.enabled && (
@@ -414,9 +426,27 @@ export function PlatformDeck(p: Props) {
           </ul>
         </section>
       )}
+      </div>
     </div>
   );
 }
+
+/** R1484: whether a place goes out, said in words with its own icon. Approval is the caption card's fact, not this one. */
+function sendState(enabled: boolean, reviewed: boolean, blocked: boolean): { label: string; Icon: LucideIcon; ink: string } {
+  if (!enabled) return { label: "Not selected", Icon: CircleMinus, ink: "text-muted-foreground" };
+  if (blocked) return { label: "Needs a fix", Icon: AlertCircle, ink: "text-warning-ink" };
+  if (!reviewed) return { label: "Approval required", Icon: Clock, ink: "text-warning-ink" };
+  return { label: "Ready to publish", Icon: CircleCheck, ink: "text-success-ink" };
+}
+
+const KIND_INK: Record<CardKind, string> = {
+  writing: "text-muted-foreground",
+  proposal: "text-accent",
+  empty: "text-muted-foreground",
+  "needs-review": "text-warning-ink",
+  edited: "text-foreground",
+  approved: "text-success-ink",
+};
 
 /**
  * R1206: the one caption the creator wrote on Your caption, folded by default and read-only here. It can be viewed,
@@ -539,7 +569,18 @@ function FieldChecks({ checks, field, id }: { checks: DeckCheck[]; field: CheckF
   );
 }
 
-type StageProps = Props & { platform: Platform; checks: DeckCheck[]; onReviewed: () => void };
+type GroupKey = "caption" | "tags" | "comment" | "cover" | "options";
+type StageProps = Props & {
+  platform: Platform;
+  checks: DeckCheck[];
+  onReviewed: () => void;
+  /** R1484: which editor groups the creator opened or closed, per platform, kept while they stay on the step. */
+  groups: Partial<Record<string, boolean>>;
+  onGroup: (pl: Platform, k: GroupKey, open: boolean) => void;
+};
+
+/** The field a suggestion or a check points at lives in this group, so that group opens to show it. */
+const GROUP_OF: Record<FieldKey, GroupKey> = { title: "caption", caption: "caption", description: "caption", hashtags: "tags", firstComment: "comment" };
 
 function PlatformStage(p: StageProps) {
   const pl = p.platform;
@@ -556,10 +597,22 @@ function PlatformStage(p: StageProps) {
   // Not connected and not switched on: only the preview and a way to connect. No fields, no review, nothing to send.
   const previewOnly = !connected && !d.enabled;
   const [flash, setFlash] = useState(false);
-  const [fcOpen, setFcOpen] = useState(!!d.firstComment.trim());
   const { threadChains } = useFeatures();
   const has = (field: CheckField) => p.checks.some((c) => c.field === field && c.level !== "ok");
   const bad = (field: CheckField) => p.checks.some((c) => c.field === field && c.level === "error");
+  const thread = threadChains && supportsThread(pl);
+  const options = hasOptions(pl);
+
+  // The caption is open from the start; the rest opens by itself only when it holds words or something to fix.
+  const opened: Record<GroupKey, boolean> = {
+    caption: true,
+    tags: has("hashtags"),
+    comment: !!d.firstComment.trim() || !!d.thread?.length || has("firstComment") || has("thread"),
+    cover: false,
+    options: has("options") || optionProblems(pl, d.options).length > 0,
+  };
+  const isOpen = (k: GroupKey) => p.groups[`${pl}:${k}`] ?? opened[k];
+  const toggle = (k: GroupKey) => p.onGroup(pl, k, !isOpen(k));
 
   useEffect(() => {
     if (!d.reviewed) return;
@@ -572,6 +625,7 @@ function PlatformStage(p: StageProps) {
   const tagCount = countHashtags(d.hashtags);
   const cap = HASHTAG_CAP[pl];
   const general = p.checks.filter((c) => !c.field || c.field === "media" || c.field === "account");
+  const optionWords = options ? optionLabels(pl, d.options, "video") : [];
 
   // R1209: the creator changed Pip's words here; Pip's last version is one tap away.
   const pip = p.adapted?.[pl];
@@ -586,15 +640,15 @@ function PlatformStage(p: StageProps) {
     // An accepted caption is this place's own now, so the main caption leaves it alone.
     if (proposal && typeof proposal.patch[f.body.key] === "string" && proposal.patch[f.body.key] !== d[f.body.key]) set({ custom: true });
     if (!field) return;
-    if (field === "firstComment") setFcOpen(true);
+    p.onGroup(pl, GROUP_OF[field], true);
     requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(fieldDom(id, field))?.focus()));
   };
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <PlatformOrb platform={pl} size={32} />
+          <PlatformOrb platform={pl} size={36} />
           <div className="min-w-0">
             <h3 className="truncate text-lg font-semibold tracking-tight">
               {meta.name} {meta.format}
@@ -612,9 +666,9 @@ function PlatformStage(p: StageProps) {
             checked={d.enabled}
             onCheckedChange={(v) => set({ enabled: v })}
             aria-label={`Send to ${meta.name}`}
-            className={cn("relative h-7 w-12 shrink-0 rounded-full bg-secondary transition-colors duration-press hairline motion-reduce:transition-none data-[state=checked]:bg-lime data-[state=checked]:shadow-[0_0_0_1px_hsl(var(--lime)/0.5)]", FOCUS)}
+            className={SWITCH}
           >
-            <Switch.Thumb className="block h-5 w-5 translate-x-1 rounded-full bg-muted-foreground shadow transition-transform duration-press motion-reduce:transition-none data-[state=checked]:translate-x-6 data-[state=checked]:bg-[hsl(var(--lime-foreground))]" />
+            <Switch.Thumb className={THUMB} />
           </Switch.Root>
         </label>
         )}
@@ -656,9 +710,18 @@ function PlatformStage(p: StageProps) {
         disabled={!d.enabled}
       />
 
-      <fieldset disabled={!d.enabled || busy} className="min-w-0 space-y-5 disabled:opacity-50">
+      <fieldset disabled={!d.enabled || busy} className="min-w-0 disabled:opacity-50">
         <legend className="sr-only">{meta.name} copy</legend>
-
+        {/* R1484: one framed list of groups. The caption is open; the rest fold away so Approve stays close. */}
+        <div className="divide-y divide-border/60 rounded-2xl hairline" data-testid="editor-groups">
+        <Group
+          id={`${id}-g-caption`}
+          title={f.title ? `${f.title.label.replace(" (optional)", "")} and ${f.body.label.toLowerCase()}` : f.body.label}
+          summary={`${bodyLen.toLocaleString()} / ${f.body.limit.toLocaleString()}`}
+          alert={bad("title") || bad("body")}
+          open={isOpen("caption")}
+          onToggle={() => toggle("caption")}
+        >
         {f.title && (
           <div>
             <Label htmlFor={fieldDom(id, "title")}>
@@ -698,7 +761,24 @@ function PlatformStage(p: StageProps) {
           <FieldChecks checks={p.checks} field="body" id={`${id}-body-c`} />
         </div>
 
+        <SnippetBar
+          caption={d[f.body.key]}
+          hashtags={d.hashtags}
+          showTags={f.hashtags}
+          onCaption={(v) => editBody(v)}
+          onTags={(v) => set({ hashtags: v })}
+        />
+        </Group>
+
         {f.hashtags && (
+          <Group
+            id={`${id}-g-tags`}
+            title="Hashtags"
+            summary={`${tagCount}${cap ? `/${cap.max}` : ""} ${tagCount === 1 ? "tag" : "tags"}`}
+            alert={bad("hashtags")}
+            open={isOpen("tags")}
+            onToggle={() => toggle("tags")}
+          >
           <div>
             <Label htmlFor={fieldDom(id, "hashtags")}>
               Hashtags
@@ -725,10 +805,19 @@ function PlatformStage(p: StageProps) {
             </p>
             <FieldChecks checks={p.checks} field="hashtags" id={`${id}-tags-c`} />
           </div>
+          </Group>
         )}
 
-        {f.firstComment &&
-          (fcOpen ? (
+        {(f.firstComment || thread) && (
+          <Group
+            id={`${id}-g-comment`}
+            title={[f.firstComment?.label, thread ? "Thread" : ""].filter(Boolean).join(" and ")}
+            summary={d.firstComment.trim() || d.thread?.length ? "Added" : "None"}
+            alert={bad("firstComment") || bad("thread")}
+            open={isOpen("comment")}
+            onToggle={() => toggle("comment")}
+          >
+          {f.firstComment && (
             <div>
               <Label htmlFor={fieldDom(id, "firstComment")}>
                 {f.firstComment.label} (optional) <Counter value={platformLength(pl, d.firstComment)} max={f.firstComment.limit} />
@@ -747,44 +836,51 @@ function PlatformStage(p: StageProps) {
                 <p id={`${id}-fc-h`} className="text-[13px] text-muted-foreground">{f.firstComment.hint}</p>
                 {f.hashtags && d.hashtags.trim() && (
                   <Button type="button" size="md" variant="subtle" onClick={() => set({ firstComment: [d.firstComment.trim(), d.hashtags.trim()].filter(Boolean).join("\n\n"), hashtags: "" })}>
-                    Move hashtags here
+                    <MessageSquarePlus className="h-4 w-4" aria-hidden="true" /> Move hashtags here
                   </Button>
                 )}
               </div>
             </div>
-          ) : (
-            <Button type="button" variant="ghost" size="md" className="-ml-2" onClick={() => {
-              setFcOpen(true);
-              requestAnimationFrame(() => document.getElementById(fieldDom(id, "firstComment"))?.focus());
-            }}>
-              <MessageSquarePlus className="h-4 w-4" aria-hidden="true" /> Add a {f.firstComment.label.toLowerCase()}
-            </Button>
-          ))}
+          )}
 
-        {/* R1446: more of a Threads thread after the first reply (Admin, Social platforms, New post types). */}
-        {threadChains && supportsThread(pl) && (
-          <div>
-            <ThreadParts platform={pl} parts={d.thread ?? []} firstReply={d.firstComment} onChange={(thread) => set({ thread })} />
-            <FieldChecks checks={p.checks} field="thread" id={`${id}-th-c`} />
-          </div>
+          {/* R1446: more of a Threads thread after the first reply (Admin, Social platforms, New post types). */}
+          {threadChains && supportsThread(pl) && (
+            <div>
+              <ThreadParts platform={pl} parts={d.thread ?? []} firstReply={d.firstComment} onChange={(thread) => set({ thread })} />
+              <FieldChecks checks={p.checks} field="thread" id={`${id}-th-c`} />
+            </div>
+          )}
+          </Group>
         )}
-
-        <TargetOptions platform={pl} options={d.options} onChange={(options) => set({ options })} />
 
         {f.cover !== "none" && (
-          <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
-            <ImageIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {f.cover === "upload" ? `You can add a cover for ${meta.name} on the Launch step.` : `${meta.name} uses a frame from your video as the cover.`}
-          </p>
+          <Group
+            id={`${id}-g-cover`}
+            title="Cover and thumbnail"
+            summary={f.cover === "upload" ? "Set on Launch" : "From your video"}
+            open={isOpen("cover")}
+            onToggle={() => toggle("cover")}
+          >
+            <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+              <ImageIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {f.cover === "upload" ? `You can add a cover for ${meta.name} on the Launch step.` : `${meta.name} uses a frame from your video as the cover.`}
+            </p>
+          </Group>
         )}
 
-        <SnippetBar
-          caption={d[f.body.key]}
-          hashtags={d.hashtags}
-          showTags={f.hashtags}
-          onCaption={(v) => editBody(v)}
-          onTags={(v) => set({ hashtags: v })}
-        />
+        {options && (
+          <Group
+            id={`${id}-g-options`}
+            title={`${meta.name} settings`}
+            summary={optionWords.length ? optionWords.join(", ") : "Defaults"}
+            alert={bad("options") || optionProblems(pl, d.options).length > 0}
+            open={isOpen("options")}
+            onToggle={() => toggle("options")}
+          >
+            <TargetOptions platform={pl} options={d.options} onChange={(options) => set({ options })} bare />
+          </Group>
+        )}
+        </div>
       </fieldset>
 
       <ul className="space-y-1.5" aria-label="Checks">
@@ -827,6 +923,36 @@ function PlatformStage(p: StageProps) {
       </>
       )}
       {offline && <p className="text-[13px] text-muted-foreground">You&apos;re offline. Rewrites and connecting come back when you reconnect. Your edits are kept on this device.</p>}
+    </div>
+  );
+}
+
+/** R1484: one fold in the editor. A real button with aria-expanded; the closed part stays in the page, hidden. */
+function Group(p: { id: string; title: string; summary?: string; alert?: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <div data-group="">
+      <h4 className="m-0">
+        <button
+          type="button"
+          aria-expanded={p.open}
+          aria-controls={`${p.id}-panel`}
+          onClick={p.onToggle}
+          className={cn("flex min-h-12 w-full min-w-0 items-center gap-3 rounded-2xl px-4 text-left transition-[background-color] duration-hover ease-out motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/30", FOCUS)}
+        >
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.title}</span>
+          {p.alert ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-destructive">
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" /> Needs a fix
+            </span>
+          ) : p.summary ? (
+            <span className="max-w-[45%] truncate text-[13px] tabular-nums text-muted-foreground">{p.summary}</span>
+          ) : null}
+          <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none", p.open && "rotate-180")} aria-hidden="true" />
+        </button>
+      </h4>
+      <div id={`${p.id}-panel`} hidden={!p.open} className="space-y-4 px-4 pb-4 pt-1">
+        {p.children}
+      </div>
     </div>
   );
 }

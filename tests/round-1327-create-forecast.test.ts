@@ -30,7 +30,7 @@ describe("R1327 forecast key", () => {
 describe("R1327 wiring", () => {
   test("Launch step renders the panel for enabled destinations only; the panel speaks the server's words", () => {
     const ws = read("components/create/CreateWorkspace.tsx");
-    expect(ws).toContain('<DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="mb-4" />');
+    expect(ws).toContain('forecast={<DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="b-12" />}');
     const panel = read("components/create/DraftForecast.tsx");
     expect(panel).toContain('"use client"');
     expect(panel).toContain('api<Answer>("/api/intelligence/predictions"');

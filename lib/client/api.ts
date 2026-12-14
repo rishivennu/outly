@@ -98,8 +98,12 @@ const refuseWhileViewing = (url: string) => {
   if (viewingAs() && !url.startsWith("/api/admin/view-as/end")) throw new ApiError(403, VIEW_AS_WORDS, "VIEW_AS");
 };
 
-export async function api<T>(url: string, init?: RequestInit & { json?: unknown }): Promise<T> {
-  const { json, ...rest } = init ?? {};
+/**
+ * R1484: `upsell: false` keeps a 402 or 413 quiet (no upgrade popup) for a background read the creator did not ask
+ * for, e.g. the Launch forecast; the caller still gets the ApiError and decides what to show.
+ */
+export async function api<T>(url: string, init?: RequestInit & { json?: unknown; upsell?: boolean }): Promise<T> {
+  const { json, upsell = true, ...rest } = init ?? {};
   const writes = (rest.method ?? "GET").toUpperCase() !== "GET";
   if (writes) refuseWhileViewing(url);
   if (writes) (memo.clear(), (wroteAt = Date.now()));
@@ -116,7 +120,7 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
     window.location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
   }
   if (!res.ok) {
-    planLimit(res.status, data);
+    if (upsell) planLimit(res.status, data);
     throw new ApiError(res.status, data.error ?? "Something got in the way.", data.code, data);
   }
   return data as T;

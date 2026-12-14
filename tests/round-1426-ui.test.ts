@@ -41,7 +41,6 @@ describe("R1426/R1427 every UI map has both platforms", () => {
 
   test("the maps written inside components cover both ids too", () => {
     const SRC: [string, string][] = [
-      ["components/create/PlatformDeck.tsx", "SURFACE"],
       ["components/create/PublishingView.tsx", "CODE"],
       ["components/create/Previews.tsx", "FEED_LOOK"],
       ["components/settings/AccountsView.tsx", "RIM"],

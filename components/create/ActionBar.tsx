@@ -187,7 +187,7 @@ interface Props {
   saveLabel: string;
   onAction: (id: BarId) => void;
   className?: string;
-  /** 1170: as wide as the workspace column it sits in (Step 1), instead of the centred 768px bar. */
+  /** 1170: Step 1's bar keeps one row of icon and label on phones too. R1484: every step's bar spans its column. */
   fill?: boolean;
   /** 1182: the folded Pip button on phones and tablets. It floats over the bar's right end, with room kept above. */
   pip?: React.ReactNode;
@@ -199,31 +199,33 @@ const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: C
  * The one set of post actions on every step, in one compact bar. Sticky in the page flow (not fixed), so the
  * end of the page always scrolls clear of it. 11-16: on phones it sits 12px above the shell's tab bar (62px plus the
  * safe area; 11-19: the bar floats and only compacts on a long scroll, so this one holds its place), so the
- * two never stack and never leave a gap. The assistant drawer opens over both.
+ * two never stack and never leave a gap. The assistant drawer opens over both. R1484: from 640px it spans the content
+ * column on every step, the note on the left and the buttons on the right, all one height.
  */
 export function ActionBar({ state, saveLabel, onAction, className, fill, pip }: Props) {
   // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
-  const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-4 sm:text-sm";
+  const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-5 sm:text-sm";
   return (
     <div role="region" aria-label="Post actions" className={cn("sticky bottom-[var(--sa-float)] z-30 mt-6 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)] lg:bottom-4", pip && "max-xl:mt-[70px]", className)}>
       {/* 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it. */}
       {pip && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
-      <div className={cn("glass-strong mx-auto w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "max-w-none sm:flex sm:items-center sm:gap-3 sm:rounded-[28px] sm:pl-5" : "max-w-3xl")}>
+      {/* Step 1's two buttons fit beside the note from 640px; three need 768px before the note moves beside them. */}
+      <div className={cn("glass-strong w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "sm:flex sm:items-center sm:gap-3 sm:rounded-[26px] sm:pl-5" : "md:flex md:items-center md:gap-3 md:rounded-[26px] md:pl-5")}>
         {state.note && (
-          <p id="bar-note" className={cn("px-2.5 pb-1.5 pt-1 text-xs leading-snug text-muted-foreground", fill && "sm:min-w-0 sm:flex-1 sm:p-0 sm:text-[13px]")} aria-live="polite">
+          <p id="bar-note" className={cn("px-2.5 pb-1.5 pt-1 text-xs leading-snug text-muted-foreground", fill ? "sm:min-w-0 sm:flex-1 sm:p-0 sm:text-[13px]" : "md:min-w-0 md:flex-1 md:p-0 md:text-[13px]")} aria-live="polite">
             {state.note}
           </p>
         )}
-        <div className={cn("grid gap-1.5", fill && state.buttons.length === 2 ? "grid-cols-[auto_minmax(0,1fr)]" : (GRID[state.buttons.length] ?? GRID[3]), fill && "sm:ml-auto sm:flex sm:shrink-0 sm:gap-2")}>
+        <div className={cn("grid gap-1.5", fill && state.buttons.length === 2 ? "grid-cols-[auto_minmax(0,1fr)]" : (GRID[state.buttons.length] ?? GRID[3]), fill ? "sm:ml-auto sm:flex sm:shrink-0 sm:gap-2" : "md:ml-auto md:flex md:shrink-0 md:gap-2")}>
           {state.buttons.map((b) => {
             const on = b.primary;
             const Icon = b.loading ? Loader2 : b.id === "save" && saveLabel === "Saving" ? Loader2 : ICON[b.id];
             const text = b.id === "save" ? saveLabel : b.label;
             return (
-              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, fill && !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} title={b.about} aria-describedby={b.hint && on ? "bar-note" : b.about ? `bar-${b.id}-about` : undefined}>
+              <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, on && "sm:min-w-44", !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} title={b.about} aria-describedby={b.hint && on ? "bar-note" : b.about ? `bar-${b.id}-about` : undefined}>
                 {/* The forward arrow reads after its words; every other icon leads. */}
                 {!(b.id === "continue" && Icon === ArrowRight) && <Icon className={cn("h-4 w-4 shrink-0", Icon === Loader2 && "animate-spin motion-reduce:animate-none", fill && !on && Icon !== Loader2 && "max-[379px]:hidden")} aria-hidden="true" />}
-                <span className="max-w-full truncate">{text}</span>
+                <span className="max-w-full whitespace-normal text-balance leading-tight sm:truncate sm:whitespace-nowrap">{text}</span>
                 {b.id === "continue" && Icon === ArrowRight && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
               </Button>
             );

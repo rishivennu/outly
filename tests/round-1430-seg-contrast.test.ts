@@ -97,7 +97,6 @@ describe("R1430 sliding pills inside a .gseg carry gseg-pane", () => {
 describe("R1430 the chosen launch mode is readable on phones", () => {
   const cases = [
     ["components/create/FormatComposer.tsx", "fmt-launch-mode", 'mode === m ? "text-background max-lg:text-foreground"'],
-    ["components/create/LaunchPanel.tsx", "launch-mode", 'p.mode === m ? "text-background max-lg:text-foreground"'],
   ] as const;
   for (const [file, id, label] of cases)
     test(`${file}: the pill is the glass pane and the chosen label is foreground under lg`, () => {

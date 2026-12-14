@@ -113,7 +113,7 @@ export function StoryComposer(p: Props) {
     : "Type or paste your caption. Outlly can rephrase it, and nothing changes until you accept.";
 
   return (
-    <section aria-labelledby="your-caption" className={cn("glass rounded-[24px] p-4 sm:p-5", p.className)}>
+    <section aria-labelledby="your-caption" data-testid="bento-caption" className={cn("glass bento-card", p.className)}>
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="your-caption" className="text-[clamp(1.2rem,1.05rem+0.5vw,1.5rem)] font-semibold leading-tight tracking-[-0.02em]">
           <label htmlFor="story-box">Your caption</label>

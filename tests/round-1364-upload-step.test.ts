@@ -10,9 +10,9 @@ const base: BarInput = { online: true, hasMedia: true, uploadFailed: false, hasC
 const KINDS: UploadState[] = [{ kind: "idle" }, { kind: "uploading", progress: 0.999 }, { kind: "paused", progress: 0.5 }, { kind: "failed", message: "Too big" }, { kind: "done" }];
 
 describe("R1364 Step 1 card: what it shows comes from the real upload state", () => {
-  test("empty: the drop zone is the whole card; with a video: two columns", () => {
+  test("empty: the drop zone is the whole card; with a video (R1484): the same card shows the file", () => {
     expect(cardLayout(false)).toBe("drop");
-    expect(cardLayout(true)).toBe("split");
+    expect(cardLayout(true)).toBe("file");
   });
   test("the drop zone picks when empty, replaces with a video in, and takes nothing while bytes move", () => {
     expect(zoneMode(false, "idle")).toBe("pick");
@@ -68,10 +68,10 @@ describe("R1364 wiring", () => {
   const ws = src("components/create/CreateWorkspace.tsx");
   const card = src("components/create/UploadCard.tsx");
   const bar = src("components/create/ActionBar.tsx");
-  test("one card on Step 1: the drop zone always, the file beside it once there is one", () => {
+  test("one card on Step 1 (R1484): the drop zone when empty, the file in its place once there is one", () => {
     expect(ws).toContain('data-testid="upload-step" data-layout={cardLayout(hasMedia)}');
-    expect(ws).toContain("mode={zoneMode(hasMedia, upload.kind)} onReplace={setReplacing}");
-    expect(ws).toContain('hasMedia && "md:grid-cols-2"');
+    expect(ws).toContain("dropMode={zoneMode(hasMedia, upload.kind)}");
+    expect(ws).not.toContain('hasMedia && "md:grid-cols-2"');
     expect(ws.match(/<UploadCard /g)).toHaveLength(1);
   });
   test("a replace through the drop zone goes through the same confirm as the Replace button", () => {

@@ -567,11 +567,11 @@ describe("source pins", () => {
       expect(s).toContain("model UploadPart {");
     }
   });
-  test("the transcribe card sits under the video from md up and stays in the panel on phones", () => {
+  test("the transcribe card sits in the video and subtitles card beside the video (R1484), at every width", () => {
     const w = src("components/create/CreateWorkspace.tsx");
-    expect(w).toContain('<TranscribeRun className="mt-3 hidden md:block" />');
+    expect(w).not.toContain("<TranscribeRun");
     expect(w).toContain("roomBelow={capTranscribing}");
-    expect(src("components/create/CaptionBurner.tsx")).toContain('className="mt-4 md:hidden"');
+    expect(src("components/create/CaptionBurner.tsx")).toMatch(/compact\r?\n\s+className="mt-4"/);
     expect(src("components/create/captions/CaptionRun.tsx")).toContain("export function TranscribeRun");
   });
   test("the deploy doc lists the link lifetime", () => expect(src("docs/DEPLOYMENT.md")).toContain("UPLOAD_URL_TTL_SEC"));

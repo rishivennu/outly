@@ -95,12 +95,10 @@ describe("R1198 Step 2: Your caption", () => {
     expect(ws).toContain("onRegenerate={(pl) => void adapt([pl], { fresh: true, direct: true, tone: adaptTone ?? undefined })}");
     expect(ws).toContain("proposals={sugg.proposals}");
   });
-  test("subtitles live in their own collapsed Video subtitles section, kept mounted", () => {
-    expect(subs).toContain("Video subtitles");
-    expect(subs).toContain("Transcribe speech and create synchronized subtitles for your video.");
-    expect(subs).toContain("useState(false)");
-    expect(subs).toContain("hidden={!open}");
-    expect(ws).toMatch(/<VideoSubtitles transcribing=\{capTranscribing\} burning=\{capBurning\}>\s*<CaptionBurner/);
+  test("subtitles live in their own Video and subtitles card (R1484: an always open bento card), kept mounted", () => {
+    expect(subs).toContain("Video and subtitles");
+    expect(src("components/create/CaptionBurner.tsx")).toContain("Transcribe speech and create synchronized subtitles for your video.");
+    expect(ws).toMatch(/\{capMounted \? \(\s*<CaptionBurner/);
     const facts = { lines: 0, busy: null, failed: false, gaps: 0, english: false } as const;
     expect(subtitleStatus(facts).label).toBe("Not generated yet");
     expect(subtitleStatus({ ...facts, lines: 1 }).label).toBe("1 subtitle ready");
@@ -159,8 +157,8 @@ describe("R1198 review fixes", () => {
     // R1206: on Your Story the asks work on the creator's own caption, so no platform's fields filter them there.
     expect(acts).toContain('(a.id !== "hashtags" || !!cap || !t || fieldsFor(t).hashtags) && (!a.only || (!!t && a.only.includes(t)))');
   });
-  test("burning captions opens the subtitles section too", () => {
-    expect(subs).toContain("burning");
-    expect(ws).toContain("burning={capBurning}");
+  test("burning captions is never hidden: R1484's subtitles card is always open", () => {
+    expect(subs).toContain("always open, so a transcribe or burn is never hidden");
+    expect(subs).not.toContain("hidden={!open}");
   });
 });

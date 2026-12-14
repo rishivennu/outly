@@ -67,9 +67,9 @@ describe("1152 caption editor", () => {
 });
 
 describe("1152 layout and assistant", () => {
-  test("Step 2 is preview + editor side by side", () => {
+  test("Step 2 is one bento grid: the video first, the editor cards beside and under it (R1484a)", () => {
     expect(ws).toContain('const stage = step === "story" && hasMedia;');
-    expect(ws).toContain("md:grid md:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]");
+    expect(ws).toContain('<div className="bento-grid grid-flow-row-dense" data-testid="story-bento">');
     // 1170: the side rail gave way to the step progress on top of every step.
     expect(ws).toContain("<StepProgress step={step}");
   });
@@ -88,18 +88,17 @@ describe("1152 layout and assistant", () => {
 });
 
 describe("1152 fits at 1280", () => {
-  test("xl gives the editor room: a slimmer preview column and a 320px Pip (R1209 A3)", () => {
-    expect(ws).toContain("xl:grid-cols-[minmax(240px,272px)_minmax(0,1fr)]");
+  test("xl keeps a 320px Pip, and the bento cards size to their own container, not the window (R1484a)", () => {
     expect(ws).toContain('"xl:w-[320px] xl:opacity-100 2xl:w-[340px]"');
-    expect(burner).toContain("sm:grid-cols-2 xl:group-data-[pip=open]/edit:grid-cols-1 2xl:group-data-[pip=open]/edit:grid-cols-2");
-    expect(ws).toContain('data-pip={pipShown ? "open" : "closed"} className="group/edit');
+    expect(ws).toContain('data-pip={pipShown ? "open" : "closed"} className="bento"');
+    expect(burner).toContain('className="story-lines');
   });
   test("the column toolbar lays facts out in a grid without stray separators", () => {
     expect(stage).toContain('column ? "grid grid-cols-3');
     expect(stage).toContain("i > 0 && !column &&");
   });
   test("platform chips are wide enough for their names", () => {
-    expect(publish).toContain("w-[min(80vw,236px)] shrink-0 snap-start");
+    expect(src("app/globals.css")).toContain(".eb-cards > * { flex: 0 0 min(80vw, 236px); scroll-snap-align: start; }");
     expect(publish).toContain("title={who}");
   });
 });

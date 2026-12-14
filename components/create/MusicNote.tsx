@@ -39,13 +39,13 @@ export function MusicNote({ platforms, onReplace }: Props) {
   const lines = musicLines(platforms);
   if (!lines.length) return null;
   return (
-    <details className="group rounded-[20px] text-left hairline">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-[20px] px-4 py-2.5 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    <details data-testid="bento-launch-music" className="glass group rounded-[24px] text-left">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-[24px] px-4 py-3 text-[15px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-5 [&::-webkit-details-marker]:hidden">
         <Music2 className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
         <span className="min-w-0 flex-1">Music and copyright</span>
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
       </summary>
-      <div className="px-4 pb-4">
+      <div className="px-4 pb-4 sm:px-5 sm:pb-5">
         <p className="text-sm leading-relaxed text-muted-foreground">
           Outlly posts your video with the sound already in it. It can&apos;t add music for you. Use music you have the rights to.
         </p>

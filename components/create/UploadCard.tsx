@@ -11,6 +11,56 @@ import { CloudButtons } from "@/components/cloud/CloudButtons";
 import { fileHeadline, videoShape, zoneCopy, type ZoneMode } from "./step1/upload-view";
 
 /**
+ * R1484: the page-wide drop for whichever Step 1 view is on screen. Only one of the drop zone and the file card is
+ * mounted at a time, so there is one set of listeners. "take" hands the files over; "hold" only shows that a drop
+ * does nothing now (the workspace guard still keeps the browser from opening the file).
+ */
+function useWindowDrop(mode: "take" | "hold" | "off", onDrop: (files: FileList | undefined) => void): boolean {
+  const [over, setOver] = useState(false);
+  const latest = useRef(onDrop);
+  useEffect(() => {
+    latest.current = onDrop;
+  });
+  useEffect(() => {
+    if (mode === "off") return;
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth++;
+      setOver(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) setOver(false);
+    };
+    const dragover = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setOver(false);
+      if (mode === "take") latest.current(e.dataTransfer?.files);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", dragover);
+    window.addEventListener("drop", drop);
+    return () => {
+      setOver(false);
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", dragover);
+      window.removeEventListener("drop", drop);
+    };
+  }, [mode]);
+  return over;
+}
+
+/**
  * 1170: Step 1's upload card. A calm rectangle (thin dashed border, neutral fill, one lime mark) that takes a drop
  * anywhere on the page or a click anywhere on the card. Formats, the per-file limit and the storage that is left
  * all come from the server (GET /api/media/direct); nothing here is a made-up number. A drop of several videos is
@@ -79,6 +129,28 @@ export function quotaMeter(lim: UploadLimits | null): { state: UsageState; pct: 
 
 const METER_BAR: Record<UsageState, string> = { normal: "bg-lime", warning: "bg-warning", critical: "bg-destructive", full: "bg-destructive" };
 
+/** R1209: the binding limit as a thin bar and one plain line, from quotaMeter's real figures. */
+function QuotaMeterBar({ meter, full, className }: { meter: NonNullable<ReturnType<typeof quotaMeter>>; full: boolean; className?: string }) {
+  return (
+    <div className={cn("w-full", className)} data-testid="upload-quota" data-state={meter.state}>
+      <div role="progressbar" aria-label={meter.label} aria-valuetext={meter.text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter.pct)} className="h-1.5 overflow-hidden rounded-full bg-secondary">
+        <div className={cn("h-full rounded-full", METER_BAR[meter.state])} style={{ width: `${meter.pct > 0 ? Math.max(2, meter.pct) : 0}%` }} />
+      </div>
+      <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground tabular-nums">
+        {meter.text}
+        {meter.tight && !full && (
+          <>
+            {" "}
+            <Link href="/billing" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0 touch:min-h-11">
+              Upgrade
+            </Link>
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 interface CardProps {
   limits: UploadLimits | null;
   /** The limits request failed (offline, server away): the size is checked when the upload starts. */
@@ -96,7 +168,6 @@ interface CardProps {
 
 export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: batchProp, className, mode = "pick", onReplace }: CardProps) {
   const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
   const [typeError, setTypeError] = useState<string | null>(null);
   const facts = limitFacts(limits);
   const meter = quotaMeter(limits);
@@ -106,7 +177,6 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
   const replace = mode === "replace";
   // A batch only starts from an empty Step 1; with a video in, one file replaces it.
   const batchMax = mode === "pick" ? batchProp : 1;
-  const copy = zoneCopy(mode, over);
   const errId = useId();
   const factsId = useId();
 
@@ -123,43 +193,8 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
 
   // The whole page takes a drop while this card is on screen, so a video let go a little off target is not
   // opened by the browser in place of Create.
-  useEffect(() => {
-    if (disabled) return;
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
-    const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth++;
-      setOver(true);
-    };
-    const leave = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (!depth) setOver(false);
-    };
-    const dragover = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      setOver(false);
-      take(e.dataTransfer?.files);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", dragover);
-    window.addEventListener("drop", drop);
-    return () => {
-      setOver(false);
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", dragover);
-      window.removeEventListener("drop", drop);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, limits, onFiles, onReplace, replace]);
+  const over = useWindowDrop(disabled ? "off" : "take", take);
+  const copy = zoneCopy(mode, over);
 
   const shownError = error ?? typeError;
   const compact = mode !== "pick";
@@ -252,24 +287,7 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
             </li>
           )}
         </ul>
-        {meter && (
-          <div className="mt-3 w-full max-w-[340px]" data-testid="upload-quota" data-state={meter.state}>
-            <div role="progressbar" aria-label={meter.label} aria-valuetext={meter.text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter.pct)} className="h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div className={cn("h-full rounded-full", METER_BAR[meter.state])} style={{ width: `${meter.pct > 0 ? Math.max(2, meter.pct) : 0}%` }} />
-            </div>
-            <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground tabular-nums">
-              {meter.text}
-              {meter.tight && !full && (
-                <>
-                  {" "}
-                  <Link href="/billing" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 sm:min-h-0 touch:min-h-11">
-                    Upgrade
-                  </Link>
-                </>
-              )}
-            </p>
-          </div>
-        )}
+        {meter && <QuotaMeterBar meter={meter} full={full} className="mt-3 max-w-[340px]" />}
         {/* R1351: only where a batch is possible. The Clipper takes one long video (batchMax 1), so it said "Drop up to 1". */}
         {batchMax > 1 && (
           <p className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground" data-testid="upload-batch-hint">
@@ -449,6 +467,11 @@ interface FileProps {
   onRemove: () => void;
   onReplace: (f: File) => void;
   limits: UploadLimits | null;
+  limitsFailed?: boolean;
+  /** The playable video once it is in (the preview shows it in place of the poster). */
+  src?: string | null;
+  /** R1484: what a drop on the page does with a video in: "replace" (after the confirm) or "locked" while bytes move. */
+  dropMode?: ZoneMode;
   className?: string;
 }
 
@@ -456,22 +479,27 @@ interface FileProps {
  * The video picked on Step 1, with its own progress, pause, retry, replace and remove.
  * R1212: every figure comes from uploadFigures, so the percentage, the bytes and the bar never tell different
  * stories, and "Uploaded" waits for the server (upload.kind "done").
- * R1364: the right half of Step 1's card. The preview keeps the video's own shape (never stretched or cropped),
- * the facts read as one quiet line, the state's own actions sit on the left of the footer and Replace and Remove
- * always on its right.
+ * R1484: Step 1's one container once a video is in (the drop zone is no longer beside it). Preview on the left and
+ * the details on the right from 768px, stacked on phones. Once the server has the file the preview is the video
+ * itself. A drop anywhere on the page replaces it (after the same confirm as Replace), never while bytes are moving.
  */
-export function UploadFileCard({ name, size, poster, duration, width, height, mimeType, upload, online, onPause, onResume, onRetry, onCancel, onRemove, onReplace, limits, className }: FileProps) {
+export function UploadFileCard({ name, size, poster, src, duration, width, height, mimeType, upload, online, onPause, onResume, onRetry, onCancel, onRemove, onReplace, limits, limitsFailed, dropMode = "replace", className }: FileProps) {
   const picker = useRef<HTMLInputElement>(null);
   const st = fileStatus(upload, online);
   const fig = uploadFigures(upload, online);
   // Read after mount: the server render can't know the device.
   const [ios, setIos] = useState(false);
   useEffect(() => setIos(isIos()), []);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const errId = useId();
   const dims = videoShape(width, height);
   const shape = dims?.shape ?? null;
   const format = fileFormat(mimeType, name);
   const facts = [size ? formatBytes(size) : null, duration ? clock(duration) : null, shape, format].filter(Boolean) as string[];
+  const lim = limitFacts(limits);
+  const meter = quotaMeter(limits);
   const busy = upload.kind === "uploading";
+  const locked = dropMode === "locked";
   // Once the bucket is stitching the parts there is nothing left to pause, and once it's processing nothing to cancel.
   const phase = upload.kind === "uploading" ? upload.info?.phase : undefined;
   const stitching = phase === "finalizing" || phase === "processing";
@@ -487,118 +515,174 @@ export function UploadFileCard({ name, size, poster, duration, width, height, mi
   const statusText = upload.kind === "done" ? "Ready for your story." : showBar && st.tone !== "bad" ? (LINE[fig.stage] ?? st.text) : st.text;
   const headline = fileHeadline(upload, fig.label);
   const StatusIcon = st.tone === "busy" ? Loader2 : st.tone === "ok" ? CheckCircle2 : st.tone === "bad" ? AlertCircle : fig.stage === "paused" ? Pause : null;
+  /** A pick or a drop: the first video in it, checked like the drop zone checks; the caller confirms the swap. */
+  const pickOne = (list: FileList | File[] | null | undefined) => {
+    const all = Array.from(list ?? []);
+    if (!all.length) return;
+    const good = all.find((f) => !formatProblem(f, limits));
+    setPickError(good ? null : (all.map((f) => formatProblem(f, limits)).find(Boolean) ?? null));
+    if (good) onReplace(good);
+  };
+  const over = useWindowDrop(locked ? "hold" : "take", pickOne);
+  const dropCopy = zoneCopy(locked ? "locked" : "replace", true);
   return (
-    <div data-testid="upload-file" data-state={upload.kind} data-stage={fig.stage} className={cn("flex min-w-0 flex-col overflow-hidden rounded-[20px] bg-card hairline", className)}>
-      <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-4">
-        <div className="grid place-items-center overflow-hidden rounded-2xl bg-secondary/60 p-2" data-testid="upload-thumb" data-shape={shape ?? undefined}>
-          {poster ? (
+    <div data-testid="upload-file" data-state={upload.kind} data-stage={fig.stage} data-drop={over ? (locked ? "locked" : "over") : undefined} className={cn("relative flex min-w-0 flex-col overflow-hidden rounded-[20px] bg-card", over && !locked && "ring-2 ring-[hsl(var(--lime))]", className)}>
+      <div className="grid min-w-0 gap-3 p-3 sm:gap-4 sm:p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:items-center">
+        <div className="grid min-w-0 place-items-center overflow-hidden rounded-2xl bg-secondary/60 p-2" data-testid="upload-thumb" data-shape={shape ?? undefined}>
+          {upload.kind === "done" && src ? (
+            <video
+              data-testid="upload-video"
+              src={src}
+              poster={poster ?? undefined}
+              controls
+              playsInline
+              preload="metadata"
+              aria-label={`Preview of ${name}`}
+              className="block h-auto max-h-[clamp(180px,42vh,380px)] w-auto max-w-full rounded-xl bg-black object-contain"
+            />
+          ) : poster ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={poster} alt="" decoding="async" className="block h-auto max-h-[clamp(140px,30vh,280px)] w-auto max-w-full rounded-xl object-contain" />
+            <img src={poster} alt="" decoding="async" className="block h-auto max-h-[clamp(160px,36vh,340px)] w-auto max-w-full rounded-xl object-contain" />
           ) : (
             <span className="grid h-[clamp(120px,22vh,200px)] max-w-full place-items-center rounded-xl bg-secondary" style={{ aspectRatio: dims?.ratio ?? "16 / 9" }}>
               <Film className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
             </span>
           )}
         </div>
-        <p className="mt-3 truncate text-[15px] font-semibold leading-tight" title={name}>
-          {name}
-        </p>
-        {facts.length > 0 && (
-          <ul className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground" aria-label="About this video">
-            {facts.map((f, i) => (
-              <li key={f} className="inline-flex items-center gap-2">
-                {i > 0 && <span aria-hidden="true">·</span>}
-                {f}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p role="status" aria-live="polite" className="mt-3 flex min-w-0 items-start gap-2 text-[13px] leading-snug">
-          {StatusIcon && <StatusIcon className={cn("mt-px h-4 w-4 shrink-0", st.tone === "busy" && "animate-spin motion-reduce:animate-none", st.tone === "ok" ? "text-success-ink" : st.tone === "bad" ? "text-[hsl(0_72%_42%)] dark:text-destructive" : "text-muted-foreground")} aria-hidden="true" />}
-          <span className="min-w-0">
-            <span className="font-semibold text-foreground">{headline}</span>
-            <span className={cn("tabular-nums", st.tone === "bad" ? "text-[hsl(0_72%_42%)] dark:text-destructive" : "text-muted-foreground")}>
-              {" "}
-              {statusText}
+        <div className="flex min-w-0 flex-col">
+          <p className="truncate text-[15px] font-semibold leading-tight" title={name}>
+            {name}
+          </p>
+          {facts.length > 0 && (
+            <ul className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground" aria-label="About this video">
+              {facts.map((f, i) => (
+                <li key={f} className="inline-flex items-center gap-2">
+                  {i > 0 && <span aria-hidden="true">·</span>}
+                  {f}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p role="status" aria-live="polite" className="mt-3 flex min-w-0 items-start gap-2 text-[13px] leading-snug">
+            {StatusIcon && <StatusIcon className={cn("mt-px h-4 w-4 shrink-0", st.tone === "busy" && "animate-spin motion-reduce:animate-none", st.tone === "ok" ? "text-success-ink" : st.tone === "bad" ? "text-[hsl(0_72%_42%)] dark:text-destructive" : "text-muted-foreground")} aria-hidden="true" />}
+            <span className="min-w-0">
+              <span className="font-semibold text-foreground">{headline}</span>
+              <span className={cn("tabular-nums", st.tone === "bad" ? "text-[hsl(0_72%_42%)] dark:text-destructive" : "text-muted-foreground")}>
+                {" "}
+                {statusText}
+              </span>
             </span>
-          </span>
-        </p>
-        {showBar && (
-          <div className="mt-3" data-testid="upload-progress">
-            <div className="flex items-end justify-between gap-3">
-              <p className="text-2xl font-semibold leading-none tabular-nums tracking-[-0.02em]" aria-hidden="true">
-                {fig.pct === null ? <span className="text-base text-muted-foreground">{fig.stage === "processing" ? "Processing" : fig.stage === "preparing" ? "Preparing" : "Stopped"}</span> : `${fig.pct}%`}
-              </p>
-              {under && (
-                <p data-testid="upload-detail" className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
-                  {under}
+          </p>
+          {showBar && (
+            <div className="mt-3" data-testid="upload-progress">
+              <div className="flex items-end justify-between gap-3">
+                <p className="text-2xl font-semibold leading-none tabular-nums tracking-[-0.02em]" aria-hidden="true">
+                  {fig.pct === null ? <span className="text-base text-muted-foreground">{fig.stage === "processing" ? "Processing" : fig.stage === "preparing" ? "Preparing" : "Stopped"}</span> : `${fig.pct}%`}
+                </p>
+                {under && (
+                  <p data-testid="upload-detail" className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
+                    {under}
+                  </p>
+                )}
+              </div>
+              <span className="mt-2 block h-2 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label={`Upload of ${name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fig.pct ?? undefined} aria-valuetext={st.text}>
+                <span className={cn("block h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none", barTone, fig.indeterminate && "animate-pulse motion-reduce:animate-none")} style={{ width: `${barWidth}%` }} />
+              </span>
+              {bigNote && (
+                <p data-testid="upload-big-note" className="mt-2 flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
+                  <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{bigNote}</span>
+                </p>
+              )}
+              {busy && !(bigNote && stitching) && (
+                <p className="mt-2 text-xs leading-snug text-muted-foreground">
+                  {ios ? "Keep Outlly open. Uploads pause in the background and pick up when you come back." : "Keep this tab open while it uploads. A dropped connection picks up where it left off."}
                 </p>
               )}
             </div>
-            <span className="mt-2 block h-2 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label={`Upload of ${name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fig.pct ?? undefined} aria-valuetext={st.text}>
-              <span className={cn("block h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none", barTone, fig.indeterminate && "animate-pulse motion-reduce:animate-none")} style={{ width: `${barWidth}%` }} />
-            </span>
-            {bigNote && (
-              <p data-testid="upload-big-note" className="mt-2 flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
-                <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{bigNote}</span>
-              </p>
-            )}
-            {busy && !(bigNote && stitching) && (
-              <p className="mt-2 text-xs leading-snug text-muted-foreground">
-                {ios ? "Keep Outlly open. Uploads pause in the background and pick up when you come back." : "Keep this tab open while it uploads. A dropped connection picks up where it left off."}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/70 px-3 py-2.5 sm:px-4">
-        {busy && !stitching && onPause && (
-          <Button variant="subtle" size="sm" className="min-h-11" onClick={onPause}>
-            <Pause className="h-4 w-4" aria-hidden="true" /> Pause
-          </Button>
-        )}
-        {upload.kind === "paused" && onResume && (
-          <Button variant="primary" size="sm" className="min-h-11" onClick={onResume}>
-            <Play className="h-4 w-4" aria-hidden="true" /> Resume
-          </Button>
-        )}
-        {((busy && phase !== "processing") || upload.kind === "paused") && onCancel && (
-          <Button variant="ghost" size="sm" className="min-h-11" onClick={onCancel}>
-            Cancel upload
-          </Button>
-        )}
-        {upload.kind === "failed" && onRetry && (
-          <Button variant="primary" size="sm" className="min-h-11" onClick={onRetry} disabled={!online}>
-            <RotateCcw className="h-4 w-4" aria-hidden="true" /> Try again
-          </Button>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
-          {!busy && (
-            <Button variant="subtle" size="sm" className="min-h-11" onClick={() => picker.current?.click()}>
-              <RefreshCw className="h-4 w-4" aria-hidden="true" /> Replace
-            </Button>
           )}
-          {!cancellable && (
-            <Button variant="ghost" size="sm" className="min-h-11" onClick={onRemove} aria-label={busy ? `Stop uploading ${name}` : `Remove ${name}`}>
-              <Trash2 className="h-4 w-4" aria-hidden="true" /> {busy ? "Stop" : "Remove"}
-            </Button>
+          <div className="mt-4 flex flex-wrap items-center gap-2" data-testid="upload-actions">
+            {busy && !stitching && onPause && (
+              <Button variant="subtle" size="sm" className="min-h-11" onClick={onPause}>
+                <Pause className="h-4 w-4" aria-hidden="true" /> Pause
+              </Button>
+            )}
+            {upload.kind === "paused" && onResume && (
+              <Button variant="primary" size="sm" className="min-h-11" onClick={onResume}>
+                <Play className="h-4 w-4" aria-hidden="true" /> Resume
+              </Button>
+            )}
+            {((busy && phase !== "processing") || upload.kind === "paused") && onCancel && (
+              <Button variant="ghost" size="sm" className="min-h-11" onClick={onCancel}>
+                Cancel upload
+              </Button>
+            )}
+            {upload.kind === "failed" && onRetry && (
+              <Button variant="primary" size="sm" className="min-h-11" onClick={onRetry} disabled={!online}>
+                <RotateCcw className="h-4 w-4" aria-hidden="true" /> Try again
+              </Button>
+            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              {!busy && (
+                <Button variant="subtle" size="sm" className="min-h-11" onClick={() => picker.current?.click()} aria-describedby={pickError ? errId : undefined}>
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" /> Replace
+                </Button>
+              )}
+              {!cancellable && (
+                <Button variant="ghost" size="sm" className="min-h-11" onClick={onRemove} aria-label={busy ? `Stop uploading ${name}` : `Remove ${name}`}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" /> {busy ? "Stop" : "Remove"}
+                </Button>
+              )}
+            </div>
+            <input
+              ref={picker}
+              type="file"
+              accept={acceptAttr(limits)}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                pickOne(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          {pickError && (
+            <p id={errId} role="alert" className="mt-2 flex items-start gap-2 text-sm leading-snug text-[hsl(0_72%_42%)] dark:text-destructive">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{pickError}</span>
+            </p>
           )}
         </div>
-        <input
-          ref={picker}
-          type="file"
-          accept={acceptAttr(limits)}
-          className="sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (f) onReplace(f);
-          }}
-        />
       </div>
+      {/* The same real limits the empty drop zone shows, so they stay in sight once a video is in. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 px-3 py-2.5 sm:px-4" data-testid="upload-file-limits">
+        <ul className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground" aria-label="What you can upload">
+          <li className="inline-flex items-center gap-1.5">
+            <Film className="h-3.5 w-3.5" aria-hidden="true" /> {lim.formats}
+          </li>
+          {lim.size ? <li className="tabular-nums">{lim.size}</li> : limitsFailed ? <li>Size checked when the upload starts</li> : null}
+          {!busy && <li>Drop another video here to replace it</li>}
+        </ul>
+        {meter ? (
+          <QuotaMeterBar meter={meter} full={lim.full} className="min-w-[200px] flex-1 sm:max-w-[340px]" />
+        ) : lim.storage ? (
+          <p className={cn("inline-flex items-center gap-1.5 text-[13px] tabular-nums text-muted-foreground", lim.full && "text-foreground")}>
+            <HardDrive className="h-3.5 w-3.5" aria-hidden="true" /> {lim.storage}
+          </p>
+        ) : null}
+      </div>
+      {over && (
+        <div data-testid="upload-file-drop" className={cn("pointer-events-none absolute inset-0 z-[1] grid place-items-center rounded-[20px] p-6 text-center backdrop-blur-sm", locked ? "bg-background/85" : "bg-background/80")} aria-hidden="true">
+          <div>
+            <span className={cn("mx-auto grid h-12 w-12 place-items-center rounded-2xl", locked ? "bg-secondary text-muted-foreground" : "lime-bg")}>
+              {locked ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" /> : <UploadCloud className="h-5 w-5" />}
+            </span>
+            <p className="mt-3 text-lg font-semibold tracking-[-0.015em]">{dropCopy.heading}</p>
+            {dropCopy.sub && <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">{dropCopy.sub}</p>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

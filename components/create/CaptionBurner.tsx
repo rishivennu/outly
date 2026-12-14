@@ -20,7 +20,8 @@ import { CaptionLanguage } from "./captions/CaptionLanguage";
 import { CaptionShift } from "./captions/CaptionShift";
 import { CaptionSize } from "./captions/CaptionSize";
 import { captionFontFamily, readyCaptionFont } from "./caption-font";
-import { useCaptionState, useCaptionStore } from "./captions/CaptionRun";
+import { captionsStyled, useCaptionState, useCaptionStore } from "./captions/CaptionRun";
+import { SubtitleStatusBadge, SubtitleStatusCard, subtitleFacts, subtitleStatus } from "./VideoSubtitles";
 import { PendingBurnNotice } from "./captions/PendingBurnNotice";
 import { interruptedLine } from "./captions/run-resume";
 import { ClipCutter } from "./ClipCutter";
@@ -51,6 +52,8 @@ interface Props {
   initialTrack?: unknown;
   /** Every edit, so the draft can keep the captions. null = captions off or no lines. Also called after this unmounts. */
   onTrackChange?: (track: CaptionTrack | null) => void;
+  /** R1484: the file facts and Replace, shown at the top of the status card. */
+  lead?: React.ReactNode;
 }
 
 // Top to bottom, the order they sit on the frame.
@@ -68,7 +71,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart
  * Phase 4: the lines and any run live in the caption store (captions/run-store.ts), so this editor can unmount
  * when the creator changes step while a transcribe, translate or burn carries on.
  */
-export function CaptionBurner({ src, file, filename, duration, session, onBurned, onUndo, onError, video, canvas, onLive, initialTrack, onTrackChange }: Props) {
+export function CaptionBurner({ src, file, filename, duration, session, onBurned, onUndo, onError, video, canvas, onLive, initialTrack, onTrackChange, lead }: Props) {
   const store = useCaptionStore();
   const key = session ?? `${filename}:${Math.round(duration * 10)}`;
   const attached = useRef<string | null>(null);
@@ -82,7 +85,8 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
   useEffect(() => store.flush(), [store, key]);
   useEffect(() => store.update({ key, src, file, filename, duration }), [store, key, src, file, filename, duration]);
 
-  const { on, tracks, words, style, pos, offset, size, busy, typing, note, burned, aiReady, plan, langPick, heard, untranslated, gaps, outcome, rev, interrupted } = useCaptionState(store);
+  const state = useCaptionState(store);
+  const { on, tracks, words, style, pos, offset, size, busy, typing, note, burned, aiReady, plan, langPick, heard, untranslated, gaps, outcome, rev, interrupted } = state;
   /* Original words and, once translated, English: one timeline, line for line. `cues` is the track on show. */
   const showing: "orig" | "en" = tracks.view === "english" && tracks.en ? "en" : "orig";
   const cues = showing === "en" && tracks.en ? tracks.en : tracks.orig;
@@ -300,80 +304,63 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
   const cutWords = useMemo(() => offsetWords(syncWords(words, tracks.orig), offset, duration), [words, tracks.orig, offset, duration]);
   const cutCues = useMemo(() => exportCues(cues, offset, duration), [cues, offset, duration]);
 
+  /* R1484: the style card shows once there are lines to style (the parent sizes the caption card beside it by the same rule). */
+  const styled = captionsStyled({ on, tracks });
+  const status = subtitleStatus(subtitleFacts(state));
+  const offAsk = (then: () => void) => {
+    store.set({ on: true });
+    then();
+  };
+
+  /* R1484: one editor, one state, three bento cards that sit straight in the parent's grid: status (with the file
+     facts the parent hands in), the transcript, and the style. The dialog is a portal, so it takes no grid cell. */
   return (
-    <section aria-labelledby="cap-title" className="glass rounded-[28px] p-4 sm:p-6">
-      <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-secondary/70 hairline" aria-hidden>
-          <Captions className="h-5 w-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2 id="cap-title" className="text-[15px] font-semibold">Captions on the video</h2>
-          <p className="text-[13px] text-muted-foreground">{burned ? "On. The post uses the captioned copy of your video." : on ? "Burned into the picture, so they show on every platform. Edits show on the preview right away." : "Off. Turn on to add subtitles to the video itself."}</p>
-        </div>
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2">
-          <span className="sr-only">Add captions</span>
-          <input type="checkbox" role="switch" checked={on} disabled={working} onChange={(e) => {
-            store.set({ on: e.target.checked });
-            if (!e.target.checked) {
-              store.stop();
-              // switching captions off puts the clean video back
-              if (burned && onUndo) { store.set({ burned: false }); onUndo(); }
-            }
-          }} className="peer sr-only" />
-          <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full bg-muted transition-colors peer-checked:bg-lime peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-background after:shadow after:transition-transform after:duration-300 motion-reduce:after:transition-none peer-checked:after:translate-x-5" />
-        </label>
-      </div>
-
-      <PendingBurnNotice store={store} className="mt-4" />
-
-      {interrupted && !working && (
-        <div role="status" aria-live="polite" className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-secondary/60 p-3 hairline">
-          <p className="min-w-0 flex-1 basis-56 text-[13px] text-foreground">{interruptedLine(interrupted.stage)}</p>
-          <Button type="button" variant="primary" onClick={startAgain}><RotateCcw className="h-4 w-4" aria-hidden />Start again</Button>
-          <Button type="button" variant="ghost" onClick={() => store.dismissInterrupted()}>Dismiss</Button>
-        </div>
-      )}
-
-      {on && (
-        <div className="mt-5 min-w-0">
-          <div className="flex flex-wrap gap-2">
-            {aiReady !== false && (
-              <Button type="button" variant="lime" onClick={() => (cues.length ? setAsk("transcribe") : transcribe())} disabled={working}>
-                {busy?.kind === "transcribe" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
-                {busy?.kind === "transcribe" ? (busy.total ? `Transcribing${busy.total > 1 ? ` ${busy.done}/${busy.total}` : ""}…` : "Extracting audio…") : cues.length ? "Transcribe again" : "Transcribe with AI"}
-              </Button>
-            )}
-            <Button type="button" variant="outline" onClick={() => store.set((s) => ({ typing: !s.typing }))} disabled={working} aria-expanded={typing}>
-              <Type className="h-4 w-4" aria-hidden /> Type or paste
-            </Button>
-            {busy?.kind === "translate" && <Button type="button" variant="ghost" onClick={() => store.stop()}><X className="h-4 w-4" aria-hidden />Stop</Button>}
+    <>
+      <SubtitleStatusCard file={lead} className={styled ? "bt-half b-5" : "b-5"}>
+        <section aria-labelledby="cap-title">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-secondary/70 hairline" aria-hidden>
+              <Captions className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 id="cap-title" className="text-[15px] font-semibold">Captions on the video</h3>
+              <SubtitleStatusBadge status={status} className="mt-0.5" />
+            </div>
+            <label className="flex min-h-[44px] cursor-pointer items-center gap-2">
+              <span className="sr-only">Add captions</span>
+              <input type="checkbox" role="switch" checked={on} disabled={working} onChange={(e) => {
+                store.set({ on: e.target.checked });
+                if (!e.target.checked) {
+                  store.stop();
+                  // switching captions off puts the clean video back
+                  if (burned && onUndo) { store.set({ burned: false }); onUndo(); }
+                }
+              }} className="peer sr-only" />
+              <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full bg-muted transition-colors peer-checked:bg-lime peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-background after:shadow after:transition-transform after:duration-300 motion-reduce:after:transition-none peer-checked:after:translate-x-5" />
+            </label>
           </div>
-          {/* R1193: from md up the card sits under the video (TranscribeRun); on a phone the video is far above, so it stays here. */}
+          <p className="mt-2 text-[13px] text-muted-foreground">{burned ? "On. The post uses the captioned copy of your video." : on ? "Burned into the picture, so they show on every platform. Edits show on the preview right away." : "Off. Turn on to add subtitles to the video itself."}</p>
+          {on && spoken && <p className="mt-1 text-[13px] text-muted-foreground">Language: <span className="font-medium text-foreground">{languageName(spoken)}</span></p>}
+
+          <PendingBurnNotice store={store} className="mt-4" />
+
+          {interrupted && !working && (
+            <div role="status" aria-live="polite" className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-secondary/60 p-3 hairline">
+              <p className="min-w-0 flex-1 basis-56 text-[13px] text-foreground">{interruptedLine(interrupted.stage)}</p>
+              <Button type="button" variant="primary" onClick={startAgain}><RotateCcw className="h-4 w-4" aria-hidden />Start again</Button>
+              <Button type="button" variant="ghost" onClick={() => store.dismissInterrupted()}>Dismiss</Button>
+            </div>
+          )}
           {busy?.kind === "transcribe" && (
             <RunCard
-              className="mt-4 md:hidden"
+              compact
+              className="mt-4"
               title={busy.total === 0 ? "Extracting audio" : "Transcribing"}
               chip={spoken ? languageName(spoken) : undefined}
               percent={busy.total === 0 ? null : (busy.done / busy.total) * 100}
               detail={busy.total > 1 ? `${busy.done} of ${busy.total} parts` : busy.total === 1 ? "One part" : undefined}
               steps={transcribeSteps(busy)}
               onStop={() => store.stop()}
-            />
-          )}
-          {aiReady !== false && (
-            <CaptionLanguage
-              hint={langPick}
-              onHint={(v) => store.set({ langPick: v })}
-              detected={heard}
-              disabled={working}
-              canTranslate={canTranslate}
-              translating={busy?.kind === "translate"}
-              onTranslate={() => void translate()}
-              hasEnglish={!!tracks.en}
-              view={tracks.en ? tracks.view : "original"}
-              onView={(v) => { store.set((s) => ({ tracks: { ...s.tracks, view: v } })); setTiming(null); setHint(null); setMoved(v === "english" ? "Showing the English captions." : "Showing the original captions."); }}
-              untranslated={stillOriginal.length}
-              onTranslateMissing={() => void translate(stillOriginal)}
             />
           )}
           {gaps.length > 0 && !working && (
@@ -394,131 +381,194 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
               {plan.left ? `AI captions: ${plan.left} of ${plan.limit} videos left this month on ${plan.name}.` : `You've used this month's ${plan.limit} AI-captioned videos on ${plan.name}. You can still type captions.`}
             </p>
           )}
+        </section>
+      </SubtitleStatusCard>
 
-          {typing && (
-            <div className="mt-4">
-              <label htmlFor="cap-script" className="mb-1.5 block text-[13px] font-medium text-muted-foreground">Your script, one line per caption</label>
-              <Textarea id="cap-script" rows={4} value={script} onChange={(e) => setScript(e.target.value)} placeholder={"I quit my job to bake bread.\nSix months later…"} />
-              <Button type="button" variant="subtle" className="mt-2" onClick={() => (cues.length ? setAsk("script") : applyScript())}>Use these lines</Button>
-            </div>
-          )}
-
-          {note && <p role="status" className="mt-4 rounded-2xl bg-secondary/60 px-3.5 py-2.5 text-[13px]">{note}</p>}
-
-          <p className="sr-only" aria-live="polite">{moved}</p>
-          {cues.length === 0 && (
-            <Button ref={addBtn} type="button" variant="subtle" size="sm" className="mt-4 min-h-11" onClick={add} disabled={working}>
-              <Plus className="h-4 w-4" aria-hidden /> Add caption
-            </Button>
-          )}
-
-          {cues.length > 0 && (
-            <>
-              <div className="mt-5 flex items-baseline justify-between gap-3">
-                <h3 className="text-[13px] font-semibold">{showing === "en" ? "English lines" : "Lines"} <span className="font-normal text-muted-foreground tabular">({cues.length})</span></h3>
-                <p className="text-[12px] text-muted-foreground">Press a time to jump there. The clock sets timing.</p>
-              </div>
-              <ol ref={list} className="relative mt-2 max-h-[min(52dvh,460px)] space-y-2 overflow-y-auto overscroll-contain rounded-2xl p-1 pr-1.5" aria-label="Captions">
-                {cues.map((c, i) => {
-                  const live = i === active;
-                  const open = timing === i;
-                  const b = open ? cueBounds(cues, i, duration) : null;
-                  const issue = issueAt.get(i);
-                  return (
-                    <li key={i} aria-current={live ? "true" : undefined} className={cn("flex flex-wrap items-center gap-1.5 rounded-2xl p-1.5 transition-colors motion-reduce:transition-none sm:flex-nowrap sm:gap-2", (open || issue) && "sm:flex-wrap", live ? "bg-lime/10 ring-1 ring-lime/60" : "bg-secondary/30 hairline")}>
-                      <input data-cue value={c.text} maxLength={MAX_CUE_TEXT} onChange={(e) => edit(i, { text: e.target.value })} onFocus={() => { const v = video.current; if (v && v.paused) jump(c); }} aria-label={`Caption ${i + 1} text, ${fmt(c.start)} to ${fmt(c.end)}`} aria-invalid={(!!issue && issue.level !== "warn") || undefined} aria-describedby={issue ? `cap-issue-${i}` : undefined} className="order-first h-11 min-w-0 basis-full rounded-xl bg-background/70 px-3 text-[14px] hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 sm:order-none sm:basis-0 sm:flex-1" />
-                      <button type="button" onClick={() => jump(c)} className={cn("flex min-h-[44px] shrink-0 flex-col items-start justify-center rounded-xl px-2 text-left tabular [@media(hover:hover)]:hover:bg-secondary sm:order-first sm:w-[92px]", live ? "text-foreground" : "text-muted-foreground")} aria-label={`Jump to ${fmt(c.start)}, caption ${i + 1}`}>
-                        <span className="text-[13px] font-semibold leading-tight">{fmt(c.start)}</span>
-                        <span className="text-[12px] leading-tight">to {fmt(c.end)}</span>
-                      </button>
-                      <span className="flex-1 sm:hidden" aria-hidden />
-                      <div className="flex shrink-0 items-center">
-                        <button type="button" onClick={() => { setTiming(open ? null : i); setHint(null); }} aria-expanded={open} aria-controls={`cap-timing-${i}`} className={cn("grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", open && "bg-secondary text-foreground")} aria-label={`Edit timing of caption ${i + 1}`}>
-                          <Clock className="h-4 w-4" aria-hidden />
-                        </button>
-                        <button type="button" onClick={() => remove(i)} className="grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-destructive/15 [@media(hover:hover)]:hover:text-[hsl(0_72%_38%)] dark:[@media(hover:hover)]:hover:text-destructive" aria-label={`Delete caption ${i + 1}`}>
-                          <Trash2 className="h-4 w-4" aria-hidden />
-                        </button>
-                      </div>
-                      {issue && (
-                        <p id={`cap-issue-${i}`} className={cn("basis-full px-1.5 text-[12px]", issue.level === "warn" ? "text-muted-foreground" : "text-[hsl(0_72%_38%)] dark:text-[hsl(0_90%_72%)]")}>{issue.message}</p>
-                      )}
-                      {open && b && (
-                        <div id={`cap-timing-${i}`} role="group" aria-label={`Timing of caption ${i + 1}`} className="basis-full space-y-2 px-0.5 pb-1 pt-1">
-                          <div className="grid gap-2 min-[400px]:grid-cols-2">
-                            <TimeStepper label="Starts" name={`Caption ${i + 1} start`} value={c.start} min={b.startMin} max={b.startMax} onCommit={(v) => retime(i, "start", v)} onNudge={(d) => nudge(i, "start", d)} />
-                            <TimeStepper label="Ends" name={`Caption ${i + 1} end`} value={c.end} min={b.endMin} max={b.endMax} onCommit={(v) => retime(i, "end", v)} onNudge={(d) => nudge(i, "end", d)} />
-                          </div>
-                          {hint?.i === i && <p className="text-[12px] text-muted-foreground">{hint.text}</p>}
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="mr-1 text-[12px] text-muted-foreground">Swap words with the line</span>
-                            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} up`}>
-                              <ArrowUp className="h-4 w-4" aria-hidden /> Before
-                            </button>
-                            <button type="button" onClick={() => move(i, 1)} disabled={i === cues.length - 1} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} down`}>
-                              <ArrowDown className="h-4 w-4" aria-hidden /> After
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-              <Button ref={addBtn} type="button" variant="subtle" size="sm" className="mt-3 min-h-11" onClick={add} disabled={working}>
-                <Plus className="h-4 w-4" aria-hidden /> Add caption
-              </Button>
-
-              <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:group-data-[pip=open]/edit:grid-cols-1 2xl:group-data-[pip=open]/edit:grid-cols-2">
-                <Seg label="Style" value={style} onChange={(v) => store.set({ style: v })} options={CAPTION_STYLES} />
-                <Seg label="Position" value={pos} onChange={(p) => store.set({ pos: p })} options={POSITIONS} />
-              </div>
-
-              <CaptionSize value={size} onChange={store.setSize} disabled={busy?.kind === "burn"} />
-              <CaptionShift value={offset} onChange={store.setOffset} disabled={busy?.kind === "burn"} />
-
-              <div className="mt-6 rounded-2xl bg-secondary/40 p-3 hairline sm:p-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  {canRecord ? (
-                    <Button type="button" variant="primary" onClick={burn} disabled={working}>
-                      {busy?.kind === "burn" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : plan && !plan.burn ? <Lock className="h-4 w-4" aria-hidden /> : <Captions className="h-4 w-4" aria-hidden />}
-                      {busy?.kind === "burn" ? `Adding captions ${Math.round(busy.p * 100)}%` : plan && !plan.burn ? "Burn into video (paid plans)" : "Burn into video"}
+      <section aria-labelledby="cap-lines-title" data-testid="bento-transcript" className="glass bento-card story-pane b-12">
+        <h2 id="cap-lines-title" className="bento-title">Transcript and subtitles</h2>
+        <p className="sr-only" aria-live="polite">{moved}</p>
+        {!on ? (
+          <div data-testid="transcript-off" className="mt-2">
+            <p className="text-[13px] text-muted-foreground">{cues.length ? `Your ${cues.length} ${cues.length === 1 ? "line is" : "lines are"} kept. Turn captions on to edit them and see them on the video.` : "Transcribe speech and create synchronized subtitles for your video."}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {cues.length ? (
+                <Button type="button" variant="lime" className="min-h-11" onClick={() => store.set({ on: true })} disabled={working}>
+                  <Captions className="h-4 w-4" aria-hidden /> Turn captions on
+                </Button>
+              ) : (
+                <>
+                  {aiReady !== false && (
+                    <Button type="button" variant="lime" className="min-h-11" onClick={() => offAsk(() => void transcribe())} disabled={working}>
+                      <Sparkles className="h-4 w-4" aria-hidden /> Transcribe with AI
                     </Button>
-                  ) : (
-                    <p className="text-[13px] text-muted-foreground">This browser can&apos;t make MP4 video. Use the latest Chrome, Edge or Safari to burn captions in.</p>
                   )}
-                  {busy?.kind === "burn" && <Button type="button" variant="ghost" onClick={() => store.stop()}>Cancel</Button>}
-                  <Button type="button" variant="outline" onClick={downloadSrt} disabled={working} aria-label="Download captions as an .srt file"><Download className="h-4 w-4" aria-hidden />Download .srt</Button>
-                  {burned && onUndo && !working && <Button type="button" variant="ghost" onClick={() => { store.set({ burned: false }); onUndo(); }}><Undo2 className="h-4 w-4" aria-hidden />Use the video without captions</Button>}
-                </div>
-                {busy?.kind === "burn" && (
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Adding captions" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(busy.p * 100)}>
-                    <div className="h-full rounded-full bg-lime transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${busy.p * 100}%` }} />
-                  </div>
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => offAsk(() => store.set({ typing: true }))} disabled={working}>
+                    <Type className="h-4 w-4" aria-hidden /> Type or paste
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="story-lines mt-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap gap-2">
+                {aiReady !== false && (
+                  <Button type="button" variant="lime" onClick={() => (cues.length ? setAsk("transcribe") : transcribe())} disabled={working}>
+                    {busy?.kind === "transcribe" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+                    {busy?.kind === "transcribe" ? (busy.total ? `Transcribing${busy.total > 1 ? ` ${busy.done}/${busy.total}` : ""}…` : "Extracting audio…") : cues.length ? "Transcribe again" : "Transcribe with AI"}
+                  </Button>
                 )}
-                <p className="mt-2.5 text-[13px] text-muted-foreground">Burn makes a new MP4 with the captions in the picture; it plays the clip once, so it takes about as long as the video. Keep this tab open. The .srt is a separate subtitle file for platforms that take one.</p>
+                <Button type="button" variant="outline" onClick={() => store.set((s) => ({ typing: !s.typing }))} disabled={working} aria-expanded={typing}>
+                  <Type className="h-4 w-4" aria-hidden /> Type or paste
+                </Button>
+                {busy?.kind === "translate" && <Button type="button" variant="ghost" onClick={() => store.stop()}><X className="h-4 w-4" aria-hidden />Stop</Button>}
               </div>
-
-              {canRecord && (
-                <ClipCutter
-                  src={src}
-                  filename={filename}
-                  duration={duration}
-                  cues={cutCues}
-                  words={cutWords}
-                  style={style}
-                  pos={pos}
-                  size={size}
-                  font={captionFontFamily}
-                  preview={video}
+              {typing && (
+                <div className="mt-4">
+                  <label htmlFor="cap-script" className="mb-1.5 block text-[13px] font-medium text-muted-foreground">Your script, one line per caption</label>
+                  <Textarea id="cap-script" rows={4} value={script} onChange={(e) => setScript(e.target.value)} placeholder={"I quit my job to bake bread.\nSix months later…"} />
+                  <Button type="button" variant="subtle" className="mt-2" onClick={() => (cues.length ? setAsk("script") : applyScript())}>Use these lines</Button>
+                </div>
+              )}
+              {note && <p role="status" className="mt-4 rounded-2xl bg-secondary/60 px-3.5 py-2.5 text-[13px]">{note}</p>}
+              {cues.length === 0 && (
+                <Button ref={addBtn} type="button" variant="subtle" size="sm" className="mt-4 min-h-11" onClick={add} disabled={working}>
+                  <Plus className="h-4 w-4" aria-hidden /> Add caption
+                </Button>
+              )}
+              {cues.length > 0 && (
+                <>
+                  <div className="mt-4 flex items-baseline justify-between gap-3">
+                    <h3 className="text-[13px] font-semibold">{showing === "en" ? "English lines" : "Lines"} <span className="font-normal text-muted-foreground tabular">({cues.length})</span></h3>
+                    <p className="text-[12px] text-muted-foreground">Press a time to jump there. The clock sets timing.</p>
+                  </div>
+                  <ol ref={list} data-lenis-prevent className="relative mt-2 max-h-[min(52dvh,460px)] space-y-2 overflow-y-auto overscroll-contain rounded-2xl p-1 pr-1.5" aria-label="Captions">
+                    {cues.map((c, i) => {
+                      const live = i === active;
+                      const open = timing === i;
+                      const b = open ? cueBounds(cues, i, duration) : null;
+                      const issue = issueAt.get(i);
+                      return (
+                        <li key={i} aria-current={live ? "true" : undefined} className={cn("flex flex-wrap items-center gap-1.5 rounded-2xl p-1.5 transition-colors motion-reduce:transition-none sm:flex-nowrap sm:gap-2", (open || issue) && "sm:flex-wrap", live ? "bg-lime/10 ring-1 ring-lime/60" : "bg-secondary/30 hairline")}>
+                          <input data-cue value={c.text} maxLength={MAX_CUE_TEXT} onChange={(e) => edit(i, { text: e.target.value })} onFocus={() => { const v = video.current; if (v && v.paused) jump(c); }} aria-label={`Caption ${i + 1} text, ${fmt(c.start)} to ${fmt(c.end)}`} aria-invalid={(!!issue && issue.level !== "warn") || undefined} aria-describedby={issue ? `cap-issue-${i}` : undefined} className="order-first h-11 min-w-0 basis-full rounded-xl bg-background/70 px-3 text-[14px] hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 sm:order-none sm:basis-0 sm:flex-1" />
+                          <button type="button" onClick={() => jump(c)} className={cn("flex min-h-[44px] shrink-0 flex-col items-start justify-center rounded-xl px-2 text-left tabular [@media(hover:hover)]:hover:bg-secondary sm:order-first sm:w-[92px]", live ? "text-foreground" : "text-muted-foreground")} aria-label={`Jump to ${fmt(c.start)}, caption ${i + 1}`}>
+                            <span className="text-[13px] font-semibold leading-tight">{fmt(c.start)}</span>
+                            <span className="text-[12px] leading-tight">to {fmt(c.end)}</span>
+                          </button>
+                          <span className="flex-1 sm:hidden" aria-hidden />
+                          <div className="flex shrink-0 items-center">
+                            <button type="button" onClick={() => { setTiming(open ? null : i); setHint(null); }} aria-expanded={open} aria-controls={`cap-timing-${i}`} className={cn("grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground", open && "bg-secondary text-foreground")} aria-label={`Edit timing of caption ${i + 1}`}>
+                              <Clock className="h-4 w-4" aria-hidden />
+                            </button>
+                            <button type="button" onClick={() => remove(i)} className="grid h-11 w-11 place-items-center rounded-xl text-muted-foreground [@media(hover:hover)]:hover:bg-destructive/15 [@media(hover:hover)]:hover:text-[hsl(0_72%_38%)] dark:[@media(hover:hover)]:hover:text-destructive" aria-label={`Delete caption ${i + 1}`}>
+                              <Trash2 className="h-4 w-4" aria-hidden />
+                            </button>
+                          </div>
+                          {issue && (
+                            <p id={`cap-issue-${i}`} className={cn("basis-full px-1.5 text-[12px]", issue.level === "warn" ? "text-muted-foreground" : "text-[hsl(0_72%_38%)] dark:text-[hsl(0_90%_72%)]")}>{issue.message}</p>
+                          )}
+                          {open && b && (
+                            <div id={`cap-timing-${i}`} role="group" aria-label={`Timing of caption ${i + 1}`} className="basis-full space-y-2 px-0.5 pb-1 pt-1">
+                              <div className="grid gap-2 min-[400px]:grid-cols-2">
+                                <TimeStepper label="Starts" name={`Caption ${i + 1} start`} value={c.start} min={b.startMin} max={b.startMax} onCommit={(v) => retime(i, "start", v)} onNudge={(d) => nudge(i, "start", d)} />
+                                <TimeStepper label="Ends" name={`Caption ${i + 1} end`} value={c.end} min={b.endMin} max={b.endMax} onCommit={(v) => retime(i, "end", v)} onNudge={(d) => nudge(i, "end", d)} />
+                              </div>
+                              {hint?.i === i && <p className="text-[12px] text-muted-foreground">{hint.text}</p>}
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="mr-1 text-[12px] text-muted-foreground">Swap words with the line</span>
+                                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} up`}>
+                                  <ArrowUp className="h-4 w-4" aria-hidden /> Before
+                                </button>
+                                <button type="button" onClick={() => move(i, 1)} disabled={i === cues.length - 1} className="flex h-11 items-center gap-1 rounded-xl px-2.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground disabled:opacity-40" aria-label={`Move caption ${i + 1} down`}>
+                                  <ArrowDown className="h-4 w-4" aria-hidden /> After
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  <Button ref={addBtn} type="button" variant="subtle" size="sm" className="mt-3 min-h-11" onClick={add} disabled={working}>
+                    <Plus className="h-4 w-4" aria-hidden /> Add caption
+                  </Button>
+                </>
+              )}
+            </div>
+            <div className="min-w-0">
+              {aiReady !== false && (
+                <CaptionLanguage
+                  hint={langPick}
+                  onHint={(v) => store.set({ langPick: v })}
+                  detected={heard}
                   disabled={working}
-                  onCut={(f) => { store.set({ burned: true }); onBurned(f, "cut"); }}
-                  onError={onError}
+                  canTranslate={canTranslate}
+                  translating={busy?.kind === "translate"}
+                  onTranslate={() => void translate()}
+                  hasEnglish={!!tracks.en}
+                  view={tracks.en ? tracks.view : "original"}
+                  onView={(v) => { store.set((s) => ({ tracks: { ...s.tracks, view: v } })); setTiming(null); setHint(null); setMoved(v === "english" ? "Showing the English captions." : "Showing the original captions."); }}
+                  untranslated={stillOriginal.length}
+                  onTranslateMissing={() => void translate(stillOriginal)}
                 />
               )}
-            </>
+              {cues.length > 0 && <CaptionShift value={offset} onChange={store.setOffset} disabled={busy?.kind === "burn"} />}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {styled && (
+        <section aria-labelledby="cap-style-title" data-testid="bento-subtitle-style" className="glass bento-card story-pane bt-half b-7">
+          <h2 id="cap-style-title" className="bento-title">Subtitle style</h2>
+          <div className="story-segs mt-3 grid gap-4">
+            <Seg label="Style" value={style} onChange={(v) => store.set({ style: v })} options={CAPTION_STYLES} />
+            <Seg label="Position" value={pos} onChange={(p) => store.set({ pos: p })} options={POSITIONS} />
+          </div>
+
+          <CaptionSize value={size} onChange={store.setSize} disabled={busy?.kind === "burn"} />
+
+          <div className="mt-5 rounded-2xl bg-secondary/40 p-3 hairline sm:p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {canRecord ? (
+                <Button type="button" variant="primary" onClick={burn} disabled={working}>
+                  {busy?.kind === "burn" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : plan && !plan.burn ? <Lock className="h-4 w-4" aria-hidden /> : <Captions className="h-4 w-4" aria-hidden />}
+                  {busy?.kind === "burn" ? `Adding captions ${Math.round(busy.p * 100)}%` : plan && !plan.burn ? "Burn into video (paid plans)" : "Burn into video"}
+                </Button>
+              ) : (
+                <p className="text-[13px] text-muted-foreground">This browser can&apos;t make MP4 video. Use the latest Chrome, Edge or Safari to burn captions in.</p>
+              )}
+              {busy?.kind === "burn" && <Button type="button" variant="ghost" onClick={() => store.stop()}>Cancel</Button>}
+              <Button type="button" variant="outline" onClick={downloadSrt} disabled={working} aria-label="Download captions as an .srt file"><Download className="h-4 w-4" aria-hidden />Download .srt</Button>
+              {burned && onUndo && !working && <Button type="button" variant="ghost" onClick={() => { store.set({ burned: false }); onUndo(); }}><Undo2 className="h-4 w-4" aria-hidden />Use the video without captions</Button>}
+            </div>
+            {busy?.kind === "burn" && (
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Adding captions" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(busy.p * 100)}>
+                <div className="h-full rounded-full bg-lime transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${busy.p * 100}%` }} />
+              </div>
+            )}
+            <p className="mt-2.5 text-[13px] text-muted-foreground">Burn makes a new MP4 with the captions in the picture; it plays the clip once, so it takes about as long as the video. Keep this tab open. The .srt is a separate subtitle file for platforms that take one.</p>
+          </div>
+
+          {canRecord && (
+            <ClipCutter
+              src={src}
+              filename={filename}
+              duration={duration}
+              cues={cutCues}
+              words={cutWords}
+              style={style}
+              pos={pos}
+              size={size}
+              font={captionFontFamily}
+              preview={video}
+              disabled={working}
+              onCut={(f) => { store.set({ burned: true }); onBurned(f, "cut"); }}
+              onError={onError}
+            />
           )}
-        </div>
+        </section>
       )}
       <ConfirmDialog
         open={!!ask}
@@ -534,7 +584,7 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
           else if (a === "script") applyScript();
         }}
       />
-    </section>
+    </>
   );
 }
 

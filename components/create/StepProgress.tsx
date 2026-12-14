@@ -10,8 +10,8 @@ import { CaptionRunPill } from "./captions/CaptionRun";
 
 /**
  * 1170: the one progress indicator for all four creation steps (it replaced the 200px JourneyRail and the
- * tablet JourneyBar). A slim row of four numbered steps on a thin line from 768px; below that "Step 2 of 4"
- * with a progress bar and how much is done. Kept visually secondary: no cards, about 56px tall.
+ * tablet JourneyBar). A slim row of four numbered steps on a thin line from 768px; below that one 44px line,
+ * "Step 2 of 4" with four short segments (R1484). Kept visually secondary: no cards, about 48px tall.
  *
  * A step is done once the creator has moved past it (`furthest`), and stays done when they go back. Done
  * steps can be revisited; a step whose requirements are not met says why (`blocked`) instead of doing nothing.
@@ -54,7 +54,7 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
 
   return (
     <nav aria-label="Creation steps" data-testid="step-progress" className={cn(createFont.variable, "font-create", className)}>
-      {/* Phones: one line and a bar, never four squeezed labels. */}
+      {/* Phones: one line, the step in words and four short segments, never four squeezed labels. */}
       <div className="md:hidden">
         <div className="flex min-h-11 items-center gap-2">
           {back && (
@@ -66,24 +66,25 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
             <span className="tabular-nums">Step {complete ? STEPS.length : at + 1} of {STEPS.length}</span>
             <span className="text-muted-foreground" aria-hidden="true"> · </span>
             <span>{complete ? "Sent" : current.label}</span>
+            <span className="sr-only">. {complete ? "Every step is done." : current.hint}</span>
           </p>
-          <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">{pct}% done</span>
+          <span className="flex shrink-0 items-center gap-1" role="progressbar" aria-label="Creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`${pct}% done`}>
+            {items.map((s) => (
+              <span key={s.id} className={cn("h-1.5 w-5 rounded-full transition-colors duration-200 motion-reduce:transition-none", s.state === "current" ? "bg-lime" : s.state === "done" ? "bg-success/70" : "bg-secondary hairline")} />
+            ))}
+          </span>
         </div>
-        <span className="block h-1 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <motion.span className="block h-full w-full origin-left rounded-full bg-lime" initial={false} animate={{ scaleX: Math.max(pct, 4) / 100 }} transition={T.fill} />
-        </span>
-        <p className="mt-1.5 truncate text-xs text-muted-foreground">{complete ? "Every step is done." : current.hint}</p>
         {step === "story" && <CaptionRunPill />}
       </div>
 
-      {/* Tablet and up: all four steps in one slim row. */}
-      <div className="hidden min-h-14 items-center gap-4 md:flex">
-        <ol className="flex min-w-0 flex-1 items-center">
+      {/* Tablet and up: all four steps in one slim row, labels never cut; the rail status drops to its own line when it does not fit. */}
+      <div className="hidden min-h-12 flex-wrap items-center gap-x-4 gap-y-1 md:flex">
+        <ol className="flex min-w-0 flex-[1_0_auto] items-center">
           {items.map((s, i) => {
             const on = s.state === "current";
             const done = s.state === "done";
             return (
-              <li key={s.id} className={cn("flex min-w-0 items-center", i < items.length - 1 && "flex-1")}>
+              <li key={s.id} className={cn("flex items-center", i < items.length - 1 && "flex-1")}>
                 <button
                   type="button"
                   onClick={() => press(s)}
@@ -92,7 +93,7 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
                   aria-describedby={why && !s.canGo && !on ? whyId : undefined}
                   title={s.canGo ? `Go to ${s.label}` : !on && !complete ? (blocked?.[s.id] ?? undefined) : undefined}
                   className={cn(
-                    "group flex min-h-11 min-w-0 shrink items-center gap-2 rounded-full py-1 pl-1 pr-2.5 text-left outline-none transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                    "group flex min-h-11 shrink-0 items-center gap-2 rounded-full py-1 pl-1 pr-2.5 text-left outline-none transition-colors duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
                     // R1364: the step you are on sits on a faint lime wash, so it reads at a glance without a second colour.
                     s.canGo ? "cursor-pointer [@media(hover:hover)]:hover:bg-secondary/70" : on ? "cursor-default bg-[hsl(var(--lime)/0.12)]" : "cursor-not-allowed",
                   )}
@@ -108,13 +109,15 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
                     {done ? <Check className="h-3 w-3" strokeWidth={3} /> : s.state === "blocked" ? <Lock className="h-2.5 w-2.5" /> : s.n}
                   </span>
                   <span className="min-w-0">
-                    <span className={cn("block truncate text-[13px] font-semibold leading-tight tracking-[-0.01em]", on ? "text-foreground" : "text-muted-foreground")}>
+                    <span className={cn("block whitespace-nowrap text-[13px] font-semibold leading-tight tracking-[-0.01em]", on ? "text-foreground" : "text-muted-foreground")}>
                       <span className="sr-only">Step {s.i + 1}: </span>
                       {s.label}
                     </span>
-                    <span className={cn("hidden truncate text-xs leading-tight lg:block", on ? "text-muted-foreground" : "text-muted-foreground/80")}>
-                      {done ? "Done" : s.hint}
-                    </span>
+                    {!done && (
+                      <span className={cn("hidden whitespace-nowrap text-xs leading-tight lg:block", on ? "text-muted-foreground" : "text-muted-foreground/80")}>
+                        {s.hint}
+                      </span>
+                    )}
                     <span className="sr-only">{done ? ", done" : on ? ", current step" : s.state === "blocked" ? ", not available yet" : ""}</span>
                   </span>
                 </button>
@@ -128,7 +131,7 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
           })}
         </ol>
         {step === "story" && <CaptionRunPill className="mt-0 hidden shrink-0 lg:inline-flex" />}
-        {trailing && <div className="hidden shrink-0 items-center gap-1 border-l border-border/70 pl-3 xl:flex">{trailing}</div>}
+        {trailing && <div className="ml-auto hidden shrink-0 items-center gap-1 border-l border-border/70 pl-3 xl:flex">{trailing}</div>}
       </div>
       <p id={whyId} role="status" aria-live="polite" className={cn("text-xs text-muted-foreground", why ? "mt-1" : "sr-only")}>
         {why ?? ""}

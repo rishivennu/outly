@@ -18,8 +18,8 @@ const story = src("components/create/StoryComposer.tsx");
 
 describe("R1206 Step 2 in the brief's order", () => {
   test("subtitles sit directly above the one caption editor, in the same column", () => {
-    const col = ws.slice(ws.indexOf('<div data-pip={pipShown ? "open" : "closed"}'));
-    const iSubs = col.indexOf("<VideoSubtitles");
+    const col = ws.slice(ws.indexOf('data-testid="story-bento"'));
+    const iSubs = col.indexOf("<CaptionBurner");
     const iStory = col.indexOf("<StoryComposer");
     expect(iSubs).toBeGreaterThan(-1);
     expect(iStory).toBeGreaterThan(-1);
@@ -39,14 +39,14 @@ describe("R1206 the subtitle section says which of the six states it is in", () 
     expect(subtitleStatus({ ...f, lines: 38 })).toEqual({ label: "38 subtitles ready", tone: "ok" });
     expect(subtitleStatus({ ...f, lines: 38, english: true }).label).toBe("38 subtitles ready · translation available");
     expect(subtitleStatus({ ...f, lines: 38, gaps: 2 })).toEqual({ label: "Needs review", tone: "warn" });
-    expect(subtitleStatus({ ...f, lines: 38, failed: true })).toEqual({ label: "Failed — retry", tone: "warn" });
+    expect(subtitleStatus({ ...f, lines: 38, failed: true })).toEqual({ label: "Failed, try again", tone: "warn" });
   });
   test("a run in progress wins over a count, so nothing claims to be ready while it is being written", () => {
     expect(subtitleStatus({ ...f, lines: 38, busy: "translate", gaps: 2, failed: true }).label).toBe("Translating");
     expect(subtitleStatus({ ...f, busy: "burn" }).label).toBe("Adding them to the video");
   });
   test("subtitles are the spoken words, never a social caption", () => {
-    expect(subs).toContain("Transcribe speech and create synchronized subtitles for your video.");
+    expect(src("components/create/CaptionBurner.tsx")).toContain("Transcribe speech and create synchronized subtitles for your video.");
     expect(subs).toContain("never feed or replace one");
   });
 });

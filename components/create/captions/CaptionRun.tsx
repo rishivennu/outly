@@ -52,6 +52,10 @@ function useRunText(pick: (s: CaptionState) => string | null, store?: CaptionSto
 /** True while captions are being burned in, so Publish and Schedule wait for the captioned video. */
 export const useCaptionBurning = (store: CaptionStore) => useSyncExternalStore(store.subscribe, () => store.getState().busy?.kind === "burn", () => false);
 
+/** R1484: the subtitle style card is on screen (captions on, with lines), so the caption card beside it takes the other columns. */
+export const captionsStyled = (s: Pick<CaptionState, "on" | "tracks">) => s.on && s.tracks.orig.length > 0;
+export const useCaptionStyled = (store: CaptionStore) => useSyncExternalStore(store.subscribe, () => captionsStyled(store.getState()), () => false);
+
 /** R1193: true while the words are being transcribed, so the video column makes room for its run card. */
 export const useCaptionTranscribing = (store: CaptionStore) => useSyncExternalStore(store.subscribe, () => store.getState().busy?.kind === "transcribe", () => false);
 

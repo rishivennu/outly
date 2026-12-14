@@ -49,11 +49,11 @@ describe("R1480 Launch bar", () => {
     expect(ws).not.toContain("mode={mode} onAction");
   });
   test("one line under Publish now / Schedule for later, tied to the radiogroup", () => {
-    expect(MODE_NOTE).toEqual({ now: "Goes out as soon as you press Publish.", schedule: "Goes out at the time you pick, even if you close this tab." });
+    expect(MODE_NOTE).toEqual({ now: "Publishes as soon as you confirm.", schedule: "Goes out at the time you pick, even if you close this tab." });
     const lp = src("components/create/LaunchPanel.tsx");
-    expect(lp).toContain('aria-label="When should this go live?" aria-describedby="launch-mode-note"');
-    expect(lp).toContain('<p id="launch-mode-note"');
-    expect(lp).toContain("{MODE_NOTE[p.mode]}");
+    expect(lp).toContain('role="radiogroup" aria-labelledby="launch-when-h"');
+    expect(lp).toContain("aria-describedby={`launch-mode-${m}-note`}");
+    expect(lp).toContain("{MODE_NOTE[m]}");
   });
 });
 

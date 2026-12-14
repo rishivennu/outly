@@ -34,11 +34,11 @@ import { pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotBut
 import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformDeck } from "./PlatformDeck";
 import { PublishingView } from "./PublishingView";
-import { VideoStage } from "./VideoStage";
+import { VideoFileBar, VideoStage } from "./VideoStage";
 import { SaveDraft } from "./SaveDraft";
-import { autosaveLine, draftTitle, enabledPlatforms, launchGate, launchPlan, pickedAccount, scheduleProblem, targetPayload } from "./publish";
+import { autosaveLine, draftTitle, enabledPlatforms, launchGate, launchPlan, oneAtATime, pickedAccount, scheduleProblem, targetPayload } from "./publish";
 import { CaptionBurner } from "./CaptionBurner";
-import { CaptionRunProvider, TranscribeRun, useCaptionBurning, useCaptionRunLine, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
+import { CaptionRunProvider, useCaptionBurning, useCaptionRunLine, useCaptionStyled, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
 import { PendingBurnNotice } from "./captions/PendingBurnNotice";
 import { DraftForecast } from "./DraftForecast";
 import { readFrames, readVideo } from "./frame";
@@ -54,7 +54,7 @@ import { ConflictDialog } from "./ConflictDialog";
 import { emptyDraft, NOTES, type AccountView, type Draft, NO_WATCH, type MediaView, type PlatformCopy, type PostView, type Step, type UploadState, type WatchState } from "./types";
 import { StoryComposer } from "./StoryComposer";
 import { FRESH, hasCopy, withEditState } from "./review-state";
-import { VideoSubtitles } from "./VideoSubtitles";
+import { SubtitleStatusCard } from "./VideoSubtitles";
 import type { PipActionsProps } from "./PipActions";
 import { ASK_KEYS, CAPTION_ASK_LABEL, type CaptionAsk, type PipAsk } from "@/lib/ai/pip-asks";
 import { acceptRewrite, parseMeta, serializeMeta, startMeta, staleFor, switchMode, takeGenerated, captionKey, type CaptionMode, type StoryMeta } from "./story-meta";
@@ -280,6 +280,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
    *  replays its success instead of a 409. The fingerprint holds the words too, so an edit after a lost answer gets a
    *  new key, and the key is dropped once answered and whenever the screen leaves editing (a later Stop + relaunch). */
   const launchKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  /** R1484: held while a launch runs, so a double click on Publish never sends twice (see oneAtATime). */
+  const launchLock = useRef(false);
   /** Why the time picked can't be booked, from Launch's live check; the bar's Schedule post waits on it. */
   const [scheduleIssue, setScheduleIssue] = useState<string | null>(null);
   const [phase, setPhase] = useState<"edit" | "publishing" | "scheduled">(initialPost && LIVE.includes(initialPost.status) ? "publishing" : "edit");
@@ -337,6 +339,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
      editor unmounts on a step change; it stops on Stop, a new video, leaving /create, or a reload (the store asks
      before the tab closes). Its lines still land in the draft through onTrackChange. */
   const capStore = useCaptionWorkspace();
+  // R1484: a hook, so it runs on every render, above the publishing/scheduled early return (else React #300 on Publish).
+  const capStyledNow = useCaptionStyled(capStore);
   const capLine = useCaptionRunLine(capStore);
   const capBurning = useCaptionBurning(capStore);
   const capTranscribing = useCaptionTranscribing(capStore);
@@ -1594,7 +1598,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     if (id === "back") return goTo("everywhere");
     if (id === "schedule") return toLaunch("schedule");
     // Publish: on Launch this is the one button that sends or books; before that it only moves you there.
-    if (step === "launch") return void launch(mode);
+    if (step === "launch") return void oneAtATime(launchLock, launch)(mode);
     toLaunch("now");
   };
 
@@ -1711,6 +1715,11 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const stepOne = step === "video" || (step === "story" && !hasMedia);
   /** Step 2 with a video: preview, editor and assistant side by side. */
   const stage = step === "story" && hasMedia;
+  /** R1484: the caption editor mounts once the clean video is in (or a captioned copy is on its way). */
+  const capMounted = !!(preCaption || (src && media && upload.kind === "done"));
+  /** The subtitle style card is on screen, so the caption card sits beside it (five columns) instead of across the row. */
+  const capStyled = capMounted && capStyledNow;
+  const storyFileBar = <VideoFileBar card meta={meta} upload={upload} onReplace={(f) => setReplacing(f)} onError={(m) => toast(m, "info")} />;
   const pipShown = wide ? panel.open : drawer;
   const railStatus = (
     <div className="flex flex-wrap items-center justify-end gap-x-1">
@@ -1748,8 +1757,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       <div className="relative min-w-0 flex-1" inert={sheet || undefined}>
         {/* The editor is the one studio surface off the page frame on purpose (1104), with its own tighter gutter.
             1170: one column for every step, about 900 to 1100px beside Pip and wider when Pip folds; the four steps
-            sit at its top, aligned with the heading, the card and the action bar. */}
-        <div className={cn("mx-auto flex w-full flex-col px-4 pb-4 pt-3 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:px-6 lg:px-8 lg:pb-16 lg:pt-5", pipShown ? "max-w-[1100px]" : "max-w-[1240px]")}>
+            sit at its top, aligned with the heading, the card and the action bar.
+            R1484: Step 1 keeps that column; Your Story, Everywhere and Launch are bento grids and take the room there is. */}
+        <div className={cn("mx-auto flex w-full flex-col px-4 pb-4 pt-3 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:px-6 lg:px-8 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
           <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} className="mb-4 lg:mb-5" />
           {recOffer && (
             <section aria-label="Recommendation" className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-card/70 px-4 py-2 text-sm hairline">
@@ -1799,33 +1809,35 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     <Link href="/accounts" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">Connect an account</Link>
                   </p>
                 )}
-                {/* R1364: one card. Empty, the drop zone is all of it; with a video, the drop zone (to replace it) and the
-                    file sit side by side from 768px, the file first on phones. Nothing here is fixed in height. */}
+                {/* R1484: one card, one view. Empty, the drop zone is all of it; with a video, the same card becomes the
+                    picked file (preview left, details right from 768px, stacked on phones), and it takes a drop to
+                    replace the video. The drop zone is not mounted then, so there is one drop path. */}
                 <div data-testid="upload-step" data-layout={cardLayout(hasMedia)} className="mt-4 rounded-[26px] bg-card/70 p-2 shadow-[0_18px_40px_-30px_hsl(var(--foreground)/0.35)] hairline sm:p-2.5">
-                  <div className={cn("grid gap-2 sm:gap-2.5", hasMedia && "md:grid-cols-2")}>
-                    <UploadCard limits={limits} limitsFailed={limitsFailed} onFiles={takeFiles} error={pickError} batchMax={BULK_MAX} mode={zoneMode(hasMedia, upload.kind)} onReplace={setReplacing} />
-                    {hasMedia && (
-                      <UploadFileCard
-                        name={media?.filename ?? fileRef.current?.name ?? "Your video"}
-                        size={meta.size}
-                        poster={poster}
-                        duration={meta.duration}
-                        width={meta.width}
-                        height={meta.height}
-                        mimeType={meta.mimeType}
-                        upload={upload}
-                        online={online}
-                        onPause={upload.kind === "uploading" ? pauseUpload : undefined}
-                        onResume={upload.kind === "paused" && fileRef.current ? resumeUpload : undefined}
-                        onRetry={upload.kind === "failed" && fileRef.current ? retryUpload : undefined}
-                        onCancel={upload.kind === "uploading" || upload.kind === "paused" ? () => setStopAsk(true) : undefined}
-                        onRemove={() => setStopAsk(true)}
-                        onReplace={(f) => setReplacing(f)}
-                        limits={limits}
-                        className="max-md:order-first"
-                      />
-                    )}
-                  </div>
+                  {hasMedia ? (
+                    <UploadFileCard
+                      name={media?.filename ?? fileRef.current?.name ?? "Your video"}
+                      size={meta.size}
+                      poster={poster}
+                      src={src}
+                      duration={meta.duration}
+                      width={meta.width}
+                      height={meta.height}
+                      mimeType={meta.mimeType}
+                      upload={upload}
+                      online={online}
+                      onPause={upload.kind === "uploading" ? pauseUpload : undefined}
+                      onResume={upload.kind === "paused" && fileRef.current ? resumeUpload : undefined}
+                      onRetry={upload.kind === "failed" && fileRef.current ? retryUpload : undefined}
+                      onCancel={upload.kind === "uploading" || upload.kind === "paused" ? () => setStopAsk(true) : undefined}
+                      onRemove={() => setStopAsk(true)}
+                      onReplace={setReplacing}
+                      dropMode={zoneMode(hasMedia, upload.kind)}
+                      limits={limits}
+                      limitsFailed={limitsFailed}
+                    />
+                  ) : (
+                    <UploadCard limits={limits} limitsFailed={limitsFailed} onFiles={takeFiles} error={pickError} batchMax={BULK_MAX} />
+                  )}
                 </div>
                 {/* 1212: the tips fold into one compact panel, closed by default; the size limit comes from the server, never a typed number. */}
                 <UploadTips limits={limits} limitsFailed={limitsFailed} className="mt-3" />
@@ -1843,7 +1855,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             )}
 
             {stage && (
-              <motion.section key="stage" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, x: -30 }} transition={T.card} aria-label="Your video" data-tips-ready={upload.kind === "done" ? "" : undefined}>
+              <motion.section key="stage" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, x: -30 }} transition={T.card} aria-label="Your video" data-tips-ready={upload.kind === "done" ? "" : undefined} data-pip={pipShown ? "open" : "closed"} className="bento">
                 <h1 className="sr-only">Create</h1>
                 {/* Below 1280px the journey rail is hidden, so Start over (1162) sits above the Pip card. */}
                 <div className="mb-2 flex justify-end xl:hidden">{startOverButton}</div>
@@ -1860,44 +1872,45 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     Open Pip
                   </Button>
                 </div>
-                <div className="md:grid md:grid-cols-[minmax(220px,280px)_minmax(0,1fr)] md:items-start md:gap-5 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:gap-6 xl:grid-cols-[minmax(240px,272px)_minmax(0,1fr)] xl:gap-5 2xl:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] 2xl:gap-6">
-                <div className="md:sticky md:top-20 min-[1800px]:top-6">
-                <button
-                  type="button"
-                  aria-expanded={!videoShut}
-                  aria-controls="stage-video"
-                  onClick={() => (capVideo.current?.pause(), setVideoShut((v) => !v))}
-                  className="mb-2 flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl px-3 text-[13px] font-semibold hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
-                >
-                  {videoShut ? "Show video preview" : "Hide video preview"}
-                  <ChevronDown className={cn("h-4 w-4 transition-transform duration-200 motion-reduce:transition-none", !videoShut && "rotate-180")} aria-hidden="true" />
-                </button>
-                <div id="stage-video" className={cn(videoShut && "max-md:hidden")}>
-                <VideoStage
-                  column
-                  roomBelow={capTranscribing}
-                  videoRef={capVideo}
-                  overlay={<canvas ref={capCanvas} className="pointer-events-none absolute inset-0 h-full w-full object-cover" aria-hidden="true" />}
-                  src={capLive && preCaption ? preCaption.media.url : src}
-                  poster={poster}
-                  filename={media?.filename ?? fileRef.current?.name}
-                  meta={meta}
-                  upload={upload}
-                  onReplace={(f) => setReplacing(f)}
-                  onRetry={fileRef.current ? retryUpload : undefined}
-                  onCancel={() => setStopAsk(true)}
-                  onError={(m) => toast(m, "info")}
-                />
-                </div>
-                {/* R1193: the transcribe run card lives with the video it reads (on a phone it stays in the caption editor). */}
-                <TranscribeRun className="mt-3 hidden md:block" />
-                </div>
-                <div data-pip={pipShown ? "open" : "closed"} className="group/edit mt-5 min-w-0 space-y-5 md:mt-0">
-                {/* R1206: subtitles sit directly above Your caption (the brief's order): the spoken words on
-                    the video come first, and stay a separate thing from each platform's social caption. */}
-                {(preCaption || (src && media && upload.kind === "done")) && (
-                  <VideoSubtitles transcribing={capTranscribing} burning={capBurning}>
+                {/* R1484: a video-first bento. Row 1 the player (the one <video>, with the live subtitle canvas over it) and the
+                    video and subtitle status; row 2 the transcript; row 3 the subtitle style beside the caption. On the
+                    six-column tier the status and the style pair up (dense flow); one column keeps this editing order. */}
+                <div className="bento-grid grid-flow-row-dense" data-testid="story-bento">
+                  <div data-testid="bento-video" className="glass bento-card b-7">
+                    <button
+                      type="button"
+                      aria-expanded={!videoShut}
+                      aria-controls="stage-video"
+                      onClick={() => (capVideo.current?.pause(), setVideoShut((v) => !v))}
+                      className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-2xl px-3 text-[13px] font-semibold hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:hidden"
+                    >
+                      {videoShut ? "Show video preview" : "Hide video preview"}
+                      <ChevronDown className={cn("h-4 w-4 transition-transform duration-200 motion-reduce:transition-none", !videoShut && "rotate-180")} aria-hidden="true" />
+                    </button>
+                    <div id="stage-video" className={cn(videoShut && "max-md:hidden")}>
+                      <VideoStage
+                        hero
+                        roomBelow={capTranscribing}
+                        videoRef={capVideo}
+                        overlay={<canvas ref={capCanvas} className="pointer-events-none absolute inset-0 h-full w-full object-cover" aria-hidden="true" />}
+                        src={capLive && preCaption ? preCaption.media.url : src}
+                        poster={poster}
+                        filename={media?.filename ?? fileRef.current?.name}
+                        meta={meta}
+                        upload={upload}
+                        onReplace={(f) => setReplacing(f)}
+                        onRetry={fileRef.current ? retryUpload : undefined}
+                        onCancel={() => setStopAsk(true)}
+                        onError={(m) => toast(m, "info")}
+                      />
+                    </div>
+                  </div>
+                {/* R1206: subtitles come before Your caption (the brief's order): the spoken words on the video first, kept
+                    a separate thing from each platform's social caption. The editor is one component that returns its
+                    cards (status, transcript, style) straight into this grid. */}
+                {capMounted ? (
                   <CaptionBurner
+                    lead={storyFileBar}
                     video={capVideo}
                     canvas={capCanvas}
                     onLive={onCapLive}
@@ -1929,11 +1942,13 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     }
                     onError={(m) => toast(m, "error")}
                   />
-                  </VideoSubtitles>
+                ) : (
+                  <SubtitleStatusCard file={storyFileBar} className="b-5" />
                 )}
                 {/* R1209: Your Story writes the main caption only. The platforms, their captions and approving them
                     are all on Everywhere, written once from this caption on the way in. */}
                 <StoryComposer
+                  className={capStyled ? "b-5" : "b-12"}
                   mode={storyMeta.mode}
                   onMode={changeMode}
                   story={story}
@@ -1964,7 +1979,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   onSkip={() => setCaptionProposal(null)}
                 />
                 <SaveDraft className="px-1 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />
-                </div>
                 </div>
               </motion.section>
             )}
@@ -2011,10 +2025,10 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 {pipButton}
                 {/* R1265: a burn that finished off Step 2 is offered here too, so the clean video is never sent by accident. */}
                 <PendingBurnNotice store={capStore} onBurned={onCapBurned} className="mb-4" />
-                {/* R1327: what the creator's own history says this draft will do, per destination (plan Phase 3 panel). */}
-                <DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="mb-4" />
                 {/* Held places are listed with their reason and never sent; the bar's Publish waits until none are left. */}
-                <LaunchPanel drafts={drafts} accounts={accounts} media={meta} poster={poster} hook={hook ?? ""} title={draftTitle({ drafts, hook, filename: media?.filename ?? fileRef.current?.name })} status={autosaveLine(saved, savedAt)} tz={tz} when={when} onWhen={setWhen} onQueuePick={pickQueue} mode={mode} onMode={setMode} busy={launching} error={launchError} online={online}
+                {/* R1327: the forecast prop is what the creator's own history says this draft will do, per destination, after the destinations. */}
+                <LaunchPanel drafts={drafts} accounts={accounts} media={meta} poster={poster} hook={hook ?? ""} caption={caption} src={src} hold={previewing} title={draftTitle({ drafts, hook, filename: media?.filename ?? fileRef.current?.name })} tz={tz} when={when} onWhen={setWhen} onQueuePick={pickQueue} mode={mode} onMode={setMode} busy={launching} error={launchError} online={online}
+                  forecast={<DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="b-12" />}
                   onEdit={() => goTo("everywhere")}
                   onLeaveOut={(p) => onDraft(p, { enabled: false })}
                   onConnect={(p) => void connect(p)}

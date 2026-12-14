@@ -11,7 +11,13 @@ type Props = {
   onChange: (next: Record<string, unknown>) => void;
   /** A text post: Threads can show a link card. */
   text?: boolean;
+  /** R1484: inside a group that already has its own heading and frame (the Everywhere editor): no second frame or legend. */
+  bare?: boolean;
 };
+
+const FRAME = "min-w-0 space-y-4 rounded-2xl p-4 hairline";
+const BARE = "min-w-0 space-y-4";
+const LEGEND = "px-1 text-[13px] font-medium text-muted-foreground";
 
 /** Moves focus to the first option field that can't go as it is. False when there is none on screen. */
 export function focusOptionProblem(platform: string) {
@@ -23,7 +29,7 @@ export function focusOptionProblem(platform: string) {
 }
 
 /** R1438: what the platform itself asks at upload, per destination. Only YouTube and Threads have any. */
-export function TargetOptions({ platform, options, onChange, text = false }: Props) {
+export function TargetOptions({ platform, options, onChange, text = false, bare = false }: Props) {
   const id = useId();
   if (!hasOptions(platform)) return null;
   const p = platform as OptionPlatform;
@@ -32,8 +38,8 @@ export function TargetOptions({ platform, options, onChange, text = false }: Pro
   if (p === "youtube") {
     const o = readOptions("youtube", options);
     return (
-      <fieldset data-options="youtube" className="min-w-0 space-y-4 rounded-2xl p-4 hairline">
-        <legend className="px-1 text-[13px] font-medium text-muted-foreground">YouTube settings</legend>
+      <fieldset data-options="youtube" className={bare ? BARE : FRAME}>
+        <legend className={bare ? "sr-only" : LEGEND}>YouTube settings</legend>
         <div role="radiogroup" aria-labelledby={`${id}-vis`} className="space-y-2">
           <p id={`${id}-vis`} className="text-[13px] font-medium text-muted-foreground">Who can watch</p>
           <div className="grid gap-2 sm:grid-cols-3">
@@ -60,11 +66,11 @@ export function TargetOptions({ platform, options, onChange, text = false }: Pro
     );
   }
   const o = readOptions("threads", options);
-  return <ThreadsFields id={id} topic={o.topicTag ?? ""} options={options} text={text} onChange={onChange} />;
+  return <ThreadsFields id={id} topic={o.topicTag ?? ""} options={options} text={text} bare={bare} onChange={onChange} />;
 }
 
 /** The typed words are kept as typed while they can't be used, so the creator sees what to change. */
-function ThreadsFields({ id, topic, options, text, onChange }: { id: string; topic: string; options: Props["options"]; text: boolean; onChange: Props["onChange"] }) {
+function ThreadsFields({ id, topic, options, text, bare, onChange }: { id: string; topic: string; options: Props["options"]; text: boolean; bare: boolean; onChange: Props["onChange"] }) {
   const typed = typeof options?.topicTag === "string" ? (options.topicTag as string) : topic;
   const why = topicProblem(typed);
   const link = typeof options?.linkAttachment === "string" ? (options.linkAttachment as string) : "";
@@ -76,8 +82,8 @@ function ThreadsFields({ id, topic, options, text, onChange }: { id: string; top
     onChange(next);
   };
   return (
-    <fieldset data-options="threads" className="min-w-0 space-y-4 rounded-2xl p-4 hairline">
-      <legend className="px-1 text-[13px] font-medium text-muted-foreground">Threads settings</legend>
+    <fieldset data-options="threads" className={bare ? BARE : FRAME}>
+      <legend className={bare ? "sr-only" : LEGEND}>Threads settings</legend>
       <div>
         <Label htmlFor={`${id}-topic`}>
           Topic (optional) <Counter value={topicLength(cleanTopic(typed))} max={TOPIC_MAX} />

@@ -64,7 +64,7 @@ export function CoverPicker({ targets, coverUrl, ensurePost, onChange }: Props) 
 
   if (!targets.length) return null;
   return (
-    <section aria-labelledby="cover-pick" className="rounded-[24px] p-4 text-left hairline sm:p-5">
+    <section aria-labelledby="cover-pick" data-testid="bento-launch-cover" className="glass bento-card text-left">
       <div className="flex gap-4">
         <button
           type="button"
@@ -82,15 +82,15 @@ export function CoverPicker({ targets, coverUrl, ensurePost, onChange }: Props) 
           )}
         </button>
         <div className="min-w-0 flex-1">
-          <h3 id="cover-pick" className="text-sm font-semibold">
+          <h3 id="cover-pick" className="bento-title">
             Cover image <span className="font-normal text-muted-foreground">(optional)</span>
           </h3>
           {takes.length ? (
-            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
               {coverUrl ? "This cover goes" : "Pick the picture people see before they tap play. It goes"} on {join(takes.map((t) => PLATFORM_META[t].name))}. Best at 1080 x 1920, the same shape as your video.
             </p>
           ) : (
-            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">None of the platforms you picked let apps set a cover, so each one uses a frame from your video.</p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">None of the platforms you picked let apps set a cover, so each one uses a frame from your video.</p>
           )}
           {takes.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-2">
@@ -108,7 +108,7 @@ export function CoverPicker({ targets, coverUrl, ensurePost, onChange }: Props) 
       </div>
 
       {takes.length > 0 && (
-        <ul className="mt-4 space-y-2" aria-label="Where the cover goes">
+        <ul className="mt-4 space-y-2 border-t border-border/60 pt-3" aria-label="Where the cover goes">
           {targets.map((t) => (
             <li key={t} className="flex items-start gap-2.5 text-[13px] leading-snug">
               <PlatformOrb platform={t} size={22} />

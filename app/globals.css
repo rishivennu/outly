@@ -4550,6 +4550,84 @@ html[data-contrast="more"] .lnav-pill::before, html[data-contrast="more"] .lnav-
 @media print { .lnav { display: none; } }
 /* end R1307 liquid nav */
 
+/* R1484 bento: the shared grid for Create's Your Story, Everywhere and Launch steps.
+   A section with .bento is the container; .bento-grid inside it reads that section's own width (not the window),
+   so Pip open or folded never squeezes a 7 + 5 row. One column under 700px, six from 700px, twelve from 940px.
+   Children span the full row unless given a span: .b-4 to .b-8 and .b-12 on twelve columns, .bt-half on six.
+   Cards wear .glass (the 1100 liquid glass) plus .bento-card for the shared radius and padding. Layout only here:
+   no transform, no transition. Never put a position:fixed element inside .bento (containment makes it the box). */
+.bento { container: bento / inline-size; }
+.bento-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.875rem; }
+.bento-grid > * { min-width: 0; grid-column: 1 / -1; }
+.bento-card { border-radius: 24px; padding: 1rem; }
+.bento-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+@container bento (min-width: 700px) {
+  .bento-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1rem; }
+  .bento-grid > .bt-half { grid-column: span 3; }
+  .bento-card { padding: 1.25rem; }
+}
+@container bento (min-width: 940px) {
+  .bento-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 1.25rem; }
+  .bento-grid > .bt-half { grid-column: span 6; }
+  .bento-grid > .b-4 { grid-column: span 4; }
+  .bento-grid > .b-5 { grid-column: span 5; }
+  .bento-grid > .b-6 { grid-column: span 6; }
+  .bento-grid > .b-7 { grid-column: span 7; }
+  .bento-grid > .b-8 { grid-column: span 8; }
+  .bento-grid > .b-12 { grid-column: 1 / -1; }
+}
+/* end R1484 bento */
+
+/* R1484a story bento: owned by lane a. Container queries only (Tailwind 3 here has no @container variants).
+   .story-frame is the player's 16:9 hero frame; --fr is its ratio, which VideoStage reads to letterbox the picture
+   at the video's own shape. In one column a vertical video gets a 4:5 frame so it is not a thin strip.
+   .story-pane makes a card its own container, so its inner layout follows the card's width, not the window. */
+.story-frame { --fr: 1.7778; aspect-ratio: 16 / 9; }
+.story-frame[data-shape="vertical"] { --fr: 0.8; aspect-ratio: 4 / 5; }
+@container bento (min-width: 700px) {
+  .story-frame[data-shape="vertical"] { --fr: 1.7778; aspect-ratio: 16 / 9; }
+}
+.story-pane { container: storypane / inline-size; }
+.story-lines { display: grid; gap: 1rem; }
+@container storypane (min-width: 520px) {
+  .story-segs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container storypane (min-width: 860px) {
+  .story-lines { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 1.5rem; align-items: start; }
+}
+/* end R1484a story bento */
+
+/* R1484b everywhere bento: owned by lane b. Container queries on the step's own .bento width (Tailwind 3 has none),
+   so Pip open or folded changes the layout the same way the shared grid does. Layout only: no transform, no transition.
+   Platform cards: a row that scrolls sideways under 700px, an even grid of same height cards from 700px. */
+.eb-cards { display: flex; gap: 0.5rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; margin: 0 -0.25rem; padding: 0 0.25rem 0.5rem; scrollbar-width: thin; }
+.eb-cards > * { flex: 0 0 min(80vw, 236px); scroll-snap-align: start; }
+/* Live preview: under 700px it comes first, folded behind its button; from 700px it is open below the editor;
+   from 940px it is the right column and sticks under the header while the editor scrolls. */
+.eb-prev { order: -1; }
+.eb-prev .eb-prev-title { display: none; }
+.eb-prev .eb-prev-body { margin-top: 0.75rem; }
+.eb-prev .eb-prev-body[data-open="false"] { display: none; }
+@container bento (min-width: 700px) {
+  .eb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.75rem; overflow: visible; margin: 0; padding: 0; }
+  .eb-prev { order: 0; }
+  .eb-prev .eb-prev-toggle { display: none; }
+  .eb-prev .eb-prev-title { display: block; }
+  .eb-prev .eb-prev-body, .eb-prev .eb-prev-body[data-open="false"] { display: block; margin-top: 0; }
+}
+@container bento (min-width: 940px) {
+  .eb-prev .eb-prev-card { position: sticky; top: 6rem; }
+}
+/* end R1484b everywhere bento */
+
+/* R1484c launch bento: owned by lane c. The preview card reads its own width: a tall video sits beside its words
+   once the card has room for both, a wide one stays on top at full width. Layout only. */
+.lp-preview { container: lpprev / inline-size; }
+@container lpprev (min-width: 480px) {
+  .lp-preview-row[data-shape="tall"] { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+}
+/* end R1484c launch bento */
+
 /* ---------- 1120: creator profile card (components/profile) ----------
    Light: white surface, grey hairlines, lime accents. Dark: deep teal surface, off-white ink, muted teal lines.
    Hover 200ms, edit actions 180ms, all on the token ease. Transforms and opacity only. */

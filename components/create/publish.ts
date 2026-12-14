@@ -128,10 +128,30 @@ export function launchPlan(drafts: Drafts, accounts: Accounts, media: Media, pro
 
 /** The one primary button on Launch. Names come from PLATFORM_META so the label matches the cards. */
 export function publishLabel(targets: Platform[], mode: "now" | "schedule", meta: Names): string {
-  if (mode === "schedule") return "Schedule post";
+  if (mode === "schedule") {
+    if (targets.length === 1) return `Schedule for ${meta[targets[0]]?.name ?? "1 platform"}`;
+    if (targets.length > 1) return `Schedule ${targets.length} posts`;
+    return "Schedule post";
+  }
   if (targets.length === 1) return `Publish to ${meta[targets[0]]?.name ?? "1 platform"}`;
   if (targets.length > 1) return `Publish to ${targets.length} platforms`;
   return "Publish";
+}
+
+/**
+ * R1484: runs one launch at a time. `launching` is React state, so two fast clicks both run before the button
+ * re-renders as disabled; the lock is a ref, so the second click returns at once and only one post goes out.
+ */
+export function oneAtATime<A extends unknown[]>(lock: { current: boolean }, run: (...a: A) => Promise<unknown>) {
+  return async (...a: A): Promise<void> => {
+    if (lock.current) return;
+    lock.current = true;
+    try {
+      await run(...a);
+    } finally {
+      lock.current = false;
+    }
+  };
 }
 
 /** A booking has to be at least a minute ahead; the server's dry run then checks clashes and platform rules. */
@@ -140,7 +160,28 @@ export function scheduleProblem(when: Date, now = Date.now()): string | null {
   return when.getTime() <= now + 60_000 ? "Pick a time in the future." : null;
 }
 
-export type ConfirmRow = { platform: Platform; handle: string | null; sending: boolean; reason: string | null; fix: Fix | null; warnings: string[]; practice: boolean };
+/** R1484: what a destination row on Launch says about itself, shown as an icon and words. */
+export type RowKind = "ready" | "approval" | "missing" | "connection" | "restriction";
+export const ROW_KIND_LABEL: Record<RowKind, string> = {
+  ready: "Ready to publish",
+  approval: "Approval required",
+  missing: "Missing information",
+  connection: "Connection issue",
+  restriction: "Platform restriction",
+};
+
+export type ConfirmRow = { platform: Platform; handle: string | null; sending: boolean; reason: string | null; fix: Fix | null; warnings: string[]; practice: boolean; kind: RowKind };
+
+/** An empty required field or an unset option is missing; anything over a platform's limit is its restriction. */
+function rowKind(p: Platform, d: Draft, fix: Fix | null, media: Media): RowKind {
+  if (!fix) return "ready";
+  if (fix === "connect" || fix === "reconnect") return "connection";
+  if (fix === "suggestion" || fix === "review") return "approval";
+  if (fix === "video") return "restriction";
+  const err = checksFor(p, d, media).find((c) => c.level === "error");
+  const empty = err?.field === "options" || (err?.field === "title" && !d.title.trim()) || (err?.field === "body" && !d.caption.trim());
+  return empty ? "missing" : "restriction";
+}
 type RowAccounts = Partial<Record<Platform, { status: string; username?: string | null; mock?: boolean } | undefined>>;
 
 /** "Publishing to: YouTube, @acct" rows for Launch: every switched-on place, the held ones with their reason. */
@@ -149,7 +190,7 @@ export function confirmRows(drafts: Drafts, accounts: RowAccounts, media: Media,
     const a = accounts[p];
     const held = holdOf(p, drafts, accounts, media, proposed);
     const warnings = checksFor(p, drafts[p], media).filter((c) => c.level === "warning").map((c) => c.text);
-    return { platform: p, handle: fmtHandle(a?.username) || null, sending: !held, reason: held?.reason ?? null, fix: held?.fix ?? null, warnings, practice: !!a?.mock };
+    return { platform: p, handle: fmtHandle(a?.username) || null, sending: !held, reason: held?.reason ?? null, fix: held?.fix ?? null, warnings, practice: !!a?.mock, kind: rowKind(p, drafts[p], held?.fix ?? null, media) };
   });
 }
 
@@ -160,6 +201,19 @@ export function readinessLine(rows: readonly Pick<ConfirmRow, "sending">[]): str
   if (ready === rows.length) return rows.length === 1 ? "Ready to go." : `All ${rows.length} are ready to go.`;
   const left = rows.length - ready;
   return `${ready} of ${rows.length} ready. Fix ${left === 1 ? "the one" : `the ${left}`} below or leave ${left === 1 ? "it" : "them"} out.`;
+}
+
+/** R1484: the counts over Launch, all read from the rows: nothing here is guessed. */
+export function launchSummary(rows: readonly Pick<ConfirmRow, "sending" | "warnings">[]) {
+  const ready = rows.filter((r) => r.sending).length;
+  const attention = rows.length - ready;
+  return {
+    platforms: rows.length,
+    ready,
+    warnings: rows.reduce((n, r) => n + r.warnings.length, 0),
+    attention,
+    overall: !rows.length ? "Nothing selected" : attention === 0 ? "Ready" : `${attention} ${attention === 1 ? "needs" : "need"} attention`,
+  };
 }
 
 export type DiffRow = { platform: Platform; format: string; firstLine: string; hashtags: number };

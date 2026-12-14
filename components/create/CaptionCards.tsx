@@ -1,5 +1,6 @@
 "use client";
-import { Check, CheckCheck, Pencil, RefreshCw, Sparkles, Square } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, CheckCheck, CircleAlert, CircleDashed, Pencil, RefreshCw, Sparkles, Square, Undo2, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { bodyCount, countHashtags, HASHTAG_CAP, type Check as DeckCheck, type Draft } from "@/lib/client/checks";
@@ -17,6 +18,16 @@ export const VERSIONS_LINE = "Pip wrote a version for each platform. Edit any on
 
 export const CARD_LABEL: Record<CardKind, string> = { ...REVIEW_LABEL, writing: "Writing…", proposal: "Suggestion waiting", empty: "Not written yet" };
 
+/** R1484: every approval state has its own icon, so the words never lean on colour alone. The deck cards use it too. */
+export const CARD_ICON: Record<CardKind, LucideIcon> = {
+  writing: Sparkles,
+  proposal: Sparkles,
+  empty: CircleDashed,
+  "needs-review": CircleAlert,
+  edited: Pencil,
+  approved: Check,
+};
+
 /** Pure. One platform's state in a word or two; the card, its pill and Approve all read the same thing. */
 export function cardKind(o: { busy: boolean; proposal: boolean; draft: Draft }): CardKind {
   if (o.busy) return "writing";
@@ -30,7 +41,7 @@ export function canApprove(o: { busy: boolean; proposal: boolean; blocked: boole
   return hasCopy(o.draft) && !o.busy && !o.proposal && !o.blocked;
 }
 
-const PILL: Record<CardKind, string> = {
+export const PILL: Record<CardKind, string> = {
   writing: "bg-secondary text-muted-foreground",
   proposal: "bg-accent/15 text-accent",
   empty: "bg-secondary text-muted-foreground",
@@ -80,10 +91,10 @@ export function CaptionCards(p: Props) {
       : `${approved} of ${p.places.length} approved. Only approved captions are published.`;
 
   return (
-    <section aria-labelledby="adapted-captions" className="mb-6 scroll-mt-24">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+    <section aria-labelledby="adapted-captions" data-testid="bento-captions" className="glass bento-card scroll-mt-24">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0">
-          <h3 id="adapted-captions" className="text-base font-semibold">
+          <h3 id="adapted-captions" className="bento-title">
             Your platform captions
           </h3>
           <p className="mt-0.5 tabular-nums text-[13px] text-muted-foreground" aria-live="polite">
@@ -95,24 +106,24 @@ export function CaptionCards(p: Props) {
           <div className="flex flex-wrap items-center gap-1.5">
             {p.onStop ? (
               <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={p.onStop}>
-                <Square className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                <Square className="h-4 w-4" aria-hidden="true" />
                 Stop writing
               </Button>
             ) : written > 1 && p.onRegenerateAll ? (
               <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={p.online === false || writing > 0} onClick={() => p.onRegenerateAll?.()}>
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 Regenerate all
               </Button>
             ) : null}
-            <Button type="button" variant="lime" size="sm" className="min-h-11 rounded-full px-4" disabled={!toApprove.length} onClick={() => toApprove.forEach((pl) => p.onDraft(pl, APPROVE))}>
-              <CheckCheck className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            <Button type="button" variant="subtle" size="sm" className="min-h-11 rounded-full px-4" disabled={!toApprove.length} onClick={() => toApprove.forEach((pl) => p.onDraft(pl, APPROVE))}>
+              <CheckCheck className="h-4 w-4" aria-hidden="true" />
               {toApprove.length > 0 && toApprove.length < left ? `Approve ${toApprove.length} ready` : "Approve all"}
             </Button>
           </div>
         )}
       </div>
       {written > 0 && !p.onStop && p.onRegenerateAll && (
-        <div role="group" aria-label="Rewrite every caption in a different direction" className="mb-3 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
+        <div role="group" aria-label="Rewrite every caption in a different direction" className="mb-4 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
           <span className="mb-1.5 block text-xs text-muted-foreground sm:mb-0 sm:mr-0.5 sm:inline">Try a different take:</span>
           {/* On a phone the takes sit in one row that scrolls sideways, so the cards stay near the top. */}
           <div className="-m-1 flex gap-1.5 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:thin] sm:contents">
@@ -139,7 +150,8 @@ export function CaptionCards(p: Props) {
         </div>
       )}
       {p.places.length > 0 && (
-        <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+        /* R1484: the grid reads the card's own width, so Pip open or folded never leaves a lone squeezed column. */
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3">
           {p.places.map((pl) => (
             <Card key={pl} pl={pl} p={p} ready={ready(pl)} />
           ))}
@@ -156,6 +168,7 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
   const busy = p.writing.includes(pl);
   const proposal = !!p.proposals[pl];
   const kind = cardKind({ busy, proposal, draft: d });
+  const Icon = CARD_ICON[kind];
   const has = hasCopy(d);
   const len = bodyCount(pl, d);
   const over = len > f.body.limit;
@@ -164,8 +177,23 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
   const err = p.status[pl].checks.find((c) => c.level === "error");
   const open = p.editing === pl;
   const body = d[bodyKey(pl)];
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [full, setFull] = useState(false);
+  const [long, setLong] = useState(false);
+  // Only a caption that is really cut off gets Show all; measured, so it holds at every card width.
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || full) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [body, d.hashtags, d.title, full]);
+  const textId = `cap-${pl}-text`;
   return (
-    <li data-pl={pl} className={cn("flex min-w-0 flex-col rounded-2xl border bg-card p-3.5 transition-[border-color] duration-hover ease-out motion-reduce:transition-none", open ? "border-foreground/35" : "border-border/60")}>
+    <li data-pl={pl} className={cn("flex min-w-0 flex-col rounded-2xl border bg-card/70 p-3.5 transition-[border-color] duration-hover ease-out motion-reduce:transition-none", open ? "border-foreground/35" : "border-border/60")}>
       <div className="flex min-w-0 items-center gap-2.5">
         <PlatformOrb platform={pl} size={28} />
         <p className="min-w-0 flex-1 truncate text-sm font-semibold">
@@ -173,7 +201,7 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
           {meta.format && <span className="font-normal text-muted-foreground"> · {meta.format}</span>}
         </p>
         <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", PILL[kind])}>
-          {kind === "writing" ? <Sparkles className="h-3 w-3 motion-safe:animate-pulse" aria-hidden="true" /> : kind === "approved" ? <Check className="h-3 w-3" aria-hidden="true" /> : kind === "edited" ? <Pencil className="h-3 w-3" aria-hidden="true" /> : null}
+          <Icon className={cn("h-3 w-3", kind === "writing" && "motion-safe:animate-pulse")} aria-hidden="true" />
           {CARD_LABEL[kind]}
         </span>
       </div>
@@ -188,16 +216,28 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
                 {d.title}
               </p>
             )}
-            <p className="line-clamp-4 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground/90" dir="auto">
+            <p id={textId} ref={textRef} className={cn("whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground/90", !full && "line-clamp-4")} dir="auto">
               {body}
               {f.hashtags && d.hashtags.trim() ? <span className="text-muted-foreground">{`${body ? "\n" : ""}${d.hashtags}`}</span> : null}
             </p>
+            {(long || full) && (
+              <button
+                type="button"
+                aria-expanded={full}
+                aria-controls={textId}
+                onClick={() => setFull((v) => !v)}
+                className="-ml-1 mt-0.5 inline-flex min-h-11 items-center rounded-full px-1 text-[13px] font-semibold text-muted-foreground underline-offset-4 transition-[color] duration-hover ease-out motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline"
+              >
+                {full ? "Show less" : "Show all"} <span className="sr-only">of the {meta.name} caption</span>
+              </button>
+            )}
           </>
         )}
       </div>
 
       <p className={cn("mt-2 text-xs tabular-nums", over ? "text-destructive" : "text-muted-foreground")}>
         {len.toLocaleString()} / {f.body.limit.toLocaleString()} characters
+        {over ? <span className="font-semibold">, over the limit</span> : null}
         {f.hashtags && cap ? ` · ${tags}/${cap.max} hashtags` : ""}
       </p>
       {proposal ? (
@@ -209,23 +249,22 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Button
           type="button"
-          variant={d.reviewed ? "subtle" : "lime"}
+          variant={d.reviewed ? "ghost" : "subtle"}
           size="sm"
           className="min-h-11 rounded-full px-3.5"
-          aria-pressed={d.reviewed}
           disabled={!d.reviewed && !ready}
           onClick={() => p.onDraft(pl, d.reviewed ? { reviewed: false } : APPROVE)}
         >
-          <Check className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-          {d.reviewed ? "Approved" : "Approve"} <span className="sr-only">{meta.name}</span>
+          {d.reviewed ? <Undo2 className="h-4 w-4" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+          {d.reviewed ? "Undo approval" : "Approve"} <span className="sr-only">{meta.name}</span>
         </Button>
         <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3" aria-expanded={open} onClick={() => p.onEdit(pl)}>
-          <Pencil className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          <Pencil className="h-4 w-4" aria-hidden="true" />
           Edit <span className="sr-only">{meta.name}</span>
         </Button>
         {p.onRegenerate && (
           <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3" disabled={busy || p.online === false} title={p.online === false ? "Pip needs a connection." : undefined} onClick={() => p.onRegenerate?.(pl)}>
-            <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", busy && "motion-safe:animate-spin")} aria-hidden="true" />
+            <RefreshCw className={cn("h-4 w-4", busy && "motion-safe:animate-spin")} aria-hidden="true" />
             Regenerate <span className="sr-only">{meta.name}</span>
           </Button>
         )}

@@ -32,16 +32,19 @@ interface Props {
   column?: boolean;
   /** R1193: something sits under the column's video for now (the transcribe card): a little shorter on short screens, so it all fits. */
   roomBelow?: boolean;
+  /**
+   * R1484: Your Story's hero card. A 16:9 frame (4:5 for a vertical video in one column) with the picture letterboxed
+   * inside it at its own shape; the file facts and Replace are not drawn here (VideoFileBar sits in the card beside it).
+   */
+  hero?: boolean;
 }
 
 type Load = "loading" | "ready" | "error";
 
-export function VideoStage({ src, poster, filename, meta, upload, onReplace, onRetry, onCancel, onError, compact, videoRef, overlay, column, roomBelow }: Props) {
+export function VideoStage({ src, poster, filename, meta, upload, onReplace, onRetry, onCancel, onError, compact, videoRef, overlay, column, roomBelow, hero }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLVideoElement>(null);
   const video = videoRef ?? own;
-  const picker = useRef<HTMLInputElement>(null);
-  const limits = useUploadLimits();
   const [playing, setPlaying] = useState(false);
   /* Volume and mute follow the creator from video to video on this device. */
   const [prefs, setPrefs] = useState<PlayerPrefs>(DEFAULT_PREFS);
@@ -176,20 +179,15 @@ export function VideoStage({ src, poster, filename, meta, upload, onReplace, onR
   const ratio = natural ?? (meta?.width && meta?.height ? meta.width / meta.height : 9 / 16);
   const vertical = ratio < 1;
   const p = d ? (t / d) * 100 : 0;
-  const facts: { k: string; v: string }[] = [
-    meta?.duration ? { k: "Length", v: formatDuration(meta.duration) } : null,
-    meta?.width && meta?.height ? { k: "Resolution", v: `${meta.width}×${meta.height}` } : null,
-    meta?.width && meta?.height ? { k: "Aspect ratio", v: aspectLabel(meta.width, meta.height) } : null,
-    meta?.size ? { k: "File size", v: formatBytes(meta.size) } : null,
-    meta?.mimeType ? { k: "Format", v: meta.mimeType.includes("quicktime") ? "MOV" : "MP4" } : null,
-  ].filter(Boolean) as { k: string; v: string }[];
   const showLoading = !!src && load === "loading" && !poster;
 
   // Column: as wide as the column, never taller than the screen leaves room for (--stage-h: shorter on phones). Stage: sized by height.
   const box: React.CSSProperties | undefined = full
     ? { aspectRatio: String(ratio), height: "100%", maxWidth: "100%" }
-    : column
-      ? { aspectRatio: String(ratio), width: vertical ? `min(100%, calc(var(--stage-h) * ${ratio.toFixed(4)}))` : "100%" }
+    : hero
+      ? { aspectRatio: String(ratio), width: `min(100%, calc(100% * ${ratio.toFixed(4)} / var(--fr)))` }
+      : column
+        ? { aspectRatio: String(ratio), width: vertical ? `min(100%, calc(var(--stage-h) * ${ratio.toFixed(4)}))` : "100%" }
       : { aspectRatio: String(ratio), height: vertical ? (compact ? "min(46dvh, 420px)" : "min(64dvh, 680px)") : undefined, width: vertical ? undefined : "100%", maxWidth: "100%" };
 
   return (
@@ -201,14 +199,16 @@ export function VideoStage({ src, poster, filename, meta, upload, onReplace, onR
         aria-label={`Video player${filename ? `: ${filename}` : ""}. Space to play or pause, left and right arrows to seek,${volCtl ? " up and down arrows for volume," : ""} M to mute, F for fullscreen.`}
         aria-busy={showLoading || undefined}
         onKeyDown={onKey}
+        data-shape={hero ? (vertical ? "vertical" : "wide") : undefined}
         className={cn(
-          "group relative isolate mx-auto overflow-hidden bg-[hsl(240_8%_4%)] shadow-[0_40px_100px_-40px_hsl(262_40%_18%/0.55)] hairline",
-          full ? "flex h-full w-full items-center justify-center rounded-none" : column ? cn("rounded-[24px] [--stage-h:min(54dvh,480px)]", roomBelow ? "md:[--stage-h:min(54dvh,640px)]" : "md:[--stage-h:min(68dvh,640px)]") : "rounded-[28px]",
+          "group relative isolate mx-auto overflow-hidden bg-[hsl(240_8%_4%)] hairline",
+          !hero && "shadow-[0_40px_100px_-40px_hsl(262_40%_18%/0.55)]",
+          full ? "flex h-full w-full items-center justify-center rounded-none" : hero ? "story-frame flex w-full items-center justify-center rounded-[18px]" : column ? cn("rounded-[24px] [--stage-h:min(54dvh,480px)]", roomBelow ? "md:[--stage-h:min(54dvh,640px)]" : "md:[--stage-h:min(68dvh,640px)]") : "rounded-[28px]",
         )}
-        style={full ? undefined : box}
+        style={full || hero ? undefined : box}
       >
         {/* The picture and its caption overlay share one box, so the overlay always lands on the frame (even in fullscreen). */}
-        <div className={cn("relative", full ? "mx-auto" : "h-full w-full")} style={full ? box : undefined}>
+        <div className={cn("relative", full ? "mx-auto" : hero ? "shrink-0" : "h-full w-full")} style={full || hero ? box : undefined}>
           {src ? (
             <video
               ref={video}
@@ -398,35 +398,75 @@ export function VideoStage({ src, poster, filename, meta, upload, onReplace, onR
       </div>
 
       {/* One compact toolbar: what the file is, and the way to swap it. Sits right under the picture. */}
-      <div className={cn("mt-3 flex w-full rounded-2xl bg-secondary/50 hairline", column ? "flex-col gap-0.5 py-1.5 pl-3 pr-1.5" : "max-w-[520px] items-center gap-2 py-1 pl-3 pr-1")}>
-        <dl className={cn("min-w-0 text-xs text-secondary-foreground", column ? "grid grid-cols-3 gap-x-3 gap-y-1 py-1" : "flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 py-1")} aria-label="Video details">
-          {facts.map((f, i) => (
-            <div key={f.k} className="flex items-center">
-              <dt className="sr-only">{f.k}</dt>
-              <dd className={cn("tabular whitespace-nowrap", i > 0 && !column && "before:mr-2.5 before:text-muted-foreground before:content-['·']")}>{f.v}</dd>
+      {!hero && <VideoFileBar meta={meta} upload={upload} onReplace={onReplace} onError={onError} column={column} className="mt-3" />}
+    </div>
+  );
+}
+
+/**
+ * What the file is (length, resolution, shape, size, format) and the way to swap it. Under the picture in the
+ * stage and column layouts; R1484 "card" lays the facts out with their labels for Your Story's settings card.
+ */
+export function VideoFileBar({ meta, upload, onReplace, onError, column, card, className }: { meta: Props["meta"]; upload: UploadState; onReplace: (f: File) => void; onError?: (msg: string) => void; column?: boolean; card?: boolean; className?: string }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const limits = useUploadLimits();
+  const facts: { k: string; v: string }[] = [
+    meta?.duration ? { k: "Length", v: formatDuration(meta.duration) } : null,
+    meta?.width && meta?.height ? { k: "Resolution", v: `${meta.width}×${meta.height}` } : null,
+    meta?.width && meta?.height ? { k: "Aspect ratio", v: aspectLabel(meta.width, meta.height) } : null,
+    meta?.size ? { k: "File size", v: formatBytes(meta.size) } : null,
+    meta?.mimeType ? { k: "Format", v: meta.mimeType.includes("quicktime") ? "MOV" : "MP4" } : null,
+  ].filter(Boolean) as { k: string; v: string }[];
+  const input = (
+    <input
+      ref={picker}
+      type="file"
+      accept={acceptAttr(limits)}
+      className="sr-only"
+      tabIndex={-1}
+      aria-hidden="true"
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        const err = formatProblem(f, limits);
+        if (err) onError?.(err);
+        else onReplace(f);
+      }}
+    />
+  );
+  const replace = (
+    <Button variant={card ? "subtle" : "ghost"} size="sm" className={cn("min-h-11 shrink-0", column && "-ml-2.5 self-start")} onClick={() => picker.current?.click()} disabled={upload.kind === "uploading"} aria-label="Replace video">
+      <Replace className="h-4 w-4" aria-hidden="true" /> Replace
+    </Button>
+  );
+  if (card)
+    return (
+      <div className={cn("flex flex-wrap items-start gap-x-4 gap-y-2", className)}>
+        <dl className="grid min-w-0 flex-1 basis-56 grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-4 gap-y-2 text-[13px]" aria-label="Video details">
+          {facts.map((f) => (
+            <div key={f.k} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{f.k}</dt>
+              <dd className="tabular truncate font-medium">{f.v}</dd>
             </div>
           ))}
         </dl>
-        <Button variant="ghost" size="sm" className={cn("min-h-11 shrink-0", column && "-ml-2.5 self-start")} onClick={() => picker.current?.click()} disabled={upload.kind === "uploading"} aria-label="Replace video">
-          <Replace className="h-4 w-4" aria-hidden="true" /> Replace
-        </Button>
-        <input
-          ref={picker}
-          type="file"
-          accept={acceptAttr(limits)}
-          className="sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = "";
-            if (!f) return;
-            const err = formatProblem(f, limits);
-            if (err) onError?.(err);
-            else onReplace(f);
-          }}
-        />
+        {replace}
+        {input}
       </div>
+    );
+  return (
+    <div className={cn("flex w-full rounded-2xl bg-secondary/50 hairline", column ? "flex-col gap-0.5 py-1.5 pl-3 pr-1.5" : "max-w-[520px] items-center gap-2 py-1 pl-3 pr-1", className)}>
+      <dl className={cn("min-w-0 text-xs text-secondary-foreground", column ? "grid grid-cols-3 gap-x-3 gap-y-1 py-1" : "flex flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 py-1")} aria-label="Video details">
+        {facts.map((f, i) => (
+          <div key={f.k} className="flex items-center">
+            <dt className="sr-only">{f.k}</dt>
+            <dd className={cn("tabular whitespace-nowrap", i > 0 && !column && "before:mr-2.5 before:text-muted-foreground before:content-['·']")}>{f.v}</dd>
+          </div>
+        ))}
+      </dl>
+      {replace}
+      {input}
     </div>
   );
 }

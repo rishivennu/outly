@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
-import { api } from "@/lib/client/api";
+import { cn } from "@/lib/utils";
+import { api, ApiError } from "@/lib/client/api";
 import type { Draft } from "@/lib/client/checks";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { LEVEL_LABEL } from "@/lib/intelligence/profile-core";
@@ -14,6 +15,7 @@ import type { Prediction } from "@/lib/intelligence/model/scorer-core";
  * timing; the server's `explanation` is shown as it is (it names the source and the sample), and a platform with
  * nothing to go on shows the server's `reason`, never a number. With a post id the forecast is stored and judged a
  * week after publishing (Your baselines > accuracy).
+ * R1484: a plan without forecasts (402) gets no upgrade popup on Launch and no panel: the forecast hides itself.
  */
 type Media = { duration?: number | null; width?: number | null; height?: number | null } | null;
 type Answer = { prediction: Prediction | null; reason: string | null };
@@ -30,43 +32,47 @@ export function DraftForecast(p: { platforms: Platform[]; drafts: Record<Platfor
   const whenIso = p.when ? p.when.toISOString() : null;
   const key = forecastKey(p.platforms, p.drafts, p.hook, p.media, whenIso, p.postId);
   const [rows, setRows] = useState<Row[]>([]);
+  const [locked, setLocked] = useState(false);
   const last = useRef<string>("");
 
   useEffect(() => {
-    if (!p.online || !p.platforms.length) return;
+    if (locked || !p.online || !p.platforms.length) return;
     if (key === last.current) return;
+    // R1484: set by this effect's cleanup, so an answer for older words never overwrites the newer rows.
+    let gone = false;
     const t = setTimeout(() => {
       last.current = key;
       setRows(p.platforms.map((platform) => ({ platform, state: "loading" })));
-      let gone = false;
       Promise.all(
         p.platforms.map(async (platform): Promise<Row> => {
           const d = p.drafts[platform];
           try {
             const answer = await api<Answer>("/api/intelligence/predictions", {
               method: "POST",
+              upsell: false,
               json: { platform, format: "video", title: d.title || null, caption: d.caption || null, hashtags: d.hashtags || null, hook: p.hook || null, durationSec: p.media?.duration ?? null, width: p.media?.width ?? null, height: p.media?.height ?? null, scheduledAt: whenIso, postId: p.postId },
             });
             return { platform, state: "ok", answer };
-          } catch {
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 402) setLocked(true);
             return { platform, state: "error" };
           }
         }),
       ).then((out) => !gone && setRows(out));
-      return () => {
-        gone = true;
-      };
     }, DEBOUNCE_MS);
-    return () => clearTimeout(t);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
     // The key folds every input this effect reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, p.online]);
+  }, [key, p.online, locked]);
 
-  if (!p.platforms.length || !rows.length) return null;
+  if (locked || !p.platforms.length || !rows.length) return null;
   return (
-    <section aria-labelledby="draft-forecast-h" className={p.className}>
-      <h2 id="draft-forecast-h" className="eyebrow flex items-center gap-2"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> What to expect</h2>
-      <ul className="mt-2 space-y-2" aria-live="polite">
+    <section aria-labelledby="draft-forecast-h" data-testid="bento-launch-forecast" className={cn("glass bento-card", p.className)}>
+      <h2 id="draft-forecast-h" className="bento-title flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary" aria-hidden="true" /> What to expect</h2>
+      <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-live="polite">
         {rows.map((r) => (
           <li key={r.platform} className="rounded-2xl bg-secondary/50 px-4 py-3 text-[13px] leading-relaxed">
             <span className="font-medium text-foreground">{PLATFORM_META[r.platform].name}</span>

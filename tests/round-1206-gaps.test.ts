@@ -61,7 +61,7 @@ describe("R1209: one card per platform, three states, only Approved goes out", (
 
   test("a grid of cards with Approve all, and the words changed in the one editor below", () => {
     const s = src("components/create/CaptionCards.tsx");
-    expect(s).toContain('<ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">');
+    expect(s).toContain('<ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3">');
     expect(s).not.toContain('role="tablist"');
     expect(s).not.toContain("<Textarea");
     expect(s).toContain("toApprove.forEach((pl) => p.onDraft(pl, APPROVE))");

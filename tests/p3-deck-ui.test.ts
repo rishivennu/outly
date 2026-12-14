@@ -12,7 +12,7 @@ const mine = [deck, prev, card, pane, snip, src("components/create/deck-logic.ts
 
 describe("p3 deck contract", () => {
   test("props follow CONTRACT-B: no onContinue or docked, proposals/undo/accept/reject/revert required", () => {
-    const props = deck.slice(deck.indexOf("interface Props"), deck.indexOf("const SURFACE"));
+    const props = deck.slice(deck.indexOf("interface Props"), deck.indexOf("const SWITCH"));
     for (const k of ["onContinue", "docked"]) expect(props).not.toContain(k);
     for (const k of ["proposals: Partial<Record<Platform, Proposal>>;", "undo: Partial<Record<Platform, Undo>>;", "onAccept: (p: Platform) => void;", "onReject: (p: Platform) => void;", "onRevert: (p: Platform) => void;"]) expect(props).toContain(k);
     expect(deck).not.toContain("On to launch");
@@ -26,8 +26,9 @@ describe("p3 deck contract", () => {
   });
   test("R1198: platform cards are one compact horizontal switcher, keyboard reachable, names never clipped without a title", () => {
     expect(deck).not.toContain("deck-rail");
-    expect(deck).toContain('className="-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain px-1 pb-2');
-    expect(deck).toContain("w-[min(80vw,236px)] shrink-0 snap-start");
+    // R1484: the row and its card width moved to globals.css (R1484b), read against the step's own width.
+    expect(deck).toContain('className="eb-cards"');
+    expect(src("app/globals.css")).toContain(".eb-cards > * { flex: 0 0 min(80vw, 236px); scroll-snap-align: start; }");
     expect(deck).toContain("onKeyDown={onCardKeys}");
     expect(deck).toContain('title={who}');
     expect(deck).toContain("onClick={() => p.onConnect(pl)}");
@@ -37,8 +38,11 @@ describe("p3 deck contract", () => {
     expect(deck.toLowerCase()).not.toContain("privacy");
   });
   test("two columns from lg, the preview sticks, one column on phones with the preview folded away", () => {
-    expect(deck).toContain("lg:grid-cols-[minmax(0,1fr)_clamp(260px,36%,380px)]");
-    expect(pane).toContain("lg:sticky");
+    // R1484: editor 7 and preview 5 of the bento's 12 columns; the preview sticks from 940px of the step's width.
+    expect(deck).toContain('className="glass bento-card b-7"');
+    expect(deck).toContain('className="eb-prev b-5"');
+    expect(pane).toContain("eb-prev-card");
+    expect(src("app/globals.css")).toContain(".eb-prev .eb-prev-card { position: sticky; top: 6rem; }");
     expect(pane).toContain("aria-expanded={open}");
   });
   test("suggestions: accept, edit, reject and revert, never applied on their own", () => {
