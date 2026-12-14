@@ -55,7 +55,8 @@ export function bucket(now: number, days: number, platforms: readonly string[], 
     if (s[plat]) s[plat][f][i] += v;
   };
   const perPost = new Map<string, number>();
-  for (const m of metrics) {
+  for (const raw of metrics) {
+    const m = positive(raw);
     const k = dayKey(m.at);
     const inter = m.likes + m.comments + m.shares;
     const c = ci.get(k);
@@ -83,6 +84,14 @@ export function bucket(now: number, days: number, platforms: readonly string[], 
   }
   const ranked = [...perPost].map(([k, views]) => ({ postId: k.split("|")[0], platform: k.split("|")[1], views })).sort((a, b) => b.views - a.views);
   return { dates: curKeys, cur, prev, ranked };
+}
+
+/**
+ * R1485: stored rows are increases. A negative one (a platform's bad answer, written before R1485 stopped them)
+ * counts as 0, so views, engagement and top posts can never go below zero.
+ */
+export function positive<T extends { views: number; likes: number; comments: number; shares: number; saves?: number }>(m: T): T {
+  return { ...m, views: Math.max(0, m.views), likes: Math.max(0, m.likes), comments: Math.max(0, m.comments), shares: Math.max(0, m.shares), ...(m.saves === undefined ? {} : { saves: Math.max(0, m.saves) }) };
 }
 
 export const total = (a: number[]) => a.reduce((x, y) => x + y, 0);

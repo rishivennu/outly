@@ -186,12 +186,14 @@ function FeedMedia({ src, poster, aspect, clip, label, className }: { src: strin
 }
 
 function Avatar({ name, src, className }: { name: string; src?: string | null; className?: string }) {
-  return src ? (
+  // R1485: a profile picture link that has expired (Instagram's are signed) showed the broken-image icon.
+  const [failed, setFailed] = useState<string | null>(null);
+  return src && failed !== src ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt="" decoding="async" className={cn("rounded-full object-cover", className)} />
+    <img src={src} alt="" decoding="async" onError={() => setFailed(src)} className={cn("rounded-full object-cover", className)} />
   ) : (
     <span className={cn("grid place-items-center rounded-full energy-bg text-xs font-bold text-black", className)} aria-hidden="true">
-      {name.slice(0, 1).toUpperCase()}
+      {(name.replace(/^@/, "").trim().slice(0, 1) || "?").toUpperCase()}
     </span>
   );
 }
@@ -216,6 +218,10 @@ export function InstagramReel({ draft, src, poster, handle, avatar, interactive,
   const [more, setMore] = useState(false);
   const clip = useClip(interactive ? src : null);
   const caption = [draft.caption, draft.hashtags].filter(Boolean).join(" ");
+  // R1485: folded, Instagram runs the caption on as one paragraph; pre-line kept the blank line, so the clamp's
+  // ellipsis sat alone on line two above "… more".
+  const folded = caption.replace(/\s*\n\s*/g, " ").trim();
+  const long = folded.length > 80 || /\n/.test(caption.trim());
   return (
     <div className={cn(FRAME, className)} role="group" aria-label={`Instagram Reel preview. Caption: ${caption || "empty"}`}>
       <Media src={src} poster={poster} clip={interactive ? clip : null} />
@@ -230,12 +236,13 @@ export function InstagramReel({ draft, src, poster, handle, avatar, interactive,
           <span className="min-w-0 truncate text-[13px] font-semibold">{handle}</span>
           <span className="rounded-lg border border-white/60 px-2 py-0.5 text-xs font-semibold">Follow</span>
         </div>
-        <p className={cn("whitespace-pre-line break-words text-[13px] leading-snug", !more && "line-clamp-2")} aria-hidden="true">
-          {caption ? <Rich text={caption} tagClass="text-white/95 font-medium" /> : <span className="text-white/60">Your caption shows here</span>}
+        <p className={cn("break-words text-[13px] leading-snug", more ? "whitespace-pre-line" : "line-clamp-2")} aria-hidden="true">
+          {caption ? <Rich text={more ? caption : folded} tagClass="text-white/95 font-medium" /> : <span className="text-white/60">Your caption shows here</span>}
         </p>
-        {caption.length > 80 && (
-          <button type="button" onClick={() => setMore((m) => !m)} className="text-[12px] font-medium text-white/75">
-            {more ? "less" : "… more"}
+        {long && (
+          <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="text-[12px] font-medium text-white/75">
+            {more ? "less" : "more"}
+            <span className="sr-only"> of the caption</span>
           </button>
         )}
         <div className="flex items-center gap-1.5 text-xs text-white/85" aria-hidden="true">
@@ -368,7 +375,7 @@ function FeedPost({ platform, draft, src, poster, handle, name, avatar, aspect, 
       <p className={cn("mt-2 whitespace-pre-line break-words text-[14px] leading-[1.45]", !more && "line-clamp-4")} aria-hidden="true">
         {text ? <Rich text={text} tagClass={look.tag} /> : <span className={look.muted}>Your caption shows here</span>}
       </p>
-      {text.length > 180 && (
+      {(text.length > 180 || text.trim().split("\n").length > 4) && (
         <button type="button" onClick={() => setMore((m) => !m)} className={cn("mt-1 min-h-11 text-[13px] font-medium", look.muted)}>
           {more ? "Show less" : "See more"}
         </button>

@@ -339,7 +339,9 @@ describe("1091 paged library", () => {
 /* ------------------------------------------------------------------ review fixes (11-02) */
 
 describe("1088-1091 review fixes", () => {
-  test("a platform correcting views downwards brings the stored total down too", async () => {
+  // R1485: was "brings the stored total down too". Instagram answering old Reels with about 0 views turned Home
+  // negative (12-14), so every platform now keeps the highest count it sent, like X since R1432.
+  test("a platform answering a lower count keeps the highest stored total and writes no negative row", async () => {
     keys.__setKeys({ instagram: { clientId: "c", clientSecret: "s" } } as never);
     const u = await user();
     const { p, t } = await post(u.id, "instagram", { real: true });
@@ -347,8 +349,9 @@ describe("1088-1091 review fixes", () => {
     stubFetch(() => ok({ data: [{ name: "views", total_value: { value: 450 } }, { name: "reach", total_value: { value: 300 } }] }));
     await ins.postInsights(u.id, p.id, { fresh: true });
     const sum = await db.targetMetric.aggregate({ where: { targetId: t.id }, _sum: { views: true, likes: true } });
-    expect(sum._sum.views).toBe(450);
+    expect(sum._sum.views).toBe(500);
     expect(sum._sum.likes).toBe(9); // not in this answer: kept, not zeroed
+    expect(await db.targetMetric.count({ where: { targetId: t.id, views: { lt: 0 } } })).toBe(0);
     cache.invalidate(`insights:${u.id}:${p.id}`);
   });
 

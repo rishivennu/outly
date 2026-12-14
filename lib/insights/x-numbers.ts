@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import type { PostTarget, SocialAccount } from "@prisma/client";
 import { db } from "../db";
+import { storedTotals } from "./stored";
 import { cached, invalidate } from "../cache";
 import { liveAccount } from "../live/account";
 import { asPublisherError, httpFailure, PublisherError } from "../social/types";
@@ -777,7 +778,9 @@ export async function xTargetInsights(t: Row, base: TargetInsights, opts: { refr
   }
   const lastRead = t.metricsCheckedAt?.getTime() ?? null;
   const paused = !!(await xPause(now)) || (await rateMissing());
-  const sum = await db.targetMetric.aggregate({ where: { targetId: t.id }, _sum: { views: true, likes: true, comments: true, shares: true, saves: true }, _count: { _all: true } });
+  // R1485: the same stored totals as snapshotTarget (an old negative row counts as 0).
+  const st = await storedTotals(t.id);
+  const sum = { _sum: st, _count: { _all: st.rows } };
   if (lastRead === null || sum._count._all === 0) {
     if (t.lastSyncError === X_PARTIAL) return { ...base, status: "unavailable", code: X_PARTIAL, message: PARTIAL };
     if (t.lastSyncError === X_MISSING) return { ...base, status: "unavailable", code: X_MISSING, message: MISSED };

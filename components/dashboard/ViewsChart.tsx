@@ -62,8 +62,9 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
   // Draw (first time) or morph (every change after). Pure DOM writes inside the loop.
   useEffect(() => {
     if (mw === null) return;
-    const c1 = resample(cur, N);
-    const p1 = resample(prev, N);
+    // R1485: the area fills down to the zero line, never past it, whatever a day's total is.
+    const c1 = resample(cur.map((v) => Math.max(0, v)), N);
+    const p1 = resample(prev.map((v) => Math.max(0, v)), N);
     const max1 = niceMax(Math.max(...c1, ...p1, 1));
     const from = shown.current;
     const reduced = prefersReduced();

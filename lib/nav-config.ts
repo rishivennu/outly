@@ -71,6 +71,12 @@ export function introEligible(o: { style: NavStyle; canSwitch: boolean; prefs: U
  */
 export const DOCK_MAIN_PAD = "lg:pb-0 lg:[[data-nav=dock]_&]:pb-[calc(var(--sa-b)+96px)]";
 
+/**
+ * R1485: a bar pinned to the foot of a studio page (Create's actions, the batch planners, the library's selection
+ * bar) sits 8px over the floating dock on desktop instead of under it. The dock is 72px tall at max(16px, safe area).
+ */
+export const DOCK_BAR_LIFT = "lg:[[data-nav=dock]_&]:bottom-[calc(max(16px,var(--sa-b))+80px)]";
+
 export const isNavStyle = (v: unknown): v is NavStyle => typeof v === "string" && (NAV_STYLES as readonly string[]).includes(v);
 
 export function normalizeNav(c: Partial<NavConfig> | null | undefined): NavConfig {

@@ -62,8 +62,8 @@ async function sweepPage(accts: Acct[], now: Date, dayAgo: Date, weekBefore: Dat
   const owner = new Map(targets.map((t) => [t.id, t.socialAccountId!]));
   const inPage = { socialAccountId: { in: ids }, practice: false };
   const [today, before] = await Promise.all([
-    db.targetMetric.groupBy({ by: ["targetId"], where: { capturedAt: { gte: dayAgo, lte: now }, target: inPage }, _sum: { views: true } }),
-    db.targetMetric.groupBy({ by: ["targetId"], where: { capturedAt: { gte: weekBefore, lt: dayAgo }, target: inPage }, _sum: { views: true } }),
+    db.targetMetric.groupBy({ by: ["targetId"], where: { capturedAt: { gte: dayAgo, lte: now }, views: { gt: 0 }, target: inPage }, _sum: { views: true } }),
+    db.targetMetric.groupBy({ by: ["targetId"], where: { capturedAt: { gte: weekBefore, lt: dayAgo }, views: { gt: 0 }, target: inPage }, _sum: { views: true } }),
   ]);
   const sum = (groups: typeof today) => {
     const m = new Map<string, number>();

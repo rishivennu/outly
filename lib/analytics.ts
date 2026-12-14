@@ -6,6 +6,7 @@ import { PLATFORMS, type Platform } from "./domain";
 import { engagementPct, hasStoredReader, resolveRange, type RangeWindow, type StandoutPost } from "./analytics/core";
 import { accountHistory, syncTimes, type SyncTimes } from "./analytics/sync";
 import { bestWeekday, type Coverage, type Periods } from "./analytics/trend";
+import { positive } from "./dashboard/pulse-core";
 
 export interface AnalyticsSummary {
   rangeDays: number;
@@ -61,10 +62,12 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
   const prevSince = new Date(since.getTime() - w.days * 864e5);
   // Numbers only (10-14 perf): the post title and thumbnail used to ride along on every metric row,
   // which multiplied the payload by the number of snapshots. Only the standouts need them, fetched below.
-  const rows = await db.targetMetric.findMany({
-    where: { capturedAt: { gte: prevSince, lt: until }, target: { post: { userId }, practice: false, ...(accountIds ? { socialAccountId: { in: accountIds } } : {}) } },
-    select: { capturedAt: true, views: true, likes: true, comments: true, shares: true, saves: true, targetId: true, target: { select: { platform: true, postId: true, socialAccountId: true } } },
-  });
+  const rows = (
+    await db.targetMetric.findMany({
+      where: { capturedAt: { gte: prevSince, lt: until }, target: { post: { userId }, practice: false, ...(accountIds ? { socialAccountId: { in: accountIds } } : {}) } },
+      select: { capturedAt: true, views: true, likes: true, comments: true, shares: true, saves: true, targetId: true, target: { select: { platform: true, postId: true, socialAccountId: true } } },
+    })
+  ).map(positive); // R1485: a negative stored row counts as 0
 
   const cur = rows.filter((r) => r.capturedAt >= since);
   const prev = rows.filter((r) => r.capturedAt < since);

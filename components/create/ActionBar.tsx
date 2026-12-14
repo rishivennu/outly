@@ -6,6 +6,7 @@ import { Sheet } from "@/components/shared/Sheet";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { PreviewFor } from "./Previews";
 import { publishLabel } from "./publish";
 import type { AccountView, Draft, Step } from "./types";
@@ -206,7 +207,7 @@ export function ActionBar({ state, saveLabel, onAction, className, fill, pip }: 
   // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
   const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-5 sm:text-sm";
   return (
-    <div role="region" aria-label="Post actions" className={cn("sticky bottom-[var(--sa-float)] z-30 mt-6 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)] lg:bottom-4", pip && "max-xl:mt-[70px]", className)}>
+    <div role="region" aria-label="Post actions" className={cn("sticky bottom-[var(--sa-float)] z-30 mt-6 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)] lg:bottom-4", DOCK_BAR_LIFT, pip && "max-xl:mt-[70px]", className)}>
       {/* 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it. */}
       {pip && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
       {/* Step 1's two buttons fit beside the note from 640px; three need 768px before the note moves beside them. */}

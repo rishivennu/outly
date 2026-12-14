@@ -192,6 +192,8 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
     return () => ro.disconnect();
   }, [body, d.hashtags, d.title, full]);
   const textId = `cap-${pl}-text`;
+  // R1485: folded, blank lines close up, so the four clamped lines are words (a blank fourth line showed a lone "…").
+  const shown = full ? body : body.replace(/\n\s*\n/g, "\n").trim();
   return (
     <li data-pl={pl} className={cn("flex min-w-0 flex-col rounded-2xl border bg-card/70 p-3.5 transition-[border-color] duration-hover ease-out motion-reduce:transition-none", open ? "border-foreground/35" : "border-border/60")}>
       <div className="flex min-w-0 items-center gap-2.5">
@@ -217,8 +219,8 @@ function Card({ pl, p, ready }: { pl: Platform; p: Props; ready: boolean }) {
               </p>
             )}
             <p id={textId} ref={textRef} className={cn("whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground/90", !full && "line-clamp-4")} dir="auto">
-              {body}
-              {f.hashtags && d.hashtags.trim() ? <span className="text-muted-foreground">{`${body ? "\n" : ""}${d.hashtags}`}</span> : null}
+              {shown}
+              {f.hashtags && d.hashtags.trim() ? <span className="text-muted-foreground">{`${shown ? "\n" : ""}${d.hashtags}`}</span> : null}
             </p>
             {(long || full) && (
               <button

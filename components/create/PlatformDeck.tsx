@@ -740,8 +740,9 @@ function PlatformStage(p: StageProps) {
         )}
 
         <div>
-          <Label htmlFor={fieldDom(id, f.body.key)}>
-            {f.body.label} <Counter value={bodyLen} max={f.body.limit} />
+          {/* R1485: with no title the group heading already names this field, so its label is read, not shown twice. */}
+          <Label htmlFor={fieldDom(id, f.body.key)} className={f.title ? undefined : "justify-end"}>
+            <span className={f.title ? undefined : "sr-only"}>{f.body.label}</span> <Counter value={bodyLen} max={f.body.limit} />
           </Label>
           <Textarea
             id={fieldDom(id, f.body.key)}
@@ -780,8 +781,8 @@ function PlatformStage(p: StageProps) {
             onToggle={() => toggle("tags")}
           >
           <div>
-            <Label htmlFor={fieldDom(id, "hashtags")}>
-              Hashtags
+            <Label htmlFor={fieldDom(id, "hashtags")} className="justify-end">
+              <span className="sr-only">Hashtags</span>
               <span className={cn("tabular-nums text-xs", cap && tagCount > cap.max ? "text-destructive" : "text-muted-foreground")}>
                 {tagCount}
                 {cap ? `/${cap.max}` : ""} <span className="sr-only">hashtags</span>
@@ -944,7 +945,8 @@ function Group(p: { id: string; title: string; summary?: string; alert?: boolean
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-destructive">
               <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" /> Needs a fix
             </span>
-          ) : p.summary ? (
+          ) : p.summary && !p.open ? (
+            // R1485: only while folded. Open, the field's own counter shows the same number (it was there twice).
             <span className="max-w-[45%] truncate text-[13px] tabular-nums text-muted-foreground">{p.summary}</span>
           ) : null}
           <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none", p.open && "rotate-180")} aria-hidden="true" />

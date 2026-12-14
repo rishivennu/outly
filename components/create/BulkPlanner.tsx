@@ -20,6 +20,7 @@ import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, titleFromFilename, tooLongF
 import { CSV_MAX_BYTES, bookingGroups, bookingOutcome, bookingSummary, claimFiles, csvTemplate, decodeCsv, firstTooSoon, importCsv, joinAnd, matchRows, sameFile, splitMatches, type CsvMatch, type CsvRow, type GroupAnswer } from "@/lib/posts/csv";
 import { MEDIA_Q_MAX, type LibraryFile, type LibraryView } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
+import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { readVideo } from "./frame";
 import type { AccountView, PostView } from "./types";
 
@@ -622,7 +623,7 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
 
           {/* Book */}
           {rows.length > 0 && (
-            <div className="sticky bottom-[calc(var(--sa-b)+80px)] z-10 mt-8 lg:bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-3 pl-5 glass hairline">
+            <div className={cn("sticky bottom-[calc(var(--sa-b)+80px)] z-10 mt-8 lg:bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-3 pl-5 glass hairline", DOCK_BAR_LIFT)}>
               <p className="text-sm text-muted-foreground" aria-live="polite">
                 {why ?? (multi ? `${total} post${total === 1 ? "" : "s"} across ${acctIds.length} account${acctIds.length === 1 ? "" : "s"}.` : bookingSummary(bookingGroups(rows, destOf), (p) => PLATFORM_META[p].name))}
               </p>

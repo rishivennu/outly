@@ -17,6 +17,7 @@ import { PostSheet } from "@/components/posts/PostSheet";
 import { ReelAnalytics } from "@/components/content/ReelAnalytics";
 import { DeviceDrafts } from "@/components/create/DeviceDrafts";
 import { cn, compact, formatDuration } from "@/lib/utils";
+import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
 import { useUndoDelete } from "@/components/shared/useUndoDelete";
@@ -549,7 +550,7 @@ export function ContentLibrary({
       )}
 
       {selected.size > 0 && (
-        <div role="region" aria-label="Selected posts" className="sticky bottom-[calc(var(--sa-b)+82px)] z-30 mt-8 flex justify-center lg:bottom-6">
+        <div role="region" aria-label="Selected posts" className={cn("sticky bottom-[calc(var(--sa-b)+82px)] z-30 mt-8 flex justify-center lg:bottom-6", DOCK_BAR_LIFT)}>
           <div className="glass-strong flex flex-wrap items-center justify-center gap-2 rounded-3xl p-2 pl-4 shadow-lg">
             <p className="tabular mr-1 text-sm font-semibold" aria-live="polite">
               {selected.size} selected

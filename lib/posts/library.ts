@@ -82,7 +82,7 @@ export async function libraryPage(user: U, cursor: string | null = null, take = 
   const targetPost = new Map(page.flatMap((p) => p.targets.map((t) => [t.id, p.id] as const)));
   const views: Record<string, number> = {};
   if (targetPost.size) {
-    const metrics = await db.targetMetric.groupBy({ by: ["targetId"], where: { targetId: { in: [...targetPost.keys()] } }, _sum: { views: true } });
+    const metrics = await db.targetMetric.groupBy({ by: ["targetId"], where: { targetId: { in: [...targetPost.keys()] }, views: { gt: 0 } }, _sum: { views: true } }); // R1485: increases only
     for (const m of metrics) {
       const pid = targetPost.get(m.targetId);
       if (pid) views[pid] = (views[pid] ?? 0) + (m._sum.views ?? 0);

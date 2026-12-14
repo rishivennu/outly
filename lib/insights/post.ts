@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "../db";
+import { storedTotals } from "./stored";
 import { cached } from "../cache";
 import { noticeMilestones } from "../notify-events";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
@@ -381,14 +382,14 @@ export async function snapshotTarget(r: TargetInsights, opts: { always?: boolean
   const last = await db.targetMetric.findFirst({ where: { targetId: r.targetId }, orderBy: { capturedAt: "desc" }, select: { capturedAt: true } });
   // R1432: `always` for a billed X read: numbers that were just paid for are never dropped by the 30 minute rule.
   if (last && !opts.always && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
-  const sum = await db.targetMetric.aggregate({ where: { targetId: r.targetId }, _sum: { views: true, likes: true, comments: true, shares: true, saves: true } });
+  const sum = { _sum: await storedTotals(r.targetId) };
   const delta = Object.fromEntries(keys.map((k) => [k, Math.round((r.metrics[k] ?? 0) - (sum._sum[k] ?? 0))])) as Record<(typeof keys)[number], number>;
-  // Signed: when a platform corrects a count downwards (removed spam views), the stored total follows it.
   // Metrics this answer didn't include stay as they are rather than dropping to zero.
   for (const k of keys) if (r.metrics[k] === undefined) delta[k] = 0;
-  // R1432: X never stores a negative increment (readers that take one row would show negative views). The stored
-  // total then stays at the highest count X sent until X passes it again.
-  if (r.platform === "x") for (const k of keys) delta[k] = Math.max(0, delta[k]);
+  // R1432 (X), R1485 (every platform): never a negative increment. On 12-14 Instagram answered four old Reels with
+  // about 0 views; stored as -554, -621, -109 and -36 they turned Home's views, engagement and top posts negative.
+  // The stored total stays at the highest count the platform sent until it passes it again.
+  for (const k of keys) delta[k] = Math.max(0, delta[k]);
   if (last && !keys.some((k) => delta[k] !== 0)) return;
   await db.targetMetric.create({ data: { targetId: r.targetId, ...delta } });
   // 1118: passed 1K / 10K / 100K / 1M views on this platform since the last snapshot (each one notified once).

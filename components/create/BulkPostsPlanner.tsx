@@ -19,6 +19,7 @@ import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, bulkCopyIssues, splitTextPo
 import { firstTooSoon, joinAnd } from "@/lib/posts/csv";
 import { bookingFailure, isBookingAnswer, keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { cn } from "@/lib/utils";
+import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import type { AccountView, PostView } from "./types";
 
 export type BulkKind = "photo" | "text";
@@ -453,7 +454,7 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
           )}
 
           {rows.length > 0 && (
-            <div className="sticky bottom-[calc(var(--sa-b)+80px)] z-10 mt-8 lg:bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-3 pl-5 glass hairline">
+            <div className={cn("sticky bottom-[calc(var(--sa-b)+80px)] z-10 mt-8 lg:bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-3 pl-5 glass hairline", DOCK_BAR_LIFT)}>
               <p id="bulk-status" tabIndex={-1} className="text-sm text-muted-foreground outline-none" aria-live="polite">
                 {busy ? `Booking ${total} post${total === 1 ? "" : "s"}…` : why ?? `${total} post${total === 1 ? "" : "s"} to ${joinAnd(platforms.map((p) => PLATFORM_META[p].name))}.`}
               </p>
