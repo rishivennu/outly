@@ -1,16 +1,14 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { firstCommentLine } from "@/lib/client/first-comment";
 import { threadLine, threadState } from "@/lib/thread-parts";
 import { optionLabels } from "@/lib/target-options";
 import { coverLine } from "@/lib/client/cover";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check, Copy, Eye, EyeOff, ExternalLink, FileText, Link as LinkIcon, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Download, Eye, EyeOff, ExternalLink, FileText, Lightbulb, Link as LinkIcon, Loader2, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench, Zap, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Sheet } from "@/components/shared/Sheet";
-import { StatusBadge } from "@/components/shared/StatusBadge";
-import { TextTile, postText } from "@/components/shared/TextTile";
+import { PostModal, PostStatus, PostThumb, postLinks } from "./PostModal";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
@@ -27,6 +25,7 @@ import { TagsControl } from "@/components/content/TagsControl";
 import { MovePanel } from "@/components/calendar/MoveDialog";
 import { displayStatus, type AttentionReason } from "@/lib/posts/attention";
 import { recoveryActions, type RecoveryAction } from "@/lib/posts/recovery";
+import { cn } from "@/lib/utils";
 
 /** Live on the platform right now (hidden YouTube videos count: they still exist there). */
 const isLive = (t: TargetView) => t.status === "published" && !!t.platformPostId && t.removeMode !== "deleted";
@@ -53,16 +52,21 @@ interface Props {
   onRestore?: (p: PostView) => void;
   /** P2: what needs a hand before this goes out (the calendar works it out); shows "Requires attention". */
   attention?: AttentionReason[];
+  /** R1488: account names by target id, from the Post Performance answer (a PostView carries none). */
+  accounts?: Record<string, string>;
 }
 
 
-/** Floating detail panel shared by Content and Calendar. Edit / Reschedule / Duplicate / Delete. */
-export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRestore, attention }: Props) {
+/**
+ * Post Details & Actions, shared by Content, Calendar and Approvals. R1488: a centred modal (components/posts/PostModal)
+ * instead of the side panel; on Content it stacks over Post Performance. Every action and step is the one it was.
+ */
+export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRestore, attention, accounts }: Props) {
   const { timezone: tz } = useUser();
   const toast = useToast();
   const later = useUndoDelete();
   const router = useRouter();
-  const [view, setView] = useState<"detail" | "reschedule" | "unschedule" | "remove" | "takedown">("detail");
+  const [view, setView] = useState<"detail" | "reschedule" | "unschedule" | "unpublish" | "remove" | "takedown">("detail");
   /** 1142: the second step of a delete. Nothing is deleted until the creator says yes on this one. */
   const [confirm, setConfirm] = useState<"everywhere" | "studio" | null>(null);
   const [takedownId, setTakedownId] = useState<string | null>(null);
@@ -76,12 +80,31 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
     setError(null);
   }, [post?.id, post?.scheduledAt]);
 
-  if (!post) return <Sheet open={false} onOpenChange={() => {}} title="">{null}</Sheet>;
+  /** R1488: which action card is working (its icon spins), and a guard so a double click never sends it twice. */
+  const [doing, setDoing] = useState<string | null>(null);
+  const inflight = useRef(false);
+  // A new step moves focus to its heading (the control that opened it is gone); coming back lands on Actions.
+  const headRef = useRef<HTMLHeadingElement>(null);
+  const shownView = useRef(view);
+  useEffect(() => {
+    if (shownView.current === view) return;
+    shownView.current = view;
+    headRef.current?.focus();
+  }, [view]);
+
+  if (!post)
+    return (
+      <PostModal open={false} onClose={onClose} title="" icon={null} layer={1}>
+        {null}
+      </PostModal>
+    );
 
   const editable = post.status === "draft" || post.status === "scheduled";
   const needsHand = post.status === "failed" || post.status === "partial";
 
   const run = async (fn: () => Promise<void>) => {
+    if (inflight.current) return;
+    inflight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -89,7 +112,9 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Something got in the way. Let's try again.");
     } finally {
+      inflight.current = false;
       setBusy(false);
+      setDoing(null);
     }
   };
 
@@ -208,116 +233,109 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   const appOnly = live.filter((t) => !t.canDelete);
 
   const title = post.title ?? post.hook?.split("\n")[0] ?? "Untitled idea";
+  const caption = post.targets.find((t) => t.caption?.trim())?.caption ?? post.targets.find((t) => t.description?.trim())?.description ?? null;
+  const desc = [post.hook, caption].find((x) => !!x?.trim() && x.trim() !== title.trim()) ?? null;
+  const links = postLinks(post);
+  const mediaUrl = post.format !== "text" && post.media?.url ? post.media.url : null;
+
+  /** R1488: one live platform goes straight to its take-down step; several ask which one first. */
+  const openUnpublish = () => {
+    setError(null);
+    if (live.length === 1) {
+      setTakedownId(live[0].id);
+      setView("takedown");
+    } else setView("unpublish");
+  };
+  const copyLink = async () => {
+    const l = links[0];
+    if (!l) return;
+    if (await copyText(l.url)) toast(links.length > 1 ? `${PLATFORM_META[l.platform].name} link copied.` : "Link copied.");
+    else toast("Couldn't reach the clipboard. Open the post and copy its link from there.", "info");
+  };
+  /** Marks the card as working, then runs the same handler the old buttons ran. */
+  const act = (key: string, fn: () => unknown) => () => {
+    if (inflight.current) return;
+    setDoing(key);
+    void fn();
+  };
+  // Only actions Outlly can really do for this post, in the order a creator reaches for them.
+  const acts: Act[] = [];
+  if (links.length) acts.push({ key: "copy", label: "Copy link", icon: LinkIcon, onClick: () => void copyLink() });
+  if (mediaUrl) acts.push({ key: "download", label: "Download media", icon: Download, href: mediaUrl, download: post.media?.filename, newTab: true });
+  if (editable) acts.push({ key: "edit", label: "Edit post", icon: PenLine, href: `/create?post=${post.id}` });
+  if (needsHand) acts.push({ key: "fix", label: "Fix it", icon: Wrench, href: `/create?post=${post.id}` });
+  if (editable) acts.push({ key: "move", label: post.status === "scheduled" ? "Reschedule" : "Set a time", icon: CalendarClock, onClick: () => setView("reschedule") });
+  if (post.status === "scheduled") acts.push({ key: "unschedule", label: "Cancel schedule", icon: CalendarX, onClick: () => setView("unschedule") });
+  acts.push({ key: "duplicate", label: "Duplicate", icon: Copy, onClick: act("duplicate", duplicate), disabled: busy });
+  if (post.targets.some((t) => isLive(t) && t.verifyState)) acts.push({ key: "check", label: "Check now", icon: RefreshCw, onClick: act("check", checkNow), disabled: busy });
+  if (post.archivedAt) acts.push({ key: "unarchive", label: "Unarchive", icon: ArchiveRestore, onClick: act("unarchive", () => archive(false)), disabled: busy });
+  else if (post.status !== "scheduled" && post.status !== "publishing") acts.push({ key: "archive", label: "Archive", icon: Archive, onClick: act("archive", () => archive(true)), disabled: busy });
+  if (live.length) acts.push({ key: "unpublish", label: "Unpublish", icon: EyeOff, tone: "danger", onClick: openUnpublish, disabled: busy });
+  acts.push({ key: "delete", label: post.status === "publishing" ? "Stop and delete" : "Delete post", icon: Trash2, tone: "danger", onClick: () => setView("remove"), disabled: busy });
 
   return (
-    <Sheet open={!!post} onOpenChange={(o) => !o && onClose()} title={
-        view === "reschedule"
-          ? "When should this go live?"
-          : view === "unschedule"
-            ? "Cancel schedule"
-          : view === "remove"
-            ? `Delete \u201c${title}\u201d?`
-            : view === "takedown" && takedownTarget
-              ? `Take it down from ${PLATFORM_META[takedownTarget.platform].name}?`
-              : title
-      } description={view === "reschedule" ? `Times are in ${tzShort(tz)}.` : undefined}>
+    <PostModal
+      open={!!post}
+      onClose={onClose}
+      layer={1}
+      icon={<FileText />}
+      title="Post Details & Actions"
+      closeLabel="Close details"
+      footer={
+        view === "detail" ? (
+          <div className="flex gap-2 sm:justify-end">
+            <Button variant="subtle" className="flex-1 sm:min-w-[7rem] sm:flex-none" onClick={onClose}>
+              Close
+            </Button>
+            <Button variant="lime" className="flex-1 sm:min-w-[7rem] sm:flex-none" onClick={onClose}>
+              <Check className="h-4 w-4" aria-hidden="true" /> Done
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
       {view === "detail" && (
         <div className="space-y-6">
-          <div className="flex gap-4">
-            <div className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-2xl bg-secondary hairline">
-              {post.format === "text" ? (
-                <TextTile text={postText(post)} className="absolute inset-0" />
-              ) : post.format === "document" ? (
-                <span className="grid h-full w-full place-items-center text-muted-foreground">
-                  <FileText className="h-7 w-7" aria-hidden="true" />
-                  <span className="sr-only">PDF document</span>
-                </span>
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                post.media?.thumbnailUrl && <img src={post.media.thumbnailUrl} alt="" decoding="async" className="h-full w-full object-cover" />
-              )}
-            </div>
-            <div className="min-w-0 space-y-2 py-1">
-              <StatusBadge status={attention ? displayStatus(post, attention) : post.status} />
+          <section aria-label="Post information" className="pm-card flex gap-4 p-3 sm:gap-5 sm:p-4">
+            <PostThumb post={post} className="h-[128px] sm:h-[192px]" />
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div>
+                <PostStatus status={attention ? displayStatus(post, attention) : post.status} />
+              </div>
+              <h3 className="line-clamp-2 text-base font-semibold leading-snug tracking-tight [overflow-wrap:anywhere] sm:text-lg">{title}</h3>
               {post.scheduledAt && post.status === "scheduled" && (
                 <p className="text-sm">
                   Goes live <span className="font-semibold">{fmt(post.scheduledAt, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                 </p>
               )}
-              {post.publishedAt && <p className="text-sm text-muted-foreground">Went out {fmt(post.publishedAt, tz, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
-              {post.hook && <p className="line-clamp-3 text-sm text-muted-foreground">{post.hook}</p>}
-            </div>
-          </div>
-
-          <ul className="space-y-2">
-            {post.targets.map((t) => {
-              const h = t.status === "failed" ? targetErrorCopy(t.platform, t.errorCode, t.options) : null;
-              const fc = t.status === "failed" ? null : firstCommentLine(t);
-              const tl = t.status === "published" ? threadLine(threadState(t)) : null;
-              const cv = coverLine(t, !!post.coverUrl);
-              const ol = optionLabels(t.platform, t.options, post.format);
-              return (
-                <li key={t.id} className="flex items-center gap-3 rounded-2xl bg-secondary/50 p-3">
-                  <PlatformOrb platform={t.platform} size={32} />
-                  <div className="min-w-0 flex-1">
-                    <p className="flex items-center gap-2 text-sm font-medium">
-                      <span className="truncate">
-                        {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{post.format === "text" ? "Text post" : post.format === "document" ? "Document" : PLATFORM_META[t.platform].format}</span>
-                      </span>
-                    </p>
-                    <p className={h ? "text-xs text-destructive" : "truncate text-xs text-muted-foreground"}>{h ? h.title : targetLine(t, post.status === "scheduled")}</p>
-                    {fc && <p className={fc.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{fc.text}</p>}
-                    {tl && <p className={tl.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{tl.text}</p>}
-                    {(tl?.tone === "bad" || tl?.paused) && (
-                      <div className="mt-2">
-                        <Button type="button" variant="subtle" size="sm" onClick={retryThread}>Try the rest again</Button>
-                      </div>
-                    )}
-                    {cv && <p className={cv.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{cv.text}</p>}
-                    {ol.length > 0 && <p className="mt-0.5 truncate text-xs text-muted-foreground">{ol.join(" · ")}</p>}
-                    {h && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {recoveryActions({ platform: t.platform, status: t.status, errorCode: t.errorCode, postId: post.id }).map((a) =>
-                          a.href ? (
-                            <Button key={a.kind} asChild variant="subtle" size="sm">
-                              <Link href={a.href}>{a.label}</Link>
-                            </Button>
-                          ) : (
-                            <Button key={a.kind} variant="subtle" size="sm" onClick={() => recover(t, a)} disabled={busy}>
-                              {a.kind === "retry" && <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />} {a.label}
-                            </Button>
-                          ),
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  {t.url && (
-                    <a href={t.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on ${PLATFORM_META[t.platform].name} (new tab)`} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
-                      <ExternalLink className="h-4 w-4" />
+              {post.publishedAt && <p className="text-sm text-muted-foreground">Went out {fmt(post.publishedAt, tz, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+              {desc && <p className="line-clamp-3 whitespace-pre-line text-sm text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>}
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-1">
+                {post.targets.length > 0 && (
+                  <ul aria-label="Platforms" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                    {post.targets.map((t) => (
+                      <li key={t.id} className="flex min-w-0 items-center gap-1.5 text-[13px]">
+                        <PlatformOrb platform={t.platform} size={20} surface="dark" />
+                        <span className="truncate text-muted-foreground">{accounts?.[t.id] ?? PLATFORM_META[t.platform].name}</span>
+                        {accounts?.[t.id] && <span className="sr-only"> on {PLATFORM_META[t.platform].name}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {links[0] && (
+                  <Button asChild variant="outline" className="shrink-0">
+                    <a href={links[0].url} target="_blank" rel="noopener noreferrer">
+                      View post <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      <span className="sr-only">on {PLATFORM_META[links[0].platform].name} (new tab)</span>
                     </a>
-                  )}
-                  {isLive(t) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTakedownId(t.id);
-                        setError(null);
-                        setView("takedown");
-                      }}
-                      aria-label={`Take down from ${PLATFORM_META[t.platform].name}`}
-                      title={`Take down from ${PLATFORM_META[t.platform].name}`}
-                      className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
 
           {attention && attention.some((r) => r.code !== "target_failed") && (
-            <section aria-labelledby="attn-h" className="rounded-2xl bg-warning/10 p-4 hairline">
+            <section aria-labelledby="attn-h" className="rounded-2xl bg-warning/10 p-4 ring-1 ring-inset ring-warning/25">
               <h3 id="attn-h" className="flex items-center gap-2 text-sm font-semibold">
                 <AlertTriangle className="h-4 w-4" aria-hidden="true" /> Needs a hand before it goes out
               </h3>
@@ -338,85 +356,121 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
             </section>
           )}
 
+          <section aria-labelledby="pd-actions-h">
+            <h3 id="pd-actions-h" ref={headRef} tabIndex={-1} className="flex items-center gap-2 text-base font-semibold outline-none">
+              <Zap className="h-4 w-4 text-lime-ink" aria-hidden="true" /> Actions
+            </h3>
+            <div className="pm-actions mt-3">
+              {acts.map((a) => (
+                <ActionCard key={a.key} a={a} working={doing === a.key} />
+              ))}
+            </div>
+            {error && <ErrorNote text={error} />}
+          </section>
+
+          <Tip post={post} live={live.length > 0} />
+
+          <section aria-labelledby="pd-platforms-h" className="space-y-2">
+            <h3 id="pd-platforms-h" className="text-sm font-semibold">
+              Platforms
+            </h3>
+            <ul className="space-y-2">
+              {post.targets.map((t) => {
+                const h = t.status === "failed" ? targetErrorCopy(t.platform, t.errorCode, t.options) : null;
+                const fc = t.status === "failed" ? null : firstCommentLine(t);
+                const tl = t.status === "published" ? threadLine(threadState(t)) : null;
+                const cv = coverLine(t, !!post.coverUrl);
+                const ol = optionLabels(t.platform, t.options, post.format);
+                return (
+                  <li key={t.id} className="pm-card flex items-center gap-3 p-3">
+                    <PlatformOrb platform={t.platform} size={32} surface="dark" />
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-2 text-sm font-medium">
+                        <span className="truncate">
+                          {PLATFORM_META[t.platform].name} <span className="text-muted-foreground">{post.format === "text" ? "Text post" : post.format === "document" ? "Document" : PLATFORM_META[t.platform].format}</span>
+                        </span>
+                      </p>
+                      <p className={h ? "text-xs text-destructive" : "truncate text-xs text-muted-foreground"}>{h ? h.title : targetLine(t, post.status === "scheduled")}</p>
+                      {fc && <p className={fc.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{fc.text}</p>}
+                      {tl && <p className={tl.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{tl.text}</p>}
+                      {(tl?.tone === "bad" || tl?.paused) && (
+                        <div className="mt-2">
+                          <Button type="button" variant="subtle" size="sm" onClick={retryThread}>Try the rest again</Button>
+                        </div>
+                      )}
+                      {cv && <p className={cv.tone === "bad" ? "mt-0.5 text-xs text-destructive" : "mt-0.5 text-xs text-muted-foreground"}>{cv.text}</p>}
+                      {ol.length > 0 && <p className="mt-0.5 truncate text-xs text-muted-foreground">{ol.join(" · ")}</p>}
+                      {h && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {recoveryActions({ platform: t.platform, status: t.status, errorCode: t.errorCode, postId: post.id }).map((a) =>
+                            a.href ? (
+                              <Button key={a.kind} asChild variant="subtle" size="sm">
+                                <Link href={a.href}>{a.label}</Link>
+                              </Button>
+                            ) : (
+                              <Button key={a.kind} variant="subtle" size="sm" onClick={() => recover(t, a)} disabled={busy}>
+                                {a.kind === "retry" && <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />} {a.label}
+                              </Button>
+                            ),
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {t.url && (
+                      <a href={t.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on ${PLATFORM_META[t.platform].name} (new tab)`} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
+                        <ExternalLink className="h-4 w-4" />
+                      </a>
+                    )}
+                    {isLive(t) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTakedownId(t.id);
+                          setError(null);
+                          setView("takedown");
+                        }}
+                        aria-label={`Take down from ${PLATFORM_META[t.platform].name}`}
+                        title={`Take down from ${PLATFORM_META[t.platform].name}`}
+                        className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
           <ReviewBlock post={post} onChange={onChange} />
           <TeamNotes post={post} onChange={onChange} />
           <TagsControl postId={post.id} />
-
-          <div className="grid grid-cols-2 gap-2">
-            {editable && (
-              <Button asChild variant="primary">
-                <Link href={`/create?post=${post.id}`}>
-                  <PenLine className="h-4 w-4" /> Edit
-                </Link>
-              </Button>
-            )}
-            {needsHand && (
-              <Button asChild variant="primary">
-                <Link href={`/create?post=${post.id}`}>
-                  <Wrench className="h-4 w-4" /> Fix it
-                </Link>
-              </Button>
-            )}
-            {editable && (
-              <Button variant="subtle" onClick={() => setView("reschedule")}>
-                <CalendarClock className="h-4 w-4" /> {post.status === "scheduled" ? "Reschedule" : "Set a time"}
-              </Button>
-            )}
-            {post.status === "scheduled" && (
-              <Button variant="subtle" onClick={() => setView("unschedule")}>
-                <CalendarX className="h-4 w-4" /> Cancel schedule
-              </Button>
-            )}
-            <Button variant="subtle" onClick={duplicate} disabled={busy}>
-              <Copy className="h-4 w-4" /> Duplicate
-            </Button>
-            {post.targets.some((t) => isLive(t) && t.verifyState) && (
-              <Button variant="subtle" onClick={checkNow} disabled={busy}>
-                <RefreshCw className={busy ? "h-4 w-4 animate-spin" : "h-4 w-4"} /> Check now
-              </Button>
-            )}
-            {post.archivedAt ? (
-              <Button variant="subtle" onClick={() => archive(false)} disabled={busy}>
-                <ArchiveRestore className="h-4 w-4" /> Unarchive
-              </Button>
-            ) : (
-              post.status !== "scheduled" &&
-              post.status !== "publishing" && (
-                <Button variant="subtle" onClick={() => archive(true)} disabled={busy}>
-                  <Archive className="h-4 w-4" /> Archive
-                </Button>
-              )
-            )}
-            <Button variant="danger" onClick={() => setView("remove")}>
-              <Trash2 className="h-4 w-4" /> {post.status === "publishing" ? "Stop and delete" : "Delete post"}
-            </Button>
-          </div>
-          {post.status === "draft" && <p className="text-xs text-muted-foreground">Setting a time saves it with the draft. It goes on the calendar once you launch it from Edit.</p>}
         </div>
       )}
 
       {view === "reschedule" && (
-        <MovePanel
-          post={post}
-          initial={post.scheduledAt && +new Date(post.scheduledAt) > Date.now() + 60_000 ? new Date(post.scheduledAt) : defaultSchedule(tz)}
-          onCancel={() => setView("detail")}
-          onSaved={(np) => {
-            onChange(np);
-            setView("detail");
-            toast("It's on the calendar.");
-          }}
-        />
+        <div className="space-y-6">
+          <SubHead icon={<CalendarClock />} title="When should this go live?" note={`Times are in ${tzShort(tz)}.`} onBack={() => setView("detail")} headRef={headRef} />
+          <MovePanel
+            post={post}
+            initial={post.scheduledAt && +new Date(post.scheduledAt) > Date.now() + 60_000 ? new Date(post.scheduledAt) : defaultSchedule(tz)}
+            onCancel={() => setView("detail")}
+            onSaved={(np) => {
+              onChange(np);
+              setView("detail");
+              toast("It's on the calendar.");
+            }}
+          />
+        </div>
       )}
 
       {view === "unschedule" && (
-        <div role="alertdialog" aria-labelledby="unsched-h" aria-describedby="unsched-more" className="space-y-4">
-          <p id="unsched-h" className="font-semibold">
-            Take it off the schedule?
-          </p>
+        <div role="alertdialog" aria-labelledby="unsched-h" aria-describedby="unsched-more" className="space-y-6">
+          <SubHead id="unsched-h" icon={<CalendarX />} title="Take it off the schedule?" onBack={() => setView("detail")} headRef={headRef} />
           <p id="unsched-more" className="text-sm text-muted-foreground">
             It won&rsquo;t go out{post.scheduledAt ? ` ${fmt(post.scheduledAt, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}. It goes back to your drafts with all its copy, so you can book it again any time.
           </p>
-          <div className="grid gap-2">
+          <div className="grid gap-2 sm:flex sm:flex-row-reverse">
             <Button variant="danger" onClick={unschedule} disabled={busy}>
               <CalendarX className="h-4 w-4" /> {busy ? "Cancelling…" : "Cancel schedule"}
             </Button>
@@ -427,8 +481,42 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
         </div>
       )}
 
+      {view === "unpublish" && (
+        <div className="space-y-6">
+          <SubHead icon={<EyeOff />} tone="danger" title="Unpublish it from where?" note="Pick a platform. Outlly shows what that platform lets you do from here." onBack={() => setView("detail")} headRef={headRef} />
+          <ul className="grid gap-2">
+            {live.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTakedownId(t.id);
+                    setError(null);
+                    setView("takedown");
+                  }}
+                  className="pm-action pm-action-row"
+                >
+                  <PlatformOrb platform={t.platform} size={28} surface="dark" />
+                  <span className="min-w-0 flex-1">
+                    {PLATFORM_META[t.platform].name}
+                    {t.removeMode === "hidden" && <span className="ml-2 text-xs font-normal text-muted-foreground">Private now</span>}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end">
+            <Button variant="ghost" onClick={() => setView("detail")}>
+              Keep it
+            </Button>
+          </div>
+        </div>
+      )}
+
       {view === "remove" && (
         <div className="space-y-6">
+          <SubHead icon={<Trash2 />} tone="danger" title={`Delete \u201c${title}\u201d?`} onBack={() => setView("detail")} headRef={headRef} />
           {post.status === "publishing" && (
             <p className="rounded-2xl bg-secondary/50 p-3 text-sm text-muted-foreground">
               It&rsquo;s being sent right now. Outlly stops every platform that hasn&rsquo;t received it yet. If a platform already has it and is finishing it, that one can&rsquo;t be called back: wait until it&rsquo;s live, then delete it.
@@ -465,15 +553,15 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
             <div className="grid gap-2">
               {live.length > 0 ? (
                 <>
-                  <Button variant="danger" onClick={() => setConfirm("everywhere")} disabled={busy}>
+                  <Button variant="danger" onClick={() => setConfirm("everywhere")} disabled={busy} className="h-auto min-h-11 whitespace-normal py-2.5">
                     <Trash2 className="h-4 w-4" /> Delete from {names(live)} and my studio
                   </Button>
                   {!post.archivedAt && post.status !== "publishing" && (
-                    <Button variant="subtle" onClick={() => archive(true)} disabled={busy}>
+                    <Button variant="subtle" onClick={() => archive(true)} disabled={busy} className="h-auto min-h-11 whitespace-normal py-2.5">
                       <Archive className="h-4 w-4" /> Archive: hide it here, keep it live and keep its numbers
                     </Button>
                   )}
-                  <Button variant="subtle" onClick={() => setConfirm("studio")} disabled={busy}>
+                  <Button variant="subtle" onClick={() => setConfirm("studio")} disabled={busy} className="h-auto min-h-11 whitespace-normal py-2.5">
                     Delete from my studio only (stays live on {names(live)})
                   </Button>
                 </>
@@ -487,7 +575,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
               </Button>
             </div>
           ) : (
-            <div role="alertdialog" aria-labelledby="del-confirm" aria-describedby="del-confirm-more" className="space-y-3 rounded-2xl bg-destructive/5 p-4 hairline">
+            <div role="alertdialog" aria-labelledby="del-confirm" aria-describedby="del-confirm-more" className="space-y-3 rounded-2xl bg-destructive/[0.08] p-4 ring-1 ring-inset ring-destructive/25">
               <p id="del-confirm" className="font-semibold">
                 {confirm === "everywhere" ? `Delete it from ${names(live)} and your studio?` : "Delete it from your studio only?"}
               </p>
@@ -511,15 +599,113 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
       )}
 
       {view === "takedown" && takedownTarget && (
-        <TakedownView t={takedownTarget} noun={post.format === "text" ? "post" : PLATFORM_META[takedownTarget.platform].format} busy={busy} onAction={(a) => takeDown(takedownTarget, a)} onBack={() => setView("detail")} />
+        <div className="space-y-6">
+          <SubHead icon={<EyeOff />} tone="danger" title={`Take it down from ${PLATFORM_META[takedownTarget.platform].name}?`} onBack={() => setView("detail")} headRef={headRef} />
+          <TakedownView t={takedownTarget} noun={post.format === "text" ? "post" : PLATFORM_META[takedownTarget.platform].format} busy={busy} onAction={(a) => takeDown(takedownTarget, a)} onBack={() => setView("detail")} />
+        </div>
       )}
 
-      {error && (
-        <p role="alert" className="mt-4 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </Sheet>
+      {error && view !== "detail" && <ErrorNote text={error} />}
+    </PostModal>
+  );
+}
+
+type Act = { key: string; label: string; icon: LucideIcon; tone?: "danger"; onClick?: () => void; href?: string; newTab?: boolean; download?: string; disabled?: boolean };
+
+/** R1488: one action in the Actions grid. Lime for the everyday ones, red for the ones that take something away. */
+function ActionCard({ a, working }: { a: Act; working: boolean }) {
+  const Icon = working ? Loader2 : a.icon;
+  const inner = (
+    <>
+      <span className="pm-action-icon" aria-hidden="true">
+        <Icon className={cn("h-[18px] w-[18px]", working && "animate-spin motion-reduce:animate-none")} />
+      </span>
+      <span className="min-w-0">{a.label}</span>
+      {a.newTab && <span className="sr-only"> (new tab)</span>}
+    </>
+  );
+  if (a.href && (a.newTab || a.download))
+    return (
+      <a href={a.href} target="_blank" rel="noopener noreferrer" download={a.download} className="pm-action" data-tone={a.tone}>
+        {inner}
+      </a>
+    );
+  if (a.href)
+    return (
+      <Link href={a.href} className="pm-action" data-tone={a.tone}>
+        {inner}
+      </Link>
+    );
+  return (
+    <button type="button" onClick={a.onClick} disabled={a.disabled} aria-busy={working || undefined} className="pm-action" data-tone={a.tone}>
+      {inner}
+    </button>
+  );
+}
+
+/** The heading of a step inside the modal (reschedule, delete, take down): focus lands here, Back goes to the details. */
+function SubHead({ id, icon, title, note, tone, onBack, headRef }: { id?: string; icon: React.ReactNode; title: string; note?: string; tone?: "danger"; onBack: () => void; headRef: React.Ref<HTMLHeadingElement> }) {
+  return (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={onBack}
+        className="-ml-2 inline-flex h-9 items-center gap-1 rounded-full px-2 text-sm text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring touch:h-11"
+      >
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" /> Back to details
+      </button>
+      <div className="flex items-start gap-3.5">
+        <span
+          aria-hidden="true"
+          className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-[14px] ring-1 ring-inset [&_svg]:h-5 [&_svg]:w-5", tone === "danger" ? "bg-destructive/10 text-destructive ring-destructive/25" : "bg-lime/10 text-lime-ink ring-lime/20")}
+        >
+          {icon}
+        </span>
+        <div className="min-w-0 pt-0.5">
+          <h3 id={id} ref={headRef} tabIndex={-1} className="text-lg font-semibold leading-snug tracking-tight outline-none [overflow-wrap:anywhere]">
+            {title}
+          </h3>
+          {note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorNote({ text }: { text: string }) {
+  return (
+    <p role="alert" className="mt-4 flex items-start gap-2 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
+      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {text}
+    </p>
+  );
+}
+
+/** One short, true pointer for where this post is, with a link to the longer answer. */
+function Tip({ post, live }: { post: PostView; live: boolean }) {
+  const t =
+    post.status === "draft"
+      ? { text: "Setting a time saves it with the draft. It goes on the calendar once you launch it from Edit.", href: "/guides/plan-a-week-of-content" }
+      : post.status === "scheduled"
+        ? { text: "Reschedule moves it without touching the copy. Cancel schedule sends it back to your drafts with all its copy.", href: "/guides/plan-a-week-of-content" }
+        : post.status === "failed" || post.status === "partial"
+          ? { text: "Each platform below says what stopped it. Fix it opens the post in Create, where you can change it.", href: "/help" }
+          : live
+            ? { text: "Archive hides it here but keeps it live and keeps its numbers. Delete only when you want it gone for good.", href: "/guides/track-reels-shorts-analytics" }
+            : { text: "Duplicate makes a copy in your drafts, ready to post again.", href: "/help" };
+  return (
+    <aside aria-labelledby="pd-tip-h" className="flex items-start gap-3 rounded-2xl bg-lime/[0.05] p-4 ring-1 ring-inset ring-lime/15">
+      <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-lime-ink" aria-hidden="true" />
+      <div className="min-w-0 text-sm">
+        <h3 id="pd-tip-h" className="font-semibold">
+          Helpful Tip
+        </h3>
+        <p className="mt-0.5 text-muted-foreground">{t.text}</p>
+        <a href={t.href} target="_blank" rel="noopener" className="-mb-2 inline-flex min-h-[44px] items-center gap-1 font-medium text-lime-ink underline-offset-4 hover:underline">
+          Learn more <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="sr-only">(new tab)</span>
+        </a>
+      </div>
+    </aside>
   );
 }
 

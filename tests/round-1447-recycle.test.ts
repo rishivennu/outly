@@ -424,7 +424,7 @@ describe("R1447 wiring", () => {
   test("document posts get a page tile wherever a thumbnail shows", () => {
     expect(read("lib/retention/home.ts")).toContain('doc: p.format === "document"');
     expect(read("components/home/RecycleCard.tsx")).toContain('p.doc ? <DocTile');
-    for (const f of ["components/content/ContentLibrary.tsx", "components/content/ReelAnalytics.tsx", "components/approvals/ApprovalsBoard.tsx", "components/recycle/RepeatsView.tsx"]) expect(read(f)).toContain("<DocTile");
+    for (const f of ["components/content/ContentLibrary.tsx", "components/posts/PostModal.tsx", "components/approvals/ApprovalsBoard.tsx", "components/recycle/RepeatsView.tsx"]) expect(read(f)).toContain("<DocTile");
     expect(read("components/content/ContentLibrary.tsx")).not.toMatch(/format === "document"[^\n]*<Thumb/);
   });
   test("the admin switch row, the studio's features, the Home button and the Repeats page", () => {

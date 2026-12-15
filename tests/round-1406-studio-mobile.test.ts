@@ -50,7 +50,8 @@ describe("R1406 tiles and titles in the studio", () => {
   test("metric rows use st-tiles with a tile count", () => {
     expect(read("components/billing/BillingView.tsx")).toContain('<dl className="st-tiles-in" data-n="3">');
     expect(read("components/billing/QuotaCard.tsx").match(/<dl className="st-tiles-in" data-n="3">/g)?.length).toBe(2);
-    expect(read("components/content/ReelAnalytics.tsx")).toContain('<dl className="st-tiles-in" data-n={shown.length}>');
+    // R1488: the analytics popup is portalled out of .studio-root, so its tiles are their own grid (.pm-metrics).
+    expect(read("components/content/ReelAnalytics.tsx")).toContain('<dl className="pm-metrics mt-4" data-n={tiles.length}>');
     expect(read("components/settings/ReferralCard.tsx")).toContain('<dl className="st-tiles-in" data-n={tiles.length}>');
   });
   test("page titles take the shared scale instead of their own sizes", () => {

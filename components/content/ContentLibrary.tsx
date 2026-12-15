@@ -122,7 +122,9 @@ export function ContentLibrary({
   const [open, setOpen] = useState<PostView | null>(null);
   const { recycling } = useFeatures();
   // 1088: a post that is live somewhere opens its analytics first; "Details and actions" leads on to the sheet.
+  // R1488: Details & Actions stacks over Post Performance (which stays open, numbers kept) and gets its account names.
   const [stats, setStats] = useState<PostView | null>(null);
+  const [statsAccounts, setStatsAccounts] = useState<{ id: string; names: Record<string, string> } | null>(null);
   // ?open=<id> (from the command palette) opens that post. One beat after arriving: the palette hands
   // focus back as it closes, and a sheet opened in that same moment would read it as "clicked outside".
   const want = params?.get("open") ?? null;
@@ -575,15 +577,15 @@ export function ContentLibrary({
       <ReelAnalytics
         post={stats}
         onClose={() => setStats(null)}
-        onDetails={(p) => {
-          setStats(null);
-          // One beat later, so the sheet doesn't read the popup's closing focus as an outside click.
-          setTimeout(() => setOpen(posts.find((x) => x.id === p.id) ?? p), 80);
+        onDetails={(p, names) => {
+          setStatsAccounts({ id: p.id, names });
+          setOpen(posts.find((x) => x.id === p.id) ?? p);
         }}
       />
 
       <PostSheet
         post={open}
+        accounts={statsAccounts && open && statsAccounts.id === open.id ? statsAccounts.names : undefined}
         onClose={() => {
           setOpen(null);
           if (want) window.history.replaceState(null, "", filter === "all" ? "/content" : `/content?filter=${filter}`);
@@ -596,6 +598,8 @@ export function ContentLibrary({
         onRemove={(id) => {
           setPosts((ps) => ps.filter((x) => x.id !== id));
           setFound((f) => (f ? { ...f, posts: f.posts.filter((x) => x.id !== id) } : f));
+          // A deleted post has no numbers to go back to.
+          setStats((s) => (s?.id === id ? null : s));
         }}
         onRestore={(p) => {
           // Newest edit first, as the server sorts them.
