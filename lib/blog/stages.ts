@@ -37,7 +37,7 @@ Propose 5 candidates. Score each 0-100 on: how often the problem occurs, how pai
 Then choose ONE (index into candidates) and say why in one sentence.
 
 JSON: {"candidates":[{"topic":string,"problem":string,"primaryKeyword":string,"searchIntent":"informational"|"commercial"|"navigational"|"transactional","category":string,"score":number,"basis":string}],"chosen":number,"reason":string}`;
-  const { data } = await blogJson<TopicStageOut>(VOICE, prompt, { maxTokens: 3000, temperature: 0.8 });
+  const { data } = await blogJson<TopicStageOut>(VOICE, prompt, { maxTokens: 3000, temperature: 0.8, fast: true });
   if (!Array.isArray(data?.candidates) || !data.candidates.length) throw new BlogLlmError("The topic stage returned no candidates.");
   data.candidates = data.candidates.slice(0, 7).map(cleanCandidate).filter((c) => c.topic && c.primaryKeyword);
   if (!data.candidates.length) throw new BlogLlmError("The topic stage returned unusable candidates.");
@@ -94,7 +94,7 @@ Find out: what exactly is happening, why it happens, the mistakes creators make,
 Rules: every "fact" must come from a page you actually saw in the search results and carry its URL. Anything you believe from experience is a "recommendation"; anything you suspect is a "hypothesis". Never invent statistics, studies, quotations or trends. If you cannot verify a claim, qualify it or leave it out.
 
 JSON: {"whatHappens":string,"whyItHappens":string[],"mistakes":string[],"facts":[{"claim":string,"kind":"fact"|"recommendation"|"hypothesis","sourceUrl":string}],"solutions":string[],"caveats":string[],"platformNotes":[{"platform":string,"note":string}],"sources":[{"url":string,"title":string,"publisher":string,"kind":"official"|"study"|"publication"|"discussion","supports":string}]}`;
-  const { data, citations, webUsed } = await blogWebJson<ResearchStageOut>(VOICE, prompt, { maxTokens: 5000 });
+  const { data, citations, webUsed } = await blogWebJson<ResearchStageOut>(VOICE, prompt, { maxTokens: 5000, fast: true });
   const seen = new Set<string>();
   const found = new Map(citations.map((c) => [canon(c.url), c]));
   const sources = (Array.isArray(data?.sources) ? data.sources : [])
@@ -158,7 +158,7 @@ ${features}
 
 Give each section a specific heading (B-I as H2 headings a reader would skim; no generic "Introduction"/"Conclusion" wording) and 2-5 bullet points of what it will say.
 JSON: {"workingTitle":string,"sections":[{"key":"A"|"B"|...|"J","heading":string,"points":string[]}],"featureTieIn":string,"tieInReason":string}`;
-  const { data } = await blogJson<OutlineStageOut>(VOICE, prompt, { maxTokens: 3500, temperature: 0.6 });
+  const { data } = await blogJson<OutlineStageOut>(VOICE, prompt, { maxTokens: 3500, temperature: 0.6, fast: true });
   if (!Array.isArray(data?.sections) || data.sections.length < 6) throw new BlogLlmError("The outline stage returned too few sections.");
   data.sections = data.sections.map((s: any) => ({ key: String(s?.key ?? "").trim().toUpperCase().slice(0, 1), heading: String(s?.heading ?? "").trim(), points: strs(s?.points) })).filter((s) => s.heading);
   const ids = new Set(cfg.featureRefs.map((f) => f.id));

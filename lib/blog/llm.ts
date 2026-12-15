@@ -8,6 +8,9 @@ import { cleanJson } from "../ai/llm-core";
  * choice, 11-16). R1177: NVIDIA NIM is the default writer and Kimi the fallback; web research still needs an
  * OpenRouter Kimi key, and without one (or when it fails) research runs on the writer with no web sources.
  * Every stage must fit one serverless call, so the default budget is 50 s.
+ * R1489: `fast` keeps a stage on NVIDIA_FAST_MODEL (Lightning) with Kimi behind it. Measured 12-15 on the real research
+ * prompt: Ultra writes ~24 tokens/s (2.2k tokens = 92 s, cut off at 50 s), Lightning ~137 tokens/s (8 s). Ultra wins
+ * the race by writing first, so the hedge never gets a turn; topic, research and outline now skip it.
  */
 export class BlogLlmError extends Error {
   constructor(message: string, public retryable = true) {
@@ -29,9 +32,9 @@ export function blogModelLabel(): string {
 }
 
 /** One JSON answer. Throws BlogLlmError when nothing answered or the JSON did not parse. */
-export async function blogJson<T>(system: string, prompt: string, opts: Pick<LlmOpts, "maxTokens" | "reasoning" | "temperature" | "timeoutMs"> = {}): Promise<{ data: T; model: string }> {
+export async function blogJson<T>(system: string, prompt: string, opts: Pick<LlmOpts, "maxTokens" | "reasoning" | "temperature" | "timeoutMs" | "fast"> = {}): Promise<{ data: T; model: string }> {
   if (!blogReady()) throw new BlogLlmError(NO_KEY, false);
-  const r = await llmText(system, prompt, { providers: ["nvidia", "kimi"], json: true, timeoutMs: opts.timeoutMs ?? 50_000, temperature: opts.temperature ?? 0.6, maxTokens: opts.maxTokens ?? 4096, reasoning: opts.reasoning === true, meter: { feature: "blog" } });
+  const r = await llmText(system, prompt, { providers: ["nvidia", "kimi"], json: true, timeoutMs: opts.timeoutMs ?? 50_000, temperature: opts.temperature ?? 0.6, maxTokens: opts.maxTokens ?? 4096, reasoning: opts.reasoning === true, fast: opts.fast === true, meter: { feature: "blog" } });
   if (!r) throw new BlogLlmError("The AI did not answer in time.");
   return { data: parseJson<T>(r.text), model: r.model };
 }
@@ -57,7 +60,7 @@ export interface WebCitation {
  * call (HTTP error, timeout, bad JSON) falls back to the plain writer too. Either way `citations` is empty and
  * webUsed=false, so the research stage never marks a source verified that no search returned.
  */
-export async function blogWebJson<T>(system: string, prompt: string, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<{ data: T; citations: WebCitation[]; webUsed: boolean }> {
+export async function blogWebJson<T>(system: string, prompt: string, opts: { maxTokens?: number; timeoutMs?: number; fast?: boolean } = {}): Promise<{ data: T; citations: WebCitation[]; webUsed: boolean }> {
   if (!blogReady()) throw new BlogLlmError(NO_KEY, false);
   // One budget for both tries: the stage runs inside one serverless call, so the fallback may only use what the
   // web call left (never 50 s + 50 s). The web call gets at most 60% of it; a web call that is still silent at that
@@ -66,7 +69,7 @@ export async function blogWebJson<T>(system: string, prompt: string, opts: { max
   const started = Date.now();
   const plain = async () => {
     const left = Math.max(8_000, total - (Date.now() - started));
-    return { data: (await blogJson<T>(system, prompt, { maxTokens: opts.maxTokens, timeoutMs: left })).data, citations: [] as WebCitation[], webUsed: false };
+    return { data: (await blogJson<T>(system, prompt, { maxTokens: opts.maxTokens, timeoutMs: left, fast: opts.fast })).data, citations: [] as WebCitation[], webUsed: false };
   };
   if (!blogWebReady()) return plain();
   try {
