@@ -2113,7 +2113,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         onKeyDown={sheet ? onDrawerKey : undefined}
         style={sheet && kbInset ? { paddingBottom: kbInset } : undefined}
         className={cn(
-          "xl:relative xl:sticky xl:top-0 xl:flex xl:h-dvh xl:shrink-0 xl:items-start xl:p-3 xl:pb-[max(0.75rem,var(--sa-b))] xl:pr-[max(0.75rem,var(--sa-r))] xl:pt-[max(0.75rem,var(--sa-t))]",
+          "xl:relative xl:sticky xl:top-[var(--dtop-h,0px)] xl:flex xl:h-[calc(100dvh-var(--dtop-h,0px))] xl:shrink-0 xl:items-start xl:p-3 xl:pb-[max(0.75rem,var(--sa-b))] xl:pr-[max(0.75rem,var(--sa-r))] xl:pt-[max(0.75rem,var(--sa-t))]",
           drawer ? "max-xl:fixed max-xl:inset-0 max-xl:z-[60] max-xl:flex max-xl:flex-col max-xl:justify-end md:max-xl:flex-row md:max-xl:justify-end" : "max-xl:hidden",
         )}
       >

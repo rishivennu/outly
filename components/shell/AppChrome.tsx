@@ -136,6 +136,8 @@ export function AppNavBar() {
           )}
         </div>
         <p className="app-bar-title" aria-hidden="true">{home ? "Home" : title}</p>
+        {/* R1487: while a post sends, the Everywhere status bar (SendingPill) sits here in the title's place. */}
+        <div className="app-bar-slot" data-status-slot="" />
         <div className="app-bar-side justify-end">
           {app && <NoticesBell placement="below" className="app-round gbtn-icon ripple-host" />}
           <button type="button" className="app-avatar" aria-label="Account and more" aria-haspopup="dialog" onClick={() => dispatchEvent(new Event(APP_MORE_EVENT))}>
@@ -208,6 +210,8 @@ function AppSheetHeader() {
           <X className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
         </button>
         <p className="app-sheet-title">New post</p>
+        {/* R1487: while a post sends, the Everywhere status bar sits over the title, between Close and Drafts. */}
+        <div className="app-sheet-slot" data-status-slot="" />
         <Link href="/content" className="app-sheet-action">Drafts</Link>
       </div>
     </div>

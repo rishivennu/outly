@@ -128,6 +128,9 @@ export default async function StudioLayout({ children }: { children: React.React
           )}
           <MobileTopBar />
           <AppNavBar />
+          {/* R1487: on desktop, the page column's header row for the Everywhere status bar while a post sends (SendingPill
+              portals into it), so it never covers a page's first line; no height the rest of the time, hidden on phones. */}
+          <div className="dtop-slot" data-status-slot="" />
           {/* Room for the floating tab bar (60px, 12px over the home indicator's safe area) and 24px of air (R1403),
               so the last card always scrolls fully clear of it. It was 11rem plus each page's own. A page that opts out of the
               tab bar (MobileNav renders data-tabbar-off; none does since 11-16) keeps only the safe area. On desktop

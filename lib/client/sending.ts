@@ -177,6 +177,66 @@ export const stoppedByYou = (t: LiveTargetLike) => t.status === "failed" && t.er
 
 export const liveLabel = (t: LiveTargetLike, postStatus?: string | null) => (stoppedByYou(t) ? "Stopped by you" : LIVE_LABEL[liveState(t, postStatus)]);
 
+/* ---------- R1487: the Everywhere status bar (components/shell/SendingPill.tsx) ---------- */
+
+/**
+ * What one destination amounts to on the status bar, in five words. Read from liveState, so the bar never disagrees
+ * with the posting screen: Live; Publishing (uploading, or the platform is publishing it); Pending (waiting its turn or
+ * its booked time); Disconnected (the account has to be connected again before it can go out); Failed (anything else
+ * that stopped it, the creator's own Stop included, which the details call "Stopped by you").
+ */
+export type DestState = "live" | "publishing" | "pending" | "disconnected" | "failed";
+export const DEST_LABEL: Record<DestState, string> = { live: "Live", publishing: "Publishing", pending: "Pending", disconnected: "Disconnected", failed: "Failed" };
+/** The codes that mean the account itself must be connected again (humanError's "reconnect" kind). */
+export const RECONNECT_CODES = ["AUTH_EXPIRED", "NOT_CONNECTED"] as const;
+
+export function destState(t: LiveTargetLike, postStatus?: string | null): DestState {
+  const s = liveState(t, postStatus);
+  if (s === "published") return "live";
+  if (s === "uploading" || s === "publishing") return "publishing";
+  if (s === "scheduled" || s === "queued") return "pending";
+  return (RECONNECT_CODES as readonly string[]).includes(t.errorCode ?? "") ? "disconnected" : "failed";
+}
+
+/** The words after the account in a destination's row, or null when the badge already says it all. */
+export function destNote(t: LiveTargetLike, postStatus?: string | null): string | null {
+  const st = destState(t, postStatus);
+  if (st === "publishing" || st === "pending") return stepText(liveStep(t, postStatus));
+  if (st === "disconnected") return "Reconnect to send";
+  if (st === "failed") return stoppedByYou(t) ? "Stopped by you" : liveState(t, postStatus) === "attention" ? "Needs your attention" : null;
+  return null;
+}
+
+export interface BarView {
+  live: number;
+  total: number;
+  /** "2/2": live over every destination of the post. */
+  count: string;
+  tone: "live" | "work" | "bad";
+  /** The status dot: lime while it sends and once everything is live, coral only for a send that ended short. */
+  dot: "live" | "bad";
+  active: boolean;
+  /** The second line under "Everywhere". */
+  sub: string;
+  /** sendSummary's sentence, for screen readers and the details. */
+  text: string;
+}
+
+/** The bar's facts for one post: counts and words from the real target rows, never a fixed number. Pure. */
+export function barView(targets: SendTarget[], postStatus?: string | null): BarView {
+  const s = sendSummary(targets);
+  const states = targets.map((t) => destState(t, postStatus));
+  const n = (k: DestState) => states.filter((x) => x === k).length;
+  const live = n("live");
+  const total = targets.length;
+  const stopped = targets.filter(stoppedByYou).length;
+  const failed = n("failed") - stopped;
+  const off = n("disconnected");
+  const trouble = [failed ? `${failed} failed` : "", off ? `${off} disconnected` : "", stopped ? `${stopped} stopped` : ""].filter(Boolean).join(", ");
+  const sub = s.active ? (trouble ? `Publishing, ${trouble}` : "Publishing destinations") : total && live === total ? "All destinations live" : trouble || "Nothing went out yet";
+  return { live, total, count: `${live}/${total}`, tone: s.tone, dot: s.active || s.tone === "live" ? "live" : "bad", active: s.active, sub, text: s.text };
+}
+
 /** The four real steps of a send. There is no fifth, and no platform reports a percentage in between. */
 export const LIVE_STEPS = ["Queued", "Uploading", "Publishing", "Published"] as const;
 

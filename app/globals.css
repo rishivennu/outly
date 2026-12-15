@@ -325,7 +325,7 @@
   /* Hover and press stay still. Listed by class, so positioning transforms elsewhere are untouched. */
   .kpi-card:hover, .bx-btn:hover, .bx-btn:active, .bx-cta:hover, .bx-cta:active, .bx-play:active, .bx-arrow:hover, a.bx-lime:hover .bx-arrow,
   .ap-btn:active, .auth-cta:hover .auth-cta-arrow, .pc-launch:hover, .pc-btn:active, .pc-send:active, .pc-launch:active,
-  .np-tile:hover .np-ico, .np-feature:hover, .la-pill:hover, .sp-pill:hover, .rk-cta:hover .rk-rocket, .rk-cta:active,
+  .np-tile:hover .np-ico, .np-feature:hover, .la-pill:hover, .rk-cta:hover .rk-rocket, .rk-cta:active,
   .try-go:hover, .try-go:active, .try-keep:hover, .try-idea:hover, .try-idea:hover .try-obj, .ev-step:active, .wl-cta:active, .lg-btn:active,
   .mtop-btn:active, .mtab-item:active .mtab-pill, .rail-row:active, .pw-cta:active, .pw-x:active, .pw-link:active,
   .pcard-pill:active, .pcard-cover-btn:active, .pcard-action:active, .pcard-avatar-btn:active, .pcard-icon-btn:active { transform: none !important; }
@@ -2429,18 +2429,125 @@ html[data-contrast="more"] .wn-card { background: hsl(var(--card)); backdrop-fil
 html:has(.sky-space) [aria-labelledby="cc-title"] { background: hsl(var(--card)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* ---------- Publishing (10-16f): Live Activity cards (.la-*) as side-by-side columns ---------- */
-/* Sending pill (10-16g): a tiny Live Activity on every studio page. Ink glass in both themes. */
-.sp-pill{--sp:78 100% 55%;background:radial-gradient(120% 140% at 0% 0%,hsl(var(--sp)/.16),transparent 55%),linear-gradient(180deg,#1f2024,#0d0e10);box-shadow:inset 0 0 0 1px hsl(var(--sp)/.35),inset 0 1px 0 rgb(255 255 255/.1),0 14px 34px -14px rgb(0 0 0/.55),0 0 26px -10px hsl(var(--sp)/.6);transition:transform .2s,box-shadow .3s}
-@media (hover: hover) { .sp-pill:hover{transform:translateY(-1px)} }
-.sp-pill:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:3px}
-.sp-live{--sp:145 90% 52%}.sp-bad{--sp:6 95% 62%}
-.sp-dot{width:8px;height:8px;border-radius:999px;background:hsl(var(--sp));box-shadow:0 0 10px hsl(var(--sp))}
-.sp-dot-live{animation:sp-ping 1.4s ease-in-out infinite}
-@keyframes sp-ping{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.8)}}
-.sp-st{position:absolute;right:-2px;bottom:-2px;width:8px;height:8px;border-radius:999px;box-shadow:0 0 0 2px #121316}
-.sp-st.live{background:#3ddc84}.sp-st.bad{background:#ff6b5e}.sp-st.work{background:hsl(var(--lime))}
-.sp-more{font-weight:500;color:rgb(255 255 255/.7)}
-@media (prefers-reduced-motion:reduce){.sp-dot-live{animation:none}.sp-pill{transition:none}}
+/* Sending pill (10-16g), R1487: the Everywhere status bar (components/shell/SendingPill.tsx). A compact ink bar, dark in
+   both themes, in the header band: a hairline and a short shadow lift it, no outer glow; the only light is the status
+   dot. It renders into a [data-status-slot]: on phones and tablets the top bar's title slot, between the logo (folded
+   to its mark meanwhile) and the buttons, folding away with the bar; on desktop the page column's header row. Where no
+   slot is on screen it floats at the top, centred over the page column (rail closed 80px + 24px, open 240px + 24px,
+   none with the dock). */
+.sp-wrap{top:max(10px,var(--sa-t));padding-inline:12px}
+@media (min-width:1024px){
+  .sp-wrap{padding-left:116px}
+  html[data-rail="open"] .sp-wrap{padding-left:276px}
+  html:has(.studio-root[data-nav="dock"]) .sp-wrap{padding-left:12px}
+}
+@media (max-width:1023.98px){.sp-wrap{top:calc(var(--sa-t) + 4px);padding-inline:64px}}
+/* Desktop: a header row at the top of the page column (app/(studio)/layout.tsx). It takes room only while the bar is in
+   it, so a page's first line sits below the bar, and it stays at the top while the page scrolls, as the pill did. */
+.dtop-slot{display:none}
+@media (min-width:1024px){
+  .dtop-slot{position:sticky;top:var(--va-h,0px);z-index:40;display:flex;justify-content:center;pointer-events:none}
+  .dtop-slot:has(.sp-bar){padding:max(10px,var(--sa-t)) 12px 0}
+  /* Its height, for a page that fits the screen (the inbox), so the row never pushes that page into a scroll. */
+  html:has(.dtop-slot .sp-bar){--dtop-h:calc(max(10px,var(--sa-t)) + 44px)}
+}
+/* The row opens as the bar arrives (it slides in from above, so the page moves down smoothly, not in one jump). */
+@media (min-width:1024px) and (prefers-reduced-motion:no-preference){.dtop-slot .sp-bar{animation:sp-row-in .28s cubic-bezier(.2,.8,.2,1) both}}
+@keyframes sp-row-in{from{margin-top:-54px;opacity:0}to{margin-top:0;opacity:1}}
+/* The slot shares the title's cell; with the bar in it the middle column takes the room that is left. */
+.mtop-row > :is(.mtop-title,.mtop-slot){grid-area:1/2}
+html[data-app] .app-bar > :is(.app-bar-title,.app-bar-slot){grid-area:1/2}
+.mtop-slot,.app-bar-slot{display:flex;justify-content:center;min-width:0}
+.mtop-row:has(.sp-bar),html[data-app] .app-bar:has(.sp-bar){grid-template-columns:auto minmax(0,1fr) auto}
+.mtop-row:has(.sp-bar) .mtop-title,.app-bar:has(.sp-bar) .app-bar-title{display:none}
+.mtop-row:has(.sp-bar) .mtop-brand-full{display:none}
+.mtop-row:has(.sp-bar) .mtop-brand-mark{display:inline-flex}
+/* A pushed screen's back button keeps its chevron (and its "Back to" name for screen readers); the bar has the words. */
+html[data-app] .app-bar:has(.sp-bar) .app-back > span{display:none}
+html[data-app] .app-bar:has(.sp-bar) .app-back{min-width:44px}
+/* New post's sheet header: the slot lies over the title, clear of Close and Drafts; the title steps aside for the bar. */
+html[data-app] .app-sheet-row{position:relative}
+.app-sheet-slot{display:none}
+html[data-app] .app-sheet-slot{position:absolute;inset:0 64px;display:flex;align-items:center;justify-content:center;min-width:0;pointer-events:none}
+html[data-app] .app-sheet-row:has(.sp-bar) .app-sheet-title{visibility:hidden}
+@media (max-width:399.98px){.mtop-row:has(.sp-bar){column-gap:4px}}
+.sp-bar{--sp-tone:#b5ff00;--sp-ink:#151618;display:flex;align-items:stretch;max-width:100%;height:44px;border-radius:14px;color:#f4f5f2;background:linear-gradient(180deg,#1a1b1e,#131416);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08),inset 0 1px 0 rgb(255 255 255/.04),0 8px 22px -14px rgb(0 0 0/.6);font-size:13px;line-height:1}
+html:not(.dark) .sp-bar{box-shadow:inset 0 0 0 1px rgb(255 255 255/.06),0 1px 2px rgb(0 0 0/.1),0 8px 22px -12px rgb(0 0 0/.3)}
+.sp-t-live{--sp-tone:#b5ff00}.sp-t-bad{--sp-tone:#ff7a6b}
+.sp-seg{display:flex;align-items:center;min-width:0;color:inherit;outline:none;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease}
+.sp-seg:focus-visible{box-shadow:inset 0 0 0 2px #b5ff00}
+@media (hover:hover){.sp-seg:hover{background-color:rgb(255 255 255/.045)}}
+.sp-seg:active,.sp-open[aria-expanded="true"]{background-color:rgb(255 255 255/.07)}
+.sp-go{flex:0 1 auto;gap:10px;padding:0 12px 0 7px;overflow:hidden;border-radius:14px 0 0 14px}
+.sp-open{flex:none;gap:6px;padding:0 10px;border-radius:0 14px 14px 0;border-left:1px solid rgb(255 255 255/.07)}
+.sp-ic{display:grid;flex:none;place-items:center;width:30px;height:30px;border-radius:9px;color:rgb(255 255 255/.86);background:rgb(255 255 255/.06);box-shadow:inset 0 0 0 1px rgb(255 255 255/.06)}
+.sp-text{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.sp-name{font-size:13px;font-weight:600;line-height:16px;letter-spacing:-.005em;white-space:nowrap}
+.sp-sub{max-width:210px;overflow:hidden;font-size:11.5px;font-weight:500;line-height:14px;color:rgb(255 255 255/.62);white-space:nowrap;text-overflow:ellipsis}
+.sp-orbs{display:flex;flex:none;align-items:center;gap:3px;height:24px;padding-left:10px;border-left:1px solid rgb(255 255 255/.07)}
+.sp-orb{position:relative;display:inline-flex}
+.sp-st{position:absolute;right:-1px;bottom:-1px;width:7px;height:7px;border-radius:999px;background:rgb(255 255 255/.5);box-shadow:0 0 0 2px var(--sp-ink)}
+.sp-st-live{background:#b5ff00}
+.sp-st-publishing{background:var(--sp-ink);box-shadow:0 0 0 2px var(--sp-ink),inset 0 0 0 1.5px #b5ff00}
+.sp-st-disconnected{background:#ffc25c}
+.sp-st-failed{background:#ff7a6b}
+.sp-orb-more{margin-left:3px;font-size:11px;font-weight:600;color:rgb(255 255 255/.62);font-variant-numeric:tabular-nums}
+.sp-om-narrow{display:none}
+.sp-count{display:inline-flex;flex:none;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:8px;font-size:12px;font-weight:600;line-height:1;color:#f4f5f2;white-space:nowrap;background:rgb(255 255 255/.06)}
+.sp-dot{flex:none;width:6px;height:6px;border-radius:999px;background:var(--sp-tone)}
+.sp-dot-pulse{animation:sp-ping 1.6s ease-in-out infinite}
+@keyframes sp-ping{0%,100%{opacity:1}50%{opacity:.4}}
+.sp-more{font-size:11.5px;font-weight:600;color:rgb(255 255 255/.62);font-variant-numeric:tabular-nums}
+.sp-chev{flex:none;color:rgb(255 255 255/.6);transition:transform .2s ease}
+.sp-open[aria-expanded="true"] .sp-chev{transform:rotate(180deg)}
+@media (max-width:639.98px){
+  .sp-ic,.sp-text{display:none}
+  .sp-go{padding:0 6px 0 10px}
+  .sp-orbs{gap:0;padding-left:0;border-left:0}
+  .sp-orb + .sp-orb{margin-left:-3px}
+  .sp-count{padding:0 2px;background:none}
+  .sp-more{display:none}
+  .sp-open{gap:4px;padding:0 9px 0 7px}
+}
+/* Under 360px one mark and "+N" for the rest, and no chevron, so the marks never run into the count. */
+@media (max-width:359.98px){.sp-orbs > .sp-orb:nth-child(n+2),.sp-om-wide,.sp-chev{display:none}.sp-om-narrow{display:inline}}
+/* The details: every destination with its own state, the other posts still sending, the way to the posting screen. */
+.sp-pop{z-index:60;width:min(22.5rem,calc(100vw - 24px));padding:14px;border-radius:16px;color:#f4f5f2;background:#141517;box-shadow:inset 0 0 0 1px rgb(255 255 255/.08),0 24px 48px -20px rgb(0 0 0/.65),0 2px 6px rgb(0 0 0/.18);font-size:13px;line-height:1.3;outline:none;transform-origin:var(--radix-popover-content-transform-origin)}
+.sp-pop[data-state="open"]{animation:sp-pop-in .16s cubic-bezier(.16,1,.3,1)}
+@keyframes sp-pop-in{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.sp-pop-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.sp-pop-eyebrow{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:rgb(255 255 255/.55)}
+.sp-pop-title{margin-top:3px;overflow:hidden;font-size:14px;font-weight:600;line-height:1.3;white-space:nowrap;text-overflow:ellipsis}
+.sp-count-lg{height:26px}
+.sp-pop-sum{margin-top:8px;font-size:12.5px;line-height:1.45;color:rgb(255 255 255/.72)}
+.sp-pop-meta{display:flex;align-items:center;gap:6px;min-height:16px;margin-top:2px;font-size:11.5px;color:rgb(255 255 255/.52)}
+.sp-list{display:flex;flex-direction:column;margin:10px -6px 0}
+.sp-row{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px;border-radius:10px}
+.sp-row + .sp-row{box-shadow:0 -1px 0 rgb(255 255 255/.06)}
+.sp-row-blank{flex:none;width:28px;height:28px;border-radius:999px;background:rgb(255 255 255/.08)}
+.sp-row-name{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:600;line-height:1.25}
+.sp-row-sub,.sp-row-note{display:block;margin-top:1px;overflow:hidden;font-size:11.5px;line-height:1.35;color:rgb(255 255 255/.6);white-space:nowrap;text-overflow:ellipsis}
+.sp-row-note{color:rgb(255 255 255/.5)}
+.sp-tag{flex:none;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:600;color:rgb(255 255 255/.72);background:rgb(255 255 255/.08)}
+.sp-badge{display:inline-flex;flex:none;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.sp-b-live{color:#b5ff00;background:rgb(181 255 0/.1)}
+.sp-b-publishing{color:#f4f5f2;background:rgb(255 255 255/.07)}
+.sp-b-publishing svg{color:#b5ff00}
+.sp-b-pending{color:rgb(255 255 255/.75);background:rgb(255 255 255/.06)}
+.sp-b-disconnected{color:#ffc25c;background:rgb(255 194 92/.1)}
+.sp-b-failed{color:#ff8a7a;background:rgb(255 122 107/.1)}
+/* Narrow phones: a disconnected row keeps its plug icon and the Reconnect link; the word stays for screen readers. */
+@media (max-width:374.98px){.sp-b-disconnected{padding:0 6px}.sp-b-disconnected .sp-badge-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
+.sp-row-act,.sp-row-link,.sp-also-row,.sp-pop-go{outline:none;transition:background-color .15s ease,color .15s ease}
+.sp-row-act{display:grid;flex:none;place-items:center;width:44px;height:44px;margin:-6px -6px -6px -6px;border-radius:10px;color:rgb(255 255 255/.75)}
+.sp-row-link{display:inline-flex;flex:none;align-items:center;min-height:44px;margin:-6px -6px -6px -4px;padding:0 10px;border-radius:10px;font-size:12px;font-weight:600;color:#ffc25c;text-decoration:underline;text-underline-offset:3px}
+@media (hover:hover){.sp-row-act:hover,.sp-row-link:hover,.sp-also-row:hover,.sp-pop-go:hover{background-color:rgb(255 255 255/.06);color:#fff}}
+.sp-row-act:focus-visible,.sp-row-link:focus-visible,.sp-also-row:focus-visible,.sp-pop-go:focus-visible{box-shadow:inset 0 0 0 2px #b5ff00}
+.sp-also{margin-top:10px;padding-top:10px;box-shadow:0 -1px 0 rgb(255 255 255/.08)}
+.sp-also ul{margin:6px -6px 0}
+.sp-also-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px;border-radius:10px;font-size:13px;font-weight:500}
+.sp-pop-go{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;margin-top:12px;border-radius:10px;font-size:13px;font-weight:600;color:#f4f5f2;background:rgb(255 255 255/.07);box-shadow:inset 0 0 0 1px rgb(255 255 255/.08)}
+@media (prefers-reduced-motion:reduce){.sp-dot-pulse,.sp-pop[data-state="open"]{animation:none}.sp-seg,.sp-chev{transition:none}}
 .la-off .la-fill{background:linear-gradient(90deg,#e4e6ea,#a3a7ae 60%,#6f747c);box-shadow:inset 0 2px 1px rgb(255 255 255/.5);filter:none}
 .lv-stop-yes{background:hsl(var(--foreground));color:hsl(var(--background))}
 .lv-stop-yes:disabled{opacity:.9;cursor:not-allowed;background:hsl(var(--muted));color:hsl(var(--muted-foreground))}

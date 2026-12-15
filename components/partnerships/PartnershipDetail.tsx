@@ -127,7 +127,7 @@ export function PartnershipDetail({ app }: { app: MineApplication }) {
           {app.nextAction.kind === "withdraw" && <Withdraw appRef={app.ref} />}
         </div>
         {/* On a phone the progress reads first unless something needs an answer (an offer, a question, live deliverables); on desktop it sits beside the work. */}
-        <div className={`${info || pending || ACTIVE.has(app.status) ? "order-none" : "order-first"} grid min-w-0 gap-5 lg:sticky lg:top-6 lg:order-none`}>
+        <div className={`${info || pending || ACTIVE.has(app.status) ? "order-none" : "order-first"} grid min-w-0 gap-5 lg:sticky lg:top-[calc(1.5rem+var(--dtop-h,0px))] lg:order-none`}>
           <section aria-labelledby="pp-tl-h" className={CARD}>
             <h2 id="pp-tl-h" className="mb-5 text-[17px] font-semibold">Progress</h2>
             <Timeline app={app} />

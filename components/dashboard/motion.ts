@@ -18,18 +18,42 @@ export const prefersReduced = () => typeof window !== "undefined" && window.matc
 export const stagger = (t: number, i: number) => easeOut(clamp01((t - 0.02 - Math.min(i, 8) * 0.03) / 0.36));
 
 /**
+ * R1487: the longest a card may stay hidden by the entrance. The stagger settles by about 0.62 s; whatever has not
+ * finished by this time is shown as it is, so a browser that stops or slows animation frames (a throttled or occluded
+ * window, an efficiency mode, a frame loop cut short by an unmount) never leaves a page of blank cards.
+ */
+export const ENTER_FAILSAFE_MS = 1000;
+
+/**
  * Plays every [data-enter] inside the root, in DOM order, when the root first scrolls into view.
  * Returns `replay()`. Inline styles are cleared at the end so nothing keeps a stacking context.
+ * R1487: and at ENTER_FAILSAFE_MS at the latest, and when the root unmounts mid-play.
  */
 export function useEnter<T extends HTMLElement>() {
   const root = useRef<T>(null);
   const raf = useRef(0);
+  const failsafe = useRef(0);
+  const playing = useRef<HTMLElement[]>([]);
+
+  /** Every card the entrance touched back to its own styles: shown, in place, its hover transition back. */
+  const settle = useCallback(() => {
+    cancelAnimationFrame(raf.current);
+    clearTimeout(failsafe.current);
+    for (const it of playing.current) {
+      it.style.opacity = "";
+      it.style.transform = "";
+      it.style.transition = "";
+    }
+    playing.current = [];
+  }, []);
 
   const play = useCallback(() => {
     const el = root.current;
     if (!el) return;
     cancelAnimationFrame(raf.current);
+    clearTimeout(failsafe.current);
     const items = [...el.querySelectorAll<HTMLElement>("[data-enter]")];
+    playing.current = items;
     const reduced = prefersReduced();
     for (const it of items) {
       it.style.animation = "none"; // the CSS fallback reveal (globals.css) stands down once JS runs
@@ -49,14 +73,17 @@ export function useEnter<T extends HTMLElement>() {
         if (!reduced) it.style.transform = p < 1 ? `translate3d(0,${(1 - p) * 14}px,0)` : "";
       });
       if (!done) raf.current = requestAnimationFrame(tick);
-      else for (const it of items) { it.style.opacity = ""; it.style.transform = ""; it.style.transition = ""; }
+      else settle();
     };
     raf.current = requestAnimationFrame(tick);
-  }, []);
+    failsafe.current = window.setTimeout(settle, ENTER_FAILSAFE_MS);
+  }, [settle]);
 
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    // No observer (very old browsers): no data-enter-js, so the CSS reveal (globals.css) shows the cards; nothing here hides them.
+    if (typeof IntersectionObserver === "undefined") return;
     el.setAttribute("data-enter-js", "");
     const io = new IntersectionObserver(
       (es) => {
@@ -70,9 +97,9 @@ export function useEnter<T extends HTMLElement>() {
     io.observe(el);
     return () => {
       io.disconnect();
-      cancelAnimationFrame(raf.current);
+      settle();
     };
-  }, [play]);
+  }, [play, settle]);
 
   return { root, replay: play };
 }

@@ -332,6 +332,8 @@ export function MobileTopBar() {
         <span key={title} className="mtop-title max-w-[40vw] truncate text-[16px] font-medium tracking-[-0.01em] text-foreground">
           {title}
         </span>
+        {/* R1487: while a post sends, the Everywhere status bar (SendingPill) sits here in the title's place. */}
+        <div className="mtop-slot" data-status-slot="" />
         <div className="flex items-center gap-2 justify-self-end">
           <NoticesBell placement="below" className="mtop-btn gbtn-icon ripple-host" />
           <MobileDrawer className="mtop-btn gbtn-icon ripple-host" />

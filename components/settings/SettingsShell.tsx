@@ -155,7 +155,7 @@ export function SettingsShell({ title, intro, categories, initialTab }: { title:
               {anyDirty && <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />}
               <ChevronDown className={cn("h-5 w-5 shrink-0 transition-transform", menuOpen && "rotate-180")} aria-hidden="true" />
             </button>
-            <nav aria-label="Settings categories" className={cn("lg:sticky lg:top-6", menuOpen ? "mt-2 block" : "hidden lg:block")}>
+            <nav aria-label="Settings categories" className={cn("lg:sticky lg:top-[calc(1.5rem+var(--dtop-h,0px))]", menuOpen ? "mt-2 block" : "hidden lg:block")}>
               <ul id="settings-menu" className="space-y-0.5 rounded-2xl bg-secondary/40 p-1.5 hairline lg:bg-transparent lg:p-0 lg:shadow-none lg:[box-shadow:none]">
                 {categories.map((c) => item(c, true))}
               </ul>

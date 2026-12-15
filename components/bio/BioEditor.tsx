@@ -84,7 +84,7 @@ export function BioEditor({ initial }: { initial: BioEditorView }) {
           </section>
           <Appearance v={v} busy={busy} onTheme={(theme) => void run("theme", "/api/settings/bio", { method: "PATCH", json: { theme } })} onSocial={(on) => void run("social", "/api/settings/bio", { method: "PATCH", json: { showSocial: on } })} />
         </div>
-        <aside className="min-w-0 lg:sticky lg:top-6" aria-labelledby="bio-preview">
+        <aside className="min-w-0 lg:sticky lg:top-[calc(1.5rem+var(--dtop-h,0px))]" aria-labelledby="bio-preview">
           <h2 id="bio-preview" className="mb-2 text-[13px] font-medium text-muted-foreground">Preview</h2>
           <div className="overflow-hidden rounded-[28px] hairline">
             {v.preview && <BioView data={v.preview} preview className="max-h-[42rem] overflow-y-auto" />}
