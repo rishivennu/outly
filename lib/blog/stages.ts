@@ -1,6 +1,7 @@
 import "server-only";
 import type { BlogConfig } from "./config";
 import { blogJson, blogWebJson, BlogLlmError } from "./llm";
+import type { SearchQuery } from "./search";
 import { countWords, slugify, SLUG_RE, type DraftStageOut, type OutlineStageOut, type QualityCheck, type QualityReport, type ResearchStageOut, type SeoStageOut, type TopicCandidate, type TopicStageOut } from "./types";
 import { fitTitle } from "./seo-title";
 
@@ -82,6 +83,21 @@ export function pickDistinct(out: TopicStageOut, memory: TopicMemory[]): number 
 
 // ---------------------------------------------------------------- research
 
+/** R1490: social feeds are left out of the open searches: a reel or a post is not a source. */
+const SOCIAL_FEEDS = ["instagram.com", "tiktok.com", "facebook.com", "youtube.com", "x.com", "twitter.com", "threads.net", "threads.com", "pinterest.com", "linkedin.com", "quora.com"];
+/** The platforms' own help centres, creator blogs and ranking explanations. */
+const OFFICIAL_SITES = ["help.instagram.com", "creators.instagram.com", "about.instagram.com", "business.instagram.com", "transparency.meta.com", "about.fb.com", "support.google.com", "blog.youtube", "support.tiktok.com", "newsroom.tiktok.com", "help.x.com", "business.x.com", "business.linkedin.com", "help.pinterest.com", "business.pinterest.com", "newsroom.pinterest.com"];
+
+/** Three searches a run (3 credits): the problem itself, research and surveys about it, and the platforms' own pages. */
+export function researchQueries(t: TopicCandidate): SearchQuery[] {
+  const kw = String(t.primaryKeyword ?? "").trim() || t.topic;
+  return [
+    { query: t.topic, excludeDomains: SOCIAL_FEEDS, maxResults: 5 },
+    { query: `research or survey data on ${kw}`, excludeDomains: SOCIAL_FEEDS, maxResults: 5 },
+    { query: kw, includeDomains: OFFICIAL_SITES, maxResults: 4 },
+  ];
+}
+
 export async function stageResearch(cfg: BlogConfig, t: TopicCandidate): Promise<ResearchStageOut> {
   const prompt = `${audienceBlock(cfg)}
 
@@ -94,7 +110,7 @@ Find out: what exactly is happening, why it happens, the mistakes creators make,
 Rules: every "fact" must come from a page you actually saw in the search results and carry its URL. Anything you believe from experience is a "recommendation"; anything you suspect is a "hypothesis". Never invent statistics, studies, quotations or trends. If you cannot verify a claim, qualify it or leave it out.
 
 JSON: {"whatHappens":string,"whyItHappens":string[],"mistakes":string[],"facts":[{"claim":string,"kind":"fact"|"recommendation"|"hypothesis","sourceUrl":string}],"solutions":string[],"caveats":string[],"platformNotes":[{"platform":string,"note":string}],"sources":[{"url":string,"title":string,"publisher":string,"kind":"official"|"study"|"publication"|"discussion","supports":string}]}`;
-  const { data, citations, webUsed } = await blogWebJson<ResearchStageOut>(VOICE, prompt, { maxTokens: 5000, fast: true });
+  const { data, citations, webUsed, via } = await blogWebJson<ResearchStageOut>(VOICE, prompt, { maxTokens: 5000, fast: true, queries: researchQueries(t), web: cfg.webResearch !== false });
   const seen = new Set<string>();
   const found = new Map(citations.map((c) => [canon(c.url), c]));
   const sources = (Array.isArray(data?.sources) ? data.sources : [])
@@ -111,9 +127,11 @@ JSON: {"whatHappens":string,"whyItHappens":string[],"mistakes":string[],"facts":
       const hit = found.get(canon(s.url));
       return hit ? { ...s, title: s.title || hit.title, verified: true } : s;
     });
-  // Pages the search returned that the model used but forgot to list still count as sources.
-  for (const c of citations) if (!seen.has(canon(c.url)) && seen.add(canon(c.url))) sources.push({ url: c.url, title: c.title, publisher: hostOf(c.url), kind: "publication", supports: "", verified: true });
   const facts = (Array.isArray(data?.facts) ? data.facts : []).map((f: any) => ({ claim: String(f?.claim ?? "").trim(), kind: (["fact", "recommendation", "hypothesis"].includes(f?.kind) ? f.kind : "hypothesis") as "fact" | "recommendation" | "hypothesis", sourceUrl: String(f?.sourceUrl ?? "").trim() })).filter((f) => f.claim);
+  // Pages the search returned that the model used but forgot to list still count as sources. R1490: search results
+  // are every page returned, used or not, so there only the ones a claim cites join the list.
+  const cited = via === "search" ? new Set(facts.map((f) => canon(f.sourceUrl))) : null;
+  for (const c of citations) if ((!cited || cited.has(canon(c.url))) && !seen.has(canon(c.url)) && seen.add(canon(c.url))) sources.push({ url: c.url, title: c.title, publisher: hostOf(c.url), kind: "publication", supports: "", verified: true });
   // A "fact" whose page was not in the results is only a hypothesis: the writer will qualify it.
   for (const f of facts) if (f.kind === "fact" && !found.has(canon(f.sourceUrl))) f.kind = "hypothesis";
   return {

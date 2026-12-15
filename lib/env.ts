@@ -110,6 +110,8 @@ const schema = z.object({
   /** Groq key (R1177): Whisper large-v3 transcription for video captions, 15-20x faster than Gemini on the same chunk. Gemini stays as the fallback. */
   GROQ_API_KEY: z.string().optional().default(""),
   GROQ_WHISPER_MODEL: z.string().optional().default("whisper-large-v3-turbo"),
+  /** Tavily search key (R1490): live web search for the blog's research stage, 3 searches (credits) per run. Empty = research writes without the web. */
+  TAVILY_API_KEY: z.string().optional().default(""),
   /** Firebase service account (JSON, or the same JSON base64-encoded) for Android app push. Empty = no push. */
   FCM_SERVICE_ACCOUNT: z.string().optional().default(""),
   /** Web Push (1118). Optional: without them the server makes a VAPID pair once and keeps it encrypted in Settings. */
