@@ -77,18 +77,26 @@ async function one(q: SearchQuery, timeoutMs: number): Promise<WebCitation[]> {
     .filter((x: any) => typeof x?.url === "string" && /^https?:\/\//i.test(x.url))
     .map((x: any) => ({
       url: String(x.url),
-      title: String(x.title ?? "").trim().slice(0, 200),
+      // R1491: one line, like the content, so a page title cannot add lines (or a fake [n] entry) to the results block.
+      title: String(x.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
       content: String(x.content ?? "").replace(/\s+/g, " ").trim().slice(0, 700),
       ...(x.published_date ? { published: String(x.published_date).slice(0, 40) } : {}),
     }));
 }
 
-/** One page, whatever language or tracking tag it was linked with: help pages come back once per ?hl=. */
+/** A language-region first folder (/en-gb/, /pt_BR/). Only real language codes, so /to-do/ or /ux-ui/ stay a path. */
+const LOCALE_DIR = /^\/(?:ar|cs|da|de|el|en|es|fi|fr|he|hi|hu|id|it|ja|ko|ms|nb|nl|pl|pt|ro|ru|sv|th|tr|uk|vi|zh)[-_][a-z]{2}(?=\/|$)/i;
+
+/**
+ * One page, whatever language or tracking tag it was linked with: help pages come back once per ?hl=, and some
+ * sites once per locale folder (/en-gb/news/x and /news/x).
+ */
 export function pageKey(u: string): string {
   try {
     const x = new URL(u);
     for (const k of [...x.searchParams.keys()]) if (/^(hl|utm_.+|ref|si|igsh|fbclid|gclid)$/i.test(k)) x.searchParams.delete(k);
-    return `${x.hostname.replace(/^www\./, "")}${x.pathname.replace(/\/+$/, "")}${x.search}`.toLowerCase();
+    const path = x.pathname.replace(LOCALE_DIR, "").replace(/\/+$/, "");
+    return `${x.hostname.replace(/^www\./, "")}${path}${x.search}`.toLowerCase();
   } catch {
     return "";
   }

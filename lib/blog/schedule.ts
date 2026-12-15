@@ -4,7 +4,7 @@ import { env } from "../env";
 import { getConfig } from "../settings";
 import { adminEvent } from "../admin/route";
 import type { BlogConfig } from "./config";
-import { JobError, localDay, localMinutes, runStage, startJob } from "./job";
+import { JobError, localDay, localMinutes, runStage, STALE_MS, startJob } from "./job";
 import { blogReady } from "./llm";
 import { publishDue } from "./posts";
 
@@ -15,8 +15,7 @@ import { publishDue } from "./posts";
  * Nothing here publishes a generated draft: publishDue only publishes what a person approved for a date.
  */
 
-/** A run nobody drives: the generate page keeps updatedAt fresh, a stage killed by a function timeout leaves it stale. */
-const STALE_MS = 65_000;
+/** STALE_MS (lib/blog/job.ts): a run nobody drives. A working stage keeps updatedAt fresh; a killed one leaves it stale. */
 /** A stage needs up to ~50 s; with less budget than this the tick leaves resuming to the next call. */
 const STAGE_BUDGET_MS = 50_000;
 

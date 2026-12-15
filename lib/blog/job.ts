@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { getConfig } from "../settings";
 import { livePages, type PageGroup } from "../marketing/public-pages";
@@ -115,8 +116,9 @@ export async function cancelJob(id: string, by: string) {
   const job = await db.blogJob.findUnique({ where: { id } });
   if (!job) throw new JobError("Run not found.", 404);
   if (job.status !== "running") return jobView(id);
-  await db.blogJob.update({ where: { id }, data: { status: "cancelled", finishedAt: new Date(), error: `Stopped by ${by}` } });
-  await db.blogJobEvent.create({ data: { jobId: id, stage: job.stage, status: "failed", message: `Stopped by ${by}` } });
+  // R1491: only while it is still running, so a run that finished a moment ago is not turned into a stopped one.
+  const stopped = await db.blogJob.updateMany({ where: { id, status: "running" }, data: { status: "cancelled", finishedAt: new Date(), error: `Stopped by ${by}` } });
+  if (stopped.count) await db.blogJobEvent.create({ data: { jobId: id, stage: job.stage, status: "failed", message: `Stopped by ${by}` } });
   return jobView(id);
 }
 
@@ -147,45 +149,120 @@ function parseStageData(s: string): StageData {
   }
 }
 
-/** Runs the job's current stage once. Safe to call when the job is finished (returns it unchanged). */
-export async function runStage(id: string): Promise<BlogJobView> {
+/**
+ * R1491: one runner per stage. Two callers used to run the same stage at once (the minute sweep resumes a run nobody
+ * has touched for STALE_MS, and a long stage on the generate page went quiet for longer than that), and the slower
+ * one's write then overwrote the finished job. Now:
+ * - a stage's runner touches the job every HEARTBEAT_MS while it works, so an active stage never looks abandoned
+ *   (for at most HEARTBEAT_FOR_MS: a stuck runner still goes stale and can be taken over);
+ * - a caller that finds the stage in flight waits for it instead of running it again;
+ * - every write after the work, and the article itself, is conditional on still holding the claim. A runner whose
+ *   claim was taken (a takeover after it went stale, or a cancel) drops its result.
+ */
+export const STALE_MS = 65_000;
+const HEARTBEAT_MS = 20_000;
+const HEARTBEAT_FOR_MS = 10 * 60_000;
+/** How long a second caller waits for someone else's stage; the step route has 60 s. */
+const WAIT_MS = 45_000;
+const POLL_MS = 2_000;
+
+/**
+ * The claim a runner holds: the job is still running this stage at this attempt. A stop and a retry while a runner
+ * is still working can hand a new runner the same claim; both then work on the same stage from the same input, and
+ * the first to finish moves the stage on, which ends the other's claim. So there is still only one write.
+ */
+type Owner = { id: string; stage: BlogStage; status: "running"; attempts: number };
+type Timing = { heartbeatMs?: number; waitMs?: number; pollMs?: number };
+
+/** A claimed attempt that has not ended (an ended one has moved the stage on or left an error) and is being touched. */
+export function inFlight(job: { status: string; attempts: number; error: string; updatedAt: Date }, now = Date.now()): boolean {
+  return job.status === "running" && job.attempts > 0 && !job.error && now - job.updatedAt.getTime() < STALE_MS;
+}
+
+/**
+ * Runs the job's current stage once. Safe to call when the job is finished (returns it unchanged). When another
+ * caller is running the stage, waits for that (up to WAIT_MS) and returns the job as it then stands.
+ */
+export async function runStage(id: string, timing: Timing = {}): Promise<BlogJobView> {
   const job = await db.blogJob.findUnique({ where: { id } });
   if (!job) throw new JobError("Run not found.", 404);
+  if (inFlight(job)) return waitForRunner(id, timing);
   if (job.status !== "running") return jobView(id);
   const stage = job.stage as BlogStage;
   if (!BLOG_STAGES.includes(stage)) return jobView(id);
-  // Claim the stage: a second caller arriving in the same second sees the bumped attempts and waits.
-  const claimed = await db.blogJob.updateMany({ where: { id, stage, attempts: job.attempts, status: "running" }, data: { attempts: job.attempts + 1 } });
+  // Claim the stage against the job exactly as read: of two callers holding the same read, only one wins.
+  const mine = job.attempts + 1;
+  const claimed = await db.blogJob.updateMany({ where: { id, stage, status: "running", attempts: job.attempts, updatedAt: job.updatedAt }, data: { attempts: mine, error: "" } });
   if (claimed.count === 0) return jobView(id);
-  if (job.attempts + 1 > MAX_ATTEMPTS) return fail(id, stage, `Gave up after ${MAX_ATTEMPTS} attempts at "${stage}".`);
-  const cfg = await getConfig("blog");
-  const data = JSON.parse(job.stageData || "{}") as StageData & { rewriteOf?: string };
+  const own: Owner = { id, stage, status: "running", attempts: mine };
+  if (mine > MAX_ATTEMPTS) return fail(own, `Gave up after ${MAX_ATTEMPTS} attempts at "${stage}".`);
   const t0 = Date.now();
-  await db.blogJobEvent.create({ data: { jobId: id, stage, status: "started", message: job.attempts ? `Attempt ${job.attempts + 1}` : "" } });
+  const beat = setInterval(() => {
+    if (Date.now() - t0 > HEARTBEAT_FOR_MS) return clearInterval(beat);
+    db.blogJob.updateMany({ where: own, data: { updatedAt: new Date() } }).then(
+      (r) => void (r.count || clearInterval(beat)),
+      () => {},
+    );
+  }, timing.heartbeatMs ?? HEARTBEAT_MS);
   try {
+    const cfg = await getConfig("blog");
+    const data = JSON.parse(job.stageData || "{}") as StageData & { rewriteOf?: string };
+    await db.blogJobEvent.create({ data: { jobId: id, stage, status: "started", message: job.attempts ? `Attempt ${mine}` : "" } });
     const out = await work(stage, cfg, data, job.topicHint, data.rewriteOf || undefined);
     const nextData = { ...data, [stage]: out };
-    const i = BLOG_STAGES.indexOf(stage);
-    const next = BLOG_STAGES[i + 1];
+    const next = BLOG_STAGES[BLOG_STAGES.indexOf(stage) + 1];
     const ms = Date.now() - t0;
     if (next) {
-      await db.blogJob.update({ where: { id }, data: { stage: next, attempts: 0, stageData: JSON.stringify(nextData), error: "" } });
+      const moved = await db.blogJob.updateMany({ where: own, data: { stage: next, attempts: 0, stageData: JSON.stringify(nextData), error: "" } });
+      if (!moved.count) return superseded(own);
       await db.blogJobEvent.create({ data: { jobId: id, stage, status: "done", ms, message: summary(stage, out) } });
     } else {
-      const postId = await land(job.id, cfg, nextData, job.startedBy, data.rewriteOf || undefined);
-      await db.blogJob.update({ where: { id }, data: { stage: "done", status: "done", attempts: 0, stageData: JSON.stringify(nextData), postId, finishedAt: new Date(), error: "" } });
+      // Finishing the job comes first and locks its row, so a second runner's finish waits, finds it done, and lands nothing.
+      const post = await db.$transaction(
+        async (tx) => {
+          const won = await tx.blogJob.updateMany({ where: own, data: { stage: "done", status: "done", attempts: 0, stageData: JSON.stringify(nextData), finishedAt: new Date(), error: "" } });
+          if (!won.count) return null;
+          const p = await land(tx, id, cfg, nextData, data.rewriteOf || undefined);
+          await tx.blogJob.update({ where: { id }, data: { postId: p.id } });
+          return p;
+        },
+        { maxWait: 10_000, timeout: 20_000 },
+      );
+      if (!post) return superseded(own);
       await db.blogJobEvent.create({ data: { jobId: id, stage, status: "done", ms, message: summary(stage, out) } });
+      await adminEvent("blog.ready", job.startedBy === "schedule" ? "Your Today's Blog Is Ready!" : "A new blog draft is ready for review", `"${post.title}" (${post.wordCount} words) is waiting in Pending approval.`, `/admin/blog/review/${post.id}`);
     }
     return jobView(id);
   } catch (e: any) {
-    const msg = String(e?.message ?? e).slice(0, 400);
+    const msg = String(e?.message ?? e).slice(0, 400) || `The ${stage} stage failed.`;
     const ms = Date.now() - t0;
-    await db.blogJobEvent.create({ data: { jobId: id, stage, status: "failed", ms, message: msg } });
     const retryable = !(e instanceof BlogLlmError && !e.retryable);
-    if (!retryable || job.attempts + 1 >= MAX_ATTEMPTS) return fail(id, stage, msg);
-    await db.blogJob.update({ where: { id }, data: { error: msg } });
+    if (!retryable || mine >= MAX_ATTEMPTS) return fail(own, msg, ms);
+    // The error also ends the attempt: the next step may retry at once.
+    const kept = await db.blogJob.updateMany({ where: own, data: { error: msg } });
+    if (!kept.count) return superseded(own);
+    await db.blogJobEvent.create({ data: { jobId: id, stage, status: "failed", ms, message: msg } });
     return jobView(id);
+  } finally {
+    clearInterval(beat);
   }
+}
+
+/** Someone else is running the stage: wait until it ends (or the wait runs out) and hand back the job as it stands. */
+async function waitForRunner(id: string, timing: Timing): Promise<BlogJobView> {
+  const until = Date.now() + (timing.waitMs ?? WAIT_MS);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, timing.pollMs ?? POLL_MS));
+    const job = await db.blogJob.findUnique({ where: { id } });
+    if (!job) throw new JobError("Run not found.", 404);
+    if (!inFlight(job) || Date.now() >= until) return jobView(id);
+  }
+}
+
+/** The claim was taken while this runner worked (the job moved on, or was stopped): its result is dropped. */
+function superseded(own: Owner): Promise<BlogJobView> {
+  console.warn(`[blog] the ${own.stage} stage (attempt ${own.attempts}) lost its claim while it ran; its result was dropped`);
+  return jobView(own.id);
 }
 
 /** Keeps running stages while the job is running and the time budget allows another full stage. */
@@ -196,10 +273,13 @@ export async function runStages(id: string, budgetMs: number): Promise<BlogJobVi
   return view;
 }
 
-async function fail(id: string, stage: string, msg: string) {
-  await db.blogJob.update({ where: { id }, data: { status: "failed", stage: "failed", error: msg, finishedAt: new Date() } });
-  await adminEvent("blog.failed", "Today's blog could not be generated", `${msg} (stage: ${stage})`, "/admin/blog/generate");
-  return jobView(id);
+/** Fails the run, only while this runner still holds the stage. `ms` (the attempt's time) also records the failure. */
+async function fail(own: Owner, msg: string, ms?: number) {
+  const r = await db.blogJob.updateMany({ where: own, data: { status: "failed", stage: "failed", error: msg, finishedAt: new Date() } });
+  if (!r.count) return superseded(own);
+  if (ms !== undefined) await db.blogJobEvent.create({ data: { jobId: own.id, stage: own.stage, status: "failed", ms, message: msg } });
+  await adminEvent("blog.failed", "Today's blog could not be generated", `${msg} (stage: ${own.stage})`, "/admin/blog/generate");
+  return jobView(own.id);
 }
 
 async function work(stage: BlogStage, cfg: BlogConfig, d: StageData, hint: string, rewriteOf?: string) {
@@ -271,8 +351,11 @@ function summary(stage: BlogStage, out: any): string {
   }
 }
 
-/** The finished run becomes a pending BlogPost with its sources; the topic memory is updated; the admin is told. */
-async function land(jobId: string, cfg: BlogConfig, d: StageData, by: string, rewriteOf?: string): Promise<string> {
+/**
+ * The finished run becomes a pending BlogPost with its sources and the topic memory is updated, inside the transaction
+ * that finished the job (R1491); the caller tells the admin once it commits.
+ */
+async function land(tx: Prisma.TransactionClient, jobId: string, cfg: BlogConfig, d: StageData, rewriteOf?: string) {
   const t = need(d.topic, "topic");
   const topic = t.candidates[t.chosen];
   const research = need(d.research, "research");
@@ -281,7 +364,7 @@ async function land(jobId: string, cfg: BlogConfig, d: StageData, by: string, re
   const quality = need(d.quality, "quality");
   const body = `${need(d.draft1, "draft1").markdown}\n\n${need(d.draft2, "draft2").markdown}`;
   const words = countWords(body);
-  const post = await db.blogPost.create({
+  const post = await tx.blogPost.create({
     data: {
       slug: seo.slug,
       title: outline.workingTitle,
@@ -309,12 +392,11 @@ async function land(jobId: string, cfg: BlogConfig, d: StageData, by: string, re
     },
   });
   // Topic memory: every candidate is remembered; the chosen one points at the article.
-  await db.blogTopic.createMany({
+  await tx.blogTopic.createMany({
     data: t.candidates.map((c, i) => ({ topic: c.topic, problem: c.problem, primaryKeyword: c.primaryKeyword, searchIntent: c.searchIntent, category: c.category, score: c.score, basis: c.basis, status: i === t.chosen ? "written" : "candidate", postId: i === t.chosen ? post.id : null, chosenAt: i === t.chosen ? new Date() : null })),
   });
-  if (rewriteOf) await db.blogPost.updateMany({ where: { id: rewriteOf, status: { in: ["pending", "approved", "rejected"] } }, data: { status: "rejected", rejectReason: `Replaced by a rewrite (${post.slug})` } });
-  await adminEvent("blog.ready", by === "schedule" ? "Your Today's Blog Is Ready!" : "A new blog draft is ready for review", `"${outline.workingTitle}" (${words} words) is waiting in Pending approval.`, `/admin/blog/review/${post.id}`);
-  return post.id;
+  if (rewriteOf) await tx.blogPost.updateMany({ where: { id: rewriteOf, status: { in: ["pending", "approved", "rejected"] } }, data: { status: "rejected", rejectReason: `Replaced by a rewrite (${post.slug})` } });
+  return post;
 }
 
 export async function jobView(id: string): Promise<BlogJobView> {
