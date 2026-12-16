@@ -261,6 +261,7 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
                   <h2 className="text-2xl font-semibold tracking-tight">{PLATFORM_META[p].name}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">{BLURB[p]}</p>
                   {p === "linkedin" && !linkedinPages && <p className="mt-1 text-xs text-muted-foreground">{linkedinPagesNote}</p>}
+                  {p === "linkedin" && !linkedinPages && <p className="mt-1 text-xs text-muted-foreground">Meanwhile, open any LinkedIn post and choose Post to company page: it opens your Page&rsquo;s composer with the text ready.</p>}
                   {p === "x" && !xPublishing && <p className="mt-1 text-xs text-muted-foreground">X publishing isn’t on your current plan.</p>}
                   {(platformAccess.status === "limited" || platformAccess.status === "rolling-out") && (
                     <p className="mt-1 text-xs text-muted-foreground">{platformAccess.note}</p>

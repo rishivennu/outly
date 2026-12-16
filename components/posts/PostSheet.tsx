@@ -6,7 +6,7 @@ import { optionLabels } from "@/lib/target-options";
 import { coverLine } from "@/lib/client/cover";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Download, Eye, EyeOff, ExternalLink, FileText, Lightbulb, Link as LinkIcon, Loader2, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench, Zap, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Building2, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Download, Eye, EyeOff, ExternalLink, FileText, Lightbulb, Link as LinkIcon, Loader2, MessageSquareWarning, PenLine, RefreshCw, RotateCcw, ShieldCheck, Trash2, Wrench, Zap, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PostModal, PostStatus, PostThumb, postLinks } from "./PostModal";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
@@ -21,6 +21,8 @@ import { PLATFORM_META, TARGET_COPY, type Platform, type TargetStatus } from "@/
 import { targetErrorCopy } from "@/components/shared/errorCopy";
 import type { PostView, TargetView } from "@/lib/services";
 import { TeamNotes } from "./TeamNotes";
+import { LinkedInPagePanel } from "./LinkedInPagePanel";
+import { pageShareText } from "@/lib/social/linkedin-page";
 import { TagsControl } from "@/components/content/TagsControl";
 import { MovePanel } from "@/components/calendar/MoveDialog";
 import { displayStatus, type AttentionReason } from "@/lib/posts/attention";
@@ -66,7 +68,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   const toast = useToast();
   const later = useUndoDelete();
   const router = useRouter();
-  const [view, setView] = useState<"detail" | "reschedule" | "unschedule" | "unpublish" | "remove" | "takedown">("detail");
+  const [view, setView] = useState<"detail" | "reschedule" | "unschedule" | "unpublish" | "remove" | "takedown" | "lipage">("detail");
   /** 1142: the second step of a delete. Nothing is deleted until the creator says yes on this one. */
   const [confirm, setConfirm] = useState<"everywhere" | "studio" | null>(null);
   const [takedownId, setTakedownId] = useState<string | null>(null);
@@ -237,6 +239,8 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   const desc = [post.hook, caption].find((x) => !!x?.trim() && x.trim() !== title.trim()) ?? null;
   const links = postLinks(post);
   const mediaUrl = post.format !== "text" && post.media?.url ? post.media.url : null;
+  /** R1493: a LinkedIn destination with words in it can be put on the creator's company Page by hand (LinkedInPagePanel). */
+  const liText = post.targets.map((t) => (t.platform === "linkedin" ? pageShareText(t) : "")).find(Boolean) ?? "";
 
   /** R1488: one live platform goes straight to its take-down step; several ask which one first. */
   const openUnpublish = () => {
@@ -262,6 +266,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   const acts: Act[] = [];
   if (links.length) acts.push({ key: "copy", label: "Copy link", icon: LinkIcon, onClick: () => void copyLink() });
   if (mediaUrl) acts.push({ key: "download", label: "Download media", icon: Download, href: mediaUrl, download: post.media?.filename, newTab: true });
+  if (liText) acts.push({ key: "lipage", label: "Post to company page", icon: Building2, onClick: () => { setError(null); setView("lipage"); } });
   if (editable) acts.push({ key: "edit", label: "Edit post", icon: PenLine, href: `/create?post=${post.id}` });
   if (needsHand) acts.push({ key: "fix", label: "Fix it", icon: Wrench, href: `/create?post=${post.id}` });
   if (editable) acts.push({ key: "move", label: post.status === "scheduled" ? "Reschedule" : "Set a time", icon: CalendarClock, onClick: () => setView("reschedule") });
@@ -461,6 +466,13 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
               toast("It's on the calendar.");
             }}
           />
+        </div>
+      )}
+
+      {view === "lipage" && liText && (
+        <div className="space-y-6">
+          <SubHead icon={<Building2 />} title="Post it on your company Page" note="Outlly posts to LinkedIn from your profile. This opens your Page's composer with the post ready." onBack={() => setView("detail")} headRef={headRef} />
+          <LinkedInPagePanel text={liText} media={mediaUrl ? { url: mediaUrl, filename: post.media?.filename } : null} />
         </div>
       )}
 

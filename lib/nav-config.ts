@@ -31,6 +31,8 @@ export interface UiPrefs {
   navIntro?: { v: number; state: NavIntroState; at: string };
   /** R1475: the day-1 feedback card was answered ("done") or closed ("dismissed"); either way it never comes back. */
   feedback?: { state: "done" | "dismissed"; at: string };
+  /** R1493: the numeric id of the person's LinkedIn company Page, for "Post to company page" (lib/social/linkedin-page). */
+  liPage?: string;
 }
 export const UI_PREFS_EMPTY: UiPrefs = { v: 1 };
 
@@ -47,6 +49,7 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
       out.navIntro = { v: i.v, state: i.state, at: typeof i.at === "string" ? i.at : "" };
     const f = o.feedback as Record<string, unknown> | undefined;
     if (f && typeof f === "object" && (f.state === "done" || f.state === "dismissed")) out.feedback = { state: f.state, at: typeof f.at === "string" ? f.at : "" };
+    if (typeof o.liPage === "string" && /^\d{3,20}$/.test(o.liPage)) out.liPage = o.liPage;
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };
