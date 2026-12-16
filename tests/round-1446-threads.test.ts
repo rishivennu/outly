@@ -463,7 +463,8 @@ describe("R1446 switched off", () => {
     await drain();
     expect(sentText(calls)).toEqual(["Part two", "Part three", "Part four"]);
     expect(replyTo(calls)).toEqual(["th-1", "r1", "r2"]);
-    expect(src("app/api/posts/[id]/thread/retry/route.ts")).toContain('if (ok === "wait") throw new HttpError(409');
+    // R1492: one retry per live Threads account; a wait on any of them still answers 409 WAIT when nothing else went.
+    expect(src("app/api/posts/[id]/thread/retry/route.ts")).toContain('if (results.includes("wait")) throw new HttpError(409');
   });
 });
 

@@ -49,6 +49,9 @@ export const mediaMetaSchema = z.object({
 const textish = (max: number) =>
   z.preprocess((v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" || typeof x === "number").join(" ") : v), z.string().max(max).optional().nullable());
 
+/** R1492: the most accounts one platform of one post can go to. */
+export const MAX_ACCOUNTS_PER_PLATFORM = 25;
+
 export const targetDraftSchema = z.object({
   platform: platformSchema,
   title: textish(200),
@@ -62,6 +65,15 @@ export const targetDraftSchema = z.object({
   options: targetOptionsField,
   /** Multi-account plans (1037): send this destination from a specific connected account. */
   accountId: z.string().cuid().optional().nullable(),
+  /**
+   * R1492: every account this place goes out on, several on one platform allowed (3 Instagram accounts = 3
+   * destinations, each its own job and result). The same words go to each. Left out = the one account as before.
+   */
+  accountIds: z
+    .array(z.string().cuid())
+    .max(MAX_ACCOUNTS_PER_PLATFORM, `Up to ${MAX_ACCOUNTS_PER_PLATFORM} accounts on one platform.`)
+    .refine((xs) => new Set(xs).size === xs.length, "The same account is in there twice.")
+    .optional(),
 }).superRefine((t, ctx) => checkTargetOptions(t, ctx));
 
 /** Phase 2: the post's updatedAt the device's edit was made on top of (a newer stored edit is a conflict). */
@@ -80,7 +92,8 @@ export const savePostSchema = z.object({
   /** R1209 A1: Your Story's modes and boxes, one JSON string (components/create/story-meta). */
   storyMeta: z.string().max(20_000).optional().nullable(),
   hook: z.string().max(500).optional().nullable(),
-  targets: z.array(targetDraftSchema).max(PLATFORMS.length),
+  // R1492: one entry per platform, or one per account (each naming its accountId) when their words differ.
+  targets: z.array(targetDraftSchema).max(PLATFORMS.length * MAX_ACCOUNTS_PER_PLATFORM),
   /** R1234: the post this new draft was adapted from (Content Memory lineage). Only read when a post is created. */
   adaptedFromPostId: z.string().regex(/^[A-Za-z0-9]{1,40}$/, "Bad post id.").max(40).optional().nullable(),
   /** R1241: the recommendation this new draft was started from (/create?rec=). Only read when a post is created;

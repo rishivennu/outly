@@ -471,7 +471,10 @@ model PostTarget {
   feature       ContentFeature? // R1318: the derived feature row of this destination
   parts         PostTargetPart[] // R1446: the thread's replies as they went out
 
-  @@unique([postId, platform])
+  // R1492: one row per account, so a post can go to several accounts on the same platform (3 Instagram accounts =
+  // 3 rows). Rows not tied to an account yet (NULL) never collide; savePost keeps at most one per platform.
+  @@unique([postId, socialAccountId])
+  @@index([postId, platform])
   @@index([platformStatus])
   @@index([verifyState])
 }

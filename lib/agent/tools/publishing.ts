@@ -314,7 +314,8 @@ const finishClaim = (key: string, postId: string) => db.setting.updateMany({ whe
 /** The post shows exactly the send this approval asked for: booked at that time, or every approved destination picked up. */
 function inApprovedState(snap: PostSnapshot, p: PostActionPayload, mode: "now" | "schedule") {
   if (mode === "schedule") return snap.status === "scheduled" && !!p.when && snap.scheduledAt?.toISOString() === p.when;
-  return p.targets.length > 0 && p.targets.every((t) => LIVE_STATES.has(snap.targets.find((x) => x.platform === t.platform)?.platformStatus ?? ""));
+  // R1492: a platform going to several accounts is picked up once every one of its destinations is.
+  return p.targets.length > 0 && p.targets.every((t) => { const mine = snap.targets.filter((x) => x.platform === t.platform); return mine.length > 0 && mine.every((x) => LIVE_STATES.has(x.platformStatus ?? "")); });
 }
 
 const alreadyUsed = (postId: string): ToolResult => ({

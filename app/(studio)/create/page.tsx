@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { accountView, mediaView, ownedPost, postView, type MediaView, type PostView } from "@/lib/services";
+import { accountAuth, accountView, mediaView, ownedPost, postView, type MediaView, type PostView } from "@/lib/services";
+import { missingPublishScope } from "@/lib/posts/destinations-core";
 import { composerAccounts, composerChoices, platformAccounts } from "@/lib/profiles";
 import { inLibraryView } from "@/lib/media/reach";
 import { CreateWorkspace } from "@/components/create/CreateWorkspace";
@@ -12,6 +13,12 @@ import { featureOn } from "@/lib/release3";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Create" };
 
+/** R1492: an account as Launch lists it, with its token health, so one that can't post is named before anything is sent. */
+function launchView(a: Parameters<typeof accountView>[0]) {
+  const auth = accountAuth(a);
+  return { ...accountView(a), needsReauth: auth.needsReauth, noPublish: missingPublishScope(a.platform, auth.scopes) };
+}
+
 export default async function CreatePage(props: { searchParams: Promise<Record<string, string | undefined>> }) {
   const searchParams = await props.searchParams;
   const user = (await getCurrentUser())!;
@@ -22,7 +29,7 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
   if (searchParams.post) {
     try {
       const raw = await ownedPost(user.id, searchParams.post);
-      for (const t of raw.targets) pinned[t.platform] = t.socialAccountId;
+      for (const t of raw.targets) pinned[t.platform] ??= t.socialAccountId;
       post = await postView(raw);
     } catch {
       post = null;
@@ -62,7 +69,7 @@ export default async function CreatePage(props: { searchParams: Promise<Record<s
     <CreateWorkspace
       key={post?.id ?? searchParams.local ?? searchParams.idea ?? "new"}
       accounts={accounts.map(accountView)}
-      choices={choices.map(accountView)}
+      choices={choices.map(launchView)}
       initialPost={post}
       tz={user.timezone}
       connected={searchParams.connected ?? null}

@@ -36,7 +36,7 @@ import { PlatformDeck } from "./PlatformDeck";
 import { PublishingView } from "./PublishingView";
 import { VideoFileBar, VideoStage } from "./VideoStage";
 import { SaveDraft } from "./SaveDraft";
-import { autosaveLine, draftTitle, enabledPlatforms, launchGate, launchPlan, oneAtATime, pickedAccount, scheduleProblem, targetPayload } from "./publish";
+import { autosaveLine, choicesOn, destinationKey, destinationName, destinationPlan, destinations, draftTitle, enabledPlatforms, fallbackId, launchGate, oneAtATime, pickedAccount, placeAccounts, scheduleProblem, targetPayload, type DestAccount, type Hold, type Picks } from "./publish";
 import { CaptionBurner } from "./CaptionBurner";
 import { CaptionRunProvider, useCaptionBurning, useCaptionRunLine, useCaptionStyled, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
 import { PendingBurnNotice } from "./captions/PendingBurnNotice";
@@ -66,8 +66,8 @@ import { T } from "@/lib/motion/tokens";
 
 interface Props {
   accounts: AccountView[];
-  /** 1162: every account this person may post to; where a platform has several, Everywhere offers the choice. */
-  choices?: AccountView[];
+  /** 1162: every account this person may post to; where a platform has several, Everywhere offers the choice. R1492: Launch lists them all, with their token health. */
+  choices?: (AccountView & Pick<DestAccount, "needsReauth" | "noPublish">)[];
   initialPost: PostView | null;
   tz: string;
   connected: string | null;
@@ -105,6 +105,15 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /** The account each platform falls back to: the one the post is pinned to, else the picked profile, else the default (1037). */
   const defaults = useMemo(() => Object.fromEntries(accountList.map((a) => [a.platform, a])) as Partial<Record<Platform, AccountView>>, [accountList]);
   const choices = useMemo(() => choiceList ?? accountList, [choiceList, accountList]);
+  /** R1492: every account Launch lists: the choices, plus an account a post from another workspace is still pinned to. */
+  const pool = useMemo(() => [...choices, ...accountList.filter((a) => !choices.some((c) => c.id === a.id))], [choices, accountList]);
+  /* R1492: a saved post's accounts, one per destination. Kept as a pick wherever there is a choice (two or more accounts
+     here, two or more destinations, or one that has gone since), so Launch shows exactly where the post goes. */
+  const startPicks = (p: Platform, rows: readonly { accountId: string | null }[]): Pick<Draft, "accountIds"> => {
+    const ids = [...new Set(rows.map((r) => r.accountId ?? defaults[p]?.id ?? null).filter((x): x is string => !!x))];
+    const here = choicesOn(p, pool);
+    return ids.length > 1 || here.length > 1 || ids.some((id) => !here.some((c) => c.id === id)) ? { accountIds: ids } : {};
+  };
 
   /* ---------------- video ---------------- */
   const [media, setMedia] = useState<MediaView | null>(initialPost?.media && initialPost.media.kind !== "none" ? initialPost.media : null);
@@ -203,7 +212,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     for (const p of PLATFORMS) {
       const t = initialPost?.targets.find((x) => x.platform === p);
       out[p] = t
-        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.options ? { options: t.options } : {}), ...(t.thread?.length ? { thread: t.thread } : {}), note: NOTES[p], reviewed: false }
+        ? { enabled: true, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.options ? { options: t.options } : {}), ...(t.thread?.length ? { thread: t.thread } : {}), ...startPicks(p, initialPost!.targets.filter((x) => x.platform === p)), note: NOTES[p], reviewed: false }
         : emptyDraft(initialPost ? false : !!defaults[p] && live.includes(p));
     }
     if (initialPost && connected && (PLATFORMS as readonly string[]).includes(connected)) out[connected as Platform].enabled = true;
@@ -212,14 +221,28 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /* 1162: where a platform has several accounts, the one the creator picked on Everywhere (kept on the draft) stands in
      for the default everywhere the account is shown: the deck, the preview, the launch list. A pick that is no longer
      one of the choices (disconnected, or shared no more) falls back to the default, and is never sent. */
+  /* R1492: the accounts each place goes to (placeAccounts), and how many picked ones Launch can't find any more. */
+  const picks = useMemo(() => {
+    const out: Picks = {};
+    for (const p of PLATFORMS) {
+      const r = placeAccounts(p, drafts[p], fallbackId(p, drafts[p], pool, defaults), pool);
+      out[p] = { accounts: r.ids.flatMap((id) => pool.filter((c) => c.id === id)), gone: r.gone };
+    }
+    return out;
+  }, [drafts, pool, defaults]);
+  /* R1492: where one account is shown for a place (the deck, the preview), it is the first one picked, a connected one first. */
   const accounts = useMemo(() => {
     const out = { ...defaults };
     for (const p of PLATFORMS) {
       const a = pickedAccount(p, drafts[p].accountId, choices);
       if (a) out[p] = a;
+      const mine = picks[p]?.accounts ?? [];
+      const lead = mine.find((x) => x.status === "connected") ?? mine[0];
+      const view = lead && pool.find((c) => c.id === lead.id);
+      if (view) out[p] = view;
     }
     return out;
-  }, [defaults, choices, drafts]);
+  }, [defaults, choices, drafts, picks]);
   const options = useMemo(() => {
     const out: Partial<Record<Platform, AccountView[]>> = {};
     for (const a of choices) {
@@ -902,7 +925,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     baseUpdatedAt: initialPost?.updatedAt ?? null,
     getPayload: () =>
       !wiping.current && media && phase === "edit"
-        ? { mediaId: media.id, title: draftTitle({ drafts, hook, filename: media.filename ?? fileRef.current?.name }), story, storyMeta: metaJson, hook, targets: targetPayload(drafts, choices), ...recFields() }
+        ? { mediaId: media.id, title: draftTitle({ drafts, hook, filename: media.filename ?? fileRef.current?.name }), story, storyMeta: metaJson, hook, targets: targetPayload(drafts, pool, defaults), ...recFields() }
         : null,
     onSynced: (p) => {
       baseRef.current = p.updatedAt;
@@ -943,6 +966,11 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         if (!out[p]) continue;
         out[p] = { ...out[p], enabled: t.enabled ?? out[p].enabled, title: t.title ?? "", caption: t.caption ?? "", description: t.description ?? "", hashtags: t.hashtags ?? "", firstComment: t.firstComment ?? "", ...(t.thread ? { thread: t.thread } : {}), ...(hasOptions(p) ? { options: compactOptions(p, t.options) ?? {} } : {}), reviewed: false };
       }
+      // R1492: the server's copy names its accounts, one row each: those become the picks.
+      for (const p of PLATFORMS) {
+        const rows = (server.targets ?? []).filter((t) => t.platform === p).map((t) => ({ accountId: t.socialAccountId ?? null }));
+        if (rows.length) out[p] = { ...out[p], accountIds: undefined, ...startPicks(p, rows) };
+      }
       return out;
     });
     baseRef.current = server.updatedAt;
@@ -968,7 +996,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       const targets: Record<string, DeviceTarget> = {};
       for (const p of PLATFORMS) {
         const x = drafts[p];
-        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}), ...(x.thread !== undefined ? { thread: x.thread } : {}) };
+        targets[p] = { enabled: x.enabled, title: x.title, caption: x.caption, description: x.description, hashtags: x.hashtags, firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.accountIds ? { accountIds: x.accountIds } : {}), ...(x.options !== undefined ? { options: x.options } : {}), ...(x.thread !== undefined ? { thread: x.thread } : {}) };
       }
       const schedule = { at: mode === "schedule" ? when.toISOString() : null, tz };
       // R1330: a video Outlly already holds (a Clipper render has no file in this tab at all) is remembered by id, with the
@@ -1351,6 +1379,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   };
 
   /* ================= saving ================= */
+  /** R1492: the destinations the server last took from a save (null until the page has its first value). */
+  const savedDests = useRef<string | null>(null);
   const save = useCallback(
     (opts?: { force?: boolean; strict?: boolean }) => {
       // Every local change made so far is in the words this save sends; one typed after this goes up next.
@@ -1381,6 +1411,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
           if (!postIdRef.current) await sync.syncNow();
           const title = draftTitle({ drafts, hook, filename: m.filename ?? fileRef.current?.name });
           // The background sync waits while this save is out, so the two never overwrite each other.
+          const sent = targetPayload(drafts, pool, defaults);
           const r = await sync.exclusive(async () => {
             const r = await api<{ post: PostView }>("/api/posts", {
               method: "POST",
@@ -1391,11 +1422,12 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 story,
                 storyMeta: metaJson,
                 hook,
-                targets: targetPayload(drafts, choices),
+                targets: sent,
                 ...recFields(),
                 baseUpdatedAt: postIdRef.current ? baseRef.current ?? undefined : undefined,
               },
             });
+            savedDests.current = destinationKey(sent);
             baseRef.current = r.post.updatedAt;
             sync.markSynced({ id: r.post.id, updatedAt: r.post.updatedAt }, upTo);
             return r;
@@ -1424,8 +1456,23 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       chain.current = next;
       return next as Promise<string | null>;
     },
-    [media, hook, drafts, story, metaJson, sync.markSynced, sync.syncNow, sync.version, sync.exclusive],
+    [media, hook, drafts, story, metaJson, pool, defaults, sync.markSynced, sync.syncNow, sync.version, sync.exclusive],
   );
+
+  /* R1492: an autosave (PATCH) only changes words; which accounts get the post is the save's (POST). So a change of
+     destinations (an account picked or taken off on Launch, a place switched on or off) is saved on its own a moment
+     later, and a reload shows the same picks. The first value seen is what the page opened with. */
+  const destKey = destinationKey(targetPayload(drafts, pool, defaults));
+  useEffect(() => {
+    if (!deviceReady || phase !== "edit" || !media || wiping.current) return;
+    if (savedDests.current === null) {
+      savedDests.current = destKey;
+      return;
+    }
+    if (savedDests.current === destKey || !hook) return;
+    const t = window.setTimeout(() => void save(), 800);
+    return () => window.clearTimeout(t);
+  }, [destKey, deviceReady, phase, media, hook, save]);
 
   /** The Save draft button: immediate, works without a hook, and says where the draft went. */
   const saveDraftNow = useCallback(async () => {
@@ -1450,12 +1497,23 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   // A place with a Pip suggestion still waiting is not settled, so it holds until accepted or rejected.
   const proposed = Object.keys(sugg.proposals) as Platform[];
   const { enabled, pending, ready: allReviewed } = launchGate(drafts, accounts, meta, proposed);
-  // Who really gets it: a held place (not connected, not looked over, failing a check) is never sent.
-  const plan = launchPlan(drafts, accounts, meta, proposed);
+  // Who really gets it. R1492: one row per account, each checked on its own (its connection, its permission, its
+  // place's words and video); a held one is never sent, and Publish waits until none is left.
+  const dests = destinations(drafts, picks, meta, proposed, live);
+  const plan = destinationPlan(dests);
+  // The places view of it, for Pip: a place is held while any account picked there is.
+  const placeHold: Hold[] = [];
+  for (const d of plan.hold) {
+    const dup = d.handle && dests.filter((x) => x.platform === d.platform).length > 1;
+    placeHold.push({ platform: d.platform, reason: dup ? `${d.handle}, ${(d.reason ?? "").replace(/^./, (c) => c.toLowerCase())}` : (d.reason ?? "") });
+  }
+  const placeSend = [...new Set(plan.send.map((d) => d.platform))].filter((pl) => !plan.hold.some((h) => h.platform === pl));
+  /** R1492: the accounts picked for one place on Launch. None left switches the place off; picking one switches it on. */
+  const onAccounts = (pl: Platform, ids: string[]) => onDraft(pl, ids.length ? { enabled: true, accountIds: ids } : { enabled: false, accountIds: [] });
 
   const launch = async (how: "now" | "schedule" = mode) => {
     if (!navigator.onLine) return setLaunchError("You're offline. Publishing and scheduling come back when you reconnect.");
-    if (plan.hold.length || !plan.send.length) return setLaunchError("Some places aren't ready yet. Leave them out or fix them in Everywhere.");
+    if (plan.hold.length || !plan.send.length) return setLaunchError(plan.send.length || plan.hold.length ? "Some accounts aren't ready yet. Fix them or take them off the list." : "Pick at least one account to publish to.");
     if (capStore.getState().busy?.kind === "burn") return setLaunchError(BURN_SEND);
     if (how === "schedule") {
       const bad = scheduleProblem(when);
@@ -1570,7 +1628,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     startUpload(f, undefined, undefined, { watch: false });
     toast(kind === "cut" ? "Clip cut. Uploading it as your video…" : "Captions added. Uploading the captioned video…", "info");
   };
-  const bar = barState({ online, hasMedia, uploadFailed: upload.kind === "failed", hasCaption: !!caption, ready: allReviewed, enabledCount: enabled.length, launching, saving: saved === "saving", step, mode, targets: plan.send, pending: pending.map((p) => PLATFORM_META[p].name), scheduleIssue, hasDraft: !!(postId || savedAt), activity: capLine, burning: capBurning, upload: upload.kind, progress: upload.kind === "uploading" || upload.kind === "paused" ? upload.progress : undefined, storySeen });
+  const bar = barState({ online, hasMedia, uploadFailed: upload.kind === "failed", hasCaption: !!caption, ready: step === "launch" ? plan.ready : allReviewed, enabledCount: enabled.length, launching, saving: saved === "saving", step, mode, targets: dests.filter((d) => d.account).map((d) => d.platform), pending: step === "launch" ? plan.hold.map((d) => destinationName(d, dests)) : pending.map((p) => PLATFORM_META[p].name), scheduleIssue, hasDraft: !!(postId || savedAt), activity: capLine, burning: capBurning, upload: upload.kind, progress: upload.kind === "uploading" || upload.kind === "paused" ? upload.progress : undefined, storySeen });
   const onGo = (s: Step) => setStep(s);
   const goTo = (s: Step, before?: () => void) => {
     before?.();
@@ -1579,7 +1637,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   };
   /** R1206: from Launch's list, straight to the one platform that needs it, saying what to do there. */
   const fixOnDeck = (pl: Platform) => {
-    const why = plan.hold.find((h) => h.platform === pl)?.reason;
+    const why = plan.hold.find((h) => h.platform === pl && h.fix !== "connect" && h.fix !== "reconnect")?.reason;
     goTo("everywhere", () => {
       setDeckOpen(pl);
       if (why) toast(`${PLATFORM_META[pl].name}: ${why} ${why === "Not approved yet." ? "Read it, then approve it." : why === "A suggestion is waiting." ? "Accept it or skip it." : "Fix it here, then come back."}`, "info");
@@ -1632,7 +1690,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         <div className="relative min-w-0 flex-1 overflow-hidden px-[var(--frame-gutter)] pb-12 pt-4">
           <StepProgress step="launch" complete reachable={SENT_REACHABLE} onGo={noGo} className="relative mx-auto mb-8 w-full max-w-6xl px-0" />
           <div className="page-frame relative px-0">
-            {phase === "publishing" && livePost ? <PublishingView initial={livePost} onAnother={another} /> : <ScheduledView post={scheduledPost} when={scheduledFor ?? when.toISOString()} tz={tz} poster={poster} onAnother={another} />}
+            {phase === "publishing" && livePost ? <PublishingView initial={livePost} onAnother={another} /> : <ScheduledView post={scheduledPost} when={scheduledFor ?? when.toISOString()} tz={tz} poster={poster} onAnother={another} accounts={pool} />}
           </div>
         </div>
       </div>
@@ -1694,8 +1752,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       drafts={drafts}
       platforms={[...live]}
       proposed={proposed}
-      hold={plan.hold}
-      sending={plan.send}
+      hold={placeHold}
+      sending={placeSend}
       mode={mode}
       limits={limits}
       limitsFailed={limitsFailed}
@@ -2031,6 +2089,11 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   forecast={<DraftForecast platforms={enabledPlatforms(drafts)} drafts={drafts} hook={hook ?? ""} media={meta} when={mode === "schedule" ? when : null} postId={postId} online={online} className="b-12" />}
                   onEdit={() => goTo("everywhere")}
                   onLeaveOut={(p) => onDraft(p, { enabled: false })}
+                  pool={pool}
+                  picks={picks}
+                  dests={dests}
+                  live={live}
+                  onAccounts={onAccounts}
                   onConnect={(p) => void connect(p)}
                   onFix={fixOnDeck}
                   onReplaceVideo={() => {

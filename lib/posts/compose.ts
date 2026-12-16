@@ -4,9 +4,9 @@ import { HttpError } from "../http";
 import { launchSchema, savePostSchema } from "../validation";
 import { cancelTargets, launchPost, ownedMedia, ownedPost, postView } from "../services";
 import { reachableMedia } from "../media/reach";
-import { keepPlatforms } from "../../app/api/posts/targets";
 import { appSendsCredentialPlatforms, CREDENTIAL_PLATFORMS_APP_VERSION, isCredentialPlatform, supportsFirstComment, PLATFORM_META } from "../domain";
-import { pinTargets } from "../profiles";
+import { checkNamedAccounts, pinTargets } from "../profiles";
+import { matchRows, namedAccounts, planDestinations } from "./destinations-core";
 import { copyChanged } from "../collab-core";
 import { recordEdit } from "../collab";
 import { realUserId, type SessionUser } from "../auth";
@@ -99,8 +99,16 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
     else if (isPdfMime(main!.mimeType)) throw new HttpError(400, "That's a PDF. Post it as a document.");
     const itemsBefore = JSON.stringify((existing?.items ?? []).map((i) => [i.mediaId, i.altText ?? ""]));
     const itemsAfter = JSON.stringify(items.map((i) => [i.mediaId, i.altText ?? ""]));
-    // 1037: each destination is tied to the account it goes out on (active profile, or a member's own accounts)
-    const pins = await pinTargets(user, body.targets, Object.fromEntries((existing?.targets ?? []).map((t) => [t.platform, t.socialAccountId])));
+    // 1037: each destination is tied to the account it goes out on (active profile, or a member's own accounts).
+    // R1492: a platform that names its accounts gets one destination per account, each checked as this person's own;
+    // a one-account save (older clients, the Android app) goes through pinTargets exactly as before.
+    const stored = seen?.targets ?? [];
+    const legacy = edit.targets.filter((t) => !namedAccounts(edit.targets.filter((x) => x.platform === t.platform)));
+    const pins = await pinTargets(user, legacy, Object.fromEntries(stored.map((t) => [t.platform, t.socialAccountId])));
+    const plan = planDestinations(edit.targets, stored, pins, (p) => PLATFORM_META[p as keyof typeof PLATFORM_META]?.name ?? p);
+    if ("error" in plan) throw new HttpError(400, plan.error);
+    await checkNamedAccounts(user, plan.wants.filter((w) => !w.legacy && !w.rowId && w.accountId).map((w) => ({ platform: w.platform, accountId: w.accountId! })), new Set(stored.flatMap((t) => (t.socialAccountId ? [t.socialAccountId] : []))));
+    const rows = matchRows(plan.wants, stored, pins);
     if (existing) {
       if (["publishing", "published"].includes(existing.status)) throw new HttpError(409, "This one has already gone out.");
       changed = copyChanged(seen!, edit, { replaceTargets: true }) || existing.format !== format || itemsBefore !== itemsAfter;
@@ -120,13 +128,15 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
           await tx.postMedia.deleteMany({ where: { postId: id } });
           for (const [position, it] of items.entries()) await tx.postMedia.create({ data: { postId: id, mediaId: it.mediaId, position, altText: it.altText?.trim() || null } });
         }
-        await tx.postTarget.deleteMany({ where: { postId: id, platform: { notIn: [...keepPlatforms(body.targets), ...kept] } } });
-        for (const t of edit.targets) {
-          // R1438: options left out (older apps, bulk, CSV, the public API) keep what is stored.
-          const data = { title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null, ...(t.options !== undefined ? { options: t.options } : {}), ...(t.thread !== undefined ? { thread: formatTakesThread(format) ? t.thread : null } : {}) };
-          const pin = pins[t.platform] ? { socialAccountId: pins[t.platform] } : {};
-          await tx.postTarget.upsert({ where: { postId_platform: { postId: id, platform: t.platform } }, create: { postId: id, platform: t.platform, ...data, ...pin }, update: { ...data, ...pin } });
-        }
+        // R1492: a destination no longer wanted goes first (switched off, or an account taken off this post), so an
+        // account moving between rows never meets itself. Rows of the platforms an older app can't see are never touched,
+        // and neither is one already live or being finished by its platform: it keeps its link, numbers and take-down.
+        if (rows.deletes.length) await tx.postTarget.deleteMany({ where: { postId: id, id: { in: rows.deletes }, platform: { notIn: kept }, platformStatus: { notIn: ["published", "processing"] } } });
+        // R1438: options left out (older apps, bulk, CSV, the public API) keep what is stored.
+        // The entries are edit.targets (the sent copy, options and thread already as their column values).
+        const dataOf = (t: { platform: string; title?: string | null; caption?: string | null; description?: string | null; hashtags?: string | null; firstComment?: string | null; options?: string | null; thread?: string | null }) => ({ title: t.title ?? null, caption: t.caption ?? null, description: t.description ?? null, hashtags: t.hashtags ?? null, firstComment: supportsFirstComment(t.platform) && takesFirstComment(format) ? (t.firstComment?.trim() || null) : null, ...(t.options !== undefined ? { options: t.options } : {}), ...(t.thread !== undefined ? { thread: formatTakesThread(format) ? t.thread : null } : {}) });
+        for (const u of rows.updates) await tx.postTarget.update({ where: { id: u.rowId }, data: { ...dataOf(u.entry), ...(u.socialAccountId ? { socialAccountId: u.socialAccountId } : {}) } });
+        for (const c of rows.creates) await tx.postTarget.create({ data: { postId: id, platform: c.platform, ...dataOf(c.entry), ...(c.socialAccountId ? { socialAccountId: c.socialAccountId } : {}) } });
       }, { timeout: 15_000 });
     } catch (e) {
       if (e instanceof StaleDraftError) throw new HttpError(409, DRAFT_CONFLICT_MESSAGE, "draft_conflict", { server: serverDraft(await ownedPost(user.id, id)) });
@@ -146,9 +156,13 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
   try {
     return await save(twin?.id ?? body.postId, !!twin);
   } catch (e) {
+    const clash = (e as { code?: string }).code === "P2002";
     // Two tries of the same sync raced: the unique (userId, clientKey) let one in, the other saves into it.
-    const again = !twin && (e as { code?: string }).code === "P2002" ? await twinOf() : null;
+    const again = !twin && clash ? await twinOf() : null;
     if (again) return save(again.id, true);
+    // R1492: two saves of one post added the same account at once; the unique (postId, socialAccountId) let one in.
+    // Saving again finds its row and writes onto it, so nothing is lost and the account is still there once.
+    if (clash && (twin?.id ?? body.postId)) return save(twin?.id ?? body.postId, !!twin);
     throw e;
   }
 }
@@ -173,13 +187,13 @@ function withStoredOptions<B extends { targets: { platform: string; options?: Re
 export async function setTargetOptions(user: SessionUser, postId: string, sent: { platform: string; options?: Record<string, unknown> | null }[]) {
   const post = await ownedPost(user.id, postId);
   if (["publishing", "published"].includes(post.status)) throw new HttpError(409, "This one has already gone out.");
-  const rows = new Map(post.targets.map((t) => [t.platform, t]));
   const writes: { id: string; options: string | null }[] = [];
   for (const t of sent) {
     if (t.options === undefined) continue;
-    const row = rows.get(t.platform);
-    if (!row) throw new HttpError(400, `This post doesn't go to ${PLATFORM_META[t.platform as keyof typeof PLATFORM_META]?.name ?? t.platform}.`);
-    writes.push({ id: row.id, options: t.options === null ? null : mergeOptions(t.platform, row.options, t.options) });
+    // R1492: every account the platform goes to takes the same options.
+    const rows = post.targets.filter((r) => r.platform === t.platform);
+    if (!rows.length) throw new HttpError(400, `This post doesn't go to ${PLATFORM_META[t.platform as keyof typeof PLATFORM_META]?.name ?? t.platform}.`);
+    for (const row of rows) writes.push({ id: row.id, options: t.options === null ? null : mergeOptions(t.platform, row.options, t.options) });
   }
   if (!writes.length) return;
   await db.$transaction([...writes.map((w) => db.postTarget.update({ where: { id: w.id }, data: { options: w.options } })), db.post.update({ where: { id: post.id }, data: { updatedAt: new Date() } })]);

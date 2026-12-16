@@ -240,7 +240,12 @@ export function PublishingView({ initial, onAnother }: { initial: PostView; onAn
   const out = sendOutcome(post.targets, active);
   const allLive = out.allLive;
   const allStopped = !active && post.targets.length > 0 && stopped.length === post.targets.length;
-  const names = (ts: TargetView[]) => ts.map((t) => PLATFORM_META[t.platform].name).join(" and ");
+  // R1492: a platform this post went to on several accounts names each one, so "Instagram and Instagram" never shows.
+  const nameOf = (t: TargetView) => {
+    const h = post.targets.filter((x) => x.platform === t.platform).length > 1 ? fmtHandle(trackerOf(t)?.account?.username) : "";
+    return h ? `${PLATFORM_META[t.platform].name} (${h})` : PLATFORM_META[t.platform].name;
+  };
+  const names = (ts: TargetView[]) => ts.map(nameOf).join(" and ");
   const headline = active ? "Sending it out" : out.allPractice ? "Practice run done." : out.allDone ? "You're live!" : allStopped ? "Stopped. Nothing went out." : realLive.length ? "Almost everywhere." : "Something got in the way.";
   // 1212: the quiet line above the actions: what finished, in plain words. The status pill beside it carries the count.
   const stage = active ? "Publishing" : out.allPractice ? "Practice run complete" : out.allDone ? "Publishing complete" : allStopped ? "Publishing stopped" : realLive.length ? "Publishing partly done" : "Publishing didn't finish";

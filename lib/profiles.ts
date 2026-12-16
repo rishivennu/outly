@@ -152,6 +152,23 @@ export async function pinTargets(user: Pick<SessionUser, "id" | "scope"> & { bas
 }
 
 /**
+ * R1492: the accounts a save names for several destinations on one platform. Each must be this person's own (the
+ * studio's), on that platform, and one they may work on at all (the same check as a named account in pinTargets).
+ * A disconnected one is only kept where this post already goes to it, so a save never fails because an account
+ * was disconnected in another tab; launch then refuses it by name. Anything else is the same 403 as pinTargets.
+ */
+export async function checkNamedAccounts(user: Pick<SessionUser, "id" | "scope"> & { baseScope?: Scope }, named: { platform: string; accountId: string }[], stored: ReadonlySet<string>) {
+  if (!named.length) return;
+  const base = baseScopeOf(user);
+  const rows = await db.socialAccount.findMany({ where: { userId: user.id, id: { in: [...new Set(named.map((n) => n.accountId))] } }, select: { id: true, platform: true, status: true } });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const n of named) {
+    const a = byId.get(n.accountId);
+    if (!a || a.platform !== n.platform || !inScope(base, a.id) || (a.status === "disconnected" && !stored.has(a.id))) throw new HttpError(403, "That account isn't one you can post to here.", "ROLE");
+  }
+}
+
+/**
  * One account per platform for the composer: the one each destination will go out on. The composer was
  * built around one account per platform, so it keeps working unchanged with several.
  */

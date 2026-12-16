@@ -14,17 +14,21 @@ export function enabledPlatforms(drafts: Drafts): Platform[] {
   return PLATFORMS.filter((p) => drafts[p].enabled);
 }
 
-type Choice = { id: string; platform: string; status: string };
+export type Choice = { id: string; platform: string; status: string };
+/** R1492: the account each place falls back to when nothing was picked: the pinned one, else the default. */
+export type Fallbacks = Partial<Record<Platform, { id: string } | undefined>>;
 
 /**
  * The targets array sent to /api/posts. Platforms left out are deleted server side. 1162: a place names its account
  * only when the creator picked one of several (a connected one they can post to); otherwise the server keeps the
- * pinned or default account exactly as before, so a stale pick never turns a save into a 403.
+ * pinned or default account exactly as before, so a stale pick never turns a save into a 403. R1492: `accountIds`
+ * names every account a place goes to (see accountsField).
  */
-export function targetPayload(drafts: Drafts, choices: readonly Choice[] = []) {
+export function targetPayload(drafts: Drafts, choices: readonly Choice[] = [], fallback: Fallbacks = {}) {
   return enabledPlatforms(drafts).map((p) => withOptions(p, drafts[p].options, {
     platform: p,
     ...(pickedAccount(p, drafts[p].accountId, choices) ? { accountId: drafts[p].accountId! } : {}),
+    ...accountsField(p, drafts[p], choices, fallback),
     title: drafts[p].title || null,
     caption: drafts[p].caption || null,
     description: drafts[p].description || null,
@@ -39,6 +43,49 @@ export function targetPayload(drafts: Drafts, choices: readonly Choice[] = []) {
 function withOptions<T extends object>(p: Platform, options: Draft["options"], t: T) {
   const o = sendableOptions(p, options);
   return o ? { ...t, options: o } : t;
+}
+
+/**
+ * R1492: a place names all its accounts once the creator has more than one there to choose from, or picked on Launch,
+ * so taking one off really takes it off the post (the server keeps exactly those, one destination each). A place with
+ * one account and no pick sends none, as before. A place whose picks have all gone sends none either; Launch holds it.
+ */
+function accountsField(p: Platform, d: Draft, choices: readonly Choice[], fallback: Fallbacks) {
+  if (choicesOn(p, choices).length < 2 && !d.accountIds?.length) return {};
+  const { ids } = placeAccounts(p, d, fallbackId(p, d, choices, fallback), choices);
+  return ids.length ? { accountIds: ids } : {};
+}
+
+/** R1492: every account offered on one platform, in the server's order. */
+export const choicesOn = <C extends Choice>(p: Platform, choices: readonly C[]): C[] => choices.filter((c) => c.platform === p);
+
+/** R1492: the one account a place goes to when nothing was picked on Launch: the Everywhere pick, the pinned one, the default. */
+export const fallbackId = (p: Platform, d: Pick<Draft, "accountId">, choices: readonly Choice[], fallback: Fallbacks) => pickedAccount(p, d.accountId, choices)?.id ?? fallback[p]?.id ?? null;
+
+/**
+ * R1492: the accounts one place goes to. A pick made on Launch (`accountIds`) stays exactly as the creator left it,
+ * less any account that is gone since (`gone` counts those, so Launch can say so); a place never picked goes to the
+ * one account it always went to. A place switched off goes nowhere.
+ */
+export function placeAccounts(p: Platform, d: Pick<Draft, "enabled" | "accountIds">, fallback: string | null | undefined, choices: readonly Choice[]): { ids: string[]; gone: number } {
+  if (!d.enabled) return { ids: [], gone: 0 };
+  if (!d.accountIds?.length) return { ids: fallback ? [fallback] : [], gone: 0 };
+  const known = new Set(choicesOn(p, choices).map((c) => c.id));
+  const ids = [...new Set(d.accountIds)].filter((id) => known.has(id));
+  return { ids, gone: new Set(d.accountIds).size - ids.length };
+}
+
+/**
+ * R1492: where a save sends the post, as one string: each place and the accounts named for it (order aside). An
+ * autosave (a PATCH) only changes words, so the composer saves whenever this changes, and a reload shows the same picks.
+ */
+export function destinationKey(targets: readonly { platform: string; accountId?: string; accountIds?: string[] }[]) {
+  return targets.map((t) => `${t.platform}:${[...(t.accountIds ?? (t.accountId ? [t.accountId] : []))].sort().join(",")}`).sort().join("|");
+}
+
+/** R1492: one account picked, or taken off. Every other pick on the platform stays exactly as it was. */
+export function toggleAccount(current: readonly string[], id: string): string[] {
+  return current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
 }
 
 /** The chosen account for a place, when it is one of the connected accounts offered for that platform. */
@@ -126,16 +173,137 @@ export function launchPlan(drafts: Drafts, accounts: Accounts, media: Media, pro
   return { send, hold };
 }
 
-/** The one primary button on Launch. Names come from PLATFORM_META so the label matches the cards. */
-export function publishLabel(targets: Platform[], mode: "now" | "schedule", meta: Names): string {
-  if (mode === "schedule") {
-    if (targets.length === 1) return `Schedule for ${meta[targets[0]]?.name ?? "1 platform"}`;
-    if (targets.length > 1) return `Schedule ${targets.length} posts`;
-    return "Schedule post";
+/**
+ * The one primary button on Launch. R1492: `targets` has one entry per account that really gets it (3 Instagram
+ * accounts are 3 entries), and the label counts those accounts, never platforms.
+ */
+export function publishLabel(targets: readonly Platform[], mode: "now" | "schedule", _meta?: Names): string {
+  const n = targets.length;
+  const what = `${n} ${n === 1 ? "account" : "accounts"}`;
+  if (mode === "schedule") return n ? `Schedule for ${what}` : "Schedule post";
+  return n ? `Publish to ${what}` : "Publish";
+}
+
+/** R1492: an account as Launch lists it: the create page's choices, with its token health. */
+export type DestAccount = Choice & {
+  username?: string | null;
+  displayName?: string | null;
+  avatar?: string | null;
+  mock?: boolean;
+  companyPage?: boolean;
+  /** The platform turned the token down, or it ran out with nothing to renew it (lib/services accountAuth). */
+  needsReauth?: boolean;
+  /** The connection recorded its grants and posting is not among them (lib/posts/destinations-core missingPublishScope). */
+  noPublish?: boolean;
+};
+
+/** R1492: what Launch says about each account it is set to send to, as words (never colour alone). */
+export type DestStatus = "ready" | "attention" | "expired" | "format" | "unavailable";
+export const DEST_STATUS_LABEL: Record<DestStatus, string> = {
+  ready: "Ready",
+  attention: "Needs attention",
+  expired: "Permission expired",
+  format: "Unsupported format",
+  unavailable: "Publishing unavailable",
+};
+
+type DestHold = { reason: string; fix: Fix | null; status: DestStatus };
+
+/** R1492: what one account needs before it can take a post, checked on its own; null when it is fine. */
+export function accountHold(p: Platform, a: DestAccount | null, o: { live?: readonly Platform[]; gone?: number } = {}): DestHold | null {
+  const name = PLATFORM_META[p].name;
+  if (o.live && !o.live.includes(p)) return { reason: `Publishing to ${name} is switched off in Outlly right now.`, fix: null, status: "unavailable" };
+  if (!a)
+    return o.gone
+      ? { reason: `The ${name} account picked for this post isn't connected any more. Pick another one above, or leave ${name} out.`, fix: null, status: "attention" }
+      : { reason: "Not connected yet.", fix: "connect", status: "attention" };
+  if (a.status !== "connected") return { reason: "The connection needs a refresh.", fix: "reconnect", status: "expired" };
+  if (a.needsReauth) return { reason: `${name} signed Outlly out of this account. Reconnect it to post here.`, fix: "reconnect", status: "expired" };
+  // Never given (not run out): the account is fine, it only needs posting allowed, so it is not "Permission expired".
+  if (a.noPublish) return { reason: `Outlly wasn't given permission to post to this account. Reconnect it and allow posting.`, fix: "reconnect", status: "attention" };
+  return null;
+}
+
+/** R1492: what the place's own words and the video need. One caption per platform, so every account there shares it. */
+function copyHold(p: Platform, drafts: Drafts, media: Media, proposed: readonly Platform[]): DestHold | null {
+  const err = checksFor(p, drafts[p], media).find((c) => c.level === "error");
+  if (err) return err.field === "media" ? { reason: err.text, fix: "video", status: "format" } : { reason: err.text, fix: "check", status: "attention" };
+  if (proposed.includes(p)) return { reason: "A suggestion is waiting.", fix: "suggestion", status: "attention" };
+  if (!drafts[p].reviewed) return { reason: "Not approved yet.", fix: "review", status: "attention" };
+  return null;
+}
+
+/** R1492: one account on one platform, the unit Launch lists, checks and sends. */
+export type Destination = {
+  /** `platform:accountId`, or the platform alone for a place that has no account to send to. */
+  key: string;
+  platform: Platform;
+  account: DestAccount | null;
+  handle: string | null;
+  sending: boolean;
+  status: DestStatus;
+  reason: string | null;
+  fix: Fix | null;
+  warnings: string[];
+  practice: boolean;
+  kind: RowKind;
+};
+export type Picks = Partial<Record<Platform, { accounts: DestAccount[]; gone: number }>>;
+
+/**
+ * R1492: every account this post is set to go to, one row each, each checked on its own: its connection and its
+ * permission first, then its place's words and video. A place switched on with no account to send to gets one row
+ * that says why, so nothing that was picked is ever skipped without a word.
+ */
+export function destinations(drafts: Drafts, picks: Picks, media: Media, proposed: readonly Platform[] = [], live?: readonly Platform[]): Destination[] {
+  const out: Destination[] = [];
+  for (const p of enabledPlatforms(drafts)) {
+    const pick = picks[p] ?? { accounts: [], gone: 0 };
+    const copy = copyHold(p, drafts, media, proposed);
+    const warnings = checksFor(p, drafts[p], media).filter((c) => c.level === "warning").map((c) => c.text);
+    for (const a of pick.accounts.length ? pick.accounts : [null]) {
+      const held = accountHold(p, a, { live, gone: pick.gone }) ?? copy;
+      const kind: RowKind = !held ? "ready" : held.fix ? rowKind(p, drafts[p], held.fix, media) : held.status === "unavailable" ? "restriction" : "connection";
+      out.push({ key: a ? `${p}:${a.id}` : p, platform: p, account: a, handle: a ? fmtHandle(a.username) || a.displayName || null : null, sending: !held, status: held?.status ?? "ready", reason: held?.reason ?? null, fix: held?.fix ?? null, warnings, practice: !!a?.mock, kind });
+    }
   }
-  if (targets.length === 1) return `Publish to ${meta[targets[0]]?.name ?? "1 platform"}`;
-  if (targets.length > 1) return `Publish to ${targets.length} platforms`;
-  return "Publish";
+  return out;
+}
+
+/** R1492: who really gets it. Launch only goes ahead with nothing held, so every account picked is sent or named. */
+export function destinationPlan(dests: readonly Destination[]) {
+  const send = dests.filter((d) => d.sending);
+  return { send, hold: dests.filter((d) => !d.sending), ready: dests.length > 0 && send.length === dests.length };
+}
+
+/** R1492: "Instagram (@outlly)" where a platform has several accounts on this post, the platform alone where it has one. */
+export function destinationName(d: Pick<Destination, "platform" | "handle">, all: readonly Pick<Destination, "platform">[]) {
+  const name = PLATFORM_META[d.platform].name;
+  return d.handle && all.filter((x) => x.platform === d.platform).length > 1 ? `${name} (${d.handle})` : name;
+}
+
+/** R1492: "Publishing to 5 accounts across 3 platforms." It counts accounts; platforms are only where they are. */
+export function destinationLine(dests: readonly Pick<Destination, "platform" | "account">[], mode: "now" | "schedule" = "now"): string {
+  const picked = dests.filter((d) => d.account);
+  const n = picked.length;
+  if (!n) return "No accounts selected yet.";
+  const places = [...new Set(picked.map((d) => d.platform))];
+  const lead = mode === "now" ? "Publishing to" : "Scheduling for";
+  const where = places.length === 1 ? `on ${PLATFORM_META[places[0]].name}` : `across ${places.length} platforms`;
+  return `${lead} ${n} ${n === 1 ? "account" : "accounts"} ${where}.`;
+}
+
+/** R1492: per platform, how many accounts are picked and how many of those are ready, in the platforms' own order. */
+export function platformCounts(dests: readonly Pick<Destination, "platform" | "account" | "sending">[]) {
+  const out: { platform: Platform; selected: number; ready: number }[] = [];
+  for (const d of dests) {
+    if (!d.account) continue;
+    let row = out.find((r) => r.platform === d.platform);
+    if (!row) out.push((row = { platform: d.platform, selected: 0, ready: 0 }));
+    row.selected += 1;
+    if (d.sending) row.ready += 1;
+  }
+  return out;
 }
 
 /**

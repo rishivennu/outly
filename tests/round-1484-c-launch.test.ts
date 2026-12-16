@@ -23,12 +23,12 @@ const base: BarInput = { online: true, hasMedia: true, uploadFailed: false, hasC
 
 describe("R1484 the primary button names what it does", () => {
   test("publish and schedule both carry the real destination count", () => {
-    expect(publishLabel(["instagram", "x", "youtube"], "now", PLATFORM_META)).toBe("Publish to 3 platforms");
-    expect(publishLabel(["instagram", "x", "youtube"], "schedule", PLATFORM_META)).toBe("Schedule 3 posts");
-    expect(publishLabel(["instagram"], "schedule", PLATFORM_META)).toBe("Schedule for Instagram");
+    expect(publishLabel(["instagram", "x", "youtube"], "now", PLATFORM_META)).toBe("Publish to 3 accounts"); // R1492: accounts, not platforms
+    expect(publishLabel(["instagram", "x", "youtube"], "schedule", PLATFORM_META)).toBe("Schedule for 3 accounts");
+    expect(publishLabel(["instagram"], "schedule", PLATFORM_META)).toBe("Schedule for 1 account");
     expect(publishLabel([], "schedule", PLATFORM_META)).toBe("Schedule post");
     const later = barState({ ...base, step: "launch", mode: "schedule", targets: ["instagram", "x"] });
-    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Schedule 2 posts"]);
+    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Schedule for 2 accounts"]);
   });
   test("a disabled primary says why, through the note it points at", () => {
     const s = barState({ ...base, step: "launch", ready: false, pending: ["X"], targets: ["instagram"] });

@@ -66,7 +66,8 @@ export function postPayload(snap: PostSnapshot, mode: "now" | "schedule", when: 
       firstComment: clean(t.firstComment),
       practice: t.practice,
     }))
-    .sort((a, b) => a.platform.localeCompare(b.platform));
+    // R1492: several accounts on one platform sort by account too, so the same post always gives the same payload.
+    .sort((a, b) => a.platform.localeCompare(b.platform) || (a.accountId ?? "").localeCompare(b.accountId ?? ""));
   const mediaIds = snap.itemIds.length ? snap.itemIds : snap.mediaId ? [snap.mediaId] : [];
   return { postId: snap.id, mode, when: mode === "schedule" && when ? when.toISOString() : null, format: snap.format || "video", mediaIds, targets };
 }
@@ -89,9 +90,16 @@ export function whenLabel(iso: string, tz: string) {
   }
 }
 
+/** R1492: each platform once, with how many accounts when it is going to several ("Instagram (3 accounts)"). */
+function placeNames(ts: readonly { platform: string }[]) {
+  const n = new Map<string, number>();
+  for (const t of ts) n.set(t.platform, (n.get(t.platform) ?? 0) + 1);
+  return [...n].map(([p, k]) => (k > 1 ? `${name(p)} (${k} accounts)` : name(p)));
+}
+
 export function approvalSummary(p: PostActionPayload, tz: string) {
-  const real = p.targets.filter((t) => !t.practice).map((t) => name(t.platform));
-  const practice = p.targets.filter((t) => t.practice).map((t) => name(t.platform));
+  const real = placeNames(p.targets.filter((t) => !t.practice));
+  const practice = placeNames(p.targets.filter((t) => t.practice));
   const where = [real.length ? listNames(real) : "", practice.length ? `${listNames(practice)} (practice)` : ""].filter(Boolean).join(" and ");
   return p.mode === "schedule" && p.when ? `Schedule this post to ${where} for ${whenLabel(p.when, tz)}` : `Publish this post to ${where} now`;
 }

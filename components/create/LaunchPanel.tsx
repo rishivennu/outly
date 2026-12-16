@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { AlertTriangle, Ban, CalendarClock, CalendarDays, Check, CircleAlert, CircleCheck, Clock, Film, Flame, LayoutGrid, Link2, Loader2, Pencil, Plus, Send, Unplug } from "lucide-react";
+import { AlertTriangle, Ban, CalendarClock, CalendarDays, Check, ChevronDown, CircleAlert, CircleCheck, Clock, Film, Flame, KeyRound, LayoutGrid, Link2, Loader2, Pencil, Plus, Send, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { Pip } from "@/components/brand/Pip";
@@ -11,15 +11,17 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { DateTimePicker } from "@/components/shared/DateTimePicker";
 import { NextSlotButton } from "@/components/shared/NextSlotButton";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { AccountAvatar } from "@/components/settings/AccountAvatar";
+import { fmtHandle } from "@/lib/handle";
 import { fmt, tzShort } from "@/components/shell/UserContext";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
+import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/client/api";
 import { MIN_SAMPLES, type BestTimes } from "@/lib/schedule/best-time";
 import type { AccountView, Draft, PostView } from "./types";
 import { calendarHref } from "@/lib/client/post-words";
 import { composedCopy } from "@/lib/client/checks";
-import { confirmRows, diffRows, enabledPlatforms, FIX_LABEL, launchSummary, readinessLine, ROW_KIND_LABEL, scheduleProblem, type Fix, type RowKind } from "./publish";
+import { accountHold, choicesOn, DEST_STATUS_LABEL, destinationLine, destinationName, diffRows, enabledPlatforms, FIX_LABEL, launchSummary, platformCounts, readinessLine, scheduleProblem, toggleAccount, type DestAccount, type Destination, type DestStatus, type Fix, type Picks, type RowKind } from "./publish";
 import { MusicNote } from "./MusicNote";
 import { CoverPicker } from "./CoverPicker";
 import { OFFLINE_SEND } from "./ActionBar";
@@ -73,6 +75,16 @@ interface Props {
   online?: boolean;
   /** Places with a Pip suggestion still waiting: held back until it is accepted or rejected. */
   proposed?: Platform[];
+  /** R1492: every account this person may post to, each listed on its own under its platform. */
+  pool: DestAccount[];
+  /** R1492: the accounts each place goes to, and how many picked ones are gone. */
+  picks: Picks;
+  /** R1492: one row per account picked, each checked on its own (lib: publish.ts destinations). */
+  dests: Destination[];
+  /** The platforms the studio offers right now. */
+  live: readonly Platform[];
+  /** R1492: the accounts picked for one platform; none left switches it off. */
+  onAccounts: (p: Platform, ids: string[]) => void;
 }
 
 /** /api/best-time: slots only ever come from the creator's own posts; "none" says how many more are needed. */
@@ -109,7 +121,7 @@ export const realSlots = (b: BestAnswer | null) => (b && b.source === "yours" ? 
 
 /** R1480: what each of Publish now and Schedule for later does, under its own choice (R1484: inside each card). */
 export const MODE_NOTE = { now: "Publishes as soon as you confirm.", schedule: "Goes out at the time you pick, even if you close this tab." } as const;
-export const MULTI_LINE = "One video, with each place's own words. Each place posts on its own, so one that fails never stops the others.";
+export const MULTI_LINE = "One video, with each platform's own words. Each account posts on its own, so one that fails never stops the others.";
 
 const ease = "ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
 const BAD = "text-[hsl(0_72%_42%)] dark:text-destructive";
@@ -122,6 +134,23 @@ const KIND_LOOK: Record<RowKind, { Icon: typeof Check; tone: string }> = {
   connection: { Icon: Unplug, tone: `bg-destructive/10 ${BAD}` },
   restriction: { Icon: Ban, tone: `bg-destructive/10 ${BAD}` },
 };
+
+/** R1492: each account's state on Launch, as an icon and words (never colour alone). */
+const STATUS_LOOK: Record<DestStatus, { Icon: typeof Check; tone: string }> = {
+  ready: { Icon: CircleCheck, tone: "bg-success/10 text-success-ink" },
+  attention: { Icon: CircleAlert, tone: "bg-warning/15 text-warning-ink" },
+  expired: { Icon: KeyRound, tone: `bg-destructive/10 ${BAD}` },
+  format: { Icon: Film, tone: `bg-destructive/10 ${BAD}` },
+  unavailable: { Icon: Ban, tone: `bg-destructive/10 ${BAD}` },
+};
+
+/** R1492: what kind of account it is, where the platform has more than one kind. */
+export function accountKind(p: Platform, a: Pick<DestAccount, "companyPage" | "mock">): string | null {
+  const kind = p === "linkedin" ? (a.companyPage ? "Company page" : "Personal profile") : p === "facebook" ? "Page" : p === "youtube" ? "Channel" : null;
+  return [kind, a.mock ? "Practice account" : null].filter(Boolean).join(" · ") || null;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Every hashtag the selected places will send, once each, in the order they first appear. */
 export function postHashtags(drafts: Record<Platform, Draft>, targets: readonly Platform[]): string[] {
@@ -142,10 +171,34 @@ export function LaunchPanel(p: Props) {
   const [picking, setPicking] = useState(false);
   // Only the destinations the user left switched on. Nothing else is ever listed, and held ones are never sent.
   const targets = enabledPlatforms(p.drafts);
-  const rows = confirmRows(p.drafts, p.accounts, p.media, p.proposed);
+  // R1492: one row per account picked, each checked on its own (lib: publish.ts destinations).
+  const rows = p.dests;
   const sending = rows.filter((r) => r.sending);
-  const diffs = diffRows(p.drafts, rows.map((r) => r.platform));
+  const places = [...new Set(rows.map((r) => r.platform))];
+  const diffs = diffRows(p.drafts, places);
   const sum = launchSummary(rows);
+  const picked = rows.filter((r) => r.account).length;
+  // A platform's warnings are about its words and video, shared by every account there: counted once per platform.
+  const warnings = places.reduce((n, pl) => n + (rows.find((r) => r.platform === pl)?.warnings.length ?? 0), 0);
+  // R1492: "Choose where to publish": every platform with an account to pick, plus any switched on without one.
+  const [shown, setShown] = useState<Partial<Record<Platform, boolean>>>({});
+  const groups = PLATFORMS.filter((pl) => p.drafts[pl].enabled || (p.live.includes(pl) && choicesOn(pl, p.pool).length > 0));
+  const idsOn = (pl: Platform) => (p.picks[pl]?.accounts ?? []).map((a) => a.id);
+  const canPost = (pl: Platform, a: DestAccount) => !accountHold(pl, a, { live: p.live });
+  const eligible = groups.flatMap((pl) => choicesOn(pl, p.pool).filter((a) => canPost(pl, a)));
+  const everyoneOn = eligible.every((a) => idsOn(a.platform as Platform).includes(a.id));
+  const counts = platformCounts(rows);
+  const pickAll = (pl: Platform, ids: string[]) => {
+    const on = idsOn(pl);
+    p.onAccounts(pl, [...on, ...ids.filter((id) => !on.includes(id))]);
+  };
+  const selectEveryone = () => {
+    for (const pl of groups) {
+      const ids = choicesOn(pl, p.pool).filter((a) => canPost(pl, a)).map((a) => a.id);
+      if (ids.length) pickAll(pl, ids);
+    }
+  };
+  const leaveOut = (r: Destination) => (r.account ? p.onAccounts(r.platform, idsOn(r.platform).filter((id) => id !== r.account!.id)) : p.onLeaveOut(r.platform));
   const tags = postHashtags(p.drafts, targets);
   const [best, setBest] = useState<BestAnswer | null>(null);
   const slots = realSlots(best);
@@ -250,8 +303,12 @@ export function LaunchPanel(p: Props) {
         </div>
         <dl data-testid="bento-launch-summary" aria-label="Publishing summary" className="flex flex-wrap gap-2 text-[13px]">
           <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
+            <dt className="text-muted-foreground">Accounts</dt>
+            <dd className="font-semibold tabular-nums">{picked}</dd>
+          </div>
+          <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
             <dt className="text-muted-foreground">Platforms</dt>
-            <dd className="font-semibold tabular-nums">{sum.platforms}</dd>
+            <dd className="font-semibold tabular-nums">{places.length}</dd>
           </div>
           <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
             <dt className="text-muted-foreground">Ready</dt>
@@ -261,7 +318,7 @@ export function LaunchPanel(p: Props) {
           </div>
           <div className="flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/60 px-3 hairline">
             <dt className="text-muted-foreground">Warnings</dt>
-            <dd className="font-semibold tabular-nums">{sum.warnings}</dd>
+            <dd className="font-semibold tabular-nums">{warnings}</dd>
           </div>
           <div className={cn("flex min-h-9 items-center gap-1.5 rounded-full px-3 font-semibold", sum.platforms && !sum.attention ? KIND_LOOK.ready.tone : "bg-warning/15 text-warning-ink")}>
             <dt className="sr-only">Overall</dt>
@@ -444,6 +501,165 @@ export function LaunchPanel(p: Props) {
           <MusicNote platforms={targets} onReplace={p.onReplaceVideo} />
         </div>
 
+        <section data-testid="bento-launch-accounts" aria-labelledby="launch-accounts-h" className="glass bento-card b-12">
+          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0">
+              <h3 id="launch-accounts-h" className="bento-title">
+                Choose where to publish
+              </h3>
+              <p className="mt-1 text-[13px] leading-snug text-muted-foreground">Select the accounts that should receive this post.</p>
+            </div>
+            {eligible.length > 1 && !everyoneOn && (
+              <Button variant="subtle" size="sm" className="min-h-11" onClick={selectEveryone} disabled={p.busy}>
+                <Check className="h-4 w-4" aria-hidden="true" /> Select all connected
+              </Button>
+            )}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p data-testid="launch-account-count" className="text-sm font-semibold tabular-nums" role="status" aria-live="polite">
+              {destinationLine(rows, p.mode)}
+            </p>
+            {counts.length > 1 && (
+              <ul aria-label="Accounts per platform" className="flex flex-wrap gap-1.5">
+                {counts.map((c) => (
+                  <li key={c.platform} className="flex min-h-8 items-center gap-1.5 rounded-full bg-secondary/60 py-1 pl-1 pr-2.5 text-[13px] font-medium tabular-nums hairline">
+                    <PlatformOrb platform={c.platform} size={20} />
+                    <span className="sr-only">{PLATFORM_META[c.platform].name}: </span>
+                    {c.selected}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {groups.length === 0 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-secondary/40 p-4 hairline">
+              <p className="text-sm text-muted-foreground">No accounts are connected yet. Connect one to publish this post.</p>
+              <Button asChild variant="subtle" size="sm" className="min-h-11">
+                <Link href="/accounts">
+                  <Link2 className="h-4 w-4" aria-hidden="true" /> Connect an account
+                </Link>
+              </Button>
+            </div>
+          ) : (
+            // Cards are never narrower than ~22rem, so a name and its status always fit: one column on a phone, two in
+            // the studio beside the assistant, three only where there is room.
+            <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] items-start gap-3">
+              {groups.map((pl) => {
+                const name = PLATFORM_META[pl].name;
+                const list = choicesOn(pl, p.pool);
+                const on = idsOn(pl);
+                const ok = list.filter((a) => canPost(pl, a));
+                const every = ok.length ? ok : list;
+                const allOn = every.length > 0 && every.every((a) => on.includes(a.id));
+                const open = shown[pl] ?? (on.length > 0 || groups.length === 1);
+                const gone = p.picks[pl]?.gone ?? 0;
+                return (
+                  <div key={pl} data-testid="launch-account-group" data-platform={pl} className={cn("min-w-0 rounded-[20px] hairline transition-[background-color] duration-200", ease, on.length ? "bg-[hsl(var(--lime)/0.05)]" : "bg-secondary/35")}>
+                    <div className="flex items-center gap-2 p-2.5 pl-3">
+                      <PlatformOrb platform={pl} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <h4 className="truncate text-[15px] font-semibold leading-tight">{name}</h4>
+                        {/* On a phone the two counts wrap onto two lines rather than lose the selected one. */}
+                        <p className="text-[13px] tabular-nums text-muted-foreground">
+                          <span className="whitespace-nowrap">{list.length} connected ·</span> <span className="whitespace-nowrap">{on.length} selected</span>
+                        </p>
+                      </div>
+                      {list.length > 1 && (
+                        <Button variant="ghost" size="sm" className="min-h-11 shrink-0 px-3" onClick={() => (allOn ? p.onAccounts(pl, []) : pickAll(pl, every.map((a) => a.id)))} disabled={p.busy}>
+                          {allOn ? "Deselect all" : "Select all"}
+                          <span className="sr-only"> {name} accounts</span>
+                        </Button>
+                      )}
+                      {list.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          aria-controls={`launch-accounts-${pl}`}
+                          onClick={() => setShown((s) => ({ ...s, [pl]: !open }))}
+                          className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-full outline-none transition-[background-color] duration-200 focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:bg-secondary/70", ease)}
+                        >
+                          <ChevronDown className={cn("h-5 w-5 text-muted-foreground transition-transform duration-300", ease, open && "rotate-180")} aria-hidden="true" />
+                          <span className="sr-only">{open ? `Hide ${name} accounts` : `Show ${name} accounts`}</span>
+                        </button>
+                      )}
+                    </div>
+                    {list.length === 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3">
+                        <p className="text-[13px] text-muted-foreground">No {name} account is connected yet.</p>
+                        <Button variant="subtle" size="sm" className="min-h-11" onClick={() => p.onConnect(pl)} disabled={p.busy || !online}>
+                          <Link2 className="h-4 w-4" aria-hidden="true" /> Connect <span className="sr-only">{name}</span>
+                        </Button>
+                      </div>
+                    ) : (
+                      <div id={`launch-accounts-${pl}`} inert={!open} className={cn("grid transition-[grid-template-rows] duration-300", ease, open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+                        <div className="min-h-0 overflow-hidden">
+                          {gone > 0 && (
+                            <p className="mx-3 mb-2 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {gone === 1 ? `One ${name} account picked for this post isn't connected any more, so it's off the list.` : `${gone} ${name} accounts picked for this post aren't connected any more, so they're off the list.`}
+                            </p>
+                          )}
+                          <ul aria-label={`${name} accounts`} className="space-y-1.5 px-2 pb-2">
+                            {list.map((a) => {
+                              const isOn = on.includes(a.id);
+                              const dest = isOn ? rows.find((r) => r.key === `${pl}:${a.id}`) : undefined;
+                              const own = accountHold(pl, a, { live: p.live });
+                              const status: DestStatus | null = dest ? dest.status : own ? own.status : null;
+                              const why = dest ? (dest.sending ? null : dest.reason) : (own?.reason ?? null);
+                              const look = status ? STATUS_LOOK[status] : null;
+                              const handle = fmtHandle(a.username);
+                              const title = a.displayName || handle || name;
+                              const sub = [a.displayName && handle !== a.displayName ? handle : null, accountKind(pl, a)].filter(Boolean).join(" · ");
+                              return (
+                                <li key={a.id} data-testid="launch-account" data-selected={isOn} data-status={status ?? "connected"}>
+                                  <label
+                                    className={cn(
+                                      "flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl p-2.5 transition-[background-color,box-shadow] duration-200 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
+                                      ease,
+                                      isOn ? "bg-[hsl(var(--lime)/0.12)] shadow-[inset_0_0_0_2px_hsl(var(--lime))]" : "bg-background/50 hairline [@media(hover:hover)]:hover:bg-secondary/60",
+                                      p.busy && "cursor-not-allowed opacity-60",
+                                    )}
+                                  >
+                                    <input type="checkbox" className="sr-only" checked={isOn} disabled={p.busy} onChange={() => p.onAccounts(pl, toggleAccount(on, a.id))} aria-describedby={why ? `launch-acct-${a.id}-why` : undefined} />
+                                    <span aria-hidden="true" className={cn("grid h-6 w-6 shrink-0 place-items-center rounded-lg transition-[background-color,box-shadow] duration-200", ease, isOn ? "lime-bg" : "bg-background shadow-[inset_0_0_0_2px_hsl(var(--border))]")}>
+                                      {isOn && <Check className="h-4 w-4" strokeWidth={3} />}
+                                    </span>
+                                    <span className="relative shrink-0">
+                                      <AccountAvatar src={a.avatar} name={title} />
+                                      <PlatformOrb platform={pl} size={16} className="absolute -bottom-0.5 -right-0.5" />
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate text-sm font-semibold">{title}</span>
+                                      {sub && <span className="block truncate text-[13px] text-muted-foreground">{sub}</span>}
+                                    </span>
+                                    {look && status ? (
+                                      <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", look.tone)}>
+                                        <look.Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                                        {DEST_STATUS_LABEL[status]}
+                                      </span>
+                                    ) : (
+                                      <span className="shrink-0 text-xs font-medium text-muted-foreground">Connected</span>
+                                    )}
+                                  </label>
+                                  {why && (
+                                    <p id={`launch-acct-${a.id}-why`} className="px-3 pt-1 text-[13px] leading-snug text-foreground/90">
+                                      {why}
+                                    </p>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         <section data-testid="bento-launch-destinations" aria-labelledby="launch-confirm" className="glass bento-card b-12">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 id="launch-confirm" className="bento-title">
@@ -457,25 +673,26 @@ export function LaunchPanel(p: Props) {
             )}
           </div>
           {rows.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">Nothing is switched on. Pick at least one place in Everywhere.</p>
+            <p className="mt-2 text-sm text-muted-foreground">No accounts are selected. Pick at least one above.</p>
           ) : (
-            <ul className="mt-3 divide-y divide-border/60" aria-label="Destinations">
-              {rows.map((r) => {
-                const d = diffs.find((x) => x.platform === r.platform);
-                const look = KIND_LOOK[r.kind];
+            <ul className="mt-3 space-y-3" aria-label="Destinations">
+              {places.map((pl) => {
+                const d = diffs.find((x) => x.platform === pl);
+                const mine = rows.filter((r) => r.platform === pl);
+                const n = mine.filter((r) => r.account).length;
+                const name = PLATFORM_META[pl].name;
                 return (
-                  <li key={r.platform} data-testid="launch-row" data-kind={r.kind} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-1 last:pb-0">
-                    <div className="flex min-w-0 flex-1 basis-72 items-start gap-3">
-                      <PlatformOrb platform={r.platform} size={32} className={cn("mt-0.5", !r.sending && "opacity-70")} />
+                  <li key={pl} data-testid="launch-place" data-platform={pl} className="rounded-[18px] bg-secondary/30 p-3 hairline">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <PlatformOrb platform={pl} size={32} className="mt-0.5" />
                       <div className="min-w-0 flex-1">
-                        <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
-                          <span className="font-semibold">{PLATFORM_META[r.platform].name}</span>
-                          <span className="min-w-0 truncate text-muted-foreground">{r.handle ?? "Not connected"}</span>
-                          {r.practice && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice account</span>}
-                        </p>
-                        <p className="text-[13px] tabular-nums text-muted-foreground">
-                          {PLATFORM_META[r.platform].format}
-                          {d && <> · {d.hashtags === 0 ? "No hashtags" : d.hashtags === 1 ? "1 hashtag" : `${d.hashtags} hashtags`}</>}
+                        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
+                          <span className="font-semibold">{name}</span>
+                          <span className="text-[13px] tabular-nums text-muted-foreground">
+                            {PLATFORM_META[pl].format}
+                            {n > 0 && <> · {plural(n, "account")}</>}
+                            {d && <> · {d.hashtags === 0 ? "No hashtags" : plural(d.hashtags, "hashtag")}</>}
+                          </span>
                         </p>
                         {d && (
                           <p className="truncate text-[13px] text-foreground/90" title={d.firstLine || undefined}>
@@ -483,30 +700,53 @@ export function LaunchPanel(p: Props) {
                             {d.firstLine || <span className="text-muted-foreground">No words yet</span>}
                           </p>
                         )}
+                        {mine[0]?.warnings.map((wn) => (
+                          <p key={wn} className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {wn}
+                          </p>
+                        ))}
                       </div>
                     </div>
-                    <div className="min-w-0 basis-60 pl-11 sm:flex-1 sm:pl-0">
-                      <p className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold", look.tone)}>
-                        <look.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        {ROW_KIND_LABEL[r.kind]}
-                      </p>
-                      <p className={cn("mt-1 text-[13px] leading-snug", r.sending ? "text-muted-foreground" : "text-foreground/90")}>
-                        {r.sending ? (p.mode === "now" ? "Approved. Goes out when you publish." : "Approved. Goes out at that time.") : <>Not sending. {r.reason}</>}
-                      </p>
-                      {r.warnings.map((wn) => (
-                        <p key={wn} className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
-                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {wn}
-                        </p>
-                      ))}
-                    </div>
-                    {!r.sending && (
-                      <div className="flex w-full flex-wrap gap-1.5 pl-11 sm:ml-auto sm:w-auto sm:pl-0">
-                        {r.fix && <FixButton fix={r.fix} name={PLATFORM_META[r.platform].name} disabled={p.busy || ((r.fix === "connect" || r.fix === "reconnect") && !online)} onClick={() => (r.fix === "connect" || r.fix === "reconnect" ? p.onConnect(r.platform) : r.fix === "video" ? p.onReplaceVideo() : p.onFix(r.platform))} />}
-                        <Button variant="ghost" size="sm" className="min-h-11" onClick={() => p.onLeaveOut(r.platform)} disabled={p.busy}>
-                          Leave it out <span className="sr-only">{PLATFORM_META[r.platform].name}</span>
-                        </Button>
-                      </div>
-                    )}
+                    <ul className="mt-2 divide-y divide-border/60 border-t border-border/60" aria-label={`${name} accounts`}>
+                      {mine.map((r) => {
+                        const look = STATUS_LOOK[r.status];
+                        const who = destinationName(r, rows);
+                        return (
+                          <li key={r.key} data-testid="launch-row" data-kind={r.kind} data-status={r.status} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 last:pb-0">
+                            <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
+                              {r.account ? (
+                                <AccountAvatar src={r.account.avatar} name={r.account.displayName || r.handle || name} className={cn("h-8 w-8", !r.sending && "opacity-70")} />
+                              ) : (
+                                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground" aria-hidden="true">
+                                  <Unplug className="h-4 w-4" />
+                                </span>
+                              )}
+                              <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
+                                <span className="min-w-0 truncate font-medium">{r.handle ?? "Not connected"}</span>
+                                {r.practice && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice account</span>}
+                              </p>
+                            </div>
+                            <div className="min-w-0 basis-60 pl-[42px] sm:flex-1 sm:pl-0">
+                              <p className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold", look.tone)}>
+                                <look.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                {DEST_STATUS_LABEL[r.status]}
+                              </p>
+                              <p className={cn("mt-1 text-[13px] leading-snug", r.sending ? "text-muted-foreground" : "text-foreground/90")}>
+                                {r.sending ? (p.mode === "now" ? "Approved. Goes out when you publish." : "Approved. Goes out at that time.") : <>Not sending. {r.reason}</>}
+                              </p>
+                            </div>
+                            {!r.sending && (
+                              <div className="flex w-full flex-wrap gap-1.5 pl-[42px] sm:ml-auto sm:w-auto sm:pl-0">
+                                {r.fix && <FixButton fix={r.fix} name={who} disabled={p.busy || ((r.fix === "connect" || r.fix === "reconnect") && !online)} onClick={() => (r.fix === "connect" || r.fix === "reconnect" ? p.onConnect(r.platform) : r.fix === "video" ? p.onReplaceVideo() : p.onFix(r.platform))} />}
+                                <Button variant="ghost" size="sm" className="min-h-11" onClick={() => leaveOut(r)} disabled={p.busy}>
+                                  Leave it out <span className="sr-only">{who}</span>
+                                </Button>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </li>
                 );
               })}
@@ -549,10 +789,15 @@ function FixButton({ fix, name, disabled, onClick }: { fix: Fix; name: string; d
  * scheduled with a time. It shows the time in the creator's own time zone, where it is going, a link that opens
  * the calendar on that day with this post open, and the way back to Create for the next one.
  */
-export function ScheduledView({ post, when, tz, poster, onAnother }: { post?: PostView | null; when: string; tz: string; poster: string | null; onAnother: () => void }) {
+export function ScheduledView({ post, when, tz, poster, onAnother, accounts = [] }: { post?: PostView | null; when: string; tz: string; poster: string | null; onAnother: () => void; accounts?: readonly { id: string; username?: string | null }[] }) {
   // `when` alone is the pre-P4 call (the launch reply's time); pass `post` and only a confirmed booking counts.
   const at = post ? (post.status === "scheduled" ? post.scheduledAt : null) : when;
-  const where = (post?.targets ?? []).map((t) => PLATFORM_META[t.platform].name);
+  // R1492: a platform booked for several accounts names each one: "Instagram (@outlly) and Instagram (@outlly.creators)".
+  const booked = post?.targets ?? [];
+  const where = booked.map((t) => {
+    const a = t.accountId && booked.filter((x) => x.platform === t.platform).length > 1 ? accounts.find((x) => x.id === t.accountId) : undefined;
+    return a ? `${PLATFORM_META[t.platform].name} (${fmtHandle(a.username)})` : PLATFORM_META[t.platform].name;
+  });
   const whereText = where.length > 1 ? `${where.slice(0, -1).join(", ")} and ${where[where.length - 1]}` : (where[0] ?? "");
   if (!at)
     return (

@@ -198,7 +198,8 @@ describe("refusals that look like success", () => {
 describe("removeEverywhere", () => {
   test("deletes what the APIs allow, skips Instagram, reports failures", async () => {
     const { u, post } = await setup("x");
-    const acct = (await db.socialAccount.findFirstOrThrow({ where: { userId: u.id } })).id;
+    // R1492: a post reaches each account once (unique postId + socialAccountId), so Instagram has its own account here.
+    const acct = (await db.socialAccount.create({ data: { userId: u.id, platform: "instagram", platformUserId: `mock-ig-${++n}`, username: "@me", accessToken: enc("tok"), status: "connected" } })).id;
     await db.postTarget.create({ data: { postId: post.id, platform: "instagram", socialAccountId: acct, platformStatus: "published", platformPostId: "ig-1", publishedAt: new Date() } });
     await db.postTarget.create({ data: { postId: post.id, platform: "youtube", platformStatus: "published", platformPostId: "yt-1", publishedAt: new Date() } }); // no account behind it
     const r = await rm.removeEverywhere(u.id, post.id);

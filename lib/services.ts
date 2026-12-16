@@ -13,7 +13,9 @@ import { isPracticeAccount } from "./social/registry";
 import { assertApproved, reviewView } from "./review";
 import { assertPostScope, requestScope } from "./profiles";
 import { canReachMedia } from "./media/reach";
-import { pickAccount, type Scope } from "./profiles-core";
+import { inScope, pickAccount, type Scope } from "./profiles-core";
+import { sameAccountTwice } from "./posts/destinations-core";
+import { fmtHandle } from "./handle";
 import { approvalCurrent } from "./collab-core";
 import { lifecycleOf, type VerifyState } from "./posts/lifecycle";
 import { coverPreviewUrl, fromApp, previewUrl, type PreviewOpts } from "./media/preview";
@@ -81,6 +83,8 @@ export function targetView(t: PostTarget) {
   return {
     id: t.id,
     platform: t.platform as Platform,
+    /** R1492: the account this destination goes out on (null = not tied yet: the platform default at launch). */
+    accountId: t.socialAccountId,
     title: t.title,
     caption: t.caption,
     description: t.description,
@@ -239,9 +243,26 @@ export async function connectedAccounts(userId: string) {
   return Object.assign(map, { all: accts });
 }
 
-/** The account one destination goes out on: its own account, else the platform default the person may use. */
-export function accountForTarget(t: Pick<PostTarget, "platform" | "socialAccountId">, all: SocialAccount[], scope: Scope) {
+/**
+ * The account one destination goes out on: its own account, else the platform default the person may use.
+ * R1492: when the post goes to several accounts on that platform (`siblings` = the post's other destinations), a
+ * destination tied to an account that is gone never falls back: the default is likely one of the others already,
+ * and the creator picked that account, not "any". It is null, and launch says which account needs reconnecting.
+ */
+export function accountForTarget(t: Pick<PostTarget, "platform" | "socialAccountId"> & { id?: string }, all: SocialAccount[], scope: Scope, siblings: readonly Pick<PostTarget, "id" | "platform">[] = []) {
+  const shared = !!t.socialAccountId && siblings.some((s) => s.id !== t.id && s.platform === t.platform);
+  if (shared) {
+    const a = all.find((x) => x.id === t.socialAccountId && x.platform === t.platform && x.status !== "disconnected");
+    return a && inScope(scope, a.id) ? a : null;
+  }
   return pickAccount(t.platform, t.socialAccountId, all, scope);
+}
+
+/** R1492: "Instagram (@outlly)" for a launch message, or the platform alone when the account isn't known. */
+export function destinationName(platform: string, accountId: string | null | undefined, all: readonly Pick<SocialAccount, "id" | "username">[]) {
+  const p = isPlatform(platform) ? (platform === "x" ? "X" : platform[0].toUpperCase() + platform.slice(1)) : platform;
+  const a = accountId ? all.find((x) => x.id === accountId) : undefined;
+  return a ? `${p} (${fmtHandle(a.username)})` : p;
 }
 
 export async function launchPost(userId: string, postId: string, mode: "now" | "schedule", scheduledAt: Date | null, simulate: SimulationMode) {
@@ -257,13 +278,31 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   await assertPlatformsOpen(userId, toSend.map((t) => t.platform));
   const accounts = await connectedAccounts(userId);
   const scope = await requestScope(userId);
-  const acctOf = new Map(toSend.map((t) => [t.id, accountForTarget(t, accounts.all, scope)]));
-  if (scope && toSend.some((t) => !acctOf.get(t.id)))
+  const acctOf = new Map(toSend.map((t) => [t.id, accountForTarget(t, accounts.all, scope, post.targets)]));
+  if (scope && toSend.some((t) => !acctOf.get(t.id) && !(t.socialAccountId && post.targets.some((s) => s.id !== t.id && s.platform === t.platform))))
     throw new HttpError(403, "One of these destinations goes to an account you don't have access to. Ask the owner to share it with you.", "ROLE");
   const missing = toSend.filter((t) => acctOf.get(t.id)?.status !== "connected");
   if (missing.length) {
-    const p = missing[0].platform as Platform;
-    throw new HttpError(409, `${p === "x" ? "X" : p[0].toUpperCase() + p.slice(1)} needs you to reconnect first.`, "NOT_CONNECTED");
+    // R1492: named by account where it is tied to one, so "Instagram (@outlly.creators)" says which of several it is.
+    throw new HttpError(409, `${destinationName(missing[0].platform, missing[0].socialAccountId, accounts.all)} needs you to reconnect first.`, "NOT_CONNECTED");
+  }
+  // R1492: never two destinations onto one account (a row whose account was removed falls back to the default,
+  // which another row may already go to). A live one counts too, so a resend never posts it there twice.
+  const twice = sameAccountTwice([
+    ...post.targets.filter((t) => t.platformStatus === "published").map((t) => ({ target: t, accountId: t.socialAccountId })),
+    ...toSend.map((t) => ({ target: t, accountId: acctOf.get(t.id)?.id })),
+  ]);
+  if (twice) throw new HttpError(409, `${destinationName(twice.second.platform, twice.accountId, accounts.all)} is in this post twice. Take one out in Launch, then send it.`, "DUPLICATE_DESTINATION");
+  // R1492: each destination is tied to its account before the claim. The unique (postId, socialAccountId) refuses a
+  // save that raced in the same account here, while no slot is spent and the post isn't "publishing" yet.
+  const repin = toSend.filter((t) => t.socialAccountId !== acctOf.get(t.id)!.id);
+  if (repin.length) {
+    try {
+      await db.$transaction(repin.map((t) => db.postTarget.update({ where: { id: t.id }, data: { socialAccountId: acctOf.get(t.id)!.id } })));
+    } catch (e) {
+      if ((e as { code?: string }).code === "P2002") throw new HttpError(409, "Two destinations in this post go to one account. Take one out in Launch, then send it.", "DUPLICATE_DESTINATION");
+      throw e;
+    }
   }
 
   if (mode === "schedule") {
@@ -391,8 +430,11 @@ export async function retryTarget(userId: string, targetId: string) {
   if (t.post.format === "document") await assertDocumentsOpen();
   // The destination's own account first (multi-account plans, 1037), else the platform default.
   const all = await db.socialAccount.findMany({ where: { userId, platform: t.platform }, orderBy: { createdAt: "asc" } });
-  const acct = accountForTarget(t, all, await requestScope(userId));
+  // R1492: the post's other destinations on this platform, so a retry never lands on an account one of them uses.
+  const siblings = await db.postTarget.findMany({ where: { postId: t.postId, platform: t.platform, id: { not: t.id } }, select: { id: true, platform: true, socialAccountId: true } });
+  const acct = accountForTarget(t, all, await requestScope(userId), siblings);
   if (!acct || acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  if (siblings.some((s) => s.socialAccountId === acct.id)) throw new HttpError(409, `${destinationName(t.platform, acct.id, all)} is in this post twice. Take one out in Launch, then send it.`, "DUPLICATE_DESTINATION");
   // Keep the platform-side upload (and the publish marker) unless the media itself was the problem, so a retry
   // resumes/reconciles instead of creating a second copy.
   const restart = t.errorCode === "MEDIA_REJECTED" || t.socialAccountId !== acct.id;

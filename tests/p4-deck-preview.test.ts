@@ -129,7 +129,7 @@ describe("p4 Launch summary per place", () => {
   });
   test("the panel shows the rows for 2+ places and keeps the Edit target at 44px", () => {
     const lp = src("components/create/LaunchPanel.tsx");
-    expect(lp).toContain("diffRows(p.drafts, rows.map((r) => r.platform))");
+    expect(lp).toContain("diffRows(p.drafts, places)"); // R1492: one row per platform, however many accounts
     expect(lp).toContain('aria-label="Destinations"');
     expect(lp).toContain('className="min-h-11 shrink-0" aria-label="Edit the post in Everywhere"');
     expect(lp).toContain("tabular-nums");

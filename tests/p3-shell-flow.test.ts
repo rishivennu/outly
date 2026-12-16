@@ -47,12 +47,12 @@ describe("B4 one action bar", () => {
   });
   test("Launch: Back to editing, Save draft, and one Publish named after the place (R1480: the mode is picked in the panel)", () => {
     const one = barState({ ...base, step: "launch", mode: "now", targets: ["youtube"] });
-    expect(one.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Publish to YouTube"]);
+    expect(one.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Publish to 1 account"]); // R1492: accounts, not platforms
     expect(one.buttons.filter((b) => b.primary)).toHaveLength(1);
     const three = barState({ ...base, step: "launch", mode: "now", enabledCount: 3, targets: ["instagram", "youtube", "x"] });
-    expect(three.buttons[2].label).toBe("Publish to 3 platforms");
+    expect(three.buttons[2].label).toBe("Publish to 3 accounts");
     const later = barState({ ...base, step: "launch", mode: "schedule", targets: ["youtube"] });
-    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Schedule for YouTube"]);
+    expect(later.buttons.map((b) => b.label)).toEqual(["Back to editing", "Save draft", "Schedule for 1 account"]);
   });
   test("Launch: offline, not ready or a bad time keeps the primary off with a reason", () => {
     expect(barState({ ...base, step: "launch", online: false, targets: ["youtube"] }).buttons[2].disabled).toBe(true);
@@ -72,8 +72,8 @@ describe("B4 one action bar", () => {
   });
   test("publishLabel and the schedule time rule", () => {
     expect(publishLabel([], "now", PLATFORM_META)).toBe("Publish");
-    expect(publishLabel(["instagram"], "now", PLATFORM_META)).toBe("Publish to Instagram");
-    expect(publishLabel(["instagram", "x"], "schedule", PLATFORM_META)).toBe("Schedule 2 posts");
+    expect(publishLabel(["instagram"], "now", PLATFORM_META)).toBe("Publish to 1 account");
+    expect(publishLabel(["instagram", "x"], "schedule", PLATFORM_META)).toBe("Schedule for 2 accounts");
     const now = Date.parse("2026-11-15T10:00:00Z");
     expect(scheduleProblem(new Date(now - 1000), now)).toBe("Pick a time in the future.");
     expect(scheduleProblem(new Date(now + 3_600_000), now)).toBeNull();

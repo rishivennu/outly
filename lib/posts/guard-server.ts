@@ -4,7 +4,7 @@ import { db } from "../db";
 import { HttpError } from "../http";
 import { isPlatform, type Platform } from "../domain";
 import { formatIssues, isPostFormat, type PostFormat } from "../formats";
-import { accountForTarget, connectedAccounts, ownedPost } from "../services";
+import { accountForTarget, connectedAccounts, destinationName, ownedPost } from "../services";
 import { requestScope } from "../profiles";
 import { publisherForAccount } from "../social/registry";
 import { assertPlatformsOpen } from "../social/switch";
@@ -143,8 +143,9 @@ export async function checkPostSchedule(userId: string, postId: string, at: Date
   const targets: BookingTarget[] = toSend.map((t) => {
     const edit = copy.find((c) => c.platform === t.platform) ?? {};
     const pick = <K extends keyof TargetCopy>(k: K) => (edit[k] !== undefined ? edit[k] : (t as unknown as TargetCopy)[k]);
-    const account = accountForTarget(t, accounts.all, scope);
-    if (!account || account.status !== "connected") early.push({ code: "not_connected", message: `${t.platform === "x" ? "X" : t.platform[0].toUpperCase() + t.platform.slice(1)} needs you to reconnect first.`, platform: t.platform as Platform });
+    // R1492: each account of a platform on its own (several Instagram accounts: each is checked and named).
+    const account = accountForTarget(t, accounts.all, scope, post.targets);
+    if (!account || account.status !== "connected") early.push({ code: "not_connected", message: `${destinationName(t.platform, t.socialAccountId, accounts.all)} needs you to reconnect first.`, platform: t.platform as Platform });
     return { platform: t.platform as Platform, title: pick("title"), caption: pick("caption"), description: pick("description"), hashtags: pick("hashtags"), firstComment: pick("firstComment"), thread: pick("thread"), account };
   });
   const format: PostFormat = isPostFormat(post.format) ? post.format : "video";

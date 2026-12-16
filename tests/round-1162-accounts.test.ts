@@ -39,14 +39,14 @@ describe("1162 which account", () => {
     expect(src("lib/client/checks.ts")).toMatch(/accountId\?: string \| null;/);
     expect(src("lib/client/device-drafts.ts")).toMatch(/interface DeviceTarget \{[\s\S]*?accountId\?: string \| null;/);
     const ws = src("components/create/CreateWorkspace.tsx");
-    expect(ws).toContain("firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.options !== undefined ? { options: x.options } : {}), ...(x.thread !== undefined ? { thread: x.thread } : {}) }"); // R1446 added thread
-    expect(ws).toContain("targets: targetPayload(drafts, choices)");
+    expect(ws).toContain("firstComment: x.firstComment, accountId: x.accountId ?? null, ...(x.accountIds ? { accountIds: x.accountIds } : {}), ...(x.options !== undefined ? { options: x.options } : {}), ...(x.thread !== undefined ? { thread: x.thread } : {}) }"); // R1446 added thread, R1492 accountIds
+    expect(ws).toContain("targets: targetPayload(drafts, pool, defaults)"); // R1492: every account offered, and each place's default
     expect(ws).not.toContain("targetPayload(drafts)");
   });
   test("the page hands every account this person may post to down to the workspace", () => {
     const page = src("app/(studio)/create/page.tsx");
     expect(page).toContain("composerChoices(user)");
-    expect(page).toContain("choices={choices.map(accountView)}");
+    expect(page).toContain("choices={choices.map(launchView)}"); // R1492: accountView plus its token health
     const prof = src("lib/profiles.ts");
     expect(prof).toMatch(/export async function composerChoices[\s\S]*?filter\(\(a\) => inScope\(user\.scope, a\.id\)\)/);
   });
@@ -64,7 +64,7 @@ describe("1162 which account", () => {
     const deck = src("components/create/PlatformDeck.tsx");
     expect(deck).toContain("const choice = connected && acct ? p.options?.[pl] : undefined;");
     expect(deck).toContain("aria-label={`Which ${PLATFORM_META[pl].name} account`}");
-    expect(deck).toContain("onChange={(e) => p.onDraft(pl, { accountId: e.target.value })}");
+    expect(deck).toContain("onChange={(e) => p.onDraft(pl, { accountId: e.target.value, ...(d.accountIds ? { accountIds: [e.target.value] } : {}) })}");
     expect(deck).toMatch(/<select[\s\S]*?className=\{cn\("h-9 /); // inside an h-11 row: a 44px target
     expect(deck).toContain('{fmtHandle(a.username)}{a.mock ? " (practice)" : ""}');
   });

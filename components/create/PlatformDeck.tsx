@@ -323,13 +323,18 @@ export function PlatformDeck(p: Props) {
                         Publish <span className="sr-only">to {PLATFORM_META[pl].name}</span>
                       </span>
                     </label>
-                    {/* 1162: several accounts on this platform: which one. A native select, so it works the same on a phone. */}
-                    {choice && acct && (
+                    {/* 1162: several accounts on this platform: which one. A native select, so it works the same on a phone.
+                        R1492: once two or more are picked on Launch, this says how many; they are changed on Launch. */}
+                    {choice && acct && d.enabled && (d.accountIds?.length ?? 0) > 1 ? (
+                      <span className="flex h-11 max-w-[52%] shrink-0 items-center truncate rounded-full bg-secondary px-3 text-[13px] font-semibold text-foreground hairline" title="Change which accounts on Launch">
+                        {d.accountIds!.length} accounts<span className="sr-only"> on {PLATFORM_META[pl].name}. Change which ones on Launch.</span>
+                      </span>
+                    ) : choice && acct && (
                       <span className="relative flex h-11 max-w-[52%] shrink-0 items-center">
                         <select
                           aria-label={`Which ${PLATFORM_META[pl].name} account`}
                           value={acct.id}
-                          onChange={(e) => p.onDraft(pl, { accountId: e.target.value })}
+                          onChange={(e) => p.onDraft(pl, { accountId: e.target.value, ...(d.accountIds ? { accountIds: [e.target.value] } : {}) })}
                           className={cn("h-9 touch:h-11 w-full cursor-pointer appearance-none truncate rounded-full bg-secondary pl-3 pr-7 text-[13px] font-semibold text-foreground hairline", FOCUS, "[@media(hover:hover)]:hover:bg-secondary/70")}
                         >
                           {choice.map((a) => (

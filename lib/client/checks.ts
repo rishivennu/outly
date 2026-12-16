@@ -23,6 +23,11 @@ export interface Draft {
   reopened?: boolean;
   /** 1162: the account this place goes to when the creator has more than one there. Unset = the pinned or default one. */
   accountId?: string | null;
+  /**
+   * R1492: every account this place goes to, picked on Launch (3 Instagram accounts = 3 destinations, each its own
+   * job and result). Unset or empty = the one account above (the pick, the pinned one or the default).
+   */
+  accountIds?: string[];
   /** R1438: this place's platform choices (lib/target-options.ts). Unset = never loaded here, so a save leaves the stored ones. */
   options?: Record<string, unknown> | null;
   /** R1446: Threads: the thread's parts after the first reply. Unset = never loaded here, so a save leaves the stored ones. */

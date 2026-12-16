@@ -35,7 +35,8 @@ export const PATCH = route(async (req, { user, params }) => {
   const threadsOpen = body.targets?.some((t) => t.thread?.length) ? await featureOn("threadChains") : true;
   const threadOf = (t: { platform: string; thread?: string[] | null; firstComment?: string | null }) =>
     t.thread === undefined || !threadsOpen ? undefined : supportsThread(t.platform) && formatTakesThread(post.format) ? storeThread(t.thread, t.firstComment !== undefined ? t.firstComment : firsts.get(t.platform)) : null;
-  const targets = body.targets?.map((t) => ({ ...t, options: t.options === undefined ? undefined : t.options === null ? null : mergeOptions(t.platform, stored.get(t.platform), t.options), thread: threadOf(t) }));
+  // R1492: a PATCH changes words and options on every account of a platform; which accounts get it is the save's job (POST).
+  const targets = body.targets?.map(({ accountIds: _ids, ...t }) => ({ ...t, options: t.options === undefined ? undefined : t.options === null ? null : mergeOptions(t.platform, stored.get(t.platform), t.options), thread: threadOf(t) }));
   const edit = { title: body.title, story: body.story, hook: body.hook, targets };
   // Phase 2: an edit made on an older copy than the one stored, that would overwrite a different change, changes nothing.
   const theirs = draftConflict(post, edit, body.baseUpdatedAt);
@@ -49,7 +50,9 @@ export const PATCH = route(async (req, { user, params }) => {
     if (post.status !== "draft" && post.status !== "scheduled" && user.role === "editor") throw new HttpError(403, "Editors can't publish. Send a review link, or ask the owner or a manager to launch it.", "ROLE");
   }
   const changed = copyChanged(post, edit);
-  const named = (body.targets ?? []).filter((t) => t.accountId);
+  // A named account re-pins a platform's one destination; a platform going to several accounts keeps them (R1492).
+  const single = (p: string) => post.targets.filter((t) => t.platform === p).length <= 1;
+  const named = (body.targets ?? []).filter((t) => t.accountId && single(t.platform));
   const pins = named.length ? await pinTargets(user, named, {}) : {};
   // R1209 A1: Your Story's mode and boxes travel with the words, so an autosave keeps both captions.
   const words = body.title !== undefined || body.story !== undefined || body.storyMeta !== undefined || body.hook !== undefined;

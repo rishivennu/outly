@@ -35,6 +35,8 @@ export interface DeviceTarget {
   firstComment?: string;
   /** 1162: the account picked for this place, when the creator has several there. */
   accountId?: string | null;
+  /** R1492: every account picked for this place on Launch; missing on older drafts (the one account above, as before). */
+  accountIds?: string[];
   /** R1438: missing on drafts saved before platform options existed (the save then leaves the stored ones alone). */
   options?: Record<string, unknown> | null;
   /** R1446: Threads: the thread's parts after the first reply; missing on older drafts (the save then keeps the stored ones). */
