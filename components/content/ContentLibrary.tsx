@@ -370,6 +370,10 @@ export function ContentLibrary({
           <Link href="/content/library" data-library-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             Open the media library
           </Link>
+          {/* R1495: every post in one place, imported history included, to download or republish. */}
+          <Link href="/content/vault" data-vault-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            Content Vault
+          </Link>
           {recycling && (
             // R1447: the studio's repeats (automatic reposting), while that switch is on.
             <Link href="/content/repeats" data-repeats-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">

@@ -163,6 +163,8 @@ export const DISCONNECT_REASONS = {
   token_refresh_refused: "The platform refused to renew Outlly's access. Reconnect the account in Outlly.",
   publish_auth_expired: "The platform said Outlly's access expired while sending a post. Reconnect the account in Outlly.",
   remove_auth_expired: "The platform said Outlly's access expired while taking a post down. Reconnect the account in Outlly.",
+  // R1495: the Content Vault reading the account's past posts.
+  import_auth_expired: "The platform said Outlly's access expired while importing past posts. Reconnect the account in Outlly.",
 } as const;
 export type DisconnectCause = keyof typeof DISCONNECT_REASONS;
 

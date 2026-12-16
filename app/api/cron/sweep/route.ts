@@ -91,6 +91,8 @@ async function sweep(req: NextRequest) {
   const webhooks = await import("@/lib/webhooks").then((m) => m.sweepWebhooks(now, { prune: plan.housekeeping })).catch((e) => (console.error("[sweep] webhooks", e), null));
   // R1446 Threads threads every tick: a part left waiting by a lost job goes again once the part before it is live (never fatal).
   const threadParts = await import("@/lib/posts/thread-chain").then((m) => m.sweepThreadParts(now.getTime())).catch((e) => (console.error("[sweep] thread parts", e), null));
+  // R1495 Content Vault imports every tick: a run that lost its worker or finished a cooldown goes on from its cursor (never fatal).
+  const vaultImports = await import("@/lib/vault/sync").then((m) => m.sweepVaultSyncs(now)).catch((e) => (console.error("[sweep] vault imports", e), null));
   // R1410 Outlly Agent: a few due agent runs (at most agent:config maxRunsPerTick within sweepBudgetMs); skipped when shed (never fatal).
   const agents = shed ? null : await import("@/lib/agent/engine").then((m) => m.sweepAgents(now)).catch((e) => (console.error("[sweep] agents", e), null));
   // R1455 keyword auto-replies every tick: queued and retried messages and public replies, then the 15-minute backup read of
@@ -130,7 +132,7 @@ async function sweep(req: NextRequest) {
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
   // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
   const after = readHeap();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

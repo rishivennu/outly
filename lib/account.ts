@@ -244,6 +244,11 @@ export async function deleteAccount(user: Pick<SessionUser, "id" | "actor">, con
     // R1321: clipper jobs cascade to their transcript, candidates and clips; events have no relation to the owner.
     db.clipEvent.deleteMany({ where: { ownerId: me.id } }),
     db.clipJob.deleteMany({ where: { ownerId: me.id } }),
+    // R1495 Content Vault: imports, download log and republish links are keyed by owner (sync state goes with the accounts).
+    db.contentDownload.deleteMany({ where: { ownerId: me.id } }),
+    db.republishLink.deleteMany({ where: { ownerId: me.id } }),
+    db.externalPost.deleteMany({ where: { ownerId: me.id } }),
+    db.librarySync.deleteMany({ where: { ownerId: me.id } }),
     // Only the rows whose files are queued above; one uploaded since that read is dropped right after the transaction.
     db.supportAttachment.deleteMany({ where: { userId: me.id, storageKey: { in: supportPhotos.map((p) => p.storageKey) } } }),
     db.signupSignal.deleteMany({ where: { userId: me.id } }),

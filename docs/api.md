@@ -350,8 +350,8 @@ An `errorCode` of `OUT_OF_CREDITS` means the platform refused the call because t
 (X answers 402), so it did not go up there. It is not retried on its own: send it again once the credits are back.
 
 `account` is `{ id, platform, username, displayName, status }`: never a token. `reason` is plain words you can show a
-person. `cause` says where Outlly found out: `token_refresh_refused`, `publish_auth_expired` or `remove_auth_expired`
-for `account.disconnected`, and `new` or `reconnected` for `account.connected`. One change sends one event: two posts
+person. `cause` says where Outlly found out: `token_refresh_refused`, `publish_auth_expired`, `remove_auth_expired`
+or `import_auth_expired` for `account.disconnected`, and `new` or `reconnected` for `account.connected`. One change sends one event: two posts
 failing on the same expired account send one `account.disconnected`. Webhooks made before these events existed keep
 the events they had; tick the new ones in Settings to get them.
 

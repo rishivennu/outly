@@ -893,7 +893,7 @@ describe("R1361 cycle 3: service", () => {
     expect((await jobs.ownedClip(me.user.id, clip.id)).renderStatus).toBe("rendering");
   }, 30_000);
 
-  test("rejecting a moment deletes its render for good; server renders stay out of the monthly upload ledger", async () => {
+  test("rejecting a moment sends its render to Trash; server renders stay out of the monthly upload ledger", async () => {
     hasFfmpeg = true;
     const me = await who();
     const job = await toDetect(me);
@@ -902,7 +902,10 @@ describe("R1361 cycle 3: service", () => {
     const file = await db.media.create({ data: { userId: me.user.id, originalFilename: "clip.mp4", storageKey: `r1361/rej-${clip.id}.mp4`, mimeType: "video/mp4", size: 2_000_000, status: "ready" } });
     await db.generatedClip.update({ where: { id: clip.id }, data: { renderStatus: "rendered", mediaId: file.id } });
     await jobs.rejectCandidate(me.user.id, clip.candidateId!, me.actor);
-    expect(await db.media.findUnique({ where: { id: file.id } })).toBeNull();
+    // R1476: a rendered clip is no longer deleted for good here. It goes to Trash with its file (Settings, Storage),
+    // so it can be restored; only a superseded render is binned at once (line 540).
+    expect((await db.media.findUniqueOrThrow({ where: { id: file.id } })).deletedAt).not.toBeNull();
+    expect((await db.generatedClip.findUniqueOrThrow({ where: { id: clip.id } })).deletedAt).not.toBeNull();
     const src = read("lib/clipper/render.ts");
     expect(src).not.toContain("recordUpload");
     expect(src).toContain("{ upload: false }");

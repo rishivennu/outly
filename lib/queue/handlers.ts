@@ -88,6 +88,8 @@ async function dispatch<N extends JobName>(name: N, data: JobPayloads[N]) {
       return import("../webhooks").then((m) => m.deliverWebhook((data as JobPayloads["WEBHOOK_DELIVER"]).deliveryId));
     case "THREAD_PART":
       return import("../posts/thread-chain").then((m) => m.threadPart(data as JobPayloads["THREAD_PART"]));
+    case "LIBRARY_SYNC":
+      return import("../vault/sync").then((m) => m.runSyncSlice((data as JobPayloads["LIBRARY_SYNC"]).accountId));
   }
 }
 

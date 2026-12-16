@@ -216,6 +216,8 @@ model SocialAccount {
   snapshots AccountSnapshot[] // 1140: daily follower / post / view history
   syncState AccountSyncState? // 1140: when the background metric sync last ran for this account
   commentRules CommentRule[] // R1455 keyword auto-replies
+  externalPosts ExternalPost[] // R1495: Content Vault imports
+  librarySync   LibrarySync? // R1495: the Content Vault import state
 
   @@unique([userId, platform, platformUserId])
   @@index([userId])
@@ -256,6 +258,7 @@ model Media {
   upload    UploadSession? // R1193: the multipart session while it uploads
   clipJobs    ClipJob[]       // R1321: Shorts Clipper jobs cut from this long-form file
   clipRenders GeneratedClip[] // R1321: rendered 9:16 clips stored as media
+  vaultOriginals ExternalPost[] // R1495: Content Vault posts whose original was saved as this file
 
   @@index([userId])
   @@index([deletedAt])
@@ -396,6 +399,9 @@ model Post {
   variation ContentVariation? // R1233: this post as a variation of a ContentItem (relation only, no column)
   clip      GeneratedClip? // R1321: the Shorts Clipper clip this post was made from
   recycleRules RecycleRule[] @relation("RecycleSource") // R1447: repeats of this post
+  vaultDownloads ContentDownload[] // R1495: Content Vault downloads of this post
+  republishedTo  RepublishLink[]   @relation("RepublishSource") // R1495: drafts the Content Vault made from it
+  republishedFrom RepublishLink?   @relation("RepublishCopy") // R1495: set when this post is a Content Vault republish
 
   @@index([userId, status])
   @@index([userId, scheduledAt])
@@ -470,6 +476,7 @@ model PostTarget {
   metrics       TargetMetric[]
   feature       ContentFeature? // R1318: the derived feature row of this destination
   parts         PostTargetPart[] // R1446: the thread's replies as they went out
+  externalCopies ExternalPost[] // R1495: the Content Vault import of this very post
 
   // R1492: one row per account, so a post can go to several accounts on the same platform (3 Instagram accounts =
   // 3 rows). Rows not tied to an account yet (NULL) never collide; savePost keeps at most one per platform.
@@ -1878,6 +1885,123 @@ model ContentVariation {
 
   @@index([itemId])
   @@index([parentVariationId])
+}
+
+/// R1495: Content Vault. A post that lives on a connected account, read from the platform's official API: one made
+/// outside Outlly, or before the account was connected. No media URL is kept (they expire): the id, the public link and
+/// a cover link the vault reads again when it is old (lib/vault/files.ts). The file itself is read fresh, only when the
+/// creator saves it. outllyTargetId set = Outlly published this very post: the vault shows the Outlly post once, never both.
+model ExternalPost {
+  id                 String    @id @default(cuid())
+  ownerId            String // workspace (User.id), the tenant key
+  socialAccountId    String? // null = the account was removed from Outlly after the import (accountLabel says which)
+  platform           String
+  platformPostId     String
+  accountLabel       String // the account's @handle when it was imported
+  mediaType          String // video | image | carousel | text
+  caption            String?
+  title              String?
+  permalink          String?
+  thumbUrl           String? // the platform's cover link; shown only through /api/content-library/[id]/thumb
+  thumbAt            DateTime? // when thumbUrl was read (platform links expire, so an old one is read again)
+  publishedAt        DateTime?
+  durationSec        Float?
+  width              Int?
+  height             Int?
+  metrics            String? // JSON { views?, likes?, comments?, shares? }: a missing key = the platform did not report it
+  availability       String    @default("unknown") // available | unavailable | unknown: can the original file be fetched
+  availabilityReason String? // plain words when it is unavailable
+  outllyTargetId     String? // the PostTarget Outlly published this as
+  savedMediaId       String? // the original, once saved to Outlly
+  savedFiles         String? // JSON string[]: every saved original in the post's order (a carousel has several; savedMediaId is the first)
+  importedAt         DateTime  @default(now())
+  seenAt             DateTime  @default(now()) // the last sync that saw it on the platform
+  updatedAt          DateTime  @updatedAt
+
+  socialAccount SocialAccount?    @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+  outllyTarget  PostTarget?       @relation(fields: [outllyTargetId], references: [id], onDelete: SetNull)
+  savedMedia    Media?            @relation(fields: [savedMediaId], references: [id], onDelete: SetNull)
+  downloads     ContentDownload[]
+  republishes   RepublishLink[]
+
+  @@unique([socialAccountId, platformPostId])
+  @@index([ownerId, publishedAt])
+  @@index([ownerId, platform, platformPostId])
+  @@index([outllyTargetId])
+}
+
+/// R1495: the Content Vault import of one connected account: where its paging stopped and how the last run went.
+model LibrarySync {
+  id            String    @id @default(cuid())
+  accountId     String    @unique
+  ownerId       String
+  status        String    @default("idle") // idle | queued | running | cooldown | done | failed
+  phase         String    @default("backfill") // backfill (the whole history, once) | head (new posts since the last run)
+  cursor        String? // the platform's next-page token where this phase stopped
+  backfillDone  Boolean   @default(false)
+  imported      Int       @default(0) // posts added or refreshed by the current or last run
+  pages         Int       @default(0) // pages read by the current or last run
+  total         Int? // how many posts the platform says the account has, when it says
+  attempts      Int       @default(0) // retries of the current run after a passing failure
+  lastError     String? // a short code (RATE_LIMITED, AUTH_EXPIRED, ...), never a token or a body
+  cooldownUntil DateTime?
+  startedAt     DateTime?
+  heartbeatAt   DateTime?
+  lastSuccessAt DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  account SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([status, heartbeatAt])
+}
+
+/// R1495: each download, or save of an original, from the Content Vault, for the item's history.
+model ContentDownload {
+  id             String    @id @default(cuid())
+  ownerId        String
+  actorId        String? // who asked (in a team, not always the owner)
+  postId         String?
+  externalPostId String?
+  mediaId        String?
+  kind           String // original | save_original | caption
+  status         String // ok | unavailable | failed
+  reason         String? // plain words when it did not work
+  rights         Boolean   @default(false) // the person confirmed they own or may reuse it
+  bytes          BigInt?
+  createdAt      DateTime  @default(now())
+
+  post         Post?         @relation(fields: [postId], references: [id], onDelete: SetNull)
+  externalPost ExternalPost? @relation(fields: [externalPostId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, createdAt])
+  @@index([postId])
+  @@index([externalPostId])
+  @@index([mediaId])
+}
+
+/// R1495: a republish from the Content Vault: what it came from and the draft it made (the composer takes it from there).
+model RepublishLink {
+  id               String   @id @default(cuid())
+  ownerId          String
+  actorId          String?
+  sourcePostId     String?
+  sourceExternalId String?
+  sourceMediaId    String?
+  newPostId        String   @unique
+  accountIds       String // JSON string[]: the destination accounts picked for newPost
+  duplicateAck     Boolean  @default(false) // a duplicate warning was shown and the person went on
+  rights           Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  sourcePost     Post?         @relation("RepublishSource", fields: [sourcePostId], references: [id], onDelete: SetNull)
+  sourceExternal ExternalPost? @relation(fields: [sourceExternalId], references: [id], onDelete: SetNull)
+  newPost        Post          @relation("RepublishCopy", fields: [newPostId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@index([sourcePostId])
+  @@index([sourceExternalId])
+  @@index([sourceMediaId])
 }
 
 /// R1233: the owner's own content categories (pillars). Never invented by the engine: user-made or suggested.
