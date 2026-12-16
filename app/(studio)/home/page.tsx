@@ -116,7 +116,7 @@ const pitchReady = (onboarding: { finished: boolean } | null, published: number)
 type Setup = { hidden: boolean; deviceOpen: boolean | null };
 
 /** Perf: the dashboard numbers, streamed after the first cards. Out of time or failed: the classic cards, as before. */
-async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode> }) {
+async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; focus: { platform: string; username: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode> }) {
   const { d, ms } = await p.data;
   if (!d) {
     try {
@@ -128,7 +128,8 @@ async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; f
   return (
     <>
       <meta name="x-timing" content={timingContent({ pulse: ms })} />
-      <PulseHome initial={d} firstName={p.firstName} canSwitch={p.canSwitch} nextPost={p.nextPost} emptyArt={<PeepSpot name="numbers" height={88} />} />
+      {/* R1494: a new pick (or none) starts the dashboard over, so a range loaded under the old one never shows. */}
+      <PulseHome key={p.focus ? `${p.focus.platform}:${p.focus.username}` : "all"} initial={d} firstName={p.firstName} canSwitch={p.canSwitch} nextPost={p.nextPost} focus={p.focus} emptyArt={<PeepSpot name="numbers" height={88} />} />
       <HomeContentMark nonce={p.nonce} />
     </>
   );
@@ -176,7 +177,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
         ))}
       </div>
       <Suspense fallback={<PulseSkeleton firstName={firstName} nextPost={nextPost} />}>
-        <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} nonce={nonce} fallback={classic} />
+        <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} focus={scope.active ? { platform: scope.active.platform, username: scope.active.username } : null} nonce={nonce} fallback={classic} />
       </Suspense>
       {intel && <div className="mt-4"><IntelligencePulseCard p={intel} /></div>}
       {/* 1114: may open from the background preload; brings itself up to date when that copy is 90 s old. */}

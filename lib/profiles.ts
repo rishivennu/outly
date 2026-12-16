@@ -10,6 +10,7 @@ import { isPracticeAccount } from "./social/registry";
 import { inScope, pickAccount, postAccountWhere, postInScope, profileOnline, type Scope } from "./profiles-core";
 import { baseScopeOf } from "./workspaces-core";
 import { apiPrincipal } from "./api-principal";
+import { viewingNow } from "./view-as-guard";
 
 /**
  * Pro Multi-Account Manager (1037). A "profile" is one connected account. The one picked on Home lives in
@@ -60,6 +61,11 @@ export const listProfiles = cache(async (ownerId: string, scope: Scope): Promise
 /** The picked profile, if it is still one this person may see. Null = all profiles. */
 export async function activeProfile(user: Pick<SessionUser, "id" | "scope">, list?: ProfileView[]) {
   if (apiPrincipal()) return null; // R1424: an API call has no picked profile
+  // R1494: while an admin views as a creator, the pick in this browser is the admin's own, not the creator's. The
+  // switcher already ignores it there (app/(studio)/layout.tsx), so the numbers and lists do too: View as shows the
+  // creator's whole studio. Without this, an admin viewing their own creator account saw one account's numbers
+  // under "All platforms". Same signal as the View as write guard; false at once when nobody is viewing.
+  if (await viewingNow()) return null;
   const id = (await cookies()).get(ACCT_COOKIE)?.value;
   if (!id) return null;
   const all = list ?? (await listProfiles(user.id, user.scope));

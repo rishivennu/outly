@@ -1,7 +1,10 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { cachedApi, peekCached } from "@/lib/client/api";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { api, cachedApi, peekCached } from "@/lib/client/api";
+import { fmtHandle } from "@/lib/handle";
+import { useToast } from "@/components/shared/Toast";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { cn } from "@/lib/utils";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
@@ -79,7 +82,22 @@ function KpiCard({ k, i }: { k: Kpi; i: number }) {
 
 const rangeUrl = (r: number) => `/api/dashboard?days=${r}`;
 
-export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = null }: { initial: Pulse; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; emptyArt?: ReactNode }) {
+/** R1494: the one account picked in Classic Home's profile switcher, when there is one. Home's numbers cover only it. */
+export type PulseFocus = { platform: string; username: string };
+
+export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = null, focus = null }: { initial: Pulse; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; emptyArt?: ReactNode; focus?: PulseFocus | null }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [switching, startSwitch] = useTransition();
+  // R1494: the pick is made on Classic Home and holds across pages, so this view says so and can undo it in place.
+  const showAll = async () => {
+    try {
+      await api("/api/profiles/active", { method: "POST", json: { id: null } });
+      startSwitch(() => router.refresh());
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Couldn't switch to all accounts.", "error");
+    }
+  };
   // 1114: the range and platform tab you left Home on come back with you from another tab. A kept range shows at
   // once when its numbers are still remembered from this visit's session, else it loads like a click on it.
   const kept = useTabMemory<{ range: PulseRange; tab: string }>("home:pulse", (v) => {
@@ -130,7 +148,9 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const tabs = ["all", ...p.platforms];
+  // R1494: one picked account is one platform, so its own tab would repeat the first one.
+  const tabs = focus ? ["all"] : ["all", ...p.platforms];
+  const allLabel = focus ? fmtHandle(focus.username) : "All platforms";
   const key = tabs.includes(tab) ? tab : "all";
   const c = p.cur[key];
   const v = p.prev[key];
@@ -195,7 +215,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
     void pickRange(RANGES[to]);
     (e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[to])?.focus();
   };
-  const scopeLabel = key === "all" ? "All platforms" : pname(key);
+  const scopeLabel = key === "all" ? allLabel : pname(key);
 
   return (
     <div ref={root} data-enter-root className="page-frame pb-16 pt-6 lg:pt-8">
@@ -204,6 +224,17 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
           <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground sm:mt-1">
             <span className="pulse-status"><span className="pulse-status-dot" aria-hidden="true" />{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span>
+            {focus && (
+              <span className="inline-flex flex-wrap items-center gap-x-2">
+                <span>
+                  Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>
+                  <span className="sr-only"> on {pname(focus.platform)}</span>
+                </span>
+                <button type="button" onClick={() => void showAll()} disabled={switching} className="inline-flex min-h-[36px] touch:min-h-11 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-4 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                  {switching ? "Showing all..." : "Show all accounts"}
+                </button>
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -222,8 +253,8 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
         <div ref={tabsS.box} role="tablist" aria-label="Platform" onKeyDown={onTabKey} className="edge-fade relative -mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tabs.map((t) => (
             <button key={t} type="button" role="tab" id={`pt-${t}`} aria-selected={t === key} aria-controls="pulse-panel" tabIndex={t === key ? 0 : -1} onClick={() => setTab(t)} className={cn("relative flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl px-3.5 text-[14px] font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", t === key ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
-              {t !== "all" && <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: pcolor(t) }} />}
-              {t === "all" ? "All platforms" : pname(t)}
+              {(t !== "all" || focus) && <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: pcolor(t === "all" && focus ? focus.platform : t) }} />}
+              {t === "all" ? allLabel : pname(t)}
             </button>
           ))}
           <span ref={tabsS.bar} aria-hidden="true" className="pulse-underline" />
@@ -310,7 +341,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
           </section>
         </div>
 
-        {split.length > 0 && (
+        {split.length > 0 && !focus && (
           <section aria-label="By platform" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4">
             {split.map((s) => {
               const share = Math.round((s.views / splitAll) * 100);
