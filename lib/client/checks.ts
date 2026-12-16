@@ -1,5 +1,6 @@
 import { charactersOver, countNote, FIRST_COMMENT_LIMIT, firstCommentLabel, PLATFORM_META, platformLength, supportsFirstComment, type Platform } from "@/lib/domain";
 import { TG_CAPTION_MAX } from "@/lib/social/telegram-text";
+import { hasAngleBrackets } from "@/lib/social/youtube-text";
 import { optionProblems } from "@/lib/target-options";
 import { supportsThread, threadIssues, threadRest } from "@/lib/thread-parts";
 
@@ -76,12 +77,15 @@ export function checksFor(p: Platform, d: Draft, media: { duration?: number | nu
   if (p === "youtube" && !d.title.trim()) out.push({ level: "error", text: "Add a title. Shorts need one to be found.", field: "title" });
   // LinkedIn also sends the title (up to 200), so its limit is checked the same way.
   if (meta.titleLimit && d.title.length > meta.titleLimit) out.push({ level: "error", text: `Title is ${charactersOver(d.title.length - meta.titleLimit)}.`, field: "title" });
+  // R1496: YouTube refuses < and >; the publisher swaps them, so this only says what will change.
+  if (p === "youtube" && hasAngleBrackets(d.title)) out.push({ level: "warning", text: "YouTube doesn't take < or > in a title, so Outlly sends them as ‹ ›.", field: "title" });
   if (p !== "youtube" && !d.caption.trim()) out.push({ level: "error", text: p === "x" ? "Write something for the post." : "Add a caption.", field: "body" });
   // R1425: X counts the way it bills the 280 (links 23, emoji and CJK 2), so the gate matches what X accepts.
   const full = composedCopy(p, d);
   const used = platformLength(p, full);
   const lim = mediaCaptionLimit(p);
   if (used > lim) out.push({ level: "error", text: `${charactersOver(used - lim)} ${meta.name}'s limit.${countNote(p, full)}`, field: "body" });
+  if (p === "youtube" && hasAngleBrackets(full)) out.push({ level: "warning", text: "YouTube doesn't take < or > in a description, so Outlly sends them as ‹ ›.", field: "body" });
   const cap = HASHTAG_CAP[p];
   const tags = cap && meta.hashtagStyle !== "none" ? countHashtags(d.hashtags) + countHashtags(p === "youtube" ? d.description : d.caption) : 0;
   if (cap && tags > cap.max) out.push({ level: cap.level, text: `${cap.text} This has ${tags}.`, field: "hashtags" });

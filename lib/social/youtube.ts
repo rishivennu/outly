@@ -3,6 +3,7 @@ import { creds } from "./keys";
 import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 import { readOptions, type YtVisibility } from "../target-options";
+import { youtubeDescription, youtubeTitle } from "./youtube-text";
 
 export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string }
 
@@ -110,8 +111,9 @@ export class YouTubePublisher implements SocialPublisher {
       if (done) return done;
     }
     const media = mainMedia(ctx);
-    const title = (ctx.content.title ?? "Untitled").slice(0, 100);
-    const description = [ctx.content.description, ctx.content.hashtags].filter(Boolean).join("\n\n");
+    // R1496: YouTube refuses "<" and ">" (a pasted "> quote" failed a real Short), so they go as ‹ ›.
+    const title = youtubeTitle(ctx.content.title);
+    const description = youtubeDescription(ctx.content.description, ctx.content.hashtags);
     // R1438: the creator's choices for this destination. With none stored the request is the one it always was.
     const o = readOptions("youtube", ctx.options);
     const init = await fetch(`https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status${o.notifySubscribers ? "" : "&notifySubscribers=false"}`, {
