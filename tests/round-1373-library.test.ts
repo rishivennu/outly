@@ -481,7 +481,9 @@ describe("R1373 the library on screen", () => {
   });
 
   test("the library is reachable from Content, the command palette and Create", () => {
-    expect(read("components/content/ContentLibrary.tsx")).toContain('<Link href="/content/library" data-library-link');
+    // R1497: the Content tabs under each Content heading replaced the small link under the Content header.
+    expect(read("components/content/ContentLibrary.tsx")).toContain("<ContentHeader ");
+    expect(read("lib/content-tabs.ts")).toContain('{ id: "library", label: "Media Library", href: "/content/library" }');
     expect(read("components/shell/CommandPalette.tsx")).toContain('{ id: "media-library", group: "Go to", label: "Media library", keywords: "files uploads videos photos reuse shared", href: "/content/library" }');
     expect(read("components/create/CreateWorkspace.tsx")).toContain('<Link href="/content/library" data-library-pick');
   });

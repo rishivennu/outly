@@ -30,7 +30,7 @@ const Head = ({ wide = false }: { wide?: boolean }) => (
 );
 
 /** The page outline each studio route draws while its data loads (block for block, roughly where it lands). */
-function Shape({ shape }: { shape: SkeletonShape }) {
+function Shape({ shape, tabs, longTitle }: { shape: SkeletonShape; tabs?: React.ReactNode; longTitle?: boolean }) {
   switch (shape) {
     case "overview":
       return (
@@ -77,10 +77,29 @@ function Shape({ shape }: { shape: SkeletonShape }) {
       );
     case "grid":
       // The Content page opens on a centred full-bleed band (ContentLibrary header), so the outline does too (1104).
+      // R1497: with the Content tabs (drawn still, under the heading bar) the bar holds its place while a tab loads.
       return (
         <>
           <div className="frame-bleed -mt-8 flex flex-col items-center pt-10 lg:-mt-14 lg:pt-16 [&>div]:flex [&>div]:w-full [&>div]:flex-col [&>div]:items-center">
-            <Head wide />
+            {tabs ? (
+              <>
+                {/* The eyebrow's 18px line and the title's line box (st-title 28/30/34px at 1.08), so the bar lands where the page's does. */}
+                <div>
+                  <div className="flex h-[18px] items-center">
+                    <Bar className="h-3 w-24" />
+                  </div>
+                  <Bar className="mt-3 h-[30px] w-[34rem] max-w-[80%] rounded-xl md:h-8 lg:h-[37px]" />
+                  {/* longTitle: the page's title takes two lines on a phone (Media Library, Content Vault). */}
+                  {longTitle && <Bar className="mt-1.5 h-6 w-[20rem] max-w-[60%] rounded-xl sm:hidden" />}
+                </div>
+                {tabs}
+                <div>
+                  <Bar className="mt-4 h-4 w-[26rem] max-w-[90%]" />
+                </div>
+              </>
+            ) : (
+              <Head wide />
+            )}
           </div>
           <div className="mt-8 flex flex-wrap gap-2">{[0, 1, 2, 3].map((i) => <Bar key={i} className="h-11 w-24 rounded-full" />)}</div>
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <Panel key={i} className="h-60" />)}</div>
@@ -166,7 +185,7 @@ function Shape({ shape }: { shape: SkeletonShape }) {
  * swaps straight in without a flash, and the route stage settles the real blocks over it when they arrive.
  * Only a slow load (over 1.2 s) adds the old cheerful line, in a small pill at the top.
  */
-export function RouteSkeleton({ shape, label, lines = [], frame = "page-frame pb-16 pt-8 lg:pt-14" }: { shape: SkeletonShape; label: string; lines?: string[]; frame?: string }) {
+export function RouteSkeleton({ shape, label, lines = [], frame = "page-frame pb-16 pt-8 lg:pt-14", tabs, longTitle }: { shape: SkeletonShape; label: string; lines?: string[]; frame?: string; tabs?: React.ReactNode; longTitle?: boolean }) {
   const [slow, setSlow] = useState(false);
   const [n, setN] = useState(0);
   // 1079: a loader still up after 12 s has almost always lost its request (a dropped connection, a deploy
@@ -204,7 +223,7 @@ export function RouteSkeleton({ shape, label, lines = [], frame = "page-frame pb
         </p>
       )}
       <div aria-hidden="true">
-        <Shape shape={shape} />
+        <Shape shape={shape} tabs={tabs} longTitle={longTitle} />
       </div>
     </div>
   );

@@ -435,7 +435,9 @@ describe("R1447 wiring", () => {
     expect(card).toContain("{recycling && (");
     expect(card).toContain("<RepeatSheet");
     expect(read("app/(studio)/content/repeats/page.tsx")).toContain('if (!(await featureOn("recycling"))) notFound();');
-    expect(read("components/content/ContentLibrary.tsx")).toContain('href="/content/repeats"');
+    // R1497: Repeats is a Content tab while the switch is on (it was a link under the Content header).
+    expect(read("lib/content-tabs.ts")).toContain('{ id: "repeats", label: "Repeats", href: "/content/repeats" }');
+    expect(read("components/content/ContentTabs.tsx")).toContain("const tabs = contentTabs(recycling);");
   });
   test("both schemas carry the tables", () => {
     for (const f of ["prisma/schema.prisma", "prisma/schema.template.prisma"]) {

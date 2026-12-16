@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, FileText, Film, ImageIcon, Plus, Search, Trash2 } from "lucide-react";
+import { FileText, Film, ImageIcon, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
 import { useUser } from "@/components/shell/UserContext";
 import { useFeatures } from "@/components/shell/Features";
+import { ContentHeader } from "@/components/content/ContentTabs";
 import { api, ApiError } from "@/lib/client/api";
 import { fileLine, MEDIA_KINDS, MEDIA_Q_MAX, useInPostHref, usesLine, type LibraryFile, type LibraryView, type MediaKind } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
@@ -131,17 +132,17 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
   if (blocked || !view)
     return (
       <div className="page-frame pb-16 pt-8 lg:pt-14">
-        <p className="eyebrow mb-3">Media library</p>
-        <h1 className="display st-title max-w-3xl">Not on this plan yet.</h1>
-        <p className="mt-3 max-w-2xl text-muted-foreground">{blocked ?? "The library didn't load. Refresh the page to try again."}</p>
-        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">You can still upload in Create and use the files on your own posts.</p>
-        <div className="mt-6">
-          <Button asChild variant="lime">
-            <Link href="/create">
-              <Plus className="h-4 w-4" aria-hidden="true" /> New post
-            </Link>
-          </Button>
-        </div>
+        <ContentHeader eyebrow="Media library" title="Not on this plan yet.">
+          <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">{blocked ?? "The library didn't load. Refresh the page to try again."}</p>
+          <p className="relative mx-auto mt-2 max-w-2xl px-4 text-sm text-muted-foreground">You can still upload in Create and use the files on your own posts.</p>
+          <div className="relative mt-6 flex justify-center">
+            <Button asChild variant="lime">
+              <Link href="/create">
+                <Plus className="h-4 w-4" aria-hidden="true" /> New post
+              </Link>
+            </Button>
+          </div>
+        </ContentHeader>
       </div>
     );
 
@@ -150,20 +151,18 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
 
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
-      <Link href="/content" className={cn("mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-full pr-3 text-sm text-muted-foreground hover:text-foreground", FOCUS)}>
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Content
-      </Link>
-      <p className="eyebrow mb-3">Media library</p>
-      <h1 className="display st-title max-w-3xl">Every file, ready to use again.</h1>
-      <p className="mt-3 max-w-2xl text-muted-foreground">
-        Everything you upload in Create. Pick one to reuse it in a new post.
-        {view.shared ? " Shared with your team." : ""}
-      </p>
-      {view.active && (
-        <p data-library-workspace className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          You are in {view.active.name}: these are its files and the ones shared with every workspace. New uploads made here are filed under {view.active.name}.
+      {/* R1497: the Content tabs under the heading replace the back link. */}
+      <ContentHeader eyebrow="Media library" title="Every file, ready to use again.">
+        <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">
+          Everything you upload in Create. Pick one to reuse it in a new post.
+          {view.shared ? " Shared with your team." : ""}
         </p>
-      )}
+        {view.active && (
+          <p data-library-workspace className="relative mx-auto mt-2 max-w-2xl px-4 text-sm text-muted-foreground">
+            You are in {view.active.name}: these are its files and the ones shared with every workspace. New uploads made here are filed under {view.active.name}.
+          </p>
+        )}
+      </ContentHeader>
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 basis-64">

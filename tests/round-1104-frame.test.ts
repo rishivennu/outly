@@ -57,7 +57,9 @@ describe("1104 the frame", () => {
     expect(src("components/settings/SettingsShell.tsx")).toContain("grid max-w-6xl gap-6");
   });
   test("the Content header bleeds to the frame edge with the shared gutter", () => {
-    expect(src("components/content/ContentLibrary.tsx")).toContain('"frame-bleed relative -mt-8 overflow-hidden pt-10 text-center lg:-mt-14 lg:pt-16"');
+    // R1497: one band for every Content tab (Posts, Media Library, Content Vault, Repeats), in ContentTabs.tsx.
+    expect(src("components/content/ContentTabs.tsx")).toContain('"frame-bleed relative -mt-8 overflow-hidden pt-10 text-center lg:-mt-14 lg:pt-16"');
+    for (const p of ["components/content/ContentLibrary.tsx", "components/content/MediaLibrary.tsx", "components/content/vault/ContentVault.tsx", "components/recycle/RepeatsView.tsx"]) expect(src(p), p).toContain("<ContentHeader ");
   });
   test("loaders match the page they stand in for, so nothing jumps when it lands", () => {
     expect(src("components/shared/RouteSkeleton.tsx")).toContain('frame = "page-frame pb-16 pt-8 lg:pt-14"');

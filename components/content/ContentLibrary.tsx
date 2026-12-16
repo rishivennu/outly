@@ -12,7 +12,7 @@ import { CardWall } from "@/components/shared/CardWall";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { fmt, useUser } from "@/components/shell/UserContext";
-import { useFeatures } from "@/components/shell/Features";
+import { ContentHeader } from "@/components/content/ContentTabs";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { ReelAnalytics } from "@/components/content/ReelAnalytics";
 import { DeviceDrafts } from "@/components/create/DeviceDrafts";
@@ -120,7 +120,6 @@ export function ContentLibrary({
     setViews((v) => ({ ...v, ...initialViews }));
   }, [initial, initialViews]);
   const [open, setOpen] = useState<PostView | null>(null);
-  const { recycling } = useFeatures();
   // 1088: a post that is live somewhere opens its analytics first; "Details and actions" leads on to the sheet.
   // R1488: Details & Actions stacks over Post Performance (which stays open, numbers kept) and gets its account names.
   const [stats, setStats] = useState<PostView | null>(null);
@@ -347,41 +346,23 @@ export function ContentLibrary({
 
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
-      <header className="frame-bleed relative -mt-8 overflow-hidden pt-10 text-center lg:-mt-14 lg:pt-16">
-        <div className="pointer-events-none absolute left-1/2 top-[-140px] h-[320px] w-[min(900px,90%)] -translate-x-1/2 rounded-full bg-accent/25 blur-[90px] dark:bg-accent/30" aria-hidden="true" />
-        <p className="eyebrow relative mb-3">Content</p>
-        <h1 className="display st-title fade-title relative tracking-[-0.045em]">Everything you&apos;ve made.</h1>
-        <p data-content-where className="relative mx-auto mt-3 max-w-md px-4 text-sm text-muted-foreground">
+      {/* R1497: Posts, Media Library and Content Vault as tabs under the heading (they were two small links down here). */}
+      <ContentHeader eyebrow="Content" title="Everything you've made.">
+        <p data-content-where className="relative mx-auto mt-4 max-w-md px-4 text-sm text-muted-foreground">
           Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.
         </p>
-        <p className="glass relative mt-4 inline-flex rounded-full px-4 py-1.5 text-sm text-muted-foreground">
+        <p className="glass relative mt-3 inline-flex rounded-full px-4 py-1.5 text-sm text-muted-foreground">
           {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
         </p>
         {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} className="mt-4 hidden sm:flex" height={330} />}
-        <div className={cn("relative flex justify-center", posts.length >= 4 ? "mt-8 sm:-mt-10" : "mt-8")}>
+        <div className={cn("relative flex justify-center", posts.length >= 4 ? "mt-6 sm:-mt-10" : "mt-6")}>
           <Button asChild variant="lime" size="lg">
             <Link href="/create">
               <Plus className="h-5 w-5" /> Make something new
             </Link>
           </Button>
         </div>
-        {/* R1373: every uploaded file, to reuse without a second upload. */}
-        <p className="relative mt-4 text-sm">
-          <Link href="/content/library" data-library-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            Open the media library
-          </Link>
-          {/* R1495: every post in one place, imported history included, to download or republish. */}
-          <Link href="/content/vault" data-vault-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            Content Vault
-          </Link>
-          {recycling && (
-            // R1447: the studio's repeats (automatic reposting), while that switch is on.
-            <Link href="/content/repeats" data-repeats-link className="inline-flex min-h-11 items-center rounded-full px-3 font-medium text-foreground underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              Repeats
-            </Link>
-          )}
-        </p>
-      </header>
+      </ContentHeader>
 
       <div role="tablist" aria-label="Filter by status" className="scrollbar-none -mx-1 mt-8 flex gap-2 overflow-x-auto px-1 pb-1">
         {FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (

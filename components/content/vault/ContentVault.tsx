@@ -1,12 +1,15 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, Repeat2, Search } from "lucide-react";
+import { Download, Repeat2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
-import { fmt, useUser } from "@/components/shell/UserContext";
+import { fmt, useUser, useUserKey } from "@/components/shell/UserContext";
+import { ContentHeader } from "@/components/content/ContentTabs";
 import { api, ApiError } from "@/lib/client/api";
+import { tabKey, writeTab } from "@/lib/client/tab-state";
+import { VAULT_VIEW } from "@/lib/content-tabs";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn, compact } from "@/lib/utils";
 import { VAULT_FILTERS, VAULT_Q_MAX, VAULT_SORTS, type SyncView, type VaultFilter, type VaultItem, type VaultSort } from "@/lib/vault/core";
@@ -62,6 +65,12 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
     const s = p.toString();
     window.history.replaceState(window.history.state, "", s ? `/content/vault?${s}` : "/content/vault");
   }, [key, open]);
+  // R1497: and the Content Vault tab reopens it (the filters and accounts, never the open item) for half an hour.
+  const who = useUserKey();
+  useEffect(() => {
+    const mem = tabKey(who, VAULT_VIEW);
+    if (mem) writeTab(mem, key);
+  }, [key, who]);
 
   const read = useCallback(
     async (quiet = false) => {
@@ -127,12 +136,10 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
 
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
-      <Link href="/content" className={cn("mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-full pr-3 text-sm text-muted-foreground hover:text-foreground", FOCUS)}>
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Content
-      </Link>
-      <p className="eyebrow mb-3">Content Vault</p>
-      <h1 className="display st-title max-w-3xl">Everything you posted, in one place.</h1>
-      <p className="mt-3 max-w-2xl text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>
+      {/* R1497: the Content tabs under the heading replace the back link. */}
+      <ContentHeader eyebrow="Content Vault" title="Everything you posted, in one place.">
+        <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>
+      </ContentHeader>
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />

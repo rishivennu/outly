@@ -10,6 +10,7 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { fmt, useUser } from "@/components/shell/UserContext";
 import { CARD } from "@/components/agent/bits";
+import { ContentHeader } from "@/components/content/ContentTabs";
 import { api, ApiError } from "@/lib/client/api";
 import type { Platform } from "@/lib/domain";
 import { ruleLine } from "@/lib/recycle/core";
@@ -42,14 +43,13 @@ export function RepeatsView({ initial, canManage }: { initial: RepeatRow[]; canM
   }
 
   return (
-    <div className="page-frame pb-20">
-      <header className="mt-6">
-        <p className="eyebrow mb-3">Content</p>
-        <h1 className="display st-title">Repeats</h1>
-        <p className="mt-2 max-w-[62ch] text-[14px] text-muted-foreground">
+    <div className="page-frame pb-20 pt-8 lg:pt-14">
+      {/* R1497: a Content tab while its switch is on, so it opens on the same band and tabs as the others. */}
+      <ContentHeader eyebrow="Content" title="Repeats">
+        <p className="relative mx-auto mt-4 max-w-[62ch] px-4 text-[14px] text-muted-foreground">
           Posts that go out again on their own. Each repeat is a copy booked into your next free queue time, so you can edit or cancel it in the Calendar before it goes.
         </p>
-      </header>
+      </ContentHeader>
 
       <section className={cn(CARD, "mt-6")} aria-labelledby="rp-list">
         <h2 id="rp-list" className="sr-only">Your repeats</h2>
