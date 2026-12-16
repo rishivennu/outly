@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/field";
 import { Sheet } from "@/components/shared/Sheet";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DateTimePicker, defaultSchedule } from "@/components/shared/DateTimePicker";
+import { openingMode } from "@/lib/calendar/booking";
 import { NextSlotButton, pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotButton";
 import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
@@ -208,7 +209,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   // R1425: one key for a new text draft, sent with every save until the server gives it an id.
   const draftKey = useRef(`k_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`);
 
-  const [mode, setMode] = useState<"now" | "schedule">(initialPost?.status === "scheduled" ? "schedule" : "now");
+  // R1499: a draft with a saved time ahead opens on Schedule at that time (lib/calendar/booking.ts).
+  const [mode, setMode] = useState<"now" | "schedule">(() => openingMode(initialPost));
   const [when, setWhen] = useState<Date>(() => (initialPost?.scheduledAt ? new Date(initialPost.scheduledAt) : defaultSchedule(tz)));
   // R1431: the time Next queue slot handed over; while `when` still matches it, the launch asks the server to queue it.
   const [queuePick, setQueuePick] = useState<number | null>(null);

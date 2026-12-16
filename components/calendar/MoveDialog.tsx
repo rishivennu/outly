@@ -1,11 +1,13 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { DateTimePicker, defaultSchedule } from "@/components/shared/DateTimePicker";
 import { fmt, tzShort, useUser } from "@/components/shell/UserContext";
 import { api, ApiError } from "@/lib/client/api";
+import { scheduleBody, timeAction } from "@/lib/calendar/booking";
+import { newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import type { PostView } from "@/lib/services";
 
 type Issue = { code: string; message: string; platform?: string };
@@ -16,20 +18,24 @@ type MovePost = Pick<PostView, "id" | "title" | "hook" | "status" | "scheduledAt
 const WHEN: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
 
 /** What the server said no to, in its own words (409 schedule_conflict, 422 platform_limit, anything else). */
-export function moveError(e: unknown): { message: string; conflicts: Conflict[] } {
+export function moveError(e: unknown, verb = "move"): { message: string; conflicts: Conflict[] } {
   if (e instanceof ApiError) {
     const conflicts = e.code === "schedule_conflict" && Array.isArray(e.data?.conflicts) ? (e.data.conflicts as Conflict[]) : [];
     return { message: e.message, conflicts };
   }
-  return { message: "Couldn't move it. Check your connection and try again.", conflicts: [] };
+  return { message: `Couldn't ${verb} it. Check your connection and try again.`, conflicts: [] };
 }
 
 /**
  * P2: pick a time, let the server check it (GET /api/posts/[id]/check), confirm with anything it found, then save.
  * Used by the calendar's Move (and drag and drop, which opens straight on the check) and by PostSheet's Reschedule.
+ * R1499: for a draft, saving books it (the launch route, the same checks as Schedule in the composer), so it is
+ * scheduled and goes out at that time. Saving only the time, which keeps it a draft, is the second choice, and the
+ * only one for an editor, who can't book posts.
  */
 export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false }: { post: MovePost; initial: Date; onSaved: (p: PostView) => void; onCancel: () => void; checkFirst?: boolean }) {
-  const { timezone: tz } = useUser();
+  const { timezone: tz, workspace } = useUser();
+  const action = timeAction(post.status, workspace?.role);
   const [when, setWhen] = useState(initial);
   const [step, setStep] = useState<"pick" | "confirm">("pick");
   const [busy, setBusy] = useState(false);
@@ -63,16 +69,30 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const save = async () => {
+  /** One key per time picked: a retry after a lost answer gets the first booking back instead of a second one. */
+  const bookKey = useRef<{ at: number; key: string } | null>(null);
+  const [saving, setSaving] = useState<"book" | "time" | null>(null);
+  const [tried, setTried] = useState<"book" | "time">("book");
+  const save = async (book: boolean) => {
     setBusy(true);
+    setSaving(book ? "book" : "time");
+    setTried(book ? "book" : "time");
     setFailed(null);
     try {
-      const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString() } });
-      onSaved(r.post);
+      if (book) {
+        if (bookKey.current?.at !== +when) bookKey.current = { at: +when, key: newIdempotencyKey() };
+        const r = await api<{ post: PostView }>(`/api/posts/${post.id}/launch`, { method: "POST", json: scheduleBody(when), headers: { "idempotency-key": bookKey.current.key } });
+        bookKey.current = null;
+        onSaved(r.post);
+      } else {
+        const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString() } });
+        onSaved(r.post);
+      }
     } catch (e) {
-      setFailed(moveError(e));
+      setFailed(moveError(e, book ? "schedule" : action === "move" ? "move" : "save"));
     } finally {
       setBusy(false);
+      setSaving(null);
     }
   };
 
@@ -100,7 +120,7 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
             <p className="mt-1 text-base font-semibold tabular-nums">
               To {fmt(when, tz, WHEN)} <span className="text-sm font-medium text-muted-foreground">{tzShort(tz)}</span>
             </p>
-            {post.status === "draft" && <p className="mt-2 text-xs text-muted-foreground">It stays a draft with this time. Launch it from Edit to book it.</p>}
+            {action === "save_time" && <p className="mt-2 text-xs text-muted-foreground">Editors can&rsquo;t book posts, so this saves the time with the draft. The owner or a manager schedules it.</p>}
           </div>
           {busy && !check && !note && <p className="text-sm text-muted-foreground" aria-live="polite">Checking the time with your other posts and each platform&rsquo;s rules…</p>}
           {check?.ok && !failed && <p className="text-sm text-muted-foreground">No clashes and nothing against the platform rules.</p>}
@@ -108,7 +128,7 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
           {(blocking || failed) && (
             <div role="alert" className="space-y-2 rounded-2xl bg-warning/10 p-4 text-sm hairline">
               <p className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" /> {failed ? "It wasn't moved" : "This time won't work"}
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" /> {failed ? (action === "move" ? "It wasn't moved" : action === "schedule" && tried === "book" ? "It wasn't scheduled" : "The time wasn't saved") : "This time won't work"}
               </p>
               <ul className="space-y-1 text-foreground">
                 {failed ? <li>{failed.message}</li> : check!.issues.map((i, n) => <li key={n}>{i.message}</li>)}
@@ -125,14 +145,19 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
             </div>
           )}
           <div className="grid grid-cols-1 gap-2">
-            <Button variant="lime" onClick={save} disabled={busy || blocking}>
-              {busy && check ? "Saving…" : post.status === "draft" ? "Save this time" : "Move it"}
+            <Button variant="lime" onClick={() => save(action === "schedule")} disabled={busy || blocking}>
+              {action === "schedule" ? (saving === "book" ? "Scheduling…" : "Schedule it") : saving === "time" ? "Saving…" : action === "move" ? "Move it" : "Save this time"}
             </Button>
             <Button variant="subtle" onClick={() => setStep("pick")} disabled={busy}>
               Change the time
             </Button>
+            {action === "schedule" && (
+              <Button variant="ghost" onClick={() => save(false)} disabled={busy || blocking}>
+                {saving === "time" ? "Saving…" : "Only save the time (stays a draft)"}
+              </Button>
+            )}
             <Button variant="ghost" onClick={onCancel} disabled={busy}>
-              Keep it where it is
+              {post.status === "draft" ? "Cancel" : "Keep it where it is"}
             </Button>
           </div>
         </>
@@ -143,12 +168,13 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
 
 /** The calendar's own Move sheet. `at` set: a drop, so it opens on the check for that time. */
 export function MoveDialog({ post, at, onClose, onMoved }: { post: MovePost | null; at: Date | null; onClose: () => void; onMoved: (p: PostView) => void }) {
-  const { timezone: tz } = useUser();
+  const { timezone: tz, workspace } = useUser();
+  const verb = post && timeAction(post.status, workspace?.role) === "schedule" ? "Schedule" : "Move";
   const id = post?.id;
   const booked = post?.scheduledAt;
   const start = useMemo(() => (id ? (at ?? (booked ? new Date(booked) : defaultSchedule(tz))) : null), [id, at, booked, tz]);
   return (
-    <Sheet open={!!post} onOpenChange={(o) => !o && onClose()} title={post ? `Move \u201c${post.title ?? post.hook?.split("\n")[0] ?? "Untitled"}\u201d` : ""} description={`Times are in ${tzShort(tz)}.`}>
+    <Sheet open={!!post} onOpenChange={(o) => !o && onClose()} title={post ? `${verb} \u201c${post.title ?? post.hook?.split("\n")[0] ?? "Untitled"}\u201d` : ""} description={`Times are in ${tzShort(tz)}.`}>
       {post && start && <MovePanel key={`${post.id}:${+start}`} post={post} initial={start} checkFirst={!!at} onSaved={onMoved} onCancel={onClose} />}
     </Sheet>
   );

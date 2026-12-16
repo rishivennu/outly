@@ -25,6 +25,7 @@ import { LinkedInPagePanel } from "./LinkedInPagePanel";
 import { pageShareText } from "@/lib/social/linkedin-page";
 import { TagsControl } from "@/components/content/TagsControl";
 import { MovePanel } from "@/components/calendar/MoveDialog";
+import { timeAction, timeSavedLine, unbooked } from "@/lib/calendar/booking";
 import { displayStatus, type AttentionReason } from "@/lib/posts/attention";
 import { recoveryActions, type RecoveryAction } from "@/lib/posts/recovery";
 import { cn } from "@/lib/utils";
@@ -64,7 +65,7 @@ interface Props {
  * instead of the side panel; on Content it stacks over Post Performance. Every action and step is the one it was.
  */
 export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRestore, attention, accounts }: Props) {
-  const { timezone: tz } = useUser();
+  const { timezone: tz, workspace } = useUser();
   const toast = useToast();
   const later = useUndoDelete();
   const router = useRouter();
@@ -269,7 +270,9 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   if (liText) acts.push({ key: "lipage", label: "Post to company page", icon: Building2, onClick: () => { setError(null); setView("lipage"); } });
   if (editable) acts.push({ key: "edit", label: "Edit post", icon: PenLine, href: `/create?post=${post.id}` });
   if (needsHand) acts.push({ key: "fix", label: "Fix it", icon: Wrench, href: `/create?post=${post.id}` });
-  if (editable) acts.push({ key: "move", label: post.status === "scheduled" ? "Reschedule" : "Set a time", icon: CalendarClock, onClick: () => setView("reschedule") });
+  // R1499: on a draft this books it (MovePanel schedules it); an editor, who can't book, only sets a time.
+  const timeLabel = post.status === "scheduled" ? "Reschedule" : timeAction(post.status, workspace?.role) === "schedule" ? "Schedule" : "Set a time";
+  if (editable) acts.push({ key: "move", label: timeLabel, icon: CalendarClock, onClick: () => setView("reschedule") });
   if (post.status === "scheduled") acts.push({ key: "unschedule", label: "Cancel schedule", icon: CalendarX, onClick: () => setView("unschedule") });
   acts.push({ key: "duplicate", label: "Duplicate", icon: Copy, onClick: act("duplicate", duplicate), disabled: busy });
   if (post.targets.some((t) => isLive(t) && t.verifyState)) acts.push({ key: "check", label: "Check now", icon: RefreshCw, onClick: act("check", checkNow), disabled: busy });
@@ -311,6 +314,11 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
               {post.scheduledAt && post.status === "scheduled" && (
                 <p className="text-sm">
                   Goes live <span className="font-semibold">{fmt(post.scheduledAt, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                </p>
+              )}
+              {post.scheduledAt && unbooked(post) && (
+                <p className="text-sm">
+                  Not scheduled yet. Time saved: <span className="font-semibold">{fmt(post.scheduledAt, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                 </p>
               )}
               {post.publishedAt && <p className="text-sm text-muted-foreground">Went out {fmt(post.publishedAt, tz, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
@@ -461,9 +469,10 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
             initial={post.scheduledAt && +new Date(post.scheduledAt) > Date.now() + 60_000 ? new Date(post.scheduledAt) : defaultSchedule(tz)}
             onCancel={() => setView("detail")}
             onSaved={(np) => {
+              const before = post.status;
               onChange(np);
               setView("detail");
-              toast("It's on the calendar.");
+              toast(timeSavedLine(before, np, np.scheduledAt ? `${fmt(np.scheduledAt, tz, { weekday: "long", hour: "numeric", minute: "2-digit" })} ${tzShort(tz)}` : null));
             }}
           />
         </div>
@@ -696,7 +705,7 @@ function ErrorNote({ text }: { text: string }) {
 function Tip({ post, live }: { post: PostView; live: boolean }) {
   const t =
     post.status === "draft"
-      ? { text: "Setting a time saves it with the draft. It goes on the calendar once you launch it from Edit.", href: "/guides/plan-a-week-of-content" }
+      ? { text: "Schedule books it for the time you pick. Until then it's a draft and won't go out.", href: "/guides/plan-a-week-of-content" }
       : post.status === "scheduled"
         ? { text: "Reschedule moves it without touching the copy. Cancel schedule sends it back to your drafts with all its copy.", href: "/guides/plan-a-week-of-content" }
         : post.status === "failed" || post.status === "partial"

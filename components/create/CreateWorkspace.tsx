@@ -19,6 +19,7 @@ import { handoffBatch, takeHandoff, takeSharedFile, validateVideoFile } from "@/
 import { useRouter } from "next/navigation";
 import { BULK_MAX } from "@/lib/posts/bulk";
 import { keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
+import { openingMode } from "@/lib/calendar/booking";
 import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
@@ -289,7 +290,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const [deviceReady, setDeviceReady] = useState(!initialPost && !restoreLocal && !missingPostId);
 
   /* ---------------- launch ---------------- */
-  const [mode, setMode] = useState<"now" | "schedule">(initialPost?.status === "scheduled" ? "schedule" : "now");
+  // R1499: a draft with a saved time ahead opens on Schedule at that time, so Launch books it instead of sending it now.
+  const [mode, setMode] = useState<"now" | "schedule">(() => openingMode(initialPost));
   const [when, setWhen] = useState<Date>(() => (initialPost?.scheduledAt ? new Date(initialPost.scheduledAt) : defaultSchedule(tz)));
   // R1431: the time Next queue slot handed over; while `when` still matches it, the launch asks the server to queue it.
   const [queuePick, setQueuePick] = useState<number | null>(null);

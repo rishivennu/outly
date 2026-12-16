@@ -31,13 +31,13 @@ const MAP: Record<string, { label: string; dot: string; text: string }> = {
   stopped: { label: "Stopped", dot: "bg-muted-foreground", text: "text-muted-foreground" },
 };
 
-/** Status is always dot + word, never colour alone. */
-export function StatusBadge({ status, className }: { status: string; className?: string }) {
+/** Status is always dot + word, never colour alone. R1499: `label` says the same state more exactly ("Not scheduled" for a draft with a time). */
+export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
   const s = MAP[status] ?? { label: status, dot: "bg-muted-foreground", text: "text-muted-foreground" };
   return (
     <span className={cn("glass-strong inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium", s.text, className)}>
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", s.dot)} aria-hidden="true" />
-      {s.label}
+      {label ?? s.label}
     </span>
   );
 }

@@ -5,10 +5,11 @@ import { CalendarClock } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TextTile, postText } from "@/components/shared/TextTile";
-import { fmt, tzShort } from "@/components/shell/UserContext";
+import { fmt, tzShort, useUser } from "@/components/shell/UserContext";
 import { PLATFORM_META } from "@/lib/domain";
 import { DISPLAY_LABEL, type DisplayStatus } from "@/lib/posts/attention";
 import { placedAt } from "@/lib/calendar/range";
+import { timeAction, unbooked } from "@/lib/calendar/booking";
 import { cn } from "@/lib/utils";
 import type { CalendarPost } from "@/lib/calendar/load";
 
@@ -56,9 +57,13 @@ function Draggable({ post, dragging, onDragStart, onDragEnd, className, children
 
 function PostCardImpl(props: Props) {
   const { post: p, status, tz, variant, onOpen, onMove } = props;
+  const { workspace } = useUser();
   const when = placedAt(p);
   const time = when ? fmt(when, tz, { hour: "numeric", minute: "2-digit" }) : null;
-  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}`;
+  // R1499: a draft with a time sits on its day but won't go out; its badge says so instead of a bare "Draft".
+  const notBooked = status === "draft" && unbooked(p);
+  const badge = notBooked ? "Not scheduled" : undefined;
+  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${notBooked ? "Draft, not scheduled" : DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}`;
 
   if (variant === "chip")
     return (
@@ -106,7 +111,7 @@ function PostCardImpl(props: Props) {
               ) : (
                 <span className="text-xs font-semibold text-muted-foreground">No date yet</span>
               )}
-              <StatusBadge status={status} className="py-0.5" />
+              <StatusBadge status={status} label={badge} className="py-0.5" />
             </span>
             <span className="block truncate text-sm font-semibold">{titleOf(p)}</span>
             {caption && <span className="line-clamp-2 text-xs text-muted-foreground">{caption}</span>}
@@ -123,7 +128,7 @@ function PostCardImpl(props: Props) {
           <button
             type="button"
             onClick={() => onMove(p)}
-            aria-label={`Move ${titleOf(p)}`}
+            aria-label={`${{ move: "Move", schedule: "Schedule", save_time: "Set a time for" }[timeAction(p.status, workspace?.role)]} ${titleOf(p)}`}
             className="grid min-h-11 w-11 shrink-0 place-items-center rounded-2xl text-muted-foreground hairline transition-[background-color,color,transform] duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <CalendarClock className="h-4 w-4" aria-hidden="true" />
@@ -163,7 +168,7 @@ function PostCardImpl(props: Props) {
             ))}
           </span>
         </div>
-        {status !== "scheduled" && <StatusBadge status={status} className="absolute left-2 top-8 max-w-[calc(100%-1rem)] overflow-hidden whitespace-nowrap md:left-auto md:right-2 md:top-2" />}
+        {status !== "scheduled" && <StatusBadge status={status} label={badge} className="absolute left-2 top-8 max-w-[calc(100%-1rem)] overflow-hidden whitespace-nowrap md:left-auto md:right-2 md:top-2" />}
       </motion.button>
     </Draggable>
   );

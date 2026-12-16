@@ -25,6 +25,7 @@ import { DayView } from "./DayView";
 import { MonthView } from "./MonthView";
 import { UpcomingList } from "./UpcomingList";
 import { DraftsTray } from "./DraftsTray";
+import { timeSavedLine } from "@/lib/calendar/booking";
 import { MoveDialog } from "./MoveDialog";
 
 const keyDate = (key: string) => new Date(`${key}T12:00:00Z`);
@@ -410,10 +411,11 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         at={moving?.at ?? null}
         onClose={() => setMoving(null)}
         onMoved={(np) => {
+          const before = moving?.post.status ?? np.status;
           const full = upsert(np);
           setMoving(null);
           if (open?.id === full.id) setOpen(full);
-          toast(full.scheduledAt ? `Moved to ${fmt(full.scheduledAt, tz, { weekday: "long", hour: "numeric", minute: "2-digit" })} ${tzShort(tz)}.` : "Saved.");
+          toast(timeSavedLine(before, full, full.scheduledAt ? `${fmt(full.scheduledAt, tz, { weekday: "long", hour: "numeric", minute: "2-digit" })} ${tzShort(tz)}` : null));
         }}
       />
     </div>
