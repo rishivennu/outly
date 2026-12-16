@@ -3897,3 +3897,54 @@ model RecycleCopy {
   @@unique([ruleId, runNo])
   @@index([postId])
 }
+
+/// R1498 Outreach inbox: the founder's cold outreach (a job on his own computer finds the leads, writes the email and
+/// sends it from his own mailbox) mirrored here, so every email sent and every reply sits in one place. Written only by
+/// POST /api/outreach/sync (bearer OUTREACH_SYNC_SECRET); /admin/outreach reads it. email is the public business
+/// address the lead lists on their own site. unread = a reply nobody has opened here yet. lastInAt = the newest reply or
+/// no from the lead: an older one never takes the preview line, and only the founder's own reply after it marks it read.
+model OutreachLead {
+  id            String            @id @default(cuid())
+  email         String            @unique
+  name          String?
+  brand         String?
+  kind          String            @default("creator") // creator | agency
+  country       String?
+  niche         String?
+  sourceUrl     String?
+  evidence      String?
+  status        String            @default("ready") // ready | sent | followed | replied | opted_out | bounced | failed
+  reason        String?
+  subject       String?
+  draft         String?
+  snippet       String?
+  foundAt       DateTime?
+  sentAt        DateTime?
+  followupDueAt DateTime?
+  repliedAt     DateTime?
+  lastAt        DateTime          @default(now())
+  lastInAt      DateTime?
+  unread        Boolean           @default(false)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  messages      OutreachMessage[]
+
+  @@index([status])
+  @@index([lastAt])
+}
+
+/// R1498: one email in an outreach thread. key = its Message-ID, so a batch sent twice never doubles a message.
+model OutreachMessage {
+  id        String       @id @default(cuid())
+  leadId    String
+  key       String       @unique
+  direction String // out | in
+  kind      String // first | follow | manual | reply | optout | auto | bounce
+  subject   String?
+  body      String
+  at        DateTime
+  createdAt DateTime     @default(now())
+  lead      OutreachLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, at])
+}

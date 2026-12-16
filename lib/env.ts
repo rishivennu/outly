@@ -124,6 +124,8 @@ const schema = z.object({
   FUNASR_TOKEN: z.string().optional().default(""),
   /** Bearer secret for /api/cron/* (Vercel Cron sends it automatically when set). */
   CRON_SECRET: z.string().optional().default(""),
+  /** R1498: bearer secret for POST /api/outreach/sync (the founder's outreach job mirrors its emails into the admin panel). At least 24 characters; unset = the route is off. */
+  OUTREACH_SYNC_SECRET: z.string().optional().default(""),
   /** IndexNow key (8-128 letters, digits, dashes). Set = publishing an article pings Bing and friends; the key is served at /api/indexnow-key. */
   INDEXNOW_KEY: z.string().optional().default(""),
   /** Upstash Redis REST, so rate limits are shared across serverless instances instead of per-process. */
