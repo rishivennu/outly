@@ -2,6 +2,7 @@ import { collectPages, COMMENT_PAGES } from "./paging";
 import { creds } from "./keys";
 import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError, sameText, textRef, textSince, type AccountContext, type CommentTarget, type MediaContext, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState, pkce } from "./oauth";
+import { byteSource, sendDeadline } from "./media-io";
 import { platformCut } from "../domain";
 
 // X API v2: OAuth 2.0 PKCE, chunked media upload (initialize → append → finalize → status), then POST /2/tweets.
@@ -121,12 +122,14 @@ export class XPublisher implements SocialPublisher {
     });
     if (!init.ok) throw await httpFailure(init, "x media initialize");
     const id = ((await init.json()) as { data: { id: string } }).data.id;
-    const bytes = await media.readAll();
-    for (let i = 0, seg = 0; i < bytes.length; i += CHUNK, seg++) {
+    // R1506: each segment read from storage as it goes, never the whole file in memory.
+    const src = await byteSource(media);
+    for (let i = 0, seg = 0; i < src.size; i += CHUNK, seg++) {
       const fd = new FormData();
       fd.append("segment_index", String(seg));
-      fd.append("media", new Blob([bytes.subarray(i, i + CHUNK)]));
-      const a = await fetch(`${API}/media/upload/${id}/append`, { method: "POST", headers: auth, body: fd });
+      const seg4 = await src.read(i, Math.min(i + CHUNK, src.size));
+      fd.append("media", new Blob([seg4 as unknown as BlobPart]));
+      const a = await fetch(`${API}/media/upload/${id}/append`, { method: "POST", headers: auth, body: fd, signal: sendDeadline(seg4.length) });
       if (!a.ok) throw await httpFailure(a, `x media append #${seg}`);
     }
     const fin = await fetch(`${API}/media/upload/${id}/finalize`, { method: "POST", headers: auth });

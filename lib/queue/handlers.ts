@@ -39,19 +39,24 @@ export function retryDelay(attempts: number, err: { retryAfterMs?: number }, ran
   return Math.max(Math.round(base * (0.85 + rand() * 0.3)), err.retryAfterMs ?? 0);
 }
 const MAX_STATUS_POLLS = 60;
-/** "uploading" with no progress this long means the job died mid-transfer (function timeout, recycled instance). */
-export const STUCK_UPLOAD_MS = 15 * 60_000;
-/** "processing" with no poll this long means the status loop was lost. Live polls touch the row every <=30 s. */
-export const STUCK_PROCESSING_MS = 10 * 60_000;
+/**
+ * "uploading" with no progress this long means the job died mid-transfer (function timeout, recycled instance).
+ * R1506: was 15 min, so a server restart in the middle of a send left YouTube and Facebook waiting a quarter of an
+ * hour (12-17). A live upload beats every UPLOAD_HEARTBEAT_MS and a retry's wait is dated ahead (holdRow), so a
+ * quiet row this old is dead.
+ */
+export const STUCK_UPLOAD_MS = 3 * 60_000;
+/** "processing" with no poll this long means the status loop was lost. Live polls touch the row every <=30 s, a publish call beats. R1506: was 10 min. */
+export const STUCK_PROCESSING_MS = 3 * 60_000;
 /** Still not live this long after we asked the platform to publish: stop waiting, let the creator retry. */
 export const PROCESSING_GIVE_UP_MS = 3 * 3600_000;
 /** Upload restarts by the sweeper (on top of the automatic retries) before the target is failed. */
 const MAX_UPLOAD_RESTARTS = 3;
-/** R1478: a post "publishing" this long with no destination in flight lost its run between the claim and the queueing. */
-export const STUCK_POST_MS = STUCK_PROCESSING_MS;
+/** R1478: a post "publishing" this long with no destination in flight lost its run between the claim and the queueing. R1506: stays 10 min. */
+export const STUCK_POST_MS = 10 * 60_000;
 const IN_FLIGHT = ["queued", "uploading", "processing"];
-/** While bytes are moving, touch updatedAt this often so the sweeper never restarts a live upload (1027 review). */
-const UPLOAD_HEARTBEAT_MS = 60_000;
+/** While bytes are moving, touch updatedAt this often so the sweeper never restarts a live upload (1027 review). R1506: 30 s (was 60), six beats to a stuck window. */
+export const UPLOAD_HEARTBEAT_MS = 30_000;
 /** The sweeper refreshes tokens that expire within this window (was 24 h, so 1-hour YouTube tokens refreshed every minute). */
 export const REFRESH_WINDOW_MS = 30 * 60_000;
 /** R1387: the platforms fetch the file on their own schedule, so publishing keeps a longer link than any preview. */
@@ -150,6 +155,31 @@ async function readKey(key: string) {
   return Buffer.concat(chunks);
 }
 
+/** R1506: bytes [start, end) of a stored file as a stream (storage ranges are inclusive, as HTTP). */
+async function openRange(key: string, start: number, end: number) {
+  return (await storage.read(key, { start, end: end - 1 })).stream;
+}
+
+/**
+ * R1506: touch the target while a long call runs (bytes going up, a publish, a status check), so the sweeper's
+ * stuck windows only ever catch a dead job. A dead process stops beating. Returns the stop.
+ */
+function beatWhile(targetId: string, status: "uploading" | "processing") {
+  const beat = setInterval(() => {
+    // Never backwards: a beat landing after a held retry dated the row ahead must not undo the hold.
+    const now = new Date();
+    void db.postTarget.updateMany({ where: { id: targetId, platformStatus: status, updatedAt: { lt: now } }, data: { updatedAt: now } }).catch(() => {});
+  }, UPLOAD_HEARTBEAT_MS);
+  (beat as { unref?: () => void }).unref?.();
+  return () => clearInterval(beat);
+}
+
+/** R1506: a retry or a poll waiting `ms` dates its row that far ahead, so the stuck windows count from the end of the wait. */
+const holdRow = (ms: number) => new Date(Date.now() + ms);
+
+/** R1506 tests: the storage readers behind every MediaContext. */
+export const __mediaIo = { openRange };
+
 async function loadContext(targetId: string, simulate: SimulationMode | undefined) {
   const t = await db.postTarget.findUnique({
     where: { id: targetId },
@@ -205,6 +235,7 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
     publicUrl: async () => absolute(await storage.signedUrl(m.storageKey, PUBLISH_URL_TTL_S)),
     open: async () => storage.read(m.storageKey),
     readAll: () => readKey(m.storageKey),
+    openRange: (start, end) => openRange(m.storageKey, start, end),
   });
   // 1131: photo, carousel and story posts go out from their slides; a video post is its one clip. R1425: a text post has none.
   const main = t.post.media;
@@ -427,7 +458,8 @@ async function handleFailure(name: "SOCIAL_UPLOAD" | "SOCIAL_PUBLISH", data: Job
     }
     const note = { attempts: { increment: 1 }, errorCode: err.code, errorMessage: err.technical ?? err.message };
     if (wait <= HOLD_RETRY_MS || usingRedis()) {
-      await db.postTarget.update({ where: { id: targetId }, data: note });
+      // R1506: the row stays "uploading"/"processing" through the wait; dated past it so the sweeper doesn't restart it meanwhile.
+      await db.postTarget.update({ where: { id: targetId }, data: { ...note, updatedAt: holdRow(wait) } });
       await enqueue(name, data, { delayMs: wait });
       return;
     }
@@ -480,12 +512,9 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
   if (issues.length) return failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", issues[0].message, issues.map((i) => i.message).join("\n"), false));
 
   if (!(await advance(t.id, t.postId, "uploading", { errorCode: null, errorMessage: null }))) return;
-  // A long, non-resumable upload never checkpoints, so without this it would look stuck after 15 min and the
-  // sweeper would start a second one beside it (two uploads, two publishes). A dead process stops beating.
-  const beat = setInterval(() => {
-    void db.postTarget.updateMany({ where: { id: t.id, platformStatus: "uploading" }, data: { updatedAt: new Date() } }).catch(() => {});
-  }, UPLOAD_HEARTBEAT_MS);
-  (beat as { unref?: () => void }).unref?.();
+  // A long, non-resumable upload never checkpoints, so without this it would look stuck after STUCK_UPLOAD_MS and
+  // the sweeper would start a second one beside it (two uploads, two publishes). A dead process stops beating.
+  const stopBeat = beatWhile(t.id, "uploading");
   try {
     const ref = await publisher.upload(ctx);
     await db.postTarget.update({ where: { id: t.id }, data: { uploadRef: ref } });
@@ -493,9 +522,10 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
     if (await canceled(t.id)) return;
     await enqueue("SOCIAL_PUBLISH", data);
   } catch (e) {
+    stopBeat(); // before the failure dates the row for its retry
     await handleFailure("SOCIAL_UPLOAD", data, t.id, t.postId, t.attempts, e);
   } finally {
-    clearInterval(beat);
+    stopBeat();
   }
 }
 
@@ -531,12 +561,15 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
   // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
   if (!(await advance(t.id, t.postId, "processing"))) return;
   const asked = t.publishRequestedAt ?? new Date();
+  // R1506: Telegram sends the file itself in this call (up to 2 minutes), and a slow platform can take a while.
+  const stopBeat = beatWhile(t.id, "processing");
   try {
     if (await reconciled(t, ctx, publisher)) return;
     if (!t.publishRequestedAt) await db.postTarget.update({ where: { id: t.id }, data: { publishRequestedAt: asked } });
     const r = await publisher.publish(ctx, t.uploadRef);
     await applyRemote(t.id, t.postId, r, data, 0, t.uploadRef, ctx.format === "text");
   } catch (e) {
+    stopBeat();
     const pe = asPublisherError(e);
     if (pe.code === "DUPLICATE" && publisher.findExisting) {
       // R1425: words alone can match an older post of the creator's, so a text post only looks from its own request on.
@@ -545,6 +578,8 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
       if (hit && !(await heldElsewhere(t.id, t.platform, hit.platformPostId))) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
     }
     await handleFailure("SOCIAL_PUBLISH", data, t.id, t.postId, t.attempts, pe);
+  } finally {
+    stopBeat();
   }
 }
 
@@ -587,13 +622,21 @@ async function socialStatus(data: JobPayloads["SOCIAL_STATUS_CHECK"]) {
   if (!loaded) return;
   const { t, ctx, publisher } = loaded;
   if (!t.uploadRef || t.platformStatus === "published") return;
+  const stopBeat = beatWhile(t.id, "processing");
   try {
     const r = await publisher.getStatus(ctx, t.uploadRef);
     await applyRemote(t.id, t.postId, r, data, data.poll, t.uploadRef, ctx.format === "text");
   } catch (e) {
-    if (e instanceof PublisherError && e.retryable && data.poll < MAX_STATUS_POLLS)
-      return void (await enqueue("SOCIAL_STATUS_CHECK", { ...data, poll: data.poll + 1 }, { delayMs: statusDelay(data.poll, e.retryAfterMs) }));
+    stopBeat();
+    if (e instanceof PublisherError && e.retryable && data.poll < MAX_STATUS_POLLS) {
+      const delayMs = statusDelay(data.poll, e.retryAfterMs);
+      // R1506: with Redis a platform's Retry-After can hold the next poll for minutes; date the row past it.
+      await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "processing" }, data: { updatedAt: holdRow(delayMs) } }).catch(() => {});
+      return void (await enqueue("SOCIAL_STATUS_CHECK", { ...data, poll: data.poll + 1 }, { delayMs }));
+    }
     await failTarget(t.id, t.postId, e);
+  } finally {
+    stopBeat();
   }
 }
 

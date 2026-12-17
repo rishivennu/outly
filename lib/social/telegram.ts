@@ -16,6 +16,7 @@ import {
   TG_PHOTO_MAX_SIDES,
 } from "./telegram-text";
 import { notConfirmed, PublisherError, type AccountContext, type MediaContext, type MediaIssue, type PublishContext, type RemoteState, type SocialPublisher } from "./types";
+import { StreamedForm, type FormPart } from "./media-io";
 
 export const TELEGRAM = "telegram" satisfies Platform;
 
@@ -68,22 +69,24 @@ export function telegramFailure(status: number, body: TgResponse<unknown> | null
   return new PublisherError("UNKNOWN", sent ? UNCONFIRMED : "Unexpected answer from Telegram.", technical, false);
 }
 
-/** One Bot API call. JSON or multipart in; the result out, or a PublisherError with the token taken out. */
-export async function tgCall<T>(token: string, method: string, body: Record<string, unknown> | FormData, opts: { sent?: boolean; timeoutMs?: number } = {}): Promise<T> {
+/** One Bot API call. JSON or multipart in (R1506: a file goes as a StreamedForm); the result out, or a PublisherError with the token taken out. */
+export async function tgCall<T>(token: string, method: string, body: Record<string, unknown> | FormData | StreamedForm, opts: { sent?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const form = body instanceof FormData;
+  const streamed = body instanceof StreamedForm;
   let res: Response;
   try {
     res = await fetch(`${API}/bot${token}/${method}`, {
       method: "POST",
       cache: "no-store",
+      ...(streamed ? { headers: body.headers, ...body.init } : { headers: form ? undefined : { "content-type": "application/json" }, body: form ? body : JSON.stringify(body) }),
       redirect: "error",
-      headers: form ? undefined : { "content-type": "application/json" },
-      body: form ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(opts.timeoutMs ?? READ_MS),
-    });
+    } as RequestInit);
   } catch (e) {
     const err = e as Error & { cause?: { message?: string } };
     const detail = redactToken(`telegram ${method}: ${err.name}: ${err.message}${err.cause?.message ? ` (${err.cause.message})` : ""}`, token);
+    // R1506: the file stopped coming from storage mid-form. Telegram never got a whole request, so it posted nothing.
+    if (streamed && body.cut) throw new PublisherError("NETWORK", "Connection problem", redactToken(`telegram ${method}: storage read failed mid-send: ${body.cut.message}`, token));
     // The request may have reached Telegram before the line dropped: a send is never repeated after this.
     if (opts.sent) throw new PublisherError("UNKNOWN", UNCONFIRMED, detail, false);
     throw new PublisherError("NETWORK", "Connection problem", detail);
@@ -174,32 +177,30 @@ export class TelegramPublisher implements SocialPublisher {
     const token = ctx.account.accessToken;
     const chat = ctx.account.platformUserId;
     const text = telegramText(ctx.content);
+    // R1506: files stream from storage inside the form (an album can be 100 MB); none is held whole in memory.
     let sent: TgMessage[];
     if (kind === "text") {
       sent = [await tgCall<TgMessage>(token, "sendMessage", { chat_id: chat, text }, { sent: true })];
     } else if (kind === "album") {
-      const form = new FormData();
-      form.set("chat_id", chat);
+      const parts: FormPart[] = [{ name: "chat_id", value: chat }];
       const media: Record<string, unknown>[] = [];
       for (const [i, f] of files(ctx).entries()) {
         const name = `f${i}`;
-        form.set(name, new Blob([new Uint8Array(await f.readAll())], { type: f.mimeType }), `${name}.${ext(f.mimeType)}`);
+        parts.push({ name, file: f, filename: `${name}.${ext(f.mimeType)}` });
         const photo = f.mimeType.startsWith("image/");
         // The album's caption sits on its first item, which is where Telegram shows it.
         media.push({ type: photo ? "photo" : "video", media: `attach://${name}`, ...(i === 0 && text ? { caption: text } : {}), ...(photo ? {} : videoFields(f)) });
       }
-      form.set("media", JSON.stringify(media));
-      sent = await tgCall<TgMessage[]>(token, "sendMediaGroup", form, { sent: true, timeoutMs: SEND_MS });
+      parts.push({ name: "media", value: JSON.stringify(media) });
+      sent = await tgCall<TgMessage[]>(token, "sendMediaGroup", new StreamedForm(parts), { sent: true, timeoutMs: SEND_MS });
     } else {
       const f = files(ctx)[0];
       if (!f) throw new PublisherError("MEDIA_REJECTED", "No photo or video", "telegram: media post without media", false);
-      const form = new FormData();
-      form.set("chat_id", chat);
-      if (text) form.set("caption", text);
-      const field = kind === "photo" ? "photo" : "video";
-      form.set(field, new Blob([new Uint8Array(await f.readAll())], { type: f.mimeType }), `${f.id}.${ext(f.mimeType)}`);
-      if (kind === "video") for (const [k, v] of Object.entries(videoFields(f))) form.set(k, String(v));
-      sent = [await tgCall<TgMessage>(token, kind === "photo" ? "sendPhoto" : "sendVideo", form, { sent: true, timeoutMs: SEND_MS })];
+      const parts: FormPart[] = [{ name: "chat_id", value: chat }];
+      if (text) parts.push({ name: "caption", value: text });
+      parts.push({ name: kind === "photo" ? "photo" : "video", file: f, filename: `${f.id}.${ext(f.mimeType)}` });
+      if (kind === "video") for (const [k, v] of Object.entries(videoFields(f))) parts.push({ name: k, value: String(v) });
+      sent = [await tgCall<TgMessage>(token, kind === "photo" ? "sendPhoto" : "sendVideo", new StreamedForm(parts), { sent: true, timeoutMs: SEND_MS })];
     }
     const first = sent[0];
     if (!first?.message_id) return notConfirmed("Telegram", "channel");

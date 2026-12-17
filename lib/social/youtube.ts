@@ -1,9 +1,10 @@
 import { collectPages, COMMENT_PAGES } from "./paging";
 import { creds } from "./keys";
-import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
+import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type AccountContext, type CommentTarget, type PlatformComment, type SocialPublisher, type PublishContext, type RemoteState, type MediaContext } from "./types";
 import { formPost, newState } from "./oauth";
 import { readOptions, type YtVisibility } from "../target-options";
 import { youtubeDescription, youtubeTitle } from "./youtube-text";
+import { byteSource, PIECE } from "./media-io";
 
 export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string }
 
@@ -133,31 +134,45 @@ export class YouTubePublisher implements SocialPublisher {
     const location = init.headers.get("location");
     if (!location) throw await httpFailure(init, "youtube missing upload location");
     await ctx.checkpoint?.(`session:${location}`);
-    const put = await fetch(location, {
-      method: "PUT",
-      headers: { "content-type": media.mimeType, "content-length": String(media.size) },
-      body: await media.readAll(),
-    });
-    if (!put.ok) throw await httpFailure(put, "youtube upload bytes");
-    return ((await put.json()) as { id: string }).id;
+    return this.sendFrom(location, media, 0, "youtube upload bytes");
   }
 
   /** Ask the resumable session how far it got; finish it if needed. null = session gone, start again. */
   private async resume(ctx: PublishContext, location: string): Promise<string | null> {
     const media = mainMedia(ctx);
-    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${media.size}`, "content-length": "0" } });
+    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${media.size}`, "content-length": "0" }, signal: AbortSignal.timeout(20_000) });
     if (q.status === 200 || q.status === 201) return ((await q.json()) as { id: string }).id;
+    await q.body?.cancel().catch(() => {});
     if (q.status !== 308) return null;
-    const range = q.headers.get("range"); // "bytes=0-12345"
-    const next = range ? Number(range.split("-")[1]) + 1 : 0;
-    const all = await media.readAll();
-    const put = await fetch(location, {
-      method: "PUT",
-      headers: { "content-length": String(all.length - next), "content-range": `bytes ${next}-${all.length - 1}/${all.length}` },
-      body: new Uint8Array(all.subarray(next)),
-    });
-    if (!put.ok) throw await httpFailure(put, "youtube resume upload");
-    return ((await put.json()) as { id: string }).id;
+    return this.sendFrom(location, media, kept(q), "youtube resume upload");
+  }
+
+  /**
+   * R1506: the bytes from `from` on, PIECE at a time, each piece streamed from storage into its PUT. One PUT of the
+   * whole file held it in memory several times over, and a 40 MB Short got the server killed (12-17). YouTube
+   * answers 308 with how much it has kept (it can keep less than it was sent) and 200/201 with the video.
+   */
+  private async sendFrom(location: string, media: MediaContext, from: number, what: string): Promise<string> {
+    const src = await byteSource(media);
+    const size = src.size;
+    let at = from;
+    for (let stalls = 0; ; ) {
+      const end = Math.min(at + PIECE, size);
+      // Nothing left to send: an empty PUT asks the session to finish (or say what it is missing).
+      const put = await fetch(location, {
+        method: "PUT",
+        headers: { "content-length": String(end - at), "content-range": end > at ? `bytes ${at}-${end - 1}/${size}` : `bytes */${size}` },
+        ...(end > at ? await src.body(at, end) : { signal: AbortSignal.timeout(20_000) }),
+      } as RequestInit);
+      if (put.status === 200 || put.status === 201) return ((await put.json()) as { id: string }).id;
+      if (put.status !== 308) throw await httpFailure(put, what);
+      await put.body?.cancel().catch(() => {}); // a 308 has no body worth reading; free the connection for the next piece
+      const next = kept(put);
+      // No progress three times running: stop here; the retry asks the session where it stands.
+      stalls = next > at ? 0 : stalls + 1;
+      if (stalls >= 3 || next >= size) throw new PublisherError("NETWORK", "Connection problem", `${what}: YouTube kept ${next} of ${size} bytes and asked for more`);
+      at = next;
+    }
   }
 
   async publish(ctx: PublishContext, videoId: string) {
@@ -339,4 +354,10 @@ export function foldHeld<T extends ThreadIds>(published: T[], held: T[]): T[] {
     if (extra.length) cur.replies = { comments: [...(cur.replies?.comments ?? []), ...extra] };
   }
   return out;
+}
+
+/** How many bytes a resumable session holds, from its 308 answer's Range ("bytes=0-12345"); none sent, none kept. */
+function kept(r: Response) {
+  const n = Number(r.headers.get("range")?.split("-")[1]) + 1;
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }

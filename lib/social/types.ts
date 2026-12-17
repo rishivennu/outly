@@ -55,9 +55,12 @@ export interface MediaContext {
   height?: number | null;
   /** Absolute signed URL a platform can fetch (Instagram pulls by URL). */
   publicUrl: () => Promise<string>;
-  /** Stream bytes (YouTube / X push uploads). */
+  /** Stream bytes (Bluesky video). */
   open: () => Promise<{ stream: NodeJS.ReadableStream; size: number }>;
+  /** The whole file in memory: small files only (photos, covers). A video goes up through media-io (R1506). */
   readAll: () => Promise<Buffer>;
+  /** R1506: bytes [start, end) as a stream straight from storage. Read through media-io (byteSource, StreamedForm). */
+  openRange?: (start: number, end: number) => Promise<NodeJS.ReadableStream>;
   /** 1131: image alt text (Instagram feed photos and carousel images), when the creator wrote one. */
   altText?: string | null;
   /** R1445: the file's name as uploaded (a LinkedIn document's title when the creator wrote none). */

@@ -18,14 +18,22 @@ const TOKEN = "123456789:TEST-fake-token-for-tests_0000000000";
 const CHAT = "-1001234567890";
 
 type Call = { url: string; method: string; tg: string; body: Record<string, unknown> };
+/** R1506: Telegram's files go as a hand-written multipart form that streams; read it back as the FormData it is. */
+async function formOf(init: RequestInit) {
+  if (init.body instanceof FormData) return init.body;
+  const type = (init.headers as Record<string, string> | undefined)?.["content-type"] ?? "";
+  if (!(init.body instanceof ReadableStream) || !type.startsWith("multipart/form-data")) return null;
+  return new Request("https://form.test/", { method: "POST", headers: { "content-type": type }, body: await new Response(init.body).arrayBuffer() }).formData();
+}
 function mockFetch(handler: (c: Call, i: number) => Response | Promise<Response>) {
   const calls: Call[] = [];
   globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     const url = String(input instanceof Request ? input.url : input);
     let body: Record<string, unknown> = {};
+    const form = await formOf(init);
     if (typeof init.body === "string") body = JSON.parse(init.body);
-    else if (init.body instanceof FormData)
-      body = Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === "string" ? v : `<file ${(v as File).name} ${(v as File).size}>`]));
+    else if (form)
+      body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, typeof v === "string" ? v : `<file ${(v as File).name} ${(v as File).size}>`]));
     const c: Call = { url, method: (init.method ?? "GET").toUpperCase(), tg: url.split("/").pop()!, body };
     calls.push(c);
     return handler(c, calls.length - 1);

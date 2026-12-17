@@ -18,11 +18,19 @@ afterEach(() => {
 });
 
 type Call = { url: string; method: string; body: Record<string, unknown> | string | null };
+/** R1506: Telegram's files go as a hand-written multipart form that streams; read it back as the FormData it is. */
+async function formOf(init: RequestInit) {
+  if (init.body instanceof FormData) return init.body;
+  const type = (init.headers as Record<string, string> | undefined)?.["content-type"] ?? "";
+  if (!(init.body instanceof ReadableStream) || !type.startsWith("multipart/form-data")) return null;
+  return new Request("https://form.test/", { method: "POST", headers: { "content-type": type }, body: await new Response(init.body).arrayBuffer() }).formData();
+}
 function mockFetch(handler: (c: Call, i: number) => Response | Promise<Response>) {
   const calls: Call[] = [];
   globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     const url = String(input instanceof Request ? input.url : input);
     let body: Call["body"] = null;
+    const form = await formOf(init);
     if (init.body instanceof URLSearchParams) body = Object.fromEntries(init.body);
     else if (typeof init.body === "string") {
       try {
@@ -30,7 +38,7 @@ function mockFetch(handler: (c: Call, i: number) => Response | Promise<Response>
       } catch {
         body = init.body;
       }
-    } else if (init.body instanceof FormData) body = Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === "string" ? v : "<blob>"]));
+    } else if (form) body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, typeof v === "string" ? v : "<blob>"]));
     else if (init.body) body = "<bytes>";
     const c: Call = { url, method: (init.method ?? "GET").toUpperCase(), body };
     calls.push(c);

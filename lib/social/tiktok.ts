@@ -1,11 +1,16 @@
 import { commonMediaChecks, httpFailure, mainMedia, PublisherError, type ConnectOptions, type SocialPublisher, type PublishContext, type RemoteState } from "./types";
 import { formPost, newState } from "./oauth";
 import { creds } from "./keys";
+import { byteSource } from "./media-io";
 
 // TikTok Content Posting API v2 (Direct Post): init with FILE_UPLOAD -> PUT the bytes -> poll status/fetch.
 // Unaudited apps may only post SELF_ONLY; we pick the most public level TikTok offers this creator.
 const API = "https://open.tiktokapis.com/v2";
-const SINGLE_MAX = 64 * 1024 * 1024;
+/**
+ * TikTok's chunk rules: 5 to 64 MB a chunk, the last one carrying the remainder (up to 128 MB), count = floor(size / chunk),
+ * and a file under 5 MB goes whole. R1506: anything from one CHUNK up goes in chunks (it used to go whole up to 64 MB),
+ * each streamed from storage into its PUT, never the file in memory.
+ */
 const CHUNK = 10 * 1024 * 1024;
 
 const bearer = (t: string) => ({ authorization: `Bearer ${t}`, "content-type": "application/json; charset=UTF-8" });
@@ -71,7 +76,7 @@ export class TikTokPublisher implements SocialPublisher {
     if (ctx.resumeRef) return ctx.resumeRef;
     const media = mainMedia(ctx);
     const size = media.size;
-    const single = size <= SINGLE_MAX;
+    const single = size < CHUNK;
     const chunk = single ? size : CHUNK;
     const count = single ? 1 : Math.floor(size / CHUNK);
     const title = [ctx.content.caption, ctx.content.hashtags].filter(Boolean).join(" ").slice(0, 2200);
@@ -85,15 +90,15 @@ export class TikTokPublisher implements SocialPublisher {
     });
     if (!init.ok) throw await httpFailure(init, "tiktok init");
     const d = ((await init.json()) as { data: { publish_id: string; upload_url: string } }).data;
-    const bytes = await media.readAll();
+    const src = await byteSource(media);
     for (let i = 0; i < count; i++) {
       const start = i * chunk;
       const end = i === count - 1 ? size : start + chunk; // last chunk carries the remainder
       const put = await fetch(d.upload_url, {
         method: "PUT",
         headers: { "content-type": media.mimeType, "content-length": String(end - start), "content-range": `bytes ${start}-${end - 1}/${size}` },
-        body: new Uint8Array(bytes.subarray(start, end)),
-      });
+        ...(await src.body(start, end)),
+      } as RequestInit);
       if (!put.ok && put.status !== 206) throw await httpFailure(put, "tiktok upload chunk");
     }
     await ctx.checkpoint?.(d.publish_id);

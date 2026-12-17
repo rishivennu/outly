@@ -64,6 +64,10 @@ export function partBytes(size: number, partSize: number, n: number) {
   return n < total ? partSize : size - partSize * (total - 1);
 }
 
+/** R1506: a ranged GET's answer is the range asked for: a 206, or a 200 whose body is exactly bytes 0..end. */
+export const rangeAnswered = (status: number, range: { start: number; end: number }, contentLength: number) =>
+  status === 206 || (status === 200 && range.start === 0 && contentLength === range.end + 1);
+
 export class S3Error extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -167,6 +171,12 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
       if (range) headers.range = `bytes=${range.start}-${range.end}`;
       const r = await aws.fetch(url(key), { headers });
       if (!r.ok || !r.body) await fail(r, "get");
+      // R1506: a ranged read must come back as that range. A 200 here would stream the whole object into an upload
+      // that promised a few MiB; only a range that is already the whole file may answer 200.
+      if (range && !rangeAnswered(r.status, range, Number(r.headers.get("content-length") ?? -1))) {
+        await r.body?.cancel().catch(() => {});
+        throw new S3Error(502, "RangeIgnored", `get ${range.start}-${range.end}: storage answered ${r.status} without the range`);
+      }
       // A ranged read reports the WHOLE object size, like the other drivers (Content-Range: bytes a-b/total).
       const total = Number(r.headers.get("content-range")?.split("/")[1] ?? r.headers.get("content-length") ?? 0);
       return { body: r.body!, size: total };

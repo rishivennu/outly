@@ -2,6 +2,7 @@ import { commonMediaChecks, httpFailure, mainMedia, notConfirmed, PublisherError
 import { formPost, newState } from "./oauth";
 import { creds, linkedinNumbersOn } from "./keys";
 import { littleText } from "./linkedin-text";
+import { byteSource } from "./media-io";
 import { PLATFORM_META } from "../domain";
 
 // LinkedIn Posts API (versioned REST): videos?action=initializeUpload -> PUT parts (collect ETags) ->
@@ -194,10 +195,12 @@ export class LinkedInPublisher implements SocialPublisher {
     });
     if (!init.ok) throw await httpFailure(init, "linkedin initializeUpload");
     const v = ((await init.json()) as { value: { video: string; uploadToken?: string; thumbnailUploadUrl?: string; uploadInstructions: { uploadUrl: string; firstByte: number; lastByte: number }[] } }).value;
-    const bytes = await media.readAll();
+    // R1506: each part (LinkedIn cuts them at about 4 MB) streamed from storage into its PUT, never the whole file in memory.
+    const src = await byteSource(media);
     const etags: string[] = [];
     for (const part of v.uploadInstructions) {
-      const put = await fetch(part.uploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(bytes.subarray(part.firstByte, part.lastByte + 1)) });
+      const len = part.lastByte + 1 - part.firstByte;
+      const put = await fetch(part.uploadUrl, { method: "PUT", headers: { "content-type": "application/octet-stream", "content-length": String(len) }, ...(await src.body(part.firstByte, part.lastByte + 1)) } as RequestInit);
       if (!put.ok) throw await httpFailure(put, "linkedin upload part");
       etags.push(put.headers.get("etag") ?? "");
     }
@@ -239,7 +242,9 @@ export class LinkedInPublisher implements SocialPublisher {
     const init = await fetch(`${REST}/documents?action=initializeUpload`, { method: "POST", headers: h(tok), body: JSON.stringify({ initializeUploadRequest: { owner: this.owner(ctx) } }) });
     if (!init.ok) throw await httpFailure(init, "linkedin document initializeUpload");
     const v = ((await init.json()) as { value: { uploadUrl: string; document: string } }).value;
-    const put = await fetch(v.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${tok}`, "content-type": "application/octet-stream" }, body: new Uint8Array(await mainMedia(ctx).readAll()) });
+    // R1506: a PDF can be 100 MB; it streams from storage into the PUT, never whole in memory.
+    const src = await byteSource(mainMedia(ctx));
+    const put = await fetch(v.uploadUrl, { method: "PUT", headers: { authorization: `Bearer ${tok}`, "content-type": "application/octet-stream", "content-length": String(src.size) }, ...(await src.body(0, src.size)) } as RequestInit);
     if (!put.ok) throw await httpFailure(put, "linkedin document upload");
     const ref = `${DOC}${v.document}`;
     await ctx.checkpoint?.(ref);
