@@ -15,6 +15,7 @@ import { NextSlotButton, pickedFromQueue, queueMovedLine } from "@/components/sh
 import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
+import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { api, ApiError, uploadWithProgress } from "@/lib/client/api";
 import { fileSize, pagesLine } from "@/lib/media/library-core";
@@ -662,6 +663,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
 
   const launch = async () => {
     if (mode === "now") primeGroove();
+    // R1503: a launch that goes through turns to its next screen behind the Sweep (Liquid Glass only).
+    const turn = beginTurn();
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -675,15 +678,17 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode, scheduledAt: mode === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) } });
       track(mode === "schedule" ? "post_scheduled" : "post_published", { kind: "format" });
       if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
-      if (mode === "now") {
-        setLivePost(r.post);
-        setPhase("publishing");
-      } else {
-        setScheduledFor(r.post.scheduledAt ?? when.toISOString());
-        setScheduledPost(r.post);
-        setPhase("scheduled");
-      }
-      window.scrollTo({ top: 0 });
+      await turn(() => {
+        if (mode === "now") {
+          setLivePost(r.post);
+          setPhase("publishing");
+        } else {
+          setScheduledFor(r.post.scheduledAt ?? when.toISOString());
+          setScheduledPost(r.post);
+          setPhase("scheduled");
+        }
+        window.scrollTo({ top: 0 });
+      });
     } catch (e) {
       setLaunchError(e instanceof ApiError ? e.message : "Something got in the way. Let's try again.");
     } finally {

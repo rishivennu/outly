@@ -185,9 +185,9 @@ describe("R1501 the kit stays out of classic bundles", () => {
     }
     expect(bad).toEqual([]);
   });
-  test("the lazy slots load exactly the three kit chunks", () => {
+  test("the lazy slots load exactly the four kit chunks (R1503: the Sweep is the fourth)", () => {
     const z = read("components/glass/lazy.tsx");
-    expect([...z.matchAll(/import\("([^"]+)"\)/g)].map((m) => m[1]).sort()).toEqual(["./kit/layer", "./kit/lens", "./kit/switch"]);
+    expect([...z.matchAll(/import\("([^"]+)"\)/g)].map((m) => m[1]).sort()).toEqual(["./kit/layer", "./kit/lens", "./kit/sweep", "./kit/switch"]);
     for (const k of ["layer", "lens", "switch"]) {
       const s = read(`components/glass/kit/${k}.tsx`);
       expect(s).toContain('import "../tw3-shim.css";');

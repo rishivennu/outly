@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
+import { turnPage, warmTurn } from "@/components/glass/turn";
 import { deleteCopy, isFailedPost, platformReason } from "@/lib/client/failed-posts";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, BarChart3, Bell, BellOff, Check, ChevronDown, ExternalLink, LayoutGrid, Link2, Plus, RefreshCw, Square, Trash2 } from "lucide-react";
@@ -114,11 +115,38 @@ export function PublishingView({ initial, onAnother }: { initial: PostView; onAn
       window.removeEventListener("offline", sync);
     };
   }, []);
+  // R1503: whether the send is still going on screen, and a turn under way (no check lands in the middle of one).
+  const running = useRef(active);
+  const turning = useRef(false);
+  /** Checks are numbered as they leave: an answer older than one already shown is dropped (it would undo a turn). */
+  const asked = useRef(0);
+  const shownCheck = useRef(0);
+  useEffect(() => {
+    running.current = active;
+    if (active) warmTurn();
+  }, [active]);
   const refresh = useCallback(async () => {
     if (document.hidden) return; // a background tab doesn't need second-by-second updates
+    if (turning.current) return;
+    const n = ++asked.current;
     try {
       const r = await api<{ post: PostView }>(`/api/posts/${post.id}`);
-      setPost(r.post);
+      if (turning.current) return; // an earlier check is turning the screen: it already has the news
+      if (n < shownCheck.current) return;
+      shownCheck.current = n;
+      const next = r.post;
+      const still = next.targets.some((t) => ACTIVE.includes(t.status as TargetStatus));
+      // R1503: the check that sees the send end with every place out turns to its result behind the Sweep, a ring
+      // from the middle of the screen (Liquid Glass only). Any other check, a send that stops or fails, just updates.
+      if (running.current && !still && sendOutcome(next.targets, false).allDone) {
+        running.current = false;
+        turning.current = true;
+        try {
+          await turnPage(() => setPost(next)).catch(() => setPost(next));
+        } finally {
+          turning.current = false;
+        }
+      } else setPost(next);
       setPollMiss(0);
     } catch (e) {
       if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setPollDead(true);

@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { Check } from "lucide-react";
 import { useToast } from "@/components/shared/Toast";
 import { useUiStyle } from "@/components/glass/UiStyleProvider";
@@ -39,16 +40,22 @@ export function UiPreview({ id }: { id: UiStyle }) {
 export function UiStylePref() {
   const toast = useToast();
   const ui = useUiStyle();
+  // R1503: the look being saved. With the Sweep the studio only turns once it is saved, so the picked tile says so.
+  const [want, setWant] = useState<UiStyle | null>(null);
   if (!ui || !ui.offer) return null;
   const { style: cur, busy, set } = ui;
+  const shown = busy && want ? want : cur;
 
   const pick = async (s: UiStyle) => {
     if (s === cur || busy) return;
+    setWant(s);
     try {
       const v = await set(s, "settings");
       toast(v === "glass" ? "Liquid Glass is on. Classic is one click away here." : "Classic is back.", "ok");
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Couldn't change it. Check your connection and try again.", "error");
+    } finally {
+      setWant(null);
     }
   };
 
@@ -60,7 +67,7 @@ export function UiStylePref() {
         <legend className="sr-only">Studio look</legend>
         <div className="grid gap-3 sm:grid-cols-2">
           {UI_TILES.map((t) => {
-            const on = cur === t.id;
+            const on = shown === t.id;
             return (
               <label
                 key={t.id}

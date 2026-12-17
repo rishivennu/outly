@@ -5,6 +5,7 @@ import { Monitor, Moon, Sun } from "lucide-react";
 import { THEME_KEY } from "@/lib/theme/script";
 import { THEME_COOKIE, THEME_COOKIE_AGE, THEME_SWITCH_MS } from "@/lib/theme/colors";
 import { isIosHomeScreenApp, syncStatusBar } from "@/lib/theme/statusbar";
+import { beginTurn, canTurn } from "@/components/glass/turn";
 import { cn } from "@/lib/utils";
 
 export type ThemeChoice = "light" | "dark" | "system";
@@ -13,6 +14,8 @@ type ViewTransitionDoc = Document & { startViewTransition?: (update: () => void)
 let fallback = 0;
 // which switch is the latest: an older transition finishing late must not clear a newer one's flag
 let seq = 0;
+// R1503: a theme on its way in behind the Sweep. Later calls leave it to that turn, which paints the newest pick.
+let turning = false;
 
 /**
  * Paint a theme (1105). `animate` is for a change someone made (a tap, the OS switching for System, another tab),
@@ -23,8 +26,12 @@ let seq = 0;
  *    Older browsers get the same timing as a colour-only transition (html.theme-anim in globals.css).
  * Reduced motion switches instantly. A second call for the theme already showing is a no-op, so the several
  * theme controls that each listen for the OS change never paint twice.
+ * R1503: on Liquid Glass (WebGL2, view transitions) the new theme comes in behind the Sweep instead, a ring out of
+ * the theme control that was pressed (`pressed`; the middle of the screen for the OS or another tab), like every
+ * other screen that turns there. Classic, the admin, the website and an iPhone Home Screen app (which reloads after
+ * a switch, setTheme) keep the cross-fade.
  */
-function apply(choice: ThemeChoice, animate = false) {
+function apply(choice: ThemeChoice, animate = false, pressed = false) {
   const dark = choice === "dark" || (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   const el = document.documentElement;
   // theme-color tags + Android app bar icons, for the exact page background of this theme (lib/theme/statusbar.ts)
@@ -35,6 +42,24 @@ function apply(choice: ThemeChoice, animate = false) {
     el.classList.toggle("dark", dark);
   };
   if (!animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return paint();
+  if (canTurn() && !isIosHomeScreenApp()) {
+    // The theme asked for last is the one painted: a quick second pick while a ring is on its way wins.
+    const latest = () => {
+      const c = el.dataset.theme;
+      el.classList.toggle("dark", c === "dark" || (c === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches));
+    };
+    // One ring per change: the controls that each follow the OS all call this in the same moment.
+    if (turning) return;
+    turning = true;
+    void beginTurn({ press: pressed })(latest)
+      .catch(latest)
+      .finally(() => {
+        turning = false;
+        // a pick in the moment between the new theme going in and here
+        latest();
+      });
+    return;
+  }
   const doc = document as ViewTransitionDoc;
   if (typeof doc.startViewTransition === "function") {
     const n = ++seq;
@@ -73,7 +98,7 @@ export function setTheme(choice: ThemeChoice) {
   // the server reads this to send the matching status bar colour with the next page (1107, lib/theme/colors.ts)
   document.cookie = `${THEME_COOKIE}=${choice};path=/;max-age=${THEME_COOKIE_AGE};samesite=lax${location.protocol === "https:" ? ";secure" : ""}`;
   const before = document.documentElement.dataset.tc;
-  apply(choice, true);
+  apply(choice, true, true);
   window.dispatchEvent(new CustomEvent<ThemeChoice>(THEME_EVENT, { detail: choice }));
   // 1108: an iPhone Home Screen app keeps the status bar colour it read when the page loaded and ignores later
   // changes, so the strip stayed the old theme's colour. Once the cross-fade ends, reload: the server reads the

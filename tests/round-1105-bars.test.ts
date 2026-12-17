@@ -68,7 +68,7 @@ describe("1105 theme switch", () => {
     expect(apply).toContain('if (el.classList.contains("dark") === dark) return;');
     expect(apply).toContain("t.finished.then(done, done);");
     expect(apply).toContain("t.ready.catch(() => {});");
-    expect(theme).toContain("apply(choice, true);");
+    expect(theme).toContain("apply(choice, true, true);"); // R1503: a tap (the Sweep leaves the pressed control)
     expect(theme).toContain('apply("system", true)');
     expect(css).toMatch(/html\[data-theme-switch\]::view-transition-new\(root\) \{\s*animation-duration: 400ms;\s*animation-timing-function: var\(--m-ease-out\);/); // 1119 token, same curve
   });

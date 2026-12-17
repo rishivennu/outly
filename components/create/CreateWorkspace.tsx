@@ -7,6 +7,7 @@ import { ChevronDown, PanelRightClose, PanelRightOpen, RotateCcw, Sparkles, X } 
 import { Button } from "@/components/ui/button";
 import { PostKindSwitch } from "./PostKindSwitch";
 import { useToast } from "@/components/shared/Toast";
+import { beginTurn } from "@/components/glass/turn";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
 import { api, ApiError, offerUpgrade, streamApi } from "@/lib/client/api";
 import { track } from "@/lib/analytics/track";
@@ -1523,6 +1524,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     }
     // Still inside the click: unlock the publishing screen's music before the save + launch round trips.
     if (how === "now") primeGroove();
+    // R1503: and what was pressed, so a launch that goes through turns to its next screen behind the Sweep.
+    const turn = beginTurn();
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -1543,15 +1546,17 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       track(how === "schedule" ? "post_scheduled" : "post_published", { kind: "video" });
       if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
       if (deviceId.current) void store.remove(deviceId.current); // it's out (or booked): no copy to keep
-      if (how === "now") {
-        setLivePost(r.post);
-        setPhase("publishing");
-      } else {
-        setScheduledFor(r.post.scheduledAt ?? when.toISOString());
-        setScheduledPost(r.post);
-        setPhase("scheduled");
-      }
-      window.scrollTo({ top: 0 });
+      await turn(() => {
+        if (how === "now") {
+          setLivePost(r.post);
+          setPhase("publishing");
+        } else {
+          setScheduledFor(r.post.scheduledAt ?? when.toISOString());
+          setScheduledPost(r.post);
+          setPhase("scheduled");
+        }
+        window.scrollTo({ top: 0 });
+      });
     } catch (e) {
       setLaunchError(e instanceof ApiError ? e.message : "Something got in the way. Let's try again.");
     } finally {

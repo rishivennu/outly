@@ -30,7 +30,7 @@ describe("1107 status bar from the first byte", () => {
     const t = src("components/shared/ThemeToggle.tsx");
     const set = t.slice(t.indexOf("export function setTheme"), t.indexOf("export function useTheme"));
     expect(set.indexOf("document.cookie = `${THEME_COOKIE}=${choice};path=/;max-age=${THEME_COOKIE_AGE};samesite=lax")).toBeGreaterThan(0);
-    expect(set.indexOf("document.cookie")).toBeLessThan(set.indexOf("apply(choice, true)"));
+    expect(set.indexOf("document.cookie")).toBeLessThan(set.indexOf("apply(choice, true, true)"));
   });
   test("every page picks its theme-color from the cookie on the server (1108: root + public pages)", () => {
     const root = src("app/layout.tsx");

@@ -9,6 +9,7 @@ import { Input, Label, Textarea } from "@/components/ui/field";
 import { DateTimePicker } from "@/components/shared/DateTimePicker";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
+import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { api, ApiError } from "@/lib/client/api";
 import { uploadVideo } from "@/lib/client/upload";
@@ -330,6 +331,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const book = async () => {
     const late = firstTooSoon(rows.map((r) => r.at), Date.now());
     if (late >= 0) return toast(`The time for video ${late + 1} has passed or is under a minute away. Pick a new time for it, then book.`, "error");
+    // R1503: a batch booked in full turns to its summary behind the Sweep (Liquid Glass only).
+    const turn = beginTurn();
     setBusy(true);
     // R1422: rows from a CSV may each name their own places. Each set of places is one ordinary bulk booking,
     // so every server check applies; a batch without CSV places is one booking, as before.
@@ -351,8 +354,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
       }
       const out = bookingOutcome(groups, answers, (i) => rows[i]!.title || rows[i]!.name);
       if (out.error) return toast(out.error, "error");
-      setDone(out);
-      if (!out.failed.length && !out.skipped.length) toast(`${out.posts.length} post${out.posts.length === 1 ? "" : "s"} booked.`);
+      const all = !out.failed.length && !out.skipped.length;
+      if (all) await turn(() => setDone(out));
+      else setDone(out);
+      if (all) toast(`${out.posts.length} post${out.posts.length === 1 ? "" : "s"} booked.`);
     } finally {
       setBusy(false);
     }

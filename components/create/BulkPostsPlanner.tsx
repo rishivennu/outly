@@ -8,6 +8,7 @@ import { Input, Label, Textarea } from "@/components/ui/field";
 import { DateTimePicker } from "@/components/shared/DateTimePicker";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
+import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { api, ApiError } from "@/lib/client/api";
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
@@ -191,6 +192,9 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     const late = firstTooSoon(rows.map((r) => r.at), Date.now());
     if (late >= 0) return toast(`The time for ${word.one} ${late + 1} has passed or is under a minute away. Pick a new time for it, then book.`, "error");
     inFlight.current = true;
+    // R1503: a batch booked in full turns to its summary behind the Sweep (Liquid Glass only). What was pressed is
+    // taken here, before the focus moves to the status line.
+    const turn = beginTurn();
     // The form goes inert and the button disabled while booking: focus moves to the status line instead of the body.
     document.getElementById("bulk-status")?.focus();
     setBusy(true);
@@ -201,7 +205,9 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     try {
       const r = await api<unknown>("/api/posts/bulk", { method: "POST", json: payload, headers: { "idempotency-key": idem.key } });
       if (!isBookingAnswer(r)) throw new Error("unreadable answer");
-      setDone(r as Done);
+      const booked = r as Done;
+      if (!r.failed.length) await turn(() => setDone(booked));
+      else setDone(booked);
       if (!r.failed.length) toast(`${r.posts.length} post${r.posts.length === 1 ? "" : "s"} booked.`);
     } catch (e) {
       // A refusal from the server's checks comes before anything is written. Anything else may not have: never

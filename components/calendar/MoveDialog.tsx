@@ -8,6 +8,7 @@ import { fmt, tzShort, useUser } from "@/components/shell/UserContext";
 import { api, ApiError } from "@/lib/client/api";
 import { scheduleBody, timeAction } from "@/lib/calendar/booking";
 import { newIdempotencyKey } from "@/lib/posts/bulk-submit";
+import { beginTurn } from "@/components/glass/turn";
 import type { PostView } from "@/lib/services";
 
 type Issue = { code: string; message: string; platform?: string };
@@ -80,10 +81,12 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
     setFailed(null);
     try {
       if (book) {
+        // R1503: a booking that goes through closes behind the Sweep (Liquid Glass only).
+        const turn = beginTurn();
         if (bookKey.current?.at !== +when) bookKey.current = { at: +when, key: newIdempotencyKey() };
         const r = await api<{ post: PostView }>(`/api/posts/${post.id}/launch`, { method: "POST", json: scheduleBody(when), headers: { "idempotency-key": bookKey.current.key } });
         bookKey.current = null;
-        onSaved(r.post);
+        await turn(() => onSaved(r.post));
       } else {
         const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString() } });
         onSaved(r.post);

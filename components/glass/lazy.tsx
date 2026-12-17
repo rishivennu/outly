@@ -7,11 +7,14 @@ import type { GlassSwitchProps } from "./kit/switch";
 /*
  * R1501: every piece of liquid glass Outlly draws, as lazy chunks. Nothing here imports the kit itself (types only),
  * so a page that never renders one of these never downloads the glass. The pieces render only once useGlass() says
- * so (Liquid Glass on, after hydration), so the server never renders them either.
+ * so (Liquid Glass on, after hydration), so the server never renders them either. R1503: the Sweep is the fourth
+ * chunk, fetched by components/glass/turn.ts only while a job that ends in a turn runs on Liquid Glass.
  */
 const loadLayer = () => import("./kit/layer");
 const loadLens = () => import("./kit/lens");
 const loadSwitch = () => import("./kit/switch");
+/** The kit's Sweep (a screen that turns behind a ring of colour), for components/glass/turn.ts. */
+export const loadSweep = () => import("./kit/sweep");
 const Layer = lazy(loadLayer);
 const Lens = lazy(loadLens);
 const SwitchKit = lazy(loadSwitch);

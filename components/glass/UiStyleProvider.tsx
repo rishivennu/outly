@@ -4,6 +4,7 @@ import { api } from "@/lib/client/api";
 import { track } from "@/lib/analytics/track";
 import type { GlassIntroState, GlassSource, UiState, UiStyle } from "@/lib/ui-style";
 import { hasWebGL2, preloadGlass } from "./lazy";
+import { beginTurn, canTurn, warmTurn } from "./turn";
 
 export interface UiStyleCtx {
   style: UiStyle;
@@ -58,26 +59,49 @@ export function UiStyleProvider({ initial, children }: { initial: UiState; child
   useEffect(() => {
     if (style !== "glass" || !hasWebGL2()) return;
     const idle = (cb: () => void) => (typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 600));
-    idle(preloadGlass);
+    // R1503: the Sweep too, so a theme pick (no job to wait on) turns at once.
+    idle(() => {
+      preloadGlass();
+      warmTurn();
+    });
   }, [style]);
 
-  const set = useCallback(async (next: UiStyle, source: GlassSource) => {
-    const prev = style;
-    setStyle(next);
-    setBusy(true);
-    try {
-      const r = await api<{ style: UiStyle }>("/api/me/ui", { method: "POST", json: { style: next } });
-      if (prev !== r.style) track("ui_style_changed", { from: prev, to: r.style, source });
-      if (r.style === "glass") setIntro(false);
-      setStyle(r.style);
-      chan.current?.postMessage({ style: r.style });
-      return r.style;
-    } catch (e) {
-      setStyle(prev);
-      throw e;
-    } finally {
-      setBusy(false);
-    }
+  /** The change being saved: a second one asked for meanwhile (the card and Settings at once) gets its answer. */
+  const pending = useRef<Promise<UiStyle> | null>(null);
+  const set = useCallback((next: UiStyle, source: GlassSource) => {
+    if (pending.current) return pending.current;
+    const run = async () => {
+      const prev = style;
+      // R1503: where the Sweep can play, the studio turns to the new look behind it once the account has saved it, a
+      // ring out of the choice that was pressed (so a refused change never turns anything). Anywhere else it changes
+      // at once and is put back if the save fails, as before.
+      const turn = canTurn(true) ? beginTurn({ always: true }) : null;
+      if (!turn) setStyle(next);
+      setBusy(true);
+      try {
+        const r = await api<{ style: UiStyle }>("/api/me/ui", { method: "POST", json: { style: next } });
+        if (prev !== r.style) track("ui_style_changed", { from: prev, to: r.style, source });
+        // The other tabs follow now, not after this one's turn.
+        chan.current?.postMessage({ style: r.style });
+        const apply = () => {
+          if (r.style === "glass") setIntro(false);
+          setStyle(r.style);
+        };
+        if (turn && r.style !== prev) await turn(apply).catch(apply);
+        else apply();
+        return r.style;
+      } catch (e) {
+        setStyle(prev);
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    };
+    const p = run();
+    pending.current = p;
+    const done = () => void (pending.current = null);
+    p.then(done, done);
+    return p;
   }, [style]);
 
   const introDone = useCallback(async (state: GlassIntroState) => {
