@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
 import { CornerDownLeft, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motionTransitions } from "@/components/ui/easy/lib/motion-tokens";
@@ -129,6 +130,8 @@ export function CommandMenu({ isOpen, onClose, items, placeholder = "Search", la
             transition={motionTransitions.springSnappy}
             className="glass-strong pointer-events-auto relative flex max-h-[min(560px,calc(100dvh-7rem))] w-full max-w-xl flex-col overflow-hidden rounded-[24px] shadow-2xl"
           >
+            {/* R1500: the highlight pill remounts as it moves; outside a boundary that held the menu open after closing. */}
+            <PresenceBoundary>
             <div className="flex items-center gap-2.5 border-b border-foreground/[0.08] px-4">
               <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <input
@@ -189,6 +192,7 @@ export function CommandMenu({ isOpen, onClose, items, placeholder = "Search", la
               <span className="flex items-center gap-1"><span className={kbd}>Enter</span> open</span>
               <span className="flex items-center gap-1"><span className={kbd}>Esc</span> close</span>
             </div>
+            </PresenceBoundary>
           </motion.div>
               </div>
             </Dialog.Content>

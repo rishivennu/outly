@@ -1,6 +1,7 @@
 "use client";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
+import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { T, FX } from "@/lib/motion/tokens";
@@ -17,7 +18,7 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild forceMount>
-              <motion.div className="fixed inset-0 z-[60] bg-foreground/40 backdrop-blur-[3px]" {...FX.scrim} />
+              <motion.div className="fixed inset-0 z-[60] bg-foreground/40 backdrop-blur-[3px] data-[state=closed]:pointer-events-none" {...FX.scrim} />
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount aria-describedby={description ? undefined : undefined} onCloseAutoFocus={onCloseAutoFocus}>
               <motion.div
@@ -48,7 +49,9 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
                     <X className="h-5 w-5" />
                   </Dialog.Close>
                 </div>
-                <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">{children}</div>
+                <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
+                  <PresenceBoundary>{children}</PresenceBoundary>
+                </div>
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

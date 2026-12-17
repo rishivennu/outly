@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
+import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
 import { Play, X } from "lucide-react";
 import { Thumb } from "@/components/shared/Thumb";
 import { DocTile, TextTile, postText } from "@/components/shared/TextTile";
@@ -62,7 +63,7 @@ export function PostModal({
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild forceMount>
-              <motion.div className={cn("fixed inset-0", l.scrim)} {...FX.scrim} />
+              <motion.div className={cn("fixed inset-0 data-[state=closed]:pointer-events-none", l.scrim)} {...FX.scrim} />
             </Dialog.Overlay>
             <Dialog.Content
               asChild
@@ -76,7 +77,7 @@ export function PostModal({
             >
               <div
                 data-lenis-prevent
-                className={cn("fixed inset-0 flex items-center justify-center px-2 pb-[max(0.5rem,var(--sa-b))] pt-[max(0.5rem,var(--sa-t))] sm:p-6", l.wrap)}
+                className={cn("fixed inset-0 flex items-center justify-center data-[state=closed]:pointer-events-none px-2 pb-[max(0.5rem,var(--sa-b))] pt-[max(0.5rem,var(--sa-t))] sm:p-6", l.wrap)}
                 onPointerDown={(e) => e.target === e.currentTarget && onClose()}
               >
                 <motion.div
@@ -108,9 +109,9 @@ export function PostModal({
                     </Dialog.Close>
                   </div>
                   <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-7 sm:py-6">
-                    {children}
+                    <PresenceBoundary>{children}</PresenceBoundary>
                   </div>
-                  {footer && <div className="shrink-0 border-t border-white/[0.07] px-4 py-3.5 sm:px-7 sm:py-4">{footer}</div>}
+                  {footer && <div className="shrink-0 border-t border-white/[0.07] px-4 py-3.5 sm:px-7 sm:py-4"><PresenceBoundary>{footer}</PresenceBoundary></div>}
                 </motion.div>
               </div>
             </Dialog.Content>

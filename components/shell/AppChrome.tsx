@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
+import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
 import { AtSign, BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, Monitor, Moon, Plus, Radio, Settings, Sun, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { APP_SELLS_PLANS, appTitle } from "@/lib/app-mode";
@@ -351,6 +352,8 @@ export function AppMoreSheet() {
                   </ul>
                 )}
                 <p className="app-group-label" id="app-theme-label">Appearance</p>
+                {/* R1500: the pill remounts on each pick; outside a boundary that held the sheet open after closing. */}
+                <PresenceBoundary>
                 <div role="radiogroup" aria-labelledby="app-theme-label" className="app-seg">
                   {THEMES.map(({ value, label, Icon }) => (
                     <button key={value} type="button" role="radio" aria-checked={choice === value} onClick={() => set(value)} className="app-seg-item">
@@ -360,6 +363,7 @@ export function AppMoreSheet() {
                     </button>
                   ))}
                 </div>
+                </PresenceBoundary>
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

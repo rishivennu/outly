@@ -1,6 +1,7 @@
 "use client";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
+import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
 import { Button } from "@/components/ui/button";
 import { T, FX } from "@/lib/motion/tokens";
 
@@ -53,7 +54,7 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirmLabel, c
                 >
                   <Dialog.Title className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</Dialog.Title>
                   <Dialog.Description className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{body}</Dialog.Description>
-                  {extra}
+                  <PresenceBoundary>{extra}</PresenceBoundary>
                   {layout === "stack" ? (
                     <div className="mt-5 grid gap-1.5">
                       <Button variant={tone} className="h-12 w-full text-[15px]" onClick={onConfirm} disabled={busy || disabled}>
