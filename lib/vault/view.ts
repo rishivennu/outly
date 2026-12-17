@@ -90,6 +90,49 @@ export function stateWord(a: Pick<PickAccount, "state" | "mock">): string | null
   return null;
 }
 
+/* ---------------- account ticker (R1502) ---------------- */
+
+type Scoped = Pick<PickAccount, "id" | "platform">;
+
+/** The ids a platform pill covers: every account (All, null) or one platform's. */
+export const scopeIds = (scope: Platform | null, accounts: Scoped[]) => (scope ? accounts.filter((a) => a.platform === scope) : accounts).map((a) => a.id);
+
+/** The platform pill a pick opens on (a link's ?accounts=): the one platform every picked account is on, else All. */
+export function scopeOf(pick: AccountPick, accounts: Scoped[]): Platform | null {
+  if (!pick || !pick.length || platformGroups(accounts).length < 2) return null;
+  const on = new Set(accounts.filter((a) => pick.includes(a.id)).map((a) => a.platform));
+  return on.size === 1 ? [...on][0] : null;
+}
+
+/** True when the pick is the whole of the platform pill that is on, so no profile pill is pressed. */
+export function wholeScope(pick: AccountPick, scope: Platform | null, accounts: Scoped[]): boolean {
+  if (!pick || !pick.length) return true;
+  const ids = scopeIds(scope, accounts);
+  return ids.length === pick.length && ids.every((id) => pick.includes(id));
+}
+
+/** A platform pill shows every account on that platform; All (null) shows every account. */
+export const tapPlatform = (scope: Platform | null, accounts: Scoped[]): AccountPick => (scope ? settle(scopeIds(scope, accounts), accounts.map((a) => a.id)) : null);
+
+/**
+ * A profile pill. From the whole of the platform pill it shows only that account; after that each tap adds or takes
+ * one away, and taking the last one away goes back to the whole platform (or every account).
+ */
+export function tapProfile(pick: AccountPick, scope: Platform | null, id: string, accounts: Scoped[]): AccountPick {
+  const cur = wholeScope(pick, scope, accounts) ? [] : (pick ?? []);
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  return next.length ? settle(next, accounts.map((a) => a.id)) : tapPlatform(scope, accounts);
+}
+
+/** The ticker's status line: how many accounts the vault is showing now. */
+export function tickerWord(pick: AccountPick, scope: Platform | null, accounts: Scoped[]): string {
+  const n = scopeIds(scope, accounts).length;
+  const where = scope ? `${PLATFORM_META[scope].name} ` : "";
+  if (!wholeScope(pick, scope, accounts)) return `Showing ${pick?.length ?? 0} of ${n} ${where}accounts`;
+  if (n === 1) return scope ? `Showing your ${where}account` : "Showing your account";
+  return `Showing all ${n} ${where}accounts`;
+}
+
 /* ---------------- list query in the address bar ---------------- */
 
 export type ListState = Pick<VaultQuery, "filter" | "sort" | "platform"> & { q: string; from: string; to: string };

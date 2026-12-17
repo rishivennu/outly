@@ -1,179 +1,113 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown } from "lucide-react";
-import { Sheet } from "@/components/shared/Sheet";
+import { useEffect, useState } from "react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { AccountAvatar } from "@/components/settings/AccountAvatar";
-import { Button } from "@/components/ui/button";
-import { PLATFORM_META } from "@/lib/domain";
+import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { accountName, handleOf, isPicked, pickCount, pickLabel, platformGroups, platformState, stateWord, toggleAccount, togglePlatform, type AccountPick, type PickAccount } from "@/lib/vault/view";
+import { accountName, handleOf, platformGroups, scopeIds, scopeOf, stateWord, tapPlatform, tapProfile, tickerWord, wholeScope, type AccountPick, type PickAccount } from "@/lib/vault/view";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-/** The desktop panel opens at this width and up; below it the same list opens as a bottom sheet. */
-export const SWITCHER_WIDE = "(min-width: 1024px)";
+/** One pill, 44px tall. ON = picked (solid, like the filter chips), OFF = in view, OUT = left out of a narrowed view. */
+const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-colors", FOCUS);
+const ON = "bg-foreground font-medium text-background";
+const OFF = "bg-secondary/50 text-foreground hairline hover:bg-secondary";
+const OUT = "text-muted-foreground hairline hover:bg-secondary/60 hover:text-foreground";
+/** A row of pills: swipes sideways on a phone (a ticker) and wraps from 640px, so every account shows at once. */
+const ROW = "scrollbar-none -m-1 flex gap-2 overflow-x-auto p-1 sm:flex-wrap sm:overflow-visible";
 
 export type SwitcherAccount = PickAccount & { avatar: string | null };
 
 /**
- * R1495: which accounts the vault shows. All accounts, one account ("Only"), one platform (its row), or any mix, with
- * a count, Select all and Clear. Every change applies at once; search, filters and sort stay as they are.
+ * R1502 (was a dropdown list in R1495): which accounts the vault shows, as pills that are all on screen at once.
+ * The top row is the platforms (All accounts, then one pill per platform); under it, that platform's profiles. A
+ * platform pill shows all of its accounts; a profile pill narrows to that one, more taps add or take one away. With
+ * one platform there is a single row: All accounts, then the profiles. Every tap applies at once.
  */
 export function AccountSwitcher({ accounts, pick, onPick }: { accounts: SwitcherAccount[]; pick: AccountPick; onPick: (p: AccountPick) => void }) {
-  const [open, setOpen] = useState<"panel" | "sheet" | null>(null);
-  const label = pickLabel(pick, accounts);
-  // Closing with nothing ticked means every account again (the list already shows them all).
-  const close = () => {
-    setOpen(null);
-    if (pick && !pick.length) onPick(null);
+  const groups = platformGroups(accounts);
+  const [scope, setScope] = useState<Platform | null>(() => scopeOf(pick, accounts));
+  // Clear filters (or a link to every account) resets the pick from outside: back to All.
+  useEffect(() => {
+    if (!pick || !pick.length) setScope(null);
+  }, [pick]);
+  if (accounts.length < 2) return null;
+  // A pick reaching past the platform that is on (set from outside) moves the pills to where it really is.
+  const fits = (p: Platform) => !pick || pick.every((id) => scopeIds(p, accounts).includes(id));
+  const sc = scope && groups.length > 1 && groups.some((g) => g.platform === scope) ? (fits(scope) ? scope : scopeOf(pick, accounts)) : null;
+  const whole = wholeScope(pick, sc, accounts);
+  const all = !pick || !pick.length;
+  const shown = sc ? accounts.filter((a) => a.platform === sc) : groups.flatMap((g) => g.accounts);
+  const toAll = () => {
+    setScope(null);
+    onPick(null);
   };
-  const trigger = (
-    <button
-      type="button"
-      data-vault-switcher
-      aria-haspopup="dialog"
-      aria-expanded={open !== null}
-      aria-label={`Accounts shown: ${label}. Change`}
-      className={cn("inline-flex h-11 max-w-full items-center gap-2 rounded-full bg-secondary/50 pl-2 pr-4 text-[15px] font-medium hairline transition-colors hover:bg-secondary", FOCUS)}
-    >
-      <PickFaces pick={pick} accounts={accounts} />
-      <span className="min-w-0 truncate">{label}</span>
-      <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+  // The pill already on goes back to its whole platform first, then to every account.
+  const toPlatform = (p: Platform) => {
+    const next = p === sc && whole ? null : p;
+    setScope(next);
+    onPick(tapPlatform(next, accounts));
+  };
+  const allPill = (
+    <button type="button" data-vault-all aria-pressed={all} onClick={toAll} className={cn(PILL, "px-4", all ? ON : OFF)}>
+      All accounts
+      <span className={cn("tabular text-[13px]", all ? "text-background/70" : "text-muted-foreground")}>{accounts.length}</span>
     </button>
   );
-  if (!accounts.length) return null;
   return (
-    <>
-      <Popover.Root
-        open={open === "panel"}
-        onOpenChange={(o) => {
-          if (!o) return close();
-          setOpen(window.matchMedia(SWITCHER_WIDE).matches ? "panel" : "sheet");
-        }}
-      >
-        <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content
-            align="start"
-            sideOffset={10}
-            collisionPadding={12}
-            aria-label="Pick accounts"
-            data-lenis-prevent
-            data-vault-switcher-panel
-            className="lg-glass z-[70] flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[380px] flex-col overflow-hidden rounded-[24px]"
-          >
-            <PickerBody accounts={accounts} pick={pick} onPick={onPick} />
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-      <Sheet open={open === "sheet"} onOpenChange={(o) => !o && close()} title="Accounts" description={pickCount(pick, accounts)}>
-        <div data-vault-switcher-sheet>
-          <PickerBody accounts={accounts} pick={pick} onPick={onPick} />
-          <Button variant="lime" size="lg" className="mt-4 w-full" onClick={close}>
-            Done
-          </Button>
+    <div data-vault-switcher className="grid gap-2.5">
+      {groups.length > 1 && (
+        <div role="group" aria-label="Platforms" className={ROW}>
+          {allPill}
+          {groups.map((g) => {
+            const on = sc === g.platform;
+            return (
+              <button key={g.platform} type="button" data-vault-platform={g.platform} aria-pressed={on} onClick={() => toPlatform(g.platform)} className={cn(PILL, "pl-1.5 pr-4", on ? ON : OFF)}>
+                <PlatformOrb platform={g.platform} size={30} />
+                {PLATFORM_META[g.platform].name}
+                <span className={cn("tabular text-[13px]", on ? "text-background/70" : "text-muted-foreground")}>{g.accounts.length}</span>
+              </button>
+            );
+          })}
         </div>
-      </Sheet>
-    </>
-  );
-}
-
-/** Up to three faces of the picked accounts beside the label. */
-function PickFaces({ pick, accounts }: { pick: AccountPick; accounts: SwitcherAccount[] }) {
-  const shown = (pick && pick.length ? accounts.filter((a) => pick.includes(a.id)) : accounts).slice(0, 3);
-  return (
-    <span className="flex shrink-0 -space-x-2" aria-hidden="true">
-      {shown.map((a) => (
-        <span key={a.id} className="relative">
-          <AccountAvatar src={a.avatar} name={accountName(a)} className="h-7 w-7 ring-2 ring-background" />
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** A checkbox that can show "some of these" (a platform with part of its accounts ticked). */
-function Box({ checked, mixed, onChange, label }: { checked: boolean; mixed?: boolean; onChange: () => void; label: string }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.indeterminate = !!mixed;
-  }, [mixed]);
-  return <input ref={ref} type="checkbox" checked={checked} aria-checked={mixed ? "mixed" : checked} onChange={onChange} aria-label={label} className="h-5 w-5 shrink-0 accent-[hsl(var(--lime))]" />;
-}
-
-function PickerBody({ accounts, pick, onPick }: { accounts: SwitcherAccount[]; pick: AccountPick; onPick: (p: AccountPick) => void }) {
-  const groups = platformGroups(accounts);
-  const none = !!pick && pick.length === 0;
-  const row = cn("flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-2xl px-3 py-1.5 text-left transition-colors hover:bg-secondary/70 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring");
-  const only = cn("min-h-11 shrink-0 rounded-full px-3 text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground", FOCUS);
-  return (
-    <div className="flex min-h-0 flex-col">
-      <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-        <label className={row}>
-          <Box checked={pick === null} mixed={!!pick && pick.length > 0} onChange={() => onPick(pick === null ? [] : null)} label="All accounts" />
-          <span className="flex-1 text-[15px] font-semibold">All accounts</span>
-          <span className="tabular text-[13px] text-muted-foreground">{accounts.length}</span>
-        </label>
-        {groups.map((g) => {
-          const st = platformState(pick, g.platform, accounts);
-          const name = PLATFORM_META[g.platform].name;
+      )}
+      <div role="group" aria-label={sc ? `${PLATFORM_META[sc].name} accounts` : "Accounts"} className={ROW}>
+        {groups.length < 2 && allPill}
+        {shown.map((a) => {
+          const on = !whole && !!pick?.includes(a.id);
+          const out = !whole && !on;
+          const nm = accountName(a);
+          const word = stateWord(a);
           return (
-            <div key={g.platform} role="group" aria-label={name} className="mt-1 border-t border-border/60 pt-1">
-              {g.accounts.length > 1 && (
-                <div className="flex items-center">
-                  <label className={row}>
-                    <Box checked={st === "all" && !none} mixed={st === "some" && !none} onChange={() => onPick(togglePlatform(none ? [] : pick, g.platform, accounts))} label={`All ${name} accounts`} />
-                    <PlatformOrb platform={g.platform} size={28} />
-                    <span className="flex-1 text-[15px] font-medium">All {name}</span>
-                    <span className="tabular text-[13px] text-muted-foreground">{g.accounts.length}</span>
-                  </label>
-                  <button type="button" className={only} onClick={() => onPick(g.accounts.map((a) => a.id))} aria-label={`Show only ${name}`}>
-                    Only
-                  </button>
-                </div>
-              )}
-              {g.accounts.map((a) => {
-                const word = stateWord(a);
-                const nm = accountName(a);
-                return (
-                  <div key={a.id} className="flex items-center" data-vault-account={a.id}>
-                    <label className={cn(row, g.accounts.length > 1 && "pl-6")}>
-                      <Box checked={!none && isPicked(pick, a.id)} onChange={() => onPick(toggleAccount(none ? [] : pick, a.id, accounts))} label={`${nm} on ${name}`} />
-                      <span className="relative shrink-0">
-                        <AccountAvatar src={a.avatar} name={nm} className="h-9 w-9" />
-                        <span className="absolute -bottom-1 -right-1">
-                          <PlatformOrb platform={a.platform} size={18} ring />
-                        </span>
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[15px] font-medium">{nm}</span>
-                        <span className="block truncate text-[13px] text-muted-foreground">
-                          {handleOf(a)} · {name}
-                        </span>
-                      </span>
-                      {word && <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium hairline", a.state === "needs_reconnect" ? "text-warning-ink" : "text-muted-foreground")}>{word}</span>}
-                    </label>
-                    <button type="button" className={only} onClick={() => onPick([a.id])} aria-label={`Show only ${nm}`}>
-                      Only
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+            <button
+              key={a.id}
+              type="button"
+              data-vault-account={a.id}
+              aria-pressed={on}
+              aria-label={`${nm}, ${handleOf(a)} on ${PLATFORM_META[a.platform].name}${word ? `, ${word}` : ""}`}
+              onClick={() => onPick(tapProfile(pick, sc, a.id, accounts))}
+              className={cn(PILL, "max-w-[17rem] pl-1.5 pr-4", on ? ON : out ? OUT : OFF)}
+            >
+              <span className={cn("relative shrink-0", out && "opacity-60")}>
+                <AccountAvatar src={a.avatar} name={nm} className="h-8 w-8" />
+                <span className="absolute -bottom-1 -right-1">
+                  <PlatformOrb platform={a.platform} size={16} ring />
+                </span>
+              </span>
+              <span className="min-w-0 truncate">{nm}</span>
+              {word && <span className={cn("shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium", on ? "bg-background/15" : "hairline", !on && a.state === "needs_reconnect" ? "text-warning-ink" : !on && "text-muted-foreground")}>{word}</span>}
+            </button>
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-3 py-2">
-        <span role="status" aria-live="polite" className="tabular mr-auto text-[13px] text-muted-foreground">
-          {none ? `0 of ${accounts.length} selected` : pickCount(pick, accounts)}
-        </span>
-        <button type="button" className={only} onClick={() => onPick(null)} disabled={pick === null}>
-          Select all
-        </button>
-        <button type="button" className={only} onClick={() => onPick([])} disabled={none}>
-          Clear
-        </button>
+      <div className="flex min-h-11 flex-wrap items-center gap-x-3">
+        <p role="status" aria-live="polite" className="tabular text-[13px] text-muted-foreground">
+          {tickerWord(pick, sc, accounts)}
+        </p>
+        {!all && (
+          <button type="button" onClick={toAll} className={cn("min-h-11 rounded-full px-2 text-[13px] font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground", FOCUS)}>
+            Show all accounts
+          </button>
+        )}
       </div>
     </div>
   );

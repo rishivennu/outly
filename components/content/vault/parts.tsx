@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import type { VaultItem } from "@/lib/vault/core";
 import { placeholderWord } from "@/lib/vault/view";
 
-const ICON = { video: Film, image: ImageIcon, carousel: Images, text: Type, document: FileText } as const;
+/** The icon for each kind of item (the placeholder and the detail window's header). */
+export const MEDIA_ICON = { video: Film, image: ImageIcon, carousel: Images, text: Type, document: FileText } as const;
 
 /**
  * R1495: the item's real cover, or a plain placeholder that says why there is none. Never a skeleton (that reads as
@@ -13,7 +14,7 @@ const ICON = { video: Film, image: ImageIcon, carousel: Images, text: Type, docu
  */
 export function VaultThumb({ item, className, contain }: { item: Pick<VaultItem, "thumb" | "mediaType" | "source" | "caption">; className?: string; contain?: boolean }) {
   const [broken, setBroken] = useState<string | null>(null);
-  const Icon = ICON[item.mediaType];
+  const Icon = MEDIA_ICON[item.mediaType];
   const src = item.thumb && broken !== item.thumb ? item.thumb : null;
   return (
     <div className={cn("relative overflow-hidden bg-secondary/60", className)}>

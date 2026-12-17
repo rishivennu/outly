@@ -13,7 +13,9 @@ describe("1103 rail follows the theme", () => {
   test("no forced dark island, logo follows the theme", () => {
     expect(rail).toContain('className="rail lg-glass"');
     expect(rail).not.toMatch(/className="rail[^"]*\bdark\b/);
-    expect(rail).not.toContain('tone="dark"');
+    // R1502: the one pinned tone is the logo on its solid black disc (the same in both themes); nothing else is forced dark.
+    expect(rail.match(/tone="dark"/g)?.length).toBe(1);
+    expect(rail).toContain('<span className="rail-disc">\n                  <OutllyLogoIcon size={22} tone="dark" />');
   });
   test("light is glass, dark keeps the shipped ink rail without rim or sheen", () => {
     expect(railCss).toMatch(/\.rail \{\s*--rail-bg: hsl\(var\(--glass-solid\)\);/);

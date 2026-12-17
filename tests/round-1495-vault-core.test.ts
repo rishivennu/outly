@@ -2,7 +2,8 @@
  * R1495 Content Vault, the rules with no database: what each platform's history maps to (never a guessed file, never
  * a cover offered as the original), the list query, destinations named one platform at a time, the fit checks,
  * the switcher (All / one account / one platform / several, Select all, Clear), what the sync bar says, and the phone
- * layout (bottom sheet, two columns, 44px targets).
+ * layout (two columns, 44px targets). R1502: the switcher is now pills and the detail the centred post window
+ * (tests/round-1502-vault-window.test.ts); the phone pins below follow that.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -256,28 +257,22 @@ describe("phone layout", () => {
   const sw = read("components/content/vault/AccountSwitcher.tsx");
   const main = read("components/content/vault/ContentVault.tsx");
   const det = read("components/content/vault/VaultDetail.tsx");
-  const sheet = read("components/shared/Sheet.tsx");
 
-  test("the switcher is a panel from 1024px and a bottom sheet below it, with a Done button", () => {
-    expect(sw).toContain('SWITCHER_WIDE = "(min-width: 1024px)"');
-    expect(sw).toContain('window.matchMedia(SWITCHER_WIDE).matches ? "panel" : "sheet"');
-    expect(sw).toMatch(/<Sheet open=\{open === "sheet"\}/);
-    expect(sw).toContain(">\n            Done\n");
-    // The shared Sheet is pinned to the bottom on phones.
-    expect(sheet).toContain("inset-x-0 bottom-0 rounded-t-[32px]");
-    expect(sw).toContain("Select all");
-    expect(sw).toContain("Clear");
+  test("the switcher is a row of pills a phone swipes sideways, wrapping from 640px; one tap back to every account", () => {
+    expect(sw).not.toContain("Popover");
+    expect(sw).not.toContain("<Sheet");
+    expect(sw).toContain('const ROW = "scrollbar-none -m-1 flex gap-2 overflow-x-auto p-1 sm:flex-wrap sm:overflow-visible";');
+    expect(sw).toContain(">\n            Show all accounts\n");
   });
 
-  test("two columns on a phone; the detail opens as the same bottom sheet; touch targets are 44px", () => {
+  test("two columns on a phone; the detail opens in the centred post window; touch targets are 44px", () => {
     expect(main).toContain("grid grid-cols-2 gap-3 sm:grid-cols-3");
-    expect(det).toContain("<Sheet open={!!itemKey}");
+    expect(det).toContain("<PostModal\n      open={!!itemKey}");
     for (const src of [sw, main, det]) {
       const buttons = src.match(/<button[^>]*className=\{cn\("[^"]*"/g) ?? [];
       for (const b of buttons) expect(b).toMatch(/min-h-11|h-11/);
     }
-    expect(sw).toMatch(/const only = cn\("min-h-11/);
-    expect(sw).toMatch(/const row = cn\("flex min-h-11/);
+    expect(sw).toMatch(/const PILL = cn\("inline-flex min-h-11/);
   });
 
   test("the cover is a real picture or a placeholder that says why: no skeleton, no other post's picture", () => {

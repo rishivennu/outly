@@ -37,6 +37,8 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
   const tz = timezone || "UTC";
   const day = useCallback((iso: string) => fmt(iso, tz, { day: "numeric", month: "short", year: "numeric" }), [tz]);
   const time = useCallback((iso: string) => fmt(iso, tz, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }), [tz]);
+  // R1502: the item window's date, once, with its year ("Dec 23, 2026, 7:00 PM"; it read "Dec 23, 2026, Dec 23, 7:00 PM").
+  const stamp = useCallback((iso: string) => fmt(iso, tz, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }), [tz]);
 
   const [accounts, setAccounts] = useState<VaultAccount[]>(firstAccounts);
   const [pick, setPick] = useState<AccountPick>(() => pickFromParam(start.accounts, firstAccounts));
@@ -141,13 +143,9 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
         <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>
       </ContentHeader>
 
-      <div className="mt-8 flex flex-wrap items-center gap-3">
+      {/* R1502: the accounts as pills, platforms on top and their profiles under them. */}
+      <div className="mt-8">
         <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />
-        {pick && pick.length > 0 && (
-          <button type="button" onClick={() => setPick(null)} className={cn("min-h-11 rounded-full px-3 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground", FOCUS)}>
-            Show all accounts
-          </button>
-        )}
       </div>
 
       <SyncBar accounts={inView} all={!pick || !pick.length} onSync={onSync} onFinished={() => void read(true)} time={time} />
@@ -245,7 +243,7 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
         </div>
       )}
 
-      <VaultDetail itemKey={open?.key ?? null} card={card} focus={open?.focus ?? null} onClose={() => setOpen(null)} onChanged={() => void read(true)} day={day} time={time} />
+      <VaultDetail itemKey={open?.key ?? null} card={card} focus={open?.focus ?? null} onClose={() => setOpen(null)} onChanged={() => void read(true)} day={day} time={stamp} />
     </div>
   );
 }
