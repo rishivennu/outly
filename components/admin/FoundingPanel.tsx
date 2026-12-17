@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import Image from "next/image";
-import { MailCheck, Users } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, MailCheck, Sparkles, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
@@ -11,11 +12,13 @@ import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
 import { Card, CardTitle, Empty, Pill, StatusBadge, Table, ago } from "./ui";
 import type { FoundingState } from "@/lib/founding";
+import { gatewayWarning, type FoundingGateway, type FoundingTrial } from "@/lib/founding-config";
+import { FoundingOfferCard } from "@/components/founding/FoundingOfferCard";
 
 type R = FoundingState & { claimed?: number; invited?: number };
 
-/** Founding program: switch, seat count, lifetime discount, Gmail rule and the numbered members. */
-export function FoundingPanel({ initial }: { initial: FoundingState }) {
+/** Founding program: switch, seat count, lifetime discount, Gmail rule, the welcome popup and the numbered members. */
+export function FoundingPanel({ initial, gateway, trial }: { initial: FoundingState; gateway: FoundingGateway; trial: FoundingTrial }) {
   const toast = useToast();
   const [st, setSt] = useState<FoundingState>(initial);
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,9 +48,26 @@ export function FoundingPanel({ initial }: { initial: FoundingState }) {
   const d = Math.max(1, Math.min(90, Math.floor(Number(pct) || 30)));
   const dirty = n !== cfg.limit || d !== cfg.discountPct;
   const turn = (v: boolean) => run("switch", { method: "PUT", json: { enabled: v } }, () => (v ? "Founding seats are open. Signup shows how many are left." : "Founding seats are closed. Members keep their discount."));
+  const warn = gatewayWarning(gateway);
+  // The preview follows the offer fields as they are typed, before Save.
+  const previewLeft = Math.max(0, n - c.used);
+  const previewTrial = cfg.showTrial ? trial : null;
+  const previewState = !on ? "Seats are closed, so nobody sees this popup right now." : previewLeft === 0 ? "Every seat is taken, so new accounts get the regular welcome instead." : null;
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      {warn && (
+        <div className="flex items-start gap-3 rounded-[20px] bg-warning/15 p-4 lg:col-span-2">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden />
+          <div className="min-w-0">
+            <p className="font-display text-[15px] font-semibold">{warn.title}</p>
+            <p className="mt-0.5 text-[13px] text-foreground/80">
+              {warn.body}{" "}
+              <Link href="/admin/payments" className="font-semibold underline underline-offset-2">Set up payments</Link>
+            </p>
+          </div>
+        </div>
+      )}
       <Card>
         <CardTitle hint="Signup page seat counter, the one-time invitation on Home, the badge for paying members." action={<StatusBadge status={on ? "open" : "canceled"} label={on ? undefined : "Closed"} />}>
           Founding seats
@@ -57,7 +77,7 @@ export function FoundingPanel({ initial }: { initial: FoundingState }) {
             <Image src="/brand/founding/01-rocket-badge.webp" alt="" width={48} height={48} className="h-12 w-12 shrink-0 object-contain" />
             <div>
               <p className="font-display text-[15px] font-semibold">{on ? `${c.left} of ${cfg.limit} seats left` : "No new founding members"}</p>
-              <p className="text-[12.5px] text-muted-foreground">{on ? "Seats go to confirmed inboxes, in the order they claim." : "Turn on to show the counter on signup and start numbering members."}</p>
+              <p className="text-[12.5px] text-muted-foreground">{on ? "A seat goes with each first payment (confirmed inbox only), in the order they pay." : "Turn on to show the counter on signup and start numbering members."}</p>
             </div>
           </div>
           <Switch on={on} onChange={() => (on ? setAsk("off") : turn(true))} label="Founding seats open" disabled={!!busy} />
@@ -71,6 +91,20 @@ export function FoundingPanel({ initial }: { initial: FoundingState }) {
             </div>
           </div>
           <Switch on={cfg.gmailOnly} onChange={() => run("gmail", { method: "PUT", json: { gmailOnly: !cfg.gmailOnly } }, (r) => (r.config.gmailOnly ? "Only Gmail inboxes can claim a seat." : "Any confirmed inbox can claim a seat."))} label="Gmail addresses only" disabled={!!busy} />
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-[20px] bg-secondary/40 p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-11 w-11 place-items-center rounded-2xl bg-secondary" aria-hidden><Sparkles className="h-5 w-5" /></span>
+            <div>
+              <p className="font-display text-[15px] font-semibold">{cfg.showTrial ? "Free trial next to the offer" : "Offer only, no free trial"}</p>
+              <p className="text-[12.5px] text-muted-foreground">
+                {trial
+                  ? `The popup can start the ${trial.days}-day ${trial.planName} trial. A trial holds no seat: paying during it or after earns one while seats last.`
+                  : "The free trial is off in Subscriptions, so the popup shows the offer only."}
+              </p>
+            </div>
+          </div>
+          <Switch on={cfg.showTrial} onChange={() => run("trial", { method: "PUT", json: { showTrial: !cfg.showTrial } }, (r) => (r.config.showTrial ? "The welcome popup offers the free trial too." : "The welcome popup shows the founding offer only."))} label="Show the free trial in the welcome popup" disabled={!!busy} />
         </div>
       </Card>
 
@@ -112,6 +146,31 @@ export function FoundingPanel({ initial }: { initial: FoundingState }) {
             {busy === "offer" ? "Saving…" : "Save offer"}
           </Button>
           <p className="text-[13px] text-muted-foreground">Now: {cfg.limit} seats at {cfg.discountPct}% off{on ? "" : " (closed)"}.</p>
+        </div>
+      </Card>
+
+      <Card className="lg:col-span-2">
+        <CardTitle hint="What a free account that has never paid sees once on Home, after setup. It follows the offer fields above as you type.">Welcome popup</CardTitle>
+        <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-start">
+          <ul className="flex flex-col gap-3 text-[13.5px] leading-relaxed text-foreground/85">
+            <li><b className="font-semibold">Subscribe now</b> opens the plans at the founding price. The first successful payment takes the next seat.</li>
+            <li>
+              {previewTrial
+                ? <><b className="font-semibold">Start {previewTrial.days}-day free trial</b> starts {previewTrial.planName} with no card. The seat isn&apos;t held: it comes with their first payment, if any are left.</>
+                : trial ? "The free trial button is hidden. Turn on “Free trial next to the offer” to show it." : "No trial button: the free trial is off in Subscriptions."}
+            </li>
+            <li><b className="font-semibold">Maybe later</b> or closing it hides the popup on every device. Billing still shows the seat offer.</li>
+            {cfg.gmailOnly && <li>Only Gmail accounts see it, because only Gmail inboxes can hold a seat.</li>}
+            {previewState && <li><Pill tone="warn">{previewState}</Pill></li>}
+          </ul>
+          <figure className="m-0">
+            <div className="grid place-items-center rounded-[24px] bg-secondary/50 p-3 sm:p-5">
+              <div inert aria-hidden className={cn("glass-strong relative w-full max-w-[440px] select-none overflow-hidden rounded-[30px] bg-card/[0.94] p-6 shadow-xl sm:p-7", previewState && "opacity-60")}>
+                <FoundingOfferCard promo={{ kind: "offer", left: previewLeft, limit: n, pct: d, proven: true }} trial={previewTrial} bodyId="founding-preview-body" preview />
+              </div>
+            </div>
+            <figcaption className="mt-2 text-center text-[12px] text-muted-foreground">Preview only, with the seat count and discount above.</figcaption>
+          </figure>
         </div>
       </Card>
 

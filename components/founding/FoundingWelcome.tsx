@@ -1,34 +1,43 @@
 "use client";
 import { FX } from "@/lib/motion/tokens";
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useUser } from "@/components/shell/UserContext";
+import { useToast } from "@/components/shared/Toast";
 import { tourKey } from "@/components/onboarding/Tour";
 import { welcomeKey } from "@/components/onboarding/WelcomeSubscribe";
 import { afterPrivacy } from "@/components/shared/PrivacyNotice";
 import { APP_SELLS_PLANS, isApp } from "@/lib/app-mode";
 import { api } from "@/lib/client/api";
-import { FoundingStamp } from "./FoundingStamp";
+import { track } from "@/lib/analytics/track";
+import type { TrialView } from "@/components/billing/offer-core";
+import { FoundingOfferCard, type FoundingPromo, type PromoTrial } from "./FoundingOfferCard";
+
+export type { FoundingPromo } from "./FoundingOfferCard";
 
 export const foundingPromoKey = (id: string) => `outlly:founding-promo:${id}`;
 
-export type FoundingPromo =
-  | { kind: "offer"; left: number; limit: number; pct: number; proven: boolean }
-  | { kind: "reserved"; no: number; pct: number };
+/** R1507: only a trial this account can start right now rides along in the popup. */
+export const promoTrialOf = (t: TrialView | null | undefined): PromoTrial | null =>
+  t && t.status === "none" && !t.block && t.days > 0 ? { days: t.days, planName: t.planName } : null;
 
 /**
  * 1067: the founding invitation, shown once. Only rendered for accounts the server says are eligible (never
  * paid, a seat open for them, or a seat held from before) and haven't closed it on any device. Closing it is
  * stored on the account and in this browser, so it never comes back. It also stands in for the generic
  * subscribe greeting, and like that one it waits for the tour, the privacy notice and any open dialog.
+ * R1507: "Subscribe now" is the main action; with the admin's trial switch on, the free trial sits beside it.
+ * A trial never holds a seat: the first payment (during the trial or after it) earns one if any are left.
  */
-export function FoundingWelcome({ promo }: { promo: FoundingPromo }) {
+export function FoundingWelcome({ promo, trial = null }: { promo: FoundingPromo; trial?: TrialView | null }) {
   const user = useUser();
+  const router = useRouter();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const offerTrial = promoTrialOf(trial);
 
   useEffect(() => {
     if (localStorage.getItem(foundingPromoKey(user.id))) return;
@@ -65,11 +74,24 @@ export function FoundingWelcome({ promo }: { promo: FoundingPromo }) {
     api("/api/founding", { method: "POST", json: { action: "dismiss" }, keepalive: true }).catch(() => {});
   };
 
-  const offer = promo.kind === "offer" ? promo : null;
-  const taken = offer ? offer.limit - offer.left : 0;
+  async function startTrial() {
+    if (!offerTrial || busy) return;
+    setBusy(true);
+    try {
+      await api("/api/billing/trial", { method: "POST", json: { action: "start", source: "welcome" } });
+      track("trial_started", { source: "welcome" });
+      toast(`Your ${offerTrial.planName} trial has started.`, "ok");
+      setBusy(false);
+      close(false); // the trial is on: the invitation is done (the seat still waits for a first payment)
+      router.refresh();
+    } catch (e) {
+      toast((e as Error).message, "error");
+      setBusy(false);
+    }
+  }
 
   return (
-    <Dialog.Root open={open} onOpenChange={close}>
+    <Dialog.Root open={open} onOpenChange={(o) => !busy && close(o)}>
       <AnimatePresence>
         {open && (
           <Dialog.Portal forceMount>
@@ -77,48 +99,21 @@ export function FoundingWelcome({ promo }: { promo: FoundingPromo }) {
               <motion.div className="fixed inset-0 z-[70] bg-black/40 backdrop-blur-[3px] dark:bg-black/60" {...FX.scrim} />
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount aria-describedby="founding-welcome-body">
-              <div className="fixed inset-0 z-[71] grid place-items-center overflow-y-auto p-4 pb-[max(1rem,var(--sa-b))]" data-lenis-prevent onPointerDown={(e) => { if (e.target === e.currentTarget) close(false); }}>
+              <div className="fixed inset-0 z-[71] grid place-items-center overflow-y-auto p-4 pb-[max(1rem,var(--sa-b))]" data-lenis-prevent onPointerDown={(e) => { if (e.target === e.currentTarget && !busy) close(false); }}>
                 <motion.div
                   {...FX.dialog}
                   className="glass-strong relative w-full max-w-[440px] overflow-hidden rounded-[30px] bg-card/[0.94] p-6 shadow-2xl sm:p-7"
                 >
-                  <span aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-lime/20 blur-3xl" />
-                  <Dialog.Close asChild>
-                    <Button size="icon-sm" variant="ghost" className="absolute right-3 top-3 h-11 w-11" aria-label="Close the founding member invitation">
-                      <X className="h-4 w-4" aria-hidden />
-                    </Button>
-                  </Dialog.Close>
-                  <FoundingStamp size={64} className="mb-3" />
-                  <p className="eyebrow mb-2 pr-12 text-foreground/70">Founding member</p>
-                  <Dialog.Title className="pr-10 font-display text-[1.5rem] font-bold leading-tight tracking-[-0.03em]">
-                    {offer ? `Be one of Outlly's first ${offer.limit}` : <>Seat <span className="tabular">#{promo.kind === "reserved" ? promo.no : ""}</span> is still yours</>}
-                  </Dialog.Title>
-                  <p id="founding-welcome-body" className="mt-2.5 text-[15px] leading-relaxed text-foreground/80">
-                    {offer
-                      ? `Subscribe to any paid plan while spots last and you become a Founding Member: a numbered badge on your profile and ${offer.pct}% off every paid plan, for life.`
-                      : `You joined early, so we held a founding seat for you. Subscribe to any paid plan and it becomes your Founding Member badge, with ${promo.pct}% off every paid plan for life.`}
-                  </p>
-                  {offer && (
-                    <div className="mt-5">
-                      <p className="text-[13px] font-semibold"><span className="tabular">{offer.left}</span> of <span className="tabular">{offer.limit}</span> spots left</p>
-                      <div role="progressbar" aria-label="Founding spots taken" aria-valuemin={0} aria-valuemax={offer.limit} aria-valuenow={taken} className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
-                        <div className="h-full rounded-full bg-lime" style={{ width: `${Math.min(100, Math.round((taken / Math.max(1, offer.limit)) * 100))}%` }} />
-                      </div>
-                    </div>
-                  )}
-                  <div className="mt-6 flex flex-wrap-reverse gap-2">
-                    <Dialog.Close asChild>
-                      <Button variant="ghost" className="min-h-[44px] min-w-[8rem] flex-1 text-foreground/85 hairline">Maybe later</Button>
-                    </Dialog.Close>
-                    <Button asChild variant="lime" className="min-h-[44px] min-w-[8rem] flex-1">
-                      <Link href="/billing#plans" onClick={() => close(false)} autoFocus>
-                        See plans <ArrowRight className="h-4 w-4" aria-hidden />
-                      </Link>
-                    </Button>
-                  </div>
-                  <p className="mt-3 text-center text-[12px] text-foreground/65">
-                    {offer && !offer.proven ? "The seat is confirmed after your first payment, with a one-tap Gmail check." : "The badge appears once your first payment goes through."}
-                  </p>
+                  <FoundingOfferCard
+                    promo={promo}
+                    trial={offerTrial}
+                    Title={Dialog.Title}
+                    bodyId="founding-welcome-body"
+                    onClose={() => !busy && close(false)}
+                    onSubscribe={() => close(false)}
+                    onTrial={startTrial}
+                    trialBusy={busy}
+                  />
                 </motion.div>
               </div>
             </Dialog.Content>

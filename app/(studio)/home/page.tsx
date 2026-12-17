@@ -40,7 +40,7 @@ import { cookies, headers } from "next/headers";
 import { homePulse } from "@/lib/retention/pulse";
 import { isPlatform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { myFounding } from "@/lib/founding";
+import { myFounding, type FoundingMine } from "@/lib/founding";
 import { FoundingWelcome, type FoundingPromo } from "@/components/founding/FoundingWelcome";
 import { listProfiles, postFilter } from "@/lib/profiles";
 import { trustBadges } from "@/lib/badges";
@@ -112,6 +112,9 @@ async function welcomeOffer(user: { id: string; createdAt: Date; actor: unknown;
 type HomeUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
 /** R1480: day one already brings the setup flow and checklist, so the plan pitch waits until setup is done or a post went out. */
 const pitchReady = (onboarding: { finished: boolean } | null, published: number) => !onboarding || onboarding.finished || published > 0;
+/** R1507: the founding popup offers the free trial too when the admin's switch is on and this account can start one. */
+const promoTrial = (founding: FoundingMine, welcome: { trial: TrialView | null } | null) =>
+  founding && (founding.kind === "offer" || founding.kind === "reserved") && founding.showTrial ? (welcome?.trial ?? null) : null;
 /** Perf (CLS): what the setup checklist cookies say, so it renders in the first HTML (lib/onboarding-core.ts). */
 type Setup = { hidden: boolean; deviceOpen: boolean | null };
 
@@ -171,7 +174,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
         {onboarding && <OnboardingFlow initial={onboarding} auto />}
         {onboarding && <SetupChecklist onboarding={onboarding} hidden={setup.hidden} deviceOpen={setup.deviceOpen} />}
         {pitchReady(onboarding, published) && (promo ? (
-          <FoundingWelcome promo={promo} />
+          <FoundingWelcome promo={promo} trial={promoTrial(founding, welcome)} />
         ) : (
           welcome && <WelcomeSubscribe firstName={firstName} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
         ))}
@@ -284,7 +287,7 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
       {onboarding && <OnboardingFlow initial={onboarding} auto />}
       {onboarding && <SetupChecklist onboarding={onboarding} hidden={setup.hidden} deviceOpen={setup.deviceOpen} />}
       {pitchReady(onboarding, published) && (promo ? (
-        <FoundingWelcome promo={promo} />
+        <FoundingWelcome promo={promo} trial={promoTrial(founding, welcome)} />
       ) : (
         welcome && <WelcomeSubscribe firstName={user.name.split(" ")[0]} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
       ))}

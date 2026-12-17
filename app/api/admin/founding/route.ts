@@ -15,6 +15,7 @@ const Put = z.object({
   limit: z.number().int().min(0).max(100_000).optional(),
   discountPct: z.number().int().min(1).max(90).optional(),
   gmailOnly: z.boolean().optional(),
+  showTrial: z.boolean().optional(),
 });
 
 /** The founding switch, the seat count and the lifetime discount. Existing members keep the discount they claimed. */
@@ -28,6 +29,7 @@ export const PUT = adminRoute("site", async (req, { admin }) => {
     b.limit !== undefined ? `${b.limit} seats` : "",
     b.discountPct !== undefined ? `${b.discountPct}% off` : "",
     b.gmailOnly !== undefined ? (b.gmailOnly ? "Gmail only" : "any address") : "",
+    b.showTrial !== undefined ? (b.showTrial ? "trial shown in the popup" : "trial hidden in the popup") : "",
   ].filter(Boolean).join(", ");
   await adminEvent("founding", `${admin.name} updated the founding program`, parts || undefined, "/admin/founding");
   return json(await foundingState());

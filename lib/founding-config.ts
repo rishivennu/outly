@@ -11,14 +11,17 @@ export interface FoundingConfig {
   discountPct: number;
   /** Only Gmail (and googlemail) addresses can claim a seat. */
   gmailOnly: boolean;
+  /** R1507: the welcome popup offers the free trial next to the founding offer. A trial never holds a seat. */
+  showTrial: boolean;
 }
-export const FOUNDING_DEFAULT: FoundingConfig = { enabled: false, limit: 100, discountPct: 30, gmailOnly: true };
+export const FOUNDING_DEFAULT: FoundingConfig = { enabled: false, limit: 100, discountPct: 30, gmailOnly: true, showTrial: true };
 
 export const normalizeFounding = (c: Partial<FoundingConfig> | null | undefined): FoundingConfig => ({
   enabled: c?.enabled ?? FOUNDING_DEFAULT.enabled,
   limit: Math.max(0, Math.min(100_000, Math.floor(Number(c?.limit ?? FOUNDING_DEFAULT.limit) || 0))),
   discountPct: Math.max(1, Math.min(90, Math.floor(Number(c?.discountPct) || FOUNDING_DEFAULT.discountPct))),
   gmailOnly: c?.gmailOnly ?? FOUNDING_DEFAULT.gmailOnly,
+  showTrial: c?.showTrial ?? FOUNDING_DEFAULT.showTrial,
 });
 
 const GMAIL = /^([^@\s]+)@(gmail\.com|googlemail\.com)$/i;
@@ -54,3 +57,23 @@ export function foundingPrice(minor: number, pct: number | null | undefined): nu
 }
 
 export const seatsLeft = (cfg: Pick<FoundingConfig, "limit">, used: number) => Math.max(0, cfg.limit - used);
+
+/**
+ * R1507: can anyone actually pay right now? (lib/founding-admin.ts reads it.)
+ *  none       no gateway set up: checkout is refused on a live site
+ *  broken     a gateway is chosen but its keys are incomplete, so checkout can't use it
+ *  test       a real gateway in test mode: payments are pretend, nobody real can pay
+ *  simulated  the built-in test checkout (local and preview sites only)
+ */
+export type FoundingGateway = { name: string; live: boolean; problem: "none" | "broken" | "test" | "simulated" | null };
+/** The free trial the welcome popup can offer, or null when the pricing policy gives none. */
+export type FoundingTrial = { days: number; planName: string } | null;
+
+/** R1507: a seat only comes with a first payment, so the admin page says plainly when nobody can pay. */
+export function gatewayWarning(g: FoundingGateway): { title: string; body: string } | null {
+  if (g.live) return null;
+  if (g.problem === "broken") return { title: `${g.name} isn't fully set up`, body: "Its keys are incomplete, so checkout can't take a payment. Nobody can pay yet, so nobody can earn a founding seat." };
+  if (g.problem === "test") return { title: `${g.name} is in test mode`, body: "Test payments aren't real money. Real customers can't pay, so nobody can earn a founding seat until it's switched to live." };
+  if (g.problem === "simulated") return { title: "Checkout is simulated on this site", body: "Payments here are pretend. On the live site a real payment gateway is needed before anyone can earn a founding seat." };
+  return { title: "No payment gateway is live", body: "Nobody can pay yet, so nobody can earn a founding seat. The welcome popup still invites people to subscribe." };
+}

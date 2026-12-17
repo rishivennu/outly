@@ -257,10 +257,10 @@ export async function dismissFoundingPromo(userId: string) {
 
 export type FoundingMine =
   | { kind: "member"; no: number; pct: number; at: string }
-  | { kind: "reserved"; no: number; pct: number; seen: boolean }
+  | { kind: "reserved"; no: number; pct: number; seen: boolean; showTrial: boolean }
   // unverified: we email a link to prove the inbox. ready: already proven, one tap claims (never claimed on a GET).
   | { kind: "claim"; left: number; limit: number; pct: number; email: string; reason: "unverified" | "ready" }
-  | { kind: "offer"; left: number; limit: number; pct: number; proven: boolean; seen: boolean }
+  | { kind: "offer"; left: number; limit: number; pct: number; proven: boolean; seen: boolean; showTrial: boolean }
   | { kind: "full"; limit: number }
   | null;
 
@@ -272,10 +272,10 @@ export async function myFounding(userId: string): Promise<FoundingMine> {
     const { u } = s;
     const pct = u.foundingPct ?? FALLBACK_PCT;
     if (s.kind === "member") return { kind: "member", no: u.foundingNo!, pct, at: (u.foundingAt ?? new Date()).toISOString() };
-    if (s.kind === "reserved") return { kind: "reserved", no: u.foundingNo!, pct, seen: !!u.foundingPromoAt };
+    if (s.kind === "reserved") return { kind: "reserved", no: u.foundingNo!, pct, seen: !!u.foundingPromoAt, showTrial: s.cfg.showTrial };
     if (s.kind === "full") return { kind: "full", limit: s.cfg.limit };
     if (s.kind === "claim") return { kind: "claim", left: s.left, limit: s.cfg.limit, pct: s.cfg.discountPct, email: u.email, reason: isProven(u) ? "ready" : "unverified" };
-    return { kind: "offer", left: s.left, limit: s.cfg.limit, pct: s.cfg.discountPct, proven: isProven(u), seen: !!u.foundingPromoAt };
+    return { kind: "offer", left: s.left, limit: s.cfg.limit, pct: s.cfg.discountPct, proven: isProven(u), seen: !!u.foundingPromoAt, showTrial: s.cfg.showTrial };
   } catch (e) {
     console.error("[founding] mine", e);
     return null;

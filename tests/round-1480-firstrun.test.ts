@@ -36,7 +36,7 @@ describe("R1480 Home first run", () => {
     expect(pitchReady(null, 0)).toBe(true);
   });
   test("both the pulse and the classic views gate the founding and the subscribe pitch", () => {
-    expect(s.match(/\{pitchReady\(onboarding, published\) && \(promo \? \(\n\s*<FoundingWelcome promo=\{promo\} \/>/g)?.length).toBe(2);
+    expect(s.match(/\{pitchReady\(onboarding, published\) && \(promo \? \(\n\s*<FoundingWelcome promo=\{promo\} trial=\{promoTrial\(founding, welcome\)\} \/>/g)?.length).toBe(2);
     expect(s.match(/<WelcomeSubscribe /g)?.length).toBe(2);
     expect(s).toContain('db.post.count({ where: { userId: user.id, status: { in: ["published", "partial"] } } }),\n  ]);\n  const tCards');
     expect(s.indexOf("<SetupChecklist")).toBeLessThan(s.indexOf("pitchReady(onboarding, published) &&"));
