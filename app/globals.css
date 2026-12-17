@@ -5555,6 +5555,13 @@ html[data-contrast="more"]:not([data-app]) .mmain :is(.glass, .pulse-card, .card
   /* A full-width band inside the frame (the Content header): out to the frame edge, content back on the gutter. */
   .frame-bleed { margin-inline: calc(var(--frame-gutter) * -1); padding-inline: var(--frame-gutter); }
 }
+/* R1504: a control reached with Tab (or scrolled to by the page) stops clear of the bar floating at the foot of the
+   studio, the tab bar on a phone and the dock on a desktop, never under it. */
+html:has(.studio-root) { scroll-padding-bottom: calc(var(--sa-b) + 96px); }
+@media (min-width: 1024px) {
+  html:has(.studio-root) { scroll-padding-bottom: 24px; }
+  html:has(.studio-root[data-nav="dock"]) { scroll-padding-bottom: calc(max(16px, var(--sa-b)) + 96px); }
+}
 
 /* 1130: fallback for the "Outlly classic" headline face (Bricolage Grotesque, wdth 96, opsz 72; app/layout.tsx).
    Arial scaled to the condensed width Bricolage is set at (measured 1764 vs 1814 units at weight 650 = 97.2%), so a

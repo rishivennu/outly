@@ -45,13 +45,17 @@ export function RepeatsView({ initial, canManage }: { initial: RepeatRow[]; canM
   return (
     <div className="page-frame pb-20 pt-8 lg:pt-14">
       {/* R1497: a Content tab while its switch is on, so it opens on the same band and tabs as the others. */}
-      <ContentHeader eyebrow="Content" title="Repeats">
-        <p className="relative mx-auto mt-4 max-w-[62ch] px-4 text-[14px] text-muted-foreground">
-          Posts that go out again on their own. Each repeat is a copy booked into your next free queue time, so you can edit or cancel it in the Calendar before it goes.
-        </p>
-      </ContentHeader>
+      <ContentHeader
+        eyebrow="Content"
+        title="Repeats"
+        lede={
+          <p className="mt-2 max-w-[62ch] text-[14px] text-muted-foreground">
+            Posts that go out again on their own. Each repeat is a copy booked into your next free queue time, so you can edit or cancel it in the Calendar before it goes.
+          </p>
+        }
+      />
 
-      <section className={cn(CARD, "mt-6")} aria-labelledby="rp-list">
+      <section className={cn(CARD, "mt-5")} aria-labelledby="rp-list">
         <h2 id="rp-list" className="sr-only">Your repeats</h2>
         {rows.length === 0 ? (
           <p className="text-[14px] text-muted-foreground">

@@ -112,12 +112,13 @@ describe("R1497 the tab bar", () => {
 describe("R1497 every Content page opens on the tabs", () => {
   test("Posts, Media Library (both states), Content Vault and Repeats use the shared band", () => {
     const posts = read("components/content/ContentLibrary.tsx");
-    expect(posts).toContain('<ContentHeader eyebrow="Content" title="Everything you\'ve made.">');
+    // R1504: the page's lines come in as `lede` (between the heading and the tabs).
+    expect(posts).toContain('<ContentHeader\n        eyebrow="Content"\n        title="Everything you\'ve made."\n        lede={');
     const lib = read("components/content/MediaLibrary.tsx");
-    expect(lib).toContain('<ContentHeader eyebrow="Media library" title="Not on this plan yet.">');
-    expect(lib).toContain('<ContentHeader eyebrow="Media library" title="Every file, ready to use again.">');
-    expect(read("components/content/vault/ContentVault.tsx")).toContain('<ContentHeader eyebrow="Content Vault" title="Everything you posted, in one place.">');
-    expect(read("components/recycle/RepeatsView.tsx")).toContain('<ContentHeader eyebrow="Content" title="Repeats">');
+    expect(lib).toContain('<ContentHeader\n          eyebrow="Media library"\n          title="Not on this plan yet."\n          lede={');
+    expect(lib).toContain('<ContentHeader\n        eyebrow="Media library"\n        title="Every file, ready to use again."\n        lede={');
+    expect(read("components/content/vault/ContentVault.tsx")).toContain('<ContentHeader\n        eyebrow="Content Vault"\n        title="Everything you posted, in one place."\n        lede={');
+    expect(read("components/recycle/RepeatsView.tsx")).toContain('<ContentHeader\n        eyebrow="Content"\n        title="Repeats"\n        lede={');
   });
   test("the old links are gone: no small links under the Content header, no back links", () => {
     const posts = read("components/content/ContentLibrary.tsx");
@@ -135,14 +136,14 @@ describe("R1497 every Content page opens on the tabs", () => {
   test("each loader draws the tabs where the page will", () => {
     for (const f of ["app/(studio)/content/loading.tsx", "app/(studio)/content/library/loading.tsx", "app/(studio)/content/vault/loading.tsx"]) {
       const s = read(f);
-      expect([f, s.includes('tabs={<ContentTabs still className="mt-5" />}'), s.includes('shape="grid"')]).toEqual([f, true, true]);
+      expect([f, s.includes('tabs={<ContentTabs still className="mt-4" />}'), s.includes('shape="grid"')]).toEqual([f, true, true]);
     }
     const sk = read("components/shared/RouteSkeleton.tsx");
     expect(sk).toContain("<Shape shape={shape} tabs={tabs} longTitle={longTitle} />");
     // The two pages whose title wraps on a phone say so, so their loader draws the second line.
     for (const f of ["app/(studio)/content/library/loading.tsx", "app/(studio)/content/vault/loading.tsx"]) expect(read(f), f).toContain(" longTitle />");
     expect(read("app/(studio)/content/loading.tsx")).not.toContain("longTitle");
-    expect(read("components/content/ContentTabs.tsx")).toContain('<ContentTabs className="relative mt-5" />');
+    expect(read("components/content/ContentTabs.tsx")).toContain('<ContentTabs className="relative mt-4" />');
   });
   test("the routes and their pages are the ones that were there: no second copy of either library", () => {
     expect(read("app/(studio)/content/library/page.tsx")).toContain("<MediaLibrary initial={view} blocked={blocked} />");

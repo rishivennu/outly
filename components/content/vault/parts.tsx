@@ -22,7 +22,7 @@ export function VaultThumb({ item, className, contain }: { item: Pick<VaultItem,
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(src)} className={cn("absolute inset-0 h-full w-full", contain ? "object-contain" : "object-cover")} />
       ) : item.mediaType === "text" && item.caption ? (
-        <p className="absolute inset-0 overflow-hidden p-4 text-[13px] leading-snug text-foreground/80 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:8]">{item.caption}</p>
+        <p className="absolute inset-x-0 bottom-0 top-10 overflow-hidden px-4 pb-4 text-[13px] leading-snug text-foreground/80 [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:7]">{item.caption}</p>
       ) : (
         <div data-vault-placeholder className="absolute inset-0 grid place-items-center text-muted-foreground">
           <span className="grid justify-items-center gap-1.5 text-center">

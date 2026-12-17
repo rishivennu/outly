@@ -1,6 +1,6 @@
 import "server-only";
 import { gemini } from "./creative";
-import type { Platform } from "../domain";
+import { PLATFORMS, replyLimit, type Platform } from "../domain";
 
 export interface ReplySuggestion {
   label: string; // "Thank them", "Answer", "Keep it going"
@@ -13,7 +13,18 @@ export interface ReplyResult {
   source: "gemini" | "studio";
 }
 
-const LIMIT: Record<Platform, number> = { instagram: 2200, youtube: 10000, x: 280, tiktok: 150, threads: 500, facebook: 8000, linkedin: 1250, bluesky: 300, telegram: 4096 };
+/** R1505: the same limits the composer counts against (lib/domain.ts REPLY_LIMIT), so an idea always fits. */
+const LIMIT = Object.fromEntries(PLATFORMS.map((p) => [p, replyLimit(p)])) as Record<Platform, number>;
+
+/** R1505: the voices the composer offers. Each is one line of instruction, never a template. */
+export type ReplyTone = "friendly" | "professional" | "funny" | "short" | "helpful";
+const TONE: Record<ReplyTone, string> = {
+  friendly: "Tone: friendly and warm, like talking to a regular viewer.",
+  professional: "Tone: professional and polished, still human. No slang, no emoji.",
+  funny: "Tone: playful and light, a little witty. Never mocking the commenter.",
+  short: "Tone: short and direct. One sentence, under 80 characters.",
+  helpful: "Tone: helpful. Answer what they asked as concretely as the post allows; if the answer is not in the post, say you will cover it instead of inventing it.",
+};
 
 /** Rough read of what the commenter wants, so the offline drafts are not generic. */
 export function classify(comment: string): ReplyResult["intent"] {
@@ -71,11 +82,15 @@ function tidy(text: string, platform: Platform) {
   return out.length > LIMIT[platform] ? out.slice(0, LIMIT[platform] - 1) + "…" : out;
 }
 
-export async function suggestReplies(input: { comment: string; author: string; platform: Platform; postTitle?: string | null }, meter?: { feature: string; userId?: string | null }): Promise<ReplyResult> {
+/** R1505: text from a commenter or a caption, kept inside its quotes in the prompt. */
+const quoted = (s: string, max: number) => s.replace(/"{3,}/g, "\u201d").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").slice(0, max);
+const oneLine = (s: string, max: number) => quoted(s, max).replace(/\s+/g, " ").trim();
+
+export async function suggestReplies(input: { comment: string; author: string; platform: Platform; postTitle?: string | null; tone?: ReplyTone; caption?: string | null }, meter?: { feature: string; userId?: string | null }): Promise<ReplyResult> {
   const fallback = offlineReplies(input.comment, input.author, input.platform);
   const g = await gemini<{ intent: ReplyResult["intent"]; suggestions: ReplySuggestion[] }>(
-    `You help a short-form video creator reply to comments. Sound like the creator: warm, human, brief. Never corporate, never pushy, no links, no promises you can't keep. At most one emoji per reply. Match the commenter's language.`,
-    `Platform: ${input.platform} (max ${LIMIT[input.platform]} chars).\nVideo: """${input.postTitle ?? "unknown"}"""\nCommenter: ${input.author}\nComment: """${input.comment}"""\nReturn JSON {"intent": one of question|praise|critique|request|other, "suggestions": [{"label": 1-3 word label like "Answer", "text": reply under 220 chars}] x3, each a different approach}`,
+    `You help a short-form video creator reply to comments. Sound like the creator: warm, human, brief. Never corporate, never pushy, no links, no promises you can't keep. At most one emoji per reply. Match the commenter's language.${input.tone ? ` ${TONE[input.tone]}` : ""}`,
+    `Platform: ${input.platform} (max ${LIMIT[input.platform]} chars).\nVideo: """${oneLine(input.postTitle ?? "unknown", 300)}"""\n${input.caption ? `Caption: """${quoted(input.caption, 1200)}"""\n` : ""}Commenter: """${oneLine(input.author, 120)}"""\nComment: """${quoted(input.comment, 2000)}"""\nReturn JSON {"intent": one of question|praise|critique|request|other, "suggestions": [{"label": 1-3 word label like "Answer", "text": reply under 220 chars}] x3, each a different approach}`,
     { meter: meter ?? { feature: "inbox-reply" } },
   );
   const list = g?.suggestions?.filter((s) => s?.text?.trim()).slice(0, 3);

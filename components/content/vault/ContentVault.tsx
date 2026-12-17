@@ -139,12 +139,14 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
       {/* R1497: the Content tabs under the heading replace the back link. */}
-      <ContentHeader eyebrow="Content Vault" title="Everything you posted, in one place.">
-        <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>
-      </ContentHeader>
+      <ContentHeader
+        eyebrow="Content Vault"
+        title="Everything you posted, in one place."
+        lede={<p className="mt-2 max-w-2xl text-sm text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>}
+      />
 
       {/* R1502: the accounts as pills, platforms on top and their profiles under them. */}
-      <div className="mt-8">
+      <div className="mt-5">
         <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />
       </div>
 

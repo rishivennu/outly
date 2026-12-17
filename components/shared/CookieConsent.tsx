@@ -100,7 +100,7 @@ export function CookieBanner() {
   );
 
   return (
-    <section role="dialog" aria-modal="false" aria-labelledby="cc-title" aria-describedby="cc-body" className={cn("consent-in glass-strong !bg-[hsl(var(--background)/0.96)] fixed bottom-[max(8px,var(--sa-b))] left-[max(0.5rem,var(--sa-l))] right-[max(0.5rem,var(--sa-r))] z-[60] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[20px] px-3 py-2 shadow-2xl sm:inset-x-auto sm:left-[max(1.25rem,var(--sa-l))] sm:w-[min(720px,calc(100vw-40px))] sm:px-4 sm:py-3", lift && "max-lg:bottom-[var(--sa-float)]")}>
+    <section role="dialog" aria-modal="false" aria-labelledby="cc-title" aria-describedby="cc-body" className={cn("consent-in glass-strong !bg-[hsl(var(--background)/0.96)] fixed bottom-[max(8px,var(--sa-b))] left-[max(0.5rem,var(--sa-l))] right-[max(0.5rem,var(--sa-r))] z-[60] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[20px] px-3 py-2 shadow-2xl sm:inset-x-auto sm:left-[max(1.25rem,var(--sa-l))] sm:w-[min(720px,calc(100vw-40px))] sm:px-4 sm:py-3 lg:[body:has([data-nav=dock])_&]:bottom-[calc(max(16px,var(--sa-b))+80px)]", lift && "max-lg:bottom-[var(--sa-float)]")}>
       <h2 id="cc-title" className="sr-only">Your data, your call</h2>
       <div className={cn("flex flex-col gap-2", !custom && "sm:flex-row sm:items-center sm:gap-4")}>
         <p id="cc-body" className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">

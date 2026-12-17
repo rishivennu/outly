@@ -104,7 +104,7 @@ describe("the switcher is pills", () => {
 
   test("Clear filters from the page resets the pills to All", () => {
     expect(sw).toContain("if (!pick || !pick.length) setScope(null);");
-    expect(main).toContain('<div className="mt-8">\n        <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />\n      </div>');
+    expect(main).toContain('<div className="mt-5">\n        <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />\n      </div>');
     expect(main).not.toContain("Show all accounts");
   });
 });

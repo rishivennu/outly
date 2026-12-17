@@ -132,10 +132,17 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
   if (blocked || !view)
     return (
       <div className="page-frame pb-16 pt-8 lg:pt-14">
-        <ContentHeader eyebrow="Media library" title="Not on this plan yet.">
-          <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">{blocked ?? "The library didn't load. Refresh the page to try again."}</p>
-          <p className="relative mx-auto mt-2 max-w-2xl px-4 text-sm text-muted-foreground">You can still upload in Create and use the files on your own posts.</p>
-          <div className="relative mt-6 flex justify-center">
+        <ContentHeader
+          eyebrow="Media library"
+          title="Not on this plan yet."
+          lede={
+            <>
+              <p className="mt-2 max-w-2xl text-muted-foreground">{blocked ?? "The library didn't load. Refresh the page to try again."}</p>
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">You can still upload in Create and use the files on your own posts.</p>
+            </>
+          }
+        >
+          <div className="relative mt-5 flex">
             <Button asChild variant="lime">
               <Link href="/create">
                 <Plus className="h-4 w-4" aria-hidden="true" /> New post
@@ -152,19 +159,25 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
       {/* R1497: the Content tabs under the heading replace the back link. */}
-      <ContentHeader eyebrow="Media library" title="Every file, ready to use again.">
-        <p className="relative mx-auto mt-4 max-w-2xl px-4 text-muted-foreground">
-          Everything you upload in Create. Pick one to reuse it in a new post.
-          {view.shared ? " Shared with your team." : ""}
-        </p>
-        {view.active && (
-          <p data-library-workspace className="relative mx-auto mt-2 max-w-2xl px-4 text-sm text-muted-foreground">
-            You are in {view.active.name}: these are its files and the ones shared with every workspace. New uploads made here are filed under {view.active.name}.
-          </p>
-        )}
-      </ContentHeader>
+      <ContentHeader
+        eyebrow="Media library"
+        title="Every file, ready to use again."
+        lede={
+          <>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+              Everything you upload in Create. Pick one to reuse it in a new post.
+              {view.shared ? " Shared with your team." : ""}
+            </p>
+            {view.active && (
+              <p data-library-workspace className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                You are in {view.active.name}: these are its files and the ones shared with every workspace. New uploads made here are filed under {view.active.name}.
+              </p>
+            )}
+          </>
+        }
+      />
 
-      <div className="mt-8 flex flex-wrap items-center gap-3">
+      <div className="mt-5 flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 flex-1 basis-64">
           <label htmlFor="lib-q" className="sr-only">
             Search files by name

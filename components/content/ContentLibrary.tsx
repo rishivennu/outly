@@ -346,25 +346,42 @@ export function ContentLibrary({
 
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
-      {/* R1497: Posts, Media Library and Content Vault as tabs under the heading (they were two small links down here). */}
-      <ContentHeader eyebrow="Content" title="Everything you've made.">
-        <p data-content-where className="relative mx-auto mt-4 max-w-md px-4 text-sm text-muted-foreground">
-          Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.
-        </p>
-        <p className="glass relative mt-3 inline-flex rounded-full px-4 py-1.5 text-sm text-muted-foreground">
-          {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
-        </p>
-        {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} className="mt-4 hidden sm:flex" height={330} />}
-        <div className={cn("relative flex justify-center", posts.length >= 4 ? "mt-6 sm:-mt-10" : "mt-6")}>
-          <Button asChild variant="lime" size="lg">
-            <Link href="/create">
-              <Plus className="h-5 w-5" /> Make something new
-            </Link>
-          </Button>
-        </div>
-      </ContentHeader>
+      {/* R1497: Posts, Media Library and Content Vault as tabs under the heading (they were two small links down here).
+          R1504: the collage and Make something new sit beside the heading on a desktop (a small wall, not a 330px
+          one in the middle of the page); below that width the button sits by the count, and the wall is left out. */}
+      <ContentHeader
+        eyebrow="Content"
+        title="Everything you've made."
+        lede={
+          <>
+            <p data-content-where className="mt-2 max-w-xl text-sm text-muted-foreground">
+              Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <p className="glass inline-flex h-8 items-center rounded-full px-3.5 text-[13px] text-muted-foreground">
+                {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
+              </p>
+              <Button asChild variant="lime" className="min-h-[44px] lg:hidden">
+                <Link href="/create">
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Make something new
+                </Link>
+              </Button>
+            </div>
+          </>
+        }
+        aside={
+          <div data-content-aside className="hidden w-[280px] shrink-0 flex-col items-center lg:flex">
+            {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} height={136} />}
+            <Button asChild variant="lime" size="lg" className={posts.length >= 4 ? "mt-1" : undefined}>
+              <Link href="/create">
+                <Plus className="h-5 w-5" aria-hidden="true" /> Make something new
+              </Link>
+            </Button>
+          </div>
+        }
+      />
 
-      <div role="tablist" aria-label="Filter by status" className="scrollbar-none -mx-1 mt-8 flex gap-2 overflow-x-auto px-1 pb-1">
+      <div role="tablist" aria-label="Filter by status" className="scrollbar-none -mx-1 mt-5 flex gap-2 overflow-x-auto px-1 pb-1">
         {FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (
           <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => {
               if (f.id !== filter) snapGrid();
@@ -379,7 +396,7 @@ export function ContentLibrary({
         ))}
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <label className="relative min-w-0 flex-1 basis-60">
           <span className="sr-only">Search your content</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -414,10 +431,10 @@ export function ContentLibrary({
         {q ? (remote?.loading ? "Searching…" : `${list.length} ${list.length === 1 ? "result" : "results"} for ${q}`) : ""}
       </p>
 
-      {filter === "draft" && <DeviceDrafts className="mt-8" limit={8} heading="Also saved on this device" grid="sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />}
+      {filter === "draft" && <DeviceDrafts className="mt-6" limit={8} heading="Also saved on this device" grid="sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />}
 
       {filter === "failed" && failedPosts.length > 1 && (
-        <div className="mt-6 flex justify-end">
+        <div className="mt-4 flex justify-end">
           <Button variant="danger" size="sm" className="min-h-[44px]" onClick={() => setDel(failedPosts)}>
             <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete all {failedPosts.length} failed
           </Button>
@@ -444,7 +461,10 @@ export function ContentLibrary({
       ) : list.length === 0 ? (
         <Empty filter={filter} />
       ) : (
-        <ul ref={grid} className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+        // R1504: as many columns as the space really holds (the rail or the dock leave different widths): cards at
+        // least 152px wide on a phone (two on most), 200px on a tablet (three), 220px on a desktop (four or five).
+        // auto-fill keeps every card the same size when a filter leaves only a few.
+        <ul ref={grid} data-content-grid className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))] sm:gap-4 lg:grid-cols-[repeat(auto-fill,minmax(13.75rem,1fr))]">
             {list.map((p, i) => (
               <motion.li key={p.id} data-flip-id={p.id} className="group/card relative" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: Math.min(i * 0.03, 0.3), duration: 0.3 } }}>
                 <button

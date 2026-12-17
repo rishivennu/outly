@@ -51,7 +51,7 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
 
   if (still)
     return (
-      <div aria-hidden="true" className={cn("flex justify-center", className)}>
+      <div aria-hidden="true" className={cn("flex", className)}>
         <div className={TRACK}>
           {tabs.map((t) => {
             const Icon = ICON[t.id];
@@ -67,7 +67,7 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
     );
 
   return (
-    <nav aria-label="Content sections" data-content-tabs className={cn("flex justify-center", className)}>
+    <nav aria-label="Content sections" data-content-tabs className={cn("flex", className)}>
       <div ref={track} className={TRACK}>
         {tabs.map((t) => {
           const on = t.id === active;
@@ -98,14 +98,23 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
 /**
  * R1497: the band every Content tab opens on (first drawn for Posts in 1104): the eyebrow and heading, the section
  * tabs right under the heading, then the page's own lines. One band, so the tabs sit in the same place on each page.
+ * R1504: a workspace header, not a landing hero. Left-aligned and compact: the eyebrow, the heading, the page's one
+ * or two lines (`lede`), then the tabs, so the page's own controls and cards start high on the screen. `aside` sits
+ * to the right of all that on a desktop (the Posts collage and its Make something new), taking no height of its own.
  */
-export function ContentHeader({ eyebrow, title, children }: { eyebrow: string; title: React.ReactNode; children?: React.ReactNode }) {
+export function ContentHeader({ eyebrow, title, lede, aside, children }: { eyebrow: string; title: React.ReactNode; lede?: React.ReactNode; aside?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <header className="frame-bleed relative -mt-8 overflow-hidden pt-10 text-center lg:-mt-14 lg:pt-16">
-      <div className="pointer-events-none absolute left-1/2 top-[-140px] h-[320px] w-[min(900px,90%)] -translate-x-1/2 rounded-full bg-accent/25 blur-[90px] dark:bg-accent/30" aria-hidden="true" />
-      <p className="eyebrow relative mb-3">{eyebrow}</p>
-      <h1 className="display st-title fade-title relative tracking-[-0.045em]">{title}</h1>
-      <ContentTabs className="relative mt-5" />
+    <header className="frame-bleed relative -mt-8 overflow-hidden pb-2 pt-6 lg:-mt-14 lg:pt-8">
+      <div className="pointer-events-none absolute left-[-6%] top-[-170px] h-[280px] w-[min(720px,80%)] rounded-full bg-accent/15 blur-[90px] dark:bg-accent/20" aria-hidden="true" />
+      <div className="relative flex items-center justify-between gap-x-10">
+        <div className="min-w-0 flex-1">
+          <p className="eyebrow mb-2">{eyebrow}</p>
+          <h1 className="display st-title fade-title tracking-[-0.045em]">{title}</h1>
+          {lede}
+          <ContentTabs className="relative mt-4" />
+        </div>
+        {aside}
+      </div>
       {children}
     </header>
   );

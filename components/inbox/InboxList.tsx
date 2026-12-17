@@ -1,6 +1,6 @@
 "use client";
 import { forwardRef, useEffect, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Users } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
@@ -159,6 +159,8 @@ export function ScopeBar({
   platform,
   onPlatform,
   chips = false,
+  chipCounts,
+  extra,
 }: {
   needsOnly?: boolean;
   onNeedsOnly?: (v: boolean) => void;
@@ -169,6 +171,10 @@ export function ScopeBar({
   platform: Platform | "all";
   onPlatform: (p: Platform | "all") => void;
   chips?: boolean;
+  /** R1505: how many wait on each platform (and "all"), next to its chip. */
+  chipCounts?: Partial<Record<Platform | "all", number>>;
+  /** R1505: the account picker, at the end of the platform row. */
+  extra?: ReactNode;
 }) {
   const list: readonly ScopeView[] = views ?? [
     { id: "needs", label: "Needs reply" },
@@ -177,7 +183,7 @@ export function ScopeBar({
   const current = views ? view : needsOnly ? "needs" : "all";
   const pick = (id: string) => (views ? onView?.(id) : onNeedsOnly?.(id === "needs"));
   const segmented = (
-    <div role="group" aria-label="Which to show" className={cn("gseg rounded-full bg-secondary p-0.5", views ? "grid min-w-0 grid-flow-col auto-cols-fr" : "flex shrink-0")}>
+    <div role="group" aria-label="Which to show" className={cn("gseg rounded-full bg-secondary p-0.5", views ? "flex min-w-0" : "flex shrink-0")}>
       {list.map((v) => (
         <button
           key={v.id}
@@ -185,7 +191,8 @@ export function ScopeBar({
           aria-pressed={current === v.id}
           aria-label={v.count ? `${v.label}, ${v.count}` : undefined}
           onClick={() => pick(v.id)}
-          className={cn(seg, "min-w-0", !views && "px-3.5", current === v.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+          // R1505: natural widths that share the spare room, so "Needs reply 56" is never cut to "Nee..."
+          className={cn(seg, "min-w-0", views ? "flex-auto" : "px-3.5", current === v.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
         >
           <span className="truncate">{v.label}</span>
           {!!v.count && (
@@ -201,7 +208,12 @@ export function ScopeBar({
     return (
       <div className="mt-2.5 flex flex-col gap-2">
         {segmented}
-        {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} />}
+        {(platforms.length > 1 || extra) && (
+          <div className="flex min-w-0 items-center gap-1.5">
+            {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} counts={chipCounts} />}
+            {extra}
+          </div>
+        )}
       </div>
     );
   }
@@ -236,26 +248,72 @@ export function ScopeBar({
 }
 
 /** Phase 2: "All" plus one chip per platform. Below 400px a chip is the platform's mark only, still named for a screen reader. */
-export function PlatformChips({ platforms, platform, onPlatform }: { platforms: readonly Platform[]; platform: Platform | "all"; onPlatform: (p: Platform | "all") => void }) {
+export function PlatformChips({ platforms, platform, onPlatform, counts }: { platforms: readonly Platform[]; platform: Platform | "all"; onPlatform: (p: Platform | "all") => void; counts?: Partial<Record<Platform | "all", number>> }) {
   const chip = (on: boolean) =>
     cn(
-      "gchip relative inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+      "gchip relative inline-flex min-h-11 min-w-11 shrink-0 snap-start items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
       on ? "bg-foreground text-background" : "bg-card text-foreground hairline [@media(hover:hover)]:hover:bg-secondary",
     );
+  const count = (k: Platform | "all") => counts?.[k] ?? 0;
+  const badge = (k: Platform | "all", on: boolean) =>
+    count(k) > 0 ? (
+      <span aria-hidden="true" className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums leading-[17px]", on ? "bg-background/15" : "bg-foreground/10 text-foreground/80")}>
+        {count(k)}
+      </span>
+    ) : null;
   return (
-    <div role="group" aria-label="Platform" className="flex flex-wrap items-center gap-1.5">
-      <button type="button" aria-pressed={platform === "all"} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
+    <div role="group" aria-label="Platform" className="-my-1 flex min-w-0 flex-1 snap-x items-center gap-1.5 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-20px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <button type="button" aria-pressed={platform === "all"} aria-label={count("all") ? `All platforms, ${count("all")} waiting` : undefined} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
         All platforms
+        {badge("all", platform === "all")}
       </button>
       {platforms.map((p) => (
-        <button key={p} type="button" aria-pressed={platform === p} aria-label={PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={chip(platform === p)}>
+        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={chip(platform === p)}>
           <PlatformOrb platform={p} size={16} surface={platform === p ? "inverse" : undefined} />
           <span aria-hidden="true" className="hidden min-[400px]:inline">
             {PLATFORM_META[p].name}
           </span>
+          {badge(p, platform === p)}
         </button>
       ))}
     </div>
+  );
+}
+
+/** R1505: one connected account, as the Inbox names it. */
+export type AccountOption = { id: string; platform: Platform; handle: string; name: string };
+
+/**
+ * R1505: which account's items to show, when there is more than one. A native select (one tap on a phone, typeable on a
+ * desk) laid over a compact face, so the platform chips keep the row: "All" is a people mark, one account is its handle.
+ */
+export function AccountPicker({ accounts, value, onChange }: { accounts: readonly AccountOption[]; value: string; onChange: (id: string) => void }) {
+  const on = accounts.find((a) => a.id === value);
+  return (
+    <label
+      title={on ? `${on.handle} on ${PLATFORM_META[on.platform].name}` : "All accounts"}
+      className={cn(
+        "relative flex h-11 min-w-0 shrink-0 items-center gap-1.5 rounded-full pl-3 pr-2 text-[13px] font-medium transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
+        on ? "max-w-[9.5rem] bg-foreground text-background" : "bg-card text-foreground hairline [@media(hover:hover)]:hover:bg-secondary",
+      )}
+    >
+      <span className="sr-only">Account</span>
+      {on ? <PlatformOrb platform={on.platform} size={16} surface="inverse" className="shrink-0" /> : <Users className="h-4 w-4 shrink-0" aria-hidden="true" />}
+      {on && <span aria-hidden="true" className="min-w-0 truncate">{on.handle}</span>}
+      <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+      <select
+        value={on ? value : "all"}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0"
+      >
+        <option value="all">All accounts</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.handle} · {PLATFORM_META[a.platform].name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

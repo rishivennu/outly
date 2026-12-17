@@ -180,6 +180,9 @@ export const PLATFORM_META: Record<Platform, PlatformMeta> = {
 /** Where Outlly can post the creator's first comment (on X and Threads it is a reply to the post). Limit = the platform's comment length. */
 export const FIRST_COMMENT_LIMIT: Partial<Record<Platform, number>> = { instagram: 2200, youtube: 10000, x: 280, threads: 500 };
 export const supportsFirstComment = (p: string): p is Platform => p in FIRST_COMMENT_LIMIT;
+/** R1505: the longest reply to a comment each platform takes, counted the way it counts (platformLength). */
+export const REPLY_LIMIT: Partial<Record<Platform, number>> = { ...FIRST_COMMENT_LIMIT, facebook: 8000, tiktok: 150, linkedin: 1250, bluesky: 300, telegram: 4096 };
+export const replyLimit = (p: string) => REPLY_LIMIT[p as Platform] ?? 1000;
 const FIRST_COMMENT_IS_REPLY: readonly string[] = ["x", "threads"];
 export const firstCommentIsReply = (p: string) => FIRST_COMMENT_IS_REPLY.includes(p);
 export const firstCommentLabel = (p: string) => (firstCommentIsReply(p) ? "First reply" : "First comment");

@@ -6,7 +6,7 @@ import { db } from "./db";
 import { HttpError } from "./http";
 import { liveAccount } from "./live/account";
 import { facebookThreads, instagramThreads, threadsThreads, youtubeThreads, type AccountThread } from "./live/comments";
-import { isPlatform, type ErrorCode, type Platform } from "./domain";
+import { isPlatform, platformLength, replyLimit, type ErrorCode, type Platform } from "./domain";
 import { isPracticeAccount, publisherForAccount } from "./social/registry";
 import { credentialPlatformUsable, fbCommentsUsable } from "./social/keys";
 import { asPublisherError, type AccountContext, type PlatformComment, type SocialPublisher } from "./social/types";
@@ -85,6 +85,20 @@ export interface InboxProblem {
   detail?: string;
   /** Plain-language explanation shown in the banner itself, when we know why. */
   hint?: string;
+  /** R1505: the connected account behind it, so the banner can say which one when a platform has two. */
+  accountId?: string;
+}
+
+/** R1505: an account comments came in on (or should have), for the source label, the account filter and the banner. */
+export interface InboxAccount {
+  id: string;
+  platform: Platform;
+  /** Display name, else the handle. */
+  name: string;
+  /** @handle (YouTube: the channel name). */
+  handle: string;
+  avatar: string | null;
+  connected: boolean;
 }
 
 /** Per-target cache so flipping filters or re-opening the page doesn't burn the platform's rate limit. */
@@ -162,7 +176,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
     const title = t.post.title ?? t.post.hook?.split("\n")[0] ?? null;
     const acct = await connectedStandIn(t.socialAccount, t.platform, scope, standIns);
     if (!acct) {
-      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED" });
+      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED", accountId: t.socialAccountId ?? undefined });
       continue;
     }
     if (!(await credentialPlatformUsable(t.platform, acct.userId))) continue; // R1426/R1427: switched off, left out quietly
@@ -170,7 +184,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
     try {
       publisher = publisherForAccount(t.platform, acct);
     } catch (e) {
-      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED", detail: (e as Error).message });
+      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED", detail: (e as Error).message, accountId: acct.id });
       continue;
     }
     let account: AccountContext;
@@ -178,7 +192,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
       account = await liveAccount(acct);
     } catch (e) {
       const pe = asPublisherError(e);
-      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: pe.code === "UNKNOWN" ? "AUTH_EXPIRED" : pe.code, detail: pe.technical ?? pe.message });
+      problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: pe.code === "UNKNOWN" ? "AUTH_EXPIRED" : pe.code, detail: pe.technical ?? pe.message, accountId: acct.id });
       continue;
     }
     out.push({
@@ -273,7 +287,7 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
       if (r.value !== null) comments.push(...flatten(l, notOurs(r.value), media[i]));
     } else {
       const pe = asPublisherError(r.reason);
-      errors.push({ targetId: l.target.id, platform: l.target.platform, postTitle: l.target.postTitle, code: pe.code, detail: pe.technical ?? pe.message, ...fbProblemHint(l.target.platform, pe.code) });
+      errors.push({ targetId: l.target.id, platform: l.target.platform, postTitle: l.target.postTitle, code: pe.code, detail: pe.technical ?? pe.message, accountId: l.target.accountId, ...fbProblemHint(l.target.platform, pe.code) });
     }
   });
   // Then everything else on the creator's own accounts: comments on posts made outside Outlly.
@@ -288,7 +302,30 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   const [states, platforms] = await Promise.all([loadCommentStates(userId, comments.map((c) => c.accountId)), commentPlatforms(userId, scope, fbOk)]);
   for (const c of comments) Object.assign(c, states.get(stateKey(c.accountId, c.id)) ?? NO_STATE);
   for (const c of comments) if (!platforms.includes(c.platform)) platforms.push(c.platform);
-  return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms };
+  const accounts = await inboxAccounts(userId, scope, comments, errors, platforms);
+  return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms, accounts };
+}
+
+/**
+ * R1505: every account an item or a problem names, plus the connected ones on a comment platform (so the filter lists
+ * an account that has no comments yet). Names and pictures only: never a token.
+ */
+async function inboxAccounts(userId: string, scope: Scope, comments: InboxComment[], errors: InboxProblem[], platforms: Platform[]): Promise<InboxAccount[]> {
+  const ids = new Set<string>(comments.map((c) => c.accountId));
+  for (const e of errors) if (e.accountId) ids.add(e.accountId);
+  const rows = await db.socialAccount.findMany({
+    where: { userId, OR: [{ id: { in: Array.from(ids) } }, { status: "connected", platform: { in: platforms } }], ...(scope ? { AND: [{ id: { in: scope } }] } : {}) },
+    select: { id: true, platform: true, username: true, displayName: true, avatar: true, status: true },
+    orderBy: { createdAt: "asc" },
+    take: 100,
+  });
+  const out: InboxAccount[] = [];
+  for (const a of rows) {
+    if (!isPlatform(a.platform)) continue;
+    const handle = a.platform === "youtube" ? a.displayName?.trim() || a.username : fmtHandle(a.username) || a.username;
+    out.push({ id: a.id, platform: a.platform, name: a.displayName?.trim() || handle, handle, avatar: a.avatar && /^https:\/\//i.test(a.avatar) ? a.avatar : null, connected: a.status === "connected" });
+  }
+  return out;
 }
 
 /** R1423: deleted from Outlly never shows again, even while the platform's copy catches up; hidden says so. */
@@ -342,6 +379,7 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
             platform: p,
             postTitle: null,
             code: "FORBIDDEN",
+            accountId: a.id,
             hint: `${PLATFORM_META[p].name} counts ${n} comments on your last ${hidden.length} posts but sent back none. While a Meta app is in Development mode, Instagram only shares comments from people who have a role on the app. Switch the app to Live mode (it needs the instagram_business_manage_comments permission) and they will show up here.`,
           });
         }
@@ -355,7 +393,7 @@ async function accountComments(userId: string, skip: Set<string>, platform?: Pla
         }
       } catch (e) {
         const pe = asPublisherError(e);
-        errors.push({ targetId: `a:${a.id}`, platform: p, postTitle: null, code: pe.code, detail: pe.technical ?? pe.message, ...fbProblemHint(p, pe.code) });
+        errors.push({ targetId: `a:${a.id}`, platform: p, postTitle: null, code: pe.code, detail: pe.technical ?? pe.message, accountId: a.id, ...fbProblemHint(p, pe.code) });
       }
     }),
   );
@@ -394,12 +432,20 @@ async function assertInConversation(platform: Platform, ctx: AccountContext, pla
 }
 
 /** scope (1037): a member limited to some accounts gets the same 404 for any other account as for a missing one. */
+/** R1505: a reply longer than the platform takes is stopped here in plain words, not refused by the platform. */
+export function assertReplyFits(platform: Platform, text: string) {
+  const n = platformLength(platform, text);
+  const max = replyLimit(platform);
+  if (n > max) throw new HttpError(400, `${PLATFORM_META[platform].name} takes up to ${max.toLocaleString("en-US")} characters in a reply. This one is ${n.toLocaleString("en-US")}.`, "VALIDATION");
+}
+
 export async function replyToComment(userId: string, targetId: string, commentId: string, text: string, scope: Scope = null, rootId: string | null = null) {
   const own = parseAccountTarget(targetId);
   if (own) {
     const acct = await db.socialAccount.findFirst({ where: { id: own.accountId, userId } });
     if (!acct || !isPlatform(acct.platform) || !inScope(scope, acct.id)) throw new HttpError(404, "We couldn't find that account.");
     if (acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+    assertReplyFits(acct.platform, text);
     await fbOpen(userId, acct.platform, acct);
     const publisher = publisherForAccount(acct.platform, acct);
     if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");
@@ -413,6 +459,7 @@ export async function replyToComment(userId: string, targetId: string, commentId
   if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
   const acct = await connectedStandIn(t.socialAccount, t.platform, scope, undefined, true);
   if (!acct) throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  assertReplyFits(t.platform, text);
   await fbOpen(userId, t.platform, acct);
   const publisher = publisherForAccount(t.platform, acct);
   if (!publisher.replyToComment) throw new HttpError(409, "Replying isn't available for this platform yet.", "FORBIDDEN");

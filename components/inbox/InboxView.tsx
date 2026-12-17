@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Archive, ArchiveRestore, ArrowLeft, Check, ExternalLink, Eye, EyeOff, Image as ImageIcon, Lightbulb, Link2, Mail, MailOpen, MessagesSquare, Play, RefreshCw, Reply, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,20 +8,22 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { targetErrorCopy } from "@/components/shared/errorCopy";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { api, ApiError } from "@/lib/client/api";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
+import { PLATFORM_META, platformLength, replyLimit, type Platform } from "@/lib/domain";
+import { aspectOf } from "@/lib/inbox-media";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
 import { cn } from "@/lib/utils";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { takeDeepLink } from "@/lib/client/deep-link";
 import { useFresh } from "@/components/shell/PageFresh";
-import type { InboxComment, InboxProblem } from "@/lib/inbox";
+import type { InboxAccount, InboxComment, InboxProblem } from "@/lib/inbox";
+import { EmojiButton } from "./EmojiButton";
 import { MessagesView, threadsWaiting, type DmData } from "./MessagesView";
 import { hasPreview, usePreview, VideoPreview } from "./VideoPreview";
 import { AutoHideButton } from "./AutoHideSheet";
-import { ago, ConnectionStrip, InboxRow, InboxTabs, isTyping, isWide, joinNames, Kbd, PersonAvatar, ScopeBar, stripButton, Tag, useMobileLock, type InboxTab, type PaneProps, type ScopeView } from "./InboxList";
+import { AccountPicker, ago, ConnectionStrip, InboxRow, InboxTabs, isTyping, isWide, joinNames, Kbd, PersonAvatar, ScopeBar, stripButton, Tag, useMobileLock, type InboxTab, type PaneProps, type ScopeView } from "./InboxList";
 
 /** platforms (Phase 2): connected platforms whose API lists comments, for the filter chips. */
-type Data = { comments: InboxComment[]; errors: InboxProblem[]; targets: number; platforms?: Platform[] };
+type Data = { comments: InboxComment[]; errors: InboxProblem[]; targets: number; platforms?: Platform[]; accounts?: InboxAccount[] };
 
 /**
  * 1093: the inbox as a mail client. One compact header, one connection strip, a dense list on the left and the open
@@ -83,8 +85,9 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
   const tabs = dms ? <InboxTabs tab={tab} onPick={pickTab} counts={waiting} /> : null;
   const pane: PaneProps = { tabs, query, refreshTick, refreshQuiet: tick.quiet, onBusy: setBusy, onWaiting: tab === "messages" ? onWaitMessages : onWaitComments };
 
+  // R1505: with the floating dock the pane ends above it (dock 72px at max(16px, safe area) + 8px air), so the reply box is never under it.
   return (
-    <div className="flex flex-col gap-3 px-4 pt-3 sm:px-6 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5">
+    <div className="flex flex-col gap-3 px-4 pt-3 sm:px-6 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5 lg:[body:has([data-nav=dock])_&]:h-[calc(100dvh-var(--dtop-h,0px)-max(16px,var(--sa-b))-80px)] lg:[body:has([data-nav=dock])_&]:pb-3">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="font-display st-title font-bold leading-none tracking-[-0.02em]">Inbox</h1>
         <p className="min-w-0 truncate pt-1 text-[13px] text-muted-foreground" aria-live="polite">
@@ -240,6 +243,12 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
   const live = useLivePlatforms();
   // Phase 2: chips only for connected platforms whose API lists comments (the server says which).
   const chipPlatforms = data.platforms ?? live;
+  // R1505: the account each item came in on, and which account's items to show (client side: everything is loaded).
+  const accounts = useMemo(() => data.accounts ?? [], [data.accounts]);
+  const accountOf = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const [account, setAccount] = useState("all");
+  const pickable = accounts.filter((a) => a.connected && (platform === "all" || a.platform === platform));
+  const acct = pickable.some((a) => a.id === account) ? account : "all";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<CommentView>(kept.saved?.view ?? "reply");
@@ -253,7 +262,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
   }
   const { save: saveFilters } = kept;
   useEffect(() => saveFilters({ platform, view }), [platform, view, saveFilters]);
-  useEffect(() => setLimit(COMMENT_PAGE), [platform, view, query]);
+  useEffect(() => setLimit(COMMENT_PAGE), [platform, view, query, account]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   // 1136: opened from a notification about one comment (/inbox?comment=<id>&target=<id>). The comment is
   // only in the list once the platform has been read again, so the automatic "open the first one" below
@@ -284,18 +293,33 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
   const replied = useCallback((c: InboxComment) => answered.has(keyOf(c)) || hasOwnReply(c, mine) || isOwn(c, mine), [answered, mine]);
   // R1423: a hidden comment is dealt with: it leaves Needs reply and Unread, and stays under All.
   const settled = useCallback((c: InboxComment) => replied(c) || c.hidden, [replied]);
-  const waitingList = data.comments.filter((c) => !c.archived && !settled(c));
-  const unreadCount = data.comments.filter((c) => !c.archived && isUnread(c, settled(c))).length;
-  const archivedCount = data.comments.filter((c) => c.archived).length;
-  useEffect(() => onWaiting(waitingList.length), [waitingList.length, onWaiting]);
+  const scoped = acct === "all" ? data.comments : data.comments.filter((c) => c.accountId === acct);
+  const waitingList = scoped.filter((c) => !c.archived && !settled(c));
+  const unreadCount = scoped.filter((c) => !c.archived && isUnread(c, settled(c))).length;
+  const archivedCount = scoped.filter((c) => c.archived).length;
+  // The header counts everything loaded, whichever account the list is narrowed to.
+  const allWaiting = acct === "all" ? waitingList.length : data.comments.filter((c) => !c.archived && !settled(c)).length;
+  useEffect(() => onWaiting(allWaiting), [allWaiting, onWaiting]);
+  // R1505: waiting per platform on the chips. A platform filter loads only its own, so the others keep the count
+  // they had when everything was loaded; the chip that is on always shows its live number.
+  const lastAll = useRef<Partial<Record<Platform | "all", number>>>({});
+  // Counted over every account: the account picker narrows the list, never the platform totals.
+  const waitingAll = useMemo(() => data.comments.filter((c) => !c.archived && !settled(c)), [data.comments, settled]);
+  const chipCounts = useMemo(() => {
+    if (platform !== "all") return { ...lastAll.current, [platform]: waitingAll.length };
+    const n: Partial<Record<Platform | "all", number>> = { all: waitingAll.length };
+    for (const c of waitingAll) n[c.platform] = (n[c.platform] ?? 0) + 1;
+    lastAll.current = n;
+    return n;
+  }, [platform, waitingAll]);
   useEffect(() => onBusy(loading), [loading, onBusy]);
 
   const q = query.trim().toLowerCase();
   // The open comment stays in the list after it is answered, read or archived, so it doesn't vanish under you.
-  const visible = data.comments.filter((c) => (inView(view, c, settled(c)) || keyOf(c) === openKey) && matchesQuery(c, q));
+  const visible = scoped.filter((c) => (inView(view, c, settled(c)) || keyOf(c) === openKey) && matchesQuery(c, q));
   const shown = visible.slice(0, limit);
   const open = data.comments.find((c) => keyOf(c) === openKey) ?? null;
-  const views: ScopeView[] = COMMENT_VIEWS.map((v) => ({ id: v, label: VIEW_LABEL[v], count: v === "reply" ? waitingList.length : v === "unread" ? unreadCount : undefined }));
+  const views: ScopeView[] = COMMENT_VIEWS.map((v) => ({ id: v, label: VIEW_LABEL[v], count: v === "reply" ? waitingList.length : v === "unread" ? unreadCount : v === "archived" ? archivedCount : undefined }));
 
   // Phase 2: read / unread / archive, stored in Outlly only. Shown at once, put back if the server says no.
   const patchState = useCallback(
@@ -323,7 +347,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
   }, [patchState, settled]);
   const toggleRead = (c: InboxComment) => {
     const unread = isUnread(c, settled(c));
-    void patchState([c], { read: unread }).then((ok) => ok && toast(unread ? "Marked as read." : "Marked as unread.", "ok"));
+    void patchState([c], { read: unread }).then((ok) => ok && toast(unread ? "Marked as read." : "Marked as unread.", "ok", { action: { label: "Undo", onClick: () => void patchState([c], { read: !unread }) } }));
   };
   const toggleArchive = (c: InboxComment) => {
     const archive = !c.archived;
@@ -392,6 +416,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
   const load = async (p: Platform | "all") => {
     const mineSeq = ++seq.current;
     lastLoad.current = { at: Date.now(), out: true };
+    if (p !== platform) setAccount("all");
     setPlatform(p);
     setLoading(true);
     setError(null);
@@ -508,13 +533,13 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
           {error}
         </p>
       )}
-      {data.errors.length > 0 && <CommentProblems errors={data.errors} busy={loading} onRetry={() => void load(platform)} />}
+      {data.errors.length > 0 && <CommentProblems errors={data.errors} accounts={accounts} busy={loading} onRetry={() => void load(platform)} />}
 
-      <div className="-mx-4 min-h-0 flex-1 sm:-mx-6 lg:mx-0 lg:grid lg:grid-cols-[minmax(320px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
+      <div className="-mx-4 min-h-0 flex-1 sm:-mx-6 lg:mx-0 lg:grid lg:grid-cols-[minmax(350px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
         <section aria-label="Comments" className="flex min-h-0 flex-col lg:border-r lg:border-border">
           <div className="px-4 pb-2 sm:px-6 lg:px-3 lg:pt-3">
             {tabs}
-            <ScopeBar views={views} view={view} onView={(v) => setView(v as CommentView)} chips platforms={chipPlatforms} platform={platform} onPlatform={(p) => void load(p)} />
+            <ScopeBar views={views} view={view} onView={(v) => setView(v as CommentView)} chips platforms={chipPlatforms} platform={platform} onPlatform={(p) => void load(p)} chipCounts={chipCounts} extra={pickable.length > 1 ? <AccountPicker accounts={pickable} value={acct} onChange={setAccount} /> : null} />
           </div>
           <div role={hasTabs ? "tabpanel" : undefined} id="inbox-panel-comments" aria-labelledby={hasTabs ? "inbox-tab-comments" : undefined} aria-busy={loading} className="min-h-0 flex-1 border-t border-border/70 lg:overflow-y-auto lg:overscroll-contain">
             {deepMissing && (
@@ -558,6 +583,9 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                     const done = replied(c);
                     const unread = !c.archived && isUnread(c, done || c.hidden);
                     const pname = PLATFORM_META[c.platform].name;
+                    // R1505: the account it came in on; the platform is the badge on the avatar.
+                    const who = accountOf.get(c.accountId)?.handle ?? null;
+                    const where = `${who ?? pname} · on ${titleOf(c)}`;
                     return (
                       <InboxRow
                         key={k}
@@ -580,17 +608,13 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
                             <>
                               <Check className="h-3.5 w-3.5 shrink-0 text-lime-ink" aria-hidden="true" />
                               <span className="shrink-0 font-medium text-lime-ink">{isOwn(c, mine) ? "Your comment" : "Replied"}</span>
-                              <span className="truncate">
-                                · {pname} · on {titleOf(c)}
-                              </span>
+                              <span className="truncate">· {where}</span>
                             </>
                           ) : (
-                            <span className="truncate">
-                              {pname} · on {titleOf(c)}
-                            </span>
+                            <span className="truncate">{where}</span>
                           )
                         }
-                        label={`${c.authorName} on ${pname}, ${c.hidden ? "hidden, " : ""}${unread ? "unread, " : ""}${done ? "replied" : c.hidden ? "no reply needed" : "needs a reply"}, on ${titleOf(c)}: ${c.text.slice(0, 90)}`}
+                        label={`${c.authorName} on ${pname}${who ? ` (${who})` : ""}, ${c.hidden ? "hidden, " : ""}${unread ? "unread, " : ""}${done ? "replied" : c.hidden ? "no reply needed" : "needs a reply"}, on ${titleOf(c)}: ${c.text.slice(0, 90)}`}
                         onOpen={() => openByUser(k)}
                       />
                     );
@@ -625,6 +649,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
             <CommentDetail
               key={keyOf(open)}
               comment={open}
+              account={accountOf.get(open.accountId) ?? null}
               replied={replied(open)}
               mine={mine}
               readOnly={readOnly}
@@ -711,7 +736,7 @@ export function problemHeadline(errors: InboxProblem[]) {
   return { title, body: "Everything else here is up to date.", reconnect, retry: true };
 }
 
-function CommentProblems({ errors, busy, onRetry }: { errors: InboxProblem[]; busy: boolean; onRetry: () => void }) {
+function CommentProblems({ errors, accounts = [], busy, onRetry }: { errors: InboxProblem[]; accounts?: InboxAccount[]; busy: boolean; onRetry: () => void }) {
   const [more, setMore] = useState(false);
   const groups = groupProblems(errors);
   const head = problemHeadline(errors);
@@ -730,9 +755,16 @@ function CommentProblems({ errors, busy, onRetry }: { errors: InboxProblem[]; bu
     } catch {}
     setHidden(true);
   };
+  // R1505: which account, by handle, when the problem names one (two Instagram accounts read as two problems).
+  const named = Array.from(new Set(errors.filter((e) => head.reconnect.includes(e.platform) || !head.reconnect.length).map((e) => (e.accountId ? accounts.find((a) => a.id === e.accountId)?.handle : null)).filter((h): h is string => !!h)));
   return (
     <ConnectionStrip
-      title={head.title}
+      title={
+        <>
+          {head.title}
+          {named.length > 0 && <span className="font-normal text-foreground/80"> ({joinNames(named.slice(0, 3))}{named.length > 3 ? ` and ${named.length - 3} more` : ""})</span>}
+        </>
+      }
       body={head.body}
       actions={
         <>
@@ -804,52 +836,99 @@ function CommentProblems({ errors, busy, onRetry }: { errors: InboxProblem[]; bu
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-/** The reel this comment is on (1052), big enough to recognise. Opens the preview in place. */
+/** R1505: the voices the reply ideas can take (lib/ai/replies.ts says how each one sounds). */
+type ReplyTone = "friendly" | "professional" | "funny" | "short" | "helpful";
+const TONES: readonly [ReplyTone, string][] = [
+  ["friendly", "Friendly"],
+  ["professional", "Professional"],
+  ["funny", "Funny"],
+  ["short", "Short and direct"],
+  ["helpful", "Helpful"],
+];
+
+/** R1505: drafts by conversation. Memory first (instant), this tab's session storage so a reload keeps them. */
+const drafts = new Map<string, string>();
+function readDraft(k: string) {
+  if (drafts.has(k)) return drafts.get(k)!;
+  try {
+    return window.sessionStorage.getItem(k) ?? "";
+  } catch {
+    return "";
+  }
+}
+function writeDraft(k: string, t: string) {
+  if (t) drafts.set(k, t);
+  else drafts.delete(k);
+  try {
+    if (t.trim()) window.sessionStorage.setItem(k, t.slice(0, 10_000));
+    else window.sessionStorage.removeItem(k);
+  } catch {
+    /* private mode or full: the in-memory copy still holds it for this visit */
+  }
+}
+
+/**
+ * The post this comment is on (1052), R1505: one compact row instead of a tall 9:16 column. The thumbnail keeps the
+ * post's own shape (16:9 YouTube, 1:1 or 4:5 photos, 9:16 reels) and opens the preview in place; text posts and
+ * missing media fall back to the platform mark and the caption.
+ */
 function ReelCard({ comment, onOpen }: { comment: InboxComment; onOpen: (from: string) => void }) {
   const m = comment.media;
   const [broken, setBroken] = useState(false);
   const id = `pv-${keyOf(comment)}`;
+  const pname = PLATFORM_META[comment.platform].name;
   const posted = m?.postedAt ? new Date(m.postedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null;
-  if (!m || !hasPreview(comment))
-    return (
-      <div className="flex items-center gap-3 text-[13px] text-muted-foreground lg:w-[168px] lg:shrink-0 lg:flex-col lg:items-start">
-        <PlatformOrb platform={comment.platform} size={32} />
-        <p>
-          On <span className="font-medium text-foreground">{titleOf(comment)}</span>
-        </p>
-      </div>
-    );
+  const caption = (m?.caption || comment.postTitle || "").trim();
+  // Between 9:16 and 16:9 so a panorama or a tall strip still reads as a thumbnail.
+  const ar = Math.min(16 / 9, Math.max(9 / 16, aspectOf(m, comment.platform === "youtube" ? 16 / 9 : 9 / 16)));
+  const thumb = !!m && hasPreview(comment);
   return (
-    <div className="flex items-center gap-3 lg:block lg:w-[168px] lg:shrink-0">
-      <button
-        type="button"
-        id={id}
-        onClick={() => onOpen(id)}
-        aria-haspopup="dialog"
-        aria-label={`Preview ${m.kind === "image" ? "the photo" : "the video"}: ${titleOf(comment)}`}
-        className="group relative aspect-[9/16] w-16 shrink-0 overflow-hidden rounded-xl bg-secondary hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:w-full lg:rounded-[18px]"
-      >
-        {m.thumbnailUrl && !broken ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={m.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100" />
-        ) : (
-          <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-b from-secondary to-muted" />
-        )}
-        <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-        <span aria-hidden="true" className="absolute inset-0 grid place-items-center">
-          <span className="grid h-7 w-7 place-items-center rounded-full bg-black/40 text-white backdrop-blur-sm lg:h-11 lg:w-11">
-            {m.kind === "image" ? <ImageIcon className="h-3.5 w-3.5 lg:h-5 lg:w-5" /> : <Play className="ml-0.5 h-3.5 w-3.5 lg:h-5 lg:w-5" fill="currentColor" />}
+    <div data-post-card="" className="flex min-w-0 items-start gap-3 rounded-2xl bg-secondary/40 p-2.5 hairline">
+      {thumb && m ? (
+        <button
+          type="button"
+          id={id}
+          onClick={() => onOpen(id)}
+          aria-haspopup="dialog"
+          aria-label={`Preview ${m.kind === "image" ? "the photo" : "the video"}: ${titleOf(comment)}`}
+          style={{ aspectRatio: String(ar) }}
+          className="group relative h-[84px] shrink-0 overflow-hidden rounded-xl bg-secondary hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:h-[96px]"
+        >
+          {m.thumbnailUrl && !broken ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={m.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100" />
+          ) : (
+            <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-b from-secondary to-muted" />
+          )}
+          <span aria-hidden="true" className="absolute inset-0 grid place-items-center">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-black/45 text-white backdrop-blur-sm">
+              {m.kind === "image" ? <ImageIcon className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />}
+            </span>
           </span>
+        </button>
+      ) : (
+        <span aria-hidden="true" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-card hairline">
+          <PlatformOrb platform={comment.platform} size={24} />
         </span>
-        <span aria-hidden="true" className="absolute inset-x-2.5 bottom-2.5 hidden text-left text-[13px] font-semibold leading-tight text-white lg:line-clamp-2">
-          {titleOf(comment)}
-        </span>
-      </button>
-      <div className="min-w-0 text-[13px] leading-relaxed text-muted-foreground lg:mt-2.5">
-        <p className="font-medium text-foreground lg:hidden">{titleOf(comment)}</p>
-        {posted && <p>Posted {posted}</p>}
-        {m.account && <p className="truncate">{m.account}</p>}
-        <p className="hidden lg:block">Tap to watch it here</p>
+      )}
+      <div className="min-w-0 flex-1 py-0.5">
+        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
+          {thumb && <PlatformOrb platform={comment.platform} size={14} />}
+          <span className="truncate" suppressHydrationWarning>
+            {pname}
+            {posted ? ` · Posted ${posted}` : ""}
+          </span>
+        </p>
+        <p className={cn("mt-0.5 line-clamp-2 text-[13px] leading-snug", caption ? "text-foreground" : "text-muted-foreground")} title={caption || undefined}>
+          {caption || "This post has no caption."}
+        </p>
+        {comment.postUrl && (
+          <a href={comment.postUrl} target="_blank" rel="noopener noreferrer" className="-ml-1 mt-0.5 inline-flex min-h-8 items-center gap-1 rounded-lg px-1 text-[12px] font-medium text-foreground underline-offset-2 touch:min-h-11 [@media(hover:hover)]:hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+            Open original post
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only">on {pname} (opens a new tab)</span>
+          </a>
+        )}
       </div>
     </div>
   );
@@ -857,6 +936,7 @@ function ReelCard({ comment, onOpen }: { comment: InboxComment; onOpen: (from: s
 
 function CommentDetail({
   comment,
+  account,
   replied,
   mine,
   readOnly,
@@ -871,6 +951,8 @@ function CommentDetail({
   onPreview,
 }: {
   comment: InboxComment;
+  /** R1505: the account it came in on; replies go out through it. */
+  account: InboxAccount | null;
   replied: boolean;
   mine: Set<string>;
   readOnly: boolean;
@@ -884,11 +966,19 @@ function CommentDetail({
   onReplied: (c: InboxComment, reply: InboxComment) => void;
   onPreview: (from: string) => void;
 }) {
-  const [text, setText] = useState("");
+  // R1505: a draft per conversation, kept while you look at others (and through a reload, for this tab).
+  const draftKey = `outlly:inbox-draft:${keyOf(comment)}`;
+  const [text, setTextState] = useState(() => readDraft(draftKey));
+  const setText = (t: string) => {
+    setTextState(t);
+    writeDraft(draftKey, t);
+  };
   const [busy, setBusy] = useState(false);
+  // One send at a time: the ref answers a double press or Enter + click before React re-renders.
+  const sending = useRef(false);
   const [err, setErr] = useState<string | null>(null);
   // Phase 2: sending / sent / failed, said in words next to the box. A platform rate limit holds the button until it passes.
-  const [sendState, setSendState] = useState<"idle" | "sent" | "failed">("idle");
+  const [sendState, setSendState] = useState<"idle" | "sent" | "failed" | "unsure">("idle");
   const [waitUntil, setWaitUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -899,13 +989,41 @@ function CommentDetail({
   const waitLeft = Math.max(0, Math.ceil((waitUntil - now) / 1000));
   const [left, setLeft] = useState<number | null>(null);
   const [ideas, setIdeas] = useState<{ label: string; text: string }[] | null>(null);
+  const [ideaSource, setIdeaSource] = useState<"gemini" | "studio" | null>(null);
+  const [tone, setTone] = useState<ReplyTone | null>(null);
   const [thinking, setThinking] = useState(false);
+  // Bumped by every ask and every send: an answer that comes back after either is dropped.
+  const ideaSeq = useRef(0);
   const [saved, setSaved] = useState(false);
   // R1483: a reply under the comment that the box answers instead of the comment itself (Threads).
   const [to, setTo] = useState<InboxComment | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const toast = useToast();
   const pname = PLATFORM_META[comment.platform].name;
+  // R1505: each platform's own limit, counted its way (X and Threads count links and emoji their own way).
+  const max = replyLimit(comment.platform);
+  const used = platformLength(comment.platform, text.trim());
+  const over = used > max;
+  const showCount = text.length > 0 && (max <= 500 || used >= max * 0.8);
+  const countId = `reply-count-${keyOf(comment)}`;
+  const as = account?.handle ?? comment.media?.account ?? null;
+  // The box grows with the reply, up to about six lines, then scrolls.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [text]);
+  const insert = (s: string) => {
+    const el = input.current;
+    const a = el?.selectionStart ?? text.length;
+    const b = el?.selectionEnd ?? text.length;
+    setText(text.slice(0, a) + s + text.slice(b));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(a + s.length, a + s.length);
+    });
+  };
   const lockId = `comment-lock-${comment.targetId}-${comment.id}`;
   const first = (to ?? comment).authorName.replace(/^@/, "").split(/\s+/)[0];
   const answerReply = (r: InboxComment) => {
@@ -928,17 +1046,21 @@ function CommentDetail({
     }
   };
 
-  const suggest = async () => {
-    if (readOnly) return;
+  const suggest = async (voice: ReplyTone | null = tone) => {
+    if (readOnly || thinking) return;
+    const mineSeq = ++ideaSeq.current;
     setThinking(true);
     setErr(null);
     try {
-      const r = await api<{ suggestions: { label: string; text: string }[] }>("/api/ai/replies", {
+      const r = await api<{ suggestions: { label: string; text: string }[]; source?: "gemini" | "studio" }>("/api/ai/replies", {
         method: "POST",
-        json: { comment: comment.text, author: comment.authorName, platform: comment.platform, postTitle: comment.postTitle ?? null },
+        json: { comment: comment.text, author: comment.authorName, platform: comment.platform, postTitle: comment.postTitle ?? null, caption: comment.media?.caption?.slice(0, 1200) ?? null, ...(voice ? { tone: voice } : {}) },
       });
+      if (mineSeq !== ideaSeq.current) return;
       setIdeas(r.suggestions);
+      setIdeaSource(r.source ?? null);
     } catch (e2) {
+      if (mineSeq !== ideaSeq.current) return;
       setErr(e2 instanceof ApiError ? e2.message : "Couldn't think of replies just now. Try again in a moment.");
     } finally {
       setThinking(false);
@@ -960,35 +1082,50 @@ function CommentDetail({
     void deliver();
   };
   const deliver = async () => {
-    if (readOnly || !text.trim() || busy) return;
+    if (readOnly || !text.trim() || busy || sending.current) return;
     if (!comment.canReply || waitLeft > 0) return;
+    if (over) {
+      setErr(`${pname} takes up to ${max.toLocaleString("en-US")} characters in a reply. Shorten it by ${(used - max).toLocaleString("en-US")}.`);
+      return;
+    }
+    sending.current = true;
+    ideaSeq.current++;
+    const sent = text.trim();
     setBusy(true);
     setErr(null);
     setSendState("idle");
     try {
       const r = await api<{ reply: InboxComment; repliesLeft?: number | null }>("/api/inbox/reply", { method: "POST", json: replyBody(comment, to, text.trim()) });
       onReplied(comment, { ...r.reply, parentId: r.reply.parentId ?? to?.id ?? comment.id, targetId: comment.targetId, postId: comment.postId, platform: comment.platform, postTitle: comment.postTitle, postUrl: comment.postUrl });
-      setText("");
+      // Only what went out is cleared: anything typed since stays in the box.
+      setTextState((t) => {
+        const keep = t.trim() === sent ? "" : t;
+        writeDraft(draftKey, keep);
+        return keep;
+      });
       setTo(null);
       setIdeas(null);
+      setIdeaSource(null);
       setLeft(typeof r.repliesLeft === "number" ? r.repliesLeft : null);
       setSendState("sent");
     } catch (e2) {
-      setErr(e2 instanceof ApiError ? e2.message : "The reply didn't go through. Let's try again.");
-      setSendState("failed");
+      // No answer at all (the connection dropped, a gateway timed out): it may already be live, so it is not offered again.
+      const unsure = !(e2 instanceof ApiError) || e2.status === 502 || e2.status === 504;
+      setErr(unsure ? `We couldn't confirm it reached ${pname}. Refresh the inbox to check before sending it again.` : e2.message);
+      setSendState(unsure ? "unsure" : "failed");
       const wait = e2 instanceof ApiError && e2.status === 429 ? Number(e2.data?.retryAfter) || 60 : 0;
       if (wait) {
         setWaitUntil(Date.now() + wait * 1000);
         setNow(Date.now());
       }
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
 
   const iconBtn = "gbtn-icon ripple-host grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
-  const wideBtn = "lg:flex lg:h-11 lg:w-auto lg:items-center lg:gap-1.5 lg:rounded-xl lg:px-3.5 lg:text-[13px] lg:font-medium lg:hairline";
-  const actBtn = "gbtn ripple-host inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
+  const actBtn = "gbtn ripple-host inline-flex min-h-9 touch:min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
 
   return (
     <section aria-label={`Comment from ${comment.authorName}`} className="flex min-h-0 flex-1 flex-col">
@@ -999,6 +1136,7 @@ function CommentDetail({
         <div className="min-w-0 flex-1">
           <p className="truncate text-[12px] text-muted-foreground">
             Comment on {pname}
+            {as ? ` · ${as}` : ""}
             {position ? ` · ${position}` : replied ? " · Replied" : ""}
           </p>
           <h2 className="truncate text-[15px] font-semibold" title={titleOf(comment)}>
@@ -1006,17 +1144,16 @@ function CommentDetail({
           </h2>
         </div>
         {comment.postUrl && (
-          <a href={comment.postUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open on ${pname}`} className={cn(iconBtn, wideBtn)}>
-            <span className="hidden lg:inline">Open on {pname}</span>
+          <a href={comment.postUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open the post on ${pname}`} title={`Open on ${pname}`} className={iconBtn}>
             <ExternalLink className="h-4 w-4" aria-hidden="true" />
           </a>
         )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 lg:px-6 lg:py-5">
-        <div className="flex flex-col gap-5 lg:flex-row lg:gap-6">
+        <div className="flex max-w-[720px] flex-col gap-4">
           <ReelCard comment={comment} onOpen={onPreview} />
-          <div className="min-w-0 max-w-[640px] flex-1">
+          <div className="min-w-0">
             <div className="flex gap-3">
               <PersonAvatar name={comment.authorName} platform={comment.platform} size={40} />
               <div className="min-w-0 flex-1">
@@ -1034,7 +1171,7 @@ function CommentDetail({
                   {replied && <Tag>Replied</Tag>}
                   {comment.archived && <Tag>Archived</Tag>}
                 </p>
-                <div id="comment-actions" tabIndex={-1} role="group" aria-label="Comment actions" className="-ml-3 mt-2 flex flex-wrap items-center gap-1 outline-none">
+                <div id="comment-actions" tabIndex={-1} role="group" aria-label="Comment actions" className="-ml-2.5 mt-1.5 flex flex-wrap items-center gap-0.5 outline-none">
                   <button type="button" onClick={onToggleRead} className={actBtn}>
                     {unread ? <MailOpen className="h-4 w-4" aria-hidden="true" /> : <Mail className="h-4 w-4" aria-hidden="true" />}
                     {unread ? "Mark as read" : "Mark as unread"}
@@ -1047,7 +1184,13 @@ function CommentDetail({
                     {saved ? <Check className="h-4 w-4" aria-hidden="true" /> : <Lightbulb className="h-4 w-4" aria-hidden="true" />}
                     {saved ? "Saved" : "Save as idea"}
                   </button>
-                  {!readOnly && !isOwn(comment, mine) && <ModerationButtons comment={comment} parent={null} className={actBtn} busy={pending.has(keyOf(comment))} onModerate={onModerate} />}
+                  {!readOnly && !isOwn(comment, mine) && (comment.canHide || comment.canDelete) && (
+                    <>
+                      {/* On the platform, for everyone: kept apart from the Outlly-only actions before it. */}
+                      <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+                      <ModerationButtons comment={comment} parent={null} className={actBtn} busy={pending.has(keyOf(comment))} onModerate={onModerate} />
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1100,6 +1243,30 @@ function CommentDetail({
             {pname}&apos;s API doesn&apos;t let Outlly reply to comments. Open it on {pname} to answer.
           </p>
         )}
+        {(ideas || thinking) && !readOnly && (
+          <div role="group" aria-label="Tone of the reply ideas" className="-mx-3 mb-2 flex items-center gap-1 overflow-x-auto px-3 [scrollbar-width:none] lg:mx-0 lg:px-0 [&::-webkit-scrollbar]:hidden">
+            <span className="shrink-0 pr-1 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Tone</span>
+            {TONES.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={tone === id}
+                aria-disabled={thinking || undefined}
+                onClick={() => {
+                  if (thinking) return;
+                  setTone(id);
+                  void suggest(id);
+                }}
+                className={cn(
+                  "inline-flex min-h-8 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium transition-colors touch:min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring aria-disabled:cursor-wait",
+                  tone === id ? "bg-lime text-lime-foreground" : "bg-card text-foreground hairline [@media(hover:hover)]:hover:bg-secondary",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {thinking && (
           <div className="mb-2.5" role="status" aria-label="Writing reply ideas">
             <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-lime-ink">
@@ -1111,6 +1278,9 @@ function CommentDetail({
               ))}
             </ul>
           </div>
+        )}
+        {ideas && !thinking && ideaSource === "studio" && (
+          <p className="mb-1.5 text-xs text-muted-foreground">The AI is busy, so these are starter lines. Make them yours before sending.</p>
         )}
         {ideas && !thinking && (
           <div className="reply-ideas mb-2.5" role="group" aria-label="Suggested replies. Tap one, then make it yours">
@@ -1147,27 +1317,60 @@ function CommentDetail({
           </div>
         )}
         {(comment.canReply || readOnly) && (
-        <form onSubmit={send} className="flex min-w-0 items-center gap-1.5 rounded-[18px] bg-card p-1.5 hairline focus-within:ring-2 focus-within:ring-foreground/25">
-          <Button type="button" variant="ghost" size="icon" onClick={suggest} disabled={thinking || readOnly} aria-busy={thinking} aria-label={thinking ? "Writing reply ideas" : ideas ? "More reply ideas" : "Suggest replies"} title="Suggest replies" data-thinking={thinking ? "" : undefined} className="ai-orb shrink-0 rounded-[13px] disabled:opacity-100">
+        <form onSubmit={send} className="flex min-w-0 items-end gap-1 rounded-[18px] bg-card p-1.5 hairline focus-within:ring-2 focus-within:ring-foreground/25">
+          <Button type="button" variant="ghost" size="icon" onClick={() => void suggest()} disabled={thinking || readOnly} aria-busy={thinking} aria-label={thinking ? "Writing reply ideas" : ideas ? "More reply ideas" : "Suggest replies"} title="Suggest replies" data-thinking={thinking ? "" : undefined} className="ai-orb shrink-0 rounded-[13px] disabled:opacity-100">
             <Sparkles className="ai-orb-icon h-4 w-4" aria-hidden="true" />
           </Button>
-          <input
+          {/* R1505: grows with the reply. On a keyboard Enter sends and Shift+Enter starts a new line; on a phone Enter is a new line. */}
+          <textarea
             ref={input}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            maxLength={1000}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || !isWide()) return;
+              e.preventDefault();
+              void deliver();
+            }}
+            rows={1}
+            maxLength={10_000}
             dir="auto"
             disabled={readOnly}
             placeholder={readOnly ? "Editors can't reply" : `Reply to ${first}…`}
             aria-label={`Reply to ${(to ?? comment).authorName}`}
-            aria-describedby={readOnly ? lockId : undefined}
-            className="h-11 min-w-0 flex-1 bg-transparent px-1 text-[16px] text-foreground outline-none placeholder:text-muted-foreground lg:text-[15px]"
+            aria-describedby={readOnly ? lockId : showCount ? countId : undefined}
+            aria-invalid={over || undefined}
+            className="max-h-40 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-[11px] text-[16px] leading-[22px] text-foreground outline-none placeholder:text-muted-foreground lg:text-[15px]"
           />
+          {!readOnly && <EmojiButton onPick={insert} />}
           {/* shrink-0: the field takes the squeeze on a phone, the send button stays 44px (1044) */}
-          <Button type="submit" variant="lime" size="icon" disabled={busy || readOnly || !text.trim()} aria-label="Send reply" className="shrink-0 rounded-[13px]">
+          <Button type="submit" variant="lime" size="icon" disabled={busy || readOnly || !text.trim() || over} aria-busy={busy || undefined} aria-label={busy ? "Sending reply" : "Send reply"} className="shrink-0 rounded-[13px]">
             <Send className="h-4 w-4" aria-hidden="true" />
           </Button>
         </form>
+        )}
+        {(comment.canReply || readOnly) && (
+          <div className="mt-1.5 flex min-h-5 items-center gap-3 px-1 text-xs text-muted-foreground">
+            {as && !readOnly && (
+              <span className="min-w-0 truncate">
+                Replying as <span className="font-medium text-foreground/90">{as}</span> on {pname}
+              </span>
+            )}
+            <span className="ml-auto hidden shrink-0 items-center gap-3 lg:flex">
+              <span>
+                <Kbd>Enter</Kbd> send
+              </span>
+              <span>
+                <Kbd>Shift</Kbd>
+                <Kbd>Enter</Kbd> new line
+              </span>
+            </span>
+            {showCount && (
+              <span id={countId} className={cn("shrink-0 tabular-nums", !as && "ml-auto lg:ml-0", over && "font-semibold text-destructive")}>
+                {used.toLocaleString("en-US")}/{max.toLocaleString("en-US")}
+                <span className="sr-only">{over ? `, ${(used - max).toLocaleString("en-US")} over ${pname}'s limit` : ` characters, ${pname}'s limit`}</span>
+              </span>
+            )}
+          </div>
         )}
         {busy && (
           <p role="status" className="mt-2 text-sm text-muted-foreground">
@@ -1197,16 +1400,6 @@ function CommentDetail({
             {left === 0 ? "That was your last reply this week on your plan." : `${left} ${left === 1 ? "reply" : "replies"} left this week on your plan.`}
           </p>
         )}
-        <p className="mt-2 hidden items-center gap-3.5 text-xs text-muted-foreground lg:flex">
-          <span>
-            <Kbd>J</Kbd>
-            <Kbd>K</Kbd> next / previous
-          </span>
-          <span>
-            <Kbd>Enter</Kbd> send
-          </span>
-          {comment.media?.account && <span className="ml-auto truncate">Replying as {comment.media.account}</span>}
-        </p>
       </div>
     </section>
   );

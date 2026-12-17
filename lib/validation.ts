@@ -209,7 +209,8 @@ export const inboxReplySchema = z.object({
   commentId: z.string().min(1).max(200),
   /** R1483: the top-level comment, when commentId is a reply under it (Threads). */
   rootId: z.string().min(1).max(200).optional(),
-  text: z.string().trim().min(1, "Write something first.").max(1000),
+  // R1505: each platform's own limit is checked where the platform is known (replyToComment); this is the longest (YouTube).
+  text: z.string().trim().min(1, "Write something first.").max(10000, "That reply is too long for any platform."),
 });
 
 /** A direct message reply (1031). Instagram caps a message at 1000 characters. */
@@ -266,4 +267,8 @@ export const replySuggestRequestSchema = z.object({
   author: z.string().trim().max(120).default(""),
   platform: platformSchema,
   postTitle: z.string().max(300).nullish(),
+  /** R1505: the voice the creator picked in the composer. */
+  tone: z.enum(["friendly", "professional", "funny", "short", "helpful"]).optional(),
+  /** R1505: the post's caption, so an answer can lean on what the post said. */
+  caption: z.string().max(1200).nullish(),
 });
