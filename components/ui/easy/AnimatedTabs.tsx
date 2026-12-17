@@ -6,6 +6,8 @@ import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "rea
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { motionTransitions } from "@/components/ui/easy/lib/motion-tokens";
+import { useGlass } from "@/components/glass/UiStyleProvider";
+import { GlassLensSlot } from "@/components/glass/lazy";
 
 /**
  * The sliding pill behind the active tab. Render it inside the active item only: framer's shared layoutId moves it
@@ -44,6 +46,8 @@ export function AnimatedTabs({ tabs, label, defaultTab, activeTab: controlled, o
   const pill = layoutId ?? `tab-pill-${uid}`;
   const reduce = useReducedMotion();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // R1501: Liquid Glass on: a glass lens travels between the tabs instead of the sliding pill.
+  const glass = useGlass();
 
   const pick = (id: string) => {
     if (controlled === undefined) setOwn(id);
@@ -61,7 +65,8 @@ export function AnimatedTabs({ tabs, label, defaultTab, activeTab: controlled, o
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>
-      <div role="tablist" aria-label={label} className={cn("gseg flex select-none items-center gap-1 self-start rounded-full bg-secondary/60 p-1 hairline", tabsContainerClassName)}>
+      <div role="tablist" aria-label={label} data-glass-host={glass ? "" : undefined} className={cn(glass ? "relative isolate" : "gseg", "flex select-none items-center gap-1 self-start rounded-full bg-secondary/60 p-1 hairline", tabsContainerClassName)}>
+        {glass && <GlassLensSlot value={active} />}
         {tabs.map((t, i) => {
           const on = t.id === active;
           return (
@@ -83,8 +88,8 @@ export function AnimatedTabs({ tabs, label, defaultTab, activeTab: controlled, o
                 on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
               )}
             >
-              {on && <AnimatedTabIndicator layoutId={pill} className="gseg-pane" />}
-              <span className="relative flex items-center gap-1.5">
+              {on && (glass ? <span data-glass-highlight="" aria-hidden="true" className="absolute inset-0 rounded-full bg-background shadow-sm" /> : <AnimatedTabIndicator layoutId={pill} className="gseg-pane" />)}
+              <span className={cn("relative flex items-center gap-1.5", glass && "z-20")}>
                 {t.icon}
                 {t.label}
                 {t.badge !== undefined && <span className="rounded-full bg-foreground/[0.08] px-1.5 text-[11px] tabular-nums text-foreground/60">{t.badge}</span>}

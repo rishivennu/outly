@@ -60,7 +60,7 @@ if (typeof window !== "undefined") {
 
 /** Something else owns the screen right now: a dialog, the tour, the cookie choice, typing. */
 const busyScreen = () =>
-  !!document.querySelector('[role="dialog"],[role="alertdialog"],[aria-labelledby="cc-title"]') ||
+  !!document.querySelector('[role="dialog"],[role="alertdialog"],[aria-labelledby="cc-title"],[aria-label="Meet Liquid Glass"]') ||
   !!document.documentElement.dataset.onboarding ||
   !!(document.activeElement as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable='true']");
 

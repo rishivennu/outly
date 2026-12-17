@@ -3,10 +3,16 @@ import { useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useGlass } from "@/components/glass/UiStyleProvider";
+import { GlassSwitchSlot } from "@/components/glass/lazy";
 
-/** Lime switch (180ms). A real button with role="switch", so Space and Enter work and screen readers say on/off. */
+/**
+ * Lime switch (180ms). A real button with role="switch", so Space and Enter work and screen readers say on/off.
+ * R1501: with Liquid Glass on, the kit's glass switch (a locked one stays classic: it shows the lock).
+ */
 export function Switch({ on, onChange, label, describedBy, disabled, locked }: { on: boolean; onChange?: (v: boolean) => void; label: string; describedBy?: string; disabled?: boolean; locked?: boolean }) {
-  return (
+  const glass = useGlass();
+  const classic = (
     <button
       type="button"
       role="switch"
@@ -20,6 +26,8 @@ export function Switch({ on, onChange, label, describedBy, disabled, locked }: {
       <span className="nf-knob" aria-hidden="true">{locked && <Lock className="h-2.5 w-2.5" />}</span>
     </button>
   );
+  if (!glass || locked) return classic;
+  return <GlassSwitchSlot on={on} onChange={onChange} label={label} describedBy={describedBy} disabled={disabled} fallback={classic} />;
 }
 
 /** A labelled row with a switch at the end (whole row is 44px+ tall). */

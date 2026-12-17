@@ -4,10 +4,16 @@ import { motion } from "framer-motion";
 import { ease } from "@/lib/motion/tokens";
 import { VIEWS, VIEW_LABEL, type CalView } from "@/lib/calendar/range";
 import { cn } from "@/lib/utils";
+import { useGlass } from "@/components/glass/UiStyleProvider";
+import { GlassLensSlot } from "@/components/glass/lazy";
 
-/** Day / Week / Month / Upcoming. A radio group: arrows move along it, the pill slides to the pick. */
+/**
+ * Day / Week / Month / Upcoming. A radio group: arrows move along it, the pill slides to the pick. R1501: with Liquid
+ * Glass on, a glass lens travels instead of the pill (the flat highlight under it is the lens's colour and shape).
+ */
 export function ViewSwitch({ value, onChange, className }: { value: CalView; onChange: (v: CalView) => void; className?: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const glass = useGlass();
   const onKey = (e: React.KeyboardEvent) => {
     const i = VIEWS.indexOf(value);
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -18,7 +24,8 @@ export function ViewSwitch({ value, onChange, className }: { value: CalView; onC
     refs.current[to]?.focus();
   };
   return (
-    <div role="radiogroup" aria-label="Calendar view" onKeyDown={onKey} className={cn("gseg inline-flex w-full rounded-full bg-secondary/70 p-1 hairline sm:w-auto", className)}>
+    <div role="radiogroup" aria-label="Calendar view" onKeyDown={onKey} data-glass-host={glass ? "" : undefined} className={cn(glass ? "relative isolate" : "gseg", "inline-flex w-full rounded-full bg-secondary/70 p-1 hairline sm:w-auto", className)}>
+      {glass && <GlassLensSlot value={value} />}
       {VIEWS.map((v, i) => {
         const on = v === value;
         return (
@@ -37,8 +44,13 @@ export function ViewSwitch({ value, onChange, className }: { value: CalView; onC
               on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
             )}
           >
-            {on && <motion.span layoutId="cal-view-pill" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm hairline" transition={{ duration: 0.3, ease: ease("swap") }} aria-hidden="true" />}
-            <span className="relative">{VIEW_LABEL[v]}</span>
+            {on &&
+              (glass ? (
+                <span data-glass-highlight="" className="absolute inset-0 rounded-full bg-background shadow-sm" aria-hidden="true" />
+              ) : (
+                <motion.span layoutId="cal-view-pill" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm hairline" transition={{ duration: 0.3, ease: ease("swap") }} aria-hidden="true" />
+              ))}
+            <span className={glass ? "relative z-20" : "relative"}>{VIEW_LABEL[v]}</span>
           </button>
         );
       })}

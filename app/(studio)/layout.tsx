@@ -9,6 +9,9 @@ import { ToastProvider } from "@/components/shared/Toast";
 import { MobileNav, MobileTopBar } from "@/components/shell/Nav";
 import { NavFrame, NavStyleProvider } from "@/components/shell/NavStyleProvider";
 import { NavIntro } from "@/components/shell/NavIntro";
+import { UiStyleProvider } from "@/components/glass/UiStyleProvider";
+import { GlassIntro } from "@/components/glass/GlassIntro";
+import { uiFor } from "@/lib/ui-style-server";
 import { navFor } from "@/lib/nav-style";
 import { DOCK_MAIN_PAD, parseUiPrefs } from "@/lib/nav-config";
 import { Tour } from "@/components/onboarding/Tour";
@@ -71,7 +74,7 @@ export default async function StudioLayout({ children }: { children: React.React
   const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
   // R1479: whether the Live tab shows (its switch, 30 s cached; or a super admin owner trying it, memoised).
   const liveTabP = communityOn().then((on) => on || ownerIsSuperAdmin(user.id)).catch(() => false);
-  const [{ live, site, notice, install, welcome }, h, jar, sid, nav, autoReplies, r3] = await Promise.all([
+  const [{ live, site, notice, install, welcome }, h, jar, sid, nav, autoReplies, r3, ui] = await Promise.all([
     studioSettings(),
     headers(),
     cookies(),
@@ -88,6 +91,9 @@ export default async function StudioLayout({ children }: { children: React.React
       .catch(() => false),
     // R1446: the Release 3 switches the editor needs (Threads threads), 30 s cached.
     release3().catch(() => null),
+    // R1501: classic or Liquid Glass (Settings > Personalization, the intro card, Admin > Dashboard style). Never throws;
+    // the cached user again, plus the 15 s config cache.
+    uiFor(),
   ]);
   const spaces = await spacesP;
   const liveTab = await liveTabP;
@@ -110,6 +116,8 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* R1461: Drive and Dropbox import buttons, when their keys are set. Public keys only. */}
       <CloudKeysProvider value={cloudKeys()}>
       <ToastProvider>
+      {/* R1501: Liquid Glass, opt-in. Classic renders exactly as before; the glass code only loads for people who pick it. */}
+      <UiStyleProvider initial={ui}>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
         Skip to main content
       </a>
@@ -142,6 +150,8 @@ export default async function StudioLayout({ children }: { children: React.React
       </NavFrame>
       {/* R1291: "meet your new dock", for people on the sidebar who have not met it. Desktop only; once per visit. */}
       <NavIntro />
+      {/* R1501: "try Liquid Glass", once, for people on classic; never on the same visit as the dock card. */}
+      {!viewing && <GlassIntro />}
       </NavStyleProvider>
       <MobileNav />
       <AppTabBar />
@@ -177,6 +187,7 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* R1308: page views, heartbeats and the installed-web-app signal for Admin > App Analytics (no PII). */}
       {!viewing && <ActivityTracker />}
       <InstallPrompt config={normalizeInstall(install)} />
+      </UiStyleProvider>
       </ToastProvider>
       </CloudKeysProvider>
       </FeaturesProvider>

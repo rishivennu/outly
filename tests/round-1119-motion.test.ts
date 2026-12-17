@@ -9,6 +9,8 @@ const css = read("app/globals.css");
 const src = (["app", "components", "lib"] as const).flatMap((d) =>
   (readdirSync(d, { recursive: true }) as string[])
     .filter((f) => /\.(tsx?|css)$/.test(f))
+    // R1501: components/liquid-glass is a verbatim vendored kit (MIT), with its own physics and its own toast insets.
+    .filter((f) => !join(d, f).replace(/\\/g, "/").startsWith("components/liquid-glass/"))
     .map((f) => ({ file: join(d, f).replace(/\\/g, "/"), text: read(join(d, f)) })),
 );
 

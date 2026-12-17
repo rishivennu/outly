@@ -27,6 +27,7 @@ import { InstallSettingsCard } from "@/components/pwa/InstallSettingsCard";
 import Link from "next/link";
 import { AlertsCard } from "./AlertsCard";
 import { NavStylePref } from "./NavStylePref";
+import { UiStylePref } from "./UiStylePref";
 import { BrandProfileCard } from "./BrandProfileCard";
 import { ALERT_DEFAULTS, type AlertPrefs } from "@/lib/alerts-core";
 import { SettingsShell, Disclosure, useUnsaved, type SettingsCategory } from "./SettingsShell";
@@ -268,6 +269,7 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
       content: (
         <>
           <NavStylePref />
+          <UiStylePref />
           <SnippetsCard />
           <VoiceMemoryCard />
           <Disclosure title="Guided tour" hint="Replay the one-minute walk, and bring back each page's first-time tips.">

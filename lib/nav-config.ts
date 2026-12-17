@@ -4,6 +4,8 @@
  * with `userSwitch` on, each person picks their own in Settings > Personalization, and that pick (a cookie) wins on
  * their browser. Phones are the same in both: the tab bar and the drawer.
  */
+import { isUiStyle, type GlassIntroState, type UiStyle } from "./ui-style";
+
 export const NAV_STYLES = ["sidebar", "dock"] as const;
 export type NavStyle = (typeof NAV_STYLES)[number];
 export interface NavConfig {
@@ -33,6 +35,12 @@ export interface UiPrefs {
   feedback?: { state: "done" | "dismissed"; at: string };
   /** R1493: the numeric id of the person's LinkedIn company Page, for "Post to company page" (lib/social/linkedin-page). */
   liPage?: string;
+  /** R1501: classic or Liquid Glass (lib/ui-style.ts). Absent = classic. */
+  ui?: UiStyle;
+  /** R1501: set the first time they turn the glass on, so the "Try Liquid Glass" card never returns after they go back. */
+  glassTried?: boolean;
+  /** R1501: the "Try Liquid Glass" card's outcome for one GLASS_INTRO_VERSION. */
+  glassIntro?: { v: number; state: GlassIntroState; at: string };
 }
 export const UI_PREFS_EMPTY: UiPrefs = { v: 1 };
 
@@ -50,6 +58,11 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
     const f = o.feedback as Record<string, unknown> | undefined;
     if (f && typeof f === "object" && (f.state === "done" || f.state === "dismissed")) out.feedback = { state: f.state, at: typeof f.at === "string" ? f.at : "" };
     if (typeof o.liPage === "string" && /^\d{3,20}$/.test(o.liPage)) out.liPage = o.liPage;
+    if (isUiStyle(o.ui)) out.ui = o.ui;
+    if (o.glassTried === true) out.glassTried = true;
+    const g = o.glassIntro as Record<string, unknown> | undefined;
+    if (g && typeof g === "object" && typeof g.v === "number" && (g.state === "dismissed" || g.state === "tried"))
+      out.glassIntro = { v: g.v, state: g.state, at: typeof g.at === "string" ? g.at : "" };
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

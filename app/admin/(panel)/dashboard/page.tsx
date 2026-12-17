@@ -9,13 +9,15 @@ import { InstallPromptSettings } from "@/components/admin/InstallPromptSettings"
 import { normalizeInstall } from "@/lib/pwa-core";
 import { WelcomeScreenSettings } from "@/components/admin/WelcomeScreenSettings";
 import { normalizeWelcome } from "@/lib/pwa-welcome";
+import { GlassPicker } from "@/components/admin/GlassPicker";
+import { normalizeGlass } from "@/lib/ui-style";
 
 export const metadata = { title: "Dashboard style" };
 export const dynamic = "force-dynamic";
 
 export default async function DashboardStyleAdminPage() {
   await requireAdmin("site");
-  const [cfg, nav, install, welcome] = await Promise.all([getConfig("dashboard").then(normalizeDashboard), getConfig("nav").then(normalizeNav), getConfig("install").then(normalizeInstall), getConfig("welcome").then(normalizeWelcome)]);
+  const [cfg, nav, install, welcome, glass] = await Promise.all([getConfig("dashboard").then(normalizeDashboard), getConfig("nav").then(normalizeNav), getConfig("install").then(normalizeInstall), getConfig("welcome").then(normalizeWelcome), getConfig("glass").then(normalizeGlass)]);
   return (
     <>
       <PageHead
@@ -28,6 +30,10 @@ export default async function DashboardStyleAdminPage() {
         <section aria-labelledby="nav-h" className="grid gap-3">
           <h2 id="nav-h" className="mt-3 text-[18px] font-semibold">Navigation</h2>
           <NavStylePicker initial={nav} />
+        </section>
+        <section aria-labelledby="glass-h" className="grid gap-3">
+          <h2 id="glass-h" className="mt-3 text-[18px] font-semibold">Liquid Glass</h2>
+          <GlassPicker initial={glass} />
         </section>
         <InstallPromptSettings initial={install} />
         <WelcomeScreenSettings initial={welcome} />

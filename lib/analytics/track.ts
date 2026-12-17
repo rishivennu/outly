@@ -15,7 +15,12 @@ export type AnalyticsEvent =
   | "nav_intro_shown"
   | "nav_intro_try"
   | "nav_intro_later"
-  | "nav_style_changed";
+  | "nav_style_changed"
+  // R1501: Liquid Glass (Settings > Personalization and the "Try Liquid Glass" card). Props: from, to, source.
+  | "glass_intro_shown"
+  | "glass_intro_try"
+  | "glass_intro_later"
+  | "ui_style_changed";
 export type EventProps = Record<string, string | number | boolean | null | undefined>;
 
 /** Same storage key CookieConsent.tsx writes; read here so this module stays free of React. */

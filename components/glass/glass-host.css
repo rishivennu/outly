@@ -1,0 +1,16 @@
+/*
+ * R1501: Outlly's own controls while they carry a liquid glass layer (Liquid Glass on). Only hosts marked
+ * data-glass-host match, and this file loads with the glass chunks, so classic pages neither fetch nor match it.
+ */
+/* The glass swells past the button's edge and casts its own shadow: the button must not clip it. */
+.ripple-host[data-glass-host] { overflow: visible; }
+[data-glass-host] > .ripple { display: none; }
+/* Tinted glass takes its colour from the host's own fill; a gradient cannot be read, so the action is flat lime. */
+.lime-bg[data-glass-host]:not(:disabled):not([aria-disabled="true"]),
+.energy-bg[data-glass-host]:not(:disabled):not([aria-disabled="true"]) { background: hsl(var(--lime)); }
+/* The glass answers hover and press itself (it swells, then grows under the finger); the button's lift and squeeze
+   would play the same moment twice. */
+.btn-lift[data-glass-host]:not(:disabled):hover { translate: none; }
+.btn-lift[data-glass-host]:active { --tw-scale-x: 1; --tw-scale-y: 1; }
+/* A segmented control's resting pill hides while the lens travels; its label sits over the lens' canvas. */
+[data-glass-moving] [data-glass-highlight] { opacity: 0; }

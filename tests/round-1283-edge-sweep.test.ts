@@ -96,6 +96,8 @@ describe("R1283 sweep: pinned top edges", () => {
   test("the CSS still reads env(safe-area-inset only in the four R1279 token lines", () => {
     const hits: string[] = [];
     for (const f of ["app", "components", "lib"].flatMap((d) => walk(d)).concat(["app/globals.css", "app/mobile-app.css"])) {
+      // R1501: components/liquid-glass is a verbatim vendored kit (MIT), with its own physics and its own toast insets.
+      if (f.replace(/\\/g, "/").startsWith("components/liquid-glass/")) continue;
       const n = src(f).split("env(safe-area-inset").length - 1;
       if (n) hits.push(`${f.replace(/\\/g, "/")}:${n}`);
     }

@@ -1,0 +1,72 @@
+/*
+ * R1501: the Tailwind CSS v4 classes of components/liquid-glass (copied verbatim, MIT) that Outlly's Tailwind 3 makes
+ * nothing for, written out by hand with their v4 meaning. Loaded only with the glass chunks (components/glass/kit/*),
+ * so classic pages never fetch it. tests/round-1501-glass.test.ts compiles every class the kit writes in a className
+ * with Outlly's own Tailwind config and fails if one is missing both there and here, so a kit update cannot drop a
+ * style silently.
+ */
+.bg-current\/8 { background-color: color-mix(in oklab, currentColor 8%, transparent); }
+.bg-current\/10 { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+.bg-current\/15 { background-color: color-mix(in oklab, currentColor 15%, transparent); }
+@media (hover: hover) and (pointer: fine) { .hover\:bg-current\/15:hover { background-color: color-mix(in oklab, currentColor 15%, transparent); } }
+.text-current\/50 { color: color-mix(in oklab, currentColor 50%, transparent); }
+.text-current\/70 { color: color-mix(in oklab, currentColor 70%, transparent); }
+.placeholder\:text-current\/50::placeholder { color: color-mix(in oklab, currentColor 50%, transparent); }
+.bg-black\/\(--glass-dialog-dim\) { background-color: color-mix(in oklab, #000 var(--glass-dialog-dim), transparent); }
+.bg-white\/\(--glass-card-tint\) { background-color: color-mix(in oklab, #fff var(--glass-card-tint), transparent); }
+.bg-white\/\(--glass-toast-tint\) { background-color: color-mix(in oklab, #fff var(--glass-toast-tint), transparent); }
+.bg-white\/\(--glass-accordion-tint\) { background-color: color-mix(in oklab, #fff var(--glass-accordion-tint), transparent); }
+.dark .dark\:bg-black\/\(--glass-toast-tint\) { background-color: color-mix(in oklab, #000 var(--glass-toast-tint), transparent); }
+.dark .dark\:bg-black\/\(--glass-accordion-tint\) { background-color: color-mix(in oklab, #000 var(--glass-accordion-tint), transparent); }
+.dark .dark\:bg-\[\#282828\]\/\(--glass-card-tint-dark\) { background-color: color-mix(in oklab, #282828 var(--glass-card-tint-dark), transparent); }
+.backdrop-blur-\(--glass-card-blur\) { --tw-backdrop-blur: blur(var(--glass-card-blur)); -webkit-backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); }
+.backdrop-blur-\(--glass-toast-blur\) { --tw-backdrop-blur: blur(var(--glass-toast-blur)); -webkit-backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); }
+.backdrop-blur-\(--glass-accordion-blur\) { --tw-backdrop-blur: blur(var(--glass-accordion-blur)); -webkit-backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); backdrop-filter: var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia); }
+.h-\(--toast-front-height\) { height: var(--toast-front-height); }
+.origin-\(--transform-origin\) { transform-origin: var(--transform-origin); }
+.group\/toast:not([data-front]) .group-\[\:not\(\[data-front\]\)\]\/toast\:opacity-\(--glass-toast-open\) { opacity: var(--glass-toast-open); }
+.border-black\/8 { border-color: rgb(0 0 0 / 0.08); }
+.dark .dark\:border-white\/8 { border-color: rgb(255 255 255 / 0.08); }
+.ring-black\/8 { --tw-ring-color: rgb(0 0 0 / 0.08); }
+.dark .dark\:ring-white\/8 { --tw-ring-color: rgb(255 255 255 / 0.08); }
+.dark .dark\:data-\[highlighted\]\:bg-white\/12[data-highlighted] { background-color: rgb(255 255 255 / 0.12); }
+.size-5\.5 { width: 1.375rem; height: 1.375rem; }
+.px-4\.5 { padding-left: 1.125rem; padding-right: 1.125rem; }
+.gap-0\! { gap: 0 !important; }
+.px-0\! { padding-left: 0 !important; padding-right: 0 !important; }
+.size-9\! { width: 2.25rem !important; height: 2.25rem !important; }
+.\[\&_svg\]\:size-5\! svg { width: 1.25rem !important; height: 1.25rem !important; }
+.outline-none\! { outline-style: none !important; }
+.overflow-visible\! { overflow: visible !important; }
+@media (prefers-reduced-motion: reduce) { .motion-reduce\:scale-100\! { --tw-scale-x: 1 !important; --tw-scale-y: 1 !important; scale: 1 !important; } }
+@media (prefers-reduced-motion: reduce) { .motion-reduce\:blur-none\! { --tw-blur: blur(0) !important; filter: none !important; } }
+.duration-\[250ms\] { transition-duration: 250ms; }
+.duration-\[320ms\] { transition-duration: 320ms; }
+.duration-\[400ms\] { transition-duration: 400ms; }
+.duration-\[450ms\] { transition-duration: 450ms; }
+.duration-\[150ms\,150ms\,0s\] { transition-duration: 150ms, 150ms, 0s; }
+.duration-\[300ms\,300ms\,0s\] { transition-duration: 300ms, 300ms, 0s; }
+.delay-\[150ms\,150ms\,0s\] { transition-delay: 150ms, 150ms, 0s; }
+.delay-\[200ms\,200ms\,0s\] { transition-delay: 200ms, 200ms, 0s; }
+.group\/panel[data-closed] .group-data-\[closed\]\/panel\:duration-\[120ms\] { transition-duration: 120ms; }
+.group\/item[data-open] .group-data-\[open\]\/item\:delay-\[0s\,0s\,150ms\] { transition-delay: 0s, 0s, 150ms; }
+.group\/item[data-open] .group-data-\[open\]\/item\:duration-\[150ms\,150ms\,0s\] { transition-duration: 150ms, 150ms, 0s; }
+.ease-\[cubic-bezier\(\.2\,\.8\,\.2\,1\)\] { transition-timing-function: cubic-bezier(.2,.8,.2,1); }
+.ease-\[cubic-bezier\(0\.22\,1\,0\.36\,1\)\] { transition-timing-function: cubic-bezier(0.22,1,0.36,1); }
+.ease-\[cubic-bezier\(0\.23\,1\,0\.32\,1\)\] { transition-timing-function: cubic-bezier(0.23,1,0.32,1); }
+.ease-\[cubic-bezier\(0\.4\,0\,0\.6\,1\)\] { transition-timing-function: cubic-bezier(0.4,0,0.6,1); }
+[data-disabled] .in-data-disabled\:cursor-default { cursor: default; }
+[data-disabled] .in-data-disabled\:opacity-50 { opacity: 0.5; }
+[data-dragging] .in-data-dragging\:cursor-grabbing { cursor: grabbing; }
+[data-invalid] .in-data-invalid\:text-\[\#FF3B30\] { color: #FF3B30; }
+.dark [data-invalid] .dark\:in-data-invalid\:text-\[\#FF453A\] { color: #FF453A; }
+[data-reel-intro] .in-data-reel-intro\:opacity-0 { opacity: 0; }
+.focus-visible\:not-data-pressed\:ring-2:focus-visible:not([data-pressed]) { --tw-ring-offset-shadow: var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color); --tw-ring-shadow: var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color); box-shadow: var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000); }
+.focus-visible\:not-data-pressed\:ring-\[\#3291FF\]:focus-visible:not([data-pressed]) { --tw-ring-color: #3291FF; }
+.data-pressed\:opacity-0[data-pressed] { opacity: 0; }
+.data-\[highlighted\]\:bg-current\/10[data-highlighted] { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+.data-\[open\]\:bg-current\/10[data-open] { background-color: color-mix(in oklab, currentColor 10%, transparent); }
+.data-\[highlighted\]\:bg-black\/8[data-highlighted] { background-color: rgb(0 0 0 / 0.08); }
+.data-\[closed\]\:not-\[\[hidden\=until-found\]\]\:invisible[data-closed]:not([hidden=until-found]) { visibility: hidden; }
+.group\/toast[data-ending-style] .group-data-\[ending-style\]\/toast\:invisible\! { visibility: hidden !important; }
+.\@container { container-type: inline-size; }

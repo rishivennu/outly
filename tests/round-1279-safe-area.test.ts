@@ -47,6 +47,8 @@ describe("R1279 tokens", () => {
   test("nothing else in app, components or lib reads env(safe-area-inset-*)", () => {
     const hits: string[] = [];
     for (const f of ["app", "components", "lib"].flatMap((d) => walk(d))) {
+      // R1501: components/liquid-glass is a verbatim vendored kit (MIT), with its own physics and its own toast insets.
+      if (f.replace(/\\/g, "/").startsWith("components/liquid-glass/")) continue;
       const n = src(f).split("env(safe-area-inset").length - 1;
       if (n) hits.push(`${f.replace(/\\/g, "/")}:${n}`);
     }

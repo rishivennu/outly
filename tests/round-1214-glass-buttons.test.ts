@@ -66,11 +66,12 @@ describe("R1214 glass tokens and surfaces (globals.css)", () => {
 describe("R1214 the shared Button wears the glass (components/ui/button.tsx)", () => {
   test("every variant maps to a glass surface except ghost (text), and icon sizes add the circle", () => {
     expect(btn).toContain('const GLASS: Record<string, string> = { primary: "gbtn gbtn-primary", lime: "gbtn gbtn-lime", energy: "gbtn gbtn-lime", subtle: "gbtn", outline: "gbtn", danger: "gbtn gbtn-danger" };');
-    expect(btn).toContain('const glass = cn(GLASS[variant ?? "subtle"], (size === "icon" || size === "icon-sm") && "gbtn-icon");');
-    expect(btn).toContain("className={cn(buttonVariants({ variant, size }), glass, className)}");
+    // R1501: the phone's CSS glass steps aside only while Liquid Glass (a real glass layer) is on.
+    expect(btn).toContain('const phone = glassOn ? null : cn(GLASS[v], (size === "icon" || size === "icon-sm") && "gbtn-icon");');
+    expect(btn).toContain("const cls = cn(buttonVariants({ variant, size }), phone, className);");
   });
   test("handlers and the cva variants are untouched: same props spread, same variant names", () => {
-    expect(btn).toContain("{...props} />");
+    expect(btn).toContain("<Comp ref={ref} className={cls} {...props}>{children}</Comp>");
     for (const v of ["primary:", "lime:", "energy:", "subtle:", "ghost:", "outline:", "danger:"]) expect(btn).toContain(v);
   });
 });

@@ -1,8 +1,10 @@
 "use client";
 import * as React from "react";
-import { Slot } from "@radix-ui/react-slot";
+import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import { useGlass } from "@/components/glass/UiStyleProvider";
+import { GlassLayerSlot } from "@/components/glass/lazy";
 
 /*
  * R1214: on the phone (under 1024px) every variant is liquid glass (globals.css .gbtn*): lime = the one action,
@@ -43,10 +45,34 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   asChild?: boolean;
 }
 
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({ className, variant, size, asChild, ...props }, ref) => {
+/*
+ * R1501: with Liquid Glass on (Settings > Personalization), every button but a ghost carries a real glass layer
+ * (components/liquid-glass, lazy): filled variants are tinted glass of their own colour, outline is clear glass that
+ * bends the page. It keeps its own look until the first frame draws, and for good without WebGL2. The phone's CSS
+ * glass (.gbtn) steps aside for it. Classic renders exactly as before.
+ */
+const MATERIAL = { outline: "clear" } as const;
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({ className, variant, size, asChild, children, ...props }, ref) => {
   const Comp = asChild ? Slot : "button";
-  const glass = cn(GLASS[variant ?? "subtle"], (size === "icon" || size === "icon-sm") && "gbtn-icon");
-  return <Comp ref={ref} className={cn(buttonVariants({ variant, size }), glass, className)} {...props} />;
+  const v = variant ?? "subtle";
+  const glassOn = useGlass() && v !== "ghost";
+  const phone = glassOn ? null : cn(GLASS[v], (size === "icon" || size === "icon-sm") && "gbtn-icon");
+  const layer = glassOn ? <GlassLayerSlot material={v === "outline" ? MATERIAL.outline : "tinted"} /> : null;
+  const cls = cn(buttonVariants({ variant, size }), phone, className);
+  if (!layer) return <Comp ref={ref} className={cls} {...props}>{children}</Comp>;
+  // The layer must be the host's first child; with asChild it goes inside the child element (Radix Slottable).
+  return asChild ? (
+    <Comp ref={ref} data-glass-host="" className={cls} {...props}>
+      {layer}
+      <Slottable>{children}</Slottable>
+    </Comp>
+  ) : (
+    <Comp ref={ref} data-glass-host="" className={cls} {...props}>
+      {layer}
+      {children}
+    </Comp>
+  );
 });
 Button.displayName = "Button";
 export { buttonVariants };

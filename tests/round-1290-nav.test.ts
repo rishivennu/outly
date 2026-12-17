@@ -161,7 +161,8 @@ describe("R1290 Settings and Admin pickers", () => {
   test("Settings card sits first in Personalization; the pick comes from the shared provider (R1291)", () => {
     const view = read("components/settings/SettingsView.tsx");
     expect(view).toContain("<NavStylePref />");
-    expect(view).toMatch(/<NavStylePref \/>\n\s*<SnippetsCard \/>/);
+    // R1501: the Liquid Glass card (UiStylePref) sits right after it.
+    expect(view).toMatch(/<NavStylePref \/>\n\s*<UiStylePref \/>\n\s*<SnippetsCard \/>/);
     const page = read("app/(studio)/settings/page.tsx");
     expect(page).not.toContain("navFor()");
     expect(page).not.toContain("navStyle={");
