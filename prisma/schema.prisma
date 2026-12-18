@@ -1045,6 +1045,12 @@ model AdminUser {
   lastLoginAt  DateTime?
   liveSeenAt   DateTime? // R1184: the Live Assist console last checked in ("online" = the last 90 seconds)
   liveAway     Boolean   @default(false) // R1184: marked themselves away, so customers aren't told someone is there
+  // R1521: two-step sign-in with an authenticator app (lib/admin/two-factor.ts), same scheme as the creator one.
+  totpSecret    String? // encrypted (lib/crypto), live only once totpEnabledAt is set
+  totpEnabledAt DateTime?
+  totpLastStep  Int? // last 30-second step used, so a code can't be replayed
+  recoveryCodes String? // JSON array of HMAC digests, one-time
+  sessionsResetAt DateTime? // R1521: set when two-step is turned on, off or reset; every older session ends
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

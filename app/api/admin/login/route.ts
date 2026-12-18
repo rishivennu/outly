@@ -2,7 +2,8 @@ import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { assertSameOrigin, clientIp, json } from "@/lib/http";
 import { isLimited, rateLimit } from "@/lib/rate-limit";
-import { createAdminSession, verifyAdminLogin } from "@/lib/admin/auth";
+import { verifyAdminLogin } from "@/lib/admin/auth";
+import { beginAdminSignIn } from "@/lib/admin/two-factor";
 
 const Body = z.object({ login: z.string().trim().min(1).max(60), password: z.string().min(1).max(200) });
 
@@ -27,6 +28,8 @@ export async function POST(req: NextRequest) {
     rateLimit(userKey, 20, 60 * 60_000);
     return json({ error: "That login and password don't match." }, { status: 401 });
   }
-  await createAdminSession(a);
+  // R1521: with two-step sign-in on, a right password only earns the 5-minute halfway cookie; the session comes from
+  // /api/admin/login/verify once the code checks out.
+  if ((await beginAdminSignIn(a)).twoFactor) return json({ twoFactor: true });
   return json({ ok: true, role: a.role });
 }

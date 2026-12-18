@@ -74,7 +74,18 @@ RUN --mount=type=secret,id=build_env \
   && bun scripts/prisma-provider.mjs \
   && bunx prisma generate \
   && if [ "$DATABASE_PROVIDER" = "sqlite" ]; then bunx prisma db push --skip-generate; fi \
-  && bunx next build
+  && bunx next build \
+  && bunx prisma version > /dev/null \
+  && mkdir -p /app/storage \
+  && chown -R node:node /app/.next /app/storage /app/node_modules/.prisma /app/node_modules/@prisma/engines
+
+# R1521: the app runs as the image's unprivileged `node` user (uid 1000), not root. It can still read everything under
+# /app and write the places it writes at runtime: /app/.next (the ISR pages and the image cache, chowned in the build
+# step above so the copy costs no extra layer), /app/storage (the local storage driver; production uses R2) and /tmp
+# (the clipper's work folders). `prisma version` fetches any engine still missing while this step is root, and the
+# engine folders are the node user's too, so the schema push at every start (scripts/db-sync.mjs) never needs root. Code that somehow ran inside the server could no longer rewrite the app, the
+# installed packages or the system, or install anything.
+USER node
 
 EXPOSE 10000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \

@@ -13,4 +13,6 @@ echo "[start] build ${RENDER_GIT_COMMIT:-?} on port ${PORT:-10000}"
 node -e 'console.log("[start] node heap limit " + Math.round(require("v8").getHeapStatistics().heap_size_limit / 1048576) + " MB, NODE_OPTIONS=" + (process.env.NODE_OPTIONS || "(unset)"))' || true
 bun scripts/db-sync.mjs
 node scripts/cron-scheduler.mjs &
-exec node node_modules/next/dist/bin/next start -p "${PORT:-10000}" -H 0.0.0.0
+# R1521: scripts/origin-lock.mjs runs in front of Next and, with ORIGIN_LOCK=on, refuses requests that did not come
+# through Cloudflare (ORIGIN_LOCK unset or off: it does nothing).
+exec node --import ./scripts/origin-lock.mjs node_modules/next/dist/bin/next start -p "${PORT:-10000}" -H 0.0.0.0

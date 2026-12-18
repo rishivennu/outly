@@ -140,7 +140,7 @@ describe("R1351 health prune and the start-up heap line", () => {
     expect(line).toContain('require("v8").getHeapStatistics().heap_size_limit');
     expect(line).toContain("NODE_OPTIONS=");
     expect(line.trimEnd().endsWith("|| true")).toBe(true);
-    expect(sh.indexOf("[start] node heap limit")).toBeLessThan(sh.indexOf("exec node node_modules/next/dist/bin/next start"));
+    expect(sh.indexOf("[start] node heap limit")).toBeLessThan(sh.indexOf("exec node --import ./scripts/origin-lock.mjs node_modules/next/dist/bin/next start"));
   });
 });
 

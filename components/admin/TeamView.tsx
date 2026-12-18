@@ -11,7 +11,7 @@ import { adminApi } from "@/lib/client/admin-api";
 import { ADMIN_ROLES, type AdminRole } from "@/lib/admin/perms";
 import { Card, CardTitle, Pill, StatusBadge, Table, Tooltip, ago } from "./ui";
 
-type A = { id: string; name: string; login: string; role: string; active: boolean; lastLoginAt: string | null };
+type A = { id: string; name: string; login: string; role: string; active: boolean; lastLoginAt: string | null; totpEnabledAt?: string | null };
 const ROLES: AdminRole[] = [...ADMIN_ROLES];
 
 export function TeamView({ initial, me, roles }: { initial: A[]; me: string; roles: { label: Record<AdminRole, string>; blurb: Record<AdminRole, string> } }) {
@@ -20,6 +20,8 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [del, setDel] = useState<A | null>(null);
+  // R1521: turning off someone else's two-step sign-in, for a lost phone. It signs them out too.
+  const [reset, setReset] = useState<A | null>(null);
   // R1288: removing someone signs them out at once, so Remove stays off until the slider is pulled across.
   const [armed, setArmed] = useState(false);
   useEffect(() => setArmed(false), [del]);
@@ -40,7 +42,7 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
       setBusy(false);
     }
   }
-  async function patch(a: A, d: Partial<A>) {
+  async function patch(a: A, d: Partial<A> & { resetTwoStep?: true }) {
     try {
       const r = await adminApi<{ admin: A }>(`/api/admin/team/${a.id}`, { method: "PATCH", json: d });
       setTeam((t) => t.map((x) => (x.id === a.id ? { ...x, ...r.admin, lastLoginAt: x.lastLoginAt } : x)));
@@ -48,6 +50,12 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
     } catch (e: any) {
       toast(e.message, "error");
     }
+  }
+  async function resetTwoStep() {
+    if (!reset) return;
+    const a = reset;
+    setReset(null);
+    await patch(a, { resetTwoStep: true });
   }
   async function remove() {
     if (!del) return;
@@ -74,7 +82,7 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
       <Card>
         {/* R1288: the whole team at a glance; active members get the lime tint, the name shows on hover or focus. */}
         <CardTitle action={<AvatarStack className="shrink-0 pt-1" aria-label={`${team.length} admin${team.length === 1 ? "" : "s"}, ${team.filter((a) => a.active).length} active`} avatars={team.map((a) => ({ id: a.id, name: a.id === me ? `${a.name} (you)` : a.name, highlight: a.active }))} max={5} size="lg" moreLabel="more admins" />}>People</CardTitle>
-        <Table label="Admin team" head={["Name", "Role", "Status", "Last sign-in", ""]}>
+        <Table label="Admin team" head={["Name", "Role", "Status", "2-step", "Last sign-in", ""]}>
           {team.map((a) => (
             <tr key={a.id}>
               <td><span className="block font-medium">{a.name}{a.id === me && <Pill className="ml-2" tone="lime">you</Pill>}</span><span className="font-mono text-[12px] text-muted-foreground">{a.login}</span></td>
@@ -87,6 +95,16 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
                 <Button type="button" variant="ghost" size="sm" className="px-1 disabled:opacity-60" onClick={() => patch(a, { active: !a.active })} disabled={a.id === me} aria-label={`${a.name}: ${a.active ? "active, press to suspend" : "suspended, press to reactivate"}`}>
                   <StatusBadge status={a.active ? "active" : "suspended"} />
                 </Button>
+              </td>
+              <td>
+                {a.totpEnabledAt ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Pill tone="lime">On</Pill>
+                    {a.id !== me && <Button type="button" variant="ghost" size="sm" onClick={() => setReset(a)} aria-label={`Reset two-step sign-in for ${a.name}`}>Reset</Button>}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Off</span>
+                )}
               </td>
               <td className="text-muted-foreground">{ago(a.lastLoginAt)}</td>
               <td className="text-right">{a.id !== me && <Tooltip text="Remove"><Button variant="danger" size="icon-sm" aria-label={`Remove ${a.name}`} onClick={() => setDel(a)}><Trash2 className="h-4 w-4" aria-hidden /></Button></Tooltip>}</td>
@@ -110,6 +128,7 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
           <div className="sm:col-span-2 lg:col-span-4"><Button type="submit" variant="lime" disabled={busy}><Plus className="h-4 w-4" aria-hidden />{busy ? "Adding…" : "Add admin"}</Button></div>
         </form>
       </Card>
+      <ConfirmDialog open={!!reset} onOpenChange={(o) => !o && setReset(null)} title={`Reset two-step sign-in for ${reset?.name}?`} body="They are signed out and can sign in with their password alone until they set it up again. Only do this when they lost their phone and their recovery codes." confirmLabel="Reset" cancelLabel="Cancel" onConfirm={resetTwoStep} />
       <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} title={`Remove ${del?.name}?`} body="They are signed out right away and can't sign in again." confirmLabel="Remove" disabled={!armed} extra={<DragToConfirm className="mt-4 max-w-none" actionType="unlock" variant="danger" label="Slide to unlock" ariaLabel={`Slide to unlock Remove ${del?.name ?? ""}`.trim()} confirmedLabel="Unlocked" autoResetDelay={0} isConfirmed={armed} onConfirm={() => setArmed(true)} />} onConfirm={remove} />
     </div>
   );

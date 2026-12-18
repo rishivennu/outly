@@ -186,7 +186,7 @@ describe("4 image and entrypoint", () => {
     const i = (t: string) => s.indexOf(t);
     expect(i("bun scripts/db-sync.mjs")).toBeGreaterThan(0);
     expect(i("node scripts/cron-scheduler.mjs &")).toBeGreaterThan(i("bun scripts/db-sync.mjs"));
-    expect(i("exec node node_modules/next/dist/bin/next start")).toBeGreaterThan(i("cron-scheduler.mjs"));
+    expect(i("exec node --import ./scripts/origin-lock.mjs node_modules/next/dist/bin/next start")).toBeGreaterThan(i("cron-scheduler.mjs"));
     expect(s).toContain('-H 0.0.0.0');
     expect(readFileSync(resolve(root, "scripts/render-start.sh"), "utf8")).not.toContain("\r"); // sh on Linux
   });

@@ -65,11 +65,18 @@ export async function usingDefaultPassword(adminId: string) {
   return weak;
 }
 
-/** Fingerprint of the password hash: changing the password invalidates every older session. */
-const fp = (hash: string) => createHash("sha256").update(hash).digest("base64url").slice(0, 16);
+/**
+ * Fingerprint of the password hash: changing the password invalidates every older session. R1521: sessionsResetAt is
+ * part of it once set (two-step turned on, off or reset), so each of those signs out every older session, and turning
+ * two-step off never brings back a session from before it was on. Never set: exactly the old value, so the deploy
+ * ended no session.
+ */
+type Fp = { passwordHash: string; sessionsResetAt?: Date | null };
+export const fp = (a: Fp) =>
+  createHash("sha256").update(a.sessionsResetAt ? `${a.passwordHash}|reset:${a.sessionsResetAt.getTime()}` : a.passwordHash).digest("base64url").slice(0, 16);
 
-export async function createAdminSession(a: { id: string; role: string; passwordHash: string }) {
-  const token = await new SignJWT({ role: a.role, fp: fp(a.passwordHash) })
+export async function createAdminSession(a: { id: string; role: string } & Fp) {
+  const token = await new SignJWT({ role: a.role, fp: fp(a) })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(a.id)
     .setIssuedAt()
@@ -96,7 +103,7 @@ export const getAdmin = cache(async (): Promise<AdminSession | null> => {
   try {
     const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
     const a = await adminRow(String(payload.sub));
-    if (!a || !a.active || payload.fp !== fp(a.passwordHash)) return null;
+    if (!a || !a.active || payload.fp !== fp(a)) return null;
     return { id: a.id, name: a.name, login: a.login, role: a.role as AdminRole };
   } catch {
     return null;
@@ -124,7 +131,8 @@ export async function verifyAdminLogin(login: string, password: string) {
   if (!a || !ok || !a.active) return null;
   // Never accept the 4-digit starter password on a live site: it falls to a few thousand guesses.
   if (PROD && password === DEFAULT_PASSWORD) return null;
-  await db.adminUser.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
+  // R1521: with two-step sign-in on, the sign-in counts once the code is right (lib/admin/two-factor.ts).
+  if (!a.totpEnabledAt) await db.adminUser.update({ where: { id: a.id }, data: { lastLoginAt: new Date() } });
   return a;
 }
 

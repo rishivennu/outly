@@ -6,6 +6,7 @@ import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { CopyButton } from "@/components/ui/copy-button";
 import { api, ApiError } from "@/lib/client/api";
+import { adminApi } from "@/lib/client/admin-api";
 import { qrSvgPath } from "@/lib/otp/qr";
 import { saveBlob } from "@/lib/client/native";
 
@@ -26,8 +27,11 @@ function Qr({ text }: { text: string }) {
 /**
  * Two-step sign-in with an authenticator app (TOTP). Turning it on: scan, type the first code, save the
  * recovery codes. Turning it off or making new recovery codes asks for a current code first.
+ * R1521: `admin` is the same card for the admin console (My account), against /api/admin/account/2fa.
  */
-export function TwoStepCard({ email }: { email: string }) {
+export function TwoStepCard({ email, admin = false }: { email: string; admin?: boolean }) {
+  const url = admin ? "/api/admin/account/2fa" : "/api/settings/2fa";
+  const send = <T,>(u: string, init?: RequestInit & { json?: unknown }) => (admin ? adminApi<T>(u, init) : api<T>(u, init));
   const toast = useToast();
   const [st, setSt] = useState<Status | null>(null);
   const [view, setView] = useState<View>("idle");
@@ -40,7 +44,7 @@ export function TwoStepCard({ email }: { email: string }) {
   const codeRef = useRef<HTMLInputElement>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
 
-  const load = () => api<Status>("/api/settings/2fa").then(setSt).catch(() => setSt({ enabled: false, enabledAt: null, recoveryLeft: 0 }));
+  const load = () => send<Status>(url).then(setSt).catch(() => setSt({ enabled: false, enabledAt: null, recoveryLeft: 0 }));
   useEffect(() => {
     void load();
   }, []);
@@ -55,7 +59,7 @@ export function TwoStepCard({ email }: { email: string }) {
     setBusy(true);
     setError(null);
     try {
-      return await api<T>("/api/settings/2fa", { method: "POST", json });
+      return await send<T>(url, { method: "POST", json });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Something got in the way.");
       return null;
@@ -87,7 +91,7 @@ export function TwoStepCard({ email }: { email: string }) {
       if (r) {
         to("idle", "head");
         await load();
-        toast("Two-step sign-in is off. Your password or an email code is enough to sign in now.", "ok");
+        toast(admin ? "Two-step sign-in is off. Your password alone signs you in to the console now." : "Two-step sign-in is off. Your password or an email code is enough to sign in now.", "ok");
       }
     } else if (view === "confirm-new") {
       const r = await call<{ recoveryCodes: string[] }>({ action: "recovery", code });
@@ -101,8 +105,8 @@ export function TwoStepCard({ email }: { email: string }) {
   };
 
   const download = () => {
-    const body = `Outlly recovery codes for ${email}\nEach code works once. Keep them somewhere safe, away from your phone.\n\n${codes.join("\n")}\n`;
-    saveBlob(new Blob([body], { type: "text/plain" }), "outlly-recovery-codes.txt").catch(() => toast("Couldn't save the file. Copy the codes instead.", "error"));
+    const body = `Outlly ${admin ? "admin " : ""}recovery codes for ${email}\nEach code works once. Keep them somewhere safe, away from your phone.\n\n${codes.join("\n")}\n`;
+    saveBlob(new Blob([body], { type: "text/plain" }), admin ? "outlly-admin-recovery-codes.txt" : "outlly-recovery-codes.txt").catch(() => toast("Couldn't save the file. Copy the codes instead.", "error"));
   };
 
   const on = !!st?.enabled;
@@ -128,7 +132,7 @@ export function TwoStepCard({ email }: { email: string }) {
   );
 
   return (
-    <section className="glass rounded-[32px] p-6 sm:p-8" aria-labelledby="tf-h">
+    <section className={admin ? "admin-card max-w-3xl rounded-[24px] bg-card p-5 sm:p-6" : "glass rounded-[32px] p-6 sm:p-8"} aria-labelledby="tf-h">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-1 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -141,7 +145,7 @@ export function TwoStepCard({ email }: { email: string }) {
                 ? "Checking…"
                 : on
                   ? `On since ${new Date(st.enabledAt!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}. After your password, Outlly asks for the code in your authenticator app. ${st.recoveryLeft} recovery code${st.recoveryLeft === 1 ? "" : "s"} left.`
-                  : "A code from an authenticator app at sign-in, so a stolen password alone can't open your studio."}
+                  : `A code from an authenticator app at sign-in, so a stolen password alone can't open ${admin ? "the admin console" : "your studio"}.`}
             </p>
           </div>
         </div>
@@ -171,7 +175,7 @@ export function TwoStepCard({ email }: { email: string }) {
             <ol className="list-decimal space-y-1.5 pl-5 text-sm">
               <li>Open Google Authenticator, Microsoft Authenticator, 1Password or any authenticator app.</li>
               <li>Add an account and scan this QR code. No camera? Type the key below instead.</li>
-              <li>Enter the 6-digit code the app shows for Outlly.</li>
+              <li>Enter the 6-digit code the app shows for {admin ? "Outlly admin" : "Outlly"}.</li>
             </ol>
             <div className="flex flex-wrap items-center gap-2">
               <code className="tabular rounded-xl bg-secondary px-3 py-2 text-sm font-semibold tracking-wide"><span className="sr-only">Setup key: </span>{setup.secret}</code>
