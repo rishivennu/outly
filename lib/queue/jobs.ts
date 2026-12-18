@@ -22,7 +22,8 @@ export interface JobPayloads {
   VIDEO_PROCESS: { mediaId: string };
   VIDEO_THUMBNAIL: { mediaId: string };
   SOCIAL_UPLOAD: { targetId: string; platform: Platform; simulate?: SimulationMode };
-  SOCIAL_PUBLISH: { targetId: string; platform: Platform; simulate?: SimulationMode };
+  /** reask: this job retries its own failed ask (R1513), so a publish already asked may be asked again after reconciling. */
+  SOCIAL_PUBLISH: { targetId: string; platform: Platform; simulate?: SimulationMode; reask?: boolean };
   SOCIAL_STATUS_CHECK: { targetId: string; platform: Platform; simulate?: SimulationMode; poll: number };
   SCHEDULED_POST: { postId: string };
   TOKEN_REFRESH: { accountId: string };

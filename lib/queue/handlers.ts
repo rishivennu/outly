@@ -188,7 +188,9 @@ async function freshen(ctx: PublishContext, accountId: string | null) {
   if (!accountId) return;
   try {
     const acct = await db.socialAccount.findUnique({ where: { id: accountId } });
-    if (acct) ctx.account = accountContext(await freshAccount(acct));
+    // Disconnected while it waited: say so now, rather than send with the old token and fail on the platform's 401.
+    if (!acct || acct.status !== "connected") throw new PublisherError("NOT_CONNECTED", "No connected account", "The account was disconnected while this post waited its turn.", false);
+    ctx.account = accountContext(await freshAccount(acct));
   } catch (e) {
     // A refused refresh is a PublisherError and says so; anything else is our own plumbing, retried like load() does.
     throw e instanceof PublisherError ? e : new PublisherError("NETWORK", "Connection problem", asPublisherError(e).technical ?? String(e));
@@ -465,7 +467,7 @@ async function failTarget(targetId: string, postId: string, err: unknown) {
 }
 
 /** Retry transient failures with exponential backoff, otherwise surface to the creator. */
-async function handleFailure(name: "SOCIAL_UPLOAD" | "SOCIAL_PUBLISH", data: JobPayloads["SOCIAL_UPLOAD"], targetId: string, postId: string, attempts: number, raw: unknown) {
+async function handleFailure(name: "SOCIAL_UPLOAD" | "SOCIAL_PUBLISH", data: JobPayloads["SOCIAL_PUBLISH"], targetId: string, postId: string, attempts: number, raw: unknown) {
   const err = asPublisherError(raw);
   if (await canceled(targetId)) return;
   if (err.retryable && attempts < MAX_AUTO_RETRIES) {
@@ -591,6 +593,10 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
   if (t.platformStatus === "failed" && t.errorCode === "CANCELED") return;
   if (t.platformStatus === "published") return; // a stale or duplicate job: it's already out, never post it twice
   if (!t.uploadRef) return failTarget(t.id, t.postId, new PublisherError("UNKNOWN", "Missing upload", "SOCIAL_PUBLISH ran without an upload reference.", false));
+  // R1513 review: asked already and still processing, and this job is not the retry of its own failed ask. Then another
+  // job owns the row (a copy queued twice, or one the sweeper revived while the first waited in Redis): it or its status
+  // checks settle it, and a dead owner's row gets a status check from the sweeper. Asking again could post twice.
+  if (t.publishRequestedAt && t.platformStatus === "processing" && !data.reask) return;
   const uploadRef = t.uploadRef;
   const go = async (waited: boolean) => {
     // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
@@ -598,6 +604,8 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
     const asked = t.publishRequestedAt ?? new Date();
     // R1506: Telegram sends the file itself in this call (up to 2 minutes), and a slow platform can take a while.
     const stopBeat = beatWhile(t.id, "processing");
+    // This job owns the ask when it is a retry of its own, was asked before it loaded, or its claim below lands.
+    let owner = !!data.reask || !!t.publishRequestedAt;
     try {
       if (waited) await freshen(ctx, t.socialAccountId);
       if (await reconciled(t, ctx, publisher)) return;
@@ -606,6 +614,7 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
         // publishRequestedAt; only the one whose write lands asks the platform, the other leaves the row to it.
         const claim = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "processing", publishRequestedAt: null }, data: { publishRequestedAt: asked } });
         if (!claim.count) return;
+        owner = true;
       }
       const r = await publisher.publish(ctx, uploadRef);
       await applyRemote(t.id, t.postId, r, data, 0, uploadRef, ctx.format === "text");
@@ -618,7 +627,13 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
         const hit = await publisher.findExisting(ctx, { since, uploadRef: t.uploadRef }).catch(() => null);
         if (hit && !(await heldElsewhere(t.id, t.platform, hit.platformPostId))) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
       }
-      await handleFailure("SOCIAL_PUBLISH", data, t.id, t.postId, t.attempts, pe);
+      if (!owner) {
+        // Failed before it claimed the ask. If another job asked meanwhile, the row is that job's: leave it alone.
+        const now = await db.postTarget.findUnique({ where: { id: t.id }, select: { publishRequestedAt: true } }).catch(() => null);
+        if (now?.publishRequestedAt) return;
+      }
+      // Only the owner's retry may ask again (after reconciling); see the copy check above.
+      await handleFailure("SOCIAL_PUBLISH", owner ? { ...data, reask: true } : data, t.id, t.postId, t.attempts, pe);
     } finally {
       stopBeat();
     }

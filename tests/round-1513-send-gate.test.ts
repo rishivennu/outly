@@ -411,6 +411,33 @@ describe("socialUpload and socialPublish wait for a slot", () => {
     await hog;
   });
 
+  test("a copy of a publish job that starts after the first one asked leaves it alone; the first one's own retry still asks", async () => {
+    __sendGate.use({ read: () => null, slots: () => 2 });
+    const tg = new Held("telegram");
+    tg.release();
+    g.__r1513 = { telegram: tg };
+    const [photo] = await booked("telegram", 1, { format: "photo", mime: "image/jpeg", uploadRef: "photo:r1513-copy" });
+    // The first job claimed the ask and its send is in flight (or its status checks are running).
+    await db.postTarget.update({ where: { id: photo }, data: { platformStatus: "processing", publishRequestedAt: new Date() } });
+    await h.runJob("SOCIAL_PUBLISH", { targetId: photo, platform: "telegram" });
+    expect(tg.started).toEqual([]);
+    expect((await db.postTarget.findUniqueOrThrow({ where: { id: photo } })).platformStatus).toBe("processing");
+    // The first job's send failed and it retries itself: that one reconciles and asks again.
+    await h.runJob("SOCIAL_PUBLISH", { targetId: photo, platform: "telegram", reask: true });
+    expect(tg.started).toEqual([`pub:${photo}`]);
+    expect((await db.postTarget.findUniqueOrThrow({ where: { id: photo } })).platformStatus).toBe("published");
+  });
+
+  test("only the publish job's own failure retries with reask", () => {
+    const s = src("lib/queue/handlers.ts");
+    expect(s.match(/reask: true/g)?.length).toBe(1);
+    expect(s).toContain('handleFailure("SOCIAL_PUBLISH", owner ? { ...data, reask: true } : data');
+    // A copy that failed before it claimed never retries as the owner, and leaves a row another job asked alone.
+    expect(s).toContain("let owner = !!data.reask || !!t.publishRequestedAt;");
+    expect(s).toContain("if (now?.publishRequestedAt) return;");
+    expect(s).toContain('if (t.publishRequestedAt && t.platformStatus === "processing" && !data.reask) return;');
+  });
+
   test("the heartbeat starts before the wait, and the publish is marked asked only inside its slot", () => {
     const s = src("lib/queue/handlers.ts");
     const up = s.slice(s.indexOf("async function socialUpload("), s.indexOf("function textIssues("));
@@ -454,4 +481,14 @@ describe("the sweep and the worker", () => {
     expect(pkg.scripts.worker).toBe("bun --conditions=react-server workers/index.ts");
     expect(src("render.yaml")).toContain("dockerCommand: bun --conditions=react-server workers/index.ts");
   });
+
+  test("the worker's job code loads under those conditions (and not without them)", () => {
+    const load = (flags: string[]) =>
+      Bun.spawnSync([process.execPath, ...flags, "-e", "await import('./lib/queue/handlers.ts'); console.log('LOADED')"], { cwd: root, env: process.env, stdout: "pipe", stderr: "pipe" });
+    const ok = load(["--conditions=react-server"]);
+    expect(ok.stdout.toString() + ok.stderr.toString()).toContain("LOADED");
+    const bare = load([]);
+    expect(bare.stdout.toString()).not.toContain("LOADED");
+    expect(bare.stderr.toString()).toContain("cannot be imported from a Client Component");
+  }, 60_000);
 });
