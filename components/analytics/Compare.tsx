@@ -7,6 +7,7 @@ import { cn, compact } from "@/lib/utils";
 import { ScrollX } from "@/components/ui/scroll-x";
 import { compareValue } from "@/lib/analytics/core";
 import type { AnalyticsSummary } from "@/lib/analytics";
+import { FoldBody, FoldChevron, FoldTitle, useFold } from "./Fold";
 
 type Acct = AnalyticsSummary["byAccount"][number];
 
@@ -22,8 +23,10 @@ const COLUMNS: { k: "views" | "posts" | "engagement"; label: string; pct?: boole
  * picked is the baseline and the rest show their difference from it. Only comparable metrics are offered,
  * and the note says plainly that each platform counts these its own way, so a difference is not a verdict.
  */
-export function Compare({ accounts }: { accounts: Acct[] }) {
+export function Compare({ accounts, className }: { accounts: Acct[]; className?: string }) {
   const [picked, setPicked] = useState<string[]>(() => accounts.slice(0, 2).map((a) => a.accountId));
+  // R1514: the Advanced analytics group opens closed; the card itself folds on its own inside it.
+  const fold = useFold("adv.compare");
   if (accounts.length < 2) return null;
   const rows = picked.map((id) => accounts.find((a) => a.accountId === id)).filter((a): a is Acct => !!a);
   const base = rows[0];
@@ -31,11 +34,18 @@ export function Compare({ accounts }: { accounts: Acct[] }) {
   const mixed = new Set(rows.map((r) => r.platform)).size > 1;
 
   return (
-    <section aria-labelledby="compare" className="glass mt-3 rounded-[28px] p-5 sm:p-6">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
-        <h2 id="compare" className="text-lg font-semibold">Compare accounts</h2>
-        <p className="text-sm text-muted-foreground">Pick two to four. The first one is the baseline.</p>
+    <section aria-labelledby="compare" className={cn("glass rounded-[24px] p-5 sm:p-6", className)}>
+      <div className="group relative flex min-h-11 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <FoldTitle fold={fold} as="h3" id="compare" className="text-base font-semibold sm:text-lg">
+            Compare accounts
+          </FoldTitle>
+          <p className="mt-0.5 text-sm text-muted-foreground">Pick two to four. The first one is the baseline.</p>
+        </div>
+        <FoldChevron open={fold.open} />
       </div>
+      <FoldBody fold={fold}>
+      <div className="pt-4">
       <div className="flex flex-wrap gap-2">
         {accounts.map((a) => {
           const on = picked.includes(a.accountId);
@@ -102,6 +112,8 @@ export function Compare({ accounts }: { accounts: Acct[] }) {
         Only metrics that mean the same thing everywhere are compared: views, posts published and engagement.
         {mixed ? " These are different platforms, and each one counts a view its own way, so read the gap as a direction, not a score." : " Followers and reach are left out because they are counted differently per platform and are never added together."}
       </p>
+      </div>
+      </FoldBody>
     </section>
   );
 }

@@ -8,7 +8,8 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { ApiError, cachedApi } from "@/lib/client/api";
 import { fmtHandle } from "@/lib/handle";
 import { PLATFORM_META } from "@/lib/domain";
-import { compact } from "@/lib/utils";
+import { cn, compact } from "@/lib/utils";
+import { FoldBody, FoldChevron, FoldTitle, useFold } from "./Fold";
 import { historyFailure, historyUrl, shownAnswer, type HistoryAccount, type HistoryAnswer, type HistoryFailure, type MetricSum } from "@/lib/analytics/history-core";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -129,8 +130,10 @@ const FAILED: Record<HistoryFailure, string> = {
  * from the numbers Outlly tracks. Asked for only when the section nears the screen, so opening Analytics does
  * not read every account. `scope` is the key the page was drawn with (the parent remounts this on a new one).
  */
-export function AccountHistory({ scope, account = null }: { scope: string; account?: string | null }) {
+// R1514: "Recent posts and reels" in the Content performance group, folding on its own.
+export function AccountHistory({ scope, account = null, className }: { scope: string; account?: string | null; className?: string }) {
   const router = useRouter();
+  const fold = useFold("content.recent");
   const box = useRef<HTMLElement>(null);
   const [seen, setSeen] = useState(false);
   const [got, setGot] = useState<{ url: string; data: HistoryAnswer } | null>(null);
@@ -164,13 +167,19 @@ export function AccountHistory({ scope, account = null }: { scope: string; accou
   const fail = failed?.url === want && !data ? failed.kind : null;
   if (data && !data.accounts.length) return null;
   return (
-    <section ref={box} aria-labelledby="acct-history" aria-busy={!data && !fail} className="glass mt-3 rounded-[28px] p-5 sm:p-6">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
-        <h2 id="acct-history" className="text-lg font-semibold">Recent posts on your accounts</h2>
-        {data && <span className="text-sm text-muted-foreground">Last {data.days} days, live from each platform</span>}
+    <section ref={box} aria-labelledby="acct-history" aria-busy={!data && !fail} className={cn("glass rounded-[24px] p-5 sm:p-6", className ?? "mt-3")}>
+      <div className="group relative flex min-h-11 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <FoldTitle fold={fold} as="h3" id="acct-history" className="text-base font-semibold sm:text-lg">
+            Recent posts on your accounts
+          </FoldTitle>
+          {data && <p className="mt-0.5 text-sm text-muted-foreground">Last {data.days} days, live from each platform</p>}
+        </div>
+        <FoldChevron open={fold.open} />
       </div>
-      {fail ? (
-        <div className="flex flex-wrap items-center gap-3">
+      {/* A failure to load is said whatever the section's state. */}
+      {fail && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           <p className="text-sm text-muted-foreground" role="alert">{FAILED[fail]}</p>
           {fail === "changed" || fail === "signed_out" ? (
             <Button type="button" variant="outline" onClick={() => router.refresh()}>Refresh</Button>
@@ -178,7 +187,10 @@ export function AccountHistory({ scope, account = null }: { scope: string; accou
             <Button type="button" variant="outline" onClick={() => (setFailed(null), setAttempt((n) => n + 1))}>Try again</Button>
           ) : null}
         </div>
-      ) : !data ? (
+      )}
+      <FoldBody fold={fold}>
+      <div className="pt-4">
+      {fail ? null : !data ? (
         <div className="space-y-2" aria-hidden="true">
           {[0, 1, 2].map((i) => (
             <div key={i} className="h-12 animate-pulse rounded-xl bg-secondary/60 motion-reduce:animate-none" />
@@ -194,6 +206,8 @@ export function AccountHistory({ scope, account = null }: { scope: string; accou
           {data.skipped > 0 && <p className="mt-3 text-sm text-muted-foreground">{plural(data.skipped, "more account is", "more accounts are")} not shown.</p>}
         </>
       )}
+      </div>
+      </FoldBody>
     </section>
   );
 }

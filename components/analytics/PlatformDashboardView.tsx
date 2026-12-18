@@ -19,6 +19,7 @@ import type { Headline, LivePost, PlatformDashboard, Suggestion } from "@/lib/li
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { chartMotion, riseIndex, type NumberFormat } from "@/lib/motion/numbers";
 import { ProfileAccounts, ProfileBreakdowns, type ProfileExtras } from "./ProfileExtras";
+import { FoldCard } from "./Fold";
 import { DotGlobeLazy } from "@/components/ui/stacks/DotGlobeLazy";
 import { followerMarkers } from "@/lib/live/follower-globe";
 
@@ -371,14 +372,19 @@ function Live({ platform, data, x, acct }: { platform: Platform; data: PlatformD
         ))}
       </dl>
 
+      {/* R1514: what answers "how am I doing" first (the trend, what to do next, the recent posts, all open), then the
+          audience and timing details, each folded until opened. A closed card keeps its own height in the grid. */}
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-12">
         <Trend data={data} color={color} className="md:col-span-2 xl:col-span-8" />
-        <Coach suggestions={coach} platform={platform} thinking={thinking} className="md:col-span-2 xl:col-span-4" />
+        <Coach suggestions={coach} thinking={thinking} className="md:col-span-2 xl:col-span-4" />
+
+        <Posts posts={data.posts} platform={platform} className="md:col-span-2 xl:col-span-12" />
 
         {hasHours && <Hours hours={data.hours!} color={color} className={cn(audience === "none" ? "md:col-span-2 xl:col-span-12" : "xl:col-span-7")} />}
         {audience === "card" && <Breakdown b={data.breakdown!} color={color} className={cn(hasHours ? "xl:col-span-5" : "md:col-span-2 xl:col-span-12")} />}
+        {/* A missing breakdown is a data-availability message, so it never folds away. */}
         {audience === "empty" && (
-          <section aria-labelledby="bd" className={cn(CARD, "flex flex-col", hasHours ? "xl:col-span-5" : "md:col-span-2 xl:col-span-12")}>
+          <section id="audience" aria-labelledby="bd" className={cn(CARD, "flex scroll-mt-24 flex-col self-start", hasHours ? "xl:col-span-5" : "md:col-span-2 xl:col-span-12")}>
             <h2 id="bd" className={H2}>Where your followers are</h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{name} did not share follower locations for this account.</p>
             <InfoNote label="Why" className="mt-1">It only does so for accounts with at least 100 followers, and the numbers come straight from {name}; nothing is estimated here.</InfoNote>
@@ -386,8 +392,6 @@ function Live({ platform, data, x, acct }: { platform: Platform; data: PlatformD
         )}
 
         {x && <ProfileBreakdowns x={x} />}
-
-        <Posts posts={data.posts} platform={platform} className="md:col-span-2 xl:col-span-12" />
       </div>
     </>
   );
@@ -464,32 +468,32 @@ function Trend({ data, color, className }: { data: PlatformDashboard; color: str
   const reduce = useReducedMotion();
   const first = s?.points[0]?.date;
   const last = s?.points[s.points.length - 1]?.date;
-  const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const fmtDay = (d: string) => new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
   return (
-    <section aria-labelledby="trend" className={cn(CARD, "flex flex-col", className)}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="trend" className={H2}>Reach and performance</h2>
-          {s && first && last && (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {s.label} per day, {fmtDay(first)} to {fmtDay(last)}
-            </p>
-          )}
-        </div>
-        {data.series.length > 1 && (
-          <div role="radiogroup" aria-label="Metric" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1">
+    <FoldCard
+      id="p.trend"
+      as="h2"
+      titleId="trend"
+      title="Reach and performance"
+      empty={!(s && s.points.length)}
+      description={s && first && last ? `${s.label} per day, ${fmtDay(first)} to ${fmtDay(last)}` : undefined}
+      actions={
+        data.series.length > 1 && (
+          <div role="radiogroup" aria-label="Metric" className="gseg flex max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 scrollbar-none">
             {data.series.map((x) => (
-              <button key={x.key} role="radio" aria-checked={x.key === s?.key} onClick={() => setK(x.key)} className={cn("relative h-11 rounded-full px-3.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", x.key === s?.key ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              <button key={x.key} type="button" role="radio" aria-checked={x.key === s?.key} onClick={() => setK(x.key)} className={cn("relative h-9 shrink-0 touch:h-11 rounded-full px-3.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", x.key === s?.key ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
                 {x.key === s?.key && <motion.span layoutId="series-pill" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
                 <span className="relative">{x.label}</span>
               </button>
             ))}
           </div>
-        )}
-      </div>
+        )
+      }
+      className={className}
+    >
       {s && s.points.length ? (
         <>
-          <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2">
+          <dl className="flex flex-wrap gap-x-8 gap-y-2">
             <div>
               <dt className="text-xs text-muted-foreground">Total</dt>
               <dd className="text-xl font-semibold tabular">{compact(total)}</dd>
@@ -526,28 +530,35 @@ function Trend({ data, color, className }: { data: PlatformDashboard; color: str
           </div>
         </>
       ) : (
-        <p className="mt-4 grid h-[160px] place-items-center text-center text-sm text-muted-foreground">No daily numbers from {PLATFORM_META[data.platform].name} for this period yet.</p>
+        <p className="grid h-[160px] place-items-center text-center text-sm text-muted-foreground">No daily numbers from {PLATFORM_META[data.platform].name} for this period yet.</p>
       )}
-    </section>
+    </FoldCard>
   );
 }
 
 const IMPACT = { high: "Top priority", medium: "Worth doing", low: "Small win" } as const;
 
-function Coach({ suggestions, platform, thinking = false, className }: { suggestions: Suggestion[]; platform: Platform; thinking?: boolean; className?: string }) {
+function Coach({ suggestions, thinking = false, className }: { suggestions: Suggestion[]; thinking?: boolean; className?: string }) {
   const [open, setOpen] = useState<string | null>(suggestions[0]?.id ?? null);
   const ai = suggestions.some((s) => s.source === "ai");
   return (
-    <section aria-labelledby="coach" className={cn(CARD, "relative flex flex-col overflow-hidden", className)}>
-      <div className="pointer-events-none absolute -right-20 -top-20 h-52 w-52 rounded-full opacity-20 blur-3xl" style={{ background: PLATFORM_HALO[platform] }} aria-hidden="true" />
-      <div className="relative flex items-center gap-2">
-        <span className="lime-bg grid h-8 w-8 place-items-center rounded-full"><Sparkles className="h-4 w-4" aria-hidden="true" /></span>
-        <h2 id="coach" className={H2}>What to do next</h2>
-      </div>
+    <FoldCard
+      id="p.coach"
+      as="h2"
+      titleId="coach"
+      empty={suggestions.length === 0 && !thinking}
+      title={
+        <span className="flex items-center gap-2">
+          <span className="lime-bg grid h-7 w-7 shrink-0 place-items-center rounded-full" aria-hidden="true"><Sparkles className="h-3.5 w-3.5" /></span>
+          What to do next
+        </span>
+      }
+      className={className}
+    >
       {suggestions.length === 0 ? (
-        <p className="relative mt-4 text-sm leading-relaxed text-muted-foreground">Not enough posts yet to see a pattern. After a few more, suggestions show up here, each with the numbers behind it.</p>
+        <p className="relative text-sm leading-relaxed text-muted-foreground">Not enough posts yet to see a pattern. After a few more, suggestions show up here, each with the numbers behind it.</p>
       ) : (
-        <ol className="relative mt-4 space-y-1.5">
+        <ol className="relative space-y-1.5">
           {suggestions.map((s, i) => {
             const isOpen = open === s.id;
             return (
@@ -589,7 +600,7 @@ function Coach({ suggestions, platform, thinking = false, className }: { suggest
       <p className="relative mt-auto pt-4 text-xs leading-snug text-muted-foreground">
         {ai ? `From your last ${DEFAULT_RANGE_DAYS} days of live numbers. Items tagged AI: Gemini, from the same numbers.` : `From your last ${DEFAULT_RANGE_DAYS} days of live numbers, each with the figures behind it.`}
       </p>
-    </section>
+    </FoldCard>
   );
 }
 
@@ -597,12 +608,20 @@ function Hours({ hours, color, className }: { hours: NonNullable<PlatformDashboa
   const peak = hours.reduce((a, b) => (b.value > a.value ? b : a));
   const reduce = useReducedMotion();
   return (
-    <section aria-labelledby="hours" className={cn(CARD, "flex flex-col", className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="hours" className={H2}>When your followers are online</h2>
-        <p className="text-sm text-muted-foreground">Peak at <strong className="text-foreground">{peak.label}</strong>, your time</p>
-      </div>
-      <div className="mt-4 h-[180px]" role="img" aria-label={`Followers online by hour. Peak ${peak.value} at ${peak.label}.`}>
+    <FoldCard
+      id="p.hours"
+      as="h2"
+      titleId="hours"
+      title="When your followers are online"
+      description={
+        <>
+          Peak at <strong className="text-foreground">{peak.label}</strong>, your time
+        </>
+      }
+      lazy
+      className={className}
+    >
+      <div className="h-[180px]" role="img" aria-label={`Followers online by hour. Peak ${peak.value} at ${peak.label}.`}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={hours} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
             <XAxis dataKey="label" tickLine={false} axisLine={false} interval={3} padding={{ left: 8, right: 8 }} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} />
@@ -617,7 +636,7 @@ function Hours({ hours, color, className }: { hours: NonNullable<PlatformDashboa
         </ResponsiveContainer>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">A lifetime pattern from the platform, not limited to the reporting period.</p>
-    </section>
+    </FoldCard>
   );
 }
 
@@ -626,13 +645,12 @@ function Breakdown({ b, color, className }: { b: NonNullable<PlatformDashboard["
   const sum = b.items.reduce((a, i) => a + i.value, 0);
   const markers = useMemo(() => followerMarkers(b.items), [b.items]);
   const top = markers[0];
+  // R1514: folded by default and opened by a link to #audience; the globe is only drawn once the card is first opened.
   return (
-    <section aria-labelledby="bd" className={cn(CARD, "flex flex-col", className)}>
-      <h2 id="bd" className={H2}>{b.title}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Top {b.items.length} countries by followers</p>
+    <FoldCard id="p.where" as="h2" titleId="bd" anchor="audience" title={b.title} description={`Top ${b.items.length} countries by followers`} lazy className={className}>
       {markers.length > 0 && (
         <DotGlobeLazy
-          className="mt-4"
+          className="mb-4"
           markers={markers}
           highlight={top?.id ?? null}
           center={top ? { lat: top.lat, lon: top.lon } : undefined}
@@ -642,7 +660,7 @@ function Breakdown({ b, color, className }: { b: NonNullable<PlatformDashboard["
           label={`${b.title}: your top countries by followers`}
         />
       )}
-      <ul className="mt-4 space-y-3">
+      <ul className="space-y-3">
         {b.items.map((i, k) => (
           <li key={i.label}>
             <div className="mb-1 flex items-center gap-2 text-sm">
@@ -657,7 +675,7 @@ function Breakdown({ b, color, className }: { b: NonNullable<PlatformDashboard["
         ))}
       </ul>
       <p className="mt-auto pt-4 text-xs text-muted-foreground">Share of these {n(sum)} followers. A lifetime breakdown, not limited to the reporting period.</p>
-    </section>
+    </FoldCard>
   );
 }
 
@@ -687,26 +705,32 @@ function Posts({ posts, platform, className }: { posts: LivePost[]; platform: Pl
   const unit = platform === "instagram" ? "Reels and posts" : platform === "youtube" ? "videos" : "posts";
 
   return (
-    <section aria-labelledby="posts" className={cn(CARD, className)}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="posts" className={H2}>Recent {unit}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">The newest {posts.length} from {name}. Open one on {name} for its own analytics.</p>
-        </div>
-        <div role="radiogroup" aria-label="Sort posts" className="gseg -mx-1 flex max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 scrollbar-none">
-          {SORTS.map((s) => (
-            <button key={s.k} role="radio" aria-checked={sort === s.k} onClick={() => setSort(s.k)} className={cn("relative h-11 shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", sort === s.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
-              {sort === s.k && <motion.span layoutId="sort-pill" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-              <span className="relative">{s.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
+    <FoldCard
+      id="p.posts"
+      as="h2"
+      titleId="posts"
+      empty={posts.length === 0}
+      title={`Recent ${unit}`}
+      description={`The newest ${posts.length} from ${name}. Open one on ${name} for its own analytics.`}
+      actions={
+        posts.length > 1 && (
+          <div role="radiogroup" aria-label="Sort posts" className="gseg flex max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 scrollbar-none">
+            {SORTS.map((s) => (
+              <button key={s.k} type="button" role="radio" aria-checked={sort === s.k} onClick={() => setSort(s.k)} className={cn("relative h-9 shrink-0 touch:h-11 whitespace-nowrap rounded-full px-3.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", sort === s.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                {sort === s.k && <motion.span layoutId="sort-pill" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
+                <span className="relative">{s.label}</span>
+              </button>
+            ))}
+          </div>
+        )
+      }
+      className={className}
+    >
       {posts.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">Nothing posted on {name} yet.</p>
       ) : (
         <>
-          <div className="mt-4 hidden grid-cols-[64px_minmax(0,1.7fr)_repeat(4,minmax(0,0.55fr))_120px] gap-x-4 px-1.5 text-xs font-medium text-muted-foreground sm:grid" aria-hidden="true">
+          <div className="hidden grid-cols-[64px_minmax(0,1.7fr)_repeat(4,minmax(0,0.55fr))_120px] gap-x-4 px-1.5 text-xs font-medium text-muted-foreground sm:grid" aria-hidden="true">
             <span />
             <span>Post</span>
             <span className="text-right">Views</span>
@@ -761,7 +785,7 @@ function Posts({ posts, platform, className }: { posts: LivePost[]; platform: Pl
           <InfoNote label="How engagement is counted" className="mt-2">Engagement = likes, comments, shares and saves per view, where {name} reports them. A dash means {name} gave no number for that post.</InfoNote>
         </>
       )}
-    </section>
+    </FoldCard>
   );
 }
 

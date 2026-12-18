@@ -36,7 +36,7 @@ describe("1. StatCard on the analytics KPI row", () => {
   const view = read("components/analytics/AnalyticsView.tsx");
   test("the row is a StatGrid of StatCards that keeps the rise and the honest notes", () => {
     expect(view).toContain('import { StatCard, StatGrid } from "@/components/ui/easy/StatCard";');
-    expect(view).toContain('<StatGrid min={150} className="mt-10 sm:gap-3">');
+    expect(view).toContain('<StatGrid min={150} className="sm:gap-3">'); // R1514: the Overview group heading sits above it
     expect(view).toContain('className={cn("kpi-in glass rounded-[22px]", i === all.length - 1 && all.length % 2 === 1 && "max-sm:col-span-full")}');
     expect(view).toContain("style={riseIndex(i)}");
     expect(view).toContain("Not reported by");
@@ -74,11 +74,13 @@ describe("2. AnimatedTabs pill on the analytics tabs", () => {
   const tabs = read("components/analytics/PlatformTabs.tsx");
   test("the platform tabs slide the EasyUI indicator and keep their links and state", () => {
     expect(tabs).toContain('import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";');
-    expect(tabs).toContain('{active && <AnimatedTabIndicator layoutId="an-tab" className="gseg-pane hairline" />}');
-    expect(tabs).toContain('aria-current={active ? "page" : undefined}');
-    expect(tabs).toContain('aria-label={connected[t.platform] ? "connected" : "not connected"}');
+    // R1514: one tab list (views, then linked platforms); a platform needing a sign-in says so in words, never colour alone.
+    expect(tabs).toContain('{t.active && <AnimatedTabIndicator layoutId="an-tab" className="gseg-pane hairline" />}');
+    expect(tabs).toContain('aria-current={t.active ? "page" : undefined}');
+    expect(tabs).toContain('<span className="sr-only">, needs reconnect</span>');
     expect(tabs).toContain("focus-visible:outline-ring");
-    expect(tabs).not.toContain("T.glide");
+    // The pill itself keeps springMorph (T.glide is only the phone menu's entrance).
+    expect(tabs).not.toMatch(/AnimatedTabIndicator[^\n]*T\.glide/);
   });
   test("the indicator uses springMorph and jumps under reduced motion", () => {
     const a = read("components/ui/easy/AnimatedTabs.tsx");

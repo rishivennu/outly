@@ -417,7 +417,8 @@ describe("audit: the analytics page says what it measures", () => {
 
   test("the chart draws the platforms in the data, not only the ones switched on", () => {
     const s = src();
-    const chart = s.slice(s.indexOf('<h2 id="trend"'), s.indexOf("</AreaChart>"));
+    // R1514: the trend chart is a FoldCard titled with titleId="trend".
+    const chart = s.slice(s.indexOf('titleId="trend"'), s.indexOf("</AreaChart>"));
     expect(chart).not.toContain("live.map(");
     expect(chart).toContain("drawn.map(");
     expect(s).toContain("const drawn = PLATFORMS.filter((p) => live.includes(p) || data.byPlatform.some((b) => b.platform === p && b.views > 0));");

@@ -1,11 +1,12 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { T } from "@/lib/motion/tokens";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowUpRight, Plus } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Clapperboard, Clock, Layers, LayoutDashboard, Plus, SlidersHorizontal, TrendingUp, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
@@ -22,14 +23,19 @@ import type { Platform } from "@/lib/domain";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { chartMotion, formatOf, riseIndex } from "@/lib/motion/numbers";
 import { StatCard, StatGrid } from "@/components/ui/easy/StatCard";
+import { signed } from "@/components/ui/stacks/core";
 import { LiveStrip } from "./LiveStrip";
 import { AccountDrill, ReportButtons } from "./AccountDrill";
 import { Standouts } from "./Standouts";
 import { Compare } from "./Compare";
-import { AnalyticsStacks } from "./StacksPanels";
+import { GrowthSince, InteractionsFlow, useStacks, ViewsByAccount } from "./StacksPanels";
 import { AccountHistory } from "./AccountHistory";
-import { combinedNote, DAY_MS, dayKey, headline as buildHeadline, kpiMetrics, METRIC_TITLE, rangeLabel, rangePhrase } from "@/lib/analytics/core";
-import { leadPlatform, pointsTrend, trend, TREND_SHORT } from "@/lib/analytics/trend";
+import { FoldCard, FoldGroup, useFold } from "./Fold";
+import { combinedNote, DAY_MS, dayKey, headline as buildHeadline, kpiMetrics, METRIC_TITLE, rangeLabel, rangePhrase, vsAverage } from "@/lib/analytics/core";
+import { BEST_DAY_MIN, leadPlatform, pointsTrend, trend, TREND_SHORT } from "@/lib/analytics/trend";
+import { platformTabs, viewOf, withView, type ViewId } from "@/lib/analytics/nav-core";
+import { nextSteps, type NextStep } from "@/lib/analytics/next-steps";
+import { hourLabel } from "@/lib/schedule/best-time";
 import { useEdgeFade } from "@/lib/client/edge-fade";
 
 // 1154: the sentence words come from rangePhrase(window), never from here, so a 30-day range is never called a calendar month.
@@ -121,6 +127,232 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
   );
 }
 
+/* ------------------------------------------------------------------ R1514 sections */
+
+/** Which group a focused view (?view=) shows on its own. Overview shows every group, each folding on its own. */
+const VIEW_GROUP: Record<Exclude<ViewId, "overview">, string> = { performance: "perf", audience: "aud", content: "content", "best-time": "time" };
+const GROUP_ICON: Record<string, ReactNode> = {
+  ov: <LayoutDashboard aria-hidden="true" />,
+  perf: <TrendingUp aria-hidden="true" />,
+  aud: <Users aria-hidden="true" />,
+  content: <Clapperboard aria-hidden="true" />,
+  time: <Clock aria-hidden="true" />,
+  plat: <Layers aria-hidden="true" />,
+  adv: <SlidersHorizontal aria-hidden="true" />,
+};
+const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const textLink = cn("inline-flex min-h-9 touch:min-h-11 items-center gap-1 rounded-md text-sm font-semibold text-lime-ink underline-offset-4 hover:underline", ring);
+const full = (n: number) => Math.round(n).toLocaleString("en-IN");
+type ViewLink = (e: MouseEvent<HTMLAnchorElement>, href: string) => void;
+
+/** Pills to each linked platform's own tab, at one of its sections (#audience, #formats). */
+function PlatformLinks({ platforms, hash, suffix }: { platforms: Platform[]; hash?: string; suffix: string }) {
+  if (!platforms.length)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Nothing linked yet.{" "}
+        <Link href="/accounts" className={textLink}>
+          Connect an account
+        </Link>
+      </p>
+    );
+  return (
+    <ul className="flex flex-wrap gap-2">
+      {platforms.map((p) => (
+        <li key={p}>
+          <Link href={`/analytics/${p}${hash ? `#${hash}` : ""}`} className={cn("inline-flex h-9 touch:h-11 items-center gap-2 rounded-full pl-1.5 pr-3 text-sm font-medium hairline transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70", ring)}>
+            <PlatformOrb platform={p} size={22} />
+            {PLATFORM_META[p].name}
+            <span className="sr-only"> {suffix}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "What to do next": rule-based steps from the numbers on this page (lib/analytics/next-steps), never invented advice. */
+function NextSteps({ steps, onView }: { steps: NextStep[]; onView: ViewLink }) {
+  return (
+    <FoldCard id="ov.next" title="What to do next" description="Worked out from your own numbers in this range" empty={!steps.length}>
+      {steps.length ? (
+        <ol className="space-y-3.5">
+          {steps.map((s, i) => (
+            <li key={s.id} className="flex gap-3">
+              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[hsl(var(--lime)/0.16)] text-xs font-semibold tabular-nums text-lime-ink" aria-hidden="true">
+                {i + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-medium leading-snug">{s.title}</p>
+                <p className="mt-0.5 text-sm text-muted-foreground">{s.why}</p>
+                <Link href={s.action.href} onClick={(e) => onView(e, s.action.href)} className={cn(textLink, "mt-0.5")}>
+                  {s.action.label}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="text-sm text-muted-foreground">No clear pattern in this range yet. Steps show up here once the numbers point somewhere, like a weekday that beats the rest or a post far above your average.</p>
+      )}
+    </FoldCard>
+  );
+}
+
+/** Follower change per account from Outlly's daily counts: first saved day to the newest, never summed across platforms. */
+function FollowerGrowth({ history, phrase }: { history: AnalyticsSummary["followerHistory"]; phrase: string }) {
+  return (
+    <FoldCard id="aud.growth" title="Audience growth" description={`Follower change ${phrase}, from the count Outlly saves each day`} empty={!history.length}>
+      {history.length ? (
+        <ul className="divide-y divide-border/60">
+          {history.map((h) => {
+            const first = h.points[0]?.value ?? null;
+            const last = h.points[h.points.length - 1]?.value ?? null;
+            const gain = h.points.length >= 2 && first !== null && last !== null ? last - first : null;
+            return (
+              <li key={h.accountId} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                <PlatformOrb platform={h.platform} size={26} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{fmtHandle(h.username)}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {PLATFORM_META[h.platform].name} · {last !== null ? `${compact(last)} ${h.metric}` : "No count yet"}
+                  </span>
+                </span>
+                {gain !== null ? (
+                  <span className="inline-flex items-center gap-1 text-sm font-semibold tabular-nums">
+                    {gain > 0 ? <ArrowUpRight className="h-4 w-4 text-success-ink" aria-hidden="true" /> : gain < 0 ? <ArrowDownRight className="h-4 w-4 text-warning-ink" aria-hidden="true" /> : null}
+                    {signed(gain, full)}
+                    <span className="sr-only"> {h.metric}</span>
+                  </span>
+                ) : h.points.length === 1 ? (
+                  <span className="text-xs text-muted-foreground">1 day saved so far</span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">No follower history yet. Outlly saves one follower count a day for each connected account, so growth shows here from the second day.</p>
+      )}
+    </FoldCard>
+  );
+}
+
+/** The weekday that brings the most views, only when bestWeekday found a real pattern. */
+function BestDays({ day, lift, phrase }: { day: string | null; lift: number | null; phrase: string }) {
+  return (
+    <FoldCard id="time.days" title="Best posting days" description="Which weekday your views peak on" empty={!day}>
+      {day ? (
+        <>
+          <p className="text-2xl font-semibold tracking-tight">{day}s</p>
+          <p className="mt-1 text-sm text-muted-foreground">{lift ? `${lift.toFixed(1)} times the views of a usual day ${phrase}.` : `Your strongest weekday ${phrase}.`}</p>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">No weekday stands out yet. One shows here once the range holds at least {BEST_DAY_MIN.days} days with views and one weekday clearly beats the others.</p>
+      )}
+    </FoldCard>
+  );
+}
+
+type BestAnswer = { source: string; peakHours: number[]; reason: string; samples?: number; needed?: number };
+
+/**
+ * Best hours from /api/best-time (the same answer the post scheduler uses): the hours your own posts earned the most
+ * views at, in your timezone, or how many more posts it needs. Asked for only once the section is open.
+ */
+function BestHours({ platforms, focused, visible }: { platforms: Platform[]; focused: boolean; visible: boolean }) {
+  const group = useFold("time");
+  const card = useFold("time.hours");
+  const key = platforms.join(",");
+  const want = visible && (focused || group.open) && card.open && !!key;
+  const [got, setGot] = useState<{ key: string; data: BestAnswer | null } | null>(null);
+  useEffect(() => {
+    if (!want || got?.key === key) return;
+    let gone = false;
+    cachedApi<BestAnswer>(`/api/best-time?platforms=${key}`, 5 * 60_000)
+      .then((data) => !gone && setGot({ key, data }))
+      .catch(() => !gone && setGot({ key, data: null }));
+    return () => {
+      gone = true;
+    };
+  }, [want, key, got?.key]);
+  const ans = got?.key === key ? got.data : undefined;
+  // No answer to show (nothing linked, a failed load, or not enough posts yet): the card says so and does not fold.
+  const none = !key || (ans !== undefined && (ans === null || !(ans.source === "yours" && ans.peakHours.length)));
+  return (
+    <FoldCard id="time.hours" title="Best posting times" description="Hours your posts earn the most views, in your timezone" empty={none}>
+      {!key ? (
+        <p className="text-sm text-muted-foreground">Connect an account to see when your posts do best.</p>
+      ) : ans === undefined ? (
+        <div role="status" aria-label="Loading best times" className="flex gap-2">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="h-8 w-16 animate-pulse rounded-full bg-secondary/70 motion-reduce:animate-none" />
+          ))}
+        </div>
+      ) : ans === null ? (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+          Couldn&apos;t load your best times.
+          <button type="button" onClick={() => setGot(null)} className={cn("inline-flex h-9 touch:h-11 items-center rounded-full px-3 font-medium text-foreground hairline hover:bg-secondary/70", ring)}>
+            Try again
+          </button>
+        </p>
+      ) : ans.source === "yours" && ans.peakHours.length ? (
+        <>
+          <ol className="flex flex-wrap gap-2" aria-label="Best hours, strongest first">
+            {ans.peakHours.map((h, i) => (
+              <li key={h} className={cn("rounded-full px-3 py-1.5 text-sm font-semibold tabular-nums hairline", i === 0 && "bg-[hsl(var(--lime)/0.16)] text-lime-ink")}>
+                {hourLabel(h)}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-sm text-muted-foreground">{ans.reason}</p>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">{ans.reason}</p>
+          {typeof ans.samples === "number" && ans.needed ? (
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+              <div className="h-full rounded-full lime-bg" style={{ width: `${Math.min(100, (ans.samples / ans.needed) * 100)}%` }} />
+            </div>
+          ) : null}
+        </>
+      )}
+    </FoldCard>
+  );
+}
+
+/** Posting frequency and consistency: posts per platform in this range, per week when the range is a week or more. */
+function Frequency({ rows, days, phrase }: { rows: AnalyticsSummary["byPlatform"]; days: number; phrase: string }) {
+  const shown = rows.filter((b) => b.connected || b.posts > 0).sort((a, b) => b.posts - a.posts);
+  const posted = shown.filter((b) => b.posts > 0).length;
+  const weeks = days >= 7 ? days / 7 : null;
+  return (
+    <FoldCard id="time.freq" title="Posting frequency" description={shown.length ? `Posted on ${posted} of ${shown.length} ${shown.length === 1 ? "platform" : "platforms"} ${phrase}` : "Posts published through Outlly"} empty={!shown.length}>
+      {shown.length ? (
+        <ul className="space-y-2">
+          {shown.map((b) => (
+            <li key={b.platform} className="flex items-center gap-2.5 text-[15px]">
+              <PlatformOrb platform={b.platform} size={22} />
+              <span className="min-w-0 flex-1 truncate font-medium">{PLATFORM_META[b.platform].name}</span>
+              {b.posts > 0 ? (
+                <span className="tabular-nums">
+                  {b.posts} {b.posts === 1 ? "post" : "posts"}
+                  {weeks && <span className="text-muted-foreground"> · {(b.posts / weeks).toFixed(1)} a week</span>}
+                </span>
+              ) : (
+                <span className="text-sm text-muted-foreground">No posts yet</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">Nothing published through Outlly in this range.</p>
+      )}
+    </FoldCard>
+  );
+}
+
 /** renderedAt: when the server built this page; a copy prefetched from the nav (1039) can be a while old. */
 export function AnalyticsView({ initial, connected, focusAccount = null, renderedAt, maxDays = 90, reports = { csv: true, pdf: true }, historyScope = null }: { initial: AnalyticsSummary; connected: Partial<Record<Platform, boolean>>; focusAccount?: string | null; renderedAt?: number; maxDays?: number; reports?: { csv: boolean; pdf: boolean }; historyScope?: string | null }) {
   const url = (d: number, acct: string | null, c: Custom | null = null) => `/api/analytics?days=${d}${c ? `&from=${c.from}&to=${c.to}` : ""}${acct ? `&account=${encodeURIComponent(acct)}` : ""}`;
@@ -197,6 +429,23 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     setOpenCustom(false);
     return load(data.rangeDays, drill);
   };
+
+  // R1514: which view of the page is open (?view=, Overview by default). The tab bar changes it in place
+  // (history.pushState), so the numbers, range and account pick stay as they are.
+  const params = useSearchParams();
+  const view = viewOf(params?.get("view"));
+  const focus = view !== "overview";
+  const show = (g: string) => !focus || VIEW_GROUP[view as Exclude<ViewId, "overview">] === g;
+  const stacks = useStacks(data);
+  /** A link to another view of this page swaps it in place, like the tabs, and goes back to the top. */
+  const onView: ViewLink = (e, href) => {
+    if (!/^\/analytics(\?view=[a-z-]+)?$/.test(href) || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    // Any other param (a spike alert's ?account=) stays in the address.
+    window.history.pushState(null, "", withView(window.location.search, viewOf(new URL(href, window.location.origin).searchParams.get("view"))));
+    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+  };
+
 
   const anyConnected = Object.values(connected).some(Boolean);
   // Brand-new studio: nothing connected and nothing published. A review and live counter would only
@@ -277,7 +526,8 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
 
   // R1288: the series behind the views and engagement cards. Likes, comments, shares and saves have no daily
   // series in the summary, so their cards draw no line rather than an invented one.
-  const dayName = (d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  // Day keys ("2026-12-01") are UTC midnight: read them in UTC so the server and every browser print the same day.
+  const dayName = (d: string) => new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
   const engaged = data.engagementSeries.filter((p): p is { date: string; value: number } => p.value !== null);
   const engTrend = pointsTrend(data.totals.engagement, data.previous.engagement, data.totals.views, data.previous.views, data.periods, data.coverage);
   const kpiSeries: Partial<Record<"views" | "engagement", { values: number[]; labels: string[]; delta: number | null; note?: string; unit?: (n: number) => string }>> = {
@@ -337,49 +587,45 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
         ? `Interactions per view each day over ${range.label}. Days with no views are left blank.`
         : `Follower count per account over ${range.label}.`;
 
-  return (
-    <div className={cn(FRAME, "transition-opacity", loading && "opacity-60")} aria-busy={loading}>
-      {/* The human headline comes first and is the page's h1. The range picker sits with it because it
-          changes exactly these numbers. */}
-      <header className="mt-10 flex flex-wrap items-end justify-between gap-6">
-        <section aria-labelledby="insight" className="min-w-0 max-w-4xl">
-          <p className="text-sm font-semibold text-muted-foreground">Published through Outlly</p>
-          <h1 id="insight" className="display mt-2 text-[clamp(2.2rem,4.8vw,4.25rem)]">
-            {head.variant === "views" ? (
-              <>
-                {head.before}<span className="energy-text"><AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" /></span> views {range.phrase}.
-              </>
-            ) : (
-              <>
-                {head.before}
-                {head.value !== null && <span className="energy-text"><AnimatedNumber value={head.value} tier="main" id="analytics:headline" /></span>}
-                {head.after}
-              </>
-            )}
-          </h1>
-          <ul className="mt-4 flex flex-wrap gap-x-7 gap-y-2 text-base text-muted-foreground">
-            {head.notes.map((n, i) => (
-              <li key={n} className="flex items-center gap-1.5">
-                {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-5 w-5 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-5 w-5 text-warning" aria-hidden="true" />)}
-                {n}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Covering {rangeLabel(data.window)}.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
-          </p>
-        </section>
-        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
-          <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
-          <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
-        </div>
-        {(openCustom || custom) && <CustomRange value={custom} maxDays={maxDays} onApply={applyCustom} onClear={clearCustom} />}
-      </header>
+  // R1514: the platforms linked to you, in the tab bar's order, for the links into each platform's own tab.
+  const linked = platformTabs(live, Object.fromEntries(PLATFORMS.filter((p) => connected[p]).map((p) => [p, "connected" as const]))).map((t) => t.platform);
+  const totalPosts = data.byPlatform.reduce((n, b) => n + b.posts, 0);
+  const steps = nextSteps({
+    viewsTrend,
+    engagementTrend: engTrend,
+    rangePhrase: range.phrase,
+    lead: lead ? { platform: lead.row.platform, name: PLATFORM_META[lead.row.platform].name, share: lead.share } : null,
+    bestDay: data.bestDay,
+    bestDayLift: data.bestDayLift,
+    top: data.top ? { postId: data.top.postId, title: data.top.title, views: data.top.views, name: PLATFORM_META[data.top.platform].name, vsAverage: vsAverage(data.top.views, data.avgViews) } : null,
+    // Only platforms Outlly reads per-post views on: elsewhere no views is not news, it is never measured.
+    quiet: quiet.filter((b) => b.reader).map((b) => ({ platform: b.platform, name: PLATFORM_META[b.platform].name })),
+    posts: totalPosts,
+  });
+  const showCompare = !drill && accounts.length >= 2;
+  // Up or down, said on the chart itself (the same fair-comparison rule as the cards).
+  const pts = (n: number) => `${Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)} points`;
+  const trendNote =
+    metric === "views"
+      ? change !== null
+        ? Math.abs(change) < 1
+          ? "About the same views as the period before"
+          : `${Math.round(Math.abs(change))}% ${change >= 0 ? "more" : "fewer"} views than the period before`
+        : spanText
+      : metric === "engagement"
+        ? engTrend.kind === "change"
+          ? Math.abs(engTrend.pct) < 0.1
+            ? "About the same engagement as the period before"
+            : `${pts(engTrend.pct)} ${engTrend.pct >= 0 ? "higher" : "lower"} than the period before`
+          : "Interactions per view, each day"
+        : "One line per account, from Outlly's daily counts";
 
-      {/* The cards rise in themselves (.kpi-in), so the page entrance moves this row as one block. R1288: each is a
-          StatCard; views and engagement draw their daily series (scrub it), the stored-only counts keep the same
-          height with no line, and a comparison only shows when trend() says it is fair. */}
-      <StatGrid min={150} className="mt-10 sm:gap-3">
+  // The cards rise in themselves (.kpi-in), so the page entrance moves this row as one block. R1288: each is a
+  // StatCard; views and engagement draw their daily series (scrub it), the stored-only counts keep the same
+  // height with no line, and a comparison only shows when trend() says it is fair.
+  const kpis = (
+    <>
+      <StatGrid min={150} className="sm:gap-3">
         {cards.map((c, i, all) => {
           const k = kpiSeries[c.metric as "views" | "engagement"];
           const total = c.metric === "engagement" ? data.totals.engagement : data.totals[c.metric];
@@ -407,141 +653,131 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
       {/* Says what the combined numbers add up, and what they leave out. */}
       {/* R1399: what is added up and what is not, one tap away instead of a paragraph under the cards. */}
       <InfoNote label="How these totals are counted" className="mt-2">{note}</InfoNote>
+    </>
+  );
 
-      <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} />
-      {/* R1383: the accounts' own live numbers sit right under "By account", before the report, and follow its pick. */}
-      <LiveStrip connected={connected} focus={drill} focusPlatform={drilled?.platform ?? null} />
-
-      <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
-        <section aria-labelledby="trend" className="glass flex flex-col rounded-[28px] p-5 sm:p-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="trend" className="text-lg font-semibold">{metric === "views" ? "Views over time" : metric === "engagement" ? "Engagement over time" : "Followers over time"}</h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {/* 1140: the same window, a different measure. Nothing is refetched, so switching is instant. */}
-              <div role="radiogroup" aria-label="Chart metric" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1 hairline">
-                {CHART_METRICS.map((m) => (
-                  <button key={m.k} type="button" role="radio" aria-checked={metric === m.k} onClick={() => setMetric(m.k)} className={cn("relative h-11 rounded-full px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", metric === m.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
-                    {metric === m.k && <motion.span layoutId="chart-metric" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-                    <span className="relative">{m.label}</span>
-                  </button>
+  /* R1514 "Reach and performance" on the Overview: views, engagement or followers over the range, with whether it
+     went up or down said in words. Its own switch only shows while the card is open. */
+  const trendCard = (
+    <FoldCard
+      id="ov.trend"
+      titleId="trend"
+      title={metric === "views" ? "Views over time" : metric === "engagement" ? "Engagement over time" : "Followers over time"}
+      description={trendNote}
+      actions={
+        /* 1140: the same window, a different measure. Nothing is refetched, so switching is instant. */
+        <div role="radiogroup" aria-label="Chart metric" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1 hairline">
+          {CHART_METRICS.map((m) => (
+            <button key={m.k} type="button" role="radio" aria-checked={metric === m.k} onClick={() => setMetric(m.k)} className={cn("relative h-9 touch:h-11 rounded-full px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", metric === m.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              {metric === m.k && <motion.span layoutId="chart-metric" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
+              <span className="relative">{m.label}</span>
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        {metric === "followers"
+          ? follow.lines.map((h) => (
+              <li key={h.accountId} className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: PLATFORM_HALO[h.platform] }} aria-hidden="true" /> {fmtHandle(h.username)}
+                <span className="sr-only"> {h.metric}</span>
+              </li>
+            ))
+          : drawn.map((p) => (
+              <li key={p} className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: PLATFORM_HALO[p] }} aria-hidden="true" /> {PLATFORM_META[p].name}
+              </li>
+            ))}
+      </ul>
+      {/* Grows with the card next to it, so the chart never floats in an empty box. */}
+      <div className="h-[280px] lg:h-auto lg:min-h-[280px] lg:flex-1" role="img" aria-label={chartLabel}>
+        {metric === "views" ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={data.series} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
+              <defs>
+                {drawn.map((p) => (
+                  <linearGradient key={p} id={`g-${p}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={PLATFORM_HALO[p]} stopOpacity={0.38} />
+                    <stop offset="100%" stopColor={PLATFORM_HALO[p]} stopOpacity={0} />
+                  </linearGradient>
                 ))}
-              </div>
-              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                {metric === "followers"
-                  ? follow.lines.map((h) => (
-                      <li key={h.accountId} className="flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: PLATFORM_HALO[h.platform] }} aria-hidden="true" /> {fmtHandle(h.username)}
-                        <span className="sr-only"> {h.metric}</span>
-                      </li>
-                    ))
-                  : drawn.map((p) => (
-                      <li key={p} className="flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: PLATFORM_HALO[p] }} aria-hidden="true" /> {PLATFORM_META[p].name}
-                      </li>
-                    ))}
-              </ul>
-            </div>
-          </div>
-          {/* Grows with the card next to it, so the chart never floats in an empty box. */}
-          <div className="h-[300px] lg:h-auto lg:min-h-[300px] lg:flex-1" role="img" aria-label={chartLabel}>
-            {metric === "views" ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.series} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
-                <defs>
-                  {drawn.map((p) => (
-                    <linearGradient key={p} id={`g-${p}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={PLATFORM_HALO[p]} stopOpacity={0.38} />
-                      <stop offset="100%" stopColor={PLATFORM_HALO[p]} stopOpacity={0} />
-                    </linearGradient>
-                  ))}
-                </defs>
-                <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
-                <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
-                <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => compact(n)} width={52} />
-                <Tooltip
-                  cursor={{ stroke: "hsl(var(--foreground) / 0.2)" }}
-                  contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
-                  itemStyle={{ color: "hsl(var(--popover-foreground))" }}
-                  labelStyle={{ color: "hsl(var(--muted-foreground))" }}
-                  labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
-                  formatter={(v: number, n: string) => [compact(v), PLATFORM_META[n as keyof typeof PLATFORM_META]?.name ?? n]}
-                />
-                {drawn.map((p, i) => (
-                  <Area {...chartMotion(reduce, i)} key={p} type="monotone" dataKey={p} stackId="1" stroke={PLATFORM_HALO[p]} strokeWidth={2} fill={`url(#g-${p})`} />
-                ))}
-              </AreaChart>
-            </ResponsiveContainer>
-            ) : metric === "engagement" ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={data.engagementSeries} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
-                  <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
-                  <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => `${n.toFixed(0)}%`} width={52} />
-                  <Tooltip
-                    contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
-                    labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
-                    formatter={(v: number) => [`${v.toFixed(1)}%`, "Engaged"]}
-                  />
-                  {/* connectNulls stays off: a day with no views has no engagement rate, so the line breaks. */}
-                  <Line type="monotone" dataKey="value" connectNulls={false} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : follow.lines.length ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={follow.rows} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
-                  <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
-                  <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => compact(n)} width={52} domain={["auto", "auto"]} />
-                  <Tooltip
-                    contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
-                    labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
-                    formatter={(v: number, n: string) => [compact(v), follow.lines.find((h) => h.accountId === n)?.username ?? n]}
-                  />
-                  {follow.lines.map((h) => (
-                    <Line key={h.accountId} type="monotone" dataKey={h.accountId} connectNulls={false} stroke={PLATFORM_HALO[h.platform]} strokeWidth={2} dot={false} />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              /* Honest empty state: no invented zeroes, just what is missing and when it will be there. */
-              <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-                <p className="text-base font-medium">No follower history yet.</p>
-                <p className="mt-2 max-w-sm text-sm text-muted-foreground">Outlly saves one follower count a day for each connected account. This chart appears once there are two days to compare, so nothing here has to be guessed.</p>
-              </div>
-            )}
-          </div>
-        </section>
-
-        <div className="grid content-start gap-3">
-          <section aria-labelledby="where" className="glass rounded-[28px] p-6">
-            <div className="mb-5 flex items-baseline justify-between gap-3">
-              <h2 id="where" className="text-lg font-semibold">Where it landed</h2>
-              <span className="text-sm text-muted-foreground" aria-hidden="true">Views / engaged</span>
-            </div>
-            <ul className="space-y-4">
-              {shownP.map((b, i) => (
-                <li key={b.platform}>
-                  {/* 1140: each row opens that platform's own dashboard. */}
-                  <Link href={`/analytics/${b.platform}`} className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" aria-label={`${PLATFORM_META[b.platform].name} dashboard`}>
-                  <div className="mb-1.5 flex items-center gap-2.5 text-[15px]">
-                    <PlatformOrb platform={b.platform} size={26} />
-                    <span className="font-medium">{PLATFORM_META[b.platform].name}</span>
-                    <span className="tabular ml-auto font-semibold">{compact(b.views)}<span className="sr-only"> views</span></span>
-                    <span className="tabular w-14 text-right text-muted-foreground">{b.engagement.toFixed(1)}%<span className="sr-only"> engaged</span></span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
-                    <motion.div className="h-full rounded-full" style={{ background: PLATFORM_HALO[b.platform] }} initial={{ width: 0 }} animate={{ width: `${(b.views / maxP) * 100}%` }} transition={reduce ? { duration: 0 } : { delay: 0.2 + i * 0.08, duration: 0.7, ease: "easeInOut" }} />
-                  </div>
-                  </Link>
-                </li>
+              </defs>
+              <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => compact(n)} width={52} />
+              <Tooltip
+                cursor={{ stroke: "hsl(var(--foreground) / 0.2)" }}
+                contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
+                itemStyle={{ color: "hsl(var(--popover-foreground))" }}
+                labelStyle={{ color: "hsl(var(--muted-foreground))" }}
+                labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                formatter={(v: number, n: string) => [compact(v), PLATFORM_META[n as keyof typeof PLATFORM_META]?.name ?? n]}
+              />
+              {drawn.map((p, i) => (
+                <Area {...chartMotion(reduce, i)} key={p} type="monotone" dataKey={p} stackId="1" stroke={PLATFORM_HALO[p]} strokeWidth={2} fill={`url(#g-${p})`} />
               ))}
-            </ul>
-            {quiet.length > 0 && <p className="mt-5 border-t border-border/60 pt-4 text-sm text-muted-foreground">No views yet on {names(quiet)}.</p>}
+            </AreaChart>
+          </ResponsiveContainer>
+        ) : metric === "engagement" ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data.engagementSeries} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => `${n.toFixed(0)}%`} width={52} />
+              <Tooltip
+                contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
+                labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                formatter={(v: number) => [`${v.toFixed(1)}%`, "Engaged"]}
+              />
+              {/* connectNulls stays off: a day with no views has no engagement rate, so the line breaks. */}
+              <Line type="monotone" dataKey="value" connectNulls={false} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        ) : follow.lines.length ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={follow.rows} margin={{ top: 6, right: 6, left: -12, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke="hsl(var(--foreground) / 0.06)" />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric" })} minTickGap={32} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickFormatter={(n: number) => compact(n)} width={52} domain={["auto", "auto"]} />
+              <Tooltip
+                contentStyle={{ background: "hsl(var(--popover))", border: "1px solid hsl(var(--border))", borderRadius: 16, fontSize: 13, boxShadow: "var(--glass-shadow)", color: "hsl(var(--popover-foreground))" }}
+                labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                formatter={(v: number, n: string) => [compact(v), follow.lines.find((h) => h.accountId === n)?.username ?? n]}
+              />
+              {follow.lines.map((h) => (
+                <Line key={h.accountId} type="monotone" dataKey={h.accountId} connectNulls={false} stroke={PLATFORM_HALO[h.platform]} strokeWidth={2} dot={false} />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        ) : (
+          /* Honest empty state: no invented zeroes, just what is missing and when it will be there. */
+          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+            <p className="text-base font-medium">No follower history yet.</p>
+            <p className="mt-2 max-w-sm text-sm text-muted-foreground">Outlly saves one follower count a day for each connected account. This chart appears once there are two days to compare, so nothing here has to be guessed.</p>
+          </div>
+        )}
+      </div>
+    </FoldCard>
+  );
+
+  /* Where the views landed, one row per platform. A platform with no views, or not linked, says so under the list
+     (never a zero bar) and that line stays in view when the card is closed. */
+  const whereCard = (
+    <FoldCard
+      id="perf.where"
+      titleId="where"
+      title="Where it landed"
+      description="Views, and the share who engaged, by platform"
+      footnote={
+        (quiet.length > 0 || offline.length > 0) && (
+          <div className="mt-4 border-t border-border/60 pt-3">
+            {quiet.length > 0 && <p className="text-sm text-muted-foreground">No views yet on {names(quiet)}.</p>}
             {offline.length > 0 && (
-              <ul className="mt-5 space-y-1 border-t border-border/60 pt-4">
+              <ul className={cn("space-y-1", quiet.length > 0 && "mt-2")}>
                 {offline.map((b) => (
                   <li key={b.platform} className="flex items-center gap-2.5 text-[15px]">
-                    <PlatformOrb platform={b.platform} size={26} />
+                    <PlatformOrb platform={b.platform} size={24} />
                     <span className="font-medium">{PLATFORM_META[b.platform].name}</span>
                     <span className="text-sm text-muted-foreground">Not connected</span>
                     <Link href="/accounts" className="ml-auto inline-flex min-h-11 items-center rounded-full px-3 text-sm font-semibold text-lime-ink underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -551,31 +787,171 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
                 ))}
               </ul>
             )}
-            <p className="mt-3 text-sm text-muted-foreground">Engaged is likes, comments and shares per view. Pick a platform for its own dashboard.</p>
-          </section>
-
-          {data.top && (
-            <Link href="/content" className="group relative flex min-h-[170px] overflow-hidden rounded-[28px] p-6 hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {data.top.thumbnailUrl && <img src={data.top.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover opacity-40 transition duration-700 group-hover:scale-105 dark:opacity-50" />}
-              <div className="absolute inset-0 bg-gradient-to-t from-background via-background/70 to-transparent" />
-              <div className="relative mt-auto">
-                <p className="mb-2 text-sm font-semibold text-muted-foreground">Your standout</p>
-                <p className="text-xl font-semibold leading-tight tracking-tight">{data.top.title}</p>
-                <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-                  <PlatformOrb platform={data.top.platform} size={20} /> {compact(data.top.views)} views on {PLATFORM_META[data.top.platform].name}
-                </p>
+          </div>
+        )
+      }
+    >
+      <ul className="space-y-3.5">
+        {shownP.map((b, i) => (
+          <li key={b.platform}>
+            {/* 1140: each row opens that platform's own dashboard. */}
+            <Link href={`/analytics/${b.platform}`} className="block rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" aria-label={`${PLATFORM_META[b.platform].name} dashboard`}>
+              <div className="mb-1.5 flex items-center gap-2.5 text-[15px]">
+                <PlatformOrb platform={b.platform} size={24} />
+                <span className="font-medium">{PLATFORM_META[b.platform].name}</span>
+                <span className="tabular ml-auto font-semibold">{compact(b.views)}<span className="sr-only"> views</span></span>
+                <span className="tabular w-14 text-right text-muted-foreground">{b.engagement.toFixed(1)}%<span className="sr-only"> engaged</span></span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+                <motion.div className="h-full rounded-full" style={{ background: PLATFORM_HALO[b.platform] }} initial={{ width: 0 }} animate={{ width: `${(b.views / maxP) * 100}%` }} transition={reduce ? { duration: 0 } : { delay: 0.2 + i * 0.08, duration: 0.7, ease: "easeInOut" }} />
               </div>
             </Link>
-          )}
-        </div>
-      </div>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-sm text-muted-foreground">Engaged is likes, comments and shares per view. Pick a platform for its own dashboard.</p>
+    </FoldCard>
+  );
 
-      {/* R1456: since your last visit, views by account and where the interactions come from. */}
-      <AnalyticsStacks data={data} rangeText={spanText} phrase={range.phrase} />
-      <Standouts posts={data.standouts} avgViews={data.avgViews} />
-      {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} />}
-      {!drill && <Compare accounts={accounts} />}
+  /* Said while the Performance group is closed too: which platforms are not connected (open, the card's footnote says it). */
+  const perfNotice = offline.length > 0 && (
+    <p className="flex flex-wrap items-center gap-x-2 pl-11 text-sm text-muted-foreground">
+      Not connected: {names(offline)}.
+      <Link href="/accounts" className={textLink}>
+        Connect<span className="sr-only"> {names(offline)}</span>
+      </Link>
+    </p>
+  );
+
+  const standout = data.top && (
+    <Link href="/content" className="group relative flex min-h-[150px] overflow-hidden rounded-[24px] p-5 hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-6">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {data.top.thumbnailUrl && <img src={data.top.thumbnailUrl} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover opacity-40 transition duration-700 group-hover:scale-105 motion-reduce:transition-none dark:opacity-50" />}
+      <div className="absolute inset-0 bg-gradient-to-t from-background via-background/70 to-transparent" />
+      <div className="relative mt-auto">
+        <p className="mb-1.5 text-sm font-semibold text-muted-foreground">Your standout</p>
+        <p className="text-lg font-semibold leading-tight tracking-tight sm:text-xl">{data.top.title}</p>
+        <p className="mt-1.5 flex items-center gap-2 text-sm text-muted-foreground">
+          <PlatformOrb platform={data.top.platform} size={20} /> {compact(data.top.views)} views on {PLATFORM_META[data.top.platform].name}
+        </p>
+      </div>
+    </Link>
+  );
+
+  return (
+    <div className={cn(FRAME, "transition-opacity", loading && "opacity-60")} aria-busy={loading}>
+      {/* The human headline comes first and is the page's h1 on every view. The range picker sits with it because it
+          changes exactly these numbers. R1514: compact, so the numbers that answer "how am I doing" are on the first screen. */}
+      <header className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 lg:mt-7">
+        <section aria-labelledby="insight" className="min-w-0 max-w-4xl">
+          <p className="text-sm font-semibold text-muted-foreground">Published through Outlly</p>
+          <h1 id="insight" className="display mt-1.5 text-[clamp(1.9rem,3.8vw,3.25rem)]">
+            {head.variant === "views" ? (
+              <>
+                {head.before}<span className="energy-text"><AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" /></span> views {range.phrase}.
+              </>
+            ) : (
+              <>
+                {head.before}
+                {head.value !== null && <span className="energy-text"><AnimatedNumber value={head.value} tier="main" id="analytics:headline" /></span>}
+                {head.after}
+              </>
+            )}
+          </h1>
+          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[15px] text-muted-foreground">
+            {head.notes.map((n, i) => (
+              <li key={n} className="flex items-center gap-1.5">
+                {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-5 w-5 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-5 w-5 text-warning" aria-hidden="true" />)}
+                {n}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Covering {rangeLabel(data.window)}.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
+          </p>
+        </section>
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
+          <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
+          <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
+        </div>
+        {(openCustom || custom) && <CustomRange value={custom} maxDays={maxDays} onApply={applyCustom} onClear={clearCustom} />}
+      </header>
+
+      {/* The account pick filters every view, so it stays above the sections and never folds away. */}
+      <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} />
+
+      {/* R1514: Overview first. Key numbers, the trend, what to do next and what changed since your last visit. */}
+      <FoldGroup id="ov" title="Overview" description="Key numbers, the trend and what to do next" icon={GROUP_ICON.ov} collapsible={!focus} hidden={!show("ov")}>
+        {view !== "performance" && kpis}
+        <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
+          {view !== "performance" && trendCard}
+          <div className="grid content-start gap-3">
+            <NextSteps steps={steps} onView={onView} />
+            {standout}
+          </div>
+        </div>
+        {/* R1456: since your last visit, views by account and where the interactions come from. */}
+        <GrowthSince data={data} stacks={stacks} phrase={range.phrase} className="mt-3" />
+      </FoldGroup>
+
+      <FoldGroup id="perf" title="Performance" description="Where your views and interactions come from" icon={GROUP_ICON.perf} collapsible={!focus} hidden={!show("perf")} notice={perfNotice}>
+        {view === "performance" && (
+          <>
+            {kpis}
+            <div className="mt-3">{trendCard}</div>
+          </>
+        )}
+        <div className={cn("grid gap-3 xl:grid-cols-2 xl:[&>*:last-child:nth-child(odd)]:col-span-2", view === "performance" && "mt-3")}>
+          {whereCard}
+          <ViewsByAccount stacks={stacks} rangeText={spanText} />
+          <InteractionsFlow stacks={stacks} phrase={range.phrase} />
+        </div>
+        {linked.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="text-sm text-muted-foreground">Accounts reached and profile visits come from each platform:</p>
+            <PlatformLinks platforms={linked} suffix="dashboard" />
+          </div>
+        )}
+      </FoldGroup>
+
+      <FoldGroup id="aud" title="Audience" description="Follower growth, and who your followers are" icon={GROUP_ICON.aud} collapsible={!focus} hidden={!show("aud")}>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <FollowerGrowth history={data.followerHistory} phrase={range.phrase} />
+          <FoldCard id="aud.details" title="Where followers are and when they are online" description="Follower countries and online hours come from each platform's own insights, where it shares them, so they live on its tab">
+            <PlatformLinks platforms={linked} hash="audience" suffix="audience" />
+          </FoldCard>
+        </div>
+      </FoldGroup>
+
+      <FoldGroup id="content" title="Content performance" description="Your best posts and how each one did" icon={GROUP_ICON.content} collapsible={!focus} hidden={!show("content")}>
+        <Standouts posts={data.standouts} avgViews={data.avgViews} />
+        {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} className="mt-3" />}
+        {linked.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="text-sm text-muted-foreground">Reels, videos and carousels compared, per platform:</p>
+            <PlatformLinks platforms={linked} hash="content-formats" suffix="formats" />
+          </div>
+        )}
+      </FoldGroup>
+
+      <FoldGroup id="time" title="Best time to post" description="Days, hours and how often you post" icon={GROUP_ICON.time} collapsible={!focus} hidden={!show("time")}>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <BestDays day={data.bestDay} lift={data.bestDayLift} phrase={range.phrase} />
+          <BestHours platforms={linked} focused={view === "best-time"} visible={show("time")} />
+          <Frequency rows={data.byPlatform} days={data.window.days} phrase={range.phrase} />
+        </div>
+      </FoldGroup>
+
+      {/* R1383: the accounts' own live numbers, one card per account, following the pick in "By account". */}
+      <FoldGroup id="plat" title="Platform insights" description="Live numbers straight from each connected account" icon={GROUP_ICON.plat} collapsible={!focus} hidden={!show("plat")}>
+        <LiveStrip connected={connected} focus={drill} focusPlatform={drilled?.platform ?? null} inGroup />
+      </FoldGroup>
+
+      {showCompare && (
+        <FoldGroup id="adv" title="Advanced analytics" description="Compare accounts side by side" icon={GROUP_ICON.adv} collapsible={!focus} hidden={!show("adv")}>
+          <Compare accounts={accounts} />
+        </FoldGroup>
+      )}
     </div>
   );
 }

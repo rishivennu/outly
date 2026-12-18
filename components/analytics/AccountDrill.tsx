@@ -149,13 +149,14 @@ export function AccountDrill({ accounts, active, onPick, busy }: { accounts: Acc
   if (accounts.length < 2) return null;
   const max = Math.max(...accounts.map((a) => a.views), 1);
   return (
-    <section aria-labelledby="by-account" className="glass mt-3 rounded-[28px] p-5 sm:p-6">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+    <section aria-labelledby="by-account" className="glass mt-3 rounded-[24px] p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
         <h2 id="by-account" className="text-lg font-semibold">By account</h2>
         <p className="text-sm text-muted-foreground">Pick one to see only its numbers.</p>
       </div>
-      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <li>
+      {/* R1514: on a phone the accounts are one row that scrolls sideways, so picking one never pushes the numbers a screen down. */}
+      <ul aria-label="Accounts" className="scrollbar-none -m-1 flex snap-x gap-2 overflow-x-auto p-1 sm:m-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:p-0 lg:grid-cols-4">
+        <li className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto">
           <button type="button" aria-pressed={active === null} disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === null ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold" aria-hidden="true">{accounts.length}</span>
             <span className="min-w-0 flex-1">
@@ -165,7 +166,7 @@ export function AccountDrill({ accounts, active, onPick, busy }: { accounts: Acc
           </button>
         </li>
         {accounts.map((a) => (
-          <li key={a.accountId}>
+          <li key={a.accountId} className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto">
             <button type="button" aria-pressed={active === a.accountId} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === a.accountId ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
               <span className="relative shrink-0">
                 {a.avatar ? (

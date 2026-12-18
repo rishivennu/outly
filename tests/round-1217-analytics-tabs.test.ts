@@ -20,7 +20,7 @@ describe("R1217 analytics platform selector", () => {
   });
   test("the edge fade is the indicator (only when there is more), and it centres the chosen tab per route", () => {
     expect(tabs).toContain('import { useEdgeFade } from "@/lib/client/edge-fade";');
-    expect(tabs).toContain("const row = useEdgeFade<HTMLElement>(path);");
+    expect(tabs).toContain("const row = useEdgeFade<HTMLElement>(`${path}?${view ?? \"\"}`);");
     expect(tabs).toContain("<nav ref={row}");
     expect(css).toContain(".edge-fade { --fade-w: 28px; overscroll-behavior-x: contain;");
     const fade = src("lib/client/edge-fade.ts");
@@ -28,7 +28,7 @@ describe("R1217 analytics platform selector", () => {
     expect(fade).toContain('el.scrollTo({ left: Math.max(0, want), behavior: reduce ? "auto" : "smooth" });');
   });
   test("the analytics layout, pill and data are untouched", () => {
-    expect(tabs).toContain('className="an-tabs page-frame pt-8 lg:pt-12"');
+    expect(tabs).toContain('className="an-tabs page-frame pt-5 lg:pt-7"'); // R1514: compact header
     expect(tabs).toContain('layoutId="an-tab"');
     expect(tabs).toContain("useLivePlatforms()");
   });

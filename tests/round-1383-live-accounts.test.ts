@@ -43,14 +43,16 @@ const card = (id: string, over: Partial<AccountCard> = {}): AccountCard => ({
 const slot = (platform: PlatformSlot["platform"], over: Partial<PlatformSlot> = {}): PlatformSlot => ({ platform, status: "not_connected", message: null, connect: null, ...over });
 
 describe("page order", () => {
-  test("main view: By account, then the live cards, then the chart, standouts and compare", () => {
-    const main = view.slice(view.indexOf("<StatGrid"));
+  test("main view (R1514 groups): By account, overview, performance, standouts, the live cards, then compare", () => {
+    expect(view).toContain('titleId="trend"');
+    expect(view).toContain('titleId="where"');
+    const main = view.slice(view.indexOf("<AccountDrill accounts="));
     const at = (s: string) => {
       const i = main.indexOf(s);
       expect(i).toBeGreaterThan(-1);
       return i;
     };
-    const order = [at("<AccountDrill"), at("<LiveStrip connected={connected} focus={drill}"), at('aria-labelledby="trend"'), at('aria-labelledby="where"'), at("<Standouts"), at("<Compare")];
+    const order = [at("<AccountDrill"), at('<FoldGroup id="ov"'), at('<FoldGroup id="perf"'), at("<Standouts"), at("<LiveStrip connected={connected} focus={drill}"), at("<Compare")];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(main.match(/<LiveStrip/g)?.length).toBe(1);
   });
@@ -157,7 +159,8 @@ describe("tiles", () => {
 
 describe("card layout and behaviour", () => {
   test("R1403: one uniform grid (tests/round-1403-live-cards.test.ts); nothing scrolls sideways", () => {
-    expect(live).toContain('aria-label="Your accounts" className="lv-grid mt-5"');
+    // R1514: tighter under the Platform insights group heading, the same grid.
+    expect(live).toContain('aria-label="Your accounts" className={cn("lv-grid", inGroup ? "mt-3" : "mt-5")}');
     expect(live).not.toContain("lg:grid-cols-3");
     expect(live).not.toContain("blur-2xl");
     expect(live).not.toContain("overflow-x-auto");

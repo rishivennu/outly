@@ -358,7 +358,8 @@ describe("wiring", () => {
     expect(routeSrc).toContain('scope: q.get("scope")');
     const view = readFileSync(join(ROOT, "components/analytics/AnalyticsView.tsx"), "utf8");
     // Remounted on a new scope key, so nothing from the last pick, workspace or person survives a server refresh.
-    const scopedHistory = "<AccountHistory key={historyScope} scope={historyScope} account={historyAccount} />";
+    // R1514: the published view's copy sits in the Content group (with a className), same key, scope and account.
+    const scopedHistory = "<AccountHistory key={historyScope} scope={historyScope} account={historyAccount}";
     expect(view.split(scopedHistory)).toHaveLength(3); // Both the day-one and published views.
     expect(view).toContain("focusAccount ?? start?.acct ?? null");
     expect(view).toContain("setHistoryAccount(id)");

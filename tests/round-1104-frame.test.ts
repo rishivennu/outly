@@ -72,7 +72,7 @@ describe("1104 the frame", () => {
   });
   test("analytics tabs share the frame on Overview and every platform", () => {
     const tabs = src("components/analytics/PlatformTabs.tsx");
-    expect(tabs).toContain('className="an-tabs page-frame pt-8 lg:pt-12"');
+    expect(tabs).toContain('className="an-tabs page-frame pt-5 lg:pt-7"'); // R1514: compact header
     expect(tabs).not.toContain('path === "/analytics" &&');
   });
 });

@@ -277,8 +277,9 @@ describe("placements", () => {
   });
   test("studio analytics: since last visit, treemap and sankey before the standouts", () => {
     const v = src("components/analytics/AnalyticsView.tsx");
-    expect(v).toContain("<AnalyticsStacks data={data}");
-    expect(v.indexOf("<AnalyticsStacks")).toBeLessThan(v.indexOf("<Standouts"));
+    // R1514: the old AnalyticsStacks block is split across the Overview and Performance groups.
+    expect(v).toContain("<GrowthSince data={data}");
+    for (const c of ["<GrowthSince", "<ViewsByAccount", "<InteractionsFlow"]) expect(v.indexOf(c)).toBeLessThan(v.indexOf("<Standouts"));
     const p = src("components/analytics/StacksPanels.tsx");
     for (const c of ["<SinceLastVisit", "<Treemap", "<Sankey"]) expect(p).toContain(c);
     const a = src("lib/analytics.ts");

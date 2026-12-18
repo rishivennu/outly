@@ -41,7 +41,8 @@ describe("overview: range and chart", () => {
   });
 
   test("the chart still draws the platforms in the data, and the switcher did not break it", () => {
-    const chart = view.slice(view.indexOf('<h2 id="trend"'), view.indexOf("</AreaChart>"));
+    // R1514: the trend chart is a FoldCard titled with titleId="trend".
+    const chart = view.slice(view.indexOf('titleId="trend"'), view.indexOf("</AreaChart>"));
     expect(chart).toContain("drawn.map(");
     expect(chart).not.toContain("live.map(");
   });

@@ -9,6 +9,7 @@ import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn, compact } from "@/lib/utils";
 import { T, ease } from "@/lib/motion/tokens";
 import { ranksFor, rankStandouts, vsAverage, type RankKey, type StandoutPost } from "@/lib/analytics/core";
+import { FoldBody, FoldChevron, FoldTitle, useFold } from "./Fold";
 
 /**
  * 1140 "Your standout content": the posts that did best in the chosen range, ranked by what you care about
@@ -18,21 +19,25 @@ import { ranksFor, rankStandouts, vsAverage, type RankKey, type StandoutPost } f
  * A ranking a platform never reports (saves outside Instagram, shares on Facebook) is not offered, and a
  * post with no number for the current ranking sorts last rather than being shown as a zero.
  */
-export function Standouts({ posts, avgViews }: { posts: StandoutPost[]; avgViews: number }) {
+// R1514: folds on its own (Content performance group); the ranking controls only show while it is open.
+export function Standouts({ posts, avgViews, className }: { posts: StandoutPost[]; avgViews: number; className?: string }) {
   const [by, setBy] = useState<RankKey>("views");
   const [only, setOnly] = useState<Platform | null>(null);
   const reduce = useReducedMotion();
   const platforms = useMemo(() => [...new Set(posts.map((p) => p.platform))] as Platform[], [posts]);
   const ranks = useMemo(() => ranksFor(platforms), [platforms]);
   const shown = useMemo(() => rankStandouts(only ? posts.filter((p) => p.platform === only) : posts, ranks.some((r) => r.k === by) ? by : "views").slice(0, 10), [posts, only, by, ranks]);
+  const fold = useFold("content.top");
   if (!posts.length) return null;
   const pill = "relative h-9 touch:h-11 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
   return (
-    <section aria-labelledby="standouts" className="glass mt-3 rounded-[28px] p-5 sm:p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 id="standouts" className="text-lg font-semibold">Your standout content</h2>
-        <div className="flex flex-wrap items-center gap-2">
+    <section aria-labelledby="standouts" className={cn("glass rounded-[24px] p-5 sm:p-6", className)}>
+      <div className="group relative flex min-h-11 flex-wrap items-center gap-3">
+        <FoldTitle fold={fold} as="h3" id="standouts" className="min-w-0 flex-1 text-base font-semibold sm:text-lg">
+          Your standout content
+        </FoldTitle>
+        {fold.open && <div className="relative z-[1] flex flex-wrap items-center gap-2">
           {platforms.length > 1 && (
             <div role="radiogroup" aria-label="Filter by platform" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1">
               <button type="button" role="radio" aria-checked={only === null} onClick={() => setOnly(null)} className={cn(pill, only === null ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
@@ -59,10 +64,12 @@ export function Standouts({ posts, avgViews }: { posts: StandoutPost[]; avgViews
               ))}
             </div>
           )}
-        </div>
+        </div>}
+        <FoldChevron open={fold.open} />
       </div>
 
-      <ol className="divide-y divide-border/60">
+      <FoldBody fold={fold}>
+      <ol className="mt-4 divide-y divide-border/60">
         {shown.map((p, i) => {
           const vs = vsAverage(p.views, avgViews);
           // The stored rows carry the platform as a string; it is one of ours because that is how it was published.
@@ -115,6 +122,7 @@ export function Standouts({ posts, avgViews }: { posts: StandoutPost[]; avgViews
       <p className="mt-3 text-xs text-muted-foreground">
         Each row is one post on one platform, with that platform&apos;s own numbers. Engaged is likes, comments, shares and saves per view. &quot;Your average&quot; is the average views of every post in this range.
       </p>
+      </FoldBody>
     </section>
   );
 }

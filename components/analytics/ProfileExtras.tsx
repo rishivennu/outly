@@ -8,6 +8,7 @@ import { cn, compact } from "@/lib/utils";
 import { freshness } from "@/lib/analytics/core";
 import { bestBucket, type Bucket } from "@/lib/analytics/profile-core";
 import type { PlatformDashboard } from "@/lib/live/types";
+import { FoldCard } from "./Fold";
 
 /** 1140: what /api/analytics/profile adds on top of the platform dashboard. */
 export interface ProfileExtras extends PlatformDashboard {
@@ -105,6 +106,7 @@ function Rows({ rows, unit }: { rows: Bucket[]; unit: string }) {
  * include them, so there is nothing honest to put there.
  */
 // 1172: rendered straight into the dashboard's 12-column grid (two tiles side by side, or one across).
+// R1514: both fold, closed until opened (a link to #formats opens the first one).
 export function ProfileBreakdowns({ x }: { x: ProfileExtras }) {
   const formats = x.formats.filter((f) => f.posts > 0);
   const days = x.days.filter((d) => d.posts > 0);
@@ -114,28 +116,18 @@ export function ProfileBreakdowns({ x }: { x: ProfileExtras }) {
   const bestDay = bestBucket(days);
   const both = formats.length > 0 && (days.length > 0 || hours.length > 0);
   const span = both ? "xl:col-span-6" : "md:col-span-2 xl:col-span-12";
-  const card = "glass flex flex-col rounded-[24px] p-5 sm:p-6";
-  const h2 = "text-base font-semibold sm:text-lg";
   return (
     <>
       {formats.length > 0 && (
-        <section aria-labelledby="formats" className={cn(card, span)}>
-          <h2 id="formats" className={h2}>What you post here</h2>
-          <p className="mb-4 mt-1 text-sm text-muted-foreground">
-            {bestFormat ? `${plural(bestFormat.label)} average the most views of your formats.` : "From the posts this account returned."}
-          </p>
+        <FoldCard id="p.formats" as="h2" titleId="formats" anchor="content-formats" title="What you post here" description={bestFormat ? `${plural(bestFormat.label)} average the most views of your formats.` : "From the posts this account returned."} className={span}>
           <Rows rows={formats} unit="post" />
           <p className="mt-auto pt-4 text-xs text-muted-foreground">
             {formats.reduce((a, f) => a + f.posts, 0)} posts, grouped by format. Views as the platform counts them.
           </p>
-        </section>
+        </FoldCard>
       )}
       {(days.length > 0 || hours.length > 0) && (
-        <section aria-labelledby="when" className={cn(card, span)}>
-          <h2 id="when" className={h2}>When you post</h2>
-          <p className="mb-4 mt-1 text-sm text-muted-foreground">
-            Your own times ({x.timezone}).{bestDay ? ` ${bestDay.label} posts average the most views.` : ""}
-          </p>
+        <FoldCard id="p.when" as="h2" titleId="when" title="When you post" description={`Your own times (${x.timezone}).${bestDay ? ` ${bestDay.label} posts average the most views.` : ""}`} className={span}>
           {days.length > 0 && <Rows rows={days} unit="post" />}
           {hours.length > 0 && (
             <div className="mt-5 border-t border-border/60 pt-4">
@@ -154,7 +146,7 @@ export function ProfileBreakdowns({ x }: { x: ProfileExtras }) {
               </ul>
             </div>
           )}
-        </section>
+        </FoldCard>
       )}
     </>
   );

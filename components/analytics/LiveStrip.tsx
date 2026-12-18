@@ -62,7 +62,7 @@ function useEntrance(grid: HTMLDivElement | null) {
  * pills in their own list under the grid (lv-pills: 1, 2 or 3 columns), so an empty card never sits beside real ones.
  * With an account picked in "By account" (focus), only that account's card shows, one cell wide.
  */
-export function LiveStrip({ connected, focus = null, focusPlatform = null }: { connected: Partial<Record<Platform, boolean>>; focus?: string | null; focusPlatform?: Platform | null }) {
+export function LiveStrip({ connected, focus = null, focusPlatform = null, inGroup = false }: { connected: Partial<Record<Platform, boolean>>; focus?: string | null; focusPlatform?: Platform | null; inGroup?: boolean }) {
   const [cards, setCards] = useState<AccountCard[] | null>(null);
   const [slots, setSlots] = useState<AccountsAnswer["slots"]>([]);
   const [failed, setFailed] = useState(false);
@@ -114,7 +114,15 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null }: { c
       ? `Showing ${fmtHandle(showing.username)} only. Pick All accounts above for every account.`
       : "Followers and views straight from each platform. Open an account for its full dashboard.";
   return (
-    <section aria-labelledby="live-strip" className="ai-type lv-wrap mb-6 mt-8">
+    <section aria-labelledby="live-strip" className={cn("ai-type lv-wrap", !inGroup && "mb-6 mt-8")}>
+      {/* R1514: inside the Analytics "Platform insights" group the group heading names it, so only the line under it stays. */}
+      {inGroup ? (
+        <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+          {on.some((t) => t.card) && <span className="live-dot shrink-0" aria-hidden="true" />}
+          <h3 id="live-strip" className="sr-only">{nudge ? "Connect your accounts" : "Your accounts right now"}</h3>
+          {desc && <p className="min-w-0 leading-relaxed">{desc}</p>}
+        </div>
+      ) : (
       <div className="min-w-0 max-w-2xl">
         <p className="ai-kicker flex items-center gap-2 text-sm font-semibold">
           {on.some((t) => t.card) && <span className="live-dot" aria-hidden="true" />}
@@ -125,6 +133,7 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null }: { c
         </h2>
         {desc && <p className="mt-1.5 text-[15px] leading-relaxed text-muted-foreground">{desc}</p>}
       </div>
+      )}
       {failed ? (
         <div className="glass mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[24px] p-5 text-sm text-muted-foreground">
           <span className="flex items-center gap-2">
@@ -139,7 +148,7 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null }: { c
           {nudge && <ConnectNudge platforms={off.map((t) => t.platform)} />}
           <div ref={setGrid} className="lv-stage">
             {!!on.length && (
-              <ul aria-label="Your accounts" className="lv-grid mt-5">
+              <ul aria-label="Your accounts" className={cn("lv-grid", inGroup ? "mt-3" : "mt-5")}>
                 {on.map((t) => (
                   <li key={t.key}>
                     <LiveCard t={t} busy={busy === t.card?.accountId} onRefresh={refresh} />
