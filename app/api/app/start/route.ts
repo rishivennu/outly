@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
-import { createSession } from "@/lib/auth";
+import { createSession, destroySession } from "@/lib/auth";
 import { env } from "@/lib/env";
 import { WS_COOKIE } from "@/lib/team/roles";
 import { APP_DEEP_LINK, appCookie, claimStart, readStart } from "@/lib/app-handoff";
@@ -16,6 +16,11 @@ export async function GET(req: NextRequest) {
     // makes until the app proves it started it (lib/app-handoff.ts, held connects).
     await createSession(start.uid, { handoff: true });
     // A teammate workspace picked earlier in this browser would make the connect run as that workspace.
+    (await cookies()).delete(WS_COOKIE);
+  } else {
+    // R1520: a sign-in from the app must be a real sign-in in this tab. Riding a session the browser already
+    // has would let a link with someone else's challenge hand that person's account to whoever made the link.
+    await destroySession();
     (await cookies()).delete(WS_COOKIE);
   }
   const res = NextResponse.redirect(new URL(start.to, env.APP_URL));

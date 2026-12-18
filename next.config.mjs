@@ -3,9 +3,7 @@
 const staticCsp = "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 // 1149: PostHog through a same-origin proxy (/ingest), so the CSP needs nothing new and blockers see a first-party call.
-// Mirrors lib/analytics/config.ts (this file can't import TypeScript).
-const posthogHost = (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim().replace(/\/+$/, "");
-const posthogAssets = posthogHost.replace(/^https:\/\/(us|eu)\.i\./, "https://$1-assets.i.");
+// R1520: that proxy is app/ingest/[...path]/route.ts (it drops cookies); it was a rewrite here.
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -82,8 +80,7 @@ const nextConfig = {
     { source: "/:path((?!\\.well-known(?:/|$)).*)", has: [{ type: "host", value: "outlly\\.com" }], destination: "https://www.outlly.com/:path", permanent: true },
   ],
   rewrites: async () => [
-    { source: "/ingest/static/:path*", destination: `${posthogAssets}/static/:path*` },
-    { source: "/ingest/:path*", destination: `${posthogHost}/:path*` },
+    // R1520: /ingest (PostHog) is app/ingest/[...path]/route.ts now. A rewrite forwarded the session cookies to PostHog.
     // R1357: the IndexNow key file must be at the site root (/<key>.txt). Real files in public/ and robots.txt are
     // matched first; anything else ending in .txt reaches the key route, which answers 404 unless the name is the key.
     { source: "/:key([A-Za-z0-9-]{8,128}).txt", destination: "/api/indexnow-key?key=:key" },

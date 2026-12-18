@@ -8,6 +8,9 @@ import { isCode, makeCode, referrerFor } from "../lib/referral-core";
 import { escapeLittleText } from "../lib/social/linkedin";
 import { bestTimes, MIN_SAMPLES } from "../lib/schedule/best-time";
 
+// R1520: the Vercel country header is read only off Render (where a visitor could type it); these pin the Vercel case.
+delete process.env.RENDER;
+
 const hdr = (h: Record<string, string>) => (n: string) => h[n] ?? null;
 
 describe("visitor currency", () => {

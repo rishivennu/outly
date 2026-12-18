@@ -38,7 +38,7 @@ async function readCapped(req: Request, max: number) {
 export const POST = route(async (req, { user }) => {
   const buf = await readCapped(req, PHOTO_MAX_BYTES);
   return json({ photo: await storePhoto(realUserId(user), buf) }, { status: 201, headers: NO_STORE });
-}, { limit: [30, 60_000] });
+}, { limit: [30, 60_000], maxBody: Infinity });
 
 /**
  * Fresh links. ?ids=a,b,c for photos on screen (the owner of the conversation, or a support admin), or

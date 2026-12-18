@@ -176,7 +176,8 @@ describe("Continue with WhatsApp: a new account, or linking", () => {
 
   test("an email already on an account links the number to it, never a second account", async () => {
     const phone = number();
-    const owner = await db.user.create({ data: { name: "Owner", email: `own-${tag()}@test.dev`, passwordHash: "x" } });
+    const email = `own-${tag()}@test.dev`;
+    const owner = await db.user.create({ data: { name: "Owner", email, passwordHash: "x", emailVerifiedAt: new Date(), emailVerifiedFor: email } });
     const count = await db.user.count();
     const r = await provider.createOrLinkWithPhone("Someone", owner.email, phone);
     expect(r).toEqual({ id: owner.id, created: false, linked: true });
@@ -184,7 +185,21 @@ describe("Continue with WhatsApp: a new account, or linking", () => {
     const row = await db.user.findUniqueOrThrow({ where: { id: owner.id } });
     expect(row.phone).toBe(phone);
     expect(row.name).toBe("Owner"); // the typed name doesn't overwrite the account's
-    expect(row.passwordHash).toBe("x"); // the password still works
+    expect(row.passwordHash).toBe("x"); // the password still works (the address was proven before)
+  });
+
+  test("R1520: an account whose email was never proven loses the password a stranger may have set", async () => {
+    const phone = number();
+    const owner = await db.user.create({ data: { name: "Owner", email: `unproven-${tag()}@test.dev`, passwordHash: "x" } });
+    const r = await provider.createOrLinkWithPhone("Someone", owner.email, phone);
+    expect(r.id).toBe(owner.id);
+    const row = await db.user.findUniqueOrThrow({ where: { id: owner.id } });
+    expect(row.passwordHash).toBeNull();
+    expect(row.emailVerifiedFor).toBe(owner.email.toLowerCase());
+    expect(row.tokenVersion).toBeGreaterThan(owner.tokenVersion);
+    const again = await provider.createOrLinkWithPhone("Someone", owner.email, phone);
+    expect(again.id).toBe(owner.id);
+    expect((await db.user.findUniqueOrThrow({ where: { id: owner.id } })).tokenVersion).toBe(row.tokenVersion); // a later sign-in never wipes again
   });
 
   test("an account with another number keeps it", async () => {

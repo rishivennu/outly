@@ -98,6 +98,26 @@ async function forgetPrivate() {
   for (const req of await c.keys()) if (PRIVATE.test(new URL(req.url).pathname)) await c.delete(req);
 }
 
+/* R1520: a kept studio page, Billing or invoice copy is served only while it is under 12 hours old, and (where the
+   worker can read cookies) only while the readable signed-in hint is still there, so a closed browser session or a
+   shared device does not reopen someone's studio from the cache. Copies are stamped when stored; older ones without
+   a stamp are not served. */
+const COPY_MAX_AGE = 12 * 3600e3;
+function stamp(res) {
+  const h = new Headers(res.headers);
+  h.set("x-sw-at", String(Date.now()));
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+async function usable(copy) {
+  if (!copy) return undefined;
+  const at = Number(copy.headers.get("x-sw-at"));
+  if (!at || Date.now() - at > COPY_MAX_AGE) return undefined;
+  try {
+    if (self.cookieStore && !(await self.cookieStore.get("outlly_in"))) return undefined;
+  } catch (_) {}
+  return copy;
+}
+
 /* Billing, Help, invoice PDFs: the network, else the copy kept from the last visit. */
 function fromKeep(req, url) {
   return fetch(req)
@@ -107,11 +127,14 @@ function fromKeep(req, url) {
       const page = !url.pathname.startsWith("/api/");
       if (res.ok && (!page || (req.mode === "navigate" && !req.headers.has("rsc")))) {
         const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(url.pathname, copy));
+        caches.open(CACHE).then((c) => c.put(url.pathname, PRIVATE.test(url.pathname) ? stamp(copy) : copy));
       }
       return res;
     })
-    .catch(async () => (await caches.match(url.pathname)) || offlinePage());
+    .catch(async () => {
+      const hit = await caches.match(url.pathname);
+      return (PRIVATE.test(url.pathname) ? await usable(hit) : hit) || offlinePage();
+    });
 }
 
 async function fromStatic(e, req) {
@@ -150,7 +173,7 @@ async function fromPage(e, req, url) {
   const net = fetch(req).then((res) => {
     if (keepPage(res)) {
       const copy = res.clone();
-      store = caches.open(PAGES).then((c) => c.put(key, copy).then(() => trim(c, PAGES_MAX)));
+      store = caches.open(PAGES).then((c) => c.put(key, stamp(copy)).then(() => trim(c, PAGES_MAX)));
     }
     return res;
   });
@@ -160,7 +183,7 @@ async function fromPage(e, req, url) {
   const first = await Promise.race([net, late]).catch(() => "failed");
   clearTimeout(timer);
   if (first !== "late" && first !== "failed") return first;
-  const copy = await caches.open(PAGES).then((c) => c.match(key)).catch(() => undefined);
+  const copy = await caches.open(PAGES).then((c) => c.match(key)).then(usable).catch(() => undefined);
   if (copy) return copy;
   if (first === "late") {
     try {

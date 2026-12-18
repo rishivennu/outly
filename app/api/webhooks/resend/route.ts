@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { json } from "@/lib/http";
 import { getConfig } from "@/lib/settings";
 import { verifySvix } from "@/lib/campaigns-core";
@@ -15,8 +16,8 @@ export const dynamic = "force-dynamic";
 const MAX_BODY = 256_000;
 
 export async function POST(req: NextRequest) {
-  const raw = await req.text();
-  if (raw.length > MAX_BODY) return json({ error: "too large" }, { status: 413 });
+  const raw = await readTextCapped(req, MAX_BODY);
+  if (raw === null || raw.length > MAX_BODY) return json({ error: "too large" }, { status: 413 });
   const secret = (await getConfig("email")).resend.webhookSecret || process.env.RESEND_WEBHOOK_SECRET || "";
   if (!secret) return json({ error: "Webhook secret not set" }, { status: 503 });
   const h = { id: req.headers.get("svix-id"), timestamp: req.headers.get("svix-timestamp"), signature: req.headers.get("svix-signature") };

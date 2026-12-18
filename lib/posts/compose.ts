@@ -197,6 +197,7 @@ export async function setTargetOptions(user: SessionUser, postId: string, sent: 
   }
   if (!writes.length) return;
   await db.$transaction([...writes.map((w) => db.postTarget.update({ where: { id: w.id }, data: { options: w.options } })), db.post.update({ where: { id: post.id }, data: { updatedAt: new Date() } })]);
+  await recordEdit(user, post); // R1520: changed options are a new version; an earlier approval no longer clears it
 }
 
 /** Send now or book a time. The plan's post slot is taken inside launchPost, before the atomic claim (see holdPostSlot). */

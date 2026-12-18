@@ -21,5 +21,5 @@ export const POST = route(
         : await storeVideoStream(user, { filename: (name ?? "video.mp4").slice(0, 200), mime, declared, body: req.body });
     return json({ media: await mediaView(media) }, { status: 201 });
   },
-  { limit: [20, 60_000] },
+  { limit: [20, 60_000], maxBody: Infinity },
 );

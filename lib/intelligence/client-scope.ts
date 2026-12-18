@@ -9,7 +9,9 @@ import { db } from "../db";
  * R1319: the ?client= rule every intelligence route shares. Only the owner switches clients; a client key must name
  * a stored brand profile; the client's destinations are the targets on the accounts it owns (empty when none).
  */
-export async function resolveClient(user: Pick<SessionUser, "id" | "role">, client: string | null): Promise<{ scopeKey: string; targetIds: string[] | null }> {
+export async function resolveClient(user: Pick<SessionUser, "id" | "role"> & { scope?: string[] | null }, client: string | null): Promise<{ scopeKey: string; targetIds: string[] | null }> {
+  // R1520: a teammate limited to some accounts reads only those, on every intelligence route (as the pulse already did).
+  if (user.scope) return { scopeKey: `pip:${user.scope.slice().sort().join(",")}`, targetIds: await targetIdsForAccounts(user.id, user.scope) };
   if (!client) return { scopeKey: "", targetIds: null };
   if (user.role !== "owner") throw new HttpError(403, "Only the workspace owner can switch clients.", "OWNER_ONLY");
   if (client.length > CLIENT_KEY_MAX) throw new HttpError(400, "That client key is too long.", "BAD_CLIENT");

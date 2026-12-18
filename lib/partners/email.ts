@@ -45,7 +45,11 @@ export interface PartnerEmailExtra {
 
 const base = () => env.APP_URL.replace(/\/$/, "");
 const abs = (href: string) => (href.startsWith("/") ? base() + href : href);
-const first = (name: string) => name.trim().split(/\s+/)[0] || "there";
+// Typed by whoever filled the form: a first word that looks like a link or an address is never echoed back.
+const first = (name: string) => {
+  const w = name.trim().split(/\s+/)[0] ?? "";
+  return /^[\p{L}\p{M}'-]{1,30}$/u.test(w) ? w : "there";
+};
 const day = (d: Date | string | null | undefined) => {
   if (!d) return "";
   const x = typeof d === "string" ? new Date(d) : d;

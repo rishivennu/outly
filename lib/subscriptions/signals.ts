@@ -56,7 +56,8 @@ export function deviceIdFromRequest(req: Pick<NextRequest, "cookies">): string |
 }
 
 const countryOf = (req: Pick<NextRequest, "headers">) => {
-  const c = (req.headers.get("x-vercel-ip-country") ?? req.headers.get("cf-ipcountry") ?? "").trim().toUpperCase();
+  // R1520: x-vercel-ip-country is the visitor's to type on Render; only Cloudflare's header counts there.
+  const c = ((process.env.RENDER ? null : req.headers.get("x-vercel-ip-country")) ?? req.headers.get("cf-ipcountry") ?? "").trim().toUpperCase();
   return /^[A-Z]{2}$/.test(c) ? c : null;
 };
 

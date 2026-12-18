@@ -52,7 +52,7 @@ export async function probe(path: string): Promise<ProbeResult | null> {
   if (!ffprobe) return null;
   const { stdout } = await withFfmpeg(() => run(
     ffprobe,
-    ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name:format=duration", "-of", "json", path],
+    ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name:format=duration", "-of", "json", path],
     { timeout: 30_000, windowsHide: true },
   ));
   const j = JSON.parse(stdout);
@@ -63,7 +63,7 @@ export async function probe(path: string): Promise<ProbeResult | null> {
 export async function thumbnail(input: string, output: string, atSec = 1): Promise<boolean> {
   const { ffmpeg } = await ffmpegTools();
   if (!ffmpeg) return false;
-  await withFfmpeg(() => run(ffmpeg, ["-y", "-ss", String(atSec), "-i", input, "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", output], {
+  await withFfmpeg(() => run(ffmpeg, ["-y", "-ss", String(atSec), "-protocol_whitelist", "file", "-f", "mov", "-i", input, "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "3", output], {
     timeout: 60_000,
     windowsHide: true,
   }));

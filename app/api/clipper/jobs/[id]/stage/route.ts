@@ -53,5 +53,5 @@ export const POST = route(
         return json({ job: await moveJob(user.id, params.id, "reviewed", actor) });
     }
   },
-  { limit: [240, 60_000] },
+  { limit: [240, 60_000], maxBody: BODY_MAX },
 );

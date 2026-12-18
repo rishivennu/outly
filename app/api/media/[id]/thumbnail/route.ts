@@ -16,4 +16,4 @@ export const PUT = route(async (req, { user, params }) => {
   await storage.put(key, buf, "image/jpeg");
   const updated = await db.media.update({ where: { id: m.id }, data: { thumbnailKey: key } });
   return json({ media: await mediaView(updated) });
-});
+}, { maxBody: 3 * 1024 * 1024 + 64 * 1024 });

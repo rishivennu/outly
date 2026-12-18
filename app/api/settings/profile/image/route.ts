@@ -62,7 +62,7 @@ export const PUT = route(async (req, { user }) => {
   await db.user.update({ where: { id: user.id }, data: kind === "avatar" ? { avatar: url } : { banner: url } });
   await dropOld(kind === "avatar" ? before?.avatar : before?.banner, kind, user.id);
   return json({ url });
-}, { limit: [20, 60_000] });
+}, { limit: [20, 60_000], maxBody: MAX_BYTES.banner + 64 * 1024 });
 
 /** Remove the picture: the avatar falls back to your orb, the cover to the theme's own art. */
 export const DELETE = route(async (req, { user }) => {

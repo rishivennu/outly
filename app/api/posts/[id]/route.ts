@@ -49,6 +49,8 @@ export const PATCH = route(async (req, { user, params }) => {
     // A failed or partly-sent post booked again is a launch, and editors can't launch (1037): refused before anything is written.
     if (post.status !== "draft" && post.status !== "scheduled" && user.role === "editor") throw new HttpError(403, "Editors can't publish. Send a review link, or ask the owner or a manager to launch it.", "ROLE");
   }
+  // R1520: approval is the owner's and managers' call. An editor switching it off would publish their own edit unapproved.
+  if (body.requireApproval === false && post.requireApproval && user.role === "editor") throw new HttpError(403, "Editors can't turn approval off. Ask the owner or a manager.", "ROLE");
   const changed = copyChanged(post, edit);
   // A named account re-pins a platform's one destination; a platform going to several accounts keeps them (R1492).
   const single = (p: string) => post.targets.filter((t) => t.platform === p).length <= 1;

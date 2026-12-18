@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { json } from "@/lib/http";
 import { creds, loadKeys } from "@/lib/social/keys";
 import { safeEqual } from "@/lib/crypto";
@@ -30,8 +31,8 @@ const MAX_BODY = 1_000_000;
 const MAX_EVENTS = 200;
 
 export async function POST(req: NextRequest) {
-  const raw = await req.text();
-  if (raw.length > MAX_BODY) return json({ error: "too large" }, { status: 413 });
+  const raw = await readTextCapped(req, MAX_BODY);
+  if (raw === null || raw.length > MAX_BODY) return json({ error: "too large" }, { status: 413 });
   await loadKeys();
   // The Messenger (Page) events are signed with the Meta app secret; Instagram Login apps may use their own.
   const secrets = [creds("facebook").clientSecret, creds("instagram").clientSecret];

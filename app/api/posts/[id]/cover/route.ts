@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { HttpError, json, route } from "@/lib/http";
 import { storage } from "@/lib/storage";
 import { ownedPost } from "@/lib/services";
+import { recordEdit } from "@/lib/collab";
 import { coverPreviewUrl, previewResponse } from "@/lib/media/preview";
 import { COVER_MAX_BYTES } from "@/lib/domain";
 
@@ -38,9 +39,10 @@ export const PUT = route(
     // A new cover means every platform should take it again on the next send.
     await db.postTarget.updateMany({ where: { postId: post.id, platformStatus: { not: "published" } }, data: { coverSetAt: null, coverError: null } });
     if (post.coverKey) await storage.remove(post.coverKey).catch(() => {});
+    await recordEdit(user, post); // R1520: a new cover is a new version; an approval of the old one no longer clears it
     return json({ coverUrl: await coverPreviewUrl(post.id, key) });
   },
-  { limit: [30, 60_000] },
+  { limit: [30, 60_000], maxBody: COVER_MAX_BYTES + 64 * 1024 },
 );
 
 /** R1387: the cover as the studio shows it: the post's own lock, then a short-lived signed link (lib/media/preview). */
@@ -53,5 +55,6 @@ export const DELETE = route(async (_req, { user, params }) => {
   await db.post.update({ where: { id: post.id }, data: { coverKey: null } });
   await db.postTarget.updateMany({ where: { postId: post.id, platformStatus: { not: "published" } }, data: { coverSetAt: null, coverError: null } });
   await storage.remove(post.coverKey).catch(() => {});
+  await recordEdit(user, post); // R1520: see PUT
   return json({ coverUrl: null });
 });

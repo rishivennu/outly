@@ -18,7 +18,8 @@ import { upstashKeysSet, upstashOn, upstashOnNow } from "./upstash-switch";
  * R1467: the keys alone no longer turn Upstash on. The admin switch (Admin > Integrations, lib/upstash-switch.ts)
  * must be on too; it ships off, and while it is off every limit is the in-memory one.
  */
-type Bucket = { hits: number[]; blockedUntil?: number };
+/** `windowMs` is the longest window this key was used with, so the sweep never drops an hourly or daily limit early (R1520). */
+type Bucket = { hits: number[]; blockedUntil?: number; windowMs?: number };
 const g = globalThis as unknown as { __rl?: Map<string, Bucket> };
 const store: Map<string, Bucket> = (g.__rl ??= new Map<string, Bucket>());
 
@@ -46,7 +47,7 @@ function sweep(now: number) {
   lastSweep = now;
   for (const [k, v] of store)
     if (!v.hits.length && !v.blockedUntil) store.delete(k);
-    else if (now - (v.hits[v.hits.length - 1] ?? 0) > 15 * 60_000 && (v.blockedUntil ?? 0) < now) store.delete(k);
+    else if (now - (v.hits[v.hits.length - 1] ?? 0) > Math.max(15 * 60_000, v.windowMs ?? 0) && (v.blockedUntil ?? 0) < now) store.delete(k);
 }
 
 function bucket(key: string) {
@@ -96,6 +97,7 @@ function localTake(key: string, limit: number, windowMs: number) {
   const now = Date.now();
   sweep(now);
   const b = bucket(key);
+  b.windowMs = Math.max(b.windowMs ?? 0, windowMs);
   if (b.blockedUntil && b.blockedUntil > now) return { ok: false as const, retryAfter: Math.ceil((b.blockedUntil - now) / 1000) };
   b.hits = b.hits.filter((t) => now - t < windowMs);
   if (b.hits.length >= limit) return { ok: false as const, retryAfter: Math.ceil((windowMs - (now - b.hits[0])) / 1000) };

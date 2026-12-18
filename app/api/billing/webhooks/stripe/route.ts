@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { clientIp, json } from "@/lib/http";
 import { db } from "@/lib/db";
 import { getConfig } from "@/lib/settings";
@@ -13,8 +14,8 @@ import { rateLimit } from "@/lib/rate-limit";
 export async function POST(req: NextRequest) {
   // Stripe retries anything it doesn't get a 2xx for, so refusing a flood here loses no event.
   if (!rateLimit(`stripe-hook:${clientIp(req)}`, 300, 60_000).ok) return json({ error: "slow down" }, { status: 429 });
-  const raw = await req.text();
-  if (raw.length > 256_000) return json({ error: "too large" }, { status: 413 });
+  const raw = await readTextCapped(req, 256_000);
+  if (raw === null || raw.length > 256_000) return json({ error: "too large" }, { status: 413 });
   const cfg = await getConfig("payments");
   if (!stripe.verifyWebhook(cfg.stripe.webhookSecret, raw, req.headers.get("stripe-signature"))) return json({ error: "bad signature" }, { status: 400 });
   let ev: any;

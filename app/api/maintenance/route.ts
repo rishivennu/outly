@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { subscribe } from "@/lib/site";
+import { isDisposableEmail } from "@/lib/disposable-email";
+import { limitShared } from "@/lib/rate-limit";
+import { getConfig } from "@/lib/settings";
 import { publicStatus } from "@/lib/startup-config";
 
 /**
@@ -21,6 +24,10 @@ const Body = z.object({ email: z.string().trim().toLowerCase().email("That email
 
 export const POST = route(async (req) => {
   const { email } = Body.parse(await req.json());
+  // R1520: only while the site is actually down, no throwaway inboxes, and a site-wide daily cap, so a script
+  // can't fill the list with addresses that bounce when the "back online" mail goes out.
+  if (!(await getConfig("site")).maintenance || isDisposableEmail(email)) return json({ ok: true });
+  if (!(await limitShared("maint-sub:all", 500, 86_400_000)).ok) return json({ ok: true });
   await subscribe(email);
   return json({ ok: true });
 }, { auth: false, limit: [8, 60_000] });

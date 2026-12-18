@@ -346,7 +346,7 @@ const transcriptText = (text: string) =>
     .replace(/^[-*] /gm, "&bull; ")
     .replace(/\n/g, "<br>");
 
-export type SecurityChange = "on" | "off" | "codes" | "phone" | "phone-off";
+export type SecurityChange = "on" | "off" | "codes" | "phone" | "phone-off" | "claimed";
 
 export const templates = {
   /** R1309 workshop seat confirmed: the when, the Meet link (when the calendar is connected) and an Add to calendar button. */
@@ -399,7 +399,7 @@ export const templates = {
   ticketOpened: (o: { name: string; ref: string; subject: string; url: string }) =>
     wrap(
       "We're on it",
-      `${p(`Hi ${esc(o.name || "there")}, our assistant couldn't fully solve <b>"${esc(o.subject)}"</b>, so a person from our team will pick it up. We put it at the front of the queue.`)}${p("Reply to this email to add details or screenshots.")}${btn(o.url, "Open help centre")}`,
+      `${p(`Hi ${esc(o.name || "there")}, our assistant couldn't fully solve ${o.subject ? `<b>"${esc(o.subject)}"</b>` : "your question"}, so a person from our team will pick it up. We put it at the front of the queue.`)}${p("Reply to this email to add details or screenshots.")}${btn(o.url, "Open help centre")}`,
       {
         kicker: "Support",
         art: "working",
@@ -677,7 +677,7 @@ export const templates = {
     });
   },
   securitySubject: (change: SecurityChange) =>
-    change === "on" ? "Two-step sign-in is on" : change === "off" ? "Two-step sign-in was turned off" : change === "phone" ? "A WhatsApp number was added" : change === "phone-off" ? "Your WhatsApp number was removed" : "New recovery codes were made",
+    change === "on" ? "Two-step sign-in is on" : change === "off" ? "Two-step sign-in was turned off" : change === "phone" ? "A WhatsApp number was added" : change === "phone-off" ? "Your WhatsApp number was removed" : change === "claimed" ? "We secured your Outlly account" : "New recovery codes were made",
   /** Sent after any change to two-step sign-in, so the owner hears about it even if it wasn't them. */
   security: (o: { name: string | null; change: SecurityChange; url: string; at: Date }) => {
     const what =
@@ -689,7 +689,9 @@ export const templates = {
             ? "A WhatsApp number was added to your Outlly account. It can now get sign-in codes."
             : o.change === "phone-off"
               ? "The WhatsApp number on your Outlly account was removed. It no longer gets sign-in codes."
-              : "A new set of recovery codes was made for your Outlly account. The old ones no longer work.";
+              : o.change === "claimed"
+                ? "You just proved this email address is yours for the first time on this Outlly account. To keep it safe, we removed the password, API keys and other signed-in devices that were set up before the address was proven. If you use a password, set a new one with Forgot password."
+                : "A new set of recovery codes was made for your Outlly account. The old ones no longer work.";
     const when = o.at.toUTCString().replace("GMT", "UTC");
     return wrap(
       esc(templates.securitySubject(o.change)),

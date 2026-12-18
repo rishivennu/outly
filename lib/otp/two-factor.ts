@@ -25,7 +25,9 @@ import { forgetAllTrusted, forgetThisBrowser, rememberDevice, trustedFor } from 
  */
 export const CHALLENGE_COOKIE = "ol_2fa";
 const CHALLENGE_S = 5 * 60;
-const secret = new TextEncoder().encode(env.AUTH_SECRET);
+// R1520: its own key. With the session key, this halfway token, copied into studio_session, passed as a full
+// session and skipped the second step. Every other token already has its own (":admin", ":app-handoff", "|view-as").
+const secret = new TextEncoder().encode(env.AUTH_SECRET + ":2fa");
 const ISSUER = "Outlly";
 /** Six wrong codes per person per 15 minutes; right ones don't count. */
 const FAILS = [6, 15 * 60_000] as const;
@@ -206,8 +208,12 @@ export async function status(userId: string) {
 
 /** New secret for the app. Stored encrypted but not live until a first code proves the app has it. */
 export async function startSetup(userId: string) {
-  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, totpEnabledAt: true } });
+  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, totpEnabledAt: true, emailVerifiedAt: true, emailVerifiedFor: true } });
   if (!u) throw new HttpError(404, "Account not found.");
+  // R1520: only once the inbox is proven. Otherwise someone who signed up with another person's email could lock the
+  // real owner out with an authenticator the owner never had.
+  if (!u.emailVerifiedAt || (u.emailVerifiedFor ?? "").toLowerCase() !== u.email.toLowerCase())
+    throw new HttpError(403, "Confirm your email first: sign out, then sign in with a code sent to your email. Then turn on two-step sign-in.", "2FA_EMAIL_UNPROVEN");
   if (u.totpEnabledAt) throw new HttpError(409, "Two-step sign-in is already on. Turn it off first to move it to a new phone.", "2FA_ON");
   const key = newTotpSecret();
   await db.user.update({ where: { id: userId }, data: { totpSecret: encrypt(key), totpLastStep: null } });

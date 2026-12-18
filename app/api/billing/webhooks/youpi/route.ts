@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { clientIp, json } from "@/lib/http";
 import { getConfig } from "@/lib/settings";
 import { youpi } from "@/lib/billing/providers";
@@ -13,8 +14,8 @@ import { rateLimit } from "@/lib/rate-limit";
  */
 export async function POST(req: NextRequest) {
   if (!rateLimit(`youpi-hook:${clientIp(req)}`, 120, 60_000).ok) return json({ error: "slow down" }, { status: 429 });
-  const raw = await req.text();
-  if (raw.length > 64_000) return json({ error: "too large" }, { status: 413 });
+  const raw = await readTextCapped(req, 64_000);
+  if (raw === null || raw.length > 64_000) return json({ error: "too large" }, { status: 413 });
   const cfg = await getConfig("payments");
   if (!youpi.verifyWebhook(cfg.youpi.webhookSecret, raw, req.headers.get("x-gateway-signature"))) return json({ error: "bad signature" }, { status: 401 });
   let ev: any;

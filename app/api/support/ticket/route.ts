@@ -19,7 +19,13 @@ export const POST = route(async (req) => {
   // Each ticket emails the address given, so cap it per address too, not only per IP.
   if (!(await limitShared(`ticket:email:${b.email}`, 3, 60 * 60_000)).ok)
     throw new HttpError(429, "We've already got a few messages from this address. We'll reply soon, no need to send more.", "RATE_LIMITED");
+  // R1520: a few a day per address too, and one hourly cap on signed-out tickets, so rotating IPs can't flood an inbox.
+  if (!(await limitShared(`ticket:email-day:${b.email}`, 6, 86_400_000)).ok)
+    throw new HttpError(429, "We've already got a few messages from this address. We'll reply soon, no need to send more.", "RATE_LIMITED");
   const user = await getCurrentUser();
-  const r = await raiseTicket({ ...b, name: b.name || user?.name, userId: user?.id });
+  if (!user && !(await limitShared("ticket:anon:all", 60, 60 * 60_000)).ok)
+    throw new HttpError(429, "We're getting a lot of messages right now. Please try again in an hour, or sign in and write to us.", "RATE_LIMITED");
+  const own = (user?.actor?.email ?? user?.email ?? "").toLowerCase();
+  const r = await raiseTicket({ ...b, name: b.name || user?.name, userId: user?.id, echo: !!own && own === b.email });
   return json({ ref: r.ticket.ref, duplicate: r.duplicate, emailed: r.emailed });
 }, { auth: false, limit: [5, 10 * 60_000] });

@@ -733,7 +733,8 @@ describe("R1361 cycle 3: render mode and memory guard (pure)", () => {
     const p = plan();
     const i = p.args.indexOf("-protocol_whitelist");
     expect(i).toBeGreaterThan(-1);
-    expect(p.args[i + 1]).toBe("file,http,https,tcp,tls,crypto");
+    expect(p.args[i + 1]).toBe("file"); // R1520: a path input gets only `file`
+    expect(plan({ input: "https://x/y.mp4" }).args).toContain("http,https,tcp,tls,crypto");
     expect(i).toBeLessThan(p.args.indexOf("-i")); // an input option: it must come before -i
     expect(PROTOCOLS).toBe("file,http,https,tcp,tls,crypto");
     expect(probeArgs("https://x/y.mp4")).toContain("-protocol_whitelist");

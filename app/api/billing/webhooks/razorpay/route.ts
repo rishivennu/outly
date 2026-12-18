@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { clientIp, json } from "@/lib/http";
@@ -30,8 +31,8 @@ export async function POST(req: NextRequest) {
     console.warn("[razorpay webhook] refused a request that arrived over plain http");
     return json({ error: "https only" }, { status: 403 });
   }
-  const raw = await req.text();
-  if (raw.length > 256_000) return json({ error: "too large" }, { status: 413 });
+  const raw = await readTextCapped(req, 256_000);
+  if (raw === null || raw.length > 256_000) return json({ error: "too large" }, { status: 413 });
   const cfg = await getConfig("payments");
   if (!razorpay.verifyWebhook(cfg.razorpay.webhookSecret, raw, req.headers.get("x-razorpay-signature"))) return json({ error: "bad signature" }, { status: 400 });
   let ev: any;

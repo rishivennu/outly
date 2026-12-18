@@ -27,5 +27,5 @@ export const POST = route(
     await storage.put(pendingFileKey(token, FILE_EXT[mime]), buf, mime, PARTNER_FILE_MAX_BYTES);
     return json({ token, name: cleanFileName(file.name), size: buf.length, mime });
   },
-  { auth: false, limit: [40, 3_600_000] },
+  { auth: false, limit: [40, 3_600_000], maxBody: PARTNER_FILE_MAX_BYTES + 64 * 1024 },
 );

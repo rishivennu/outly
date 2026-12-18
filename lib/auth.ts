@@ -106,6 +106,8 @@ async function readSessionClaims(): Promise<{ id: string; v: number; iat: number
   try {
     const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string") return null;
+    // R1520: a session never carries a purpose claim (`p`); a token that does (the 2FA halfway one) is not a session.
+    if (payload.p !== undefined) return null;
     return { id: payload.sub, v: typeof payload.v === "number" ? payload.v : 0, iat: payload.iat ?? 0, rm: payload.rm !== 0, sid: typeof payload.sid === "string" ? payload.sid : null, ho: payload.ho === 1 };
   } catch {
     return null;

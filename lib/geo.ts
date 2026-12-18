@@ -28,9 +28,11 @@ const iso = (v: string | null | undefined) => {
 export function ipPlace(get: (name: string) => string | null | undefined): IpPlace | null {
   const cf = (get("cf-ipcountry") ?? "").trim().toUpperCase();
   if (cf === "T1") return { country: null, region: null, city: null, via: "tor" }; // Tor exit: no real place
-  const vc = iso(get("x-vercel-ip-country"));
-  const vRegion = text(get("x-vercel-ip-country-region"));
-  const vCity = text(get("x-vercel-ip-city"));
+  // R1520: Vercel's headers are the visitor's to type on Render (no Vercel in front), so they are ignored there.
+  const vg = (n: string) => (process.env.RENDER ? null : get(n));
+  const vc = iso(vg("x-vercel-ip-country"));
+  const vRegion = text(vg("x-vercel-ip-country-region"));
+  const vCity = text(vg("x-vercel-ip-city"));
   const c = iso(cf);
   if (c) {
     // Behind Cloudflare, Vercel may be locating Cloudflare's own server: only borrow its city when the countries agree.

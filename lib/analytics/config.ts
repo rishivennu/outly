@@ -10,7 +10,7 @@ export const POSTHOG_DEFAULTS = {
   projectId: "735656",
 } as const;
 
-/** Same-origin reverse proxy (next.config.mjs rewrites), so ad blockers and the CSP see a first-party request. */
+/** Same-origin reverse proxy (app/ingest/[...path]/route.ts, R1520), so ad blockers and the CSP see a first-party request. */
 export const POSTHOG_PROXY = "/ingest";
 
 const trim = (v: string | undefined) => v?.trim().replace(/\/+$/, "");

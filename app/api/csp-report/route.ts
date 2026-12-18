@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { rateLimit } from "@/lib/rate-limit";
 import { clientIp } from "@/lib/http";
 
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   if (!TYPES.includes(type)) return new NextResponse(null, { status: 204 });
   // A page with a real problem reports the same thing over and over; 30 a minute per visitor is plenty.
   if (!rateLimit(`csp-report:${clientIp(req)}`, 30, 60_000).ok) return new NextResponse(null, { status: 204 });
-  const text = await req.text().catch(() => "");
+  const text = (await readTextCapped(req, 16_000)) ?? "";
   if (!text || text.length > 16_000) return new NextResponse(null, { status: 204 });
   try {
     const j = JSON.parse(text);

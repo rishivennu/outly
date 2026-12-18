@@ -9,7 +9,7 @@ const Create = z.object({
   name: z.string().trim().min(1).max(60),
   login: z.string().trim().toLowerCase().regex(/^[a-z0-9._@-]{3,60}$/, "Login: 3-60 letters, numbers, dots or dashes"),
   role: z.enum(ADMIN_ROLES),
-  password: z.string().min(8, "Use at least 8 characters for new admins").max(200),
+  password: z.string().min(12, "Use at least 12 characters for new admins").max(200),
 });
 
 export const GET = adminRoute("team", async () => {

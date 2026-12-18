@@ -19,7 +19,7 @@ export interface TranscriptLine {
  * Bot escalation: the bot failed twice (or the customer asked for a person). Raised as HIGH
  * priority so it jumps the admin queue; "urgent" if it mentions money leaving their account.
  */
-export async function raiseTicket(o: { email: string; name?: string | null; userId?: string | null; transcript: TranscriptLine[]; reason: "bot_failed" | "asked_human" | "form" }) {
+export async function raiseTicket(o: { email: string; name?: string | null; userId?: string | null; echo?: boolean; transcript: TranscriptLine[]; reason: "bot_failed" | "asked_human" | "form" }) {
   const firstQ = o.transcript.find((t) => t.role === "user")?.text ?? "Support request";
   const subject = firstQ.length > 90 ? firstQ.slice(0, 87) + "..." : firstQ;
   const all = o.transcript.map((t) => t.text).join(" ");
@@ -51,11 +51,14 @@ export async function raiseTicket(o: { email: string; name?: string | null; user
     }
   }
   if (!ticket) throw new Error("Could not create a ticket");
+  const echo = o.echo ?? !!o.userId;
   const mail = await sendEmail({
     to: o.email,
     subject: `We're on it: ticket ${ticket.ref}`,
     kind: "ticket_opened",
-    html: templates.ticketOpened({ name: o.name ?? "", ref: ticket.ref, subject, url: `${env.APP_URL}/help` }),
+    // Unless the address is the account's own, anyone could have typed it: the mail then carries none of their
+    // words (no name, no subject), so the form can't send phishing text from our address.
+    html: templates.ticketOpened({ name: echo ? (o.name ?? "") : "", ref: ticket.ref, subject: echo ? subject : "", url: `${env.APP_URL}/help` }),
   });
   await adminEvent(priority === "urgent" ? "ticket_urgent" : "ticket_new", `${priority === "urgent" ? "Urgent" : "New"} ticket ${ticket.ref}`, subject, `/admin/tickets/${ticket.id}`);
   return { ticket, duplicate: false, emailed: mail.ok };

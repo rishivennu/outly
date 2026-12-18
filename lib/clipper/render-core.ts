@@ -93,6 +93,10 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export const isUrl = (s: string) => /^https?:\/\//i.test(s);
 /** The only protocols an input may use (ffmpeg 5.1 option, applies to the input it precedes). */
 export const PROTOCOLS = "file,http,https,tcp,tls,crypto";
+/** The protocols for one input: a URL gets only the network ones and a path only `file`, so nothing a URL lists can open a local file. */
+export const protocolsFor = (input: string) => (isUrl(input) ? "http,https,tcp,tls,crypto" : "file");
+/** Sources are MP4 or MOV only. Naming the demuxer stops ffmpeg sniffing a renamed playlist (HLS, concat) and opening what it lists. */
+export const INPUT_FORMAT = "mov";
 
 /** "30000/1001" | 25 -> frames per second as a number (0 when unknown). */
 export function fpsNumber(f: string | number): number {
@@ -215,7 +219,7 @@ export function renderArgs(spec: RenderSpec): RenderPlan {
   const args = [
     "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
     "-filter_threads", String(Math.max(1, enc.threads)), "-filter_complex_threads", String(Math.max(1, enc.threads)),
-    ...net, "-protocol_whitelist", PROTOCOLS, "-ss", String(start), "-i", spec.input,
+    ...net, "-protocol_whitelist", protocolsFor(spec.input), "-ss", String(start), "-f", INPUT_FORMAT, "-i", spec.input,
     ...(spec.src.hasAudio ? [] : ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]),
     "-filter_complex", graph + audio,
     "-map", "[vout]", "-map", spec.src.hasAudio ? "[aout]" : "1:a",
@@ -268,10 +272,10 @@ export const thumbAt = (duration: number) => r3(duration >= 3 ? 1 : Math.max(0, 
 
 export function thumbArgs(input: string, output: string, duration: number, aspect: Aspect): string[] {
   const { w, h } = outSize(aspect, 640);
-  return ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", String(thumbAt(duration)), "-i", input, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-q:v", "3", output];
+  return ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", String(thumbAt(duration)), "-protocol_whitelist", protocolsFor(input), "-f", INPUT_FORMAT, "-i", input, "-frames:v", "1", "-vf", `scale=${w}:${h}`, "-q:v", "3", output];
 }
 
-export const probeArgs = (input: string) => ["-v", "error", "-protocol_whitelist", PROTOCOLS, ...(isUrl(input) ? ["-rw_timeout", "30000000"] : []), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,duration,start_time:stream_tags=rotate:stream_side_data=rotation:format=duration,size,format_name", "-of", "json", input];
+export const probeArgs = (input: string) => ["-v", "error", "-protocol_whitelist", protocolsFor(input), "-f", INPUT_FORMAT, ...(isUrl(input) ? ["-rw_timeout", "30000000"] : []), "-show_entries", "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,duration,start_time:stream_tags=rotate:stream_side_data=rotation:format=duration,size,format_name", "-of", "json", input];
 
 type ProbeJson = { streams?: Record<string, unknown>[]; format?: Record<string, unknown> };
 

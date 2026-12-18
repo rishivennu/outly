@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { deviceLabel, ipPlace, looksRelayed, placeKey, placeLabel } from "@/lib/geo";
 
+// R1520: Vercel headers are read only off Render (where a visitor could type them); these pin the Vercel case.
+delete process.env.RENDER;
 const hdrs = (h: Record<string, string>) => (n: string) => h[n.toLowerCase()] ?? null;
 
 describe("1053 approximate location from the network", () => {

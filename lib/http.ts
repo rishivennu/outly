@@ -12,6 +12,7 @@ import { VIEW_AS_COOKIE, VIEW_AS_HEADER, VIEW_AS_WORDS, viewAsBlock } from "./vi
 import { ViewAsWriteError, viewingSeen } from "./view-as-guard";
 import { joinedBeforeMaintenance } from "./maintenance";
 import { nativeClient } from "./native-client";
+import { capRequest, DEFAULT_MAX_BODY } from "./body-cap";
 
 export class HttpError extends Error {
   /** `extra` is merged into the JSON body, e.g. { feature: "posts" } so the client knows which upgrade to offer. */
@@ -102,7 +103,7 @@ export function clientIp(req: NextRequest) {
   const platform = process.env.VERCEL
     ? req.headers.get("x-real-ip")?.trim()
     : process.env.RENDER
-      ? req.headers.get("cf-connecting-ip")?.trim() || req.headers.get("true-client-ip")?.trim()
+      ? req.headers.get("cf-connecting-ip")?.trim() // R1520: not true-client-ip; Cloudflare only sets it on Enterprise, so it was the visitor's to type
       : undefined;
   return platform || hops[hops.length - 1] || "local";
 }
@@ -141,11 +142,16 @@ export async function unwrapCtx<C>(next: NextCtx<C> | C): Promise<C> {
 /** Wraps a route: CSRF + auth + rate limit + uniform, human-safe error responses. */
 export function route<C = { params: Record<string, string> }>(
   handler: Handler<C>,
-  opts: { auth?: boolean; limit?: [number, number] } = {},
+  opts: { auth?: boolean; limit?: [number, number]; /** R1520: body cap in bytes (default 4 MB); Infinity for a route that streams and caps its own. */ maxBody?: number } = {},
 ) {
-  return async (req: NextRequest, next: NextCtx<C>) => {
+  return async (raw: NextRequest, next: NextCtx<C>) => {
     const ctx = await unwrapCtx<C>(next);
+    let req = raw;
+    let over = () => false;
     try {
+      const capped = capRequest(raw, opts.maxBody ?? DEFAULT_MAX_BODY);
+      if (capped.too) return json({ error: "That request is too large.", code: "TOO_LARGE" }, { status: 413 });
+      ({ req, over } = capped);
       assertSameOrigin(req);
       const [limit, windowMs] = opts.limit ?? [120, 60_000];
       const path = req.nextUrl.pathname;
@@ -185,6 +191,7 @@ export function route<C = { params: Record<string, string> }>(
       }
       return await handler(req, { ...ctx, user: user as SessionUser });
     } catch (e) {
+      if (over()) return json({ error: "That request is too large.", code: "TOO_LARGE" }, { status: 413 });
       if (e instanceof HttpError) return json({ ...e.extra, error: e.message, code: e.code }, { status: e.status });
       if (e instanceof ViewAsWriteError) return json({ error: VIEW_AS_WORDS, code: "VIEW_AS" }, { status: 403 });
       if (e instanceof ZodError)

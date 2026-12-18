@@ -105,7 +105,7 @@ export function TeamView({ initial, me, roles }: { initial: A[]; me: string; rol
               {ROLES.map((r) => <option key={r} value={r}>{roles.label[r]}</option>)}
             </select>
           </div>
-          <div><Label htmlFor="tm-p">Temporary password</Label><Input id="tm-p" type="password" autoComplete="new-password" minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></div>
+          <div><Label htmlFor="tm-p">Temporary password</Label><Input id="tm-p" type="password" autoComplete="new-password" minLength={12} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></div>
           {err && <p role="alert" className="rounded-2xl bg-destructive/10 px-4 py-2.5 text-[13px] text-destructive sm:col-span-2 lg:col-span-4">{err}</p>}
           <div className="sm:col-span-2 lg:col-span-4"><Button type="submit" variant="lime" disabled={busy}><Plus className="h-4 w-4" aria-hidden />{busy ? "Adding…" : "Add admin"}</Button></div>
         </form>

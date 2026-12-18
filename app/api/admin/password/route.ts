@@ -4,7 +4,7 @@ import { json, HttpError } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
 import { checkAdminPassword, createAdminSession, hashAdminPassword } from "@/lib/admin/auth";
 
-const Body = z.object({ current: z.string().min(1), next: z.string().min(8, "Use at least 8 characters").max(200) });
+const Body = z.object({ current: z.string().min(1), next: z.string().min(12, "Use at least 12 characters").max(200) });
 
 /** Any role can change its own password. Other sessions of this admin are signed out (fingerprint changes). */
 export const POST = adminRoute("overview", async (req, { admin }) => {

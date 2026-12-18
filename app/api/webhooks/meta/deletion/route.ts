@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { json } from "@/lib/http";
@@ -17,8 +18,10 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(req: NextRequest) {
   await loadKeys();
-  const form = await req.formData().catch(() => null);
-  const signed = (form?.get("signed_request") as string | null) ?? null;
+  // R1520: the callback is one short form field; the body is read no further than 64 KB.
+  const body = await readTextCapped(req, 64_000);
+  if (body === null) return json({ error: "too large" }, { status: 413 });
+  const signed = new URLSearchParams(body).get("signed_request");
   const data = parseSignedRequest(signed, [creds("facebook").clientSecret, creds("instagram").clientSecret, creds("threads").clientSecret]);
   if (!data?.user_id) return json({ error: "bad signed_request" }, { status: 400 });
   const id = String(data.user_id);

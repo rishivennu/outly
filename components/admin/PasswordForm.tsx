@@ -45,8 +45,8 @@ export function PasswordForm({ weak }: { weak: boolean }) {
     <form onSubmit={submit} className="grid gap-4">
       <div><Label htmlFor="pw-c">Current password</Label><Input id="pw-c" type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} required /></div>
       <div>
-        <Label htmlFor="pw-n">New password <span className="text-[11.5px]">8+ characters</span></Label>
-        <Input id="pw-n" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={8} required aria-describedby="pw-meter" />
+        <Label htmlFor="pw-n">New password <span className="text-[11.5px]">12+ characters</span></Label>
+        <Input id="pw-n" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={12} required aria-describedby="pw-meter" />
         <div id="pw-meter" className="mt-2 flex items-center gap-2" aria-live="polite">
           {[0, 1, 2, 3].map((i) => <span key={i} className={cn("h-1.5 flex-1 rounded-full transition-colors duration-300", i < s ? (s < 2 ? "bg-destructive" : s < 3 ? "bg-warning" : "bg-success") : "bg-secondary")} />)}
           <span className="w-14 text-right text-[12px] text-muted-foreground">{next ? ["Weak", "Weak", "Okay", "Good", "Strong"][s] : ""}</span>
@@ -54,7 +54,7 @@ export function PasswordForm({ weak }: { weak: boolean }) {
       </div>
       <div><Label htmlFor="pw-a">New password again</Label><Input id="pw-a" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required /></div>
       {err && <p role="alert" className="rounded-2xl bg-destructive/10 px-4 py-2.5 text-[13px] text-destructive">{err}</p>}
-      <Button type="submit" variant="lime" disabled={busy || next.length < 8}>{busy ? "Saving…" : "Change password"}</Button>
+      <Button type="submit" variant="lime" disabled={busy || next.length < 12}>{busy ? "Saving…" : "Change password"}</Button>
     </form>
   );
 }

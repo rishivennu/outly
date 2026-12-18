@@ -21,11 +21,12 @@ export async function POST(req: NextRequest) {
   // One-click POSTs come from Gmail's/Yahoo's servers, so many people share one IP: the per-IP cap is loose
   // and the real limit is per link (the token is already a per-address credential).
   const ip = await limitShared(`${clientIp(req)}:unsub`, 600, 60_000);
-  const rl = ip.ok ? await limitShared(`unsub:${sha256(t ?? "")}`, 10, 60_000) : ip;
-  if (!rl.ok) return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": String(rl.retryAfter) } });
-
+  if (!ip.ok) return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": String(ip.retryAfter) } });
+  // The token is checked before it gets a limit of its own, so made-up tokens cannot fill the limiter (R1520).
   const who = readUnsubToken(t);
   if (!who) return NextResponse.json({ error: "This unsubscribe link is not valid." }, { status: 400 });
+  const rl = await limitShared(`unsub:${sha256(t ?? "")}`, 10, 60_000);
+  if (!rl.ok) return NextResponse.json({ error: "Too many requests" }, { status: 429, headers: { "Retry-After": String(rl.retryAfter) } });
 
   const type = req.headers.get("content-type") ?? "";
   const form = type.includes("form") ? await req.formData().catch(() => null) : null;

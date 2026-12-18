@@ -20,5 +20,5 @@ export const POST = route(
     const media = await storeJpeg(user, { filename, bytes });
     return json({ media: await mediaView(media) }, { status: 201 });
   },
-  { limit: [60, 60_000] },
+  { limit: [60, 60_000], maxBody: JPEG_MAX_BYTES + 64 * 1024 },
 );

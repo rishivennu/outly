@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/body-cap";
 import { json } from "@/lib/http";
 import { db } from "@/lib/db";
 import { getConfig } from "@/lib/settings";
@@ -14,7 +15,8 @@ export const dynamic = "force-dynamic";
  * PayPal or a chargeback ends the Refer & Earn month that payment earned.
  */
 export async function POST(req: NextRequest) {
-  const raw = await req.text();
+  const raw = await readTextCapped(req, 256_000);
+  if (raw === null) return json({ error: "too large" }, { status: 413 });
   const cfg = await getConfig("payments");
   if (!(await paypal.verifyWebhook(cfg, raw, req.headers).catch(() => false))) return json({ error: "bad signature" }, { status: 400 });
   const ev = JSON.parse(raw);

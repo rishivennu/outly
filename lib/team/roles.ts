@@ -15,9 +15,23 @@ const OWNER_ONLY = ["/api/billing", "/api/settings", "/api/accounts", "/api/team
 /** Always open: moving between workspaces and leaving must work from inside one. Changing your own password too (R1294). */
 const ALWAYS = ["/api/team/switch", "/api/team/accept", "/api/team/leave", "/api/auth", "/api/settings/password"];
 
+/** R1520: percent-decoded, repeated slashes folded, no trailing slash. A path that won't decode stays as it came. */
+export function normalPath(p: string) {
+  let s = p;
+  try {
+    s = decodeURIComponent(p);
+  } catch {
+    /* keep */
+  }
+  s = s.replace(/\/{2,}/g, "/");
+  return s.length > 1 ? s.replace(/\/+$/, "") : s;
+}
+
 /** null = allowed; otherwise the human reason it isn't. */
-export function memberBlock(role: WorkspaceRole, method: string, path: string): string | null {
+export function memberBlock(role: WorkspaceRole, method: string, raw: string): string | null {
   if (role === "owner") return null;
+  // R1520: compare the decoded path, so /api/%73ettings or //api/billing can't slip past a prefix written in plain text.
+  const path = normalPath(raw);
   if (ALWAYS.some((p) => path === p || path.startsWith(p + "/"))) return null;
   if (OWNER_ONLY.some((p) => path === p || path.startsWith(p + "/"))) return "Only the workspace owner can change this.";
   const write = !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
@@ -30,6 +44,8 @@ export function memberBlock(role: WorkspaceRole, method: string, path: string): 
     if (/^\/api\/targets\/[^/]+\/retry$/.test(path)) return "Editors can't publish. Send a review link, or ask the owner or a manager to retry it.";
     // Comment replies speak for the brand in public, the same as a direct message does in private (1031).
     if (path === "/api/inbox/reply") return "Editors can't reply from the Inbox. Ask the owner or a manager to answer.";
+    // R1520: a reply from a notification is the same reply (a DM or a public comment), sent another way.
+    if (path === "/api/push/reply") return "Editors can't reply. Ask the owner or a manager to answer.";
     // R1423: hiding or deleting a comment also acts for the brand in public.
     if (path === "/api/inbox/moderate") return "Editors can't hide or delete comments. Ask the owner or a manager.";
     // Direct messages speak for the brand in private (1031): editors can read them, managers and the owner answer.

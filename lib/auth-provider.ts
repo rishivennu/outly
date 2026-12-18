@@ -8,6 +8,7 @@ import { sbAuth, SupabaseError, supabaseConfigured } from "./supabase/server";
 import { cookies } from "next/headers";
 import { issueBetaCodeOnSignup } from "./beta";
 import { markEmailVerified, onSignupFounding } from "./founding";
+import { claimUnproven } from "./auth-claim";
 
 /**
  * Every new account: the first members get a beta code, and a founding seat once the inbox is proven
@@ -150,6 +151,7 @@ export async function createOrLinkWithPhone(name: string, email: string, phone: 
   }
   if (existing) {
     if (existing.phone && existing.phone !== phone) throw new HttpError(409, "This account already uses another WhatsApp number. Sign in with your email, then change the number in Settings.", "PHONE_OTHER");
+    await claimUnproven(existing.id); // R1520: the inbox was just proven; drop what a stranger may have set
     await db.user.update({ where: { id: existing.id }, data: { phone, phoneVerifiedAt: new Date() } });
     await markEmailVerified(existing.id);
     return { id: existing.id, created: false, linked: !existing.phone };
@@ -173,6 +175,7 @@ export async function signInWithGoogle(who: { email: string; name?: string; pict
   const existing = await db.user.findUnique({ where: { email } });
   if (existing) {
     // Google vouches for the address, so an existing password studio is now verified too (and may claim a seat).
+    await claimUnproven(existing.id); // R1520: a never-proven account may have been made by a stranger
     if (!existing.emailVerifiedAt || !existing.foundingNo) await markEmailVerified(existing.id);
     return { id: existing.id, created: false };
   }
@@ -200,6 +203,7 @@ export async function signInWithApple(who: { sub: string; email: string | null; 
   if (existing) {
     if (!who.emailVerified) throw new HttpError(403, "That Apple ID's email isn't verified.", "unverified");
     if (existing.appleSub && existing.appleSub !== who.sub) throw new HttpError(409, "That account is linked to a different Apple ID.", "apple_other");
+    await claimUnproven(existing.id); // R1520
     await db.user.update({ where: { id: existing.id }, data: { appleSub: who.sub } });
     if (!existing.emailVerifiedAt || !existing.foundingNo) await markEmailVerified(existing.id);
     return { id: existing.id, created: false };

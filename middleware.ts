@@ -57,7 +57,7 @@ const WAITLIST_OPEN = ["/", "/help", "/contact", "/changelog", "/status", "/secu
 const MAINTENANCE_OPEN = ["/maintenance", "/status", "/login", "/privacy", "/terms", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice"];
 const WAITLIST_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
 
-function sync(req: NextRequest, res: NextResponse, name: string, on: boolean, maxAge: number) {
+function sync(req: NextRequest, res: NextResponse, name: string, on: boolean, maxAge: number | undefined) {
   const has = req.cookies.get(name)?.value === "1";
   if (on && !has) res.cookies.set(name, "1", { path: "/", sameSite: "lax", secure: req.nextUrl.protocol === "https:", maxAge });
   if (!on && has) res.cookies.delete(name);
@@ -67,8 +67,10 @@ function sync(req: NextRequest, res: NextResponse, name: string, on: boolean, ma
  * Keep the readable hints (not credentials) in step with the real session and the waitlist switch, so public pages can stay cached.
  * `flags` null: this request answered without knowing the switches (the status API was slow), so the switch hints stay as they are.
  */
-function syncHints(req: NextRequest, res: NextResponse, authed: boolean, flags: Flags | null) {
-  sync(req, res, HINT, authed, 60 * 60 * 24 * 30);
+function syncHints(req: NextRequest, res: NextResponse, authed: boolean, flags: Flags | null, remember = true) {
+  // R1520: a sign-in that is not remembered gets a hint that ends with the browser too, so the offline worker
+  // (public/sw.js) stops serving kept studio pages once the session cookie is gone.
+  sync(req, res, HINT, authed, remember ? 60 * 60 * 24 * 30 : undefined);
   if (!flags) return res;
   sync(req, res, WL_HINT, !!flags.waitlist, 60 * 60 * 24);
   const want = flags.hide ?? "";
@@ -363,13 +365,15 @@ async function route(req: NextRequest, headers: Headers, ev: NextFetchEvent | un
   const read = adminArea ? null : await siteFlags(req, ev);
   if (read) seen.flags = read.src;
   const flags = read?.use ?? null;
-  const hint = (q: NextRequest, res: NextResponse, a: boolean) => syncHints(q, res, a, read ? read.sure : status);
+  let remember = true;
+  const hint = (q: NextRequest, res: NextResponse, a: boolean) => syncHints(q, res, a, read ? read.sure : status, remember);
   const token = req.cookies.get("studio_session")?.value;
   let authed = false;
   if (token) {
     try {
-      await jwtVerify(token, new TextEncoder().encode(process.env.AUTH_SECRET ?? ""), { algorithms: ["HS256"] });
-      authed = true;
+      const { payload } = await jwtVerify(token, new TextEncoder().encode(process.env.AUTH_SECRET ?? ""), { algorithms: ["HS256"] });
+      authed = payload.p === undefined; // R1520: a purpose-bound token (2FA halfway) is not a session
+      remember = payload.rm !== 0;
     } catch {
       authed = false;
     }

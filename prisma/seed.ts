@@ -9,6 +9,10 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+// R1520: the seed makes a demo login with a known password. It never runs against production.
+if (process.env.NODE_ENV === "production" || process.env.RENDER || process.env.VERCEL_ENV === "production") {
+  if (process.env.SEED_ALLOW_PRODUCTION !== "1") throw new Error("Refusing to seed a production database (set SEED_ALLOW_PRODUCTION=1 only if you really mean it).");
+}
 const db = new PrismaClient();
 const KEY = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY ?? "", "base64");
 if (KEY.length !== 32) throw new Error("TOKEN_ENCRYPTION_KEY missing");

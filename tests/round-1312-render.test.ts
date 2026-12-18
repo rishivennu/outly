@@ -136,7 +136,8 @@ describe("3 RENDER next to every VERCEL branch", () => {
   });
   test("client IP: Cloudflare's header on Render, Vercel's on Vercel, last hop elsewhere", () => {
     const s = read("lib/http.ts");
-    expect(s).toContain('process.env.RENDER\n      ? req.headers.get("cf-connecting-ip")?.trim() || req.headers.get("true-client-ip")?.trim()');
+    expect(s).toContain('process.env.RENDER\n      ? req.headers.get("cf-connecting-ip")?.trim()');
+    expect(s).not.toContain("true-client-ip\")"); // R1520
     expect(s).toContain('process.env.VERCEL\n    ? req.headers.get("x-real-ip")?.trim()');
   });
   test("pool floor, public origin for self-requests, build id and site base know Render", () => {

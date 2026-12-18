@@ -91,5 +91,5 @@ export const POST = route(
       if (inflight.get(key) === job) inflight.delete(key);
     }
   },
-  { limit: [20, 60_000] },
+  { limit: [20, 60_000], maxBody: MAX + 64 * 1024 },
 );

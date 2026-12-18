@@ -61,7 +61,10 @@ export type CurrencySource = "choice" | "ip" | "language" | "default";
 /** `get` is any header lookup, e.g. `(n) => headers().get(n)`. */
 export function detectCurrency(get: (name: string) => string | null | undefined, cookie: string | null | undefined, fallback: Currency = "INR"): { currency: Currency; source: CurrencySource; country: string | null } {
   if (isCurrency(cookie)) return { currency: cookie, source: "choice", country: null };
-  const ip = (get("x-vercel-ip-country") || get("cf-ipcountry") || get("x-country-code") || "").toUpperCase() || null;
+  // R1520: on Render (behind Cloudflare) only cf-ipcountry is set by the edge; a visitor can type the other two and
+  // pick a cheaper currency. They are read only where their platform sets them.
+  const edge = process.env.RENDER ? "" : get("x-vercel-ip-country") || "";
+  const ip = (edge || get("cf-ipcountry") || (process.env.RENDER ? "" : get("x-country-code")) || "").toUpperCase() || null;
   const fromIp = currencyForCountry(ip);
   if (fromIp) return { currency: fromIp, source: "ip", country: ip };
   // A known IP country without its own currency here (e.g. JP, BR) prices in dollars, the widest-accepted option.
