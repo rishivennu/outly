@@ -362,11 +362,12 @@ describe("R1511 review fixes", () => {
     expect(tx).toBeGreaterThan(0);
     expect(y.indexOf("await recordUpload(media, size)")).toBeGreaterThan(tx);
     expect(y).not.toContain("binMedia");
-    expect(y.match(/await still\(\);/g)?.length).toBe(3);
+    // R1512: a fourth before a fresh proxy round (nextRound), so a cancel stops the retry too.
+    expect(y.match(/await still\(\);/g)?.length).toBe(4);
   });
   test("yt-dlp runs in its own process group with no server secrets, and the whole tree is killed", () => {
     const y = read("lib/clipper/youtube.ts");
-    expect(y).toContain("detached: posix, env: childEnv(o.cwd)");
+    expect(y).toContain("detached: posix, env: childEnv(o.cwd, o.proxy ?? null)");
     expect(y).toContain("process.kill(-pid, sig)");
     expect(y).toContain('"taskkill", ["/T", "/F", "/PID"');
     expect(y).toContain('c.stdout.setEncoding("utf8")');
@@ -374,7 +375,7 @@ describe("R1511 review fixes", () => {
     const ce = y.slice(y.indexOf("function childEnv"), y.indexOf("function killTree"));
     expect(ce).not.toContain("...process.env");
     expect(ce).toContain("TMPDIR: home");
-    expect(y).toContain("Math.min(budget.bytes, YT_MAX_BYTES, Math.ceil(pick.bytes * HEADROOM)");
+    expect(y).toContain("Math.min(budget.bytes, YT_MAX_BYTES, Math.ceil(bytes * HEADROOM)"); // R1512: capFor(bytes), recomputed on a new pick
     expect(y).toContain("workDir = mkdtempSync");
   });
   test("the sweep ends deleted fetches and fails ones no worker started; the drain keeps the worker alive", () => {

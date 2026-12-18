@@ -23,7 +23,8 @@ import { binMedia, inLane, scrubbed } from "./render";
 import { MEM_WAIT_NOTE } from "./render-core";
 import { clipAllowance, clipLimitError, releaseClipMinutes, reserveClipMinutes } from "./allowance";
 import { serverClipsOf, type ServerClips } from "./allowance-core";
-import { YT_DAILY_MAX, parseSourceMeta, parseYouTubeUrl, type SourceMeta } from "./youtube-core";
+import { FETCH_NO_WORKER, PROXY_WORDS, REFUSED_WORDS, YT_DAILY_MAX, YT_FREE_DAYS, YT_FREE_LINKS, YT_FREE_RUNS, freeLinksLine, freeRunsLine, parseSourceMeta, parseYouTubeUrl, type SourceMeta } from "./youtube-core";
+import { entitlements } from "../billing/entitlements";
 import { uploadRoom } from "../storage/quota";
 import type { HostMode, WorkerState } from "./worker";
 
@@ -415,6 +416,7 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
  * with no video yet; the clip worker fetches and stores it (lib/clipper/youtube.ts), then the creator's tab listens to
  * it like an upload. The same video pasted again opens the job it already has (a fetch that stopped is tried again);
  * after a cancel or a delete it gets a new job. Up to YT_DAILY_MAX links a day, each one a server download.
+ * R1512: a Free account gets YT_FREE_LINKS in YT_FREE_DAYS (freeFetchGuard): each fetch is paid proxy traffic.
  */
 export async function createYouTubeJob(ownerId: string, input: { url: string; settings?: unknown; filed: SourceMeta["filed"] }, actor: Actor): Promise<{ job: JobView; created: boolean; retried?: boolean }> {
   const link = parseYouTubeUrl(input.url);
@@ -433,6 +435,7 @@ export async function createYouTubeJob(ownerId: string, input: { url: string; se
   if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let ${active === 1 ? "it" : "one"} finish or cancel ${active === 1 ? "it" : "one"} first.`, "TOO_MANY_JOBS");
   const today = await db.clipJob.count({ where: { ownerId, sourceUrl: { not: null }, createdAt: { gte: new Date(Date.now() - DAY_MS) } } });
   if (today >= YT_DAILY_MAX) throw new HttpError(429, `You've pasted ${YT_DAILY_MAX} YouTube links in the last 24 hours, the most for now. Try again tomorrow, or upload the file.`, "YT_DAILY");
+  await freeFetchGuard(ownerId, true);
   if ((await uploadRoom(ownerId)) < NO_ROOM_BYTES) throw new HttpError(413, "There's no room left for another video on your plan. Free some space or upgrade, then paste the link again.", "NO_ROOM");
   const found = await yt.oembed(link.url);
   if (!found.found) throw new HttpError(400, "That video is unavailable on YouTube: removed, or never there. Check the link.", "NO_VIDEO");
@@ -453,6 +456,38 @@ export async function createYouTubeJob(ownerId: string, input: { url: string; se
 }
 
 const DAY_MS = 24 * 3600_000;
+
+/** Fetches that stopped on our side (the proxy, no worker, YouTube refusing our address): the creator got nothing. */
+const OUR_SIDE = [PROXY_WORDS, FETCH_NO_WORKER, REFUSED_WORDS];
+
+/**
+ * R1512: the Free plan's YouTube links. A new link counts against YT_FREE_LINKS (cancelled and deleted jobs too, so
+ * delete-and-paste is no way round it; a fetch that stopped on our side does not count), and every fetch run, a
+ * retry included, against YT_FREE_RUNS, since each is another download through the paid proxy. Judged by the plan
+ * (planSlug "free"), so a paid or gifted plan saved without clip minutes is never capped.
+ */
+async function freeFetchGuard(ownerId: string, newLink: boolean): Promise<void> {
+  if ((await entitlements(ownerId)).planSlug !== "free") return;
+  const since = new Date(Date.now() - YT_FREE_DAYS * DAY_MS);
+  const over = (line: string) => new HttpError(402, line, "YT_FREE", { feature: "clips", upgrade: "/billing" });
+  if (newLink) {
+    const links = await db.clipJob.count({ where: { ownerId, sourceUrl: { not: null }, createdAt: { gte: since }, NOT: { status: "failed", error: { in: OUR_SIDE } } } });
+    if (links >= YT_FREE_LINKS) throw over(freeLinksLine());
+  }
+  // Runs through the account's own link jobs (ClipEvent is indexed by job); a job is only ever hard-deleted with the account.
+  const jobs = await db.clipJob.findMany({ where: { ownerId, sourceUrl: { not: null } }, select: { id: true }, orderBy: { createdAt: "desc" }, take: 200 });
+  if (!jobs.length) return;
+  const ids = jobs.map((x) => x.id);
+  const [runs, ours, requeued] = await Promise.all([
+    db.clipEvent.count({ where: { jobId: { in: ids }, type: "fetch", at: { gte: since } } }),
+    // A run that stopped on our side gave the creator nothing, so it is not theirs to count: the proxy, no worker,
+    // YouTube refusing us, or a worker that went away mid-fetch (a deploy, a crash; the sweep gave up on it).
+    db.clipEvent.count({ where: { jobId: { in: ids }, type: "fetch_failed", at: { gte: since }, OR: [...OUR_SIDE.map((w) => ({ data: { contains: w } })), { data: { contains: '"reason":"no heartbeat"' } }] } }),
+    // A sweep requeue (the worker went away) makes a second claim for the same paste.
+    db.clipEvent.count({ where: { jobId: { in: ids }, type: "fetch_requeued", at: { gte: since } } }),
+  ]);
+  if (runs - ours - requeued >= YT_FREE_RUNS) throw over(freeRunsLine());
+}
 /** Less room than this and no video fits: said before anything is fetched. */
 const NO_ROOM_BYTES = 10 * 1024 * 1024;
 /** A creator's own retries of one fetch in a day (each one asks YouTube again, maybe downloads again). */
@@ -508,6 +543,7 @@ export async function moveJob(ownerId: string, id: string, ev: JobEvent, actor: 
   if (refetch) {
     // R1511: a stopped fetch goes back in line with a fresh set of attempts, while a server can fetch and not too often.
     if ((await (await import("./youtube")).fetcher()) === "none") throw new HttpError(503, NO_FETCHER, "NO_FETCHER");
+    await freeFetchGuard(ownerId, false);
     const runs = await db.clipEvent.count({ where: { jobId: j.id, type: "fetch", at: { gte: new Date(Date.now() - DAY_MS) } } });
     if (runs >= FETCH_RETRIES_PER_DAY) throw new HttpError(429, `This video was tried ${runs} times today. Try again tomorrow, or download it and upload the file.`, "FETCH_RETRIES");
     // A retry puts the job back among the running ones, so the same cap as a new job applies.

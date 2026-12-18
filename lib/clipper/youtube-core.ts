@@ -17,6 +17,20 @@ export const YT_MAX_HEIGHT = 1080;
 export const YT_MIN_HEIGHT = 360;
 /** Links one account may fetch in 24 hours (each one is a server download). */
 export const YT_DAILY_MAX = 10;
+/**
+ * R1512: links an account with no clip minutes (Free) may fetch in 30 days. Each fetch goes through a residential
+ * proxy billed per GB, so the free taste is small; paid plans keep YT_DAILY_MAX.
+ */
+export const YT_FREE_LINKS = 2;
+export const YT_FREE_DAYS = 30;
+/** Fetch runs (first tries and retries) a Free account may start in YT_FREE_DAYS: a retry is another paid download. */
+export const YT_FREE_RUNS = 4;
+export const freeRunsLine = () =>
+  `Free accounts can run ${YT_FREE_RUNS} YouTube fetches every ${YT_FREE_DAYS} days, retries included, and this one has used them. Upgrade to fetch more, or upload the file instead.`;
+export const freeLinksLine = () =>
+  `Free accounts can fetch ${YT_FREE_LINKS} YouTube links every ${YT_FREE_DAYS} days, and this one has used them. Upgrade to paste more, or upload the file instead.`;
+/** R1512: fetch rounds through the proxy, each on a fresh exit address, when YouTube refuses the one we had. */
+export const YT_PROXY_ROUNDS = 3;
 /** A fetch that has not reported for this long lost its worker (deploy, crash): it goes back in line, this many times. */
 export const FETCH_STALL_MS = 3 * 60_000;
 export const FETCH_ATTEMPTS_MAX = 3;
@@ -261,13 +275,97 @@ export function fetchProgress(done: Readonly<Record<string, number>>, plan: { by
   return Math.min(0.99, Math.round((got / plan.bytes) * 1000) / 1000);
 }
 
+/* ------------------------------------------------------------------ the proxy (R1512) */
+
+export const PROXY_WORDS = "Fetching from YouTube is paused on our side right now. Download the video and upload the file instead.";
+const SESSION = "{session}";
+
+/**
+ * YTDLP_PROXY with `{session}` (anywhere, any number of times) replaced by `session`, or null when no proxy is set.
+ * Residential gateways pin one exit address to a session name in the username, and YouTube's file links only work
+ * from the address that asked for them, so the details and the download of one fetch share a session.
+ */
+export function proxyUrl(template: string | null | undefined, session: string): string | null {
+  const t = (template ?? "").trim();
+  return t ? t.split(SESSION).join(session) : null;
+}
+/** A proxy whose exit address can be changed between rounds (its URL names the session). */
+export const proxyRotates = (template: string | null | undefined) => (template ?? "").includes(SESSION);
+/** A session name per job, attempt and round: letters and digits only, so any gateway's username syntax takes it. */
+export function proxySession(jobId: string, attempt: number, round: number): string {
+  const id = jobId.replace(/[^a-z0-9]/gi, "").slice(-12).toLowerCase() || "job";
+  return `${id}a${Math.max(0, attempt | 0)}r${Math.max(0, round | 0)}`;
+}
+/**
+ * The proxy's address and login never reach a log line or a job event: `proxy` is YTDLP_PROXY as set, so every fixed
+ * piece around `{session}` goes, and the password, the login and the host each go on their own too.
+ */
+export function hideProxy(text: string, proxy: string | null | undefined): string {
+  const t = (proxy ?? "").trim();
+  if (!t) return text;
+  const parts = new Set<string>(t.split(SESSION));
+  const add = (s: string) => {
+    parts.add(s);
+    try {
+      parts.add(decodeURIComponent(s));
+    } catch {}
+  };
+  const MARK = "zzsessionzz";
+  try {
+    const u = new URL(t.split(SESSION).join(MARK));
+    if (u.password) add(u.password);
+    for (const piece of u.username.split(MARK)) if (piece) add(piece);
+    if (u.host) parts.add(u.host);
+    if (u.hostname) parts.add(u.hostname);
+  } catch {}
+  let out = text;
+  // The password always goes, however short; other pieces from 4 characters (a shorter one is too common to cut).
+  const secret = (() => {
+    try {
+      return new URL(t.split(SESSION).join(MARK)).password;
+    } catch {
+      return "";
+    }
+  })();
+  for (const p of [...parts].filter((p) => p.length >= 4 || (p && (p === secret || safeDecode(p) === safeDecode(secret)))).sort((a, b) => b.length - a.length)) out = out.split(p).join("[proxy]");
+  return out;
+}
+const safeDecode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** yt-dlp's ERROR lines only: its WARNING lines (PO token, a 403 on one format) show up on runs that work. */
+export function errorLines(stderr: string): string {
+  return stderr
+    .split(/\r?\n/)
+    .filter((l) => /^ERROR:|^\S*Error:/.test(l.trim()))
+    .join("\n");
+}
+/** The proxy itself said no (its balance ran out, its login is wrong, it is down or stalled): not YouTube's doing. */
+const PROXY_RE = /unable to connect to proxy|proxyerror|tunnel connection failed|connect tunnel failed|tunnel failed, response 40\d|http error 407|proxy authentication required/i;
+export const REFUSED_WORDS = "YouTube is refusing our server right now. Try again in a few minutes, or download the video and upload the file.";
+/**
+ * yt-dlp's errors say YouTube refused this address (a bot check, a rate limit, a file link tied to another IP), so a
+ * fresh exit address may work. Judged on the ERROR lines only, and never when the proxy itself failed.
+ */
+export function refusedHere(stderr: string): boolean {
+  const errs = errorLines(stderr);
+  if (!errs || PROXY_RE.test(errs)) return false;
+  return /not a bot|http error 429|too many requests|captcha|po token|http error 403|forbidden/i.test(errs);
+}
+
 const RULES: [RegExp, string][] = [
+  [/in your country|geo[- ]?restrict|not available from your location/i, "That video isn't available in the country our server is in. Download it and upload the file instead."],
+  [PROXY_RE, PROXY_WORDS],
   [/private video|video is private/i, INFO_WORDS.private],
   [/members[- ]only|join this channel/i, INFO_WORDS.members],
   [/confirm your age|age[- ]restricted|inappropriate for some users/i, INFO_WORDS.age],
   [/premium/i, INFO_WORDS.premium],
-  [/not a bot|http error 429|too many requests|captcha|po token/i, "YouTube is refusing our server right now. Try again in a few minutes, or download the video and upload the file."],
-  [/in your country|geo[- ]?restrict|not available from your location/i, "That video isn't available in the country our server is in. Download it and upload the file instead."],
+  [/not a bot|http error 429|too many requests|captcha|po token/i, REFUSED_WORDS],
   [/copyright/i, "That video was taken down on YouTube for copyright, so it can't be fetched."],
   [/terminated|has been removed|no longer available|video unavailable|does not exist|this video is unavailable/i, "That video is unavailable on YouTube: removed, or never there. Check the link."],
   [/premieres in|live event will begin|this live event|is_upcoming/i, INFO_WORDS.upcoming],
@@ -282,10 +380,7 @@ export const FETCH_FAILED = "We couldn't fetch that video from YouTube. Try agai
 
 /** yt-dlp's error output -> the sentence the creator sees. Unknown errors get the general line, never the raw text. */
 export function fetchProblem(stderr: string): string {
-  const errs = stderr
-    .split(/\r?\n/)
-    .filter((l) => /^ERROR:|^\S*Error:/.test(l.trim()))
-    .join("\n");
+  const errs = errorLines(stderr);
   const text = errs || stderr;
   for (const [re, words] of RULES) if (re.test(text)) return words;
   return FETCH_FAILED;

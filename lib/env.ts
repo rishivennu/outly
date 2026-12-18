@@ -69,8 +69,14 @@ const schema = z.object({
   CLIPPER_X264_CRF: z.coerce.number().int().min(16).max(32).default(24),
   /** R1511: the yt-dlp binary a YouTube link is fetched with (the Docker image puts it on PATH; unset = `yt-dlp` on PATH). */
   YTDLP_PATH: z.string().optional().default(""),
-  /** R1511: an HTTP or SOCKS proxy for yt-dlp only, for when YouTube refuses the server's own address. Unset = direct. */
+  /**
+   * R1511: an HTTP or SOCKS proxy for yt-dlp only, for when YouTube refuses the server's own address. Unset = direct.
+   * R1512: `{session}` in it (a residential gateway's sticky-session name, in the username) is filled in per fetch, so the
+   * details and the download share one exit address, and a refused address is swapped for a fresh one.
+   */
   YTDLP_PROXY: z.string().optional().default(""),
+  /** R1512: "off" hides the Clipper's YouTube link box and refuses links (uploads are untouched). Unset = on when a fetch can run. */
+  CLIPPER_YOUTUBE: z.string().optional().default("").transform((s) => s.trim().toLowerCase()),
   /** R1511: the JavaScript runtime yt-dlp solves YouTube's player with, as `node:/path` or `bun:/path`. Unset = the one running this server. */
   YTDLP_JS_RUNTIME: z.string().optional().default(""),
   /** R1508: the daily bucket reconcile (lib/storage/reconcile.ts). "report" lists files no row owns in the admin feed; "delete" also removes them (2 days old or more, re-checked first, paused when a page is mostly orphans). */

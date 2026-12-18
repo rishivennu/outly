@@ -25,13 +25,19 @@ import {
   INFO_TIMEOUT_MS,
   PROGRESS_TEMPLATE,
   YT_MAX_BYTES,
+  YT_PROXY_ROUNDS,
   budgetLine,
   fetchProblem,
   fetchProgress,
+  hideProxy,
   infoProblem,
   parseSourceMeta,
   pickFormats,
   progressLine,
+  proxyRotates,
+  proxySession,
+  proxyUrl,
+  refusedHere,
   ytFileName,
   type YtInfo,
 } from "./youtube-core";
@@ -46,6 +52,14 @@ import {
 
 const BEAT_MS = 10_000;
 const HEADROOM = 1.15;
+/**
+ * R1512: one fetch's yt-dlp runs, every proxy round included. drainFetches only starts one with DOWNLOAD_TIMEOUT_MS +
+ * 2 minutes left, so the probe, the thumbnail and the storage upload keep those 2 minutes (a worker that hit its
+ * deadline mid-upload would requeue the job and the whole download would go through the proxy again).
+ */
+const FETCH_BUDGET_MS = DOWNLOAD_TIMEOUT_MS;
+/** A new round only with this much of the budget left. */
+const ROUND_MIN_MS = 60_000;
 
 /* ------------------------------------------------------------------ the tool */
 
@@ -73,8 +87,10 @@ export async function ytdlpPath(): Promise<string | null> {
   return path;
 }
 
-/** Where a fetch can run: the worker job, this process, or nowhere (the link box then says so). */
+/** Where a fetch can run: the worker job, this process, or nowhere (the link box is then hidden). */
 export async function fetcher(): Promise<"worker" | "inline" | "none"> {
+  // R1512: off by hand, e.g. while YouTube refuses the server and no proxy is set. Uploads are untouched.
+  if (env.CLIPPER_YOUTUBE === "off") return "none";
   const w = await import("./worker");
   const mode = w.hostMode();
   if (mode === "off") return "none";
@@ -107,7 +123,6 @@ function commonArgs(): string[] {
     join(tmpdir(), "outlly-yt-dlp-cache"),
     "--js-runtimes",
     jsRuntime(),
-    ...(env.YTDLP_PROXY ? ["--proxy", env.YTDLP_PROXY] : []),
     ...(env.FFMPEG_PATH ? ["--ffmpeg-location", env.FFMPEG_PATH] : []),
   ];
 }
@@ -118,9 +133,12 @@ type Run = { code: number | null; stdout: string; stderrTail: string; timedOut: 
  * What yt-dlp (and the JavaScript runtime it starts for YouTube's player code) may see: no server secrets, its home and
  * temp inside the run's own folder (the onefile build unpacks itself there, so the cleanup takes that too).
  */
-function childEnv(home: string): NodeJS.ProcessEnv {
+function childEnv(home: string, proxy: string | null = null): NodeJS.ProcessEnv {
   const e: Record<string, string> = { HOME: home, TMPDIR: home, TEMP: home, TMP: home, USERPROFILE: home, LANG: "C.UTF-8", PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
   for (const k of ["PATH", "Path", "PATHEXT", "SystemRoot", "SYSTEMROOT", "windir", "ComSpec"]) if (process.env[k]) e[k] = process.env[k]!;
+  // R1512: the proxy goes in yt-dlp's environment (it reads these when --proxy is absent), never its argv, which any
+  // process list on the box shows.
+  if (proxy) for (const k of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy"]) e[k] = proxy;
   return e as unknown as NodeJS.ProcessEnv; // the app types NODE_ENV as required; the child needs none of it
 }
 
@@ -137,7 +155,8 @@ function killTree(pid: number | undefined, sig: NodeJS.Signals) {
 }
 
 /** One yt-dlp run with a hard timeout; stdout kept up to `maxOut` characters, stderr's last 8 KB. Lines go to `onLine`. */
-function runYtdlp(path: string, args: string[], o: { cwd: string; timeoutMs: number; signal?: AbortSignal; maxOut?: number; onLine?: (l: string) => void }): Promise<Run> {
+/** R1512: `o.proxy` is YTDLP_PROXY with this round's session filled in (proxyUrl), or null for a direct fetch. */
+function runYtdlp(path: string, args: string[], o: { cwd: string; timeoutMs: number; signal?: AbortSignal; maxOut?: number; onLine?: (l: string) => void; proxy?: string | null }): Promise<Run> {
   return new Promise((resolve) => {
     let stdout = "";
     let tail = "";
@@ -146,7 +165,7 @@ function runYtdlp(path: string, args: string[], o: { cwd: string; timeoutMs: num
     let aborted = false;
     const max = o.maxOut ?? 0;
     const posix = process.platform !== "win32";
-    const c = spawn(path, args, { cwd: o.cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: posix, env: childEnv(o.cwd) });
+    const c = spawn(path, args, { cwd: o.cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: posix, env: childEnv(o.cwd, o.proxy ?? null) });
     // Whole characters only: a title in Hindi or Telugu split across two chunks stays whole.
     c.stdout.setEncoding("utf8");
     c.stderr.setEncoding("utf8");
@@ -283,45 +302,78 @@ export async function fetchNow(jobId: string): Promise<FetchResult> {
     const path = await ytdlpPath();
     if (!path) throw new FetchFail("This server cannot fetch from YouTube right now. Download the video and upload the file instead.", "yt-dlp missing");
 
-    // 1. What the video is.
-    const info = await runYtdlp(path, [...commonArgs(), "-J", "--", j.sourceUrl], { cwd: work, timeoutMs: INFO_TIMEOUT_MS, signal: ac.signal, maxOut: 48 * 1024 * 1024 });
-    if (info.aborted) throw new FetchFail("stopped", "aborted");
-    if (info.timedOut) throw new FetchFail("YouTube took too long to answer. Try again in a few minutes.", info.stderrTail);
-    if (info.code !== 0) throw new FetchFail(fetchProblem(info.stderrTail), info.stderrTail);
-    let data: YtInfo;
-    try {
-      data = JSON.parse(info.stdout) as YtInfo;
-    } catch {
-      throw new FetchFail(FETCH_FAILED, "info json unreadable");
-    }
+    // 1. What the video is. R1512: through a proxy whose URL names a session, a refusal (bot check, rate limit, a file
+    // link tied to another address) moves the fetch to a fresh exit address, up to YT_PROXY_ROUNDS in all.
+    const src = j.sourceUrl;
+    const rotates = proxyRotates(env.YTDLP_PROXY);
+    let round = 0;
+    const via = () => proxyUrl(env.YTDLP_PROXY, proxySession(j.id, attempt, round));
+    // One clock for the whole fetch, every round included, inside what drainFetches keeps in hand for one (a worker
+    // that hits its deadline mid-fetch would start over in a new folder and pay for the bytes again).
+    const until = started + FETCH_BUDGET_MS;
+    const left = () => until - Date.now();
+    /** A fresh exit address, when the proxy rotates, rounds remain, there is time for one, and this address was refused or stalled. */
+    const nextRound = async (stderr: string, stalled = false) => {
+      if (!rotates || round + 1 >= YT_PROXY_ROUNDS || left() < ROUND_MIN_MS || !(stalled || refusedHere(stderr))) return false;
+      round++;
+      console.info(`[clip-fetch] ${j.id} ${stalled ? "stalled" : "refused"} on one address, trying another (round ${round + 1} of ${YT_PROXY_ROUNDS})`);
+      await still();
+      return true;
+    };
+    const readInfo = async (): Promise<{ raw: string; data: YtInfo }> => {
+      for (;;) {
+        const info = await runYtdlp(path, [...commonArgs(), "-J", "--", src], { cwd: work, timeoutMs: Math.max(5_000, Math.min(INFO_TIMEOUT_MS, left())), signal: ac.signal, maxOut: 48 * 1024 * 1024, proxy: via() });
+        if (info.aborted) throw new FetchFail("stopped", "aborted");
+        if (info.timedOut) {
+          if (await nextRound(info.stderrTail, true)) continue;
+          throw new FetchFail("YouTube took too long to answer. Try again in a few minutes.", info.stderrTail);
+        }
+        if (info.code !== 0) {
+          if (await nextRound(info.stderrTail)) continue;
+          throw new FetchFail(fetchProblem(info.stderrTail), info.stderrTail);
+        }
+        try {
+          return { raw: info.stdout, data: JSON.parse(info.stdout) as YtInfo };
+        } catch {
+          throw new FetchFail(FETCH_FAILED, "info json unreadable");
+        }
+      }
+    };
+    const first = await readInfo();
+    const data = first.data;
     const bad = infoProblem(data);
     if (bad) throw new FetchFail(bad, "info");
     const duration = data.duration!;
 
     // 2. Which files, inside the room this account has.
     const budget = await budgetFor(ownerId);
-    const pick = pickFormats(data.formats, duration, budget.bytes);
-    if (!pick.ok) throw new FetchFail(pick.error || budgetLine(pick.needBytes, budget), `budget ${budget.why} ${budget.bytes}`);
+    const firstPick = pickFormats(data.formats, duration, budget.bytes);
+    if (!firstPick.ok) throw new FetchFail(firstPick.error || budgetLine(firstPick.needBytes, budget), `budget ${budget.why} ${budget.bytes}`);
+    let pick = firstPick;
     const title = (typeof data.title === "string" && data.title.trim()) || meta?.title || null;
-    await db.clipJob.updateMany({
-      where: mine,
-      data: { durationSec: duration, sourceMeta: JSON.stringify({ ...(meta ?? { provider: "youtube", videoId: data.id, filed: { uploadedById: null, workspaceKey: null } }), title, channel: data.channel ?? data.uploader ?? meta?.channel ?? null, height: pick.height, bytes: pick.bytes }) },
-    });
+    const saveMeta = (p: { height: number; bytes: number }) =>
+      db.clipJob.updateMany({
+        where: mine,
+        data: { durationSec: duration, sourceMeta: JSON.stringify({ ...(meta ?? { provider: "youtube", videoId: data.id, filed: { uploadedById: null, workspaceKey: null } }), title, channel: data.channel ?? data.uploader ?? meta?.channel ?? null, height: p.height, bytes: p.bytes }) },
+      });
+    await saveMeta(pick);
 
     // 3. The download. The JSON from step 1 is reused, so YouTube is asked once.
     const infoPath = join(work, "info.json");
-    writeFileSync(infoPath, info.stdout);
-    info.stdout = "";
+    writeFileSync(infoPath, first.raw);
+    first.raw = "";
     const done: Record<string, number> = {};
     // Never past the room the account has or what the tab can read back (YT_MAX_BYTES), whatever the headroom says.
-    const cap = Math.min(budget.bytes, YT_MAX_BYTES, Math.ceil(pick.bytes * HEADROOM) + 8 * 1024 * 1024);
-    const dl = await runYtdlp(
+    const capFor = (bytes: number) => Math.min(budget.bytes, YT_MAX_BYTES, Math.ceil(bytes * HEADROOM) + 8 * 1024 * 1024);
+    let cap = capFor(pick.bytes);
+    const download = () => runYtdlp(
       path,
       [...commonArgs(), "--load-info-json", infoPath, "-f", pick.formatSpec, "--merge-output-format", "mp4", "--remux-video", "mp4", "-o", join(work, "source.%(ext)s"), "--newline", "--progress-template", PROGRESS_TEMPLATE, "--no-mtime", "--no-write-thumbnail", "--concurrent-fragments", "1", "--max-filesize", String(cap)],
       {
         cwd: work,
-        timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        timeoutMs: Math.max(5_000, left()),
         signal: ac.signal,
+        proxy: via(),
         onLine: (l) => {
           const p = progressLine(l);
           if (!p) return;
@@ -332,6 +384,29 @@ export async function fetchNow(jobId: string): Promise<FetchResult> {
         },
       },
     );
+    let dl = await download();
+    // R1512: refused mid-download (the exit address went offline, or a link was tied to the old one): fresh details from
+    // a new address, then the same files; yt-dlp carries on from the bytes it already has, so they are not paid twice.
+    // A new address can list other formats: the same files when they are still offered (the bytes on disk count),
+    // else a fresh pick inside the same room.
+    while (!dl.aborted && dl.code !== 0 && (await nextRound(dl.stderrTail, dl.timedOut))) {
+      const again = await readInfo();
+      const offered = new Set((again.data.formats ?? []).map((f) => f?.format_id));
+      if (!pick.ids.every((id) => offered.has(id))) {
+        const p = pickFormats(again.data.formats, duration, budget.bytes);
+        if (!p.ok) throw new FetchFail(FETCH_FAILED, `formats changed on round ${round + 1}: ${pick.ids.join("+")} gone, no new pick`);
+        console.info(`[clip-fetch] ${j.id} formats changed on a new address: ${pick.ids.join("+")} -> ${p.ids.join("+")}`);
+        // The dropped formats' partial files go, so the disk never holds more than the new cap.
+        const gone = pick.ids.filter((id) => !p.ids.includes(id));
+        for (const f of readdirSync(work)) if (gone.some((id) => f.startsWith(`source.f${id}.`))) rmSync(join(work, f), { force: true });
+        pick = p;
+        await saveMeta(p);
+        cap = capFor(p.bytes);
+        for (const k of Object.keys(done)) delete done[k];
+      }
+      writeFileSync(infoPath, again.raw);
+      dl = await download();
+    }
     if (dl.aborted) {
       const left = await db.clipJob.findUnique({ where: { id: j.id }, select: { status: true, stage: true, deletedAt: true, fetchAttempts: true } });
       if (!left || left.status !== "running" || left.stage !== "fetch" || left.deletedAt || left.fetchAttempts !== attempt) throw new FetchFail("stopped", "aborted");
@@ -391,8 +466,10 @@ export async function fetchNow(jobId: string): Promise<FetchResult> {
     made = null;
     // Counted against the monthly upload allowance once the job has the file, like a finished upload (keyed by the media id).
     await recordUpload(media, size).catch((e) => console.error("[clip-fetch] ledger", j.id, scrubTail(String((e as Error)?.message ?? e))));
-    await jobEvent(j.id, ownerId, "fetched", { mediaId: media.id, bytes: size, height: pick.height, formats: pick.ids, seconds: Math.round((Date.now() - started) / 1000) });
-    console.info(`[clip-fetch] ${j.id} fetched ${Math.round(size / 1048576)} MB at ${pick.height}p in ${Math.round((Date.now() - started) / 1000)} s`);
+    const proxied = !!env.YTDLP_PROXY;
+    await jobEvent(j.id, ownerId, "fetched", { mediaId: media.id, bytes: size, height: pick.height, formats: pick.ids, seconds: Math.round((Date.now() - started) / 1000), proxy: proxied, rounds: round + 1 });
+    // R1512: one line per fetch with its size and route, so the proxy's bill can be read off the logs.
+    console.info(`[clip-fetch] ${j.id} fetched ${Math.round(size / 1048576)} MB at ${pick.height}p in ${Math.round((Date.now() - started) / 1000)} s, ${proxied ? `via the proxy (${round + 1} ${round ? "addresses" : "address"})` : "direct"}`);
     return { ok: true, mediaId: media.id };
   } catch (e) {
     const fail = e instanceof FetchFail ? e : new FetchFail(/enospc|no space/i.test(String((e as Error)?.message)) ? "The server ran out of disk space while fetching. Try again in a few minutes." : FETCH_FAILED, String((e as Error)?.stack ?? e));
@@ -404,10 +481,11 @@ export async function fetchNow(jobId: string): Promise<FetchResult> {
       for (const k of made.keys) await storage.remove(k).catch(() => {});
     }
     if (fail.reason === "stopped") return { ok: false, reason: "stopped", gone: true };
-    console.warn(`[clip-fetch] ${j.id} failed: ${fail.reason}`, scrubTail(fail.detail.slice(-1500)));
+    const detail = scrubTail(hideProxy(fail.detail, env.YTDLP_PROXY).slice(-1500));
+    console.warn(`[clip-fetch] ${j.id} failed: ${fail.reason}`, detail);
     const n = await db.clipJob.updateMany({ where: mine, data: { status: "failed", error: fail.reason.slice(0, 300), progress: 0 } }).catch(() => ({ count: 0 }));
     if (!n.count) return { ok: false, reason: fail.reason, gone: true };
-    await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail: scrubTail(fail.detail.slice(-1500)) });
+    await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail });
     return { ok: false, reason: fail.reason };
   } finally {
     clearInterval(timer);

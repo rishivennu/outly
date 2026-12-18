@@ -256,6 +256,25 @@ a failed delete becomes a StorageCleanup row (purpose `orphan`) that `runCleanup
 orphans pauses deleting (the database may not own the bucket). Covers, support photos, partner files, profile cards,
 backups and `sample/` are never listed.
 
+## YouTube links (R1511, R1512)
+
+A pasted link makes a job at stage `fetch`; the clip worker runs yt-dlp (`lib/clipper/youtube.ts`), stores the file as
+the owner's Media and queues the job at `transcribe`. YouTube refuses most data-center addresses ("Sign in to confirm
+you're not a bot", HTTP 429), so in production the fetch needs a residential proxy:
+
+- `YTDLP_PROXY`: for yt-dlp only, e.g. `http://LOGIN{session}:PASSWORD@GATEWAY:PORT`. `{session}` (wherever the
+  gateway wants its sticky-session name) is filled in per job, attempt and round. YouTube's file links only work from
+  the address that asked for them, so the details and the download of one fetch share a session; a refusal moves to a
+  fresh session, up to `YT_PROXY_ROUNDS` (3) in all, and a download picks up from the bytes it already has. A proxy
+  that says no itself (402/407, unreachable) is "paused on our side", never retried. The URL never reaches a log or
+  a job event (`hideProxy`).
+- `CLIPPER_YOUTUBE=off`: hides the link box and refuses links (503 `NO_FETCHER`), e.g. while no proxy is set.
+- Cost: traffic is billed per GB, so the pick stays at 1080p H.264 at most (plays everywhere, enough for a 9:16 crop)
+  and every check that can refuse a video (length, live, private, room) runs on the details, before any download.
+  Free accounts (no clip minutes) get `YT_FREE_LINKS` (2) links in 30 days, cancelled and deleted jobs included; paid
+  plans get `YT_DAILY_MAX` (10) a day. Each fetch logs one line with its size and route
+  (`[clip-fetch] <job> fetched N MB at 1080p in S s, via the proxy (1 address)`), which is the bill to watch.
+
 ## Honesty
 
 Candidates are never shown without a reason; the detector is named (`ai` or `rules`); the personal weight only
