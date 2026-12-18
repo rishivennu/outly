@@ -87,7 +87,7 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
 
   // R1505: with the floating dock the pane ends above it (dock 72px at max(16px, safe area) + 8px air), so the reply box is never under it.
   return (
-    <div className="flex flex-col gap-3 px-[var(--frame-gutter)] pt-3 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5 lg:[body:has([data-nav=dock])_&]:h-[calc(100dvh-var(--dtop-h,0px)-max(16px,var(--sa-b))-80px)] lg:[body:has([data-nav=dock])_&]:pb-3">
+    <div className="page-frame flex flex-col gap-3 pt-3 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:pb-5 lg:pt-5 lg:[body:has([data-nav=dock])_&]:h-[calc(100dvh-var(--dtop-h,0px)-max(16px,var(--sa-b))-80px)] lg:[body:has([data-nav=dock])_&]:pb-3">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="font-display st-title font-bold leading-none tracking-[-0.02em]">Inbox</h1>
         <p className="min-w-0 truncate pt-1 text-[13px] text-muted-foreground" aria-live="polite">

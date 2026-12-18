@@ -3653,8 +3653,10 @@ html[data-contrast="more"] .mtop[data-lifted] { box-shadow: 0 1px 0 hsl(var(--bo
 @media (hover: hover) { .mtop-btn:hover { background-color: hsl(var(--foreground) / 0.06); color: hsl(var(--foreground)); } }
 .mtop-btn[aria-expanded="true"] { background-color: hsl(var(--foreground) / 0.08); color: hsl(var(--foreground)); }
 .mtop-btn svg { width: 20px; height: 20px; stroke-width: 1.85; }
-/* Unread badge: sits on the bell's shoulder with a ring of page colour, so the two never merge. */
-.mtop-btn > span[aria-hidden="true"] { top: 5px; right: 3px; height: 17px; min-width: 17px; font-size: 10px; box-shadow: 0 0 0 2px hsl(var(--background)); }
+/* Unread badge: sits on the bell's shoulder with a ring of page colour, so the two never merge. R1525: only the badge
+   (the positioned span), not the bell's own aria-hidden wrapper (BellShake), which drew that ring as a dark square
+   once the bar turned to glass, and took the badge's 17px height. */
+.mtop-btn > span.absolute[aria-hidden="true"] { top: 5px; right: 3px; height: 17px; min-width: 17px; font-size: 10px; box-shadow: 0 0 0 2px hsl(var(--background)); }
 /* 1105: the bar settles in once (350ms) and the section title cross-fades as you move (250ms). */
 @media (prefers-reduced-motion: no-preference) {
   .mtop-row { animation: mtop-in .35s var(--ease-liquid) backwards; }
@@ -4017,6 +4019,25 @@ html.dark[data-lg] .rail.lg-glass[data-lg-ready] { -webkit-backdrop-filter: blur
   html.dark .rail, html.dark[data-lg] .rail.lg-glass[data-lg-ready] { background: hsl(var(--glass-solid)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 html.dark[data-contrast="more"] .rail, html.dark[data-contrast="more"][data-lg] .rail.lg-glass[data-lg-ready] { --rail-bg: hsl(var(--card)); background: hsl(var(--card)); box-shadow: inset 0 0 0 1px hsl(var(--border)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* R1525: dark, the phone top bar wears the rail's glass (R1524) once the page scrolls under it: the page reads through
+   a see-through tint over a blur, with a hairline under it, instead of a solid band of page colour. The R1284 fade
+   under the bar goes (it faded from a solid colour, so under glass it was a dark band). In the installed app the
+   status strip (.sa-band) is the same pane: hidden while the bar is down (the bar's own top padding already covers
+   the clock, so two panes never stack into a darker strip), the same glass once the bar folds away. The Android
+   app wrapper (data-app) has its own bar and keeps its strip. Light is unchanged. */
+html.dark .mtop[data-lifted] { background-color: hsl(var(--glass-solid)); box-shadow: inset 0 -1px 0 hsl(var(--glass-border)); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html.dark .mtop[data-lifted] { background-color: hsl(var(--glass-bg)); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5); backdrop-filter: blur(var(--glass-blur)) saturate(1.5); }
+  html.dark:not([data-app]):has(.mtop) .sa-band { background: hsl(var(--glass-bg)); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5); backdrop-filter: blur(var(--glass-blur)) saturate(1.5); }
+}
+html.dark .mtop::after { display: none; }
+html.dark:not([data-app]):has(.mtop:not([data-folded])) .sa-band { visibility: hidden; }
+@media (prefers-reduced-transparency: reduce) {
+  html.dark .mtop[data-lifted] { background-color: hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  html.dark:not([data-app]):has(.mtop) .sa-band { background: hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+html.dark[data-contrast="more"] .mtop[data-lifted] { background-color: hsl(var(--background)); box-shadow: 0 1px 0 hsl(var(--border)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.dark[data-contrast="more"]:not([data-app]):has(.mtop) .sa-band { background: hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 html[data-rail="open"] .rail { width: 240px; border-radius: 32px; }
 .rail-top, .rail-bottom { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
 .rail-bottom { position: relative; padding-top: 16px; }

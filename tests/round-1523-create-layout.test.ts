@@ -40,7 +40,7 @@ describe("R1523 Create phone layout", () => {
   });
   test("the editor and the top bar sit on the studio gutter", () => {
     expect(ws).toContain("px-[var(--frame-gutter)] pb-4 pt-2");
-    expect(ws).toContain("motion-reduce:transition-none sm:pt-3 lg:px-8 lg:pb-16 lg:pt-5"); // no sm:px-6: tablets keep the gutter too
+    expect(ws).toContain("motion-reduce:transition-none sm:pt-3 lg:pb-16 lg:pt-5"); // no sm:px-6 / lg:px-8 (R1525): the gutter at every width
     expect(nav).toContain("pl-[calc(var(--frame-gutter)-4px)] pr-[calc(var(--frame-gutter)-12px)]");
     expect(nav).not.toContain("pl-3 pr-1.5 min-[400px]:pl-4 min-[400px]:pr-2.5");
   });
@@ -70,7 +70,7 @@ describe("R1523 Create phone layout", () => {
 
 describe("R1523 one gutter, one tab highlight", () => {
   test("Inbox comments and messages use the studio gutter on phones and tablets", () => {
-    expect(inbox).toContain('<div className="flex flex-col gap-3 px-[var(--frame-gutter)] pt-3 lg:h-');
+    expect(inbox).toContain('<div className="page-frame flex flex-col gap-3 pt-3 lg:h-'); // R1525: the frame itself
     for (const f of [inbox, msgs]) {
       expect(f).toContain('<div className="-mx-[var(--frame-gutter)] min-h-0 flex-1 lg:mx-0 lg:grid');
       expect(f).toContain('<div className="px-[var(--frame-gutter)] pb-2 lg:px-3 lg:pt-3">');

@@ -43,7 +43,8 @@ describe("R1284 header surface", () => {
     expect(css).toContain(".mtop[data-lifted] { background-color: hsl(var(--background)); }");
     expect(css).toContain(".admin-top[data-lifted] { background-color: hsl(var(--background)); }");
     expect(rule(".mtop")).not.toContain("box-shadow");
-    expect(css).not.toMatch(/\.mtop\[data-lifted\] \{[^}]*backdrop-filter/);
+    // R1525: dark frosts it again on purpose (the rail's glass); the base rule and light stay the page colour
+    expect(css).not.toMatch(/(?<!html\.dark )\.mtop\[data-lifted\] \{[^}]*backdrop-filter: blur/);
     expect(css).not.toContain("box-shadow: 0 0.5px 0 hsl(var(--border));");
     expect(css).toContain('html[data-contrast="more"] .mtop[data-lifted] { box-shadow: 0 1px 0 hsl(var(--border)); }');
   });
@@ -85,7 +86,7 @@ describe("R1284 bare header buttons", () => {
     expect(bell).toContain('{unread > 0 && <span className="absolute right-[5px] top-[5px] grid h-[17px] min-w-[17px] place-items-center rounded-full bg-lime');
     expect(bell).toContain('aria-label={unread ? `Notifications, ${unread} new` : "Notifications"}');
     expect(notices).toContain('{unread > 9 ? "9+" : unread}');
-    expect(css).toContain('.mtop-btn > span[aria-hidden="true"] { top: 5px; right: 3px; height: 17px; min-width: 17px; font-size: 10px; box-shadow: 0 0 0 2px hsl(var(--background)); }');
+    expect(css).toContain('.mtop-btn > span.absolute[aria-hidden="true"] { top: 5px; right: 3px; height: 17px; min-width: 17px; font-size: 10px; box-shadow: 0 0 0 2px hsl(var(--background)); }');
   });
 });
 

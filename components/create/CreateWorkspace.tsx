@@ -1798,11 +1798,12 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     <div className="relative flex gap-0 lg:min-h-dvh">
       <Glow />
       <div className="relative min-w-0 flex-1" inert={sheet || undefined}>
-        {/* The editor is the one studio surface off the page frame on purpose (1104), with its own tighter gutter.
+        {/* The editor is the one studio surface off the page frame on purpose (1104): Pip sits beside its column.
+            R1525: it uses the studio gutter at every width, so its left edge matches the framed pages beside the rail.
             1170: one column for every step, about 900 to 1100px beside Pip and wider when Pip folds; the four steps
             sit at its top, aligned with the heading, the card and the action bar.
             R1484: Step 1 keeps that column; Your Story, Everywhere and Launch are bento grids and take the room there is. */}
-        <div className={cn("mx-auto flex w-full flex-col px-[var(--frame-gutter)] pb-4 pt-2 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:pt-3 lg:px-8 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
+        <div className={cn("mx-auto flex w-full flex-col px-[var(--frame-gutter)] pb-4 pt-2 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:pt-3 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
           {/* R1523: on a phone, Step 1's Start over sits at the end of the step row instead of a row of its own. */}
           <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} phoneTrailing={stepOne ? startOverBtn(true) : undefined} className="mb-3 md:mb-4 lg:mb-5" />
           {recOffer && (
