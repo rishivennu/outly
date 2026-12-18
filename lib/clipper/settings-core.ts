@@ -35,7 +35,13 @@ export const JOB_STATUSES = ["queued", "running", "ready", "failed", "cancelled"
 export type JobStatus = (typeof JOB_STATUSES)[number];
 /** R1361: `render` sits between detect and review while the server renders the top moments. */
 export const STAGES = ["transcribe", "detect", "render", "review", "done"] as const;
-export type Stage = (typeof STAGES)[number];
+/**
+ * R1511: a job made from a YouTube link waits at "fetch" (no video yet) while the clip worker fetches and stores the
+ * video, then moves to transcribe like an upload. It is not on the bar (its own progress is the fetch's), and no
+ * browser may start it.
+ */
+export const FETCH_STAGE = "fetch" as const;
+export type Stage = (typeof STAGES)[number] | typeof FETCH_STAGE;
 export const EXECUTORS = ["browser", "worker"] as const;
 export type Executor = (typeof EXECUTORS)[number];
 export const CANDIDATE_STATUSES = ["suggested", "approved", "rejected"] as const;
@@ -46,7 +52,7 @@ export type RenderStatus = (typeof RENDER_STATUSES)[number];
 export const RENDER_PHASES = ["queued", "analysing", "rendering", "uploading"] as const;
 export type RenderPhase = (typeof RENDER_PHASES)[number];
 /** R1361: what the job screen calls the step a job is in (JobView.phase). */
-export const JOB_PHASES = ["uploading", "analysing", "transcribing", "detecting", "ranking", "rendering", "uploading_clips", "ready", "failed", "cancelled"] as const;
+export const JOB_PHASES = ["fetching", "uploading", "analysing", "transcribing", "detecting", "ranking", "rendering", "uploading_clips", "ready", "failed", "cancelled"] as const;
 export type JobPhase = (typeof JOB_PHASES)[number];
 /** R1361: a server-rendering clip with no heartbeat this long is presumed dead (deploy, crash) and is re-queued. */
 export const RENDER_STALL_MS = 3 * 60_000;
@@ -190,6 +196,8 @@ export function nextState(cur: { status: string; stage: string }, event: JobEven
   const status = cur.status as JobStatus;
   const stage = cur.stage as Stage;
   if (status === "cancelled") return null;
+  // R1511: only the fetch moves a job out of "fetch"; the tab neither starts nor reports on it.
+  if (stage === FETCH_STAGE && event !== "fail" && event !== "retry" && event !== "cancel") return null;
   switch (event) {
     case "start":
       // A second "start" on a running job is a no-op (same state); moveJob leaves progress and error alone for it.
@@ -223,7 +231,8 @@ export const isStalled = (j: { status: string; heartbeatAt: Date | string | null
 
 /** Overall progress 0..1 across the stages, for one bar. */
 export function overallProgress(stage: string, progress: number): number {
-  const i = Math.max(0, STAGES.indexOf(stage as Stage));
+  if (stage === FETCH_STAGE) return 0;
+  const i = Math.max(0, STAGES.indexOf(stage as (typeof STAGES)[number]));
   const weights = [0.7, 0.1, 0.15, 0.05, 0];
   const before = weights.slice(0, i).reduce((a, b) => a + b, 0);
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
@@ -231,9 +240,10 @@ export function overallProgress(stage: string, progress: number): number {
 }
 
 /** What the screen says for a job's state. */
-export function stageWords(j: { status: string; stage: string; error?: string | null }): string {
+export function stageWords(j: { status: string; stage: string; error?: string | null; progress?: number }): string {
   if (j.status === "cancelled") return "Cancelled";
   if (j.status === "failed") return j.error ? `Stopped: ${j.error}` : "Stopped";
+  if (j.stage === FETCH_STAGE) return j.status === "queued" ? "Waiting for the server to fetch the video" : (j.progress ?? 0) > 0 ? "Fetching the video from YouTube" : "Asking YouTube for the video";
   if (j.status === "queued") return "Waiting to start";
   if (j.status === "ready") return j.stage === "done" ? "Clips reviewed" : "Moments found, ready to review";
   return j.stage === "transcribe" ? "Listening to the video" : j.stage === "detect" ? "Finding the moments" : j.stage === "render" ? "Making the clips" : "Working";
@@ -253,6 +263,7 @@ export function phaseOf(j: { status: string; stage: string; progress?: number },
   if (j.status === "cancelled") return "cancelled";
   if (j.status === "failed") return "failed";
   if (j.status === "ready") return "ready";
+  if (j.stage === FETCH_STAGE) return "fetching";
   if (sourceUploading) return "uploading";
   if (j.status === "queued") return "analysing";
   if (j.stage === "transcribe") return "transcribing";

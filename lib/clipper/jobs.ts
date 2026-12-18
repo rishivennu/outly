@@ -13,7 +13,7 @@ import { modelStates } from "../intelligence/model/predict";
 import { fitMoment, fromHighlights, momentPrompt, momentWindows, nextMoment, parseMoments, rankCandidates, sweetSpot, textOf, widen, type PersonalHints, type ScoredCandidate } from "./candidates-core";
 import { draftCopy } from "./copy-core";
 import { DEFAULT_REFRAME, parseReframe, reframeOf, type ReframePlan } from "./reframe-core";
-import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, MAX_SOURCE_SEC, ASPECTS, aspectOf, isActive, nextState, parseSettings, phaseOf, settingsOf, sourceProblem, subtitleOf, type Aspect, type ClipCounts, type ClipSettings, type Executor, type JobEvent, type JobPhase, type RenderPhase, type SubtitlePlan } from "./settings-core";
+import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, FETCH_STAGE, MAX_SOURCE_SEC, ASPECTS, aspectOf, isActive, nextState, parseSettings, phaseOf, settingsOf, sourceProblem, subtitleOf, type Aspect, type ClipCounts, type ClipSettings, type Executor, type JobEvent, type JobPhase, type RenderPhase, type SubtitlePlan } from "./settings-core";
 import { cuesWithin } from "./executor-core";
 import { renderer } from "./tools";
 import { enqueue } from "../queue";
@@ -23,6 +23,8 @@ import { binMedia, inLane, scrubbed } from "./render";
 import { MEM_WAIT_NOTE } from "./render-core";
 import { clipAllowance, clipLimitError, releaseClipMinutes, reserveClipMinutes } from "./allowance";
 import { serverClipsOf, type ServerClips } from "./allowance-core";
+import { YT_DAILY_MAX, parseSourceMeta, parseYouTubeUrl, type SourceMeta } from "./youtube-core";
+import { uploadRoom } from "../storage/quota";
 import type { HostMode, WorkerState } from "./worker";
 
 /**
@@ -76,6 +78,8 @@ export interface JobView {
   counts: ClipCounts;
   /** R1509: the source video's file name and thumbnail, for Your videos; null once the file is gone or out of reach. */
   source?: { filename: string; thumbnailUrl: string | null } | null;
+  /** R1511: the YouTube video this job was made from (null = an upload). The job waits at stage "fetch" until it is stored. */
+  youtube?: { url: string; videoId: string; title: string | null; channel: string | null } | null;
 }
 
 export type RenderHost = { mode: HostMode; worker: WorkerState };
@@ -187,7 +191,19 @@ const jobView = (j: JobRow, x: JobExtra): JobView => ({
   renderHost: x.renderHost,
   counts: (({ uploading: _u, ...c }) => ({ candidates: j._count?.candidates ?? 0, ...c }))({ ...NO_CLIPS, ...x.counts }),
   source: x.source ?? null,
+  youtube: youtubeOf(j),
 });
+
+function youtubeOf(j: Pick<ClipJob, "sourceUrl" | "sourceMeta">): JobView["youtube"] {
+  const m = j.sourceUrl ? parseSourceMeta(j.sourceMeta) : null;
+  return m ? { url: j.sourceUrl!, videoId: m.videoId, title: m.title, channel: m.channel } : null;
+}
+
+/** R1511: before the video is stored, the list shows the YouTube title and YouTube's own public thumbnail. */
+function linkSource(j: Pick<ClipJob, "mediaId" | "sourceUrl" | "sourceMeta">): JobView["source"] {
+  const m = !j.mediaId && j.sourceUrl ? parseSourceMeta(j.sourceMeta) : null;
+  return m ? { filename: m.title || "YouTube video", thumbnailUrl: `https://i.ytimg.com/vi/${m.videoId}/mqdefault.jpg` } : null;
+}
 
 /** Job views with their clips counted from real rows (one groupBy for every job in the list), the renderer and one allowance read. */
 async function viewJobs(ownerId: string, rows: JobRow[]): Promise<JobView[]> {
@@ -217,7 +233,7 @@ async function viewJobs(ownerId: string, rows: JobRow[]): Promise<JobView[]> {
     counts.set(g.jobId, c);
   }
   return rows.map((j) =>
-    jobView(j, { renderer: r, serverClips: serverClipsOf(allowance, { rendererOn: r === "server", job: j }), renderHost, sourceUploading: !!j.mediaId && up.has(j.mediaId), counts: counts.get(j.id) ?? { ...NO_CLIPS }, source: (j.mediaId && sources.get(j.mediaId)) || null }),
+    jobView(j, { renderer: r, serverClips: serverClipsOf(allowance, { rendererOn: r === "server", job: j }), renderHost, sourceUploading: !!j.mediaId && up.has(j.mediaId), counts: counts.get(j.id) ?? { ...NO_CLIPS }, source: (j.mediaId && sources.get(j.mediaId)) || linkSource(j) }),
   );
 }
 const viewJob = async (ownerId: string, j: JobRow) => (await viewJobs(ownerId, [j]))[0];
@@ -379,7 +395,7 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
   const problem = sourceProblem(media);
   if (problem) throw new HttpError(400, problem, "BAD_SOURCE");
   const active = await db.clipJob.count({ where: { ownerId, status: { in: ["queued", "running"] } } });
-  if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let it finish or cancel it first.`, "TOO_MANY_JOBS");
+  if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let ${active === 1 ? "it" : "one"} finish or cancel ${active === 1 ? "it" : "one"} first.`, "TOO_MANY_JOBS");
   const settings = settingsOf(input.settings);
   try {
     const job = await db.clipJob.create({ data: { ownerId, mediaId: media.id, clientKey, settings: json(settings), executor: input.executor ?? "browser", durationSec: media.duration ?? null, language: settings.language || null }, include: COUNT });
@@ -392,6 +408,56 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
     return { job: await viewJob(ownerId, same), created: false };
   }
 }
+
+/**
+ * R1511: a job from a YouTube link. The link is read here (watch, youtu.be, shorts, live, embed, mobile), YouTube's
+ * oEmbed says in about 200 ms whether the video exists and what it is called, and the job is made at stage "fetch"
+ * with no video yet; the clip worker fetches and stores it (lib/clipper/youtube.ts), then the creator's tab listens to
+ * it like an upload. The same video pasted again opens the job it already has (a fetch that stopped is tried again);
+ * after a cancel or a delete it gets a new job. Up to YT_DAILY_MAX links a day, each one a server download.
+ */
+export async function createYouTubeJob(ownerId: string, input: { url: string; settings?: unknown; filed: SourceMeta["filed"] }, actor: Actor): Promise<{ job: JobView; created: boolean; retried?: boolean }> {
+  const link = parseYouTubeUrl(input.url);
+  if (!link.ok) throw new HttpError(400, link.error, "BAD_LINK");
+  const yt = await import("./youtube");
+  if ((await yt.fetcher()) === "none") throw new HttpError(503, NO_FETCHER, "NO_FETCHER");
+  const clientKey = `yt:${link.id}`;
+  const same = await db.clipJob.findUnique({ where: { ownerId_clientKey: { ownerId, clientKey } }, include: COUNT });
+  if (same && !same.deletedAt && same.status !== "cancelled") {
+    if (same.status === "failed" && same.stage === FETCH_STAGE) return { job: await moveJob(ownerId, same.id, "retry", actor), created: false, retried: true };
+    return { job: await viewJob(ownerId, same), created: false };
+  }
+  // A cancelled or deleted job keeps its history and its clips; the key moves off it, so this paste makes a new job.
+  if (same) await db.clipJob.updateMany({ where: { id: same.id, ownerId, clientKey }, data: { clientKey: `${clientKey}:${same.id}` } });
+  const active = await db.clipJob.count({ where: { ownerId, status: { in: ["queued", "running"] } } });
+  if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let ${active === 1 ? "it" : "one"} finish or cancel ${active === 1 ? "it" : "one"} first.`, "TOO_MANY_JOBS");
+  const today = await db.clipJob.count({ where: { ownerId, sourceUrl: { not: null }, createdAt: { gte: new Date(Date.now() - DAY_MS) } } });
+  if (today >= YT_DAILY_MAX) throw new HttpError(429, `You've pasted ${YT_DAILY_MAX} YouTube links in the last 24 hours, the most for now. Try again tomorrow, or upload the file.`, "YT_DAILY");
+  if ((await uploadRoom(ownerId)) < NO_ROOM_BYTES) throw new HttpError(413, "There's no room left for another video on your plan. Free some space or upgrade, then paste the link again.", "NO_ROOM");
+  const found = await yt.oembed(link.url);
+  if (!found.found) throw new HttpError(400, "That video is unavailable on YouTube: removed, or never there. Check the link.", "NO_VIDEO");
+  const settings = settingsOf(input.settings);
+  const meta: SourceMeta = { provider: "youtube", videoId: link.id, title: found.title, channel: found.channel, filed: input.filed };
+  let job: JobRow;
+  try {
+    job = await db.clipJob.create({ data: { ownerId, mediaId: null, clientKey, status: "queued", stage: FETCH_STAGE, settings: json(settings), executor: "browser", sourceUrl: link.url, sourceMeta: json(meta), language: settings.language || null }, include: COUNT });
+  } catch (e) {
+    if (!isUnique(e)) throw e;
+    const again = await db.clipJob.findUnique({ where: { ownerId_clientKey: { ownerId, clientKey } }, include: COUNT });
+    if (!again) throw e;
+    return { job: await viewJob(ownerId, again), created: false };
+  }
+  await event(job.id, ownerId, "created", { source: "youtube", videoId: link.id, settings }, null, actor.id);
+  if (!(await yt.dispatchFetch(job.id).catch(() => false))) console.warn("[clip-fetch] could not hand out", job.id, "(the sweep tries again)");
+  return { job: await viewJob(ownerId, job), created: true };
+}
+
+const DAY_MS = 24 * 3600_000;
+/** Less room than this and no video fits: said before anything is fetched. */
+const NO_ROOM_BYTES = 10 * 1024 * 1024;
+/** A creator's own retries of one fetch in a day (each one asks YouTube again, maybe downloads again). */
+const FETCH_RETRIES_PER_DAY = 6;
+const NO_FETCHER = "Fetching from YouTube isn't available on this server right now. Download the video and upload the file instead.";
 
 export async function listJobs(ownerId: string, opts: { limit?: number; status?: string } = {}): Promise<JobView[]> {
   const take = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 20) || 20));
@@ -438,6 +504,20 @@ export async function moveJob(ownerId: string, id: string, ev: JobEvent, actor: 
   const next = nextState(j, ev);
   if (!next) throw new HttpError(409, `This job is ${j.status} at the ${j.stage} stage; "${ev}" does not apply here.`, "BAD_TRANSITION");
   if (j.deletedAt && (ev === "start" || ev === "retry")) throw new HttpError(409, "You deleted this video. Restore it from Trash first.", "DELETED");
+  const refetch = ev === "retry" && j.stage === FETCH_STAGE;
+  if (refetch) {
+    // R1511: a stopped fetch goes back in line with a fresh set of attempts, while a server can fetch and not too often.
+    if ((await (await import("./youtube")).fetcher()) === "none") throw new HttpError(503, NO_FETCHER, "NO_FETCHER");
+    const runs = await db.clipEvent.count({ where: { jobId: j.id, type: "fetch", at: { gte: new Date(Date.now() - DAY_MS) } } });
+    if (runs >= FETCH_RETRIES_PER_DAY) throw new HttpError(429, `This video was tried ${runs} times today. Try again tomorrow, or download it and upload the file.`, "FETCH_RETRIES");
+    // A retry puts the job back among the running ones, so the same cap as a new job applies.
+    const active = await db.clipJob.count({ where: { ownerId, status: { in: ["queued", "running"] } } });
+    if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let ${active === 1 ? "it" : "one"} finish or cancel ${active === 1 ? "it" : "one"} first.`, "TOO_MANY_JOBS");
+    // A fresh set of attempts without resetting the counter (each claim's number stays unique, so a stuck old run
+    // can never match a new claim): the sweep counts from retryBase.
+    const meta = parseSourceMeta(j.sourceMeta);
+    if (meta) extra = { ...extra, sourceMeta: JSON.stringify({ ...meta, retryBase: j.fetchAttempts }) };
+  }
   const now = new Date();
   if (ev === "start" && j.status === "running") {
     // Already running (a second tab, a retry of the same call): only the heartbeat and the executor move.
@@ -450,12 +530,14 @@ export async function moveJob(ownerId: string, id: string, ev: JobEvent, actor: 
   });
   if (!n.count) throw new HttpError(409, "The job just changed under you. Refresh to see where it is.", "CONFLICT");
   await event(j.id, ownerId, ev, { from: { status: j.status, stage: j.stage }, to: next }, null, actor?.id ?? null);
+  if (refetch && !(await (await import("./youtube")).dispatchFetch(j.id, "retry").catch(() => false))) console.warn("[clip-fetch] could not hand out", j.id, "(the sweep tries again)");
   return await viewJob(ownerId, await ownedJob(ownerId, id));
 }
 
 export async function heartbeat(ownerId: string, id: string, progress: number, executor?: Executor): Promise<JobView> {
   const j = await ownedJob(ownerId, id);
   if (!isActive(j.status)) throw new HttpError(409, `This job is ${j.status}; nothing is running.`, "NOT_RUNNING");
+  if (j.stage === FETCH_STAGE) throw new HttpError(409, "The server is fetching this video; there is nothing for a tab to report yet.", "FETCHING");
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
   await db.clipJob.updateMany({ where: { id: j.id, ownerId }, data: { progress: p, heartbeatAt: new Date(), ...(executor ? { executor } : {}) } });
   return await viewJob(ownerId, await ownedJob(ownerId, id));

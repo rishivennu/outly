@@ -21,6 +21,13 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g bun@1.3
 
+# R1511: yt-dlp fetches a YouTube link pasted into the Clipper (in the clip worker job only, lib/clipper/youtube.ts).
+# The standalone Linux build, pinned by version and checksum so a build never picks up a different binary. YouTube
+# changes often: a newer release means a new URL and checksum here.
+RUN curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux \
+  && echo "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a  /usr/local/bin/yt-dlp" | sha256sum -c - \
+  && chmod 755 /usr/local/bin/yt-dlp
+
 WORKDIR /app
 
 COPY package.json bun.lock ./

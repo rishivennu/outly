@@ -1,7 +1,7 @@
 "use client";
 
-// R1464: two more sidebar icons (R1479: and a third, Live) in the lucide-animated manner (same API as the others: the parent plays them through a
-// ref). The drawings are lucide's message-square-reply and at-sign (ISC), the ones the dock and the drawer show.
+// R1464: two more sidebar icons (R1479: and a third, Live; R1511: and Clipper's scissors) in the lucide-animated manner (same API as the others: the parent plays them through a
+// ref). The drawings are lucide's message-square-reply, at-sign and scissors (ISC), the ones the dock and the drawer show.
 
 import type { Variants } from "framer-motion";
 import { motion, useAnimation } from "framer-motion";
@@ -76,6 +76,32 @@ export const AtSignIcon = make(
     </>
   ),
 );
+
+/**
+ * R1511: Clipper. The rail showed Content's grid for it; now it has the scissors the drawer shows, and the two blades
+ * close a little and open again, one snip.
+ */
+export const ScissorsIcon = forwardRef<Handle, Props>(({ className, size = 28, ...props }, ref) => {
+  const controls = useAnimation();
+  useImperativeHandle(ref, () => ({ startAnimation: () => controls.start("animate"), stopAnimation: () => controls.start("normal") }));
+  const snip = (dir: 1 | -1): Variants => ({ normal: { rotate: 0 }, animate: { rotate: [0, 12 * dir, 0], transition: { duration: 0.4, ease: "easeInOut" } } });
+  return (
+    <span className={cn("inline-flex", className)} {...props}>
+      <motion.svg animate={controls} variants={{ normal: { scale: 1 }, animate: { scale: 1.04, transition: SETTLE } }} fill="none" height={size} width={size} stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <motion.g animate={controls} variants={snip(-1)} style={{ originX: "12px", originY: "12px", transformBox: "view-box" }}>
+          <circle cx="6" cy="6" r="3" />
+          <path d="M8.12 8.12 12 12" />
+          <path d="M14.8 14.8 20 20" />
+        </motion.g>
+        <motion.g animate={controls} variants={snip(1)} style={{ originX: "12px", originY: "12px", transformBox: "view-box" }}>
+          <circle cx="6" cy="18" r="3" />
+          <path d="M20 4 8.12 15.88" />
+        </motion.g>
+      </motion.svg>
+    </span>
+  );
+});
+ScissorsIcon.displayName = "ScissorsIcon";
 
 /** R1479: Live. The dot stays; the waves fade out and back, like a signal going out. */
 export const RadioIcon = make(

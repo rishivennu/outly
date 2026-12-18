@@ -162,7 +162,7 @@ describe("R1366 wiring", () => {
   test("editor and studio: the same refusal handling, the meter from the allowance route", () => {
     expect(editor).toContain("cardState(clip, renderer, host)");
     expect(editor).toContain("actionProblem(e, serverClips)");
-    expect(studio).toContain('api<{ serverClips: unknown }>("/api/clipper/allowance")');
+    expect(studio).toMatch(/api<\{ serverClips: unknown[^}]*\}>\("\/api\/clipper\/allowance"\)/); // R1511 adds youtube to the same call
     expect(studio).toContain('aria-live="polite"');
     expect(studio).toContain("setPickedSec(meta.duration || null);");
   });

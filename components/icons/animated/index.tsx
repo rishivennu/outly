@@ -27,7 +27,7 @@ import { RotateCCWIcon } from "./rotate-ccw";
 import { ShieldCheckIcon } from "./shield-check";
 import { SparklesIcon } from "./sparkles";
 import { HandshakeIcon } from "./handshake";
-import { AtSignIcon, MessageSquareReplyIcon, RadioIcon } from "./nav-extra";
+import { AtSignIcon, MessageSquareReplyIcon, RadioIcon, ScissorsIcon } from "./nav-extra";
 
 export type IconHandle = { startAnimation: () => void; stopAnimation: () => void };
 export type AnimatedIcon = ComponentType<HTMLAttributes<HTMLSpanElement> & { size?: number } & RefAttributes<IconHandle>>;
@@ -48,6 +48,8 @@ export const ANIMATED = {
   link: AtSignIcon,
   /** R1479: the Live tab. */
   live: RadioIcon,
+  /** R1511: the Clipper (it borrowed Content's grid before). */
+  clipper: ScissorsIcon,
   approvals: ClipboardCheckIcon,
   accounts: Link2Icon,
   /** R1289: My Partnerships. */

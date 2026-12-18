@@ -73,7 +73,7 @@ export function accountItems(teammate: boolean): { account: NavItem[]; more: (Na
 }
 
 /** Animated-icon names for the pulse shell (1080), by route. */
-export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "content", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/live": "live", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
+export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "clipper", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/live": "live", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
 
 export const TOUR: Record<string, string> = { "/home": "home", "/billing": "billing", "/support": "support", "/settings": "settings", "/create": "new-post", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/inbox": "inbox", "/approvals": "approvals", "/accounts": "accounts" };
 

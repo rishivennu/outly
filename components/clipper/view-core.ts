@@ -10,7 +10,7 @@ import { liveRenderHost, liveServerClips, type RenderHostView, type ServerClipsV
  * server does not send yet reads as "not available", never as success.
  */
 
-export type JobPhase = "uploading" | "analysing" | "transcribing" | "detecting" | "ranking" | "rendering" | "uploading_clips" | "ready" | "failed" | "cancelled";
+export type JobPhase = "fetching" | "uploading" | "analysing" | "transcribing" | "detecting" | "ranking" | "rendering" | "uploading_clips" | "ready" | "failed" | "cancelled";
 export type RenderPhase = "queued" | "analysing" | "rendering" | "uploading";
 export type RenderStatus = "pending" | "rendering" | "rendered" | "failed";
 
@@ -97,6 +97,7 @@ function phaseFromStage(status: string, stage: string): JobPhase {
   if (status === "failed") return "failed";
   if (status === "cancelled") return "cancelled";
   if (status === "ready") return "ready";
+  if (stage === "fetch") return "fetching";
   if (stage === "transcribe") return status === "queued" ? "analysing" : "transcribing";
   if (stage === "detect") return "detecting";
   if (stage === "render") return "rendering";
@@ -104,6 +105,7 @@ function phaseFromStage(status: string, stage: string): JobPhase {
 }
 
 export const PHASE_WORD: Record<JobPhase, string> = {
+  fetching: "Fetching from YouTube",
   uploading: "Uploading",
   analysing: "Analysing",
   transcribing: "Transcribing",
@@ -316,6 +318,8 @@ export function renderNote(renderer: "server" | "none" | null): string {
  */
 export function screenFor(j: ({ status: string; stage: string; executor?: string; heartbeatAt: string | Date | null; updatedAt: string | Date }) | null, now = Date.now()): Screen {
   if (j && j.status === "running" && j.stage === "render") return "review";
+  // R1511: a YouTube fetch is the server's; it is never stalled for lack of a tab (the sweep fails one that dies).
+  if (j && j.stage === "fetch" && (j.status === "queued" || j.status === "running")) return "processing";
   if (j && j.executor === "worker" && (j.status === "queued" || j.status === "running")) return "processing";
   return screenOf(j, now);
 }
@@ -447,6 +451,8 @@ export function withJob<T extends { id: string; createdAt: string }>(all: readon
 
 /** R1509: the four steps every video goes through, in the creator's words. */
 export const CLIP_STEPS = ["Upload", "Listen", "Find moments", "Make clips"] as const;
+/** R1511: the same steps for a video that came from a YouTube link: its first step is the fetch. */
+export const stepLabels = (fromLink: boolean): readonly string[] => (fromLink ? ["Fetch", ...CLIP_STEPS.slice(1)] : CLIP_STEPS);
 export type StepState = "done" | "active" | "next" | "stopped";
 /** Said with every step, so its state never rests on colour alone. */
 export const STEP_WORD: Record<StepState, string> = { done: "Done", active: "In progress", next: "Up next", stopped: "Stopped" };
@@ -459,7 +465,7 @@ export function stepStates(x: { uploading?: boolean; job?: { status: string; sta
   const j = x.job ?? null;
   if (!x.uploading && !j) return CLIP_STEPS.map(() => "next");
   let at: number;
-  if (x.uploading || j?.phase === "uploading") at = 0;
+  if (x.uploading || j?.phase === "uploading" || j?.stage === "fetch") at = 0;
   else if (j!.status === "ready" || j!.stage === "review" || j!.stage === "done") at = CLIP_STEPS.length;
   else at = j!.stage === "detect" ? 2 : j!.stage === "render" ? 3 : 1;
   const stopped = !x.uploading && !!j && (j.status === "failed" || j.status === "cancelled");
@@ -511,7 +517,7 @@ export type JobTone = "busy" | "ready" | "done" | "stopped" | "idle";
  */
 export function jobBadge(j: { status: string; stage: string; executor?: string; heartbeatAt: string | Date | null; updatedAt: string | Date }, now = Date.now()): { label: string; tone: JobTone } {
   const s = screenFor(j, now);
-  if (s === "processing") return { label: "Processing", tone: "busy" };
+  if (s === "processing") return { label: j.stage === "fetch" ? "Fetching" : "Processing", tone: "busy" };
   if (s === "stalled") return { label: j.status === "queued" ? "Not started" : "Stalled", tone: "idle" };
   if (s === "failed") return { label: "Stopped", tone: "stopped" };
   if (s === "cancelled") return { label: "Cancelled", tone: "idle" };

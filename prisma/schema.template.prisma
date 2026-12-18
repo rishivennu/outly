@@ -3198,7 +3198,7 @@ model ClipJob {
   /// Idempotent create: the same (ownerId, clientKey) returns the same job.
   clientKey   String?
   status      String    @default("queued") // queued | running | ready | failed | cancelled
-  stage       String    @default("transcribe") // transcribe | detect | render | review | done
+  stage       String    @default("transcribe") // fetch (R1511 YouTube link) | transcribe | detect | render | review | done
   progress    Float     @default(0) // 0..1 within the current stage
   executor    String    @default("browser") // browser | worker
   settings    String    @default("{}") // JSON ClipSettings (lib/clipper/settings-core.ts)
@@ -3211,6 +3211,13 @@ model ClipJob {
   deletedAt   DateTime?
   updatedAt   DateTime  @updatedAt
   completedAt DateTime?
+  /// R1511: the YouTube link the source video comes from. The job sits at stage "fetch" (no media yet) until the
+  /// clip worker has fetched and stored it. Null = an uploaded video.
+  sourceUrl     String?
+  /// R1511: JSON SourceMeta (lib/clipper/youtube-core.ts): the video id, title, channel and who filed it.
+  sourceMeta    String?
+  /// R1511: fetch runs started; a fetch whose worker went quiet goes back in line up to 3 times.
+  fetchAttempts Int       @default(0)
 
   media      Media?          @relation(fields: [mediaId], references: [id], onDelete: SetNull)
   transcript ClipTranscript?
@@ -3224,6 +3231,7 @@ model ClipJob {
   @@index([ownerId, createdAt])
   @@index([ownerId, clipPeriod])
   @@index([status, heartbeatAt])
+  @@index([status, stage])
 }
 
 /// R1321: the job's transcript, words and cues as JSON (the same shapes Caption Studio uses).

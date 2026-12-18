@@ -16,7 +16,8 @@ import { Card } from "@/components/intelligence/bits";
 import { useToast } from "@/components/shared/Toast";
 import { ReviewScreen } from "./ReviewScreen";
 import { HistoryActions } from "./HistoryActions";
-import { CLIP_STEPS, POLL_MS, STEP_WORD, clipCount, clockWords, deletedJobLine, etaSec, jobBadge, leftWords, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, stepStates, withJob, type JobTone, type StepState } from "./view-core";
+import { CLIP_STEPS, POLL_MS, STEP_WORD, clipCount, clockWords, deletedJobLine, etaSec, jobBadge, leftWords, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, stepLabels, stepStates, withJob, type JobTone, type StepState } from "./view-core";
+import { YouTubeLink } from "./YouTubeLink";
 import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } from "./plan-core";
 
 /**
@@ -42,6 +43,11 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   const limits = useUploadLimits();
   // R1366: the account's clip minutes, for the meter on the upload screen; unknown (an older server) shows nothing.
   const [allowance, setAllowance] = useState<ServerClipsView | null>(null);
+  // R1511: whether this server can fetch a pasted YouTube link (unknown = the box is not offered).
+  const [youtubeOn, setYoutubeOn] = useState(false);
+  // R1511: the YouTube job this tab pasted (or tried again): once its video is in, this tab starts listening by itself.
+  const ytMine = useRef<string | null>(null);
+  const [ytOwned, setYtOwned] = useState(false);
   const [pickedSec, setPickedSec] = useState<number | null>(null);
   // R1509: the file being uploaded, for its first frame and name before the job exists.
   const [picked, setPicked] = useState<File | null>(null);
@@ -61,9 +67,13 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
     if (screen !== "upload") return;
     let off = false;
     setPickedSec(null);
-    api<{ serverClips: unknown }>("/api/clipper/allowance")
-      .then((r) => !off && setAllowance(liveServerClips(r.serverClips)))
-      .catch(() => !off && setAllowance(null));
+    api<{ serverClips: unknown; youtube?: unknown }>("/api/clipper/allowance")
+      .then((r) => {
+        if (off) return;
+        setAllowance(liveServerClips(r.serverClips));
+        setYoutubeOn(r.youtube === true);
+      })
+      .catch(() => !off && (setAllowance(null), setYoutubeOn(false)));
     return () => {
       off = true;
     };
@@ -263,6 +273,12 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
       if (!r) return;
       j = r.job;
       putJob(j);
+      // R1511: a fetch that stopped goes back to the server; this tab takes over once the video is in.
+      if (j.stage === "fetch") {
+        claimYt(j.id, true);
+        ytMine.current = j.id;
+        return setRun({ kind: "idle" });
+      }
     }
     // The file is still here right after an upload; otherwise a freshly signed URL, never one from an old load (R1322 review #10).
     const src = localSrc.current?.id === j.id ? localSrc.current.file : ((await load(j.id).catch(() => null))?.media?.url ?? null);
@@ -281,6 +297,49 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   }, [job, putJob]);
 
   const toast = useToast();
+
+  /** R1511: a pasted YouTube link becomes a job the server fetches; the screen follows it from here. */
+  const onLink = useCallback(
+    async (url: string): Promise<string | null> => {
+      setPickError(null);
+      try {
+        const r = await api<{ job: JobView; created: boolean; retried?: boolean }>("/api/clipper/youtube", { method: "POST", json: { url } });
+        putJob(r.job);
+        setRun({ kind: "idle" });
+        setCurrent(r.job.id);
+        // Only the tab that made (or restarted) the fetch listens by itself; a paste of a video already in hand opens it.
+        if (r.created || r.retried) {
+          claimYt(r.job.id, true);
+          ytMine.current = r.job.id;
+        } else toast("That video is already in your Clipper, so it opened that one.", "info");
+        return null;
+      } catch (e) {
+        const message = e instanceof ApiError ? e.message : "Couldn't add that link. Try again.";
+        if (e instanceof ApiError && e.status === 402) offerUpgrade(message, (e.data?.feature as string | undefined) ?? "uploads");
+        return message;
+      }
+    },
+    [putJob, toast],
+  );
+
+  // R1511: the video this tab pasted is in: listening starts here at once, while the tab is in front (a hidden tab
+  // waits until it is back). Only the tab that pasted it, so two open tabs never both listen to one video.
+  // The claim also lives in this tab's sessionStorage, so a reload during the fetch still starts listening here.
+  useEffect(() => {
+    const mine = !!job && (ytMine.current === job.id || hasYt(job.id));
+    setYtOwned(mine && job?.stage === "fetch");
+    if (!job || active || !mine) return;
+    if (job.status === "failed" || job.status === "cancelled" || job.status === "ready") {
+      claimYt(job.id, false);
+      ytMine.current = null;
+      return;
+    }
+    if (job.status !== "queued" || job.stage !== "transcribe" || !job.mediaId || document.hidden) return;
+    claimYt(job.id, false);
+    ytMine.current = null;
+    void resume();
+  }, [job, active, resume, tick]);
+
   /** R1476: the row goes at once; a refusal puts it back where it was and says why. Undo brings the video back. */
   const undoDelete = useCallback(
     async (id: string) => {
@@ -346,7 +405,10 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
 
   // R1509: the workspace. What the processing panel shows: the video itself, where it is on the four steps, and time.
   const inBrowser = useInBrowser();
-  const overall = run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0;
+  // R1511: a YouTube fetch fills the first 30%, as an upload does.
+  const fetching = !active && job?.stage === "fetch";
+  const overall = run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : fetching ? 0.3 * Math.min(1, Math.max(0, job!.progress)) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0;
+  const labels = stepLabels(run.kind !== "uploading" && !!job?.youtube);
   const steps = stepStates({ uploading: run.kind === "uploading", job: run.kind === "uploading" ? null : run.kind === "working" && job ? { ...job, stage: run.stage } : job });
   const stepIdx = steps.findIndex((s) => s === "active" || s === "stopped");
   const stepAt = stepIdx < 0 ? (steps.every((s) => s === "done") ? CLIP_STEPS.length - 1 : 0) : stepIdx;
@@ -377,10 +439,11 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] 2xl:gap-6">
         <div className="min-w-0 space-y-5">
           {screen === "upload" && (
-            <Card id="clipper-upload" title="Turn a long video into shorts" desc="Upload a talk, a podcast or a vlog. The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.">
+            <Card id="clipper-upload" title="Turn a long video into shorts" desc={`${youtubeOn ? "Upload a talk, a podcast or a vlog, or paste its YouTube link." : "Upload a talk, a podcast or a vlog."} The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.`}>
               <div className="mt-4 grid gap-6 xl:grid-cols-[minmax(0,1fr)_260px]">
                 <div ref={uploadBox} className="min-w-0">
                   <UploadCard limits={limits} onFiles={onFiles} error={pickError} batchMax={1} />
+                  {youtubeOn && <YouTubeLink onSubmit={onLink} disabled={active} />}
                 </div>
                 <ol aria-label="How the Clipper works" className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-1">
                   {CLIP_STEPS.map((s, i) => (
@@ -406,13 +469,13 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                   <SourceCard file={localFile} thumb={sourceThumb} name={sourceName} sec={sourceSec} working />
                   <div className="flex min-w-0 flex-col">
                     <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
-                      Step {stepAt + 1} of {CLIP_STEPS.length}{phaseLine ? ` · ${phaseLine}` : ""}
+                      Step {stepAt + 1} of {labels.length}{phaseLine ? ` · ${phaseLine}` : ""}
                     </p>
                     <h2 id="clipper-processing-title" className="mt-1.5 text-xl font-semibold tracking-tight sm:text-2xl">
-                      {run.kind === "uploading" ? "Uploading your video" : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)}
+                      {run.kind === "uploading" ? "Uploading your video" : fetching && job ? stageWords(job) : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)}
                     </h2>
                     <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">
-                      {active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}
+                      {active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : fetching ? (ytOwned ? "The server is fetching this video from YouTube, then this tab listens to it. Stay on this page and listening starts by itself, or come back later and start it." : "The server is fetching this video from YouTube. Once it is in, start listening here.") : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}
                     </p>
                     {/* Said once per step, not on every progress tick. */}
                     <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, 0) : phaseLine}</div>
@@ -424,11 +487,11 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                         </p>
                         <RunClock key={`${run.kind}:${job?.id ?? "new"}`} since={since} p={overall} eta={run.kind === "uploading" ? (run.p >= 1 ? null : run.eta) : undefined} what={run.kind === "uploading" ? "to upload" : ""} />
                       </div>
-                      <ProgressBar value={overall} label={run.kind === "uploading" ? "Uploading" : "Working on the video"} size="lg" />
+                      <ProgressBar value={overall} label={run.kind === "uploading" ? "Uploading" : fetching ? "Fetching from YouTube" : "Working on the video"} size="lg" />
                     </div>
                   </div>
                 </div>
-                <StepTimeline steps={steps} className="mt-6" />
+                <StepTimeline steps={steps} labels={labels} className="mt-6" />
                 {pickedNote?.kind === "meter" && <AllowanceNote note={pickedNote} picked />}
                 <div className="mt-5 flex justify-end border-t border-border/60 pt-4">
                   <Button type="button" variant="outline" size="sm" onClick={cancel}>
@@ -447,19 +510,19 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                 <div className="flex min-w-0 flex-col">
                   <StatusBadge badge={jobBadge(job, now)} />
                   <h2 id="clipper-stalled-title" className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">
-                    {screen === "failed" ? "This job stopped" : job.status === "queued" ? "This job has not started" : "This job lost its tab"}
+                    {screen === "failed" ? (job.stage === "fetch" ? "The video didn't come through" : "This job stopped") : job.status === "queued" ? (job.youtube ? "Your video is here" : "This job has not started") : "This job lost its tab"}
                   </h2>
-                  <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">{screen === "failed" ? stageWords(job) : stalledWords(job, now)}</p>
+                  <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">{screen === "failed" ? stageWords(job) : job.youtube && job.status === "queued" ? "It came in from YouTube. Start listening here, and keep this tab open and in front until it finishes." : stalledWords(job, now)}</p>
                   {run.kind === "error" && <p className="mt-2 text-[13px] text-destructive" role="alert">{run.message}</p>}
                   <div className="mt-auto flex flex-wrap gap-2 pt-5">
                     <Button type="button" variant="lime" onClick={resume}>
-                      <RotateCw className="h-4 w-4" aria-hidden /> Resume
+                      <RotateCw className="h-4 w-4" aria-hidden /> {screen === "failed" && job.stage === "fetch" ? "Try again" : job.status === "queued" && job.youtube ? "Start listening" : "Resume"}
                     </Button>
                     <Button type="button" variant="outline" onClick={cancel}>Cancel job</Button>
                   </div>
                 </div>
               </div>
-              <StepTimeline steps={stalledSteps ?? steps} className="mt-6" />
+              <StepTimeline steps={stalledSteps ?? steps} labels={labels} className="mt-6" />
             </section>
           )}
 
@@ -592,6 +655,22 @@ function dayWords(iso: string): string {
 }
 
 /** A video's frame: its thumbnail, or a quiet film tile when there is none (or it fails to load). */
+/** R1511: which tab pasted a link (this tab's sessionStorage: it survives a reload, never reaches another tab). */
+const ytKey = (id: string) => `outlly:clipper-yt:${id}`;
+function claimYt(id: string, on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(ytKey(id), "1");
+    else sessionStorage.removeItem(ytKey(id));
+  } catch {}
+}
+function hasYt(id: string): boolean {
+  try {
+    return sessionStorage.getItem(ytKey(id)) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function Thumb({ url, className, children }: { url: string | null; className?: string; children?: ReactNode }) {
   const [ok, setOk] = useState(true);
   useEffect(() => setOk(true), [url]);
@@ -682,14 +761,14 @@ const STEP_STYLE: Record<StepState, string> = {
 };
 
 /** Upload, Listen, Find moments, Make clips: each says its state in words, the colour and glyph only second. */
-function StepTimeline({ steps, className }: { steps: StepState[]; className?: string }) {
+function StepTimeline({ steps, labels = CLIP_STEPS, className }: { steps: StepState[]; labels?: readonly string[]; className?: string }) {
   return (
     <ol aria-label="Steps" className={cn("grid grid-cols-4 gap-1 sm:gap-2", className)}>
-      {CLIP_STEPS.map((label, i) => {
+      {labels.map((label, i) => {
         const s = steps[i] ?? "next";
         return (
           <li key={label} aria-current={s === "active" ? "step" : undefined} className="relative flex min-w-0 flex-col items-center text-center">
-            {i < CLIP_STEPS.length - 1 && (
+            {i < labels.length - 1 && (
               <span aria-hidden className={cn("absolute left-[calc(50%+20px)] right-[calc(-50%+20px)] top-[15px] h-0.5 rounded-full transition-colors duration-500 motion-reduce:transition-none", s === "done" ? "bg-lime" : "bg-border")} />
             )}
             <span aria-hidden className={cn("relative grid h-8 w-8 place-items-center rounded-full text-[13px] font-semibold tabular-nums transition-colors duration-500 motion-reduce:transition-none", STEP_STYLE[s])}>

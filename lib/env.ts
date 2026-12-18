@@ -67,6 +67,12 @@ const schema = z.object({
   /** R1508: libx264 preset and quality for clips (bench in lib/clipper/render-core.ts: superfast 24 looks like veryfast 22 for 34% less CPU). */
   CLIPPER_X264_PRESET: z.enum(["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"]).default("superfast"),
   CLIPPER_X264_CRF: z.coerce.number().int().min(16).max(32).default(24),
+  /** R1511: the yt-dlp binary a YouTube link is fetched with (the Docker image puts it on PATH; unset = `yt-dlp` on PATH). */
+  YTDLP_PATH: z.string().optional().default(""),
+  /** R1511: an HTTP or SOCKS proxy for yt-dlp only, for when YouTube refuses the server's own address. Unset = direct. */
+  YTDLP_PROXY: z.string().optional().default(""),
+  /** R1511: the JavaScript runtime yt-dlp solves YouTube's player with, as `node:/path` or `bun:/path`. Unset = the one running this server. */
+  YTDLP_JS_RUNTIME: z.string().optional().default(""),
   /** R1508: the daily bucket reconcile (lib/storage/reconcile.ts). "report" lists files no row owns in the admin feed; "delete" also removes them (2 days old or more, re-checked first, paused when a page is mostly orphans). */
   STORAGE_RECONCILE: z.enum(["off", "report", "delete"]).default("report"),
   MOCK_SOCIAL_PUBLISHING: z
