@@ -99,7 +99,10 @@ const ring = "focus-visible:outline-none focus-visible:after:outline focus-visib
 export function FoldTitle({ fold, as: H = "h2", id, className, children, describedBy }: { fold: Fold; as?: "h2" | "h3"; id?: string; className?: string; children: ReactNode; describedBy?: string }) {
   return (
     <H id={id} className={className}>
-      <button type="button" aria-expanded={fold.open} aria-controls={fold.bodyId} aria-describedby={describedBy} onClick={fold.toggle} className={cn("text-left after:absolute after:inset-0 after:rounded-2xl after:content-['']", ring)}>
+      {/* R1514 fix: data-no-press keeps usePressFx off this button. Its press sets `scale` on the button, which would
+          make the button the containing block for its own ::after, snapping the row-wide hit area back to the title
+          text mid-click, so a click on the chevron or the empty row never reached the toggle. */}
+      <button type="button" data-no-press aria-expanded={fold.open} aria-controls={fold.bodyId} aria-describedby={describedBy} onClick={fold.toggle} className={cn("text-left after:absolute after:inset-0 after:rounded-2xl after:content-['']", ring)}>
         {children}
       </button>
     </H>

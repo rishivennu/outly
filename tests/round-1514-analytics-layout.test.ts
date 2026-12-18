@@ -184,6 +184,22 @@ describe("page structure", () => {
     expect(live).toContain('id="audience" aria-labelledby="bd"');
   });
 
+  // Found on production 12-18: usePressFx (lib/motion/useFluid) presses every button by setting `scale` on it, and a
+  // scaled button becomes the containing block for its own ::after, so the row-wide hit area snapped back to the title
+  // text between pointerdown and pointerup. The click then retargeted to the header row and the section never toggled
+  // unless the title text itself was hit. The whole row must stay clickable, so this button opts out of that press.
+  test("the whole header row stays clickable: the title button opts out of the global press", () => {
+    const btn = fold.slice(fold.indexOf("export function FoldTitle"), fold.indexOf("export function FoldChevron"));
+    expect(btn).toContain("after:absolute after:inset-0");
+    expect(btn).toContain("data-no-press");
+    expect(btn.indexOf("data-no-press")).toBeLessThan(btn.indexOf("onClick={fold.toggle}"));
+    // The opt-out only works while usePressFx honours it.
+    expect(src("lib/motion/useFluid.ts")).toContain('[data-no-press]');
+    // Nothing inside the row may sit over that hit area except the controls that need their own clicks.
+    expect(fold).toContain('<span aria-hidden="true" className={cn("pointer-events-none grid h-8 w-8');
+    expect(fold).toContain('{actions && f.open && <div className="relative z-[1]');
+  });
+
   test("one accessible pattern for every fold", () => {
     expect(fold).toContain("aria-expanded={fold.open}");
     expect(fold).toContain("aria-controls={fold.bodyId}");
