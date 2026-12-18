@@ -19,20 +19,46 @@ export interface SourceInfo {
   duration: number | null;
 }
 
+/** R1508: the H.264 encoders a render may use. libx264 is the CPU one; the other two need a GPU (lib/clipper/encoder.ts). */
+export const ENCODERS = ["libx264", "h264_nvenc", "h264_qsv"] as const;
+export type Encoder = (typeof ENCODERS)[number];
+export const X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"] as const;
+
 export interface EncodeOptions {
   /** Long side of the output (env CLIPPER_OUT_LONG). */
   long: number;
+  /** libx264 preset (env CLIPPER_X264_PRESET). */
   preset: string;
+  /** libx264 constant quality (env CLIPPER_X264_CRF); a GPU encoder takes the nearest quality of its own. */
   crf: number;
   threads: number;
   /** Peak video bitrate in kbit/s at 1080x1920; scaled down with the pixel count. */
   maxrateK: number;
+  /** env CLIPPER_ENCODER, as lib/clipper/encoder.ts found it on this machine. */
+  encoder: Encoder;
 }
 
 // R1361 bench (30 s clip, blur + subtitles, the heaviest graph): 720x1280 at 1 thread peaks at 241 MiB and costs
 // 0.62-0.95 CPU-s per clip second (2 threads: 269 MiB, 0.87); 1080x1920 peaks at 335 MiB (2 threads 393), too much
 // beside a 320 MB Node heap in 512 MB. One thread spends the least CPU on a 0.5 CPU share.
-export const ENCODE_DEFAULTS: EncodeOptions = { long: 1280, preset: "veryfast", crf: 22, threads: 1, maxrateK: 6000 };
+// R1508 bench (50 s of a 1080p talk to 1080x1920, 1 thread, SSIM against x264 slow crf 16): veryfast crf 22 took
+// 44.5 CPU-s, 19.7 MB, SSIM 0.9902; superfast crf 24 took 29.5 CPU-s (34% less, 44% less wall), 23.9 MB, SSIM 0.9901
+// (the same picture). ultrafast was 0.984 at 36 MB, faster 70 CPU-s for nothing seen, 2 threads 32% more CPU in total.
+// Production renders on 1 CPU, where encoding was 1.4 to 1.6 s per clip second: superfast is the cheapest equal look.
+export const ENCODE_DEFAULTS: EncodeOptions = { long: 1280, preset: "superfast", crf: 24, threads: 1, maxrateK: 6000, encoder: "libx264" };
+
+/**
+ * R1508: the video codec arguments for one encoder at the same target: a constant quality near `crf`, the same peak
+ * bitrate and keyframe spacing, High profile, 4:2:0. NVENC "cq" and QSV "global_quality" sit a step or two above an
+ * x264 crf for the same look (QSV measured SSIM 0.986 at 12.7 MB on an Intel iGPU, 6 s for the 50 s bench clip).
+ */
+export function videoCodecArgs(enc: Pick<EncodeOptions, "encoder" | "preset" | "crf" | "threads">, maxrateK: number, gop: number): string[] {
+  const rate = ["-maxrate", `${maxrateK}k`, "-bufsize", `${maxrateK * 2}k`];
+  const tail = ["-pix_fmt", "yuv420p", "-profile:v", "high", "-g", String(gop)];
+  if (enc.encoder === "h264_nvenc") return ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", String(enc.crf + 1), "-b:v", "0", ...rate, ...tail];
+  if (enc.encoder === "h264_qsv") return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", String(enc.crf + 1), ...rate, ...tail];
+  return ["-c:v", "libx264", "-preset", enc.preset, "-crf", String(enc.crf), ...rate, ...tail, "-threads", String(Math.max(1, enc.threads))];
+}
 
 export interface RenderSpec {
   input: string;
@@ -57,6 +83,7 @@ export interface RenderPlan {
   height: number;
   fps: string;
   duration: number;
+  encoder: Encoder;
 }
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
@@ -193,13 +220,12 @@ export function renderArgs(spec: RenderSpec): RenderPlan {
     "-filter_complex", graph + audio,
     "-map", "[vout]", "-map", spec.src.hasAudio ? "[aout]" : "1:a",
     "-t", String(duration),
-    "-c:v", "libx264", "-preset", enc.preset, "-crf", String(enc.crf), "-maxrate", `${maxrate}k`, "-bufsize", `${maxrate * 2}k`,
-    "-pix_fmt", "yuv420p", "-profile:v", "high", "-g", String(gop), "-threads", String(Math.max(1, enc.threads)),
+    ...videoCodecArgs(enc, maxrate, gop),
     "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
     "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-movflags", "+faststart",
     spec.output,
   ];
-  return { args, graph: graph + audio, width: W, height: H, fps, duration };
+  return { args, graph: graph + audio, width: W, height: H, fps, duration, encoder: enc.encoder };
 }
 
 /**

@@ -62,6 +62,13 @@ const schema = z.object({
   CLIPPER_WORKER_OUT_LONG: z.coerce.number().int().min(640).max(1920).default(1920),
   /** Free memory (MB, cgroup limit minus working set) a clip render needs before it starts. */
   CLIPPER_MEM_NEED_MB: z.coerce.number().int().min(64).max(8192).default(300),
+  /** R1508: the clip video encoder. "libx264" (CPU, the default: Render has no GPU), "auto" (NVENC, then Quick Sync, then libx264, whichever this machine really runs), or one GPU encoder by name. A GPU encode that fails falls back to libx264 for that clip and for the rest of the process. */
+  CLIPPER_ENCODER: z.enum(["libx264", "auto", "h264_nvenc", "h264_qsv"]).default("libx264"),
+  /** R1508: libx264 preset and quality for clips (bench in lib/clipper/render-core.ts: superfast 24 looks like veryfast 22 for 34% less CPU). */
+  CLIPPER_X264_PRESET: z.enum(["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"]).default("superfast"),
+  CLIPPER_X264_CRF: z.coerce.number().int().min(16).max(32).default(24),
+  /** R1508: the daily bucket reconcile (lib/storage/reconcile.ts). "report" lists files no row owns in the admin feed; "delete" also removes them (2 days old or more, re-checked first, paused when a page is mostly orphans). */
+  STORAGE_RECONCILE: z.enum(["off", "report", "delete"]).default("report"),
   MOCK_SOCIAL_PUBLISHING: z
     .string()
     .optional()

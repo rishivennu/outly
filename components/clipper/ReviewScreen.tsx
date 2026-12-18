@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { ClipEditor } from "./ClipEditor";
 import { ClipPlayer } from "./ClipPlayer";
 import { ProgressBar } from "./ClipperStudio";
-import { DELETE_COPY, cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, stateWords, timesLine, type LiveClip } from "./view-core";
+import { DELETE_COPY, cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, shortfallLine, stateWords, timesLine, type LiveClip } from "./view-core";
 import { actionProblem, planBanner, type RenderHostView, type ServerClipsView, type Upgrade } from "./plan-core";
 
 type Clip = ClipView & LiveClip;
@@ -110,6 +110,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
   const duration = detail.job.durationSec ?? detail.media?.duration ?? 0;
   const editingClip = clips.find((c) => c.id === editing) ?? null;
   const transcriptCues = detail.transcript?.cues ?? [];
+  const shortfall = shortfallLine(detail);
 
   return (
     <div className="space-y-5">
@@ -125,6 +126,9 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
 
       <Card id="clipper-clips" title={clips.length ? countsLine(counts, renderer) : "Your clips"} desc={clips.length ? clipsDesc(renderer) : "Clips show up here as soon as a moment is made into one."}>
         <p className="sr-only" aria-live="polite">{clips.length ? countsLine(counts, renderer) : ""}</p>
+        {shortfall && (
+          <p className="mt-1 rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground" role="status">{shortfall}</p>
+        )}
         {renderer === "none" && !banner && (
           <p className="mt-1 rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground" role="status">
             Rendering is unavailable on this server right now. Open a clip with Edit and use Export in this tab instead.

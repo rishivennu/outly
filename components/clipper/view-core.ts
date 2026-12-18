@@ -412,6 +412,24 @@ export function restoreLostLine(r: { lost: number }): string | null {
   return r.lost > 0 ? `${plural(r.lost, "clip")} couldn't come back: ${r.lost === 1 ? "its file was" : "their files were"} already deleted for good.` : null;
 }
 
+/**
+ * R1508: why a finished job has fewer moments than it asked for, in plain words, or null when it has them. Moments
+ * are never padded or stretched to reach the window, so a short video or a talk of short points says so here instead
+ * of getting filler clips. Only the detector's own moments count (a range found by text or set by hand does not).
+ */
+export function shortfallLine(d: { job: { status: string; durationSec: number | null; settings?: { minSec?: number; maxSec?: number; target?: number } | null }; candidates: readonly { source: string }[] }): string | null {
+  if (d.job.status !== "ready") return null;
+  const min = d.job.settings?.minSec ?? 45;
+  const max = d.job.settings?.maxSec ?? 55;
+  const target = d.job.settings?.target ?? 1;
+  const found = d.candidates.filter((c) => c.source === "ai").length;
+  if (found >= target) return null;
+  const len = d.job.durationSec;
+  if (!found && typeof len === "number" && len > 0 && len < min) return `This video is ${Math.max(1, Math.floor(len))} seconds long, shorter than one ${min} to ${max} second clip, so nothing was cut. It is already a short: post it as it is.`;
+  if (!found) return `No part of this video holds one whole thought for ${min} to ${max} seconds, so no clip was made. Nothing was stretched to fit. Cut by text or pick a range to make one yourself.`;
+  return `${found} moment${found === 1 ? "" : "s"} in this video hold${found === 1 ? "s" : ""} a whole thought for ${min} to ${max} seconds; the rest of it had no more. Nothing was padded to reach ${target}.`;
+}
+
 /** The attachment download of one rendered clip (Content-Disposition from the server, so the page stays put). */
 export const clipFileUrl = (id: string) => `/api/clipper/clips/${encodeURIComponent(id)}/download?file=1`;
 

@@ -1,4 +1,4 @@
-import { CLIP_MAX_SEC, CLIP_MIN_SEC, MIN_SOURCE_SEC, OUT_H, OUT_W, isStalled, stageWords } from "./settings-core";
+import { CLIP_MAX_SEC, CLIP_MIN_SEC, MIN_SOURCE_SEC, OUT_H, OUT_W, isStalled, shortSourceLine, stageWords } from "./settings-core";
 
 /**
  * R1322: the pure side of the browser executor. What the tab may take on, which screen a job is on, the words the
@@ -20,7 +20,7 @@ export function browserProblem(m: { duration?: number | null; mimeType?: string 
   if (typeof m.size === "number" && m.size > BROWSER_MAX_BYTES) return `Right now the Clipper runs in your browser and takes files up to ${Math.round(BROWSER_MAX_BYTES / (1024 * 1024 * 1024) * 10) / 10} GB. A smaller export of the same video works.`;
   const d = m.duration;
   if (typeof d === "number" && d > BROWSER_MAX_SEC) return `Right now the Clipper runs in your browser and takes videos up to ${BROWSER_MAX_SEC / 60} minutes. Longer videos will come with the background worker.`;
-  if (typeof d === "number" && d > 0 && d < MIN_SOURCE_SEC) return `That video is under ${MIN_SOURCE_SEC} seconds: it is already a short. Post it as it is.`;
+  if (typeof d === "number" && d > 0 && d < MIN_SOURCE_SEC) return shortSourceLine(d);
   return null;
 }
 

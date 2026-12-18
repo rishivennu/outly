@@ -10,7 +10,7 @@ import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, DEFAULT_SUBTITLE_RULES, findText, type Highlight, type Word } from "../captions/subtitle-engine";
 import { logLearning } from "../intelligence/learning";
 import { modelStates } from "../intelligence/model/predict";
-import { cleanStart, fitSentences, fromHighlights, momentPrompt, momentWindows, nextMoment, parseMoments, rankCandidates, textOf, widen, type PersonalHints, type ScoredCandidate } from "./candidates-core";
+import { fitMoment, fromHighlights, momentPrompt, momentWindows, nextMoment, parseMoments, rankCandidates, sweetSpot, textOf, widen, type PersonalHints, type ScoredCandidate } from "./candidates-core";
 import { draftCopy } from "./copy-core";
 import { DEFAULT_REFRAME, parseReframe, reframeOf, type ReframePlan } from "./reframe-core";
 import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, MAX_SOURCE_SEC, ASPECTS, aspectOf, isActive, nextState, parseSettings, phaseOf, settingsOf, sourceProblem, subtitleOf, type Aspect, type ClipCounts, type ClipSettings, type Executor, type JobEvent, type JobPhase, type RenderPhase, type SubtitlePlan } from "./settings-core";
@@ -600,7 +600,9 @@ export async function detect(ownerId: string, id: string, opts: { ask: AskJson |
   });
   if (booked) await event(j.id, ownerId, "minutes_booked", { minutes: booked }, null, null);
   if (skipped) await event(j.id, ownerId, "render_skipped", { reason: skipped }, null, opts.actor?.id ?? null);
-  await event(j.id, ownerId, server ? "render" : "detected", { detector, candidates: ranked.length, clips: autoIds.length, hints, from: { status: j.status, stage: j.stage }, to: next, ...(opts.note ?? {}) }, null, opts.actor?.id ?? null);
+  // R1508: the window and what it found, so a job with fewer clips than asked for says why in its own history.
+  const lengths = ranked.map((c) => Math.round((c.end - c.start) * 10) / 10);
+  await event(j.id, ownerId, server ? "render" : "detected", { detector, candidates: ranked.length, clips: autoIds.length, target: settings.target, window: [settings.minSec, settings.maxSec], lengths, hints, from: { status: j.status, stage: j.stage }, to: next, ...(opts.note ?? {}) }, null, opts.actor?.id ?? null);
   for (const clipId of autoIds) await dispatchRender(clipId);
   const job = await viewJob(ownerId, await ownedJob(ownerId, id));
   const rows = await db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50, include: { clip: { select: { id: true } } } });
@@ -620,14 +622,21 @@ export async function addTextCandidates(ownerId: string, id: string, query: stri
   const have = await db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, select: { start: true, end: true, source: true }, take: CANDIDATES_PER_JOB_MAX });
   const existing = have.length;
   if (existing >= CANDIDATES_PER_JOB_MAX) throw new HttpError(409, `This job already has ${existing} moments. Reject some before adding more.`, "TOO_MANY_CANDIDATES");
-  // A phrase is a second or two wide; grow each hit to whole lines and at least the shortest clip, phrase first.
-  const widened = ranges.map((r) => ({ ...widen(r, cues, Math.min(settings.minSec, CLIP_MIN_SEC), settings.maxSec, j.durationSec ?? Infinity), source: "text" as const }));
+  // A phrase is a second or two wide; grow each hit to whole lines and (R1508) to the job's own clip window, phrase
+  // first, so a moment found by text is a Short like the detected ones. A pick a creator sets by hand stays 8 to 90 s.
+  const widened = ranges.map((r) => ({ ...widen(r, cues, settings.minSec, settings.maxSec, j.durationSec ?? Infinity), source: "text" as const, hit: r }));
   // The same phrase searched twice adds nothing; a moment the AI also picked is still added (the creator asked for
   // it by name), unless the ranges are all but identical.
   const share = (a: { start: number; end: number }, b: { start: number; end: number }) => (Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(0.01, Math.min(a.end - a.start, b.end - b.start));
   const same = (a: { start: number; end: number }, b: { start: number; end: number }) => (Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(0.01, Math.max(a.end, b.end) - Math.min(a.start, b.start));
   const fresh = widened.filter((r) => !have.some((h) => (h.source === "text" ? share(h, r) > 0.5 : same(h, r) > 0.9)));
-  const ranked = rankCandidates(fresh, { cues, words, settings: { ...settings, minSec: Math.min(settings.minSec, CLIP_MIN_SEC) }, hints: await hintsFor(ownerId, settings.platforms) }).slice(0, CANDIDATES_PER_JOB_MAX - existing);
+  // R1508: ranking refits each range to the clip window. A refit that slid off the phrase asked for is not that
+  // moment, so that phrase keeps its own widened range (whole lines, inside the window) as it was found.
+  const ctx = { cues, words, settings, hints: await hintsFor(ownerId, settings.platforms), duration: j.durationSec ?? undefined };
+  const holds = (c: { start: number; end: number }, h: { start: number; end: number }) => c.start <= h.start + 0.05 && c.end >= h.end - 0.05;
+  const refit = rankCandidates(fresh, ctx).filter((c) => fresh.some((w) => holds(c, w.hit)));
+  const lost = fresh.filter((w) => !refit.some((c) => holds(c, w.hit))).map((w) => ({ start: w.start, end: w.end, source: "manual" as const }));
+  const ranked = [...refit, ...(lost.length ? rankCandidates(lost, ctx) : [])].sort((a, b) => b.score - a.score || a.start - b.start).slice(0, CANDIDATES_PER_JOB_MAX - existing);
   const added: CandidateView[] = [];
   for (const [i, c] of ranked.entries()) {
     const row = await db.clipCandidate.create({ data: { jobId: j.id, ownerId, start: c.start, end: c.end, kind: "text", title: c.title, reason: c.reason, scores: json(c.scores), score: c.score, rank: existing + i + 1, source: "text" } });
@@ -723,7 +732,7 @@ export async function createManualClip(ownerId: string, jobId: string, input: { 
   within(j, input);
   const settings = parseSettings(j.settings);
   const { words, cues } = await transcriptOf(ownerId, j.id);
-  const [scored] = rankCandidates([{ start: input.start, end: input.end, title: input.title ?? undefined, source: "manual" }], { cues, words, settings: { ...settings, minSec: CLIP_MIN_SEC, maxSec: CLIP_MAX_SEC }, hints: await hintsFor(ownerId, settings.platforms) });
+  const [scored] = rankCandidates([{ start: input.start, end: input.end, title: input.title ?? undefined, source: "manual" }], { cues, words, settings: { ...settings, minSec: CLIP_MIN_SEC, maxSec: CLIP_MAX_SEC }, sweet: sweetSpot(settings), hints: await hintsFor(ownerId, settings.platforms) });
   const copy = draftCopy(textOf(words, input), input.title ?? scored?.title, settings.platforms);
   const n = await db.clipCandidate.count({ where: { jobId: j.id, ownerId } });
   const clip = await db.$transaction(async (tx) => {
@@ -833,11 +842,9 @@ export async function regenerateMoment(ownerId: string, clipId: string, actor: A
   const duration = j.durationSec ?? (cues.length ? cues[cues.length - 1].end : Infinity);
   const minSec = Math.max(CLIP_MIN_SEC, Math.min(CLIP_MAX_SEC, settings.minSec));
   const maxSec = Math.min(CLIP_MAX_SEC, Math.max(minSec, settings.maxSec));
-  const fit = (r: { start: number; end: number }) => {
-    const f = fitSentences(r, cues, minSec, maxSec, duration);
-    const g = f && words.length ? cleanStart(f, words, maxSec) : f;
-    return g && g.end - g.start >= CLIP_MIN_SEC && g.end - g.start <= CLIP_MAX_SEC ? g : null;
-  };
+  // R1508: the new moment keeps the job's window (whole sentences, refitted when its own do not land in it).
+  const sweet = sweetSpot({ ...settings, minSec, maxSec });
+  const fit = (r: { start: number; end: number }) => fitMoment(r, { cues, words, duration }, minSec, maxSec, sweet);
   const [live, unused] = await Promise.all([
     db.generatedClip.findMany({ where: { jobId: c.jobId, ownerId, status: { not: "discarded" }, deletedAt: null }, select: { start: true, end: true } }),
     db.clipCandidate.findMany({ where: { jobId: c.jobId, ownerId, status: { not: "rejected" }, clip: { is: null } }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50 }),

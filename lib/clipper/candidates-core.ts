@@ -47,8 +47,10 @@ export interface ScoredCandidate extends Range {
 const SWEET: Record<string, number> = { instagram: 30, tiktok: 30, youtube: 45, facebook: 40, linkedin: 45, x: 30, threads: 30, bluesky: 30, telegram: 45 };
 export function sweetSpot(s: Pick<ClipSettings, "platforms" | "minSec" | "maxSec">): number {
   const list = s.platforms.map((p) => SWEET[p] ?? 35);
-  const avg = list.length ? list.reduce((a, b) => a + b, 0) / list.length : 35;
-  return Math.min(s.maxSec, Math.max(s.minSec, Math.round(avg)));
+  const avg = Math.round(list.length ? list.reduce((a, b) => a + b, 0) / list.length : 35);
+  // R1508: a window the platforms' own spot falls outside of (45 to 55 s against their 35) aims at its middle, never
+  // at its edge, so the default Short is about 50 s and not pinned to 45.
+  return avg >= s.minSec && avg <= s.maxSec ? avg : Math.round((s.minSec + s.maxSec) / 2);
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -126,6 +128,8 @@ export interface ScoreContext {
   hints?: PersonalHints;
   /** Source length in seconds: a fitted range never runs past it. */
   duration?: number;
+  /** R1508: the job's own sweet spot when `settings` carries a wider window (a range set by hand, 8 to 90 s). */
+  sweet?: number;
 }
 
 /** Plain words for why a candidate ranks where it does, from its own scores. */
@@ -145,7 +149,7 @@ export function scoreCandidate(r: Range & { title?: string; why?: string }, sour
   const ws = wordsIn(ctx.words, r);
   const text = joinWords(ws);
   const opening = joinWords(ws.slice(0, 12));
-  const sweet = sweetSpot(ctx.settings);
+  const sweet = ctx.sweet ?? sweetSpot(ctx.settings);
   const hook = hookScore(opening || text);
   const scores = scoreOf({ hook, selfContained: selfContainedScore(r, ctx.cues), length: lengthScore(dur, sweet), density: densityScore(ws.length, dur), personal: personalScore(ctx.hints ?? NO_HINTS, hook, dur) });
   const fallbackTitle = (text.split(/[.!?]/)[0] || "Moment").trim().split(/\s+/).slice(0, 8).join(" ");
@@ -157,6 +161,8 @@ export function scoreCandidate(r: Range & { title?: string; why?: string }, sour
 }
 
 const overlap = (a: Range, b: Range) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+/** R1508: two moments may share at most this share of the shorter one (7.5 s of a 50 s clip); more is one moment twice. */
+export const SHARED_MAX = 0.15;
 
 /** Copy the creator reads carries no em or en dash: a range of numbers reads "to", any other dash becomes a comma. */
 export function plainCopy(t: string): string {
@@ -247,7 +253,8 @@ export function cleanStart(r: Range, words: Word[], maxSec: number): Range | nul
 
 /**
  * Fit the ranges to the settings (too short dropped, too long trimmed at the last line end that fits), score them,
- * drop the lower of two that overlap by more than 30%, order by score then time, cap at CANDIDATES_MAX, number them.
+ * drop the lower of two that share more than SHARED_MAX (15%) of the shorter one, or say nearly the same words, order by
+ * score then time, cap at CANDIDATES_MAX, number them.
  */
 export function rankCandidates(ranges: (Range & { title?: string; why?: string; source?: "ai" | "text" | "manual" })[], ctx: ScoreContext): ScoredCandidate[] {
   const { minSec, maxSec } = ctx.settings;
@@ -256,8 +263,8 @@ export function rankCandidates(ranges: (Range & { title?: string; why?: string; 
     if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue;
     // R1361: a moment the detector picked opens on a sentence start and closes on a sentence end (with a breath of
     // room for the last word); a hand-set range is the creator's and stays as set, only trimmed to the longest clip.
-    const fit = r.source === "manual" ? { start: r.start, end: r.end } : fitSentences(r, ctx.cues, minSec, maxSec, ctx.duration);
-    const f = fit && r.source !== "manual" && ctx.words.length ? cleanStart(fit, ctx.words, maxSec) : fit;
+    // R1508: and inside the window, refitted to the nearest whole-sentence span that is when its own sentences are not.
+    const f = r.source === "manual" ? { start: r.start, end: r.end } : fitMoment(r, ctx, minSec, maxSec, ctx.sweet ?? sweetSpot(ctx.settings));
     if (!f) continue;
     let end = f.end;
     if (end - f.start > maxSec) {
@@ -281,7 +288,7 @@ export function rankCandidates(ranges: (Range & { title?: string; why?: string; 
     return b;
   };
   for (const c of scored) {
-    const clash = kept.some((k) => overlap(k, c) / Math.min(k.end - k.start, c.end - c.start) > 0.3 || nearSame(bag(k), bag(c)));
+    const clash = kept.some((k) => overlap(k, c) / Math.min(k.end - k.start, c.end - c.start) > SHARED_MAX || nearSame(bag(k), bag(c)));
     if (!clash) kept.push(c);
     if (kept.length >= CANDIDATES_MAX) break;
   }
@@ -359,6 +366,66 @@ export function fitSentences(r: Range, cues: Cue[], minSec: number, maxSec: numb
   return { start: Math.round(s0 * 100) / 100, end: Math.round(e0 * 100) / 100 };
 }
 
+/** R1508: how far from the detector's own start a refitted clip may open, either way (seconds). */
+export const REFIT_REACH_SEC = 12;
+
+/**
+ * R1508: every whole-sentence span near a range that lands inside [minSec, maxSec] with its pads, best first. A
+ * detector's range rarely has the window's length by itself (the model counts lines, not seconds), and a run of
+ * sentences that ends 3 s short of the floor would otherwise be dropped. Starts are sentence starts up to
+ * REFIT_REACH_SEC before or after the range's own start; ends are the sentence ends that put the clip in the window.
+ * The span that keeps most of what the detector picked wins, then the one opening nearest its start, then the one
+ * nearest the sweet spot. Empty when nothing near it fits: the moment goes, it is never padded or cut mid-sentence.
+ */
+export function fitWindow(r: Range, cues: Cue[], minSec: number, maxSec: number, duration = Infinity, sweet = (minSec + maxSec) / 2): Range[] {
+  const list = cues.filter((c) => c.end > c.start).slice().sort((a, b) => a.start - b.start);
+  if (!list.length || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return [];
+  const marked = (i: number) => SENTENCE_END.test(list[i].text.trim()) || i === list.length - 1 || list[i + 1].start - list[i].end >= SENTENCE_GAP;
+  const known = list.some((_, i) => i < list.length - 1 && marked(i));
+  const endsSentence = (i: number) => !known || marked(i);
+  const last = Number.isFinite(duration) ? duration : Infinity;
+  const want = Math.max(0.01, r.end - r.start);
+  const out: { range: Range; score: number }[] = [];
+  for (let a = 0; a < list.length; a++) {
+    if (list[a].start > r.start + REFIT_REACH_SEC) break;
+    if (list[a].start < r.start - REFIT_REACH_SEC || (a > 0 && !endsSentence(a - 1))) continue;
+    const prevEnd = a > 0 ? list[a - 1].end : 0;
+    const s0 = Math.max(0, list[a].start - Math.min(HEAD_ROOM, Math.max(0, list[a].start - prevEnd)));
+    for (let e = a; e < list.length && list[e].end - list[a].start <= maxSec; e++) {
+      if (!endsSentence(e)) continue;
+      const nextStart = e + 1 < list.length ? list[e + 1].start : Number.isFinite(last) ? last : list[e].end + TAIL_ROOM;
+      let s1 = s0;
+      let e1 = Math.min(last, list[e].end + Math.min(TAIL_ROOM, Math.max(0, nextStart - list[e].end - 0.05)));
+      if (e1 - s1 > maxSec) {
+        s1 = Math.min(list[a].start, Math.max(s1, e1 - maxSec));
+        e1 = Math.min(e1, s1 + maxSec);
+      }
+      const range = { start: Math.round(s1 * 100) / 100, end: Math.round(e1 * 100) / 100 };
+      const len = range.end - range.start;
+      if (len < minSec - 1e-6 || len > maxSec + 1e-6) continue;
+      out.push({ range, score: overlap(range, r) / want - 0.01 * Math.abs(list[a].start - r.start) - 0.004 * Math.abs(len - sweet) });
+    }
+  }
+  return out.sort((x, y) => y.score - x.score || x.range.start - y.range.start).map((o) => o.range);
+}
+
+/**
+ * R1508: a detector's range as a clip of this window, or null. First its own sentences (fitSentences: snapped, then
+ * stretched toward minSec); when that misses the window, the nearest whole-sentence span that fits (fitWindow).
+ * Either way the clip opens clean (cleanStart) and its length is inside [minSec, maxSec].
+ */
+export function fitMoment(r: Range, ctx: Pick<ScoreContext, "cues" | "words" | "duration">, minSec: number, maxSec: number, sweet = (minSec + maxSec) / 2): Range | null {
+  const fits = (x: Range | null): x is Range => !!x && x.end - x.start >= minSec - 1e-6 && x.end - x.start <= maxSec + 1e-6;
+  const clean = (x: Range | null) => (x && ctx.words.length ? cleanStart(x, ctx.words, maxSec) : x);
+  const own = clean(fitSentences(r, ctx.cues, minSec, maxSec, ctx.duration));
+  if (fits(own)) return own;
+  for (const o of fitWindow(r, ctx.cues, minSec, maxSec, ctx.duration, sweet)) {
+    const c = clean(o);
+    if (fits(c)) return c;
+  }
+  return null;
+}
+
 const STOP = new Set(
   "the a an and or but so of to in on at for with is are was were be been being it its it's this that these those i i'm you you're we they he she my your our their me us them not no do does did have has had just very really like what when where how why who which there here then than also can will would could should about into from up down out over more most some any all if because as by get got go going know think thing things one way well yeah okay ok right now".split(" "),
 );
@@ -411,11 +478,19 @@ function merged(bags: Map<string, number>[]): Map<string, number> {
   return m;
 }
 
+/** R1508: from this floor up a moment may join neighbouring points of talk (momentWindows). */
+export const JOIN_TOPICS_MIN_SEC = 30;
+/** R1508: what each turn of topic inside a joined moment costs it against one that holds a single point. */
+export const JOIN_COST = 0.5;
+
 /**
  * R1361 cycle 3: the no-AI detector. Moments are runs of whole sentences that end where the talk itself turns: at a
  * pause, or where the words before and after stop overlapping (lexical cohesion, three sentences either side). A
  * moment never runs across a change of topic, so its length follows the content; a stretch that has no sentence
  * end inside [minSec, maxSec] gives no moment (fewer moments, never slices). No sentence signal at all = none.
+ * R1508: a floor of JOIN_TOPICS_MIN_SEC or more (the 45 s Short) is longer than most single points in talk, so there a
+ * moment may run on across a turn to a later one: each point inside is whole, start to end, and every turn inside
+ * costs JOIN_COST, so a moment that is one whole point wins whenever the talk has one.
  */
 export function momentWindows(cues: Cue[], s: Pick<ClipSettings, "minSec" | "maxSec" | "platforms">, cap = 60): Highlight[] {
   const sents = sentencesOf(cues);
@@ -428,23 +503,26 @@ export function momentWindows(cues: Cue[], s: Pick<ClipSettings, "minSec" | "max
   // A topic turns after sentence i: a long pause, or nothing in common between the sentences around it.
   const turns = (i: number) => i + 1 >= sents.length || gapAfter(i) >= TOPIC_GAP || (coh[i] < 0.05 && words(Math.max(0, i - K + 1), i + 1) >= 4 && words(i + 1, i + 1 + K) >= 4);
   const sweet = sweetSpot(s);
+  const join = s.minSec >= JOIN_TOPICS_MIN_SEC;
   const all: Highlight[] = [];
   let a = 0;
   while (a < sents.length) {
     let best = -1;
     let bestScore = Infinity;
     let stop = -1;
+    let inside = 0;
     for (let b = a; b < sents.length; b++) {
       const len = sents[b].end - sents[a].start;
       if (len > s.maxSec) break;
       if (len >= s.minSec) {
         // Lower is better: a turn of topic, then a pause, then low overlap with what follows; length only breaks ties.
-        const score = (turns(b) ? -1 : 0) + (gapAfter(b) >= SENTENCE_GAP ? -0.2 : 0) + coh[b] + (0.05 * Math.abs(len - sweet)) / sweet;
+        const score = (turns(b) ? -1 : 0) + (gapAfter(b) >= SENTENCE_GAP ? -0.2 : 0) + coh[b] + (0.05 * Math.abs(len - sweet)) / sweet + JOIN_COST * inside;
         if (score < bestScore) (bestScore = score), (best = b);
       }
       if (turns(b)) {
-        stop = b;
-        break;
+        if (stop < 0) stop = b;
+        if (!join) break;
+        inside++;
       }
     }
     if (best < 0) {
@@ -504,7 +582,8 @@ export function momentPrompt(cues: Cue[], h: SubtitleRules["highlights"]) {
   const lines = cues.map((c, i) => `${i + 1} | ${sec2(c.start)}-${sec2(c.end)} | ${c.text.replace(/\s+/g, " ").trim()}`).join("\n");
   return {
     system: "You are a short-form video editor. You read a numbered transcript and pick the moments worth cutting into their own clip: a strong hook, a surprising fact, a punchline, a clear takeaway. Each moment must make sense on its own without what came before.",
-    prompt: `Pick up to ${h.count} moments from this video. Each must be ${h.minSec} to ${h.maxSec} seconds long (line times are in seconds), run from the start of one line to the end of a later line, and not overlap another pick.
+    prompt: `Pick up to ${h.count} moments from this video. Each must be ${h.minSec} to ${h.maxSec} seconds long, about ${Math.round((h.minSec + h.maxSec) / 2)} (its length is the end time of line 'to' minus the start time of line 'from'; line times are in seconds), run from the start of one line to the end of a later line, and not overlap another pick. Each needs a beginning, a middle and a natural end: open where a thought starts, close where it lands, no greetings, sign-offs or filler.
+When the video is shorter than ${h.minSec} seconds, or no stretch of it holds a whole thought that long, return fewer picks or none; never pad one.
 Return JSON {"clips":[{"from": first line number, "to": last line number, "quote": "the first 6 words of line 'from', copied exactly", "title": "4 to 8 word label for what is said in these lines", "why": "one plain sentence on why it works"}]}, best first. Title and why describe only what is said between line 'from' and line 'to'. No dashes.
 
 Lines (number | start-end seconds | words):
@@ -546,5 +625,12 @@ export function parseMoments(raw: unknown, cues: Cue[], duration: number, h: Sub
     }
     return { start: o.start, end: o.end, title: o.title, why: o.why };
   });
-  return parseHighlights({ clips: asTimes }, cues, duration, { ...DEFAULT_SUBTITLE_RULES, highlights: h });
+  // R1508: a pick a few seconds off the window is still the moment the model meant; it is kept here and fitted to the
+  // window afterwards (rankCandidates, fitMoment), so only picks far off it are dropped at this step.
+  const loose = { count: h.count, minSec: Math.max(1, Math.floor(h.minSec * PICK_SLACK_MIN)), maxSec: Math.ceil(h.maxSec * PICK_SLACK_MAX) };
+  return parseHighlights({ clips: asTimes }, cues, duration, { ...DEFAULT_SUBTITLE_RULES, highlights: loose });
 }
+
+/** R1508: how far short of, or past, the window a model's pick may run and still be fitted to it (0.6x to 1.5x). */
+export const PICK_SLACK_MIN = 0.6;
+export const PICK_SLACK_MAX = 1.5;

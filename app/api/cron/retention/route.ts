@@ -11,6 +11,7 @@ import { sendRenewalReminders } from "@/lib/billing/autorenew";
 import { reconcilePending } from "@/lib/billing/service";
 import { closeUsageCycles } from "@/lib/storage/lifecycle";
 import { runStorageMonitor } from "@/lib/storage/monitor";
+import { reconcileStorage } from "@/lib/storage/reconcile";
 import { supabaseKeepAlive } from "@/lib/supabase/keepalive";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,9 @@ export async function GET(req: NextRequest) {
   const usageCycles = await closeUsageCycles().catch((e) => (console.error("[retention] usage cycles", e), null));
   // R1477: storage nearly full or full on plans that measure stored bytes (bounded; the next run carries on).
   const storageNotices = await runStorageMonitor(new Date(), { budgetMs: 15_000 }).catch((e) => (console.error("[retention] storage monitor", e), null));
+  // R1508: bucket vs database: files no row owns, rows whose file is gone, sizes that disagree (bounded, resumable).
+  const storageReconcile = await reconcileStorage(new Date(), { budgetMs: 10_000 }).catch((e) => (console.error("[retention] storage reconcile", e), null));
   // R1349: one Storage call a day keeps the Free Supabase project from pausing (lib/supabase/keepalive.ts).
   const supabase = await supabaseKeepAlive().catch((e) => (console.error("[retention] supabase keep-alive", e), null));
-  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, reconciled, pruned, storageNotices, usageCycles, supabase });
+  return NextResponse.json({ accounts, nudges, spikes, creditNotes, renewals, reconciled, pruned, storageNotices, storageReconcile, usageCycles, supabase });
 }

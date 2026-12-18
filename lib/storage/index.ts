@@ -1,9 +1,9 @@
 import "server-only";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { makeS3, partBytes, r2Endpoint, type PartInfo, type S3Config } from "./s3x";
+import { makeS3, partBytes, r2Endpoint, type ListedObject, type PartInfo, type S3Config } from "./s3x";
 import { env } from "../env";
 import { hmac, safeEqual } from "../crypto";
 import { sbStorage } from "../supabase/server";
@@ -22,6 +22,8 @@ export interface StorageDriver {
   stat(key: string): Promise<{ size: number } | null>;
   localPath?(key: string): string;
   remove(key: string): Promise<void>;
+  /** R1508: stored objects under a prefix in key order, after `after` (the bucket reconcile, lib/storage/reconcile.ts). */
+  list?(prefix: string, after?: string, max?: number): Promise<{ items: ListedObject[]; truncated: boolean }>;
   /** Present when the browser can upload straight to the bucket (no bytes through our server). */
   createDirectUpload?(key: string, file: { size: number; contentType: string }): Promise<DirectUpload>;
   /** S3/R2 multipart: presigned part URLs, the parts already stored, and the final stitch. */
@@ -105,6 +107,20 @@ const local: StorageDriver = {
   async remove(key) {
     rmSync(safeKey(key), { force: true });
   },
+  async list(prefix, after = "", max = 1000) {
+    const top = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+    const dir = top ? safeKey(top.replace(/\/$/, "")) : ROOT;
+    if (!existsSync(dir)) return { items: [], truncated: false };
+    const all: ListedObject[] = [];
+    for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+      const key = (top + String(name)).split(sep).join("/");
+      if (!key.startsWith(prefix) || key <= after) continue;
+      const st = statSync(resolve(ROOT, key));
+      if (st.isFile()) all.push({ key, size: st.size, modified: st.mtime });
+    }
+    all.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return { items: all.slice(0, max), truncated: all.length > max };
+  },
 };
 
 const MiB = 1024 * 1024;
@@ -146,6 +162,7 @@ export function s3Driver(cfg: S3Config, name: "s3" | "r2", partSize = env.UPLOAD
       return h ? { size: h.size } : null;
     },
     remove: (key) => c.del(key),
+    list: (prefix, after, max) => c.listPage(prefix, after, max),
     async createDirectUpload(key, file) {
       const ps = partSizeFor(file.size, partSize);
       if (file.size <= ps) return { mode: "put", url: await c.presignPut(key, file.size, urlTtlSec) };

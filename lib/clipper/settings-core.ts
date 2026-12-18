@@ -9,7 +9,16 @@ import { PLATFORMS, type Platform } from "../domain";
 /** v1 runs in the browser tab (canvas + MediaRecorder, real-time render): long files are refused until the worker exists. */
 export const MAX_SOURCE_SEC = 2 * 3600;
 export const MAX_SOURCE_BYTES = 2 * 1024 ** 3;
-export const MIN_SOURCE_SEC = 20;
+/**
+ * R1508: a Short the Clipper makes runs 45 to 55 seconds of whole sentences, about 50. The detector never pads a
+ * moment to reach it and never stretches a video that is shorter: fewer clips, or none, said plainly.
+ */
+export const SHORT_MIN_SEC = 45;
+export const SHORT_MAX_SEC = 55;
+export const SHORT_TARGET_SEC = 50;
+/** R1508: a video shorter than one Short has nothing to cut (it was 20 s while clips could be 15 s). */
+export const MIN_SOURCE_SEC = SHORT_MIN_SEC;
+/** A range the creator sets by hand (Pick a range, trim in the editor) may be 8 to 90 s; only detected moments keep the Short's window. */
 export const CLIP_MIN_SEC = 8;
 export const CLIP_MAX_SEC = 90;
 export const TARGET_MIN = 1;
@@ -74,8 +83,8 @@ export interface ClipSettings {
 
 export const DEFAULT_SETTINGS: ClipSettings = {
   target: DEFAULT_TARGET,
-  minSec: 15,
-  maxSec: 60,
+  minSec: SHORT_MIN_SEC,
+  maxSec: SHORT_MAX_SEC,
   platforms: ["instagram", "youtube", "tiktok"],
   aspect: "9:16",
   subtitle: { style: "pop", pos: "bottom", burn: true },
@@ -154,6 +163,10 @@ export function parseSettings(raw: string | null | undefined): ClipSettings {
   }
 }
 
+/** R1508: a source shorter than one Short, said with its own length; it is never stretched to make a clip. */
+export const shortSourceLine = (sec: number) =>
+  `That video is ${Math.max(1, Math.floor(sec))} seconds long, under the ${SHORT_MIN_SEC} seconds a clip here needs: it is already a short. Post it as it is.`;
+
 /** Why a source cannot be clipped, or null. The same words the upload step shows before any work starts. */
 export function sourceProblem(m: { duration?: number | null; sizeBytes?: number | bigint | null; size?: number | null; mimeType?: string | null; status?: string | null }): string | null {
   if (m.mimeType && !m.mimeType.startsWith("video/")) return "The Clipper needs a video. Pick a video file.";
@@ -164,7 +177,7 @@ export function sourceProblem(m: { duration?: number | null; sizeBytes?: number 
   if (bytes > MAX_SOURCE_BYTES) return `That file is over ${MAX_SOURCE_BYTES / 1024 ** 3} GB. The Clipper takes up to ${MAX_SOURCE_BYTES / 1024 ** 3} GB for now.`;
   const d = m.duration;
   if (typeof d === "number" && d > MAX_SOURCE_SEC) return `That video is over ${MAX_SOURCE_SEC / 3600} hours. The Clipper takes up to ${MAX_SOURCE_SEC / 3600} hours for now.`;
-  if (typeof d === "number" && d > 0 && d < MIN_SOURCE_SEC) return `That video is under ${MIN_SOURCE_SEC} seconds: it is already a short. Post it as it is.`;
+  if (typeof d === "number" && d > 0 && d < MIN_SOURCE_SEC) return shortSourceLine(d);
   return null;
 }
 

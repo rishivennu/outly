@@ -44,7 +44,7 @@ ranked moments come out; the creator approves, trims, reframes and renders 9:16 
 - `render-core.ts` / `render.ts` / `ffmpeg-run.ts` / `render-sweep.ts`: the render pipeline (R1361; see the round row).
   Measured on the test video (30 s clip, blur + subtitles, the heaviest graph): 720x1280 at one thread peaks at
   241 MiB and 0.62-0.95 CPU-s per clip second; 1080x1920 peaks at 335 MiB, too much beside a 320 MB Node heap in a
-  512 MB container. Defaults: `CLIPPER_OUT_LONG` 1280, `veryfast`, CRF 22, one thread.
+  512 MB container. Defaults: `CLIPPER_OUT_LONG` 1280, one thread, and since R1508 `superfast` at CRF 24 (see below).
 - `jobs.ts` (server-only): the service. Owner-scoped reads, idempotent `createJob` by `clientKey`, `moveJob` through
   the state machine with a conditional update, `saveTranscript` (words in either `{w,s,e}` or `{text,start,end}`
   shape), `detect` (Gemini through `AskJson` when allowed, else `ruleWindows`, said plainly in `detector`),
@@ -209,6 +209,52 @@ Steps of `/api/cron/sweep` this plan added, what bounds each one, and the slot i
 `tests/round-1326-hardening.test.ts` seeds 300 closed jobs (half failed, which keep their transcripts) and times one
 `sweepClipper` pass with a 100-row batch under 3 s on SQLite as the regression line, then drains with the default batch;
 the abandon step is the only per-row loop and takes `ABANDON_BATCH` jobs a run.
+
+## Clip length, render speed and the bucket (R1508)
+
+**Length.** Every clip is 45 to 55 seconds, about 50 (`SHORT_MIN_SEC` / `SHORT_MAX_SEC` / `SHORT_TARGET_SEC` in
+`settings-core.ts`), cut on whole sentences. `fitWindow` / `fitMoment` (candidates-core) grow or trim a pick to the
+nearest sentence edges around the 50 s sweet spot and reach at most `REFIT_REACH_SEC` (12 s) past it; a pick the
+transcript cannot carry to 45 s is dropped, never padded, and two picks may share at most 15% (`SHARED_MAX`). A source
+shorter than 45 s (`MIN_SOURCE_SEC`) is refused with words that say so (`shortSourceLine`), and a long video that
+yields fewer clips than asked for says why on the review screen (`view-core.ts shortfallLine`). Jobs saved with the old
+15-60 s settings keep them. Bench (real transcripts, run locally, not in the repo): the top 5 averaged 27 s with 1 of 5
+in range before, 49 s with 5 of 5 after. `tests/round-1508-clip-length.test.ts` holds the rules on a synthetic talk.
+
+**Encoder.** Measured on a 50 s 1080x1920 crop render, one thread (CPU seconds, SSIM against a slow CRF 16 reference):
+
+| Setting | CPU s | Wall s | MB | SSIM |
+| --- | --- | --- | --- | --- |
+| `veryfast` CRF 22 (before) | 44.5 | 35 | 19.7 | 0.9902 |
+| **`superfast` CRF 24 (now)** | 29.5 | 19 | 23.9 | 0.9901 |
+| `ultrafast` CRF 24 | 20.8 | 10 | 36.0 | 0.9837 |
+| `h264_qsv` (Intel iGPU) | 11 | 6 | 12.7 | 0.9860 |
+
+Same picture quality for a third less CPU: about 1.5x faster where CPU time is the limit (Render's share), 1.8x
+wall time on the bench machine. Two threads cost 32%
+more CPU for the same clip, so renders stay one at a time on one thread. `CLIPPER_ENCODER` (env) is `libx264` by
+default because Render has no GPU; `auto` tries NVENC, then Quick Sync, each with a 0.2 s test encode (`encoder.ts`;
+an ffmpeg build lists NVENC where no NVIDIA card exists), and a GPU encode that fails falls back to libx264 for that
+clip and the rest of the process. `CLIPPER_X264_PRESET` / `CLIPPER_X264_CRF` tune libx264.
+
+**Per-stage timings.** `render.ts` logs `probe / reframe / encode / check / upload` milliseconds per clip and stores
+them, with the encoder, on the `render_rendered` ClipEvent. A source's ffprobe answer is kept 30 minutes (16 sources)
+so the clips of one job probe it once. Measured: face detection is about 2 s of a 50 s clip under Node; the rest of the
+reframe stage is reading the source over its signed URL.
+
+**Files the Clipper uses.** The 3-day draft sweep (`trashOrphanMedia`) no longer bins a video a live Clipper job is
+cut from or a rendered clip still in the Clipper (`lifecycle.ts inClipper`), nor a saved Content Vault original
+(every carousel slide, through its `save_original` download row). A GPU encode that fails, or exits cleanly with a
+file that fails the output checks, is encoded again with libx264 (`encoder.ts encodeOrFallback`).
+
+**Bucket reconcile.** `lib/storage/reconcile.ts`, daily from the retention cron (10 s budget, resumable cursor):
+objects under `clips/ thumbs/ videos/ images/ docs/` that no Media row, upload session or pending StorageCleanup row
+names and that are 2 days old are orphans; Media rows whose object is a different size, or gone, are reported.
+`STORAGE_RECONCILE=report` (default) only reports to the admin feed; `delete` removes orphans a week old (younger ones
+are only reported, so a database restored a few days back cannot delete newer files) after a fresh re-check,
+a failed delete becomes a StorageCleanup row (purpose `orphan`) that `runCleanups` retries, and a page that is mostly
+orphans pauses deleting (the database may not own the bucket). Covers, support photos, partner files, profile cards,
+backups and `sample/` are never listed.
 
 ## Honesty
 

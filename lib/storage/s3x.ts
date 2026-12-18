@@ -49,6 +49,25 @@ export function parseParts(xml: string): { parts: PartInfo[]; truncated: boolean
   return { parts, truncated: xmlTag(xml, "IsTruncated") === "true", next: xmlTag(xml, "NextPartNumberMarker") };
 }
 
+/** R1508: one stored object as ListObjectsV2 reports it. */
+export interface ListedObject {
+  key: string;
+  size: number;
+  modified: Date;
+}
+
+/** R1508: a ListObjectsV2 answer: its objects in key order, and whether more follow. */
+export function parseList(xml: string): { items: ListedObject[]; truncated: boolean } {
+  const items: ListedObject[] = [];
+  for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const key = xmlTag(m[1], "Key");
+    if (!key) continue;
+    const modified = new Date(xmlTag(m[1], "LastModified") ?? "");
+    items.push({ key, size: Number(xmlTag(m[1], "Size") ?? 0), modified: Number.isNaN(modified.getTime()) ? new Date(0) : modified });
+  }
+  return { items, truncated: xmlTag(xml, "IsTruncated") === "true" };
+}
+
 export function completeXml(parts: { n: number; etag: string }[]) {
   const body = [...parts]
     .sort((a, b) => a.n - b.n)
@@ -184,6 +203,13 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
     async del(key: string) {
       const r = await aws.fetch(url(key), { method: "DELETE" });
       if (!r.ok && r.status !== 404) await fail(r, "delete");
+    },
+    /** R1508: up to `max` objects under `prefix`, in key order, after the key `after` (ListObjectsV2 start-after). */
+    async listPage(prefix: string, after = "", max = 1000) {
+      const q = `list-type=2&max-keys=${Math.max(1, Math.min(1000, max))}&prefix=${encodeURIComponent(prefix)}${after ? `&start-after=${encodeURIComponent(after)}` : ""}`;
+      const r = await aws.fetch(`${base}/${cfg.bucket}?${q}`);
+      if (!r.ok) await fail(r, "list");
+      return parseList(await r.text());
     },
     async createMultipart(key: string, contentType: string) {
       const r = await aws.fetch(url(key, "uploads="), { method: "POST", headers: { "content-type": contentType } });

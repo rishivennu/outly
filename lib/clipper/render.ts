@@ -16,6 +16,7 @@ import { purgeMedia, restoreMedia, trashMedia } from "../storage/lifecycle";
 import { QuotaError, reserveUpload, sizeColumns } from "../storage/quota";
 import type { Cue } from "../captions/cues";
 import { cuesWithin } from "./executor-core";
+import { encodeOrFallback, encoderFor } from "./encoder";
 import { probeJson, readHwm, readMemory, runTool } from "./ffmpeg-run";
 import { layoutOf, outSize, reframeOf, type Shot } from "./reframe-core";
 import {
@@ -40,7 +41,10 @@ import {
   sourceInfo,
   stepDown,
   thumbArgs,
+  type Encoder,
   type MemSample,
+  type RenderSpec,
+  type SourceInfo,
 } from "./render-core";
 import { RENDER_ATTEMPTS_MAX, aspectOf, subtitleOf } from "./settings-core";
 import { renderer } from "./tools";
@@ -152,6 +156,25 @@ class MemWatch {
   }
 }
 
+/**
+ * R1508: what ffprobe said about a source, kept a while in this process. Every clip of a job reads the same stored
+ * file (a key is never written twice), so the second to fifth clip skip a probe over the network.
+ */
+const PROBE_KEEP_MS = 30 * 60_000;
+const PROBE_KEEP_MAX = 16;
+const probes = new Map<string, { at: number; info: SourceInfo }>();
+const probeKey = (m: { id: string; storageKey: string; size: number; sizeBytes?: bigint | null }) => `${m.id}|${m.storageKey}|${m.sizeBytes ?? m.size}`;
+function keptProbe(key: string): SourceInfo | null {
+  const k = probes.get(key);
+  if (!k || Date.now() - k.at > PROBE_KEEP_MS) return null;
+  return k.info;
+}
+function keepProbe(key: string, info: SourceInfo) {
+  probes.delete(key);
+  probes.set(key, { at: Date.now(), info });
+  while (probes.size > PROBE_KEEP_MAX) probes.delete(probes.keys().next().value!);
+}
+
 /** Renders one clip now. Never throws: every failure lands on the clip as renderStatus "failed" with a short reason. */
 export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
   if ((await renderer()) === "none") return { ok: false, reason: "This server does not render clips.", skipped: true };
@@ -184,6 +207,14 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
   };
   const alive = setInterval(() => void beat({}, true), ALIVE_EVERY_MS);
   let made: { mediaId: string; keys: string[] } | null = null;
+  // R1508: wall ms of each stage of this render (the event and the log line carry them).
+  const stages: Record<string, number> = {};
+  let lapAt = Date.now();
+  const lap = (name: string) => {
+    const n = Date.now();
+    stages[name] = (stages[name] ?? 0) + (n - lapAt);
+    lapAt = n;
+  };
   try {
     const j = await db.clipJob.findUnique({ where: { id: c.jobId } });
     if (!j || j.status === "cancelled") throw new RenderFail("The clipper job was cancelled.");
@@ -194,9 +225,15 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     const timeoutMs = renderTimeoutMs(duration);
     // A signed URL only has to outlive this render (the timeout covers analysis, render and the thumbnail).
     const input = local && existsSync(local) ? local : absolute(await storage.signedUrl(src.storageKey, Math.ceil(timeoutMs / 1000) + 300).catch(() => { throw new RenderFail("The source video is gone or cannot be read."); }));
-    const probed = await probeJson(tools.ffprobe, probeArgs(input));
-    const info = probed.json ? sourceInfo(probed.json) : null;
-    if (!info) throw new RenderFail(probed.json ? "The source video is in a format the renderer cannot read." : failureReason(probed.run.stderrTail), probed.run.stderrTail);
+    const pk = probeKey(src);
+    let info = keptProbe(pk);
+    if (!info) {
+      const probed = await probeJson(tools.ffprobe, probeArgs(input));
+      info = probed.json ? sourceInfo(probed.json) : null;
+      if (!info) throw new RenderFail(probed.json ? "The source video is in a format the renderer cannot read." : failureReason(probed.run.stderrTail), probed.run.stderrTail);
+      keepProbe(pk, info);
+    }
+    lap("probe");
     if (info.duration && c.start >= info.duration - 0.2) throw new RenderFail("The clip's times are outside the video.");
     if (info.duration && c.end > info.duration + 0.5) throw new RenderFail("The clip's times are outside the video.");
     const end = info.duration ? Math.min(c.end, info.duration) : c.end;
@@ -225,6 +262,7 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
         note = fb.note;
       }
     } else shots = [{ from: 0, to: dur, layout: layoutOf(plan) }];
+    lap("reframe");
     await beat({ renderPhase: "rendering", renderProgress: 0, ...(note !== null ? { reframeNote: note.slice(0, 200) } : {}) }, true);
 
     const { w: W, h: H } = outSize(aspect, long);
@@ -237,27 +275,55 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     const ass = buildAss(sub, cues, W, H, aspect, dur);
     cpSync(FONTS_DIR, join(work, "fonts"), { recursive: true });
     if (ass) writeFileSync(join(work, "subs.ass"), ass, "utf8");
-    const r = renderArgs({ input, output: "clip.mp4", src: info, start: c.start, end, aspect, shots, ass: ass ? "subs.ass" : null, fontsDir: "fonts", encode: { long } });
-    const run = await runTool(tools.ffmpeg, r.args, {
-      cwd: work,
-      timeoutMs,
-      signal: ac.signal,
-      oomFirst: true,
-      watch: { everyMs: MEM_CHECK_MS, check: mem.check },
-      onProgress: (sec) => void beat({ renderProgress: Math.min(0.99, Math.max(0, sec / Math.max(0.1, dur))) }),
-    });
+    const spec: RenderSpec = { input, output: "clip.mp4", src: info, start: c.start, end, aspect, shots, ass: ass ? "subs.ass" : null, fontsDir: "fonts" };
+    const encode = { long, preset: env.CLIPPER_X264_PRESET, crf: env.CLIPPER_X264_CRF };
+    const ffmpeg = tools.ffmpeg;
+    const ffprobe = tools.ffprobe;
+    const encodeWith = async (encoder: Encoder) => {
+      const plan = renderArgs({ ...spec, encode: { ...encode, encoder } });
+      const res = await runTool(ffmpeg, plan.args, {
+        cwd: work,
+        timeoutMs,
+        signal: ac.signal,
+        oomFirst: true,
+        watch: { everyMs: MEM_CHECK_MS, check: mem.check },
+        onProgress: (sec) => void beat({ renderProgress: Math.min(0.99, Math.max(0, sec / Math.max(0.1, dur))) }),
+      });
+      return { plan, res };
+    };
+    const out = join(work, "clip.mp4");
+    /** One encode, and (on a clean exit) the finished file read back and judged. */
+    const encodeChecked = async (encoder: Encoder) => {
+      const { plan, res } = await encodeWith(encoder);
+      if (res.code !== 0 || res.watched) return { plan, res, check: null, bad: null };
+      const check = await probeJson(ffprobe, probeArgs(out));
+      const bad = check.json ? judgeOutput(check.json, { width: plan.width, height: plan.height, duration: plan.duration }) : "The rendered file could not be read back.";
+      return { plan, res, check, bad };
+    };
+    // R1508: a GPU that answered the test encode can still refuse a real one (driver, memory, a session limit) or
+    // write a file that fails the checks; either way this clip, and the rest of this process, use libx264.
+    const first = await encoderFor(ffmpeg);
+    const encoded = await encodeOrFallback(
+      first,
+      encodeChecked,
+      (x) => (x.res.watched || x.res.timedOut || x.res.aborted ? null : x.res.code !== 0 ? `exit ${x.res.code}: ${scrubTail(x.res.stderrTail.slice(-400))}` : x.bad),
+      async (why) => {
+        console.warn(`[clip-render] ${c.id}: ${first} failed (${why}), rendering again with libx264`);
+        await beat({ renderProgress: 0 }, true);
+      },
+    );
+    const { plan: r, res: run } = encoded;
+    lap("encode");
     if (run.watched) throw new RenderFail(OOM_REASON, run.stderrTail, true);
     if (run.code !== 0) throw new RenderFail(failureReason(run.stderrTail, { timedOut: run.timedOut, code: run.code }), run.stderrTail);
-    const out = join(work, "clip.mp4");
-    const check = await probeJson(tools.ffprobe, probeArgs(out));
-    const bad = check.json ? judgeOutput(check.json, { width: r.width, height: r.height, duration: r.duration }) : "The rendered file could not be read back.";
-    if (bad) throw new RenderFail(bad, check.run.stderrTail);
+    if (encoded.bad) throw new RenderFail(encoded.bad, encoded.check?.run.stderrTail);
     const size = statSync(out).size;
     if (size > MAX_CLIP_BYTES) throw new RenderFail("The rendered file came out too big.");
     const thumb = await runTool(tools.ffmpeg, thumbArgs("clip.mp4", "thumb.jpg", r.duration, aspect), { cwd: work, timeoutMs: 60_000, oomFirst: true });
     const hasThumb = thumb.code === 0 && existsSync(join(work, "thumb.jpg"));
     if (!hasThumb) console.warn("[clip-render] thumbnail", c.id, scrubTail(thumb.stderrTail.slice(-400)));
 
+    lap("check");
     await beat({ renderPhase: "uploading", renderProgress: 1 }, true);
     const id = randomUUID();
     const key = `clips/${c.ownerId}/${id}.mp4`;
@@ -288,6 +354,8 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     await db.media.update({ where: { id: media.id }, data: { status: "ready", ...(thumbKey ? { thumbnailKey: thumbKey } : {}) } });
     const keepMade = made;
     made = null;
+    lap("upload");
+    console.info(`[clip-render] ${c.id} rendered ${r.duration}s with ${r.encoder} in ${Object.entries(stages).map(([k, v]) => `${k} ${v}ms`).join(", ")}`);
 
     const done = await db.generatedClip.updateMany({
       where: { id: c.id, renderStatus: "rendering", status: { not: "discarded" }, deletedAt: null, ...cap },
@@ -295,7 +363,7 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     });
     if (!done.count && (await keepDeletedRender(c, media.id, cap))) {
       if (c.mediaId && c.mediaId !== media.id) await binMedia(c.ownerId, c.mediaId);
-      await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long), deleted: true });
+      await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long), encoder: r.encoder, stages, deleted: true });
       return { ok: true, mediaId: media.id };
     }
     if (!done.count) {
@@ -306,7 +374,7 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
       return { ok: false, reason: "The clip changed while it rendered.", stale: true };
     }
     if (c.mediaId && c.mediaId !== media.id) await binMedia(c.ownerId, c.mediaId);
-    await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long) });
+    await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long), encoder: r.encoder, stages });
     return { ok: true, mediaId: media.id };
   } catch (e) {
     const fail = e instanceof RenderFail ? e : new RenderFail(/enospc|no space/i.test(String((e as Error)?.message)) ? "The server ran out of disk space while rendering." : "The render failed.", String((e as Error)?.stack ?? e));

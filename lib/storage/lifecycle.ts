@@ -269,12 +269,31 @@ export async function deleteDraftWithMedia(user: { id: string; role?: string | n
 /**
  * Daily (retention cron): finished uploads no post or draft uses, older than DRAFT_TTL_DAYS, move to Trash.
  * Saved drafts are never deleted by this job any more; their media stays as long as the draft does.
+ * R1508: the Clipper uses files too. A video a Clipper job in history is cut from, and a rendered clip still in the
+ * Clipper, stay until their owner deletes the job or the clip (then this job, or Trash, takes them as before).
+ * So do Content Vault originals the owner saved (R1495): the first through ExternalPost.savedMediaId, every slide of
+ * a carousel through its save_original download row (the same rule the Library uses to leave them out).
  */
+export const inClipper = { clipJobs: { none: { deletedAt: null } }, clipRenders: { none: { deletedAt: null, status: { not: "discarded" } } } } as const;
+const ORPHAN_BATCH = 2000;
 export async function trashOrphanMedia(now = new Date()) {
-  const r = await db.media.updateMany({
-    where: { deletedAt: null, status: { notIn: ["uploading", "failed"] }, createdAt: { lt: new Date(now.getTime() - DRAFT_TTL_DAYS * DAY) }, ...unused, NOT: { storageKey: { startsWith: "sample/" } } },
-    data: { deletedAt: now, trashNoticeAt: null },
-  });
+  const where = {
+    deletedAt: null,
+    status: { notIn: ["uploading", "failed"] },
+    createdAt: { lt: new Date(now.getTime() - DRAFT_TTL_DAYS * DAY) },
+    ...unused,
+    ...inClipper,
+    vaultOriginals: { none: {} },
+    NOT: { storageKey: { startsWith: "sample/" } },
+  };
+  const ids = (await db.media.findMany({ where, select: { id: true }, orderBy: { createdAt: "asc" }, take: ORPHAN_BATCH })).map((m) => m.id);
+  if (!ids.length) return 0;
+  const saved = await db.contentDownload.findMany({ where: { mediaId: { in: ids }, kind: "save_original", status: "ok", externalPostId: { not: null } }, select: { mediaId: true } });
+  const keep = new Set(saved.map((d) => d.mediaId));
+  const go = ids.filter((id) => !keep.has(id));
+  if (!go.length) return 0;
+  // The same conditions again, so a file a post or a job picked up since the read stays.
+  const r = await db.media.updateMany({ where: { ...where, id: { in: go } }, data: { deletedAt: now, trashNoticeAt: null } });
   return r.count;
 }
 

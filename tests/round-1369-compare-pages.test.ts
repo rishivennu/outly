@@ -103,7 +103,8 @@ describe("R1369 the row sets are complete", () => {
 describe("R1369 Outlly's clipping column is the code", () => {
   test("numbers come from lib/clipper/settings-core", () => {
     expect(clip("Long-video import (file, URL)").outly).toEqual({ value: "partial", note: `An uploaded file only, ${MIN_SOURCE_SEC} seconds to ${MAX_SOURCE_SEC / 3600} hours long and up to ${MAX_SOURCE_BYTES / 1024 ** 3} GB. No import from a link.` });
-    expect(clip("Long-video import (file, URL)").outly.note).toContain("20 seconds to 2 hours long and up to 2 GB");
+    // R1508: a clip is 45 to 55 s, so a source shorter than 45 s has nothing to cut (it was 20 s).
+    expect(clip("Long-video import (file, URL)").outly.note).toContain("45 seconds to 2 hours long and up to 2 GB");
     expect(clip("AI clip finding from a long video").outly.note).toContain(`up to ${CANDIDATES_MAX} moments, each with the reason it was picked`);
     expect(clip("Virality score").outly.value).toBe("no");
     expect(clip("Publishes to X").outly.value).toBe("partial");
