@@ -64,8 +64,9 @@ describe("1182 finalizing folds Pip, closing never finalizes", () => {
     expect(ws).toContain('aria-label="Open the Outlly assistant"');
     expect(ws).toMatch(/const pipFabButton = drawer \? null : \(\s*<Button ref=\{pipFab\}[^>]*className="h-12 w-12 rounded-full/);
     expect(ws).toContain("pip={pipFabButton}");
-    expect(bar).toContain('{pip && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}');
-    expect(bar).toContain('pip && "max-xl:mt-[70px]"');
+    // R1523: on Step 1 before a video the bar is in the flow and Pip floats from its own holder; otherwise as before
+    expect(bar).toContain('{pip && !flow && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}');
+    expect(bar).toContain('pip && (flow ? "mt-2.5 xl:mt-6" : "max-xl:mt-[70px]")');
   });
   test("focus comes back to the floating button when Pip opened by itself", () => {
     expect(ws).toContain("(drawerFrom.current?.isConnected ? drawerFrom.current : pipFab.current)?.focus?.()");

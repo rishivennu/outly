@@ -329,7 +329,9 @@ export function MobileTopBar() {
   const { lifted, hidden } = useHeaderScroll(path, bar);
   return (
     <header ref={bar} data-mtop="" data-lifted={lifted ? "" : undefined} data-folded={hidden ? "" : undefined} className="mtop web-only sticky top-0 z-30 lg:hidden">
-      <div className="mtop-row grid h-[52px] grid-cols-[1fr_auto_1fr] items-center gap-2 pl-3 pr-1.5 min-[400px]:pl-4 min-[400px]:pr-2.5">
+      {/* R1523: on the studio gutter (--frame-gutter): the logo (4px inside its link) and the menu icon (12px inside its
+          44px button) line up with the page's left and right edges below. */}
+      <div className="mtop-row grid h-[52px] grid-cols-[1fr_auto_1fr] items-center gap-2 pl-[calc(var(--frame-gutter)-4px)] pr-[calc(var(--frame-gutter)-12px)]">
         <Link href="/home" className="mtop-logo flex h-11 min-w-11 items-center justify-self-start rounded-full px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="Outlly dashboard">
           <span className="mtop-brand-full inline-flex"><OutlyLogo size={22} /></span>
           <span className="mtop-brand-mark"><OutlyMark size={22} /></span>

@@ -255,9 +255,9 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
       )}
       {problems.length > 0 && <MessageProblems problems={problems} />}
 
-      <div className="-mx-4 min-h-0 flex-1 sm:-mx-6 lg:mx-0 lg:grid lg:grid-cols-[minmax(320px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
+      <div className="-mx-[var(--frame-gutter)] min-h-0 flex-1 lg:mx-0 lg:grid lg:grid-cols-[minmax(320px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
         <section aria-label="Conversations" className="flex min-h-0 flex-col lg:border-r lg:border-border">
-          <div className="px-4 pb-2 sm:px-6 lg:px-3 lg:pt-3">
+          <div className="px-[var(--frame-gutter)] pb-2 lg:px-3 lg:pt-3">
             {tabs}
             <ThreadFilters filter={filter} onChange={pickFilter} platforms={data.platforms ?? []} archived={data.archived ?? 0} />
           </div>
@@ -292,7 +292,7 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
             ) : (
               <>
                 {q && data.nextCursor && (
-                  <p role="status" className="px-4 pt-2 text-xs text-muted-foreground">
+                  <p role="status" className="px-[var(--frame-gutter)] pt-2 text-xs text-muted-foreground lg:px-4">
                     Searching the {data.threads.length} conversations loaded so far. Load older ones to search further back.
                   </p>
                 )}

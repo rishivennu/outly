@@ -29,6 +29,8 @@ export interface StepProgressProps {
   complete?: boolean;
   /** Small draft controls at the end of the row (sync status, Start over). */
   trailing?: React.ReactNode;
+  /** R1523: one small control at the end of the phone row (Step 1's Start over), after the segments. */
+  phoneTrailing?: React.ReactNode;
   className?: string;
 }
 
@@ -36,7 +38,7 @@ export interface StepProgressProps {
 import { donePercent, stepIndex, stepStates } from "./step-states";
 export { donePercent, stepIndex, stepStates };
 
-export function StepProgress({ step, furthest, reachable, blocked, onGo, complete, trailing, className }: StepProgressProps) {
+export function StepProgress({ step, furthest, reachable, blocked, onGo, complete, trailing, phoneTrailing, className }: StepProgressProps) {
   const items = stepStates(step, furthest, reachable, complete);
   const at = stepIndex(step);
   const [why, setWhy] = useState<string | null>(null);
@@ -70,9 +72,15 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
           </p>
           <span className="flex shrink-0 items-center gap-1" role="progressbar" aria-label="Creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`${pct}% done`}>
             {items.map((s) => (
-              <span key={s.id} className={cn("h-1.5 w-5 rounded-full transition-colors duration-200 motion-reduce:transition-none", s.state === "current" ? "bg-lime" : s.state === "done" ? "bg-success/70" : "bg-secondary hairline")} />
+              <span key={s.id} className={cn("h-1.5 rounded-full transition-colors duration-200 motion-reduce:transition-none", phoneTrailing ? "w-4" : "w-5", s.state === "current" ? "bg-lime" : s.state === "done" ? "bg-success/70" : "bg-secondary hairline")} />
             ))}
           </span>
+          {phoneTrailing && (
+            <>
+              <span className="ml-1 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
+              {phoneTrailing}
+            </>
+          )}
         </div>
         {step === "story" && <CaptionRunPill />}
       </div>

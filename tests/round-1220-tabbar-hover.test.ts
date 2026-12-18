@@ -25,7 +25,7 @@ describe("R1220 tab bar pill", () => {
     expect(nav).toContain("if (g.current) settle(activeIdx);");
   });
   test("pointer devices: hover moves the pill (and the ink) to the hovered tab; touch screens are excluded", () => {
-    const i = css.indexOf("@media (hover: hover) {\n  .mtab:has(.mtab-item:nth-of-type(1):hover) .mtab-ind { translate: 0 0; }");
+    const i = css.indexOf("@media (hover: hover) and (pointer: fine) {\n  .mtab:has(.mtab-item:nth-of-type(1):hover) .mtab-ind { translate: 0 0; }");
     expect(i).toBeGreaterThan(0);
     const block = css.slice(i, css.indexOf("}\n", css.indexOf(".mtab-item:hover .mtab-pill > svg", i)) + 2);
     for (let k = 1; k <= 5; k++) expect(block).toContain(`.mtab:has(.mtab-item:nth-of-type(${k}):hover) .mtab-ind { translate: ${k === 1 ? "0" : `${(k - 1) * 100}%`} 0; }`);

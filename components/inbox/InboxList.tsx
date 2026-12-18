@@ -348,7 +348,7 @@ export const InboxRow = forwardRef<HTMLButtonElement, RowProps>(function InboxRo
         aria-current={selected ? "true" : undefined}
         aria-label={label}
         className={cn(
-          "relative flex w-full items-start gap-3 border-b border-border/70 px-4 py-3 text-left transition-colors focus-visible:z-[1] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          "relative flex w-full items-start gap-3 border-b border-border/70 px-[var(--frame-gutter)] py-3 text-left transition-colors lg:px-4 focus-visible:z-[1] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
           selected ? "bg-secondary/80 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-lime" : "hover:bg-secondary/50",
         )}
       >

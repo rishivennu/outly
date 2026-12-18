@@ -87,7 +87,7 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
 
   // R1505: with the floating dock the pane ends above it (dock 72px at max(16px, safe area) + 8px air), so the reply box is never under it.
   return (
-    <div className="flex flex-col gap-3 px-4 pt-3 sm:px-6 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5 lg:[body:has([data-nav=dock])_&]:h-[calc(100dvh-var(--dtop-h,0px)-max(16px,var(--sa-b))-80px)] lg:[body:has([data-nav=dock])_&]:pb-3">
+    <div className="flex flex-col gap-3 px-[var(--frame-gutter)] pt-3 lg:h-[calc(100dvh-var(--dtop-h,0px))] lg:min-h-[560px] lg:px-6 lg:pb-5 lg:pt-5 lg:[body:has([data-nav=dock])_&]:h-[calc(100dvh-var(--dtop-h,0px)-max(16px,var(--sa-b))-80px)] lg:[body:has([data-nav=dock])_&]:pb-3">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="font-display st-title font-bold leading-none tracking-[-0.02em]">Inbox</h1>
         <p className="min-w-0 truncate pt-1 text-[13px] text-muted-foreground" aria-live="polite">
@@ -535,15 +535,15 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
       )}
       {data.errors.length > 0 && <CommentProblems errors={data.errors} accounts={accounts} busy={loading} onRetry={() => void load(platform)} />}
 
-      <div className="-mx-4 min-h-0 flex-1 sm:-mx-6 lg:mx-0 lg:grid lg:grid-cols-[minmax(350px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
+      <div className="-mx-[var(--frame-gutter)] min-h-0 flex-1 lg:mx-0 lg:grid lg:grid-cols-[minmax(350px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
         <section aria-label="Comments" className="flex min-h-0 flex-col lg:border-r lg:border-border">
-          <div className="px-4 pb-2 sm:px-6 lg:px-3 lg:pt-3">
+          <div className="px-[var(--frame-gutter)] pb-2 lg:px-3 lg:pt-3">
             {tabs}
             <ScopeBar views={views} view={view} onView={(v) => setView(v as CommentView)} chips platforms={chipPlatforms} platform={platform} onPlatform={(p) => void load(p)} chipCounts={chipCounts} extra={pickable.length > 1 ? <AccountPicker accounts={pickable} value={acct} onChange={setAccount} /> : null} />
           </div>
           <div role={hasTabs ? "tabpanel" : undefined} id="inbox-panel-comments" aria-labelledby={hasTabs ? "inbox-tab-comments" : undefined} aria-busy={loading} className="min-h-0 flex-1 border-t border-border/70 lg:overflow-y-auto lg:overscroll-contain">
             {deepMissing && (
-              <p role="status" className="flex items-start gap-2 border-b border-border/70 px-4 py-3 text-[13px] text-muted-foreground">
+              <p role="status" className="flex items-start gap-2 border-b border-border/70 px-[var(--frame-gutter)] py-3 text-[13px] text-muted-foreground lg:px-4">
                 <span className="min-w-0 flex-1">That comment isn&apos;t on the platform any more, or it hasn&apos;t come through yet. Refresh in a minute to check again.</span>
                 <button type="button" onClick={() => setDeepMissing(false)} aria-label="Hide this note" className="-my-2 grid h-11 w-11 shrink-0 place-items-center rounded-full [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                   <X className="h-4 w-4" aria-hidden="true" />
@@ -570,7 +570,7 @@ function CommentsPane({ initial, hasTabs, readOnly, tabs, query, refreshTick, re
             ) : (
               <>
                 {view === "unread" && unreadCount > 0 && (
-                  <div className="flex items-center gap-2 border-b border-border/70 px-4 py-1 text-[13px] text-muted-foreground">
+                  <div className="flex items-center gap-2 border-b border-border/70 px-[var(--frame-gutter)] py-1 text-[13px] text-muted-foreground lg:px-4">
                     <span className="tabular-nums">{unreadCount} unread</span>
                     <button type="button" onClick={markAllRead} className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 font-medium text-foreground [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
                       <MailOpen className="h-4 w-4" aria-hidden="true" /> Mark all as read

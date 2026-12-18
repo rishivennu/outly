@@ -1596,11 +1596,13 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       setOverBusy(null);
     }
   };
-  const startOverButton = (
-    <Button variant="ghost" size="sm" className="min-h-11 px-2 text-xs font-semibold" onClick={() => (hasMedia ? (setOverError(null), setOverAsk(true)) : another())} disabled={!!overBusy || phase !== "edit"}>
-      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Start over
+  /** R1523: `tight` is the phone step row's copy: icon only under 375px (its name stays for screen readers), flush right. */
+  const startOverBtn = (tight?: boolean) => (
+    <Button variant="ghost" size="sm" className={cn("min-h-11 px-2 text-xs font-semibold", tight && "-mr-2 min-w-11 shrink-0")} onClick={() => (hasMedia ? (setOverError(null), setOverAsk(true)) : another())} disabled={!!overBusy || phase !== "edit"} title={tight ? "Start over" : undefined}>
+      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> <span className={cn(tight && "max-[374px]:sr-only")}>Start over</span>
     </Button>
   );
+  const startOverButton = startOverBtn();
 
   const syncLine = <SyncStatus status={sync.status} lastSyncedAt={sync.lastSyncedAt} error={sync.error} needsMedia={sync.needsMedia} storedHere={sync.storedHere} onRetry={sync.retry} onResolve={conflict ? () => setComparing(true) : undefined} />;
   /* A captioned or cut copy is ready: keep the clean one to go back to, upload the new one. Step 2 and Launch share it. */
@@ -1761,15 +1763,16 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const capStyled = capMounted && capStyledNow;
   const storyFileBar = <VideoFileBar card meta={meta} upload={upload} onReplace={(f) => setReplacing(f)} onError={(m) => toast(m, "info")} />;
   const pipShown = wide ? panel.open : drawer;
+  const viewDrafts = hasMedia && savedAt && (
+    <Link href="/content?filter=draft" className="inline-flex min-h-11 items-center px-1 text-xs font-semibold underline underline-offset-4">
+      View drafts
+    </Link>
+  );
   const railStatus = (
     <div className="flex flex-wrap items-center justify-end gap-x-1">
       {hasMedia && syncLine}
       <div className="flex items-center gap-x-1">
-        {hasMedia && savedAt && (
-          <Link href="/content?filter=draft" className="inline-flex min-h-11 items-center px-1 text-xs font-semibold underline underline-offset-4">
-            View drafts
-          </Link>
-        )}
+        {viewDrafts}
         {startOverButton}
       </div>
     </div>
@@ -1799,8 +1802,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             1170: one column for every step, about 900 to 1100px beside Pip and wider when Pip folds; the four steps
             sit at its top, aligned with the heading, the card and the action bar.
             R1484: Step 1 keeps that column; Your Story, Everywhere and Launch are bento grids and take the room there is. */}
-        <div className={cn("mx-auto flex w-full flex-col px-4 pb-4 pt-3 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:px-6 lg:px-8 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
-          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} className="mb-4 lg:mb-5" />
+        <div className={cn("mx-auto flex w-full flex-col px-[var(--frame-gutter)] pb-4 pt-2 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:pt-3 lg:px-8 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
+          {/* R1523: on a phone, Step 1's Start over sits at the end of the step row instead of a row of its own. */}
+          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} phoneTrailing={stepOne ? startOverBtn(true) : undefined} className="mb-3 md:mb-4 lg:mb-5" />
           {recOffer && (
             <section aria-label="Recommendation" className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-card/70 px-4 py-2 text-sm hairline">
               <p className="min-w-0 flex-1 py-2">
@@ -1835,7 +1839,14 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
               <motion.section key="drop" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={T.page} aria-labelledby="drop-title" data-testid="step-one" className={`${createFont.variable} font-create`}>
                 {/* 1170: a compact heading, the kind switch under it, then the card. Nothing competes with the upload.
                     R1364: on Step 1 the draft controls sit quietly above the heading at every width, never squeezed into the stepper. */}
-                <div className="-mt-1 mb-1 flex justify-end">{railStatus}</div>
+                <div className="-mt-1 mb-1 hidden justify-end md:flex">{railStatus}</div>
+                {/* R1523: phones: Start over is in the step row; the draft's sync line and View drafts stay here once there is a video. */}
+                {hasMedia && (
+                  <div className="-mt-1 mb-1 flex flex-wrap items-center justify-end gap-x-1 md:hidden">
+                    {syncLine}
+                    {viewDrafts}
+                  </div>
+                )}
                 <h1 id="drop-title" className="st-title text-balance font-semibold leading-[1.1] tracking-[-0.03em]">
                   Let&apos;s start with <span className="accent-serif energy-text">your video.</span>
                 </h1>
@@ -1890,7 +1901,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     </Link>
                   </p>
                 )}
-                {!hasMedia && !initialPost && !restoreLocal && deviceReady && <SavedDrafts key={adopted} className="mt-8 border-t pt-8" />}
               </motion.section>
             )}
 
@@ -2093,7 +2103,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
               </motion.section>
             )}
           {hasMedia && !stage && !stepOne && <SaveDraft className="mt-6 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />}
-          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} onAction={onBar} fill={stepOne} pip={pipFabButton} />
+          {/* R1523: with no video yet, Step 1's bar follows the upload card on phones and tablets instead of floating over it. */}
+          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} onAction={onBar} fill={stepOne} flow={stepOne && !hasMedia} pip={pipFabButton} />
+          {stepOne && !hasMedia && !initialPost && !restoreLocal && deviceReady && <SavedDrafts key={adopted} className={`${createFont.variable} font-create mt-8 border-t pt-8`} />}
         </div>
         <ConflictDialog
           open={comparing && !!conflict}

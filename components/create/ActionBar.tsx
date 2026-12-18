@@ -192,6 +192,9 @@ interface Props {
   fill?: boolean;
   /** 1182: the folded Pip button on phones and tablets. It floats over the bar's right end, with room kept above. */
   pip?: React.ReactNode;
+  /** R1523: Step 1 before a video is in: the bar stays in the page flow at every width, so it never covers the drop zone
+   *  (Continue cannot be used yet anyway). Pip still floats, from its own sticky holder. */
+  flow?: boolean;
 }
 
 const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: CalendarClock, publish: Send, continue: ArrowRight, back: ArrowLeft };
@@ -203,13 +206,21 @@ const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: C
  * two never stack and never leave a gap. The assistant drawer opens over both. R1484: from 640px it spans the content
  * column on every step, the note on the left and the buttons on the right, all one height.
  */
-export function ActionBar({ state, saveLabel, onAction, className, fill, pip }: Props) {
+export function ActionBar({ state, saveLabel, onAction, className, fill, pip, flow }: Props) {
   // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
   const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-5 sm:text-sm";
+  // 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it.
+  const stick = cn("sticky bottom-[var(--sa-float)] [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] lg:bottom-4", DOCK_BAR_LIFT);
   return (
-    <div role="region" aria-label="Post actions" className={cn("sticky bottom-[var(--sa-float)] z-30 mt-6 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)] lg:bottom-4", DOCK_BAR_LIFT, pip && "max-xl:mt-[70px]", className)}>
-      {/* 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it. */}
-      {pip && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
+    <>
+      {/* R1523: with the bar in the flow, Pip keeps floating on its own: a zero-height sticky holder, the button above it. */}
+      {pip && flow && (
+        <div className={cn("z-30 mt-[70px] h-0 xl:hidden", stick)}>
+          <div className="absolute bottom-0 right-1">{pip}</div>
+        </div>
+      )}
+    <div role="region" aria-label="Post actions" className={cn("z-30 mt-6", flow ? "relative" : [stick, "max-lg:[html:has(&)]:scroll-pb-[calc(var(--sa-b)+210px)]"], pip && (flow ? "mt-2.5 xl:mt-6" : "max-xl:mt-[70px]"), className)}>
+      {pip && !flow && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
       {/* Step 1's two buttons fit beside the note from 640px; three need 768px before the note moves beside them. */}
       <div className={cn("glass-strong w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "sm:flex sm:items-center sm:gap-3 sm:rounded-[26px] sm:pl-5" : "md:flex md:items-center md:gap-3 md:rounded-[26px] md:pl-5")}>
         {state.note && (
@@ -235,6 +246,7 @@ export function ActionBar({ state, saveLabel, onAction, className, fill, pip }: 
         {state.buttons.map((b) => b.about && <span key={b.id} id={`bar-${b.id}-about`} className="sr-only">{b.about}</span>)}
       </div>
     </div>
+    </>
   );
 }
 

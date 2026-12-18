@@ -91,6 +91,7 @@ describe("1162 start over", () => {
   test("on the rail from 1280px, and in the top row below it, on every step", () => {
     expect(ws).toMatch(/const railStatus = \([\s\S]*?\{startOverButton\}/);
     expect(ws).toMatch(/const pipButton = \([\s\S]*?\{startOverButton\}/);
-    expect(ws).toContain('<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Start over');
+    // R1523: the label is in a span so the phone step row's copy can hide it under 375px (kept for screen readers)
+    expect(ws).toContain('<RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> <span className={cn(tight && "max-[374px]:sr-only")}>Start over</span>');
   });
 });

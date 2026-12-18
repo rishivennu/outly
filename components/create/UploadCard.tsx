@@ -211,7 +211,8 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
         }}
         className={cn(
           "group relative flex flex-1 flex-col items-center justify-center rounded-[20px] border-[1.5px] border-dashed text-center transition-[border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none",
-          compact ? "px-4 py-6 sm:px-6" : "px-5 py-8 sm:px-8 sm:py-10",
+          // R1523: 24px top and bottom on phones, so the zone reads as one block and not a page of its own.
+          compact ? "px-4 py-6 sm:px-6" : "px-4 py-6 sm:px-8 sm:py-10",
           "focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring/40",
           disabled
             ? cn("border-border bg-secondary/25", full ? "cursor-not-allowed opacity-80" : "cursor-default")
@@ -270,7 +271,7 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
             e.target.value = "";
           }}
         />
-        <ul id={factsId} className={cn("flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[13px] text-muted-foreground", compact ? "mt-4" : "mt-5")} aria-label="What you can upload" data-testid="upload-limits">
+        <ul id={factsId} className={cn("flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[13px] text-muted-foreground", compact ? "mt-4" : "mt-4 sm:mt-5")} aria-label="What you can upload" data-testid="upload-limits">
           <li className="inline-flex items-center gap-1.5">
             <Film className="h-3.5 w-3.5" aria-hidden="true" /> {facts.formats}
           </li>

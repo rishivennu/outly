@@ -3762,7 +3762,7 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 .mtab-pill { border-radius: 9999px; transition: transform .15s var(--ease-liquid), background-color .2s var(--ease-liquid); }
 .mtab-item:not(:disabled):active .mtab-pill { transform: scale(.96); }
 .mtab[data-drag] .mtab-item:active .mtab-pill { transform: none; }
-@media (hover: hover) { .mtab-item:not([aria-current]):hover { color: hsl(var(--foreground)); } }
+@media (hover: hover) and (pointer: fine) { .mtab-item:not([aria-current]):hover { color: hsl(var(--foreground)); } }
 /* The one lime pill. A track one tab wide (the bar's inner width over --n tabs) slides along by --i tab widths;
    the 56 x 32 pill sits centred in it, so it lines up under every icon at any bar width. While a finger drags
    (data-drag) the track follows with no easing and the pill stretches by --sx; letting go eases it to the tab. */
@@ -3783,8 +3783,9 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 .mtab[data-none]:not([data-drag]) .mtab-ind { opacity: 0; }
 .mtab[data-drag] .mtab-ind { transition: translate .2s var(--ease-liquid), opacity .2s var(--ease-liquid); }
 /* R1220, pointer devices only: hovering a tab brings the lime pill under it (the ink moves with it); it goes back to
-   the page you are on when the pointer leaves. Touch screens never match (hover: hover), so a tap can't leave it stuck. */
-@media (hover: hover) {
+   the page you are on when the pointer leaves. R1523: a fine pointer too. Some Android phones report (hover: hover) and
+   keep the last tapped tab in :hover, which left the pill on Analytics while Create was open. */
+@media (hover: hover) and (pointer: fine) {
   .mtab:has(.mtab-item:nth-of-type(1):hover) .mtab-ind { translate: 0 0; }
   .mtab:has(.mtab-item:nth-of-type(2):hover) .mtab-ind { translate: 100% 0; }
   .mtab:has(.mtab-item:nth-of-type(3):hover) .mtab-ind { translate: 200% 0; }
@@ -5327,7 +5328,7 @@ html[data-contrast="more"] :where(.admin-card) { box-shadow: inset 0 0 0 1px hsl
 }
 /* More is the bar's only <button>, so the shared hover rules (which count <a> tabs with nth-of-type) would send the
    pill to the first tab; under a pointer it goes to the last slot, where More sits. */
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .mtab.admin-tabbar:has(> button.mtab-item:hover) .mtab-ind { translate: calc((var(--n, 5) - 1) * 100%) 0; }
 }
 /* end R1274 */

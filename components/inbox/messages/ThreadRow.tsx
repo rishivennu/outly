@@ -33,7 +33,7 @@ export const ThreadRow = forwardRef<HTMLButtonElement, Props>(function ThreadRow
         aria-current={selected ? "true" : undefined}
         aria-label={label}
         className={cn(
-          "relative flex min-w-0 flex-1 items-start gap-3 py-3 pl-4 pr-1 text-left transition-colors duration-150 motion-reduce:transition-none focus-visible:z-[1] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          "relative flex min-w-0 flex-1 items-start gap-3 py-3 pl-[var(--frame-gutter)] pr-1 text-left lg:pl-4 transition-colors duration-150 motion-reduce:transition-none focus-visible:z-[1] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
           !selected && "[@media(hover:hover)]:hover:bg-secondary/50",
         )}
       >

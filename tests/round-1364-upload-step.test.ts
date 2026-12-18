@@ -80,7 +80,9 @@ describe("R1364 wiring", () => {
     expect(card).toContain("multiple={!compact}");
   });
   test("draft controls stay reachable: on Step 1 they sit above the heading at every width, not squeezed into the stepper", () => {
-    expect(ws).toContain('<div className="-mt-1 mb-1 flex justify-end">{railStatus}</div>');
+    // R1523: from md up they sit above the heading; on phones Start over moved into the step row and the sync line + View drafts stay above the heading
+    expect(ws).toContain('<div className="-mt-1 mb-1 hidden justify-end md:flex">{railStatus}</div>');
+    expect(ws).toContain("phoneTrailing={stepOne ? startOverBtn(true) : undefined}");
     expect(ws).toContain("trailing={stepOne ? undefined : railStatus}");
     expect(ws).toContain("{hasMedia && !stage && !stepOne && <SaveDraft");
   });
