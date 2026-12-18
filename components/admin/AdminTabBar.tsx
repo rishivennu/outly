@@ -3,6 +3,7 @@ import Link from "next/link";
 import { forwardRef } from "react";
 import { Ellipsis, type LucideIcon } from "lucide-react";
 import { can, type AdminArea, type AdminRole } from "@/lib/admin/perms";
+import { TabBarGlass, useBarGlass } from "@/components/glass/TabBarGlass";
 
 type Entry = { href: string; label: string; icon: LucideIcon; area: AdminArea; group: string };
 export type AdminTab = Entry & { on: boolean };
@@ -47,13 +48,17 @@ export const AdminTabBar = forwardRef<HTMLButtonElement, Props>(function AdminTa
   const { tabs, moreOn } = adminTabs(nav, role, path, active);
   const n = tabs.length + 1;
   const idx = moreOn ? tabs.length : tabs.findIndex((t) => t.on);
+  // R1522: Liquid Glass (My account > Console look) makes the bar the kit's clear glass, as in the studio.
+  const glass = useBarGlass();
   return (
     <nav
       aria-label="Admin tabs"
       data-compact={compact ? "" : undefined}
       style={{ ["--i" as string]: idx, ["--n" as string]: n }}
       className="admin-tabbar mtab fixed inset-x-0 z-[var(--admin-z-header)] flex items-stretch lg:hidden"
+      data-glass-host={glass ? "" : undefined}
     >
+      {glass && <TabBarGlass />}
       <span className="mtab-ind" aria-hidden="true" />
       {tabs.map(({ href, label, icon: Icon, on }) => (
         <Link key={href} href={href} aria-current={on ? "page" : undefined} draggable={false} className="mtab-item group flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">

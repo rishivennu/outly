@@ -14,3 +14,7 @@
 .btn-lift[data-glass-host]:active { --tw-scale-x: 1; --tw-scale-y: 1; }
 /* A segmented control's resting pill hides while the lens travels; its label sits over the lens' canvas. */
 [data-glass-moving] [data-glass-highlight] { opacity: 0; }
+/* R1522: the phone tab bar (.mtab) on glass: once the glass draws, its CSS rim and sheen step aside (the glass draws
+   its own); until then, and without WebGL2, the bar keeps its CSS look. */
+.mtab[data-glass-host][data-glass-ready]::before,
+.mtab[data-glass-host][data-glass-ready]::after { display: none; }

@@ -12,6 +12,7 @@ import { MAIN, TOUR, isActive, pageTitle } from "./nav-items";
 import { TAB_SCROLL_START, hidesTabBar, slideIndex, slideLock, slideStretch, slideTarget, tabScrollStep, type TabScroll } from "@/lib/client/tab-bar";
 import { haptic } from "@/lib/client/app-mode";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
+import { TabBarGlass, useBarGlass } from "@/components/glass/TabBarGlass";
 
 /**
  * Desktop navigation: the collapsible rail for every dashboard style (1103), or since R1290 the dock along the
@@ -275,6 +276,8 @@ export function MobileNav() {
   const activeIdx = tabs.findIndex((t) => isActive(path, t.href));
   const nav = useRef<HTMLElement | null>(null);
   const slide = useSlideTabs(nav, TABS, activeIdx, (href) => router.push(href));
+  // R1522: on Liquid Glass the bar is the kit's clear glass (TabBarGlass) in place of its CSS blur.
+  const glass = useBarGlass();
   if (off) return <span hidden data-tabbar-off="" />;
   return (
     <nav
@@ -284,8 +287,10 @@ export function MobileNav() {
       data-none={activeIdx < 0 ? "" : undefined}
       style={{ ["--i" as string]: Math.max(0, activeIdx), ["--n" as string]: tabs.length }}
       className="mtab web-only fixed inset-x-0 z-40 flex items-stretch lg:hidden"
+      data-glass-host={glass ? "" : undefined}
       {...slide}
     >
+      {glass && <TabBarGlass />}
       <span className="mtab-ind" aria-hidden="true" />
       <span className="mtab-ripple" aria-hidden="true" />
       {tabs.map(({ href, label, icon: Icon }) => {

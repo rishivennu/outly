@@ -11,6 +11,8 @@ import { sweeperHealth, type SweeperHealth } from "@/lib/queue/health";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AuroraShell } from "@/components/admin/aurora/AuroraShell";
 import { ADMIN_DESIGN_COOKIE, readDesign } from "@/lib/admin/design";
+import { ADMIN_UI_COOKIE, readAdminUi } from "@/lib/admin/ui-look";
+import { AdminUiProvider } from "@/components/admin/AdminUiProvider";
 import "@/components/admin/aurora/aurora.css";
 import "@/app/admin/admin-mobile.css";
 import { ToastProvider } from "@/components/shared/Toast";
@@ -50,6 +52,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   // R1304: which console design this admin picked (cookie, path /admin). Classic is the default; Aurora is the second
   // design (components/admin/aurora). Same pages, same loaders, same APIs: only the shell around them changes.
   const design = readDesign((await cookies()).get(ADMIN_DESIGN_COOKIE)?.value);
+  // R1522: Classic or Liquid Glass, this admin's own pick (My account > Console look).
+  const look = readAdminUi((await cookies()).get(ADMIN_UI_COOKIE)?.value);
   const Shell = design === "aurora" ? AuroraShell : AdminShell;
   const [weak, openTickets, sweep, liveWaiting] = await Promise.all([
     usingDefaultPassword(admin.id),
@@ -72,6 +76,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
         Skip to main content
       </a>
+      <AdminUiProvider style={look}>
       <Shell admin={{ name: admin.name, role: admin.role }} badges={{ tickets: openTickets, live: liveWaiting }}>
         {weak && (
           <div role="alert" className="mb-6 flex flex-wrap items-center gap-3 rounded-[20px] bg-warning/12 px-4 py-3 text-[13.5px] hairline">
@@ -94,6 +99,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             streams in behind the skeleton; a move between pages keeps the page on screen until the next is ready. */}
         <Suspense fallback={<AdminLoading />}>{children}</Suspense>
       </Shell>
+      </AdminUiProvider>
     </ToastProvider>
   );
 }

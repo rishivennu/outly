@@ -29,7 +29,14 @@ const CHANNEL = "outlly:ui";
  * open, with no reload. While the glass is on, its code is fetched once the page is idle (preloadGlass), so the first
  * button that draws it does not wait; on classic none of it is ever requested.
  */
-export function UiStyleProvider({ initial, children }: { initial: UiState; children: React.ReactNode }) {
+export function UiStyleProvider({ initial, children, save, channel = CHANNEL }: {
+  initial: UiState;
+  children: React.ReactNode;
+  /** R1522: where a pick is kept. Default: the creator's account (/api/me/ui). The admin console keeps its own (a cookie). */
+  save?: (style: UiStyle) => Promise<UiStyle>;
+  /** R1522: the BroadcastChannel its tabs share, so the console and the studio never flip each other. */
+  channel?: string;
+}) {
   const [style, setStyle] = useState<UiStyle>(initial.style);
   const [intro, setIntro] = useState(initial.intro);
   const [busy, setBusy] = useState(false);
@@ -37,7 +44,7 @@ export function UiStyleProvider({ initial, children }: { initial: UiState; child
 
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
-    const c = new BroadcastChannel(CHANNEL);
+    const c = new BroadcastChannel(channel);
     c.onmessage = (e: MessageEvent<{ style?: UiStyle }>) => {
       if (e.data?.style === "classic" || e.data?.style === "glass") setStyle(e.data.style);
     };
@@ -46,7 +53,7 @@ export function UiStyleProvider({ initial, children }: { initial: UiState; child
       c.close();
       chan.current = null;
     };
-  }, []);
+  }, [channel]);
 
   // The page's own marker, for CSS and for anything outside this tree (the admin's View as, QA).
   useEffect(() => {
@@ -79,8 +86,8 @@ export function UiStyleProvider({ initial, children }: { initial: UiState; child
       if (!turn) setStyle(next);
       setBusy(true);
       try {
-        const r = await api<{ style: UiStyle }>("/api/me/ui", { method: "POST", json: { style: next } });
-        if (prev !== r.style) track("ui_style_changed", { from: prev, to: r.style, source });
+        const r = save ? { style: await save(next) } : await api<{ style: UiStyle }>("/api/me/ui", { method: "POST", json: { style: next } });
+        if (!save && prev !== r.style) track("ui_style_changed", { from: prev, to: r.style, source });
         // The other tabs follow now, not after this one's turn.
         chan.current?.postMessage({ style: r.style });
         const apply = () => {
@@ -102,7 +109,7 @@ export function UiStyleProvider({ initial, children }: { initial: UiState; child
     const done = () => void (pending.current = null);
     p.then(done, done);
     return p;
-  }, [style]);
+  }, [style, save]);
 
   const introDone = useCallback(async (state: GlassIntroState) => {
     setIntro(false);

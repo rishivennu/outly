@@ -5,6 +5,7 @@ import { PageHead, Card } from "@/components/admin/ui";
 import { PasswordForm } from "@/components/admin/PasswordForm";
 import { TwoStepCard } from "@/components/settings/TwoStepCard";
 import { DesignPicker } from "@/components/admin/aurora/DesignPicker";
+import { LookPicker } from "@/components/admin/LookPicker";
 import { ADMIN_DESIGN_COOKIE, readDesign } from "@/lib/admin/design";
 import { cookies } from "next/headers";
 
@@ -29,6 +30,10 @@ export default async function Account() {
         <section aria-labelledby="design-h" className="grid gap-3">
           <h2 id="design-h" className="mt-3 text-[18px] font-semibold">Console design</h2>
           <DesignPicker current={design} />
+        </section>
+        <section aria-labelledby="look-h" className="grid gap-3">
+          <h2 id="look-h" className="mt-3 text-[18px] font-semibold">Console look</h2>
+          <LookPicker />
         </section>
       </div>
     </>
