@@ -75,6 +75,16 @@ export function withHashtags(text: string, tags: string): string {
   return `${base}${base ? "\n" : ""}${line}`.slice(0, ADAPT_MAX);
 }
 
+/** R1510: the caption already carries tags of its own: a Keywords, Tags or Hashtags line, or a #tag in the words. */
+export function hasHashtags(text: string): boolean {
+  return text.replace(/\r\n?/g, "\n").split("\n").some((l) => KW_LINE.test(l)) || /(^|\s)#[\p{L}\p{N}_]+/u.test(text);
+}
+
+/** R1510: the caption's own Keywords, Tags or Hashtags lines, as written. */
+export function tagLines(text: string): string[] {
+  return text.replace(/\r\n?/g, "\n").split("\n").filter((l) => KW_LINE.test(l)).map((l) => l.trim());
+}
+
 /** Adds a labelled line (or puts the cursor on the one already there), for the composer's chips. */
 export function withLine(text: string, prefix: string): { text: string; caret: number } {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");

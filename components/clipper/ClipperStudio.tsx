@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { Scissors } from "lucide-react";
+import { AlertTriangle, Check, Clock3, Film, Loader2, Plus, RotateCw, Scissors, Sparkles, X, type LucideIcon } from "lucide-react";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { failJob, probeVideo, readJob, runJob } from "@/lib/client/clipper";
 import { uploadVideo, useUploadLimits, limitsProblem, upgradeFor } from "@/lib/client/upload";
@@ -16,7 +16,7 @@ import { Card } from "@/components/intelligence/bits";
 import { useToast } from "@/components/shared/Toast";
 import { ReviewScreen } from "./ReviewScreen";
 import { HistoryActions } from "./HistoryActions";
-import { POLL_MS, deletedJobLine, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, withJob } from "./view-core";
+import { CLIP_STEPS, POLL_MS, STEP_WORD, clipCount, clockWords, deletedJobLine, etaSec, jobBadge, leftWords, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, stepStates, withJob, type JobTone, type StepState } from "./view-core";
 import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } from "./plan-core";
 
 /**
@@ -26,11 +26,12 @@ import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } fr
  * that lost its tab shows as stalled with a Resume button; nothing is promised that this server cannot do.
  */
 
-type Run = { kind: "idle" } | { kind: "uploading"; p: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string } | { kind: "error"; message: string };
+// R1509: `at` is when this run started (the elapsed clock); `eta` is the upload's own estimate, in seconds.
+type Run = { kind: "idle" } | { kind: "uploading"; p: number; eta: number | null; at: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string; at: number } | { kind: "error"; message: string };
 
 const DELETE_ROUNDS = 10;
 
-export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[]; openId: string | null }) {
+export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: JobView[]; openId: string | null; header?: ReactNode }) {
   const [jobs, setJobs] = useState<JobView[]>(initialJobs);
   const [current, setCurrent] = useState<string | null>(openId ?? initialJobs.find((j) => j.status === "running" || j.status === "ready")?.id ?? null);
   const [detail, setDetail] = useState<JobDetail | null>(null);
@@ -42,6 +43,8 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
   // R1366: the account's clip minutes, for the meter on the upload screen; unknown (an older server) shows nothing.
   const [allowance, setAllowance] = useState<ServerClipsView | null>(null);
   const [pickedSec, setPickedSec] = useState<number | null>(null);
+  // R1509: the file being uploaded, for its first frame and name before the job exists.
+  const [picked, setPicked] = useState<File | null>(null);
   const abort = useRef<AbortController | null>(null);
   const localSrc = useRef<{ id: string; file: File } | null>(null);
 
@@ -176,7 +179,7 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
     async (j: JobView, src: string | Blob, ctrl = new AbortController()) => {
       if (ctrl.signal.aborted) return setRun({ kind: "idle" });
       abort.current = ctrl;
-      setRun({ kind: "working", p: 0, stage: j.stage });
+      setRun((r) => ({ kind: "working", p: 0, stage: j.stage, at: r.kind === "uploading" ? r.at : Date.now() }));
       setDetectNote(null);
       try {
         const d = await runJob(j, src, {
@@ -226,11 +229,12 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
       const bp = browserProblem({ duration: meta.duration, mimeType: file.type, size: file.size });
       if (bp) return setPickError(bp);
       setPickedSec(meta.duration || null);
+      setPicked(file);
       const ctrl = new AbortController();
       abort.current = ctrl;
-      setRun({ kind: "uploading", p: 0 });
+      setRun({ kind: "uploading", p: 0, eta: null, at: Date.now() });
       try {
-        const up = await uploadVideo<MediaView>(file, (p) => setRun((r) => (r.kind === "uploading" ? { ...r, p } : r)), ctrl.signal);
+        const up = await uploadVideo<MediaView>(file, (p, eta) => setRun((r) => (r.kind === "uploading" ? { ...r, p, eta } : r)), ctrl.signal);
         await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round(meta.duration * 100) / 100 || undefined, width: meta.width || undefined, height: meta.height || undefined } }).catch(() => null);
         const r = await api<{ job: JobView; created: boolean }>("/api/clipper/jobs", { method: "POST", json: { mediaId: up.media.id, clientKey: `m:${up.media.id}`, executor: "browser" } });
         localSrc.current = { id: r.job.id, file };
@@ -340,101 +344,401 @@ export function ClipperStudio({ initialJobs, openId }: { initialJobs: JobView[];
   const pickedNote = active && pickedSec ? uploadNote(allowance, pickedSec) : null;
   const phaseLine = run.kind === "uploading" ? "Uploading" : lj ? phaseWord(lj.phase) : "";
 
+  // R1509: the workspace. What the processing panel shows: the video itself, where it is on the four steps, and time.
+  const inBrowser = useInBrowser();
+  const overall = run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0;
+  const steps = stepStates({ uploading: run.kind === "uploading", job: run.kind === "uploading" ? null : run.kind === "working" && job ? { ...job, stage: run.stage } : job });
+  const stepIdx = steps.findIndex((s) => s === "active" || s === "stopped");
+  const stepAt = stepIdx < 0 ? (steps.every((s) => s === "done") ? CLIP_STEPS.length - 1 : 0) : stepIdx;
+  const localFile = run.kind === "uploading" ? picked : job && localSrc.current?.id === job.id ? localSrc.current.file : null;
+  const sourceName = run.kind === "uploading" ? (picked?.name ?? null) : (localFile?.name ?? job?.source?.filename ?? null);
+  const sourceThumb = run.kind === "uploading" ? null : (job?.source?.thumbnailUrl ?? null);
+  const sourceSec = run.kind === "uploading" ? pickedSec : (job?.durationSec ?? pickedSec);
+  // Only this tab knows when its run started; a server job (maybe resumed hours later) shows no elapsed clock.
+  const since = run.kind === "uploading" || run.kind === "working" ? run.at : null;
+  const uploadBox = useRef<HTMLDivElement>(null);
+  const newVideo = () => {
+    if (screen === "upload") return uploadBox.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+    setCurrent(null);
+    window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  const stalledSteps = job && screen === "stalled" ? stepStates({ job }).map((s): StepState => (s === "active" ? (job.status === "queued" ? "next" : "stopped") : s)) : null;
+  const shownJobs = jobs.slice(0, 12);
+
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="min-w-0 space-y-5">
-        {screen === "upload" && (
-          <Card id="clipper-upload" title="Turn a long video into shorts" desc="Upload a talk, a podcast or a vlog. The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.">
-            <UploadCard limits={limits} onFiles={onFiles} error={pickError} batchMax={1} className="mt-4" />
-            <p className="mt-3 text-[13px] text-muted-foreground">Listening runs in this tab: videos up to 40 minutes for now. Keep the tab open while it listens. {renderLine}</p>
-            <AllowanceNote note={accountNote} />
-          </Card>
-        )}
-
-        {screen === "processing" && (
-          <Card id="clipper-processing" title={run.kind === "uploading" ? "Uploading your video" : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)} desc={active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}>
-            {phaseLine && <p className="text-[13px] font-medium">Step: {phaseLine}</p>}
-            {pickedNote?.kind === "meter" && <AllowanceNote note={pickedNote} picked />}
-            <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, run.p, run.parts) : phaseLine}</div>
-            <ProgressBar value={run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0} label={run.kind === "uploading" ? "Uploading" : "Working on the video"} />
-            <div className="mt-4 flex gap-2">
-              <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
-            </div>
-          </Card>
-        )}
-
-        {(screen === "stalled" || screen === "failed") && job && (
-          <Card id="clipper-stalled" title={screen === "failed" ? "This job stopped" : job.status === "queued" ? "This job has not started" : "This job lost its tab"} desc={screen === "failed" ? stageWords(job) : stalledWords(job, now)}>
-            {run.kind === "error" && <p className="mt-2 text-[13px] text-destructive" role="alert">{run.message}</p>}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button type="button" variant="lime" onClick={resume}>Resume</Button>
-              <Button type="button" variant="outline" onClick={cancel}>Cancel job</Button>
-              <Button type="button" variant="ghost" onClick={() => setCurrent(null)}>New upload</Button>
-            </div>
-          </Card>
-        )}
-
-        {screen === "cancelled" && job && (
-          <Card id="clipper-cancelled" title="Cancelled" desc="This job was cancelled. Clips you had already approved are still below.">
-            <div className="mt-4"><Button type="button" variant="lime" onClick={() => setCurrent(null)}>New upload</Button></div>
-          </Card>
-        )}
-
-        {detectNote && screen === "review" && detail && detail.job.id === job?.id && (
-          <p role="status" className="rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground">{detectNote}</p>
-        )}
-        {(screen === "review" || screen === "done" || screen === "cancelled") && job && detail?.job.id !== job.id && run.kind !== "error" && (
-          // R1406: the opened video's clips load after the first paint; this holds their place, so the list beside
-          // (under it on a phone) does not jump down when they land.
-          <div role="status" aria-busy="true" data-clipper-loading="" className="glass min-h-[640px] rounded-[28px] p-5 sm:p-6">
-            <span className="sr-only">Loading this video's clips</span>
-            <span aria-hidden="true" className="skeleton block h-6 w-48 rounded-lg" />
-            <span aria-hidden="true" className="skeleton mt-3 block h-4 w-full max-w-md rounded-lg" />
-            <span aria-hidden="true" className="skeleton mt-6 block aspect-[9/16] w-full max-w-[220px] rounded-2xl" />
-          </div>
-        )}
-        {(screen === "review" || screen === "done" || screen === "cancelled") && detail && detail.job.id === job?.id && (
-          <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={apply} onNew={() => setCurrent(null)} onReread={reread} />
-        )}
-
-        {run.kind === "error" && screen !== "stalled" && screen !== "failed" && (
-          <p className="text-[13px] text-destructive" role="alert">{run.message}</p>
-        )}
+    <div className="space-y-5 lg:space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        {header}
+        <Button type="button" variant="lime" className="shrink-0" disabled={active} onClick={newVideo}>
+          <Plus className="h-4 w-4" aria-hidden /> New video
+        </Button>
       </div>
 
-      <aside className="min-w-0">
-        <Card id="clipper-jobs" title="Your videos" desc={jobs.length ? undefined : "Nothing clipped yet."}>
-          <ul className="mt-3 space-y-2">
-            {jobs.slice(0, 12).map((j) => {
-              const label = `${new Date(j.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })} · ${j.durationSec ? mmss(j.durationSec) : "video"}`;
-              return (
-                // R1476: the actions sit beside the open button, never inside it (no button in a button).
-                <li key={j.id} className={cn("flex items-center gap-1 rounded-2xl pr-1.5 hairline transition", j.id === current ? "bg-secondary/70" : "bg-secondary/30 hover:bg-secondary/50")}>
-                  <button
-                    type="button"
-                    disabled={active}
-                    title={active ? "Finishes the current video first" : undefined}
-                    onClick={() => setCurrent(j.id)}
-                    aria-current={j.id === current ? "true" : undefined}
-                    className="min-w-0 flex-1 rounded-2xl p-3 text-left disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <div className="flex items-center gap-2 text-[14px] font-medium">
-                      <Scissors className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="truncate">{label}</span>
-                    </div>
-                    <div className="mt-1 text-[12px] text-muted-foreground">{stageWords(j)} · {j.counts.clips} clip{j.counts.clips === 1 ? "" : "s"}</div>
-                  </button>
-                  <HistoryActions job={j} label={`video from ${label}`} disabled={active} onDelete={deleteJob} />
-                </li>
-              );
-            })}
-          </ul>
-          {current && !active && (
-            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setCurrent(null)}>New upload</Button>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] 2xl:gap-6">
+        <div className="min-w-0 space-y-5">
+          {screen === "upload" && (
+            <Card id="clipper-upload" title="Turn a long video into shorts" desc="Upload a talk, a podcast or a vlog. The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.">
+              <div className="mt-4 grid gap-6 xl:grid-cols-[minmax(0,1fr)_260px]">
+                <div ref={uploadBox} className="min-w-0">
+                  <UploadCard limits={limits} onFiles={onFiles} error={pickError} batchMax={1} />
+                </div>
+                <ol aria-label="How the Clipper works" className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-1">
+                  {CLIP_STEPS.map((s, i) => (
+                    <li key={s} className="flex gap-3">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-semibold tabular-nums hairline" aria-hidden>{i + 1}</span>
+                      <div className="min-w-0">
+                        <p className="text-[14px] font-medium">{s}</p>
+                        <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">{HOW[i]}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+              <p className="mt-5 text-[13px] text-muted-foreground">Listening runs in this tab: videos up to 40 minutes for now. Keep the tab open while it listens. {renderLine}</p>
+              <AllowanceNote note={accountNote} />
+            </Card>
           )}
-        </Card>
-      </aside>
+
+          {screen === "processing" && (
+            <>
+              <section id="clipper-processing" aria-labelledby="clipper-processing-title" className="glass rounded-[28px] p-5 sm:p-6">
+                <div className="grid gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
+                  <SourceCard file={localFile} thumb={sourceThumb} name={sourceName} sec={sourceSec} working />
+                  <div className="flex min-w-0 flex-col">
+                    <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+                      Step {stepAt + 1} of {CLIP_STEPS.length}{phaseLine ? ` · ${phaseLine}` : ""}
+                    </p>
+                    <h2 id="clipper-processing-title" className="mt-1.5 text-xl font-semibold tracking-tight sm:text-2xl">
+                      {run.kind === "uploading" ? "Uploading your video" : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)}
+                    </h2>
+                    <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">
+                      {active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}
+                    </p>
+                    {/* Said once per step, not on every progress tick. */}
+                    <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, 0) : phaseLine}</div>
+                    <div className="mt-auto pt-6">
+                      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                        <p className="display text-4xl leading-none tabular-nums" aria-hidden>
+                          {Math.round(Math.min(1, Math.max(0, overall)) * 100)}
+                          <span className="ml-0.5 text-xl text-muted-foreground">%</span>
+                        </p>
+                        <RunClock key={`${run.kind}:${job?.id ?? "new"}`} since={since} p={overall} eta={run.kind === "uploading" ? (run.p >= 1 ? null : run.eta) : undefined} what={run.kind === "uploading" ? "to upload" : ""} />
+                      </div>
+                      <ProgressBar value={overall} label={run.kind === "uploading" ? "Uploading" : "Working on the video"} size="lg" />
+                    </div>
+                  </div>
+                </div>
+                <StepTimeline steps={steps} className="mt-6" />
+                {pickedNote?.kind === "meter" && <AllowanceNote note={pickedNote} picked />}
+                <div className="mt-5 flex justify-end border-t border-border/60 pt-4">
+                  <Button type="button" variant="outline" size="sm" onClick={cancel}>
+                    <X className="h-4 w-4" aria-hidden /> Cancel
+                  </Button>
+                </div>
+              </section>
+              <ClipsToCome />
+            </>
+          )}
+
+          {(screen === "stalled" || screen === "failed") && job && (
+            <section id="clipper-stalled" aria-labelledby="clipper-stalled-title" className="glass rounded-[28px] p-5 sm:p-6">
+              <div className="grid gap-5 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6">
+                <SourceCard file={localFile} thumb={sourceThumb} name={sourceName} sec={sourceSec} />
+                <div className="flex min-w-0 flex-col">
+                  <StatusBadge badge={jobBadge(job, now)} />
+                  <h2 id="clipper-stalled-title" className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">
+                    {screen === "failed" ? "This job stopped" : job.status === "queued" ? "This job has not started" : "This job lost its tab"}
+                  </h2>
+                  <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">{screen === "failed" ? stageWords(job) : stalledWords(job, now)}</p>
+                  {run.kind === "error" && <p className="mt-2 text-[13px] text-destructive" role="alert">{run.message}</p>}
+                  <div className="mt-auto flex flex-wrap gap-2 pt-5">
+                    <Button type="button" variant="lime" onClick={resume}>
+                      <RotateCw className="h-4 w-4" aria-hidden /> Resume
+                    </Button>
+                    <Button type="button" variant="outline" onClick={cancel}>Cancel job</Button>
+                  </div>
+                </div>
+              </div>
+              <StepTimeline steps={stalledSteps ?? steps} className="mt-6" />
+            </section>
+          )}
+
+          {screen === "cancelled" && job && (
+            <section id="clipper-cancelled" aria-labelledby="clipper-cancelled-title" className="glass flex flex-col gap-4 rounded-[28px] p-4 sm:flex-row sm:items-center sm:p-5">
+              <Thumb url={sourceThumb} className="aspect-video w-full sm:w-40" />
+              <div className="min-w-0 flex-1">
+                <h2 id="clipper-cancelled-title" className="text-lg font-semibold tracking-tight">Cancelled</h2>
+                <p className="mt-1 text-[13px] text-muted-foreground">
+                  {sourceName ? `${sourceName}. ` : ""}This job was cancelled. Clips you had already approved are still below.
+                </p>
+              </div>
+              <Button type="button" variant="lime" className="shrink-0 self-start sm:self-center" onClick={() => setCurrent(null)}>New video</Button>
+            </section>
+          )}
+
+          {(screen === "review" || screen === "done") && job && (
+            <section aria-label="This video" className="glass flex items-center gap-4 rounded-[28px] p-3 pr-4 sm:pr-5">
+              <Thumb url={sourceThumb} className="aspect-video w-24 sm:w-32" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-semibold">{sourceName ?? "Untitled video"}</p>
+                <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+                  {[inBrowser ? dayWords(job.createdAt) : "", job.durationSec ? mmss(job.durationSec) : "", clipCount(job.counts.clips)].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              <StatusBadge badge={jobBadge(job, now)} />
+            </section>
+          )}
+
+          {detectNote && screen === "review" && detail && detail.job.id === job?.id && (
+            <p role="status" className="rounded-2xl bg-secondary/60 px-4 py-3 text-[13px] text-muted-foreground">{detectNote}</p>
+          )}
+          {(screen === "review" || screen === "done" || screen === "cancelled") && job && detail?.job.id !== job.id && run.kind !== "error" && (
+            // R1406: the opened video's clips load after the first paint; this holds their place, so the list beside
+            // (under it on a phone) does not jump down when they land.
+            <div role="status" aria-busy="true" data-clipper-loading="" className="glass min-h-[640px] rounded-[28px] p-5 sm:p-6">
+              <span className="sr-only">Loading this video's clips</span>
+              <span aria-hidden="true" className="skeleton block h-6 w-48 rounded-lg" />
+              <span aria-hidden="true" className="skeleton mt-3 block h-4 w-full max-w-md rounded-lg" />
+              <span aria-hidden="true" className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-4">
+                {[0, 1, 2].map((i) => (
+                  <span key={i} className="skeleton block aspect-[9/16] w-full rounded-2xl" />
+                ))}
+              </span>
+            </div>
+          )}
+          {(screen === "review" || screen === "done" || screen === "cancelled") && detail && detail.job.id === job?.id && (
+            <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={apply} onNew={() => setCurrent(null)} onReread={reread} />
+          )}
+
+          {run.kind === "error" && screen !== "stalled" && screen !== "failed" && (
+            <p className="text-[13px] text-destructive" role="alert">{run.message}</p>
+          )}
+        </div>
+
+        <aside className="min-w-0 lg:sticky lg:top-6">
+          <section aria-labelledby="clipper-jobs" className="glass rounded-[28px] p-4 sm:p-5">
+            <div className="flex items-baseline justify-between gap-3 px-1">
+              <h2 id="clipper-jobs" className="text-lg font-semibold tracking-tight">Your videos</h2>
+              {shownJobs.length > 0 && <span className="text-[12px] tabular-nums text-muted-foreground">{shownJobs.length < jobs.length ? `${shownJobs.length} newest` : shownJobs.length}</span>}
+            </div>
+            {jobs.length === 0 ? (
+              <div className="mt-4 flex flex-col items-center rounded-2xl border border-dashed border-border px-4 py-10 text-center">
+                <span className="grid h-11 w-11 place-items-center rounded-2xl bg-secondary text-muted-foreground hairline" aria-hidden>
+                  <Scissors className="h-5 w-5" />
+                </span>
+                <p className="mt-3 text-[14px] font-medium">No videos yet</p>
+                <p className="mt-1 max-w-[28ch] text-[13px] text-muted-foreground">Each video you upload stays here with its clips.</p>
+              </div>
+            ) : (
+              <ul className="mt-3 space-y-1.5 lg:max-h-[calc(100dvh-11rem)] lg:overflow-y-auto lg:pr-1">
+                {shownJobs.map((j) => {
+                  const name = j.source?.filename || null;
+                  const day = inBrowser ? dayWords(j.createdAt) : j.createdAt.slice(0, 10);
+                  const label = name ? `"${name}"` : `video from ${day}`;
+                  return (
+                    // R1476: the actions sit beside the open button, never inside it (no button in a button).
+                    <li key={j.id} className={cn("flex items-center gap-1 rounded-2xl pr-1.5 transition-colors duration-200 motion-reduce:transition-none", j.id === current ? "bg-secondary/80 hairline" : "hover:bg-secondary/45")}>
+                      <button
+                        type="button"
+                        disabled={active}
+                        title={active ? "Finishes the current video first" : undefined}
+                        onClick={() => setCurrent(j.id)}
+                        aria-current={j.id === current ? "true" : undefined}
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-2 text-left disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <Thumb url={j.source?.thumbnailUrl ?? null} className="aspect-video w-[84px]" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium">{name ?? "Untitled video"}</span>
+                          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+                            {[inBrowser ? day : "", j.durationSec ? mmss(j.durationSec) : ""].filter(Boolean).join(" · ") || "\u00a0"}
+                          </span>
+                          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <StatusBadge badge={jobBadge(j, now)} />
+                            <span className="text-[12px] text-muted-foreground">{clipCount(j.counts.clips)}</span>
+                          </span>
+                        </span>
+                      </button>
+                      <HistoryActions job={j} label={label} disabled={active} onDelete={deleteJob} />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </aside>
+      </div>
     </div>
+  );
+}
+
+const HOW = [
+  "One long video: a talk, a podcast or a vlog.",
+  "Every word is transcribed, so each clip starts and ends on a sentence.",
+  "The best moments are ranked, each with the reason it works.",
+  "Vertical clips you can keep, trim, reframe and post.",
+];
+
+const never = () => () => {};
+/** False in the server HTML and the render that hydrates it, true after: local dates and clocks wait for it (R1379). */
+function useInBrowser() {
+  return useSyncExternalStore(never, () => true, () => false);
+}
+
+/** "Dec 18", or "Dec 18, 2025" for another year; on the reader's own clock, so only after hydration. */
+function dayWords(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, d.getFullYear() === new Date().getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** A video's frame: its thumbnail, or a quiet film tile when there is none (or it fails to load). */
+function Thumb({ url, className, children }: { url: string | null; className?: string; children?: ReactNode }) {
+  const [ok, setOk] = useState(true);
+  useEffect(() => setOk(true), [url]);
+  return (
+    <span className={cn("relative grid shrink-0 place-items-center overflow-hidden rounded-xl bg-secondary hairline", className)}>
+      {url && ok ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" loading="lazy" decoding="async" onError={() => setOk(false)} className="absolute inset-0 h-full w-full object-cover" />
+      ) : (
+        <Film className="h-5 w-5 text-muted-foreground" aria-hidden />
+      )}
+      {children}
+    </span>
+  );
+}
+
+/** The video being worked on: its first frame (from the file while it is here), its name and length. */
+function SourceCard({ file, thumb, name, sec, working = false }: { file: File | null; thumb: string | null; name: string | null; sec: number | null | undefined; working?: boolean }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!file) return setUrl(null);
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return (
+    <figure className="min-w-0">
+      <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-black hairline">
+        {url ? (
+          <video src={`${url}#t=0.5`} muted playsInline preload="metadata" aria-hidden tabIndex={-1} className="absolute inset-0 h-full w-full object-cover" />
+        ) : (
+          <Thumb url={thumb} className="absolute inset-0 rounded-none ring-0" />
+        )}
+        {working && (
+          <>
+            <span aria-hidden className="pointer-events-none absolute inset-0 animate-shimmer bg-[linear-gradient(110deg,transparent_35%,hsl(var(--lime)/0.12)_50%,transparent_65%)] bg-[length:200%_100%] motion-reduce:hidden" />
+            <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-[12px] font-medium text-white">
+              <span aria-hidden className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-lime motion-reduce:animate-none" /> Working
+            </span>
+          </>
+        )}
+        {!!sec && <span className="absolute bottom-3 right-3 rounded-md bg-black/75 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-white">{mmss(sec)}</span>}
+      </div>
+      <figcaption className="mt-2.5 flex min-w-0 items-center gap-2 text-[13px]">
+        <Film className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="truncate font-medium" title={name ?? undefined}>{name ?? "Your video"}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** Elapsed time and, once there is enough to judge by, about how long is left; it ticks on its own each second. */
+function RunClock({ since, p, eta, what }: { since: number | null; p: number; eta?: number | null; what: string }) {
+  const inBrowser = useInBrowser();
+  const [now, setNow] = useState(() => Date.now());
+  const [from, setFrom] = useState<{ at: number; p: number } | null>(null);
+  useEffect(() => {
+    const t = setInterval(() => !document.hidden && setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (!from && p > 0 && p < 1) setFrom({ at: Date.now(), p });
+  }, [from, p]);
+  if (!inBrowser) return <p className="h-5" aria-hidden />;
+  const left = leftWords(eta !== undefined ? eta : etaSec(from, now, p), what);
+  return (
+    <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+      {since !== null && Number.isFinite(since) && (
+        <div className="flex items-center gap-1.5">
+          <Clock3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+          <dt className="text-muted-foreground">Elapsed</dt>
+          <dd className="font-medium tabular-nums">{clockWords((now - since) / 1000)}</dd>
+        </div>
+      )}
+      <div>
+        <dt className="sr-only">Time left</dt>
+        <dd className={left ? "font-medium" : "text-muted-foreground"}>{left ?? "Estimating time left"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+const STEP_STYLE: Record<StepState, string> = {
+  done: "lime-bg",
+  active: "bg-background text-foreground ring-2 ring-lime",
+  next: "bg-secondary text-muted-foreground hairline",
+  stopped: "bg-destructive/15 text-[hsl(0_72%_38%)] dark:text-destructive",
+};
+
+/** Upload, Listen, Find moments, Make clips: each says its state in words, the colour and glyph only second. */
+function StepTimeline({ steps, className }: { steps: StepState[]; className?: string }) {
+  return (
+    <ol aria-label="Steps" className={cn("grid grid-cols-4 gap-1 sm:gap-2", className)}>
+      {CLIP_STEPS.map((label, i) => {
+        const s = steps[i] ?? "next";
+        return (
+          <li key={label} aria-current={s === "active" ? "step" : undefined} className="relative flex min-w-0 flex-col items-center text-center">
+            {i < CLIP_STEPS.length - 1 && (
+              <span aria-hidden className={cn("absolute left-[calc(50%+20px)] right-[calc(-50%+20px)] top-[15px] h-0.5 rounded-full transition-colors duration-500 motion-reduce:transition-none", s === "done" ? "bg-lime" : "bg-border")} />
+            )}
+            <span aria-hidden className={cn("relative grid h-8 w-8 place-items-center rounded-full text-[13px] font-semibold tabular-nums transition-colors duration-500 motion-reduce:transition-none", STEP_STYLE[s])}>
+              {s === "done" ? <Check className="h-4 w-4" /> : s === "stopped" ? <X className="h-4 w-4" /> : s === "active" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : i + 1}
+            </span>
+            <span className={cn("mt-2 text-[13px] font-medium leading-tight", s === "next" && "text-muted-foreground")}>{label}</span>
+            <span className="mt-0.5 text-[12px] text-muted-foreground">{STEP_WORD[s]}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Where the clips will land, held open while the video is worked on, so the screen says what comes next. */
+function ClipsToCome() {
+  return (
+    <section aria-labelledby="clipper-soon" className="glass rounded-[28px] p-5 sm:p-6">
+      <h2 id="clipper-soon" className="text-lg font-semibold tracking-tight">Your clips</h2>
+      <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">They show up here as soon as the moments are found, each with the reason it made the cut.</p>
+      <ul aria-hidden className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <li key={i} className={cn("flex aspect-[9/16] flex-col justify-end gap-2 rounded-2xl border border-dashed border-border bg-secondary/20 p-3", i === 2 && "hidden sm:flex", i > 2 && "hidden xl:flex")}>
+            <span className="block h-2.5 w-3/4 rounded-full bg-secondary" />
+            <span className="block h-2 w-1/2 rounded-full bg-secondary" />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const TONE: Record<JobTone, string> = {
+  busy: "bg-lime/15 text-lime-ink",
+  ready: "bg-lime/15 text-lime-ink",
+  done: "bg-secondary text-foreground",
+  stopped: "bg-destructive/15 text-[hsl(0_72%_38%)] dark:text-destructive",
+  idle: "bg-secondary text-muted-foreground",
+};
+const TONE_ICON: Record<Exclude<JobTone, "busy">, LucideIcon> = { ready: Sparkles, done: Check, stopped: AlertTriangle, idle: Clock3 };
+
+/** A job's short status: the word first, an icon (or a live dot while it works) and the colour only second. */
+function StatusBadge({ badge }: { badge: { label: string; tone: JobTone } }) {
+  const Icon = badge.tone === "busy" ? null : TONE_ICON[badge.tone];
+  return (
+    <span className={cn("inline-flex w-fit shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-semibold", TONE[badge.tone])}>
+      {Icon ? <Icon className="h-3 w-3" aria-hidden /> : <span aria-hidden className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-current motion-reduce:animate-none" />}
+      {badge.label}
+    </span>
   );
 }
 
@@ -462,14 +766,18 @@ function AllowanceNote({ note, picked = false }: { note: UploadNote; picked?: bo
   );
 }
 
-export function ProgressBar({ value, label }: { value: number; label?: string }) {
+/** R1509: a thin bar on the cards, a taller one with a soft moving sheen for the job itself (still under reduced motion). */
+export function ProgressBar({ value, label, size = "sm" }: { value: number; label?: string; size?: "sm" | "lg" }) {
   const pct = Math.round(Math.min(1, Math.max(0, value)) * 100);
+  const lg = size === "lg";
   return (
-    <div className="mt-4" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={label ?? "Progress"}>
-      <div className="h-2 overflow-hidden rounded-full bg-secondary">
-        <div className="h-full rounded-full lime-bg transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${pct}%` }} />
+    <div className={lg ? "mt-3" : "mt-4"} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={label ?? "Progress"}>
+      <div className={cn("overflow-hidden rounded-full bg-secondary", lg ? "h-2.5" : "h-2")}>
+        <div className="relative h-full overflow-hidden rounded-full lime-bg transition-[width] duration-700 ease-out motion-reduce:transition-none" style={{ width: `${pct}%` }}>
+          {lg && pct > 0 && pct < 100 && <span aria-hidden className="absolute inset-0 animate-shimmer bg-[linear-gradient(90deg,transparent,hsl(0_0%_100%/0.45),transparent)] bg-[length:200%_100%] motion-reduce:hidden" />}
+        </div>
       </div>
-      <div className="mt-1.5 text-[12px] text-muted-foreground">{pct}%</div>
+      {!lg && <div className="mt-1.5 text-[12px] text-muted-foreground">{pct}%</div>}
     </div>
   );
 }

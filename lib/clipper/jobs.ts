@@ -5,7 +5,7 @@ import { hasIntelligence } from "../intelligence/entitlements";
 import { HttpError } from "../http";
 import { mediaView, ownedMedia } from "../services";
 import { canReachMedia, reachableMedia } from "../media/reach";
-import { PREVIEW_TTL_S } from "../media/preview";
+import { PREVIEW_TTL_S, previewUrl } from "../media/preview";
 import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, DEFAULT_SUBTITLE_RULES, findText, type Highlight, type Word } from "../captions/subtitle-engine";
 import { logLearning } from "../intelligence/learning";
@@ -74,6 +74,8 @@ export interface JobView {
   /** R1366: where a server render runs, and whether the render worker is up. */
   renderHost: RenderHost;
   counts: ClipCounts;
+  /** R1509: the source video's file name and thumbnail, for Your videos; null once the file is gone or out of reach. */
+  source?: { filename: string; thumbnailUrl: string | null } | null;
 }
 
 export type RenderHost = { mode: HostMode; worker: WorkerState };
@@ -161,7 +163,7 @@ export interface ClipPostView {
 }
 
 type JobRow = ClipJob & { _count?: { candidates: number; clips: number } };
-type JobExtra = { counts?: Omit<ClipCounts, "candidates"> & { uploading?: number }; renderer?: "server" | "none"; serverClips: ServerClips; renderHost: RenderHost; sourceUploading?: boolean };
+type JobExtra = { counts?: Omit<ClipCounts, "candidates"> & { uploading?: number }; renderer?: "server" | "none"; serverClips: ServerClips; renderHost: RenderHost; sourceUploading?: boolean; source?: JobView["source"] };
 const NO_CLIPS = { clips: 0, rendered: 0, rendering: 0, failed: 0, pending: 0, uploading: 0 };
 
 const jobView = (j: JobRow, x: JobExtra): JobView => ({
@@ -184,6 +186,7 @@ const jobView = (j: JobRow, x: JobExtra): JobView => ({
   serverClips: x.serverClips,
   renderHost: x.renderHost,
   counts: (({ uploading: _u, ...c }) => ({ candidates: j._count?.candidates ?? 0, ...c }))({ ...NO_CLIPS, ...x.counts }),
+  source: x.source ?? null,
 });
 
 /** Job views with their clips counted from real rows (one groupBy for every job in the list), the renderer and one allowance read. */
@@ -191,14 +194,17 @@ async function viewJobs(ownerId: string, rows: JobRow[]): Promise<JobView[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const mediaIds = rows.map((r) => r.mediaId).filter((m): m is string => !!m);
-  const [r, allowance, renderHost, groups, uploading] = await Promise.all([
+  const [r, allowance, renderHost, groups, files] = await Promise.all([
     renderer(),
     clipAllowance(ownerId),
     import("./worker").then((w) => w.workerState()),
     db.generatedClip.groupBy({ by: ["jobId", "renderStatus", "renderPhase"], where: { ownerId, jobId: { in: ids }, status: { not: "discarded" }, deletedAt: null }, _count: { _all: true } }),
-    mediaIds.length ? db.media.findMany({ where: { id: { in: mediaIds }, userId: ownerId, status: "uploading" }, select: { id: true } }) : [],
+    // R1509: the same one read now also brings the file's name and thumbnail for the list (was: uploading ids only).
+    mediaIds.length ? db.media.findMany({ where: { id: { in: mediaIds }, userId: ownerId }, select: { id: true, status: true, deletedAt: true, originalFilename: true, storageKey: true, thumbnailKey: true, mimeType: true, workspaceKey: true, uploadedById: true } }) : [],
   ]);
-  const up = new Set(uploading.map((m) => m.id));
+  const up = new Set(files.filter((m) => m.status === "uploading").map((m) => m.id));
+  const shown = files.length ? await reachableMedia(ownerId, files.filter((m) => !m.deletedAt)).catch(() => []) : [];
+  const sources = new Map(await Promise.all(shown.map(async (m) => [m.id, { filename: m.originalFilename, thumbnailUrl: m.thumbnailKey ? await previewUrl(m, "thumb").catch(() => null) : null }] as const)));
   const counts = new Map<string, typeof NO_CLIPS>();
   for (const g of groups) {
     const c = counts.get(g.jobId) ?? { ...NO_CLIPS };
@@ -211,7 +217,7 @@ async function viewJobs(ownerId: string, rows: JobRow[]): Promise<JobView[]> {
     counts.set(g.jobId, c);
   }
   return rows.map((j) =>
-    jobView(j, { renderer: r, serverClips: serverClipsOf(allowance, { rendererOn: r === "server", job: j }), renderHost, sourceUploading: !!j.mediaId && up.has(j.mediaId), counts: counts.get(j.id) ?? { ...NO_CLIPS } }),
+    jobView(j, { renderer: r, serverClips: serverClipsOf(allowance, { rendererOn: r === "server", job: j }), renderHost, sourceUploading: !!j.mediaId && up.has(j.mediaId), counts: counts.get(j.id) ?? { ...NO_CLIPS }, source: (j.mediaId && sources.get(j.mediaId)) || null }),
   );
 }
 const viewJob = async (ownerId: string, j: JobRow) => (await viewJobs(ownerId, [j]))[0];

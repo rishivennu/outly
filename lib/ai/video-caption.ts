@@ -1,5 +1,7 @@
 import "server-only";
-import { gemini, type GeminiOpts } from "./creative";
+import { asTags, gemini, type GeminiOpts } from "./creative";
+import { withHashtags } from "./adapt-core";
+import { captionRules } from "./engine-store";
 import { isEnglish, LANG_RE, languageName } from "../captions/languages";
 
 /**
@@ -25,7 +27,7 @@ Words burned into the frames are usually subtitles of what is said: read them to
 Never describe the frames or narrate scenes: no "scene", "frame", "shows", "we see", "in this video", "the video", "the final shot".
 Write the caption in the language and script the speaker uses (or the words on screen when nothing is said). Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
 Use only what is really shown or said. Never invent names, relationships (my kid, my boss), places, numbers, prices, dates, products or claims; when a brand or app appears, call it exactly what the video calls it. Never promise a link, a discount or a giveaway the video does not mention.
-No em dashes, no hashtags.`;
+No em dashes. No hashtags inside the caption: they go in their own field.`;
 
 /** The transcript is the creator's own words, so it is kept whole up to this many characters. */
 export const TRANSCRIPT_MAX = 6000;
@@ -43,10 +45,11 @@ export function videoPrompt(frames: number, transcript: string | null, duration?
   const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""` : "\nThere is no transcript: go by what the frames show.";
   return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${lang}${heard}
 Answer in JSON only:
-{"seen": string, "point": string, "caption": string}
+{"seen": string, "point": string, "caption": string, "hashtags": string}
 - seen: one sentence under 160 characters on what is on screen: the look (live action, animation, screen recording, talking head...), the setting, who or what appears, and any brand or product shown.
 - point: one sentence on what the video is really about for a viewer: the joke, payoff or takeaway. Not a summary of events.
-- caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise speaking to the viewer). A first line under 10 words that stops the scroll and teases the payoff without giving it away, then one or two short lines of why it matters, then one natural call to action (save it, send it to a friend who..., or a question to answer; never "link in bio" unless the video says it). 120 to 300 characters, a line break between the parts, at most one emoji, no hashtags.`;
+- caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise speaking to the viewer). A first line under 10 words that stops the scroll and teases the payoff without giving it away, then one or two short lines of why it matters, then one natural call to action (save it, send it to a friend who..., or a question to answer; never "link in bio" unless the video says it). 120 to 300 characters, a line break between the parts, at most one emoji, no hashtags.
+- hashtags: 3 to 6 hashtags as "#a #b", niche and specific to what is shown or said, nothing off-topic.`;
 }
 
 /** A frame-by-frame report instead of a caption: "A scene shows...", "The final scene...", "In this video we see...". */
@@ -66,11 +69,19 @@ const tidy = (s: string) =>
     .trim()
     .slice(0, 1500);
 
+/** R1510: the model's hashtags, at most 6, without the ones the playbook bans. Empty when it sent none. */
+async function videoTags(v: unknown): Promise<string> {
+  const all = asTags(v).split(/\s+/).filter(Boolean);
+  if (!all.length) return "";
+  const banned = new Set((await captionRules()).bannedTags.map((t) => t.toLowerCase()));
+  return all.filter((t) => !banned.has(t.slice(1).toLowerCase())).slice(0, 6).join(" ");
+}
+
 /** Null when no model could watch the video in time. */
 export async function generateVideoStory(frames: { mime: string; data: string }[], transcript: string | null, opts: GeminiOpts & { voice?: string; duration?: number | null; language?: string | null } = {}): Promise<VideoStory | null> {
   const { voice, duration, language, ...rest } = opts;
   const ask = (extra = "") =>
-    gemini<{ caption?: unknown; story?: unknown; seen?: unknown }>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
+    gemini<{ caption?: unknown; story?: unknown; seen?: unknown; hashtags?: unknown }>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
       temperature: 0.7,
       timeoutMs: 30_000,
       ...rest,
@@ -86,6 +97,9 @@ export async function generateVideoStory(frames: { mime: string; data: string }[
     if (again && better && !narrates(better)) (g = again), (story = better);
   }
   if (!g || !story) return null;
+  // R1510: the caption comes with hashtags on their own labelled line, which every platform then reads as keywords.
+  const tags = await videoTags(g.hashtags);
+  if (tags) story = withHashtags(story, tags);
   const seen = tidy(asText(g.seen)).slice(0, 300);
   return seen ? { story, seen } : { story };
 }

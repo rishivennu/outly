@@ -24,6 +24,8 @@ interface Props {
   online: boolean;
   /** Outlly's latest caption for this video, untouched ("" before it has written one). */
   original: string;
+  /** R1510: the last suggestion the creator accepted, still Outlly's words when it came from a refine. */
+  accepted?: string;
   /** Generate, or Regenerate, the caption from the video. */
   onGenerate: () => void;
   onRestore: () => void;
@@ -74,6 +76,8 @@ export function StoryComposer(p: Props) {
   const offline = p.online === false;
   const busy = p.asking !== null;
   const canRestore = gen && !!p.original.trim() && p.story.trim() !== p.original.trim();
+  /** R1510: the Generate box holds words the creator wrote or changed, so a rewrite works on those, not the video. */
+  const mine = gen && has && !!p.original.trim() && p.story.trim() !== p.original.trim() && p.story.trim() !== (p.accepted ?? "").trim();
 
   const focusBox = () =>
     requestAnimationFrame(() => {
@@ -181,10 +185,17 @@ export function StoryComposer(p: Props) {
                   <PenLine className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                   Edit caption
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={watching || offline} onClick={p.onGenerate}>
-                  <RotateCcw className={cn("mr-1.5 h-3.5 w-3.5", watching && "motion-safe:animate-spin")} aria-hidden="true" />
-                  {watching ? "Writing a new one…" : "Regenerate caption"}
-                </Button>
+                {mine ? (
+                  <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={busy || watching || offline} onClick={() => p.onAsk("rephrase")} data-testid="rewrite-mine">
+                    <Wand2 className={cn("mr-1.5 h-3.5 w-3.5", p.asking === "rephrase" && "motion-safe:animate-pulse")} aria-hidden="true" />
+                    {p.asking === "rephrase" ? "Rewriting…" : "Rewrite my caption"}
+                  </Button>
+                ) : (
+                  <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={watching || offline} onClick={p.onGenerate}>
+                    <RotateCcw className={cn("mr-1.5 h-3.5 w-3.5", watching && "motion-safe:animate-spin")} aria-hidden="true" />
+                    {watching ? "Writing a new one…" : "Regenerate caption"}
+                  </Button>
+                )}
                 {canRestore && (
                   <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={p.onRestore}>
                     <Undo2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
@@ -277,7 +288,7 @@ export function StoryComposer(p: Props) {
                 ? "You're offline. Outlly can rephrase it when you reconnect."
                 : p.story.trim().length < 3
                   ? "Write a sentence or two, then Outlly can rephrase it."
-                  : "A sharper hook, clearer sentences and a clear call to action. Same meaning, nothing made up."}
+                  : "A sharper hook, clearer sentences, a clear call to action and hashtags. Same meaning, nothing made up."}
             </p>
           </>
         )}

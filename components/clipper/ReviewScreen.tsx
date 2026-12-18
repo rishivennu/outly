@@ -140,7 +140,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
           </Button>
         )}
         <ActionNote note={noteFor("retry")} className="mt-2" />
-        <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,250px),1fr))] gap-4">
+        <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-4 sm:gap-5">
           {clips.map((c) => (
             <ClipCard key={c.id} c={c} renderer={renderer} host={host} busy={busy} act={act} note={noteFor((k) => k.startsWith(`${c.id}:`))} onEdit={() => setEditing(c.id)} onDelete={() => setAsking(c)} onExpired={onReread} />
           ))}
@@ -163,7 +163,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
               Finish review
             </Button>
           )}
-          <Button type="button" variant="outline" onClick={onNew}>New upload</Button>
+          <Button type="button" variant="outline" onClick={onNew}>New video</Button>
         </div>
         <ActionNote note={noteFor("reviewed")} className="mt-2" />
       </Card>
@@ -282,9 +282,9 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
   const isBusy = busy?.startsWith(`${c.id}:`) ?? false;
   const reject = () => act(`${c.id}:reject`, () => (c.candidateId ? clipActions.rejectCandidate(c.candidateId) : clipActions.discard(c.id)));
   return (
-    <li data-clip-id={c.id} data-state={state.kind} className="flex min-w-0 flex-col rounded-2xl bg-secondary/40 p-3 hairline">
+    <li data-clip-id={c.id} data-state={state.kind} className="flex min-w-0 flex-col rounded-[22px] bg-secondary/40 p-3 hairline transition-[transform,background-color] duration-300 ease-out hover:-translate-y-0.5 hover:bg-secondary/60 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
       {playable && c.media ? (
-        <ClipPlayer media={c.media} aspect={c.aspect} title={c.title} outOfDate={state.kind !== "ready"} onExpired={onExpired} />
+        <ClipPlayer media={c.media} aspect={c.aspect} title={c.title} outOfDate={state.kind !== "ready"} badge={mmss(c.media.duration && c.media.duration > 0 ? c.media.duration : c.end - c.start)} onExpired={onExpired} />
       ) : moment ? null : (
         <div className="relative mx-auto flex w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl bg-background/60 p-4 text-center hairline" style={{ aspectRatio: box.ratio, maxWidth: box.maxWidth }}>
           <p className={cn("text-[13px] font-medium", state.kind === "failed" && "text-destructive")}>{words}</p>
@@ -311,7 +311,7 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
           {c.status === "published" && <span className="rounded-full bg-background/70 px-2 py-0.5 font-semibold hairline">Published</span>}
           <span>{timesLine(c)}</span>
         </div>
-        <h3 className="text-[15px] font-semibold leading-snug">{c.title}</h3>
+        <h3 className="text-[16px] font-semibold leading-snug">{c.title}</h3>
         {c.transcript && (
           <div>
             <p className={cn("text-[13px] leading-relaxed", !more && "line-clamp-3")}>&ldquo;{c.transcript}&rdquo;</p>
@@ -322,34 +322,43 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
             )}
           </div>
         )}
-        {c.candidate?.reason && <p className="text-[12px] leading-relaxed text-muted-foreground">{c.candidate.reason}</p>}
+        {c.candidate?.reason && (
+          <p className="flex gap-1.5 rounded-xl bg-background/50 px-2.5 py-2 text-[12px] leading-relaxed text-muted-foreground">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lime-ink" aria-hidden />
+            <span><span className="sr-only">Why this clip: </span>{c.candidate.reason}</span>
+          </p>
+        )}
         {personal && <p className="text-[12px] text-muted-foreground">{personal}</p>}
         {c.reframeNote && <p className="text-[12px] text-muted-foreground">{c.reframeNote}</p>}
         {c.post && <PerformanceLine clip={c} />}
       </div>
 
+      {/* R1509: the clip's next step first (post it, keep it), the tools under it, delete at the end of the row. */}
       <div className="mt-3 flex flex-wrap gap-2">
-        {c.status !== "published" && (
-          <Button type="button" size="sm" variant={c.kept ? "lime" : "outline"} aria-pressed={c.kept} disabled={isBusy} onClick={() => act(`${c.id}:keep`, () => clipActions.keep(c.id, !c.kept))}>
-            <Check className="h-4 w-4" aria-hidden /> {c.kept ? "Kept" : "Keep"}
-          </Button>
-        )}
-        <Button type="button" variant="outline" size="sm" onClick={onEdit} aria-label={`Edit ${c.title}`}><Pencil className="h-4 w-4" aria-hidden /> Edit</Button>
-        {renderer === "server" && c.status !== "published" && (
-          <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={() => act(`${c.id}:regen`, () => clipActions.regenerate(c.id, "moment"))} aria-label={`Regenerate ${c.title}: pick another moment and render it`}>
-            <RefreshCw className="h-4 w-4" aria-hidden /> Regenerate
-          </Button>
-        )}
-        {c.renderStatus === "rendered" && <DownloadButton clip={c} />}
         {c.renderStatus === "rendered" && !c.post && (
           <Button asChild variant="lime" size="sm"><Link href={`/create?clip=${encodeURIComponent(c.id)}`}><Send className="h-4 w-4" aria-hidden /> Post this clip</Link></Button>
         )}
         {c.post && (
           <Button asChild variant="outline" size="sm"><Link href={`/create?post=${encodeURIComponent(c.post.id)}`}>Open post</Link></Button>
         )}
+        {c.status !== "published" && (
+          <Button type="button" size="sm" variant={c.kept ? "lime" : "outline"} aria-pressed={c.kept} disabled={isBusy} onClick={() => act(`${c.id}:keep`, () => clipActions.keep(c.id, !c.kept))}>
+            <Check className="h-4 w-4" aria-hidden /> {c.kept ? "Kept" : "Keep"}
+          </Button>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/50 pt-2">
+        <Button type="button" variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`Edit ${c.title}`} title="Edit"><Pencil className="h-4 w-4" aria-hidden /></Button>
+        {renderer === "server" && c.status !== "published" && (
+          <Button type="button" variant="ghost" size="icon-sm" disabled={isBusy} onClick={() => act(`${c.id}:regen`, () => clipActions.regenerate(c.id, "moment"))} aria-label={`Regenerate ${c.title}: pick another moment and render it`} title="Regenerate">
+            <RefreshCw className="h-4 w-4" aria-hidden />
+          </Button>
+        )}
+        {c.renderStatus === "rendered" && <DownloadButton clip={c} />}
+        <span className="flex-1" aria-hidden />
         {/* R1476: a rendered clip is deleted to Trash (asks first); one that was never rendered is rejected at once. */}
         {c.status !== "published" && !c.post && c.renderStatus === "rendered" && (
-          <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={onDelete} aria-label={`Delete ${c.title}`}><Trash2 className="h-4 w-4" aria-hidden /> Delete</Button>
+          <Button type="button" variant="ghost" size="icon-sm" disabled={isBusy} onClick={onDelete} aria-label={`Delete ${c.title}`} title="Delete"><Trash2 className="h-4 w-4" aria-hidden /></Button>
         )}
         {c.status !== "published" && !c.post && c.renderStatus !== "rendered" && <Button type="button" variant="ghost" size="sm" disabled={isBusy} onClick={reject} aria-label={`Reject ${c.title}`}><X className="h-4 w-4" aria-hidden /> Reject</Button>}
       </div>

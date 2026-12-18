@@ -191,8 +191,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const wiping = useRef(false);
   const submittedRef = useRef<string | null>(null);
   submittedRef.current = submittedStory;
-  const copyAbort = useRef(new Map<string, AbortController>());
-  const [copyWriting, setCopyWriting] = useState<Platform[]>([]);
   const [hook, setHook] = useState<string | null>(initialPost?.hook ?? null);
   /** The creator's own wording of the Original caption, once they have edited it. Everything the writer is asked for comes from here. */
   const [editedOriginal, setEditedOriginal] = useState<string | null>(null);
@@ -1062,51 +1060,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     }
   };
 
-  const fetchCopy = useCallback(
-    async (platforms: Platform[], h: string, intent: "write" | "rewrite" = "write") => {
-      if (!platforms.length) return;
-      if (!navigator.onLine) return toast("You're offline. Pip can write the copy when you reconnect, or type your own.", "info");
-      if (askingRef.current) return toast("Pip is still answering your last ask. Try again in a moment.", "info");
-      const key = [...platforms].sort().join(",");
-      copyAbort.current.get(key)?.abort();
-      const ctrl = new AbortController();
-      copyAbort.current.set(key, ctrl);
-      const left = new Set(platforms);
-      const settle = (pl: Platform) => {
-        left.delete(pl);
-        setCopyWriting((w) => w.filter((x) => x !== pl));
-      };
-      setCopyWriting((w) => [...new Set([...w, ...platforms])]);
-      try {
-        // Each place's copy is shown the moment it is written, so the first card is ready in a second or two.
-        const r = await streamApi<{ items: PlatformCopy[] }>(
-          "/api/ai/platform",
-          { story: captionSource({ edited: editedOriginal, submittedStory, story }), hook: h, platforms, intent },
-          (ev) => {
-            const item = ev.item as PlatformCopy | undefined;
-            if (ev.t !== "item" || !item || ctrl.signal.aborted || !left.has(item.platform)) return;
-            applyCopy([item]);
-            settle(item.platform);
-          },
-          { signal: ctrl.signal },
-        );
-        if (ctrl.signal.aborted) return;
-        // Only the places not yet shown: a caption already on screen may be under the creator's thumbs.
-        applyCopy(r.items.filter((c) => left.has(c.platform)));
-      } catch (e) {
-        if (ctrl.signal.aborted) return;
-        toast(e instanceof ApiError ? e.message : "Couldn't write the copy just now. You can type your own.", "info");
-      } finally {
-        if (copyAbort.current.get(key) === ctrl) {
-          copyAbort.current.delete(key);
-          [...left].forEach(settle);
-        }
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [story, submittedStory, editedOriginal],
-  );
-
   /* ================= 1190 "Write once. Outlly adapts it everywhere." ================= */
   /** Pip's words for one place, straight into the draft. Used where the creator asked for exactly that. */
   const fillAdapted = (c: PlatformCopy) => {
@@ -1186,6 +1139,19 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       // R1209: Your Story has no question card any more, so the writer is asked to write; a question is only a note.
       if (r.clarify) return toast(r.clarify, "info");
       (r.items ?? []).forEach(take);
+      // R1510: a place that streamed in without hashtags takes the ones the final answer filled in, while it is still Pip's.
+      for (const c of r.items ?? []) {
+        const was = adaptedRef.current[c.platform];
+        if (!was || (was.hashtags ?? "").trim() || !(c.hashtags ?? "").trim()) continue;
+        const keep = untouched(c.platform);
+        const next = { ...was, hashtags: c.hashtags };
+        setAdapted((a) => ({ ...a, [c.platform]: next }));
+        adaptedRef.current = { ...adaptedRef.current, [c.platform]: next };
+        if (keep && !draftsRef.current[c.platform].hashtags.trim()) {
+          draftsRef.current = { ...draftsRef.current, [c.platform]: { ...draftsRef.current[c.platform], hashtags: c.hashtags } };
+          setDrafts((d) => ({ ...d, [c.platform]: { ...d[c.platform], hashtags: c.hashtags } }));
+        }
+      }
       if (r.core?.trim()) setHook(r.core.trim());
       setSubmittedStory(text);
       setEditedOriginal(null);
@@ -1271,22 +1237,29 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /** 1182: Close and the X only fold Pip. Nothing is finalized, saved over or sent. */
   const closePip = () => (wide ? setPip(false) : closeDrawer());
 
+  /**
+   * R1510: "Rewrite this one" rephrases the words this place has now, with the creator's caption as the source, and
+   * comes back with hashtags. It used to write a fresh caption built on the message in one line, so the creator's
+   * own words were lost. A place with no words yet is written from the caption itself, as Regenerate does.
+   */
   const rewrite = async (p: Platform) => {
-    // R1209: Everywhere can open on the caption alone, before Pip has put the message in one line.
-    const h = hook || firstSentence(caption, 160);
-    if (!h) return;
+    const words = hasCopy(draftsRef.current[p]);
+    if (!words && !caption) return;
     setRewriting(p);
-    // Rewriting words already there is caption rewriting; filling an empty place is writing captions.
-    const d = draftsRef.current[p];
-    await fetchCopy([p], h, d.caption || d.title || d.description ? "rewrite" : "write");
-    setRewriting(null);
+    try {
+      // askPip reads `rewriting` from this render, so the spinner set just above never turns this one away.
+      if (words) await askPip(p, "rephrase");
+      else await adapt([p], { fresh: true, direct: true, tone: adaptTone ?? undefined });
+    } finally {
+      setRewriting(null);
+    }
   };
 
   /** R1198: one of Pip's asks for one place. The answer is always a suggestion to accept or skip, never written in. */
   const askPip = async (pl: Platform, ask: PipAsk) => {
     if (askingRef.current) return;
     if (!navigator.onLine) return toast("You're offline. Pip can help as soon as you reconnect.", "info");
-    if (adaptAbort.current || copyWriting.includes(pl) || rewriting === pl) return toast(`Pip is still writing ${PLATFORM_META[pl].name}. Try again in a moment.`, "info");
+    if (adaptAbort.current || rewriting === pl) return toast(`Pip is still writing ${PLATFORM_META[pl].name}. Try again in a moment.`, "info");
     const d = draftsRef.current[pl];
     // On Your Story the box is the source as it stands now, typed-but-not-regenerated words included.
     const source = ((step === "story" ? story.trim() : "") || captionSource({ edited: editedOriginal, submittedStory, story }) || "").trim();
@@ -1329,7 +1302,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     setCaptionAsk(ask);
     try {
       // R1209 A1: on Outlly's own caption the refinements stay true to what it saw in the video, read once already.
-      const seenNow = metaRef.current.mode === "generate" ? metaRef.current.seen : "";
+      // R1510: words the creator wrote or changed are theirs: a rephrase or refinement works on them alone.
+      const m0 = metaRef.current;
+      const seenNow = m0.mode === "generate" && ask !== "rephrase" && (text === m0.original.trim() || text === m0.accepted.trim()) ? m0.seen : "";
       const r = await api<{ text: string; why: string }>("/api/ai/caption", { method: "POST", json: { text: text.slice(0, 4000), ask, ...(seenNow ? { seen: seenNow } : {}) } });
       const next = (r.text ?? "").trim().slice(0, ADAPT_MAX);
       if (!next || next === text) toast("Pip didn't find a better version. Your caption is unchanged.", "info");
@@ -1741,7 +1716,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             step: "everywhere",
             places: deckPlaces,
             target: deckTarget,
-            why: pipOffline ?? (!deckTarget ? "Open a platform that's switched on and has words, and Pip works on that one." : copyWriting.includes(deckTarget) || rewriting === deckTarget ? `Pip is writing ${PLATFORM_META[deckTarget].name}. These open when it's done.` : null),
+            why: pipOffline ?? (!deckTarget ? "Open a platform that's switched on and has words, and Pip works on that one." : rewriting === deckTarget ? `Pip is writing ${PLATFORM_META[deckTarget].name}. These open when it's done.` : null),
             context: deckTarget ? `${PLATFORM_META[deckTarget].name}: ${platformLength(deckTarget, (drafts[deckTarget].caption || drafts[deckTarget].description).trim()).toLocaleString("en-US")} of ${PLATFORM_META[deckTarget].captionLimit.toLocaleString("en-US")} characters.` : "Pip works on the platform open in the editor.",
           }
         : null;
@@ -2022,6 +1997,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   longForm={longForm}
                   online={online !== false}
                   original={storyMeta.original}
+                  accepted={storyMeta.accepted}
                   onGenerate={analyze}
                   onRestore={restoreOriginal}
                   onUse={() => (reachable.everywhere ? goTo("everywhere") : toast(blocked.everywhere ?? "Write your caption first.", "info"))}
@@ -2058,7 +2034,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   accounts={accounts}
                   options={options}
                   media={{ src, poster, ...meta }}
-                  writing={[...new Set([...copyWriting, ...adaptWriting, ...(asking ? [asking.p] : [])])]}
+                  writing={[...new Set([...adaptWriting, ...(asking ? [asking.p] : [])])]}
                   adapted={adapted}
                   onRegenerate={(pl) => void adapt([pl], { fresh: true, direct: true, tone: adaptTone ?? undefined })}
                   onRegenerateAll={(t) => void adapt(adaptPlaces, { fresh: true, tone: t ?? adaptTone ?? undefined })}

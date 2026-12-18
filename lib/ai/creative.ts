@@ -403,7 +403,8 @@ export async function askPlatformCopy(
     title: yt ? pick("title", 200) : current.title,
     caption: yt ? current.caption : pick("caption", 5000),
     description: yt ? pick("description", 5000) : current.description,
-    hashtags: keys.includes("hashtags") ? asTags(m.hashtags) || current.hashtags : current.hashtags,
+    // R1510: a rephrase brings hashtags to a place that has none; tags the place already has are kept.
+    hashtags: keys.includes("hashtags") && !(ask === "rephrase" && current.hashtags.trim()) ? asTags(m.hashtags) || current.hashtags : current.hashtags,
   };
   const { copy } = polish(platform, next, rules);
   return { platform, title: yt ? copy.title : undefined, caption: copy.caption, description: yt ? copy.description : undefined, hashtags: copy.hashtags, note: asText(m.why).slice(0, 160) };

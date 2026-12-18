@@ -4,7 +4,7 @@ import { partialArray, partialString } from "./llm-core";
 import { gemini, asTags, asText, type GeminiOpts, type PlatformCopy } from "./creative";
 import { enginePrompt, polish, type EngineRules } from "./caption-engine";
 import { captionRules } from "./engine-store";
-import { ADAPT_MAX, cleanChapters, firstSentence, longFormRules, offlineAdapt, splitStory, toneLine, withHashtags, type AdaptTone } from "./adapt-core";
+import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, splitStory, toneLine, withHashtags, type AdaptTone } from "./adapt-core";
 import { CAPTION_ASK_RULE, type CaptionAsk } from "./pip-asks";
 import { PLATFORM_META, type Platform } from "../domain";
 import { platformLength, textLimit } from "../posts/limits";
@@ -70,6 +70,8 @@ const SOURCE_RULES = [
 export async function askSourceCaption(text: string, ask: CaptionAsk, opts: GeminiOpts & { voice?: string; seen?: string } = {}): Promise<{ text: string; why: string } | null> {
   const { voice, seen, ...rest } = opts;
   const tagsOnly = ask === "hashtags";
+  // R1510: a rephrase of the creator's own words comes back with hashtags from those words, unless they have their own.
+  const withTags = ask === "rephrase";
   type Item = { caption?: unknown; hashtags?: unknown; why?: unknown };
   const raw = await gemini<Item | { items: Item[] }>(
     `${EDITOR}${voice ?? ""}\n\n${SOURCE_RULES}`,
@@ -78,21 +80,32 @@ export async function askSourceCaption(text: string, ask: CaptionAsk, opts: Gemi
       // R1209 A1: what was seen in the video, read once already. The change stays true to it; nothing beyond it is added.
       ...(seen?.trim() ? [`What the video shows (for context only, add nothing that isn't in it or the caption):\n"""${seen.trim().slice(0, 1500)}"""`] : []),
       `Request: ${CAPTION_ASK_RULE[ask]}`,
-      tagsOnly ? `Return JSON {"hashtags": "#a #b", "why": one short sentence saying why these}` : `Return JSON {"caption": the whole caption with only that change made, "why": one short sentence saying what you changed}`,
+      tagsOnly
+        ? `Return JSON {"hashtags": "#a #b", "why": one short sentence saying why these}`
+        : withTags
+          ? `Return JSON {"caption": the whole caption with only that change made and no hashtags added inside it, "hashtags": "#a #b" (3 to 6, taken only from what the caption really says), "why": one short sentence saying what you changed}`
+          : `Return JSON {"caption": the whole caption with only that change made, "why": one short sentence saying what you changed}`,
     ].join("\n"),
     rest,
   );
   const m: Item | undefined = raw && "items" in raw && Array.isArray(raw.items) ? raw.items[0] : ((raw as Item | null) ?? undefined);
   if (!m) return null;
-  const banned = tagsOnly ? new Set((await captionRules()).bannedTags.map((t) => t.toLowerCase())) : null;
-  const tags = tagsOnly
+  const banned = tagsOnly || withTags ? new Set((await captionRules()).bannedTags.map((t) => t.toLowerCase())) : null;
+  const tags = tagsOnly || withTags
     ? asTags(m.hashtags)
         .split(/\s+/)
         .filter((t) => t && !banned?.has(t.replace(/^#/, "").toLowerCase()))
+        .slice(0, tagsOnly ? 8 : 6)
         .join(" ")
     : "";
-  const next = tagsOnly ? (tags ? withHashtags(text, tags) : "") : asText(m.caption).replace(/\s*[\u2013\u2014]\s*/g, ", ").slice(0, ADAPT_MAX);
+  let next = tagsOnly ? (tags ? withHashtags(text, tags) : "") : asText(m.caption).replace(/\s*[\u2013\u2014]\s*/g, ", ").slice(0, ADAPT_MAX);
   if (!next.trim()) return null;
+  if (withTags && !hasHashtags(next)) {
+    // R1510: the creator's own Keywords or Hashtags line always survives a rephrase; only a caption without tags takes Pip's.
+    const own = tagLines(text);
+    if (own.length) next = `${next.replace(/\s+$/, "")}\n${own.join("\n")}`.slice(0, ADAPT_MAX);
+    else if (tags) next = withHashtags(next, tags);
+  }
   return { text: next.trim(), why: asText(m.why).slice(0, 160) };
 }
 
@@ -286,6 +299,21 @@ export function remember(key: string, value: AdaptResult) {
 }
 export const forgetAdapted = () => memo.clear();
 
+/**
+ * R1510: a place whose rules allow hashtags never goes out with none just because the model skipped them there:
+ * it takes the tags written for the other places (each place's own cap and banned list still apply in tidy).
+ */
+export function fillTags(items: PlatformCopy[], rules: EngineRules, tidy: (c: PlatformCopy) => PlatformCopy = (c) => c): PlatformCopy[] {
+  const pool = [...new Set(items.flatMap((c) => (c.hashtags ?? "").split(/\s+/)).filter((t) => /^#[\p{L}\p{N}_]+$/u.test(t)))].join(" ");
+  if (!pool) return items;
+  return items.map((c) => {
+    if ((c.hashtags ?? "").trim() || !((rules.platforms[c.platform]?.tags[1] ?? 0) > 0)) return c;
+    // #Shorts is YouTube's own tag: it never travels to another place.
+    const tags = c.platform === "youtube" ? pool : pool.split(" ").filter((t) => t.toLowerCase() !== "#shorts").join(" ");
+    return tags ? tidy({ ...c, hashtags: tags }) : c;
+  });
+}
+
 type Item = { platform?: unknown; title?: unknown; caption?: unknown; description?: unknown; hashtags?: unknown; chapters?: unknown };
 
 export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEvent?: (e: AdaptEvent) => void; voice?: string } = {}): Promise<AdaptResult> {
@@ -355,6 +383,8 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
       ...facts,
       direction ? `Direction for this version: ${direction}` : "",
       `Write for: ${platforms.join(", ")}. youtube needs "title" and "description" (caption empty); the others need "caption".`,
+      // R1510: hashtags were often left out; every place that allows them gets its own.
+      `Give every platform whose rules allow hashtags its own "hashtags", within its range: from their keywords first, then words really in the text. Leave "hashtags" empty only where the rules say No hashtags.`,
       `Return JSON {"core": the message in one line of at most 120 characters, in the creator's words, "items":[{"platform","title"?,"caption","description"?,"hashtags":"#a #b"${input.longForm ? ',"chapters"?' : ""}}]}. Put "core" first.`,
     ]
       .filter(Boolean)
@@ -368,5 +398,5 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
     const m = g.items!.find((i) => i && i.platform === f.platform);
     return m ? shape(f, m) : f;
   });
-  return { core, items, source: "ai" };
+  return { core, items: fillTags(items, rules, tidy), source: "ai" };
 }

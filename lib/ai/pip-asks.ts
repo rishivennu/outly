@@ -24,7 +24,7 @@ export const PIP_ASK_RULE: Record<PipAsk, string> = {
   ytmeta: "Write the YouTube title, description and keywords together: a title someone would really search for, a description whose first two lines earn the click, and keywords taken only from what is already said. Nothing invented.",
   lesson: "Lead with the lesson: open with what the reader can take away, then the part of the story that proves it, then the ask. LinkedIn's audience reads the first line and decides.",
   concise: "Say the whole point in one post that sits comfortably inside the limit: one idea, no wind-up, no filler. Do not add hashtags.",
-  rephrase: "Rephrase it: a sharper opening hook, clearer sentences that read easily, a more engaging rhythm, and a clearer call to action where one fits. Keep the creator's meaning, facts and context exactly as they are; add no claim, number, name or detail that is not already there. Keep any \"CTA:\" or \"Hashtags:\" line and its label.",
+  rephrase: "Rephrase it: a sharper opening hook, clearer sentences that read easily, a more engaging rhythm, and a clearer call to action where one fits. Keep the creator's meaning, facts and context exactly as they are; add no claim, number, name or detail that is not already there. Keep any \"CTA:\" or \"Hashtags:\" line and its label. Also suggest 3 to 6 relevant hashtags taken only from what the words really say (none where the platform allows no hashtags).",
 };
 
 /** The chips Pip shows. Step 2 talks about "my" caption; Step 3 about the place on screen. */
@@ -130,5 +130,6 @@ export const ASK_KEYS: Record<PipAsk, readonly ("title" | "caption" | "descripti
   ytmeta: ["title", "description", "hashtags"],
   lesson: ["title", "caption", "description"],
   concise: ["caption"],
-  rephrase: ["title", "caption", "description"],
+  // R1510: a rephrase comes back with hashtags too.
+  rephrase: ["title", "caption", "description", "hashtags"],
 };

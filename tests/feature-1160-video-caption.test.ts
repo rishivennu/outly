@@ -19,7 +19,7 @@ describe("1160 prompt", () => {
     expect(p).toContain("These are 4 frames from one video");
     expect(p).toContain("It is 42 seconds long.");
     expect(p).toContain("We sold out by noon.");
-    expect(p).toContain('{"seen": string, "point": string, "caption": string}'); // R1180: look, understand, then write
+    expect(p).toContain('{"seen": string, "point": string, "caption": string, "hashtags": string}'); // R1180: look, understand, then write; R1510: then tag it
   });
   test("one frame, no transcript: says so and goes by the frames", () => {
     const p = videoPrompt(1, null);

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Play, RotateCw } from "lucide-react";
 import { pauseOthers } from "@/lib/client/clipper";
 import type { Aspect } from "@/lib/clipper/settings-core";
@@ -11,7 +11,7 @@ import { frameBox, type ClipMedia } from "./view-core";
  * the native player at the file's own shape. A signed URL that has expired is swapped for the fresh one the job read
  * brings, at the same playback position; the job is re-read once per failure, never in a loop.
  */
-export function ClipPlayer({ media, aspect, title, outOfDate, onExpired }: { media: ClipMedia; aspect: Aspect; title: string; outOfDate?: boolean; onExpired: () => Promise<unknown> }) {
+export function ClipPlayer({ media, aspect, title, outOfDate, badge, onExpired }: { media: ClipMedia; aspect: Aspect; title: string; outOfDate?: boolean; badge?: ReactNode; onExpired: () => Promise<unknown> }) {
   const video = useRef<HTMLVideoElement>(null);
   const [started, setStarted] = useState(false);
   const [src, setSrc] = useState(media.url);
@@ -127,10 +127,12 @@ export function ClipPlayer({ media, aspect, title, outOfDate, onExpired }: { med
             type="button"
             onClick={play}
             aria-label={`Play ${title}`}
-            className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/40 hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="absolute inset-0 m-auto flex h-14 w-14 items-center justify-center rounded-full bg-black/60 text-white ring-1 ring-white/40 transition-[transform,background-color] duration-200 hover:scale-105 hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none motion-reduce:hover:scale-100"
           >
             <Play className="h-6 w-6 translate-x-[1px]" aria-hidden fill="currentColor" />
           </button>
+          {/* R1509: the clip's length on the thumbnail; it goes once the native controls show their own. */}
+          {badge && <span className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums text-white">{badge}</span>}
         </>
       )}
       {outOfDate && <span className="absolute left-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[12px] font-semibold text-white">Out of date</span>}

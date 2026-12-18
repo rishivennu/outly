@@ -442,3 +442,82 @@ export function renderedOnly<T extends { renderStatus: string; media: unknown }>
 export function withJob<T extends { id: string; createdAt: string }>(all: readonly T[], j: T): T[] {
   return [...all.filter((x) => x.id !== j.id), j].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
 }
+
+/* ------------------------------------------------------------------ R1509 workspace */
+
+/** R1509: the four steps every video goes through, in the creator's words. */
+export const CLIP_STEPS = ["Upload", "Listen", "Find moments", "Make clips"] as const;
+export type StepState = "done" | "active" | "next" | "stopped";
+/** Said with every step, so its state never rests on colour alone. */
+export const STEP_WORD: Record<StepState, string> = { done: "Done", active: "In progress", next: "Up next", stopped: "Stopped" };
+
+/**
+ * Where a video is on those steps. `uploading` is this tab sending the file; the job's stage says the rest. A job that
+ * failed or was cancelled shows the step it stopped on; a ready one has all four done.
+ */
+export function stepStates(x: { uploading?: boolean; job?: { status: string; stage: string; phase?: string } | null }): StepState[] {
+  const j = x.job ?? null;
+  if (!x.uploading && !j) return CLIP_STEPS.map(() => "next");
+  let at: number;
+  if (x.uploading || j?.phase === "uploading") at = 0;
+  else if (j!.status === "ready" || j!.stage === "review" || j!.stage === "done") at = CLIP_STEPS.length;
+  else at = j!.stage === "detect" ? 2 : j!.stage === "render" ? 3 : 1;
+  const stopped = !x.uploading && !!j && (j.status === "failed" || j.status === "cancelled");
+  return CLIP_STEPS.map((_, i) => (i < at ? "done" : i === at ? (stopped ? "stopped" : "active") : "next"));
+}
+
+/** The time-left estimate waits for this much run time, and this much progress, before it says anything. */
+export const ETA_MIN_MS = 8_000;
+export const ETA_MIN_STEP = 0.01;
+
+/**
+ * About how many seconds are left, from the average rate since `from` (the first reading of this run, 0 to 1); null
+ * until there is enough to judge by, and once it is done. Never a guess from one tick.
+ */
+export function etaSec(from: { at: number; p: number } | null, now: number, p: number): number | null {
+  if (!from || !Number.isFinite(p) || p >= 1) return null;
+  const ms = now - from.at;
+  const dp = p - from.p;
+  if (ms < ETA_MIN_MS || dp < ETA_MIN_STEP) return null;
+  const left = ((1 - p) * ms) / dp / 1000;
+  return Number.isFinite(left) && left >= 0 ? Math.min(left, 24 * 3600) : null;
+}
+
+/** "About 4 min left", "Less than a minute left to upload"; null without an estimate. */
+export function leftWords(sec: number | null | undefined, what = ""): string | null {
+  if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return null;
+  const tail = what ? ` left ${what}` : " left";
+  if (sec < 45) return `Less than a minute${tail}`;
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return `About ${m} min${tail}`;
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return `About ${h} h${r ? ` ${r} min` : ""}${tail}`;
+}
+
+/** A run's clock: 0:42, 12:05, 1:02:09. */
+export function clockWords(sec: number): string {
+  const t = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = String(t % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+export type JobTone = "busy" | "ready" | "done" | "stopped" | "idle";
+/**
+ * R1509: the short status a row in Your videos shows (beside an icon, never colour alone). The full words stay on the
+ * job's own screen, so the list stays readable.
+ */
+export function jobBadge(j: { status: string; stage: string; executor?: string; heartbeatAt: string | Date | null; updatedAt: string | Date }, now = Date.now()): { label: string; tone: JobTone } {
+  const s = screenFor(j, now);
+  if (s === "processing") return { label: "Processing", tone: "busy" };
+  if (s === "stalled") return { label: j.status === "queued" ? "Not started" : "Stalled", tone: "idle" };
+  if (s === "failed") return { label: "Stopped", tone: "stopped" };
+  if (s === "cancelled") return { label: "Cancelled", tone: "idle" };
+  if (s === "done") return { label: "Reviewed", tone: "done" };
+  return j.status === "running" ? { label: "Making clips", tone: "busy" } : { label: "Ready to review", tone: "ready" };
+}
+
+/** "1 clip", "5 clips". */
+export const clipCount = (n: number) => `${n} clip${n === 1 ? "" : "s"}`;

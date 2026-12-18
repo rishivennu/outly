@@ -21,11 +21,17 @@ export default async function ClipperPage(props: { searchParams: Promise<{ job?:
     // R1406: the same page frame as every other studio page (gutter, top space, foot room); it had none, so the
     // content sat on the screen edge on phones and the videos column ran into the right edge on the desk.
     <div className="page-frame space-y-5 pb-16 pt-8 lg:pt-14">
-      <header className="max-w-2xl">
-        <h1 className="display st-title">Clipper</h1>
-        <p className="mt-1 text-[14px] text-muted-foreground">Long video in, ranked short clips out, each with a reason. You keep, trim and reframe them; posting goes through Create.</p>
-      </header>
-      <ClipperStudio initialJobs={jobs} openId={openId} />
+      {/* R1509: the studio lays the heading out beside its New video action, so it comes in as a prop. */}
+      <ClipperStudio
+        initialJobs={jobs}
+        openId={openId}
+        header={
+          <header className="min-w-0 max-w-2xl">
+            <h1 className="display st-title">Clipper</h1>
+            <p className="mt-1 text-[14px] text-muted-foreground">Long video in, ranked short clips out, each with a reason. You keep, trim and reframe them; posting goes through Create.</p>
+          </header>
+        }
+      />
     </div>
   );
 }

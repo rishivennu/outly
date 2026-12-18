@@ -79,7 +79,8 @@ describe("1095 editing the original caption", () => {
 
   test("both AI calls read the same source", () => {
     // R1209 A3: the platform copy and Pip's one-tap asks; Pip's hooks and the Original caption card are gone.
-    expect(workspace.match(/captionSource\(\{ edited: editedOriginal, submittedStory, story \}\)/g)?.length).toBe(2);
+    // R1510: "Rewrite this one" goes through Pip's rephrase ask, so the one-tap asks are the one caller left.
+    expect(workspace.match(/captionSource\(\{ edited: editedOriginal, submittedStory, story \}\)/g)?.length).toBe(1);
     expect(workspace).not.toContain("{ story: submittedStory ?? story, hook: h, platforms }");
   });
   test("R1209 A3: the Original and Suggested cards are gone; the caption has one editing place, on the page", () => {

@@ -130,7 +130,8 @@ describe("R1209 A1: the asks", () => {
     expect(CAPTION_ASK_RULE.rephrase).toMatch(/meaning/i);
     expect(CAPTION_ASK_RULE.rephrase).toMatch(/claim|invent|add/i);
     for (const a of CAPTION_ASKS) expect(CAPTION_ASK_LABEL[a].length).toBeGreaterThan(3);
-    expect(ASK_KEYS.rephrase).toEqual(["title", "caption", "description"]);
+    // R1510: a rephrase comes back with hashtags too.
+    expect(ASK_KEYS.rephrase).toEqual(["title", "caption", "description", "hashtags"]);
   });
   test("a refinement may carry what was seen in the video, never a second watch", () => {
     expect(captionAskRequestSchema.parse({ text: "My morning, fixed.", ask: "rephrase", seen: "a kitchen" })).toEqual({ text: "My morning, fixed.", ask: "rephrase", seen: "a kitchen" });
