@@ -15,6 +15,7 @@ import { formatIssues, isPostFormat, supportsFormat, type PostFormat } from "../
 import { copyLimitIssues } from "../posts/limits";
 import { isApproved } from "../review";
 import { enqueue, usingRedis } from "./index";
+import { movesBytes, withSendSlot } from "./send-gate";
 import type { JobName, JobPayloads } from "./jobs";
 import { track } from "../analytics/activity";
 
@@ -176,6 +177,23 @@ function beatWhile(targetId: string, status: "uploading" | "processing") {
 
 /** R1506: a retry or a poll waiting `ms` dates its row that far ahead, so the stuck windows count from the end of the wait. */
 const holdRow = (ms: number) => new Date(Date.now() + ms);
+
+/** R1513: this step carries the file through the server, so it waits for a send slot (lib/queue/send-gate.ts). Practice runs move nothing. */
+const gated = (t: { platform: string; socialAccount: { platformUserId: string } | null }, step: "upload" | "publish", format: string | undefined) =>
+  movesBytes(t.platform, step, format) && !(t.socialAccount && isPracticeAccount(t.socialAccount));
+
+/** R1513 review: a send that waited for its slot may hold a token that ran out meanwhile (YouTube's last an hour, and a
+ *  401 would mark a fine account "reconnect"). Take a fresh one just before the bytes move. */
+async function freshen(ctx: PublishContext, accountId: string | null) {
+  if (!accountId) return;
+  try {
+    const acct = await db.socialAccount.findUnique({ where: { id: accountId } });
+    if (acct) ctx.account = accountContext(await freshAccount(acct));
+  } catch (e) {
+    // A refused refresh is a PublisherError and says so; anything else is our own plumbing, retried like load() does.
+    throw e instanceof PublisherError ? e : new PublisherError("NETWORK", "Connection problem", asPublisherError(e).technical ?? String(e));
+  }
+}
 
 /** R1506 tests: the storage readers behind every MediaContext. */
 export const __mediaIo = { openRange };
@@ -516,8 +534,23 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
   // the sweeper would start a second one beside it (two uploads, two publishes). A dead process stops beating.
   const stopBeat = beatWhile(t.id, "uploading");
   try {
-    const ref = await publisher.upload(ctx);
-    await db.postTarget.update({ where: { id: t.id }, data: { uploadRef: ref } });
+    // R1513: a send that carries the file waits for a slot first (two at a time). The beat above keeps the row fresh
+    // while it waits, so the sweeper never restarts it, and a Stop pressed meanwhile wins before a byte moves.
+    // The ref is saved before the slot is handed on, so a duplicate waiting behind this one sees it and sends nothing.
+    const send = async () => {
+      const ref = await publisher.upload(ctx);
+      await db.postTarget.update({ where: { id: t.id }, data: { uploadRef: ref } });
+      return ref;
+    };
+    const inSlot = async () => {
+      // The row may have moved on during the wait: Stopped, or a revived duplicate already handed the file over.
+      const now = await db.postTarget.findUnique({ where: { id: t.id }, select: { platformStatus: true, uploadRef: true } });
+      if (now?.platformStatus !== "uploading" || (now.uploadRef && !now.uploadRef.startsWith("session:"))) return null;
+      await freshen(ctx, t.socialAccountId);
+      return send();
+    };
+    const ref = gated(t, "upload", fmt) ? await withSendSlot(inSlot, `${t.platform} upload`) : await send();
+    if (ref === null) return;
     // Stopped while the bytes were moving: keep the upload ref (a later "Send it again" reuses it), but never publish.
     if (await canceled(t.id)) return;
     await enqueue("SOCIAL_PUBLISH", data);
@@ -558,28 +591,59 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
   if (t.platformStatus === "failed" && t.errorCode === "CANCELED") return;
   if (t.platformStatus === "published") return; // a stale or duplicate job: it's already out, never post it twice
   if (!t.uploadRef) return failTarget(t.id, t.postId, new PublisherError("UNKNOWN", "Missing upload", "SOCIAL_PUBLISH ran without an upload reference.", false));
-  // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
-  if (!(await advance(t.id, t.postId, "processing"))) return;
-  const asked = t.publishRequestedAt ?? new Date();
-  // R1506: Telegram sends the file itself in this call (up to 2 minutes), and a slow platform can take a while.
-  const stopBeat = beatWhile(t.id, "processing");
-  try {
-    if (await reconciled(t, ctx, publisher)) return;
-    if (!t.publishRequestedAt) await db.postTarget.update({ where: { id: t.id }, data: { publishRequestedAt: asked } });
-    const r = await publisher.publish(ctx, t.uploadRef);
-    await applyRemote(t.id, t.postId, r, data, 0, t.uploadRef, ctx.format === "text");
-  } catch (e) {
-    stopBeat();
-    const pe = asPublisherError(e);
-    if (pe.code === "DUPLICATE" && publisher.findExisting) {
-      // R1425: words alone can match an older post of the creator's, so a text post only looks from its own request on.
-      const since = ctx.format === "text" ? new Date(asked.getTime() - 120_000) : new Date(Date.now() - 24 * 3600_000);
-      const hit = await publisher.findExisting(ctx, { since, uploadRef: t.uploadRef }).catch(() => null);
-      if (hit && !(await heldElsewhere(t.id, t.platform, hit.platformPostId))) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
+  const uploadRef = t.uploadRef;
+  const go = async (waited: boolean) => {
+    // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
+    if (!(await advance(t.id, t.postId, "processing"))) return;
+    const asked = t.publishRequestedAt ?? new Date();
+    // R1506: Telegram sends the file itself in this call (up to 2 minutes), and a slow platform can take a while.
+    const stopBeat = beatWhile(t.id, "processing");
+    try {
+      if (waited) await freshen(ctx, t.socialAccountId);
+      if (await reconciled(t, ctx, publisher)) return;
+      if (!t.publishRequestedAt) {
+        // R1513 review: claim the ask. A duplicate job (queued twice, or revived by the sweeper) read the same empty
+        // publishRequestedAt; only the one whose write lands asks the platform, the other leaves the row to it.
+        const claim = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "processing", publishRequestedAt: null }, data: { publishRequestedAt: asked } });
+        if (!claim.count) return;
+      }
+      const r = await publisher.publish(ctx, uploadRef);
+      await applyRemote(t.id, t.postId, r, data, 0, uploadRef, ctx.format === "text");
+    } catch (e) {
+      stopBeat();
+      const pe = asPublisherError(e);
+      if (pe.code === "DUPLICATE" && publisher.findExisting) {
+        // R1425: words alone can match an older post of the creator's, so a text post only looks from its own request on.
+        const since = ctx.format === "text" ? new Date(asked.getTime() - 120_000) : new Date(Date.now() - 24 * 3600_000);
+        const hit = await publisher.findExisting(ctx, { since, uploadRef: t.uploadRef }).catch(() => null);
+        if (hit && !(await heldElsewhere(t.id, t.platform, hit.platformPostId))) return setTarget(t.id, t.postId, "published", { platformPostId: hit.platformPostId, platformUrl: hit.url ?? null, publishedAt: new Date(), errorCode: null, errorMessage: null });
+      }
+      await handleFailure("SOCIAL_PUBLISH", data, t.id, t.postId, t.attempts, pe);
+    } finally {
+      stopBeat();
     }
-    await handleFailure("SOCIAL_PUBLISH", data, t.id, t.postId, t.attempts, pe);
+  };
+  if (!gated(t, "publish", ctx.format)) return go(false);
+  // R1513: Telegram's files and Bluesky's photos go up in this call, so it waits for a send slot first. Never asked, it
+  // waits as "uploading": a Stop still wins and a restart sends it again. Asked before (a retry), it may be out, so it
+  // stays "processing". Either way the beat keeps the row fresh, so the sweeper leaves a waiting job alone.
+  const waitAs = t.publishRequestedAt ? "processing" : "uploading";
+  if (waitAs === "processing") {
+    if (!(await advance(t.id, t.postId, waitAs))) return;
+  } else {
+    // A duplicate loaded before another job claimed the ask must never move an asked (maybe live) row back to "uploading".
+    const moved = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: { notIn: ["failed", "published"] }, publishRequestedAt: null }, data: { platformStatus: "uploading" } });
+    if (!moved.count) return;
+    await syncPost(t.postId);
+  }
+  const stopWait = beatWhile(t.id, waitAs);
+  try {
+    await withSendSlot(async () => {
+      stopWait();
+      if (!(await canceled(t.id))) await go(true);
+    }, `${t.platform} publish`);
   } finally {
-    stopBeat();
+    stopWait();
   }
 }
 

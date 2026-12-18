@@ -1,6 +1,9 @@
 /**
  * Standalone BullMQ workers: `REDIS_URL=redis://... bun run worker`
  * One Worker per queue → Instagram / YouTube / X progress independently.
+ * R1513: `bun run worker` passes --conditions=react-server, as Next does for server code: without it the first
+ * `import "server-only"` threw and the worker never started. Sends that carry a file still go two at a time across
+ * all queues (lib/queue/send-gate.ts, SEND_CONCURRENCY), so a 512 MB worker holds what the web process did.
  */
 import { Worker } from "bullmq";
 import IORedis from "ioredis";

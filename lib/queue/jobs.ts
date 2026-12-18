@@ -1,4 +1,4 @@
-import type { Platform } from "../domain";
+import { PLATFORMS, type Platform } from "../domain";
 import type { SimulationMode } from "../social/types";
 
 export const JOBS = {
@@ -44,4 +44,5 @@ export function queueFor(name: JobName, data: JobPayloads[JobName]): string {
   if (name === "VIDEO_PROCESS" || name === "VIDEO_THUMBNAIL" || name === "CLIP_RENDER") return "media";
   return "system";
 }
-export const QUEUE_NAMES = ["media", "system", "social-instagram", "social-youtube", "social-x", "social-tiktok", "social-threads", "social-facebook", "social-linkedin"] as const;
+/** R1513: every queue queueFor can name. Built from PLATFORMS: a hand-kept list had no Bluesky or Telegram queue, so with Redis their posts waited for a worker that never came. */
+export const QUEUE_NAMES: readonly string[] = ["media", "system", ...PLATFORMS.map((p) => `social-${p}`)];

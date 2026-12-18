@@ -39,3 +39,29 @@ services:
         sync: false
       # The rest of the Vercel environment (storage, social app keys, AI keys, PostHog, push, admin) is copied 1:1 by
       # scripts/render-env.mjs from a `vercel env pull` file; the names are the ones lib/env.ts reads.
+# R1513, optional and paid: move the job queue off the web service. Uncomment both entries below, give the worker the
+# web service's whole environment (scripts/render-env.mjs with the worker's service id), and add the same REDIS_URL to
+# the web service: from then on every job (sends, media, webhooks) runs in the worker, so a stopped worker means nothing
+# is sent (/api/health shows `queue: redis` and `stuck` above 0). docs/DEPLOYMENT.md "Many sends at once".
+#  - type: worker
+#    name: outly-worker
+#    runtime: docker
+#    repo: https://github.com/rishivennu/outly
+#    branch: main
+#    region: singapore
+#    plan: starter
+#    dockerfilePath: ./Dockerfile
+#    dockerContext: .
+#    dockerCommand: bun --conditions=react-server workers/index.ts
+#    envVars:
+#      - key: REDIS_URL
+#        fromService:
+#          type: keyvalue
+#          name: outly-queue
+#          property: connectionString
+#  - type: keyvalue
+#    name: outly-queue
+#    region: singapore
+#    plan: starter
+#    maxmemoryPolicy: noeviction
+#    ipAllowList: []

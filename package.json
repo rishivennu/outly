@@ -10,7 +10,7 @@
     "db:push": "prisma db push",
     "db:seed": "bun run prisma/seed.ts",
     "db:studio": "prisma studio",
-    "worker": "bun run workers/index.ts",
+    "worker": "bun --conditions=react-server workers/index.ts",
     "test": "bun test",
     "cluster": "bun scripts/cluster.mjs",
     "lb": "bun scripts/lb.mjs"

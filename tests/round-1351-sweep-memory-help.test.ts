@@ -120,7 +120,7 @@ describe("R1351 the sweep route reads the heap first and reports it", () => {
   });
   test("`mem` leads the body (the scheduler logs the first 160 characters), with the heap after the work", () => {
     expect(s).toContain("const after = readHeap();");
-    expect(s).toContain("NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, shed, ok: true, plan, requeued,");
+    expect(s).toContain("NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued,"); // R1513 added sends
     expect(src("scripts/cron-scheduler.mjs")).toContain(".slice(0, 160)");
   });
 });
