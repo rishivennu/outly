@@ -139,8 +139,8 @@ describe("every brand slot uses the system", () => {
 
   test("studio desktop rail", () => {
     const rail = src("components/shell/PulseRail.tsx");
-    // R1502: on the solid black disc, so the lime (dark-surface) rocket in both themes.
-    expect(rail).toContain('<OutllyLogoIcon size={22} tone="dark" />');
+    // R1524: the bare rocket on the rail's glass, following the theme like the admin sidebar's.
+    expect(rail).toContain('<OutllyLogoIcon size={26} />');
     expect(rail).toContain('<OutllyWordmark className="rail-label rail-word" />');
     expect(rail).not.toContain(">outlly<");
   });

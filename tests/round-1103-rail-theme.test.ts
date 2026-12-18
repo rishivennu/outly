@@ -13,14 +13,15 @@ describe("1103 rail follows the theme", () => {
   test("no forced dark island, logo follows the theme", () => {
     expect(rail).toContain('className="rail lg-glass"');
     expect(rail).not.toMatch(/className="rail[^"]*\bdark\b/);
-    // R1502: the one pinned tone is the logo on its solid black disc (the same in both themes); nothing else is forced dark.
-    expect(rail.match(/tone="dark"/g)?.length).toBe(1);
-    expect(rail).toContain('<span className="rail-disc">\n                  <OutllyLogoIcon size={22} tone="dark" />');
+    // R1524: the bare rocket follows the theme too (R1502's black disc is gone); nothing is forced dark.
+    expect(rail).not.toContain('tone="dark"');
+    expect(rail).toContain('<span className="rail-disc">\n                  <OutllyLogoIcon size={26} />');
   });
-  test("light is glass, dark keeps the shipped ink rail without rim or sheen", () => {
+  test("light is glass, dark is the admin's plain glass without sheen (R1524)", () => {
     expect(railCss).toMatch(/\.rail \{\s*--rail-bg: hsl\(var\(--glass-solid\)\);/);
     expect(railCss.slice(0, railCss.indexOf("}"))).not.toContain("background:");
-    expect(railCss).toContain("html.dark .rail { --rail-bg: hsl(240 5% 10.5%); background: var(--rail-bg);");
+    expect(railCss).toContain("html.dark .rail { --rail-bg: hsl(var(--glass-solid)); background: hsl(var(--glass-solid));");
+    expect(railCss).toContain("html.dark .rail { background: hsl(var(--glass-bg)); -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);");
     expect(railCss).toContain("html.dark .rail::before, html.dark .rail::after { display: none; }");
   });
   test("no hard-coded ink inside the rail; focus uses the theme ring", () => {
@@ -100,9 +101,9 @@ describe("1103 rail scroll edge", () => {
 
 describe("1103 review fixes", () => {
   test("dark rail skips the refraction filter, and high contrast keeps its edge", () => {
-    expect(railCss).toContain('html.dark[data-lg] .rail.lg-glass[data-lg-ready] { -webkit-backdrop-filter: none; backdrop-filter: none; }');
-    expect(railCss).toContain('html.dark[data-contrast="more"] .rail { box-shadow: inset 0 0 0 1px hsl(var(--border)); }');
-    expect(railCss).toMatch(/html\.dark \.rail \{[^}]*box-shadow: var\(--tw-ring-offset-shadow/);
+    expect(railCss).toContain('html.dark[data-lg] .rail.lg-glass[data-lg-ready] { -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5); backdrop-filter: blur(var(--glass-blur)) saturate(1.5); }');
+    expect(railCss).toContain('html.dark[data-contrast="more"] .rail, html.dark[data-contrast="more"][data-lg] .rail.lg-glass[data-lg-ready] { --rail-bg: hsl(var(--card)); background: hsl(var(--card)); box-shadow: inset 0 0 0 1px hsl(var(--border));');
+    expect(railCss).toMatch(/html\.dark \.rail \{[^}]*box-shadow: inset 0 0 0 1px hsl\(var\(--glass-border\)\)/);
   });
   test("theme radios: one Tab stop, arrows and Home/End move the choice", () => {
     expect(theme).toContain("tabIndex={on ? 0 : -1}");

@@ -172,9 +172,9 @@ export function PulseRail() {
             <span ref={hoverPill} className="nav-hover" aria-hidden="true" />
             <div className="rail-top">
               <HoverLink href="/home" className="rail-row rail-logo" aria-label="Outlly dashboard">
-                {/* R1502: a solid black disc (the glass behind the rail no longer shows through), so the lime rocket in both themes. */}
+                {/* R1524: the bare rocket, as in the admin sidebar: lime on the dark glass, deep green on the light. */}
                 <span className="rail-disc">
-                  <OutllyLogoIcon size={22} tone="dark" />
+                  <OutllyLogoIcon size={26} />
                 </span>
                 <OutllyWordmark className="rail-label rail-word" />
               </HoverLink>

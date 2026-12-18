@@ -147,14 +147,11 @@ describe("the item opens in the centred window", () => {
 });
 
 describe("rail logo", () => {
-  test("a solid black disc and the lime rocket in both themes", () => {
-    const rail = read("components/shell/PulseRail.tsx");
+  // R1524 replaced the black disc with the bare rocket on the glass (tests/round-1524-rail-glass.test.ts).
+  test("the rail logo keeps its 44px slot", () => {
     const css = read("app/globals.css");
-    expect(rail).toContain('<span className="rail-disc">\n                  <OutllyLogoIcon size={22} tone="dark" />');
     const disc = css.match(/\n\.rail-disc \{[^}]*\}/)?.[0] ?? "";
-    expect(disc).toContain("background: #000;");
-    expect(disc).not.toContain("var(--foreground)");
-    expect(css).toMatch(/\n\.rail-logo:hover \.rail-disc \{ box-shadow: [^}]*\}/);
-    expect(css).not.toMatch(/\.rail-logo:hover \.rail-disc \{ background/);
+    expect(disc).toContain("width: 44px; height: 44px;");
+    expect(disc).toContain("background: transparent;");
   });
 });
