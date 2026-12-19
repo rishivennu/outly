@@ -354,14 +354,14 @@ export function ContentLibrary({
         title="Everything you've made."
         lede={
           <>
-            <p data-content-where className="mt-2 max-w-xl text-sm text-muted-foreground">
+            <p data-content-where className="mt-2 max-w-xl text-sm text-muted-foreground pwa:hidden">
               Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <p className="glass inline-flex h-8 items-center rounded-full px-3.5 text-[13px] text-muted-foreground">
                 {counts.all} {counts.all === 1 ? "piece" : "pieces"} · {counts.published} live
               </p>
-              <Button asChild variant="lime" className="min-h-[44px] lg:hidden">
+              <Button asChild variant="lime" className="min-h-[44px] lg:hidden pwa:hidden">
                 <Link href="/create">
                   <Plus className="h-4 w-4" aria-hidden="true" /> Make something new
                 </Link>

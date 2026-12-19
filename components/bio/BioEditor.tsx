@@ -55,7 +55,7 @@ export function BioEditor({ initial }: { initial: BioEditorView }) {
     <div className="page-frame pb-20">
       <header className="mt-8 lg:mt-12">
         <h1 className="display st-title">Link in bio</h1>
-        <p className="mt-2 max-w-[60ch] text-[14px] text-muted-foreground">One page for every link you share. Put its address in your Instagram, TikTok or YouTube bio.</p>
+        <p className="mt-2 max-w-[60ch] text-[14px] text-muted-foreground pwa:hidden">One page for every link you share. Put its address in your Instagram, TikTok or YouTube bio.</p>
       </header>
 
       {v.blocked && (

@@ -138,9 +138,9 @@ export function IntelligenceView({ initial, initialProfiles = null, account, ini
   return (
     <div className={cn("page-frame pb-20", loading && "opacity-60")} aria-busy={loading}>
       <header className="mt-8 lg:mt-12">
-        <p className="text-sm font-semibold text-muted-foreground">Outlly Intelligence</p>
+        <p className="text-sm font-semibold text-muted-foreground pwa:hidden">Outlly Intelligence</p>
         <h1 className="display st-title mt-2">Content Intelligence</h1>
-        <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">What your published posts actually did, compared like with like.</p>
+        <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground pwa:hidden">What your published posts actually did, compared like with like.</p>
         {/* R1399: the honesty promise behind a tap; the page opens on one line. */}
         <InfoNote label="How this page works" className="mt-1">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
         <div className="mt-5 grid gap-3">
@@ -177,7 +177,7 @@ export function IntelligenceView({ initial, initialProfiles = null, account, ini
               );
             })}
           </div>
-          <p className="text-[13px] text-muted-foreground">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
+          <p className="text-[13px] text-muted-foreground pwa:hidden">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
           <ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} initial={initialProfiles} />
         </div>
       </header>

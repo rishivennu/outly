@@ -50,7 +50,7 @@ export function PostKindSwitch({ value, className, inline, onPick }: { value: Po
             );
           })}
         </ul>
-        <p className="text-[13px] leading-snug text-muted-foreground">
+        <p className="text-[13px] leading-snug text-muted-foreground pwa:hidden">
           {value === "video" ? "Video post for Reels, Shorts, X and more. Outlly writes the words for each place." : KINDS.find((k) => k.kind === value)!.hint}
         </p>
       </nav>

@@ -164,7 +164,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
         title="Every file, ready to use again."
         lede={
           <>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground pwa:hidden">
               Everything you upload in Create. Pick one to reuse it in a new post.
               {view.shared ? " Shared with your team." : ""}
             </p>

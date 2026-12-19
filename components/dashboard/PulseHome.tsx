@@ -243,7 +243,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
           <button type="button" onClick={replay} {...replayIc.handlers} className="gbtn-icon ripple-host pulse-icon-btn max-sm:!hidden" aria-label="Replay the dashboard animation" title="Replay">
             <AnimIcon name="replay" size={18} iconRef={replayIc.ref} />
           </button>
-          <Link data-press="" href="/create" {...newIc.handlers} className="lime-glow inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] [@media(hover:hover)]:hover:-translate-y-px">
+          <Link data-press="" href="/create" {...newIc.handlers} className="lime-glow pwa:hidden inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] [@media(hover:hover)]:hover:-translate-y-px">
             <AnimIcon name="plus" size={18} iconRef={newIc.ref} /> New post
           </Link>
         </div>

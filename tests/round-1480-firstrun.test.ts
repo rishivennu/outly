@@ -58,8 +58,8 @@ describe("R1480 Content says where posts live", () => {
   test("one line under the title, sized for a phone", () => {
     const s = read("components/content/ContentLibrary.tsx");
     expect(s).toContain("Drafts, scheduled and published posts all live here. Scheduled ones also show on the Calendar.");
-    // R1504: the line sits left under the compact heading, no longer centred.
-    expect(s).toMatch(/<p data-content-where className="[^"]*max-w-xl text-sm text-muted-foreground">/);
+    // R1504: the line sits left under the compact heading, no longer centred. R1531: not in the Home Screen app.
+    expect(s).toMatch(/<p data-content-where className="[^"]*max-w-xl text-sm text-muted-foreground pwa:hidden">/);
   });
 });
 

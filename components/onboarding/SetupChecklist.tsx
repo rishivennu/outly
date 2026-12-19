@@ -173,25 +173,25 @@ export function SetupChecklist({ onboarding, hidden: hiddenOnServer = false, dev
 
   return (
     <section aria-labelledby="setup-h" className="page-frame pb-6">
-      <div className="glass rounded-[32px] p-5 sm:p-6">
+      <div className="glass rounded-[32px] p-5 sm:p-6 pwa:rounded-[24px] pwa:p-4">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="eyebrow mb-1.5">Getting started</p>
-            <h2 id="setup-h" className="text-xl font-semibold tracking-tight">{guided.length ? `Set up Outlly in ${COUNT[steps.length] ?? steps.length} steps` : "Finish setting up this device"}</h2>
+            <p className="eyebrow mb-1.5 pwa:hidden">Getting started</p>
+            <h2 id="setup-h" className="text-xl font-semibold tracking-tight pwa:text-base">{guided.length ? `Set up Outlly in ${COUNT[steps.length] ?? steps.length} steps` : "Finish setting up this device"}</h2>
           </div>
           <Button size="icon-sm" variant="ghost" onClick={dismiss} aria-label="Hide the setup checklist" className="h-11 w-11 shrink-0">
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
-        <div className="mt-4 flex items-center gap-3">
+        <div className="mt-4 flex items-center gap-3 pwa:mt-2">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={doneCount} aria-label="Setup progress">
             <div className="lime-bg h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${steps.length ? (doneCount / steps.length) * 100 : 0}%` }} />
           </div>
           <span className="text-sm tabular-nums text-muted-foreground">{steps.length > 0 ? `${doneCount} of ${steps.length}` : "\u00a0"}</span>
         </div>
-        <ol className="mt-5 flex flex-col gap-2">
+        <ol className="mt-5 flex flex-col gap-2 pwa:mt-3">
           {steps.map((s, i) => (
-            <li key={s.id} className={cn("flex gap-3.5 rounded-2xl p-3", !s.done && "bg-secondary/40")}>
+            <li key={s.id} className={cn("flex gap-3.5 rounded-2xl p-3", !s.done && "bg-secondary/40", s.done && "pwa:hidden")}>
               <span
                 aria-hidden="true"
                 className={cn(
@@ -209,7 +209,7 @@ export function SetupChecklist({ onboarding, hidden: hiddenOnServer = false, dev
                 </p>
                 {!s.done && (
                   <>
-                    {notes[s.id] && <p id={`setup-note-${s.id}`} className="mt-0.5 text-sm text-muted-foreground">{notes[s.id]}</p>}
+                    {notes[s.id] && <p id={`setup-note-${s.id}`} className="mt-0.5 text-sm text-muted-foreground pwa:hidden">{notes[s.id]}</p>}
                     <div className="mt-2.5">{action(s.id, s.skipped)}</div>
                   </>
                 )}
@@ -217,7 +217,7 @@ export function SetupChecklist({ onboarding, hidden: hiddenOnServer = false, dev
             </li>
           ))}
           {/* The height of one open device row (title, note, button), filled in by the real rows after hydration. */}
-          {reserve && <li aria-hidden="true" data-setup-reserve="" className="min-h-[124px] rounded-2xl bg-secondary/40" />}
+          {reserve && <li aria-hidden="true" data-setup-reserve="" className="min-h-[124px] rounded-2xl bg-secondary/40 pwa:min-h-[102px]" />}
         </ol>
       </div>
     </section>

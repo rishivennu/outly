@@ -133,11 +133,11 @@ export function SettingsShell({ title, intro, categories, initialTab }: { title:
   return (
     <DirtyCtx.Provider value={dirtyApi}>
       <div className="page-frame pb-16 pt-8 lg:pt-14">
-        <p className="eyebrow mb-3">Settings</p>
+        <p className="eyebrow mb-3 pwa:hidden">Settings</p>
         <h1 className="display st-title max-w-3xl">{title}</h1>
-        <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted-foreground">{intro}</p>
+        <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted-foreground pwa:hidden">{intro}</p>
 
-        <div className="mt-8 grid max-w-6xl gap-6 lg:mt-10 lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:gap-10">
+        <div className="mt-8 grid max-w-6xl gap-6 pwa:mt-5 lg:mt-10 lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:gap-10">
           <div id="settings-nav" className="min-w-0">
             {/* Phones: one row that opens the list, so the content starts near the top. */}
             <button

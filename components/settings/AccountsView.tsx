@@ -208,9 +208,9 @@ export function AccountsView({ initial, previous: initialPrevious = [], setup, a
 
   return (
     <div className="page-frame pb-16 pt-8 lg:pt-14">
-      <p className="eyebrow mb-3">Connected accounts</p>
+      <p className="eyebrow mb-3 pwa:hidden">Connected accounts</p>
       <h1 className="display st-title max-w-3xl">Where should we send your content?</h1>
-      <p className="mt-4 max-w-xl text-muted-foreground">
+      <p className="mt-4 max-w-xl text-muted-foreground pwa:hidden">
         {formPlatforms.length ? (
           `You sign in on each platform's own page, so we never see your password. ${names(formPlatforms)} ${formPlatforms.length === 1 ? "works" : "work"} the other way round: you paste a key you made for Outlly and can revoke any time, never your password. Practice accounts do not publish to the platform.`
         ) : (

@@ -108,7 +108,7 @@ export function ContentHeader({ eyebrow, title, lede, aside, children }: { eyebr
       <div className="pointer-events-none absolute left-[-6%] top-[-170px] h-[280px] w-[min(720px,80%)] rounded-full bg-accent/15 blur-[90px] dark:bg-accent/20" aria-hidden="true" />
       <div className="relative flex items-center justify-between gap-x-10">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow mb-2">{eyebrow}</p>
+          <p className="eyebrow mb-2 pwa:hidden">{eyebrow}</p>
           <h1 className="display st-title fade-title tracking-[-0.045em]">{title}</h1>
           {lede}
           <ContentTabs className="relative mt-4" />

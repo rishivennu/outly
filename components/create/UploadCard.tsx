@@ -224,7 +224,15 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
         <span className={cn("grid shrink-0 place-items-center rounded-2xl transition-transform duration-200 motion-reduce:transition-none", compact ? "h-10 w-10" : "h-12 w-12", disabled ? "bg-secondary text-muted-foreground" : "lime-bg", over && "scale-105")} aria-hidden="true">
           {full ? <HardDrive className="h-5 w-5" /> : locked ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" /> : <UploadCloud className="h-5 w-5" />}
         </span>
-        <h2 className={cn("font-semibold tracking-[-0.015em]", compact ? "mt-3 text-base" : "mt-4 text-lg sm:text-xl")}>{full ? (facts.monthly ? "This month's uploads are used up" : "Your storage is full") : copy.heading}</h2>
+        <h2 className={cn("font-semibold tracking-[-0.015em]", compact ? "mt-3 text-base" : "mt-4 text-lg sm:text-xl")}>{full ? (facts.monthly ? "This month's uploads are used up" : "Your storage is full") : mode === "pick" && !over ? (
+          // R1531: a phone in the Home Screen app has nothing to drag, so it names the tap instead.
+          <>
+            <span className="pwa:hidden">{copy.heading}</span>
+            <span className="hidden pwa:inline">Upload your video</span>
+          </>
+        ) : (
+          copy.heading
+        )}</h2>
         {full ? (
           <p className="mt-1 max-w-[46ch] text-sm text-muted-foreground">
             {facts.monthly ? `Your allowance renews on ${facts.renews ?? "your renewal date"}. Upgrade your plan to unlock more upload capacity immediately.` : "Delete files you no longer need in Storage, or upgrade for more room. Your files are safe."}
@@ -247,7 +255,7 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
               </>
             ) : (
               <>
-                {!compact && <span className="basis-full pb-1 text-[13px] text-muted-foreground">or</span>}
+                {!compact && <span className="basis-full pb-1 text-[13px] text-muted-foreground pwa:hidden">or</span>}
                 <Button type="button" variant="primary" className="min-h-11 px-5" onClick={() => input.current?.click()} aria-describedby={cn(factsId, shownError && errId) || undefined}>
                   <UploadCloud className="h-4 w-4" aria-hidden="true" /> {replace ? "Choose another file" : "Choose File"}
                 </Button>
@@ -288,7 +296,8 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
             </li>
           )}
         </ul>
-        {meter && <QuotaMeterBar meter={meter} full={full} className="mt-3 max-w-[340px]" />}
+        {/* R1531: in the app the line above already says what is left; the bar stays when storage runs low. */}
+        {meter && <QuotaMeterBar meter={meter} full={full} className={cn("mt-3 max-w-[340px]", !meter.tight && !full && "pwa:hidden")} />}
         {/* R1351: only where a batch is possible. The Clipper takes one long video (batchMax 1), so it said "Drop up to 1". */}
         {batchMax > 1 && (
           <p className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground" data-testid="upload-batch-hint">

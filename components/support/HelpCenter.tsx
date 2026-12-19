@@ -124,7 +124,7 @@ export function HelpCenter({
       {variant === "studio" ? (
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="eyebrow mb-3">{t.eyebrow}</p>
+            <p className="eyebrow mb-3 pwa:hidden">{t.eyebrow}</p>
             <h1 className="display st-title max-w-3xl">{t.title}</h1>
           </div>
           <a href="/help" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">

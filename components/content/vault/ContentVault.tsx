@@ -142,7 +142,7 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
       <ContentHeader
         eyebrow="Content Vault"
         title="Everything you posted, in one place."
-        lede={<p className="mt-2 max-w-2xl text-sm text-muted-foreground">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>}
+        lede={<p className="mt-2 max-w-2xl text-sm text-muted-foreground pwa:hidden">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>}
       />
 
       {/* R1502: the accounts as pills, platforms on top and their profiles under them. */}

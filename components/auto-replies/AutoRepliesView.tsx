@@ -290,7 +290,7 @@ function Header({ canCreate, onCreate }: { canCreate: boolean; onCreate: () => v
     <header className="mt-8 flex flex-wrap items-end justify-between gap-4 lg:mt-12">
       <div className="min-w-0">
         <h1 className="display st-title">Auto-replies</h1>
-        <p className="mt-2 text-[14px] text-muted-foreground">Comment keywords that reply and send a message on Instagram. No monthly limit on paid plans.</p>
+        <p className="mt-2 text-[14px] text-muted-foreground pwa:hidden">Comment keywords that reply and send a message on Instagram. No monthly limit on paid plans.</p>
       </div>
       {canCreate && (
         <Button variant="lime" onClick={onCreate}>

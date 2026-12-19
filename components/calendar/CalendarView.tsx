@@ -289,7 +289,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     <div className="page-frame pb-16 pt-8 lg:pt-14">
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div>
-          <p className="eyebrow mb-3">Calendar · {tzShort(tz)}</p>
+          <p className="eyebrow mb-3 pwa:hidden">Calendar · {tzShort(tz)}</p>
           <h1 className="display st-title">{/* 1114: the count runs up when the Calendar is opened, and moves on as you change week. */}
             {counted ? (
               <>
@@ -299,7 +299,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
               quiet
             )}</h1>
           {weekCount === 0 && view === "week" && ready && (
-            <div className="mt-6 flex items-center gap-4">
+            <div className="mt-6 flex items-center gap-4 pwa:hidden">
               <Icon3D name="schedule" size={72} className="animate-bob shrink-0" />
               <p className="max-w-xs text-muted-foreground">Nothing is queued between these dates. Plan something and it will wait right here.</p>
             </div>
@@ -325,7 +325,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         )}
       </header>
 
-      <div className="mt-8 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mt-8 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pwa:mt-5">
         <ViewSwitch value={view} onChange={pickView} />
         <QuickActions />
       </div>

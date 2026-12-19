@@ -354,9 +354,9 @@ export function ProfileReview() {
   const head = (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0 max-w-2xl">
-        <p className="ai-kicker text-sm font-semibold">Profile review</p>
+        <p className="ai-kicker text-sm font-semibold pwa:hidden">Profile review</p>
         <h1 id="pr-title" className="display mt-1 text-[clamp(1.8rem,3.2vw,2.5rem)]">Profile Review</h1>
-        <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">Understand what&apos;s working, what&apos;s holding you back, and what to improve next.</p>
+        <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground pwa:hidden">Understand what&apos;s working, what&apos;s holding you back, and what to improve next.</p>
         {!aiOn && state && <p className="mt-1 text-sm text-muted-foreground">Worked out from your real numbers. The in-depth Pip AI review needs an AI key on the server.</p>}
         {/* What the numbers cover, said once: every tile below shares this scope. */}
         <dl className="mt-4 flex flex-wrap gap-2 text-[13px]" aria-label="What this review covers" data-testid="review-scope">

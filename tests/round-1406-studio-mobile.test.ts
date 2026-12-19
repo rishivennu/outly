@@ -86,7 +86,7 @@ describe("R1406 tiles and titles in the studio", () => {
 describe("R1406 touch targets reach 44px on touch screens only", () => {
   test("compact controls add touch: sizes and keep their desktop pixels", () => {
     expect(read("components/content/MediaLibrary.tsx")).toContain('"min-h-[36px] touch:min-h-11 rounded-full px-4');
-    expect(read("components/billing/BillingParts.tsx").match(/sm:h-9 touch:h-11"/g)?.length).toBe(2);
+    expect(read("components/billing/BillingParts.tsx").match(/sm:h-9 touch:h-11"/g)?.length).toBe(3);
     expect(read("components/inbox/InboxList.tsx")).toContain("min-h-[36px] touch:min-h-11 touch:min-w-11");
     expect(read("components/analytics/LiveCard.tsx")).toContain('className="lv-link rounded-xl touch:block touch:min-h-11"');
     expect(read("components/analytics/PlatformDashboardView.tsx")).toContain('<summary className="min-h-[28px] cursor-pointer touch:min-h-11');

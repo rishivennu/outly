@@ -1851,7 +1851,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                 <h1 id="drop-title" className="st-title text-balance font-semibold leading-[1.1] tracking-[-0.03em]">
                   Let&apos;s start with <span className="accent-serif energy-text">your video.</span>
                 </h1>
-                <p className="mt-1.5 max-w-[62ch] text-pretty text-[15px] leading-relaxed text-muted-foreground">
+                <p className="mt-1.5 max-w-[62ch] text-pretty text-[15px] leading-relaxed text-muted-foreground pwa:hidden">
                   Upload your content. Outlly will prepare it for Reels, Shorts, and other supported platforms.
                 </p>
                 {!initialPost && <PostKindSwitch inline value="video" className="mt-3" />}

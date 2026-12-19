@@ -96,7 +96,9 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   const [days, setDays] = useState(initial.rangeDays);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  // R1531: the server's clock for the first paint and hydration, so "Updated 21s ago" is the same text on both sides
+  // (two clocks threw error 418); the phone's own clock from the first effect on.
+  const [now, setNow] = useState(() => renderedAt ?? new Date(initial.fetchedAt).getTime());
   const name = PLATFORM_META[platform].name;
   const live = data.status === "ok";
   // The latest picks, readable from the poll timer without restarting it.
@@ -169,10 +171,10 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   }, [live, load, data.fetchedAt]);
 
   useEffect(() => {
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(t);
   }, []);
-  void renderedAt; // the first loadProfile above refreshes a prefetched copy regardless of its age
 
   // R1388: only the windows the plan's history covers (the API clamps a longer one the same way).
   const all = rangeOptions(platform);
@@ -197,7 +199,7 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
             {data.profile?.avatar && <PlatformOrb platform={platform} size={26} ring className="absolute -bottom-1 -right-1" />}
           </div>
           <div className="min-w-0">
-            <p className="eyebrow mb-1">{name} dashboard</p>
+            <p className="eyebrow mb-1 pwa:hidden">{name} dashboard</p>
             <h1 className="display truncate pb-[0.08em] text-[clamp(1.9rem,4vw,3rem)] leading-[1.05]">{data.profile?.name ?? name}</h1>
             {data.profile && (
               <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
@@ -266,7 +268,7 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
               </button>
             ))}
           </div>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground pwa:sr-only">
             Last {data.rangeDays} days, straight from {name}. Changes compare with the {data.rangeDays} days before.
             {rangeNote(platform) && <span className="sr-only"> {rangeNote(platform)}</span>}
           </p>

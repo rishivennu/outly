@@ -57,7 +57,7 @@ export function LinksView({ initial, bio, canManage }: { initial: ShortLinksView
     <div className="page-frame pb-20">
       <header className="mt-6">
         <h1 className="display st-title">Links</h1>
-        <p className="mt-2 max-w-[62ch] text-[14px] text-muted-foreground">Short links count the taps on them (known link previews and crawlers left out). In Create, Track links swaps the links in a caption for short ones, so each post gets its own count.</p>
+        <p className="mt-2 max-w-[62ch] text-[14px] text-muted-foreground pwa:hidden">Short links count the taps on them (known link previews and crawlers left out). In Create, Track links swaps the links in a caption for short ones, so each post gets its own count.</p>
       </header>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2">

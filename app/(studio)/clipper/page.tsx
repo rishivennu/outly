@@ -28,7 +28,7 @@ export default async function ClipperPage(props: { searchParams: Promise<{ job?:
         header={
           <header className="min-w-0 max-w-2xl">
             <h1 className="display st-title">Clipper</h1>
-            <p className="mt-1 text-[14px] text-muted-foreground">Long video in, ranked short clips out, each with a reason. You keep, trim and reframe them; posting goes through Create.</p>
+            <p className="mt-1 text-[14px] text-muted-foreground pwa:hidden">Long video in, ranked short clips out, each with a reason. You keep, trim and reframe them; posting goes through Create.</p>
           </header>
         }
       />
