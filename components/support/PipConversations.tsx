@@ -1,6 +1,7 @@
 "use client";
 import { MessagesSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LocalDate } from "@/components/admin/LocalTime";
 
 /** 1151: one saved chat with Pip, as listed on the Help centre page. Mirrors ConvListItem in lib/support/conversations. */
 export type PipConvItem = { id: string; ref: string; subject: string; status: "open" | "pending" | "resolved"; updatedAt: string; messages: number; sentTo: string | null };
@@ -11,7 +12,8 @@ const STATUS: Record<PipConvItem["status"], { label: string; cls: string }> = {
   resolved: { label: "Resolved", cls: "bg-success/15 pill-ink-ok" },
 };
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+/* R1529: on the reader's clock, without a server/browser mismatch (the server runs in UTC). */
+const day = (iso: string) => <LocalDate at={iso} opts={{ day: "numeric", month: "short", year: "numeric" }} />;
 
 /**
  * "Your Pip conversations" (1151): the real place past chats live, so Pip can point here instead of a made-up
@@ -31,7 +33,8 @@ export function PipConversations({ items }: { items: PipConvItem[] }) {
             const s = STATUS[c.status] ?? STATUS.open;
             return (
               <li key={c.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-[hsl(var(--ap-canvas))] p-3.5">
-                <div className="min-w-0 flex-1">
+                {/* R1529: a 14rem floor, so on a phone the status and button wrap under the text instead of squeezing it. */}
+                <div className="min-w-0 flex-[1_1_14rem]">
                   <p className="truncate text-[15px] font-semibold">{c.subject}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     <span className="tabular">{c.ref}</span> · {c.messages} {c.messages === 1 ? "message" : "messages"} · updated {day(c.updatedAt)}

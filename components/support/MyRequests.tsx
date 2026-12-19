@@ -4,6 +4,7 @@ import { startTour } from "@/components/onboarding/Tour";
 import { SetupGuide } from "@/components/onboarding/SetupGuide";
 import type { OnboardingPayload } from "@/lib/onboarding-core";
 import { cn } from "@/lib/utils";
+import { LocalDate } from "@/components/admin/LocalTime";
 
 export type MyTicket = { ref: string; subject: string; status: string; updatedAt: string; reply: { body: string; by: string } | null };
 
@@ -13,7 +14,8 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   resolved: { label: "Resolved", cls: "bg-success/15 pill-ink-ok" },
 };
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+/* R1529: on the reader's clock, without a server/browser mismatch (the server runs in UTC). */
+const day = (iso: string) => <LocalDate at={iso} opts={{ day: "numeric", month: "short" }} />;
 
 /** Dashboard-only strip above the answers: ask Pip, write to a person, the setup guide (and tour), and the requests already sent. */
 export function MyRequests({ tickets, onboarding = null }: { tickets: MyTicket[]; onboarding?: OnboardingPayload | null }) {

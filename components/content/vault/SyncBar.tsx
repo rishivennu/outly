@@ -93,7 +93,8 @@ export function SyncBar({ accounts, all, onSync, onFinished, time }: { accounts:
     <section data-vault-sync aria-label="Import past posts" className="mt-6 rounded-[24px] bg-card/70 p-4 hairline">
       <div className="flex flex-wrap items-center gap-3">
         {running.length ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" /> : <RefreshCw className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-        <p role="status" aria-live="polite" className="min-w-0 flex-1 text-[15px] font-medium">
+        {/* R1529: a 10rem floor, so on a phone the buttons wrap to the next line instead of squeezing the summary. */}
+        <p role="status" aria-live="polite" className="min-w-0 flex-[1_1_10rem] text-[15px] font-medium">
           {summary}
         </p>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="vault-sync-rows" className={cn("inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-sm text-muted-foreground hover:text-foreground", FOCUS)}>
