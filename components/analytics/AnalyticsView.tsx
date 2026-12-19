@@ -101,7 +101,7 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
   const rail = useEdgeFade<HTMLDivElement>(custom ? -1 : value);
   // 1154: on a phone the options stay on one row (short labels, the row scrolls with its edges fading),
   // instead of wrapping into a second line that pushes the numbers down.
-  const opt = "relative h-11 pwa:h-10 shrink-0 whitespace-nowrap rounded-full px-3 text-sm font-medium tabular-nums transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+  const opt = "relative h-11 pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-[''] shrink-0 whitespace-nowrap rounded-full px-3 text-sm font-medium tabular-nums transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
   return (
     <div ref={rail} role="radiogroup" aria-label="Time range" className="gseg edge-fade scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline pwa:flex-1 pwa:p-0.5">
       {shown.map((r) => (
@@ -117,7 +117,7 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
         <span className="relative">Custom</span>
       </button>
       {maxDays < 365 && (
-        <Link href="/billing" aria-label="More history" className="inline-flex h-11 pwa:h-10 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4">
+        <Link href="/billing" aria-label="More history" className="inline-flex h-11 pwa:relative pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-[''] shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4">
           {/* 1099: the short label keeps the four options on one row on a 360px phone */}
           <span className="sm:hidden">More</span>
           <span className="hidden sm:inline">More history</span>

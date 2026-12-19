@@ -50,6 +50,11 @@ describe("R1530 Analytics top in the PWA", () => {
     expect(drill).toContain("pwa:min-h-11 pwa:gap-2 pwa:rounded-full");
     expect(drill).toContain('<span className="shrink-0 text-right pwa:hidden">');
   });
+  test("range buttons look 40px in the app but still take a 44px tap (the rail's padding is part of the target)", () => {
+    const hit = "pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-['']";
+    expect(view.split(hit).length).toBe(3);
+    expect(view).toContain("pwa:relative " + hit);
+  });
   test("the reconnect warning is one quiet line", () => {
     expect(alerts).toContain("pwa:bg-transparent pwa:px-1 pwa:py-0");
     expect(alerts).toContain("sign in again to update");
