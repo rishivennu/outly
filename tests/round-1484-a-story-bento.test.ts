@@ -65,7 +65,8 @@ describe("R1484a Step 2: video-first bento", () => {
   test("the section is the bento container, with the cards in editing order", () => {
     expect(storyStep).toContain('className="bento"');
     expect(storyStep).toContain('className="bento-grid grid-flow-row-dense" data-testid="story-bento"');
-    const order = ['data-testid="bento-video"', "<CaptionBurner", "<StoryComposer", "<SaveDraft"].map((s) => storyStep.indexOf(s));
+    // R1533: Your caption is second, beside the player; the subtitle cards come after it.
+    const order = ['data-testid="bento-video"', "<StoryComposer", "<CaptionBurner", "<SaveDraft"].map((s) => storyStep.indexOf(s));
     for (const i of order) expect(i).toBeGreaterThan(-1);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(storyStep).toContain('data-testid="bento-video" className="glass bento-card b-7"');
@@ -93,11 +94,13 @@ describe("R1484a Step 2: video-first bento", () => {
     expect(burner).toContain('data-testid="transcript-off"');
     expect(burner).toContain("offAsk(() => void transcribe())");
   });
-  test("the caption card sits beside the style card only when that card is on screen", () => {
+  test("R1533: the caption card sits beside the player; the transcript beside the status until the style card is up", () => {
     expect(captionsStyled({ on: true, tracks: { orig: [{ start: 0, end: 1, text: "a" }] } as never })).toBe(true);
     expect(captionsStyled({ on: false, tracks: { orig: [{ start: 0, end: 1, text: "a" }] } as never })).toBe(false);
     expect(captionsStyled({ on: true, tracks: { orig: [] } as never })).toBe(false);
-    expect(storyStep).toContain('className={capStyled ? "b-5" : "b-12"}');
+    expect(storyStep).toContain('<StoryComposer\n                  className="b-5"');
+    expect(storyStep).not.toContain("capStyled");
+    expect(burner).toContain('className={cn("glass bento-card story-pane", styled ? "b-12" : "b-7")}');
     expect(burner).toContain('className={styled ? "bt-half b-5" : "b-5"}');
   });
   test("the status never rests on colour alone and has no dashes", () => {

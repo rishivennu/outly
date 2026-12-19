@@ -384,7 +384,8 @@ export function CaptionBurner({ src, file, filename, duration, session, onBurned
         </section>
       </SubtitleStatusCard>
 
-      <section aria-labelledby="cap-lines-title" data-testid="bento-transcript" className="glass bento-card story-pane b-12">
+      {/* R1533: with no style card yet, the transcript takes the seven columns beside the status card. */}
+      <section aria-labelledby="cap-lines-title" data-testid="bento-transcript" className={cn("glass bento-card story-pane", styled ? "b-12" : "b-7")}>
         <h2 id="cap-lines-title" className="bento-title">Transcript and subtitles</h2>
         <p className="sr-only" aria-live="polite">{moved}</p>
         {!on ? (

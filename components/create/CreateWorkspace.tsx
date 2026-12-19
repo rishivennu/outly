@@ -35,12 +35,13 @@ import { LaunchPanel, ScheduledView, scheduleCheckLine, type ScheduleCheck } fro
 import { pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotButton";
 import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformDeck } from "./PlatformDeck";
+import { LastUsedPrompt, lastUsedPlan, ReconnectNotice, reconnectList, samePlan, type AccountPlan, type LastPick } from "./DeckNotices";
 import { PublishingView } from "./PublishingView";
 import { VideoFileBar, VideoStage } from "./VideoStage";
 import { SaveDraft } from "./SaveDraft";
 import { autosaveLine, choicesOn, destinationKey, destinationName, destinationPlan, destinations, draftTitle, enabledPlatforms, fallbackId, launchGate, oneAtATime, pickedAccount, placeAccounts, scheduleProblem, targetPayload, type DestAccount, type Hold, type Picks } from "./publish";
 import { CaptionBurner } from "./CaptionBurner";
-import { CaptionRunProvider, useCaptionBurning, useCaptionRunLine, useCaptionStyled, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
+import { CaptionRunProvider, useCaptionBurning, useCaptionRunLine, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
 import { PendingBurnNotice } from "./captions/PendingBurnNotice";
 import { DraftForecast } from "./DraftForecast";
 import { readFrames, readVideo } from "./frame";
@@ -88,6 +89,8 @@ interface Props {
   clipId?: string | null;
   /** R1373: `?media=` : a video picked from the media library, already uploaded, so Step 1 is done on arrival. */
   libraryMedia?: MediaView | null;
+  /** R1533: where the creator's last post went (a new post only), offered again on Everywhere. */
+  lastUsed?: LastPick[] | null;
 }
 
 type Meta = { duration: number; width: number; height: number };
@@ -96,7 +99,7 @@ const LIVE = ["publishing", "published", "partial", "failed"];
 /** The older version's drafts are offered once per tab, not on every visit to Create. */
 let legacyOffered = false;
 
-export function CreateWorkspace({ accounts: accountList, choices: choiceList, initialPost, tz, connected, connectError, initialStory, shared, restoreLocal, missingPostId, recId, clipId, libraryMedia }: Props) {
+export function CreateWorkspace({ accounts: accountList, choices: choiceList, initialPost, tz, connected, connectError, initialStory, shared, restoreLocal, missingPostId, recId, clipId, libraryMedia, lastUsed }: Props) {
   const toast = useToast();
   // R1209 B: what Start over did (saved or deleted), said on the fresh Create it opened.
   useEffect(() => {
@@ -363,8 +366,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
      editor unmounts on a step change; it stops on Stop, a new video, leaving /create, or a reload (the store asks
      before the tab closes). Its lines still land in the draft through onTrackChange. */
   const capStore = useCaptionWorkspace();
-  // R1484: a hook, so it runs on every render, above the publishing/scheduled early return (else React #300 on Publish).
-  const capStyledNow = useCaptionStyled(capStore);
   const capLine = useCaptionRunLine(capStore);
   const capBurning = useCaptionBurning(capStore);
   const capTranscribing = useCaptionTranscribing(capStore);
@@ -1489,6 +1490,55 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /** R1492: the accounts picked for one place on Launch. None left switches the place off; picking one switches it on. */
   const onAccounts = (pl: Platform, ids: string[]) => onDraft(pl, ids.length ? { enabled: true, accountIds: ids } : { enabled: false, accountIds: [] });
 
+  /* R1533: Everywhere says first what needs the creator: an account to reconnect (the same rule Launch holds a send
+     on), and on a new post the accounts the last one went to, asked once on the way in. Use these switches the post
+     to exactly those accounts (Pip writes any place that is new); Pick others goes to the platform cards. */
+  const fixList = useMemo(() => reconnectList(pool, live, enabledPlatforms(drafts)), [pool, live, drafts]);
+  const lastPlan = useMemo<AccountPlan>(() => (lastUsed?.length ? lastUsedPlan(lastUsed, pool, live) : {}), [lastUsed, pool, live]);
+  const nowPlan = useMemo<AccountPlan>(() => {
+    const out: AccountPlan = {};
+    for (const pl of enabledPlatforms(drafts)) {
+      const ids = (picks[pl]?.accounts ?? []).map((a) => a.id);
+      if (ids.length) out[pl] = ids;
+    }
+    return out;
+  }, [drafts, picks]);
+  const [lastAsk, setLastAsk] = useState<"ask" | "done" | null>(null);
+  const lastNew = !initialPost && !restoreLocal && !missingPostId && !recId;
+  const lastReady = Object.keys(lastPlan).length > 0;
+  useEffect(() => {
+    if (step !== "everywhere" || lastAsk) return;
+    if (!lastNew) return setLastAsk("done");
+    // Accounts can arrive after the step opens: wait for them instead of deciding there is nothing to ask.
+    if (!lastReady) return;
+    setLastAsk(samePlan(lastPlan, nowPlan) ? "done" : "ask");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, lastAsk, lastReady]);
+  const takeLast = () => {
+    setLastAsk("done");
+    let n = 0;
+    for (const pl of PLATFORMS) {
+      const ids = lastPlan[pl];
+      if (ids?.length) {
+        n += ids.length;
+        onAccounts(pl, ids);
+      } else if (drafts[pl].enabled) onDraft(pl, { enabled: false });
+    }
+    toast(n === 1 ? "This post goes to the same account as your last one." : `This post goes to the same ${n} accounts as your last one.`, "ok");
+  };
+  const pickOthers = () => {
+    setLastAsk("done");
+    const el = document.getElementById("deck-platforms");
+    el?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    (el?.querySelector<HTMLElement>("[role=group] button") ?? el)?.focus({ preventScroll: true });
+  };
+  const deckTop = (
+    <>
+      <ReconnectNotice list={fixList} online={online !== false} onConnect={(p) => void connect(p)} />
+      {lastAsk === "ask" && !samePlan(lastPlan, nowPlan) && <LastUsedPrompt plan={lastPlan} pool={pool} onUse={takeLast} onPick={pickOthers} />}
+    </>
+  );
+
   const launch = async (how: "now" | "schedule" = mode) => {
     if (!navigator.onLine) return setLaunchError("You're offline. Publishing and scheduling come back when you reconnect.");
     if (plan.hold.length || !plan.send.length) return setLaunchError(plan.send.length || plan.hold.length ? "Some accounts aren't ready yet. Fix them or take them off the list." : "Pick at least one account to publish to.");
@@ -1759,8 +1809,6 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const stage = step === "story" && hasMedia;
   /** R1484: the caption editor mounts once the clean video is in (or a captioned copy is on its way). */
   const capMounted = !!(preCaption || (src && media && upload.kind === "done"));
-  /** The subtitle style card is on screen, so the caption card sits beside it (five columns) instead of across the row. */
-  const capStyled = capMounted && capStyledNow;
   const storyFileBar = <VideoFileBar card meta={meta} upload={upload} onReplace={(f) => setReplacing(f)} onError={(m) => toast(m, "info")} />;
   const pipShown = wide ? panel.open : drawer;
   const viewDrafts = hasMedia && savedAt && (
@@ -1923,9 +1971,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     Open Pip
                   </Button>
                 </div>
-                {/* R1484: a video-first bento. Row 1 the player (the one <video>, with the live subtitle canvas over it) and the
-                    video and subtitle status; row 2 the transcript; row 3 the subtitle style beside the caption. On the
-                    six-column tier the status and the style pair up (dense flow); one column keeps this editing order. */}
+                {/* R1484: a video-first bento. R1533: row 1 the player (the one <video>, with the live subtitle canvas over it)
+                    and Your caption beside it; then the video and subtitle status beside the subtitle style (dense flow), then
+                    the transcript across the row. One column keeps this editing order: video, caption, subtitles. */}
                 <div className="bento-grid grid-flow-row-dense" data-testid="story-bento">
                   <div data-testid="bento-video" className="glass bento-card b-7">
                     <button
@@ -1956,8 +2004,43 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                       />
                     </div>
                   </div>
-                {/* R1206: subtitles come before Your caption (the brief's order): the spoken words on the video first, kept
-                    a separate thing from each platform's social caption. The editor is one component that returns its
+                {/* R1209: Your Story writes the main caption only. The platforms, their captions and approving them
+                    are all on Everywhere, written once from this caption on the way in. R1533: the caption card is second,
+                    beside the player, so the words are in reach without scrolling past the subtitle cards. */}
+                <StoryComposer
+                  className="b-5"
+                  mode={storyMeta.mode}
+                  onMode={changeMode}
+                  story={story}
+                  onStory={setStory}
+                  watch={watch}
+                  longForm={longForm}
+                  online={online !== false}
+                  original={storyMeta.original}
+                  accepted={storyMeta.accepted}
+                  onGenerate={analyze}
+                  onRestore={restoreOriginal}
+                  onUse={() => (reachable.everywhere ? goTo("everywhere") : toast(blocked.everywhere ?? "Write your caption first.", "info"))}
+                  asking={captionAsk}
+                  onAsk={(a) => void askCaption(a)}
+                  canBack={canBack}
+                  onBack={() => setStory(storyMeta.before)}
+                  status={autosaveLine(saved, savedAt)}
+                  suggestion={
+                    captionProposal && {
+                      text: captionProposal.text,
+                      why: captionProposal.why,
+                      label: captionProposal.ask === "regenerate" ? "New from your video" : CAPTION_ASK_LABEL[captionProposal.ask],
+                      from: captionProposal.from,
+                      stale: story.trim() !== captionProposal.from.trim(),
+                    }
+                  }
+                  onApply={() => takeSuggestion(true)}
+                  onEditSuggestion={() => takeSuggestion(false)}
+                  onSkip={() => setCaptionProposal(null)}
+                />
+                {/* R1533: the subtitles come after Your caption (they came first from R1206): the spoken words on the video,
+                    kept a separate thing from each platform's social caption. The editor is one component that returns its
                     cards (status, transcript, style) straight into this grid. */}
                 {capMounted ? (
                   <CaptionBurner
@@ -1994,42 +2077,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                     onError={(m) => toast(m, "error")}
                   />
                 ) : (
-                  <SubtitleStatusCard file={storyFileBar} className="b-5" />
+                  <SubtitleStatusCard file={storyFileBar} className="b-12" />
                 )}
-                {/* R1209: Your Story writes the main caption only. The platforms, their captions and approving them
-                    are all on Everywhere, written once from this caption on the way in. */}
-                <StoryComposer
-                  className={capStyled ? "b-5" : "b-12"}
-                  mode={storyMeta.mode}
-                  onMode={changeMode}
-                  story={story}
-                  onStory={setStory}
-                  watch={watch}
-                  longForm={longForm}
-                  online={online !== false}
-                  original={storyMeta.original}
-                  accepted={storyMeta.accepted}
-                  onGenerate={analyze}
-                  onRestore={restoreOriginal}
-                  onUse={() => (reachable.everywhere ? goTo("everywhere") : toast(blocked.everywhere ?? "Write your caption first.", "info"))}
-                  asking={captionAsk}
-                  onAsk={(a) => void askCaption(a)}
-                  canBack={canBack}
-                  onBack={() => setStory(storyMeta.before)}
-                  status={autosaveLine(saved, savedAt)}
-                  suggestion={
-                    captionProposal && {
-                      text: captionProposal.text,
-                      why: captionProposal.why,
-                      label: captionProposal.ask === "regenerate" ? "New from your video" : CAPTION_ASK_LABEL[captionProposal.ask],
-                      from: captionProposal.from,
-                      stale: story.trim() !== captionProposal.from.trim(),
-                    }
-                  }
-                  onApply={() => takeSuggestion(true)}
-                  onEditSuggestion={() => takeSuggestion(false)}
-                  onSkip={() => setCaptionProposal(null)}
-                />
                 <SaveDraft className="px-1 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />
                 </div>
               </motion.section>
@@ -2067,6 +2116,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   story={caption}
                   onEditSource={() => goTo("story", () => toast("Your caption is the one place it's written. Change it here, then ask Pip again.", "info"))}
                   open={deckOpen}
+                  top={deckTop}
                 />
               </motion.section>
             )}

@@ -70,6 +70,8 @@ interface Props {
   onRestore?: (p: Platform) => void;
   /** R1209: set only while Pip writes the platform captions. */
   onStopWriting?: () => void;
+  /** R1533: what needs the creator first (a reconnect, the last post's accounts), above the platform cards. */
+  top?: ReactNode;
 }
 
 /** R1484: one publish switch look for the platform cards and the editor. */
@@ -243,7 +245,8 @@ export function PlatformDeck(p: Props) {
       </header>
 
       <div className="bento-grid">
-      <section aria-labelledby={`${mainId}-dest`} data-testid="bento-platforms" className="glass bento-card">
+      {p.top}
+      <section id="deck-platforms" tabIndex={-1} aria-labelledby={`${mainId}-dest`} data-testid="bento-platforms" className="glass bento-card scroll-mt-24 focus:outline-none">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h3 id={`${mainId}-dest`} className="bento-title">Your platforms</h3>
           <p className="tabular-nums text-[13px] text-muted-foreground">{linked.length === 0 ? "None yet" : enabled.length === 0 ? "Pick at least one" : `${enabled.length} selected`}</p>

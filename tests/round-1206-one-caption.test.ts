@@ -17,13 +17,13 @@ const subs = src("components/create/VideoSubtitles.tsx");
 const story = src("components/create/StoryComposer.tsx");
 
 describe("R1206 Step 2 in the brief's order", () => {
-  test("subtitles sit directly above the one caption editor, in the same column", () => {
+  test("R1533: the one caption editor comes first, beside the player, and the subtitles follow it", () => {
     const col = ws.slice(ws.indexOf('data-testid="story-bento"'));
     const iSubs = col.indexOf("<CaptionBurner");
     const iStory = col.indexOf("<StoryComposer");
     expect(iSubs).toBeGreaterThan(-1);
     expect(iStory).toBeGreaterThan(-1);
-    expect(iSubs).toBeLessThan(iStory);
+    expect(iStory).toBeLessThan(iSubs);
   });
   test("the caption placeholder is the brief's, and the editor is the only one", () => {
     expect(CAPTION_PLACEHOLDER).toBe("Write your caption or describe what you want your audience to know...");

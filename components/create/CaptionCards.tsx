@@ -13,6 +13,10 @@ import { APPROVE, hasCopy, REVIEW_LABEL, reviewKind, type ReviewKind } from "./r
 /** A card's state: Pip writing and a waiting suggestion come before the three review states. */
 export type CardKind = ReviewKind | "writing" | "proposal" | "empty";
 
+/** R1533: where the Approve bar sticks: under the step bar (68px tall, 4px off the top) below 1280px, under the
+ *  window's top from there, where the journey rail sits beside the step instead. */
+export const APPROVE_STICK = "top-[calc(var(--sa-t,0px)+80px)] xl:top-[calc(var(--dtop-h,0px)+12px)]";
+
 /** R1480: each place has its own words by design; this says so where the cards are. */
 export const VERSIONS_LINE = "Pip wrote a version for each platform. Edit any one, or use your caption everywhere.";
 
@@ -88,39 +92,32 @@ export function CaptionCards(p: Props) {
     ? "Switch a platform on above and Pip writes its caption from yours."
     : writing
       ? `Pip is writing ${writing === 1 ? "1 caption" : `${writing} captions`} from your caption…`
-      : `${approved} of ${p.places.length} approved. Only approved captions are published.`;
+      : `${approved} of ${p.places.length} approved.`;
 
   return (
     <section aria-labelledby="adapted-captions" data-testid="bento-captions" className="glass bento-card scroll-mt-24">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0">
           <h3 id="adapted-captions" className="bento-title">
             Your platform captions
           </h3>
-          <p className="mt-0.5 tabular-nums text-[13px] text-muted-foreground" aria-live="polite">
-            {line}
+          <p className="mt-0.5 text-pretty text-[13px] text-muted-foreground">
+            {p.places.length ? "Only approved captions are published." : line}
           </p>
           {p.places.length > 1 && written > 0 && !writing && <p className="mt-0.5 text-pretty text-[13px] text-muted-foreground">{VERSIONS_LINE}</p>}
         </div>
-        {p.places.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {p.onStop ? (
-              <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={p.onStop}>
-                <Square className="h-4 w-4" aria-hidden="true" />
-                Stop writing
-              </Button>
-            ) : written > 1 && p.onRegenerateAll ? (
-              <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={p.online === false || writing > 0} onClick={() => p.onRegenerateAll?.()}>
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                Regenerate all
-              </Button>
-            ) : null}
-            <Button type="button" variant="subtle" size="sm" className="min-h-11 rounded-full px-4" disabled={!toApprove.length} onClick={() => toApprove.forEach((pl) => p.onDraft(pl, APPROVE))}>
-              <CheckCheck className="h-4 w-4" aria-hidden="true" />
-              {toApprove.length > 0 && toApprove.length < left ? `Approve ${toApprove.length} ready` : "Approve all"}
+        {p.places.length > 0 &&
+          (p.onStop ? (
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={p.onStop}>
+              <Square className="h-4 w-4" aria-hidden="true" />
+              Stop writing
             </Button>
-          </div>
-        )}
+          ) : written > 1 && p.onRegenerateAll ? (
+            <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={p.online === false || writing > 0} onClick={() => p.onRegenerateAll?.()}>
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              Regenerate all
+            </Button>
+          ) : null)}
       </div>
       {written > 0 && !p.onStop && p.onRegenerateAll && (
         <div role="group" aria-label="Rewrite every caption in a different direction" className="mb-4 sm:flex sm:flex-wrap sm:items-center sm:gap-1.5">
@@ -147,6 +144,22 @@ export function CaptionCards(p: Props) {
             );
           })}
           </div>
+        </div>
+      )}
+      {p.places.length > 0 && (
+        /* R1533: the count and Approve all stay in reach while the cards scroll, on every width: the bar sticks under the
+           step bar on phones and tablets, and under the top of the window beside the journey rail from 1280px. */
+        <div data-testid="approve-bar" className={cn("sticky z-20 mb-4 flex min-h-[52px] items-center gap-3 rounded-[20px] py-1.5 pl-4 pr-1.5 glass-strong hairline shadow-[0_14px_30px_-22px_hsl(var(--foreground)/0.5)]", APPROVE_STICK)}>
+          <span aria-hidden="true" className="relative hidden h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-secondary sm:block">
+            <span className="absolute inset-y-0 left-0 rounded-full bg-lime transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${Math.round((approved / p.places.length) * 100)}%` }} />
+          </span>
+          <p className="min-w-0 flex-1 text-pretty text-[13px] font-semibold tabular-nums leading-snug" aria-live="polite">
+            {line}
+          </p>
+          <Button type="button" variant="subtle" size="sm" className="min-h-11 rounded-full px-4" disabled={!toApprove.length} onClick={() => toApprove.forEach((pl) => p.onDraft(pl, APPROVE))}>
+            <CheckCheck className="h-4 w-4" aria-hidden="true" />
+            {toApprove.length > 0 && toApprove.length < left ? `Approve ${toApprove.length} ready` : "Approve all"}
+          </Button>
         </div>
       )}
       {p.places.length > 0 && (

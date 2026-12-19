@@ -366,17 +366,91 @@ export function LaunchPanel(p: Props) {
                   {tags.length > 10 && <li className="px-1 py-1 text-[13px] text-muted-foreground tabular-nums">and {tags.length - 10} more</li>}
                 </ul>
               )}
-              {targets.length > 0 && (
-                <ul aria-label="Formats" className="mt-4 space-y-2 border-t border-border/60 pt-3">
-                  {targets.map((t) => (
-                    <li key={t} className="flex min-w-0 items-center gap-2 text-sm">
-                      <PlatformOrb platform={t} size={22} />
-                      <span className="shrink-0 font-medium">{PLATFORM_META[t].name}</span>
-                      <span className="min-w-0 truncate text-muted-foreground">{PLATFORM_META[t].format}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {/* R1533: where it goes sits in the preview card, under the words: each platform, its accounts and whether each
+                  one is ready, so the creator sees the destinations beside the video instead of in a card further down. */}
+              <div data-testid="bento-launch-destinations" role="group" aria-labelledby="launch-confirm" className="mt-4 border-t border-border/60 pt-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <h4 id="launch-confirm" className="text-sm font-semibold">
+                    {lead}
+                  </h4>
+                  {rows.length > 0 && (
+                    <p className={cn("flex items-center gap-1.5 text-[13px] font-medium tabular-nums", sending.length === rows.length ? "text-success-ink" : "text-muted-foreground")} role="status" aria-live="polite">
+                      {sending.length === rows.length && <CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {readinessLine(rows)}
+                    </p>
+                  )}
+                </div>
+                {rows.length === 0 ? (
+                  <p className="mt-2 text-[13px] text-muted-foreground">No accounts are selected. Pick at least one below.</p>
+                ) : (
+                  <ul className="mt-2.5 space-y-2.5" aria-label="Destinations">
+                    {places.map((pl) => {
+                      const d = diffs.find((x) => x.platform === pl);
+                      const mine = rows.filter((r) => r.platform === pl);
+                      const n = mine.filter((r) => r.account).length;
+                      const name = PLATFORM_META[pl].name;
+                      return (
+                        <li key={pl} data-testid="launch-place" data-platform={pl} className="rounded-[18px] bg-secondary/30 p-2.5 hairline">
+                          <p className="flex min-w-0 items-center gap-2 text-sm">
+                            <PlatformOrb platform={pl} size={22} />
+                            <span className="shrink-0 font-semibold">{name}</span>
+                            <span className="min-w-0 truncate text-[13px] tabular-nums text-muted-foreground">
+                              {PLATFORM_META[pl].format}
+                              {n > 1 && <> · {plural(n, "account")}</>}
+                              {d && d.hashtags > 0 && <> · {plural(d.hashtags, "hashtag")}</>}
+                            </span>
+                          </p>
+                          {mine[0]?.warnings.map((wn) => (
+                            <p key={wn} className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {wn}
+                            </p>
+                          ))}
+                          <ul className="mt-1.5 space-y-1" aria-label={`${name} accounts`}>
+                            {mine.map((r) => {
+                              const look = STATUS_LOOK[r.status];
+                              const who = destinationName(r, rows);
+                              return (
+                                <li key={r.key} data-testid="launch-row" data-kind={r.kind} data-status={r.status} className="min-w-0">
+                                  <div className="flex min-w-0 items-center gap-2 py-0.5">
+                                    {r.account ? (
+                                      <AccountAvatar src={r.account.avatar} name={r.account.displayName || r.handle || name} className={cn("h-7 w-7", !r.sending && "opacity-70")} />
+                                    ) : (
+                                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground" aria-hidden="true">
+                                        <Unplug className="h-3.5 w-3.5" />
+                                      </span>
+                                    )}
+                                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.handle ?? "Not connected"}</span>
+                                    {r.practice && <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice</span>}
+                                    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", look.tone)}>
+                                      <look.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                      {DEST_STATUS_LABEL[r.status]}
+                                    </span>
+                                  </div>
+                                  {r.sending ? (
+                                    <span className="sr-only">{p.mode === "now" ? "Approved. Goes out when you publish." : "Approved. Goes out at that time."}</span>
+                                  ) : (
+                                    <div className="pb-1 pl-9">
+                                      <p className="text-[13px] leading-snug text-foreground/90">Not sending. {r.reason}</p>
+                                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                        {r.fix && <FixButton fix={r.fix} name={who} disabled={p.busy || ((r.fix === "connect" || r.fix === "reconnect") && !online)} onClick={() => (r.fix === "connect" || r.fix === "reconnect" ? p.onConnect(r.platform) : r.fix === "video" ? p.onReplaceVideo() : p.onFix(r.platform))} />}
+                                        <Button variant="ghost" size="sm" className="min-h-11" onClick={() => leaveOut(r)} disabled={p.busy}>
+                                          Leave it out <span className="sr-only">{who}</span>
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {sending.length > 1 && <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">{MULTI_LINE}</p>}
+                {!online && <p className="mt-2.5 text-[13px] leading-relaxed text-muted-foreground">{OFFLINE_SEND}</p>}
+              </div>
             </div>
           </div>
         </section>
@@ -660,106 +734,6 @@ export function LaunchPanel(p: Props) {
           )}
         </section>
 
-        <section data-testid="bento-launch-destinations" aria-labelledby="launch-confirm" className="glass bento-card b-12">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <h3 id="launch-confirm" className="bento-title">
-              {lead}
-            </h3>
-            {rows.length > 0 && (
-              <p className={cn("flex items-center gap-1.5 text-[13px] font-medium tabular-nums", sending.length === rows.length ? "text-success-ink" : "text-muted-foreground")} role="status" aria-live="polite">
-                {sending.length === rows.length && <CircleCheck className="h-3.5 w-3.5" aria-hidden="true" />}
-                {readinessLine(rows)}
-              </p>
-            )}
-          </div>
-          {rows.length === 0 ? (
-            <p className="mt-2 text-sm text-muted-foreground">No accounts are selected. Pick at least one above.</p>
-          ) : (
-            <ul className="mt-3 space-y-3" aria-label="Destinations">
-              {places.map((pl) => {
-                const d = diffs.find((x) => x.platform === pl);
-                const mine = rows.filter((r) => r.platform === pl);
-                const n = mine.filter((r) => r.account).length;
-                const name = PLATFORM_META[pl].name;
-                return (
-                  <li key={pl} data-testid="launch-place" data-platform={pl} className="rounded-[18px] bg-secondary/30 p-3 hairline">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <PlatformOrb platform={pl} size={32} className="mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">
-                          <span className="font-semibold">{name}</span>
-                          <span className="text-[13px] tabular-nums text-muted-foreground">
-                            {PLATFORM_META[pl].format}
-                            {n > 0 && <> · {plural(n, "account")}</>}
-                            {d && <> · {d.hashtags === 0 ? "No hashtags" : plural(d.hashtags, "hashtag")}</>}
-                          </span>
-                        </p>
-                        {d && (
-                          <p className="truncate text-[13px] text-foreground/90" title={d.firstLine || undefined}>
-                            <span className="sr-only">First line: </span>
-                            {d.firstLine || <span className="text-muted-foreground">No words yet</span>}
-                          </p>
-                        )}
-                        {mine[0]?.warnings.map((wn) => (
-                          <p key={wn} className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-warning-ink">
-                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {wn}
-                          </p>
-                        ))}
-                      </div>
-                    </div>
-                    <ul className="mt-2 divide-y divide-border/60 border-t border-border/60" aria-label={`${name} accounts`}>
-                      {mine.map((r) => {
-                        const look = STATUS_LOOK[r.status];
-                        const who = destinationName(r, rows);
-                        return (
-                          <li key={r.key} data-testid="launch-row" data-kind={r.kind} data-status={r.status} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 last:pb-0">
-                            <div className="flex min-w-0 flex-1 basis-56 items-center gap-2.5">
-                              {r.account ? (
-                                <AccountAvatar src={r.account.avatar} name={r.account.displayName || r.handle || name} className={cn("h-8 w-8", !r.sending && "opacity-70")} />
-                              ) : (
-                                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground" aria-hidden="true">
-                                  <Unplug className="h-4 w-4" />
-                                </span>
-                              )}
-                              <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm">
-                                <span className="min-w-0 truncate font-medium">{r.handle ?? "Not connected"}</span>
-                                {r.practice && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">Practice account</span>}
-                              </p>
-                            </div>
-                            <div className="min-w-0 basis-60 pl-[42px] sm:flex-1 sm:pl-0">
-                              <p className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold", look.tone)}>
-                                <look.Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                {DEST_STATUS_LABEL[r.status]}
-                              </p>
-                              <p className={cn("mt-1 text-[13px] leading-snug", r.sending ? "text-muted-foreground" : "text-foreground/90")}>
-                                {r.sending ? (p.mode === "now" ? "Approved. Goes out when you publish." : "Approved. Goes out at that time.") : <>Not sending. {r.reason}</>}
-                              </p>
-                            </div>
-                            {!r.sending && (
-                              <div className="flex w-full flex-wrap gap-1.5 pl-[42px] sm:ml-auto sm:w-auto sm:pl-0">
-                                {r.fix && <FixButton fix={r.fix} name={who} disabled={p.busy || ((r.fix === "connect" || r.fix === "reconnect") && !online)} onClick={() => (r.fix === "connect" || r.fix === "reconnect" ? p.onConnect(r.platform) : r.fix === "video" ? p.onReplaceVideo() : p.onFix(r.platform))} />}
-                                <Button variant="ghost" size="sm" className="min-h-11" onClick={() => leaveOut(r)} disabled={p.busy}>
-                                  Leave it out <span className="sr-only">{who}</span>
-                                </Button>
-                              </div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {sending.length > 1 && <p className="mt-3 border-t border-border/60 pt-3 text-[13px] leading-relaxed text-muted-foreground">{MULTI_LINE}</p>}
-          {!online && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{OFFLINE_SEND}</p>}
-          {p.error && (
-            <p role="alert" className={cn("mt-3 text-sm", BAD)}>
-              {p.error}
-            </p>
-          )}
-        </section>
         {p.forecast}
       </div>
 
