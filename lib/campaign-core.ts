@@ -9,9 +9,9 @@
  * - offers don't stack with the founding discount: the buyer gets whichever price is lower, and the offer is only
  *   shown when it actually beats what they already pay;
  * - it applies once, to the first payment; renewals bill the regular price (shown on the billing page);
- * - the price never drops under the gateway minimum (MIN_CHARGE_MINOR), so it is never zero or negative.
+ * - the price never drops under the gateway minimum for its currency (minChargeMinor: Rs 50), so it is never zero or negative.
  */
-import { MIN_CHARGE_MINOR } from "./founding-config";
+import { minChargeMinor } from "./founding-config";
 import { formatMoney } from "./billing/money";
 
 export const CAMPAIGN_KINDS = ["pct", "fixed"] as const;
@@ -123,7 +123,8 @@ export function eligible(rule: string, who: Who, now: Date = new Date()): boolea
  * apply in this currency or wouldn't lower the price. Percent offers round down to a whole unit, like founding.
  */
 export function offerPrice(c: Pick<CampaignLike, "kind" | "value" | "currency">, originalMinor: number, currency: string): number | null {
-  if (!(originalMinor > MIN_CHARGE_MINOR)) return null;
+  const floor = minChargeMinor(currency);
+  if (!(originalMinor > floor)) return null;
   let p: number;
   if (c.kind === "pct") {
     if (!(c.value >= 1 && c.value <= MAX_PCT)) return null;
@@ -132,7 +133,7 @@ export function offerPrice(c: Pick<CampaignLike, "kind" | "value" | "currency">,
     if (c.currency !== currency || !(c.value > 0)) return null;
     p = originalMinor - c.value;
   } else return null;
-  p = Math.max(MIN_CHARGE_MINOR, p);
+  p = Math.max(floor, p);
   return p < originalMinor ? p : null;
 }
 

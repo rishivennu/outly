@@ -18,7 +18,7 @@ import { NextRequest } from "next/server";
 import * as realAuth from "../lib/auth";
 import { INVOICE_NUMBER_RE, totalsFor, linesFor } from "../lib/billing/invoice-core";
 import { offerPrice, bestOffer } from "../lib/campaign-core";
-import { foundingPrice, MIN_CHARGE_MINOR } from "../lib/founding-config";
+import { foundingPrice, minChargeMinor } from "../lib/founding-config";
 
 // revalidatePath needs a Next request; outside one it throws. Everything else in next/cache stays real.
 const realCache = require("next/cache");
@@ -441,7 +441,8 @@ describe("offers", () => {
   });
 
   test("discounts can never be negative, free or over 100%, and never stack with founding", () => {
-    for (const price of [100, 101, 999, 49900, 149900]) {
+    const MIN_CHARGE_MINOR = minChargeMinor("INR"); // R1538: Rs 50
+    for (const price of [100, 101, 999, 4999, 5000, 5001, 49900, 149900]) {
       for (const value of [1, 50, 90, 100, 1000, -5, 0]) {
         const pct = offerPrice({ kind: "pct", value, currency: "INR" }, price, "INR");
         if (pct !== null) {
@@ -454,8 +455,8 @@ describe("offers", () => {
     }
     // founding and offer never add up: the single lower price wins
     expect(bestOffer({ kind: "pct", value: 10, currency: "INR" }, 99900, 69900, "INR")).toBeNull();
-    expect(foundingPrice(99900, 90)).toBeGreaterThanOrEqual(MIN_CHARGE_MINOR);
-    expect(foundingPrice(100, 90)).toBe(100);
+    expect(foundingPrice(99900, 90, "INR")).toBeGreaterThanOrEqual(MIN_CHARGE_MINOR);
+    expect(foundingPrice(100, 90, "INR")).toBe(100);
   });
 });
 

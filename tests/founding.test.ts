@@ -52,13 +52,14 @@ describe("rules (pure)", () => {
     expect(isGmail("a@gmail.co")).toBe(false);
   });
   test("30% off rounds to whole units, free stays free", () => {
-    expect(foundingPrice(49900, 30)).toBe(34900); // 349.30 -> 349
-    expect(foundingPrice(99900, 30)).toBe(69900);
-    expect(foundingPrice(0, 30)).toBe(0);
-    expect(foundingPrice(49900, null)).toBe(49900);
-    expect(foundingPrice(19999, 30)).toBe(13900); // 139.99 -> 139, never more than advertised
-    expect(foundingPrice(150, 90)).toBe(100); // never under what a gateway can charge
-    expect(foundingPrice(100, 90)).toBe(100);
+    expect(foundingPrice(49900, 30, "INR")).toBe(34900); // 349.30 -> 349
+    expect(foundingPrice(99900, 30, "INR")).toBe(69900);
+    expect(foundingPrice(0, 30, "INR")).toBe(0);
+    expect(foundingPrice(49900, null, "INR")).toBe(49900);
+    expect(foundingPrice(19999, 30, "INR")).toBe(13900); // 139.99 -> 139, never more than advertised
+    expect(foundingPrice(150, 90, "USD")).toBe(100); // never under what a gateway can charge
+    expect(foundingPrice(100, 90, "USD")).toBe(100);
+    expect(foundingPrice(9900, 90, "INR")).toBe(5000); // R1538: Rs 50 is the rupee floor (Dodo: 0.50 USD)
   });
   test("config is clamped", () => {
     expect(normalizeFounding({ limit: -5, discountPct: 500 })).toMatchObject({ limit: 0, discountPct: 90 });
@@ -250,7 +251,7 @@ describe("1067: paid only", () => {
     await open(500);
     const u = await mk(`offer${stamp()}@gmail.com`, true, false);
     const p = await buy(u.id);
-    expect(p.amountMinor).toBe(foundingPrice(await listPrice(), 30));
+    expect(p.amountMinor).toBe(foundingPrice(await listPrice(), 30, p.currency));
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).foundingNo).toBeGreaterThan(0);
   });
 
@@ -339,8 +340,9 @@ describe("checkout", () => {
     const fm = await mk(`fm${stamp()}@gmail.com`, true);
     expect((await f.claimFounding(fm.id)).result).toBe("claimed");
     const start = await svc.startCheckout(fm.id, "creator");
-    const paid = (await db.payment.findUniqueOrThrow({ where: { id: start.paymentId } })).amountMinor;
-    expect(paid).toBe(foundingPrice(listed, 30));
+    const row = await db.payment.findUniqueOrThrow({ where: { id: start.paymentId } });
+    const paid = row.amountMinor;
+    expect(paid).toBe(foundingPrice(listed, 30, row.currency));
     expect(paid).toBeLessThan(listed);
 
     // Lifetime: closing the program or changing the % later doesn't touch an existing member.

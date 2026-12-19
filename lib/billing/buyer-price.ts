@@ -19,5 +19,5 @@ export async function buyerPrice(userId: string, plan: Plan, provider: string, w
   const tested = test && plan.priceMinor > 0 ? { ...listed, priceMinor: Math.round((listed.priceMinor * test.priceMinor) / plan.priceMinor) } : listed;
   // Founding members (1036): the discount they claimed with, on every paid plan and cycle, for life.
   const fpct = await foundingPctFor(userId);
-  return { listed, test, tested, fpct, foundingMinor: fpct ? foundingPrice(tested.priceMinor, fpct) : tested.priceMinor };
+  return { listed, test, tested, fpct, foundingMinor: fpct ? foundingPrice(tested.priceMinor, fpct, tested.currency) : tested.priceMinor };
 }

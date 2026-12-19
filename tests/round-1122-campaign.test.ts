@@ -63,9 +63,12 @@ describe("offer pricing (1122)", () => {
     }
   });
   test("never below the minimum charge, null when nothing is saved", () => {
-    expect(offerPrice({ kind: "fixed", value: 1_000_000, currency: "INR" }, 99_900, "INR")).toBe(100);
-    expect(offerPrice(pct, 100, "INR")).toBeNull();
-    expect(offerPrice({ ...pct, value: 1 }, 150, "INR")).toBe(100); // rounds down to a whole unit, never below 100
+    // R1538: the rupee floor is Rs 50 (Dodo refuses under 0.50 USD); other currencies keep one unit.
+    expect(offerPrice({ kind: "fixed", value: 1_000_000, currency: "INR" }, 99_900, "INR")).toBe(5000);
+    expect(offerPrice(pct, 5000, "INR")).toBeNull();
+    expect(offerPrice({ ...pct, value: 1 }, 5050, "INR")).toBe(5000); // rounds down to a whole unit, never below Rs 50
+    expect(offerPrice({ kind: "fixed", value: 1_000_000, currency: "USD" }, 1_200, "USD")).toBe(100);
+    expect(offerPrice({ ...pct, value: 1 }, 150, "USD")).toBe(100);
   });
   test("fixed offers only apply in their own currency", () => {
     const fixed = { kind: "fixed", value: 20_000, currency: "INR" };

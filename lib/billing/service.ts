@@ -7,6 +7,7 @@ import { HttpError } from "../http";
 import { getConfig } from "../settings";
 import { adminEvent } from "../admin/route";
 import { formatMoney, type Currency } from "./money";
+import { minChargeMinor } from "../founding-config";
 import { noticePaymentFailed, noticePaymentOk } from "../notify-events";
 import { chargeCurrency } from "./currency";
 import { hasYearly, type Cycle } from "./cycle";
@@ -125,6 +126,16 @@ function policyVersionOf(meta: string | null | undefined) {
   }
 }
 
+/**
+ * R1538: the last check before a payment row exists. Whatever set the price (a plan or pack an admin edited, a price
+ * test, a policy quote), a real gateway never gets an amount it refuses for being too small (Dodo: under 0.50 USD).
+ */
+function chargeable(provider: string, minor: number, currency: string) {
+  const min = minChargeMinor(currency);
+  if (provider !== "mock" && minor < min)
+    throw new HttpError(409, `This price is under ${formatMoney(min, currency)}, the smallest amount we can charge. You were not charged. Ask support and we'll sort it out.`, "BELOW_MINIMUM");
+}
+
 /** `wanted` is the visitor's currency (cookie / IP country). The gateway decides what it can actually charge. */
 /** `cycle` is the Monthly / Yearly switch the buyer picked; yearly falls back to monthly if it is switched off. */
 /** 1122: `campaignId` is an offer the buyer claimed; it is re-checked here and checkout stops if it no longer applies. */
@@ -156,6 +167,7 @@ export async function startCheckout(userId: string, planSlug: string, wanted?: C
   if (subs && offer && (offer.finalMinor >= subs.quote.priceMinor || ((subs.quote.tier === "intro" || subs.quote.tier === "standard") && offer.finalMinor < subs.quote.floorMinor)))
     throw new HttpError(409, "That offer has ended or doesn't apply to this plan. The regular price is on the card.", "OFFER_UNAVAILABLE");
   const charge = { ...tested, priceMinor: offer ? offer.finalMinor : subs ? subs.quote.priceMinor : foundingMinor };
+  chargeable(provider, charge.priceMinor, charge.currency);
   const offerMeta = offer ? { id: offer.campaign.id, label: discountLabel(offer.campaign), until: offer.campaign.endsAt.toISOString() } : null;
   const meta = subs
     ? policyMeta(subs.quote, charge.priceMinor, fpct, offerMeta, opts.deviceId)
@@ -233,6 +245,7 @@ export async function startTopUp(userId: string, packId: string, wanted?: Curren
   const { cfg, provider } = await activeGateway();
   if (provider === "mock" && !mockAllowed()) throw new HttpError(503, "Payments are being set up. Top-ups open shortly.", "GATEWAY");
   const price = packPrice(pack, chargeCurrency(provider, wanted ?? "INR", "INR"));
+  chargeable(provider, price.priceMinor, price.currency);
   const meta = JSON.stringify({ pack: pack.id, kind: pack.kind, units: pack.units, days: pack.days, label: pack.label });
   const recent = await db.payment.findFirst({ where: { userId, purpose: "topup", meta, status: "pending", provider, createdAt: { gt: new Date(Date.now() - 20 * 60_000) } }, orderBy: { createdAt: "desc" } });
   const payment =

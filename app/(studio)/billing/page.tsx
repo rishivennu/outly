@@ -197,7 +197,7 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
   // Founding members see the price checkout will really charge, with the list price struck through.
   // 1067: so does anyone a payment would seat (a spot is open for them), because checkout charges them that too.
   const fpct = founding && founding.kind !== "full" ? founding.pct : null;
-  const off = (minor: number) => foundingPrice(minor, fpct);
+  const off = (minor: number, currency: string) => foundingPrice(minor, fpct, currency);
   // The redeem box shows to members holding a code, and to everyone while the beta is on (codes made by hand).
   const betaPlanName = (slug: string) => plans.find((p) => p.slug === slug)?.name ?? "Creator";
   const betaOffer = beta.redeemed
@@ -228,9 +228,9 @@ export default async function BillingPage(props: { searchParams: Promise<Sp> }) 
     if (hasYearly(p, display.yearly)) {
       const ly = priceFor(p, lp.currency, "year", display.freeMonths);
       const ay = approx ? priceFor(p, visitor.currency, "year", display.freeMonths) : null;
-      year = { priceMinor: off(ly.priceMinor), currency: ly.currency, approx: ay ? `about ${formatMoney(off(ay.priceMinor), ay.currency)}` : null, save: yearlySaving(lp.priceMinor, ly.priceMinor), was: fpct ? ly.priceMinor : null };
+      year = { priceMinor: off(ly.priceMinor, ly.currency), currency: ly.currency, approx: ay ? `about ${formatMoney(off(ay.priceMinor, ay.currency), ay.currency)}` : null, save: yearlySaving(lp.priceMinor, ly.priceMinor), was: fpct ? ly.priceMinor : null };
     }
-    return { ...p, priceMinor: off(lp.priceMinor), currency: lp.currency, approx: approx ? `about ${formatMoney(off(approx.priceMinor), approx.currency)}` : null, year, was: fpct && lp.priceMinor > 0 ? lp.priceMinor : null };
+    return { ...p, priceMinor: off(lp.priceMinor, lp.currency), currency: lp.currency, approx: approx ? `about ${formatMoney(off(approx.priceMinor, approx.currency), approx.currency)}` : null, year, was: fpct && lp.priceMinor > 0 ? lp.priceMinor : null };
   });
 
   // 1122: a claimed offer (?campaign=) re-prices the cards it applies to, with the same server rules checkout uses.

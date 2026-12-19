@@ -45,15 +45,23 @@ export const eligibleEmail = (cfg: Pick<FoundingConfig, "gmailOnly">, email: str
 
 /** Payment gateways refuse charges under one currency unit (Razorpay: 100 paise). */
 export const MIN_CHARGE_MINOR = 100;
+/**
+ * R1538: Dodo Payments also refuses anything under 0.50 USD (a Rs 1 test was turned away), so a rupee price stops at
+ * Rs 50 and a dirham price at AED 2 (AED 1 is about 0.27 USD). One unit of every other currency we sell in clears it.
+ */
+const MIN_CHARGE_BY_CURRENCY: Readonly<Record<string, number>> = { INR: 5000, AED: 200 };
+/** The smallest amount a payment in `currency` can be, in minor units. */
+export const minChargeMinor = (currency: string) => MIN_CHARGE_BY_CURRENCY[currency] ?? MIN_CHARGE_MINOR;
 
 /**
  * The founding price. Rounded DOWN to a whole currency unit (never more than the advertised discount), so
- * checkout and the plan card always agree, and never below what a gateway can charge.
+ * checkout and the plan card always agree, and never below what a gateway can charge in that currency.
  */
-export function foundingPrice(minor: number, pct: number | null | undefined): number {
-  if (!pct || minor <= MIN_CHARGE_MINOR) return minor;
+export function foundingPrice(minor: number, pct: number | null | undefined, currency: string): number {
+  const floor = minChargeMinor(currency);
+  if (!pct || minor <= floor) return minor;
   const off = Math.floor((minor * (100 - pct)) / 100);
-  return Math.max(MIN_CHARGE_MINOR, Math.floor(off / 100) * 100);
+  return Math.max(floor, Math.floor(off / 100) * 100);
 }
 
 export const seatsLeft = (cfg: Pick<FoundingConfig, "limit">, used: number) => Math.max(0, cfg.limit - used);
