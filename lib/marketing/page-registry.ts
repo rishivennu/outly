@@ -103,8 +103,8 @@ const COMPANY: PublicPageEntry[] = [
 ];
 
 const LEGAL: PublicPageEntry[] = [
-  { path: "/privacy", label: "Privacy", group: "legal", schema: SITE, note: "The privacy policy: what Outlly stores, why, and how to remove it", updated: "2026-11-18", changefreq: "yearly", priority: 0.3 },
-  { path: "/terms", label: "Terms", group: "legal", schema: SITE, note: "The terms of service", updated: "2026-10-30", changefreq: "yearly", priority: 0.3 },
+  { path: "/privacy", label: "Privacy", group: "legal", schema: SITE, note: "The privacy policy: what Outlly stores, why, and how to remove it", updated: "2026-12-19", changefreq: "yearly", priority: 0.3 },
+  { path: "/terms", label: "Terms", group: "legal", schema: SITE, note: "The terms of service", updated: "2026-12-19", changefreq: "yearly", priority: 0.3 },
   { path: "/delete-account", label: "Delete your account", group: "legal", schema: SITE, note: "How to delete an Outlly account, what goes and what is kept", updated: "2026-11-27", changefreq: "yearly", priority: 0.3 },
 ];
 

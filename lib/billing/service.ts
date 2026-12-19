@@ -629,6 +629,9 @@ export async function refundPayment(paymentId: string, by: string, reason: strin
         : p.provider === "dodo" ? await dodo.refund(cfg, p.gatewayPaymentId!, reason)
         : await razorpay.refund(cfg, p.providerRef);
     } catch (e) {
+      // R1537: Dodo pays refunds out of the settled balance, and a new account's first payments haven't settled yet.
+      if ((e as { code?: unknown }).code === "INSUFFICIENT_WALLET_FUNDS")
+        throw new HttpError(409, "Dodo can't send this refund yet: the Dodo wallet doesn't hold enough settled money to pay it. Nothing changed. Try again once more payments have settled.", "REFUND_NO_FUNDS");
       throw new HttpError(502, `The gateway refused the refund: ${(e as Error).message}`, "GATEWAY");
     }
   }

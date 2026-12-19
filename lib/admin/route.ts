@@ -5,6 +5,7 @@ import { assertSameOrigin, clientIp, HttpError, json, unwrapCtx, type NextCtx } 
 import { rateLimit } from "../rate-limit";
 import { getAdmin, type AdminSession } from "./auth";
 import { can, type AdminArea } from "./perms";
+import { edgeSafe } from "../edge-status";
 
 type Handler<C> = (req: NextRequest, ctx: C & { admin: AdminSession }) => Promise<Response>;
 
@@ -20,9 +21,10 @@ export function adminRoute<C = { params: Record<string, string> }>(area: AdminAr
       const admin = await getAdmin();
       if (!admin) return json({ error: "Your admin session ended. Sign in again.", code: "UNAUTHENTICATED" }, { status: 401 });
       if (!can(admin.role, area)) return json({ error: "Your role can't do that. Ask a super admin.", code: "FORBIDDEN" }, { status: 403 });
-      return await handler(req, { ...ctx, admin });
+      // R1537: a 502 / 504 goes out as a 500 so Cloudflare doesn't hide its reason (lib/edge-status.ts).
+      return edgeSafe(await handler(req, { ...ctx, admin }));
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message, code: e.code }, { status: e.status });
+      if (e instanceof HttpError) return edgeSafe(json({ error: e.message, code: e.code }, { status: e.status }));
       if (e instanceof ZodError) return json({ error: e.issues[0]?.message ?? "Invalid input", code: "VALIDATION" }, { status: 400 });
       if (e instanceof SyntaxError) return json({ error: "That request couldn't be read. Refresh and try again.", code: "BAD_JSON" }, { status: 400 });
       console.error("[admin]", e);

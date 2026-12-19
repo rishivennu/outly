@@ -13,6 +13,7 @@ import { ViewAsWriteError, viewingSeen } from "./view-as-guard";
 import { joinedBeforeMaintenance } from "./maintenance";
 import { nativeClient } from "./native-client";
 import { capRequest, DEFAULT_MAX_BODY } from "./body-cap";
+import { edgeSafe } from "./edge-status";
 
 export class HttpError extends Error {
   /** `extra` is merged into the JSON body, e.g. { feature: "posts" } so the client knows which upgrade to offer. */
@@ -144,7 +145,7 @@ export function route<C = { params: Record<string, string> }>(
   handler: Handler<C>,
   opts: { auth?: boolean; limit?: [number, number]; /** R1520: body cap in bytes (default 4 MB); Infinity for a route that streams and caps its own. */ maxBody?: number } = {},
 ) {
-  return async (raw: NextRequest, next: NextCtx<C>) => {
+  const handle = async (raw: NextRequest, next: NextCtx<C>): Promise<Response> => {
     const ctx = await unwrapCtx<C>(next);
     let req = raw;
     let over = () => false;
@@ -201,5 +202,12 @@ export function route<C = { params: Record<string, string> }>(
       console.error("[route]", `${req.method} ${req.nextUrl.pathname}`, e); // R1460: the path is the row's page in Admin, Errors
       return json({ error: "Something got in the way.", code: "INTERNAL" }, { status: 500 });
     }
+  };
+  // R1537: a 502 or 504 goes out as a 500 so Cloudflare lets its reason through (lib/edge-status.ts). The Android
+  // app doesn't read X-Outlly-Status yet and its caption translation treats 502 as "try the next part", so it keeps
+  // the status it gets today.
+  return async (raw: NextRequest, next: NextCtx<C>) => {
+    const res = await handle(raw, next);
+    return nativeClient(raw) ? res : edgeSafe(res);
   };
 }

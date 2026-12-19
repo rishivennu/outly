@@ -34,12 +34,14 @@ export function GuaranteeCard({ g }: { g: GuaranteeView }) {
   const refund = async () => {
     setBusy(true);
     try {
-      const r = await api<{ done: "refunded" | "queued"; ticket?: string }>("/api/billing/refund", { method: "POST", json: { reason, confirm: true } });
+      const r = await api<{ done: "refunded" | "queued"; ticket?: string; why?: "upi" | "gateway" }>("/api/billing/refund", { method: "POST", json: { reason, confirm: true } });
       setOpen(false);
       toast(
         r.done === "refunded"
           ? `Refund of ${amount} on its way. Banks take 5 to 10 working days to show it. The receipt is in your inbox.`
-          : `Refund requested (ticket ${r.ticket}). UPI refunds are sent by hand, usually within 2 working days.`,
+          : r.why === "gateway"
+            ? `Refund requested (ticket ${r.ticket}). It couldn't be sent automatically just now, so a person will send it. You'll get an email when it's on its way.`
+            : `Refund requested (ticket ${r.ticket}). UPI refunds are sent by hand, usually within 2 working days.`,
         "ok",
       );
       router.refresh();

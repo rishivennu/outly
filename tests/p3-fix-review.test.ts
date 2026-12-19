@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bu
 import { NextRequest } from "next/server";
 import * as realAuth from "../lib/auth";
 import { env } from "../lib/env";
+import { realStatus } from "../lib/edge-status";
 import { keepEnglish } from "../lib/captions/timing";
 import { translateWindows, TRANSLATE_WINDOW, CONTEXT } from "../lib/captions/translate-core";
 import { acceptProposal } from "../components/create/deck-logic";
@@ -281,7 +282,7 @@ describe("12 translation windows and refunds", () => {
     stub();
     // Its own address: the route's 10 a minute limit is per IP, and other files call it from "local" too.
     const r = await translateRoute.POST(new NextRequest("http://localhost/api/ai/translate-captions", { method: "POST", body: JSON.stringify({ cues: [{ start: 0, end: 1, text: "నమస్కారం" }], from: "te", to: "en" }), headers: { ...headers(), "x-forwarded-for": "10.9.8.7" } }), { params: {} } as never);
-    expect(r.status).toBe(502);
+    expect(realStatus(r)).toBe(502); // R1537: sent as 500 + X-Outlly-Status so Cloudflare keeps the reason
     expect(sent).toBeGreaterThan(0);
     expect(await used(u.id)).toBe(0);
   });

@@ -22,7 +22,8 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   const rl = rateLimit(`dodo-invoice:${admin?.id ?? user?.id}`, 20, 60_000);
   if (!rl.ok) return new Response("Too many downloads. Try again in a minute.", { status: 429, headers: { "retry-after": String(rl.retryAfter ?? 60) } });
   const pdf = await dodo.invoicePdf(await getConfig("payments"), p.gatewayPaymentId).catch((e) => (console.error("[dodo invoice]", (e as Error).message), undefined));
-  if (pdf === undefined) return new Response("Dodo Payments didn't answer. Try again in a minute, or use the invoice Dodo emailed you.", { status: 502 });
+  // R1537: 503, not 502: Cloudflare replaces a 502 with its own page and this sentence would never show.
+  if (pdf === undefined) return new Response("Dodo Payments didn't answer. Try again in a minute, or use the invoice Dodo emailed you.", { status: 503, headers: { "retry-after": "60" } });
   if (!pdf) return new Response("Dodo Payments hasn't made the invoice yet. Try again in a few minutes.", { status: 404 });
   return new Response(new Uint8Array(pdf), {
     headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="dodo-invoice-${p.gatewayPaymentId}.pdf"`, "cache-control": "private, no-store" },

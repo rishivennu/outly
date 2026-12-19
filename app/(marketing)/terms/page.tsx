@@ -19,7 +19,7 @@ export default function TermsPage() {
       <Shell>
         <PageHead
           title="Terms"
-          updated="30 October 2026"
+          updated="19 December 2026"
           lead="Short and specific. By creating an account or using Outlly, you agree to these terms and to our Privacy page."
         />
 
@@ -80,14 +80,14 @@ export default function TermsPage() {
             publish. You are responsible for what you post, whoever or whatever wrote the first draft.
           </p>
 
-          <h2>Plans and billing</h2>
+          <h2 id="billing" className="scroll-mt-28">Plans and billing</h2>
           <ul>
             <li>Outlly has a Free plan and paid plans. Each plan’s price, posts per month, total storage, AI features and team seats are shown in Billing before you pay, with taxes where they apply. Prices are in the currency of the country you are in.</li>
             <li>Storage is the total size of everything your account keeps, on every device. If you move to a plan with less storage, your files stay, but new uploads pause until you are under the new allowance.</li>
-            <li>Each payment covers one month or one year, as shown next to the button before you pay. Plans do not renew automatically and we never charge you again without a new payment from you. When the period ends, you can pay for another one or your account moves to Free. Payments are taken by Stripe, Razorpay, PayPal or UPI, under their terms.</li>
+            <li>Each payment covers one month or one year, as shown next to the button before you pay. Plans do not renew automatically and we never charge you again without a new payment from you. When the period ends, you can pay for another one or your account moves to Free. Payments are taken by Dodo Payments, Stripe, Razorpay, PayPal or UPI, under their terms. When you pay through Dodo Payments, Dodo is the merchant of record for that payment: it takes the payment, handles the sales tax and issues the tax invoice.</li>
             <li>You can cancel any time in Billing. You keep your plan until the end of the period you paid for, then your account moves to Free. You can resume before that date.</li>
             <li>If we change a plan’s price, the price you pay now stays the same until your current period ends, and we tell you before the new price applies.</li>
-            <li>30-day money-back guarantee: your account’s first payment can be refunded in full within 30 days of paying, using Refund my payment in Billing. No reason is needed. It covers one payment per account, and only while that first payment is your only one (renewing or switching plans first ends it). Refunding ends the paid plan straight away and your account moves to Free; your posts and media stay. Card, PayPal and Razorpay refunds go back to the original payment method at once (banks take 5 to 10 working days to show them). UPI payments are refunded by hand to the same UPI account, usually within 2 working days.</li>
+            <li id="refunds" className="scroll-mt-28">30-day money-back guarantee: your account’s first payment can be refunded in full within 30 days of paying, using Refund my payment in Billing. No reason is needed. It covers one payment per account, and only while that first payment is your only one (renewing or switching plans first ends it). Refunding ends the paid plan straight away and your account moves to Free; your posts and media stay. Card, PayPal, Razorpay and Dodo Payments refunds (UPI paid through Dodo included) go back to the original payment method at once (banks take 5 to 10 working days to show them). Direct UPI payments are refunded by hand to the same UPI account, usually within 2 working days. If a refund can’t be sent automatically, a person sends it and we email you when it is on its way.</li>
             <li>Outside the guarantee, if you were charged by mistake or something did not work, ask from the Pip chat. A person reviews every request, and refunds go back to the original payment method.</li>
             <li>Refer and Earn: when a friend signs up through your referral link and makes their first payment for Creator, Studio or Pro, you get one month of Creator free, once their payment is confirmed and their email address is verified. If you are on a paid plan, the month starts when your current paid period ends. Each friend who pays earns one month; one reward per friend and per inbox, and signing up yourself through your own link does not count.</li>
             <li>Referral rewards and plans given by Outlly have no cash value. A referral month is withdrawn if the payment that earned it is refunded or charged back, or if the link is abused.</li>

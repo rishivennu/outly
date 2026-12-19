@@ -2,6 +2,7 @@
 
 import { VIEW_AS_WORDS } from "@/lib/view-as-words";
 import { SHELL_HEADER, runningInstalled } from "@/lib/analytics/shell";
+import { realStatus } from "@/lib/edge-status";
 
 export class ApiError extends Error {
   /** `data` = the whole error body, for routes that send more than a message (e.g. the post's new state). */
@@ -125,7 +126,7 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown;
   }
   if (!res.ok) {
     if (upsell) planLimit(res.status, data);
-    throw new ApiError(res.status, data.error ?? "Something got in the way.", data.code, data);
+    throw new ApiError(realStatus(res), data.error ?? "Something got in the way.", data.code, data);
   }
   return data as T;
 }
@@ -154,7 +155,7 @@ export async function streamApi<T>(url: string, json: unknown, onEvent: (ev: { t
       if (res.status === 401 && typeof window !== "undefined") window.location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
       if (!res.ok) {
         planLimit(res.status, data);
-        throw new ApiError(res.status, data.error ?? "Something got in the way.", data.code, data);
+        throw new ApiError(realStatus(res), data.error ?? "Something got in the way.", data.code, data);
       }
       return data as T;
     }
@@ -208,7 +209,7 @@ export function uploadWithProgress<T>(url: string, file: File, onProgress: (p: n
       if (xhr.status >= 200 && xhr.status < 300) resolve(data as T);
       else {
         planLimit(xhr.status, data);
-        reject(new ApiError(xhr.status, data.error ?? "Something got in the way.", data.code));
+        reject(new ApiError(realStatus({ status: xhr.status, headers: { get: (n) => xhr.getResponseHeader(n) } }), data.error ?? "Something got in the way.", data.code));
       }
     };
     xhr.onerror = () => reject(new ApiError(0, "We lost the connection. Let's try again."));

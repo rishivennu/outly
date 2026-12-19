@@ -493,7 +493,8 @@ export const dodo = {
   /** Full refund of a Dodo payment. Dodo, as merchant of record, sends the buyer the refund document. */
   async refund(cfg: PaymentConfig, paymentId: string, reason: string) {
     const r = await dd(cfg, "/refunds", { method: "POST", body: { payment_id: paymentId, ...(reason ? { reason: reason.slice(0, 500) } : {}) } });
-    if (!r.ok) throw new Error(ddError(r.j, r.status));
+    // R1537: Dodo's code rides along, so refundPayment can tell "nothing to pay it from yet" apart.
+    if (!r.ok) throw Object.assign(new Error(ddError(r.j, r.status)), { code: typeof r.j?.code === "string" ? r.j.code : undefined });
     if (!r.j?.refund_id) throw new Error("Dodo returned no refund id.");
     return String(r.j.refund_id);
   },

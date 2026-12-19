@@ -171,7 +171,7 @@ export default function PrivacyPage() {
             <li><strong>Cloudflare (R2):</strong> may store your uploaded videos and thumbnails instead of, or as a copy of, Supabase storage.</li>
             <li><strong>Upstash:</strong> when enabled, shared rate-limit counters that stop abuse. They are keyed by a scrambled form of your IP address, never the address itself, and expire within minutes.</li>
             <li><strong>Resend:</strong> sends account, publishing, invoice and support emails.</li>
-            <li><strong>Stripe, Razorpay or PayPal:</strong> takes payments, depending on which you choose at checkout.</li>
+            <li><strong>Dodo Payments, Stripe, Razorpay or PayPal:</strong> takes payments, depending on which one checkout uses. Dodo Payments is the merchant of record for the payments it takes, so it also issues their tax invoice.</li>
             <li><strong>YOUPI (UPI payments):</strong> a payment gateway we run on our own server. It confirms a UPI payment by matching it with our bank&rsquo;s payment alert, so it sees the amount, time, UPI reference and any payer name or UPI ID the alert shows.</li>
             <li><strong>NVIDIA (NIM API):</strong> the AI writing features above (captions, hooks, titles, hashtags, clip highlights, reply suggestions, insights and Pip). Based in the US.</li>
             <li><strong>Groq:</strong> turns the sound of your video into caption text. Based in the US.</li>

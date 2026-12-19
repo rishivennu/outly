@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import * as realAuth from "../lib/auth";
 import { env } from "../lib/env";
+import { realStatus } from "../lib/edge-status";
 
 const jar: Map<string, { value: string; opts: Record<string, unknown> }> = ((globalThis as { __testCookieJar?: Map<string, { value: string; opts: Record<string, unknown> }> }).__testCookieJar ??= new Map());
 const cookieApi = {
@@ -142,7 +143,7 @@ describe("p3 translate-captions route", () => {
     answer = () => null;
     stub();
     const r = await translate({ cues: te, from: "te", to: "en" });
-    expect(r.status).toBe(502);
+    expect(realStatus(r)).toBe(502); // R1537: sent as 500 + X-Outlly-Status so Cloudflare keeps the reason
   });
   test("no Gemini key: 503 NO_AI and no charge", async () => {
     const u = await who();
@@ -215,7 +216,7 @@ describe("p3 transcribe charges once per run", () => {
     answer = () => ({ language: "en", words: Array.from({ length: 12 }, (_, i) => ({ w: `w${i}`, s: 0, e: 0 })) });
     stub();
     const r = await chunk("offset=0&duration=1&ref=g.mp4:10&run=run-ffffffff&chunk=0");
-    expect(r.status).toBe(502);
+    expect(realStatus(r)).toBe(502); // R1537: sent as 500 + X-Outlly-Status
     expect((await r.json()).code).toBe("BAD_TIMING");
     expect(sent.map((s) => s.url.match(/models\/([^:]+)/)?.[1])).toEqual(["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.1-flash-lite"]);
   });
