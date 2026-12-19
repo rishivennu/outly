@@ -666,9 +666,9 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
       description={trendNote}
       actions={
         /* 1140: the same window, a different measure. Nothing is refetched, so switching is instant. */
-        <div role="radiogroup" aria-label="Chart metric" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1 hairline">
+        <div role="radiogroup" aria-label="Chart metric" className="gseg flex max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline scrollbar-none">
           {CHART_METRICS.map((m) => (
-            <button key={m.k} type="button" role="radio" aria-checked={metric === m.k} onClick={() => setMetric(m.k)} className={cn("relative h-9 touch:h-11 rounded-full px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", metric === m.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <button key={m.k} type="button" role="radio" aria-checked={metric === m.k} onClick={() => setMetric(m.k)} className={cn("relative h-9 shrink-0 whitespace-nowrap touch:h-11 rounded-full px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", metric === m.k ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {metric === m.k && <motion.span layoutId="chart-metric" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
               <span className="relative">{m.label}</span>
             </button>

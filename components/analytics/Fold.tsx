@@ -152,8 +152,11 @@ export function FoldCard({ id, title, description, actions, notice, footnote, ch
   const did = description ? `${f.bodyId}-d` : undefined;
   return (
     <section id={anchor} aria-labelledby={tid} data-fold={id} data-empty={empty ? "" : undefined} className={cn("glass flex min-w-0 flex-col rounded-[24px] p-5 sm:p-6", anchor && "scroll-mt-24", !f.open && "self-start", className)} style={style}>
-      <div className="group relative flex min-h-11 items-start gap-3">
-        <div className="min-w-0 flex-1">
+      {/* R1528: the header wraps. The title keeps at least 14rem, so on a phone a pill switch drops to its own row under
+          the title instead of squeezing the title into a one-word column. The chevron is pinned top right (pr-9 keeps
+          its room), so it stays beside the title whichever row the switch is on. */}
+      <div className={cn("group relative flex min-h-11 flex-wrap items-start gap-3", !empty && "pr-9")}>
+        <div className="min-w-0 flex-[1_1_14rem]">
           {empty ? (
             <H id={tid} className="text-base font-semibold leading-snug sm:text-lg">
               {title}
@@ -169,8 +172,8 @@ export function FoldCard({ id, title, description, actions, notice, footnote, ch
             </p>
           )}
         </div>
-        {actions && f.open && <div className="relative z-[1] flex min-w-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
-        {!empty && <FoldChevron open={f.open} className="-mr-1.5 -mt-0.5" />}
+        {actions && f.open && <div className="relative z-[1] flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">{actions}</div>}
+        {!empty && <FoldChevron open={f.open} className="absolute -right-1.5 -top-0.5" />}
       </div>
       {notice}
       {empty ? (
