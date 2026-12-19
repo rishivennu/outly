@@ -209,6 +209,39 @@ export async function takenTimes(user: U, now: Date, exclude?: string | null): P
   return timesIn(db, await takenWhere(user, now, exclude));
 }
 
+/** R1534: how far ahead Launch's picker shows booked posts (its day strip is three weeks), and how many at most. */
+export const BOOKED_DAYS = 22;
+export const BOOKED_CAP = 200;
+
+export type BookedPost = { id: string; at: string; title: string; status: string; platforms: string[] };
+
+/**
+ * R1534: what already goes out from now on, for Launch's picker, so a creator sees the busy days before picking one.
+ * The same posts that hold their time for the queue (holdsTime), the same scope and profile pick as the calendar, and
+ * never the post being booked. Only what the picker shows: the time, a short title and the platforms.
+ */
+export async function bookedPosts(user: U, now = new Date(), exclude?: string | null): Promise<BookedPost[]> {
+  const { where } = await postFilter(user);
+  const rows = await db.post.findMany({
+    where: {
+      AND: [
+        { userId: user.id, archivedAt: null, scheduledAt: { gte: now, lt: new Date(now.getTime() + BOOKED_DAYS * 86_400_000) } },
+        holdsTime(now),
+        where,
+        exclude ? { id: { not: exclude } } : {},
+      ],
+    },
+    select: { id: true, title: true, hook: true, status: true, scheduledAt: true, targets: { select: { platform: true } } },
+    orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
+    take: BOOKED_CAP,
+  });
+  return rows.flatMap((r) =>
+    r.scheduledAt
+      ? [{ id: r.id, at: r.scheduledAt.toISOString(), title: (r.title || r.hook?.split("\n")[0] || "").trim().slice(0, 80) || "Untitled post", status: r.status, platforms: [...new Set(r.targets.map((t) => t.platform))] }]
+      : [],
+  );
+}
+
 async function takenWhere(user: U, now: Date, exclude?: string | null): Promise<Prisma.PostWhereInput> {
   const { where } = await postFilter(user);
   return {

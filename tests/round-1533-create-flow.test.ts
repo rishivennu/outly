@@ -42,11 +42,12 @@ describe("R1533 Step 3: accounts that need a reconnect", () => {
     expect(accountName(acct("rishi", "instagram"))).toBe("@rishi");
     expect(accountName({ platform: "youtube", username: null, displayName: "Biz With Rishi" })).toBe("Biz With Rishi");
   });
-  test("the notice says how many, with a Reconnect button each, and nothing when all is well", () => {
+  test("the notice names each account, with a Reconnect button each, and nothing when all is well", () => {
     const html = renderToStaticMarkup(createElement(ReconnectNotice, { list: reconnectList([acct("a", "instagram", { needsReauth: true })], LIVE, ["instagram"]), online: true, onConnect: () => {} }));
     expect(html).toContain('data-testid="deck-reconnect"');
-    expect(html).toContain("One account needs you to reconnect it");
-    expect(html).toContain("This post can&#x27;t go there until you do.");
+    // R1534: one slim line per account (round-1534 test has the detail).
+    expect(html).toContain('aria-label="An account to reconnect"');
+    expect(html).toContain("needs reconnecting");
     expect(html).toContain("Reconnect");
     expect(html.match(/data-testid="deck-reconnect-row"/g)).toHaveLength(1);
     expect(renderToStaticMarkup(createElement(ReconnectNotice, { list: [], online: true, onConnect: () => {} }))).toBe("");

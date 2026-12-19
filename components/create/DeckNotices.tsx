@@ -1,5 +1,5 @@
 "use client";
-import { Check, History, Link2, Unplug } from "lucide-react";
+import { Check, History, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { AccountAvatar } from "@/components/settings/AccountAvatar";
@@ -62,40 +62,28 @@ export function samePlan(a: AccountPlan, b: AccountPlan): boolean {
   return ka.every((pl) => [...a[pl]!].sort().join() === [...b[pl]!].sort().join());
 }
 
-/** R1533: accounts that need a reconnect, said at the top of Everywhere with a Reconnect button each. */
+/**
+ * R1533: accounts that need a reconnect, said at the top of Everywhere with a Reconnect button each.
+ * R1534: one slim line per account (the founder asked for less room): who, where, and the button. The full reason
+ * stays for screen readers and as the line's title.
+ */
 export function ReconnectNotice({ list, online, onConnect }: { list: readonly FixAccount[]; online: boolean; onConnect: (p: Platform) => void }) {
   if (!list.length) return null;
-  const n = list.length;
-  const onPost = list.filter((a) => a.on).length;
   return (
-    <section aria-labelledby="deck-fix-h" data-testid="deck-reconnect" className="glass bento-card shadow-[inset_0_0_0_1.5px_hsl(var(--warning)/0.45)]">
-      <div className="flex items-start gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-warning/15 text-warning-ink" aria-hidden="true">
-          <Unplug className="h-5 w-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h3 id="deck-fix-h" className="bento-title">
-            {n === 1 ? "One account needs you to reconnect it" : `${n} accounts need you to reconnect them`}
-          </h3>
-          <p className="mt-0.5 text-pretty text-[13px] leading-snug text-muted-foreground">
-            {onPost > 0 ? "This post can't go there until you do." : "Outlly can't post there until you do."} It takes a few seconds, and your draft stays as it is.
-          </p>
-        </div>
-      </div>
-      <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2">
+    <section aria-label={list.length === 1 ? "An account to reconnect" : `${list.length} accounts to reconnect`} data-testid="deck-reconnect" className="glass rounded-2xl px-3 py-1 shadow-[inset_0_0_0_1px_hsl(var(--warning)/0.4)]">
+      <ul className="divide-y divide-border/50">
         {list.map((a) => {
           const site = PLATFORM_META[a.platform].name;
           return (
-            <li key={a.id} data-testid="deck-reconnect-row" data-platform={a.platform} className="flex min-w-0 items-center gap-3 rounded-2xl bg-secondary/30 py-2 pl-3 pr-2 hairline">
-              <PlatformOrb platform={a.platform} size={32} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">
-                  {a.name}
-                  {a.name !== site && <span className="font-normal text-muted-foreground"> · {site}</span>}
-                </span>
-                <span className="block text-[13px] leading-snug text-warning-ink">{a.reason}</span>
-              </span>
-              <Button size="sm" variant="primary" className="min-h-11 shrink-0 rounded-full px-3.5" onClick={() => onConnect(a.platform)} disabled={!online} title={online ? undefined : "Reconnecting needs a connection."}>
+            <li key={a.id} data-testid="deck-reconnect-row" data-platform={a.platform} className="flex min-w-0 items-center gap-2.5 py-1">
+              <PlatformOrb platform={a.platform} size={20} />
+              <p className="min-w-0 flex-1 truncate text-[13px]" title={a.reason}>
+                <span className="font-semibold">{a.name}</span>
+                {a.name !== site && <span className="text-muted-foreground"> on {site}</span>}
+                <span className="text-warning-ink"> needs reconnecting</span>
+                <span className="sr-only">. {a.reason}</span>
+              </p>
+              <Button size="sm" variant="subtle" className="h-9 shrink-0 rounded-full px-3 touch:h-11" onClick={() => onConnect(a.platform)} disabled={!online} title={online ? undefined : "Reconnecting needs a connection."}>
                 <Link2 className="h-4 w-4" aria-hidden="true" /> Reconnect <span className="sr-only">{a.name} on {site}</span>
               </Button>
             </li>

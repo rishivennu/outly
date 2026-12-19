@@ -18,6 +18,8 @@ import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/client/api";
 import { MIN_SAMPLES, type BestTimes } from "@/lib/schedule/best-time";
+import { bookedByDay, busyDaysLine, sameDayLine, type Booked } from "@/lib/schedule/booked";
+import { dayKey } from "@/lib/client/tz";
 import type { AccountView, Draft, PostView } from "./types";
 import { calendarHref } from "@/lib/client/post-words";
 import { composedCopy } from "@/lib/client/checks";
@@ -230,6 +232,23 @@ export function LaunchPanel(p: Props) {
       live = false;
     };
   }, [key]);
+
+  // R1534: what already goes out in the next three weeks, read when Schedule for later is on and each time the
+  // picker opens, so the busy days are said before a time is picked. A read that fails says nothing.
+  const [booked, setBooked] = useState<Booked[] | null>(null);
+  useEffect(() => {
+    if (p.mode !== "schedule") return;
+    let live = true;
+    api<{ posts: Booked[] }>(`/api/queue/booked${p.postId ? `?exclude=${encodeURIComponent(p.postId)}` : ""}`)
+      .then((r) => live && setBooked(Array.isArray(r.posts) ? r.posts : []))
+      .catch(() => live && setBooked((b) => b));
+    return () => {
+      live = false;
+    };
+  }, [p.mode, p.postId, picking]);
+  const byDay = bookedByDay(booked ?? [], p.tz);
+  const sameDay = booked ? sameDayLine(byDay, p.when, p.tz) : null;
+  const busyDays = booked ? busyDaysLine(byDay, dayKey(new Date(), p.tz), p.tz) : null;
 
   // A time is checked as it is picked: in the future first, then the server's dry run (clashes, platform limits).
   // A check that can't be reached says nothing: the launch route enforces the same rules when the post is booked.
@@ -518,6 +537,19 @@ export function LaunchPanel(p: Props) {
                   <span className="text-sm font-medium text-muted-foreground">Change</span>
                 </button>
 
+                {booked && (
+                  <div data-testid="launch-booked" className="space-y-1 px-1 text-[13px] leading-snug">
+                    {sameDay && (
+                      <p data-testid="launch-day-booked" className="flex items-start gap-2 text-foreground/90">
+                        <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" /> {sameDay}
+                      </p>
+                    )}
+                    <p data-testid="launch-busy-days" className="text-pretty text-muted-foreground">
+                      {busyDays ?? "Nothing else is booked in the next 3 weeks."}
+                    </p>
+                  </div>
+                )}
+
                 <NextSlotButton onPick={p.onQueuePick ?? p.onWhen} value={p.when} exclude={p.postId} />
 
                 {deviceTz && deviceTz !== p.tz && tzShort(deviceTz) !== tzShort(p.tz) && (
@@ -737,8 +769,8 @@ export function LaunchPanel(p: Props) {
         {p.forecast}
       </div>
 
-      <Sheet open={picking} onOpenChange={setPicking} title="When should this go live?" description={`Times are in ${tzShort(p.tz)}.${peaks.length ? " Dots mark your best times to post." : ""}`} side="center">
-        <DateTimePicker value={p.when} onChange={p.onWhen} tz={p.tz} peakHours={peaks} />
+      <Sheet open={picking} onOpenChange={setPicking} title="When should this go live?" description={`Times are in ${tzShort(p.tz)}.${peaks.length ? " Blue dots mark your best times to post." : ""}`} side="center">
+        <DateTimePicker value={p.when} onChange={p.onWhen} tz={p.tz} peakHours={peaks} booked={booked ?? undefined} />
         <Button variant="primary" size="lg" className="mt-6 w-full" onClick={() => setPicking(false)}>
           That works
         </Button>

@@ -6,7 +6,10 @@ import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { addDaysKey, dayKey, fromTzParts, partsInTz } from "@/lib/client/tz";
 import { tzShort } from "@/components/shell/UserContext";
+import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { T } from "@/lib/motion/tokens";
+import { PLATFORM_META, type Platform } from "@/lib/domain";
+import { bookedByDay, bookedTime, nearSlot, platformsText, type Booked } from "@/lib/schedule/booked";
 
 interface Props {
   value: Date;
@@ -14,6 +17,8 @@ interface Props {
   tz: string;
   /** Hours (0-23) where this creator's audience is most active. */
   peakHours?: number[];
+  /** R1534: posts already going out (not this one). Busy days get a dot, the picked day lists them. Unset = not loaded. */
+  booked?: readonly Booked[];
 }
 
 const SLOTS = Array.from({ length: 48 }, (_, i) => ({ h: Math.floor(i / 2), m: (i % 2) * 30 }));
@@ -64,7 +69,7 @@ function StripArrows({ edge, go, what }: { edge: { prev: boolean; next: boolean 
   );
 }
 
-export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
+export function DateTimePicker({ value, onChange, tz, peakHours = [], booked }: Props) {
   const now = new Date();
   const todayKey = dayKey(now, tz);
   const v = partsInTz(value, tz);
@@ -82,6 +87,12 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
       }),
     [todayKey, tz],
   );
+
+  // R1534: what already goes out, by day in the creator's zone.
+  const byDay = useMemo(() => bookedByDay(booked ?? [], tz), [booked, tz]);
+  const anyBusy = days.some((d) => byDay.has(d.key));
+  const onDay = byDay.get(vKey) ?? [];
+  const dayName = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "short", day: "numeric" }).format(value);
 
   const set = (key: string, h: number, m: number) => {
     const [y, mo, d] = key.split("-").map(Number);
@@ -145,17 +156,25 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
       <div>
         <div className="mb-2 flex items-center justify-between gap-3">
           <p className="text-[13px] font-medium text-muted-foreground" id="dtp-day">Day</p>
-          <StripArrows edge={dayStrip.edge} go={dayStrip.go} what="dates" />
+          <div className="flex items-center gap-3">
+            {anyBusy && (
+              <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" /> already has a post
+              </p>
+            )}
+            <StripArrows edge={dayStrip.edge} go={dayStrip.go} what="dates" />
+          </div>
         </div>
         <div ref={dayStrip.ref} className="scrollbar-none -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1" role="group" aria-labelledby="dtp-day">
           {days.map((d, i) => {
             const on = d.key === vKey;
+            const n = byDay.get(d.key)?.length ?? 0;
             return (
               <button
                 key={d.key}
                 type="button"
                 aria-pressed={on}
-                aria-label={`${d.wd} ${d.mon} ${d.d}`}
+                aria-label={`${d.wd} ${d.mon} ${d.d}${n ? `, ${n} ${n === 1 ? "post" : "posts"} already scheduled` : ""}`}
                 onClick={() => {
                   const h = v.h, m = v.min;
                   set(d.key, h, m);
@@ -166,10 +185,44 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
                 {on && <motion.span layoutId="dtp-day-pill" className="lime-bg absolute inset-0 rounded-[22px] shadow-[inset_0_1px_0_hsl(0_0%_100%/0.45),0_8px_20px_-10px_hsl(var(--lime)/0.8)]" transition={T.glide} />}
                 <span className="relative text-xs font-medium uppercase tracking-wider opacity-70">{i === 0 ? "Today" : d.wd}</span>
                 <span className="relative text-xl font-semibold tabular">{d.d}</span>
+                {booked && (
+                  <span className="relative mt-1 flex h-1.5 items-center gap-0.5" aria-hidden="true">
+                    {Array.from({ length: Math.min(3, n) }, (_, k) => (
+                      <span key={k} className={cn("h-1.5 w-1.5 rounded-full", on ? "bg-[hsl(var(--lime-foreground))]" : "bg-warning")} />
+                    ))}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
+        {booked && (
+          <div data-testid="dtp-booked" className="mt-2.5 rounded-2xl bg-secondary/40 px-3 py-2.5 hairline" aria-live="polite">
+            {onDay.length ? (
+              <>
+                <p className="text-[13px] font-medium">Already going out on {dayName}</p>
+                <ul className="mt-1.5 space-y-1">
+                  {onDay.slice(0, 4).map((b) => (
+                    <li key={b.id} data-testid="dtp-booked-row" className="flex min-w-0 items-center gap-2 text-[13px]">
+                      <span className="w-[4.5rem] shrink-0 tabular-nums text-muted-foreground">{bookedTime(b, tz)}</span>
+                      <span className="flex shrink-0 items-center -space-x-1" aria-hidden="true">
+                        {b.platforms.filter((pl): pl is Platform => pl in PLATFORM_META).slice(0, 4).map((pl) => (
+                          <PlatformOrb key={pl} platform={pl} size={16} />
+                        ))}
+                      </span>
+                      <span className="min-w-0 truncate">{b.title}</span>
+                      <span className="sr-only">, on {platformsText(b.platforms)}</span>
+                      {b.status === "draft" && <span className="shrink-0 text-muted-foreground">waiting for approval</span>}
+                    </li>
+                  ))}
+                </ul>
+                {onDay.length > 4 && <p className="mt-1 text-[12px] text-muted-foreground">and {onDay.length - 4} more</p>}
+              </>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">Nothing else goes out on {dayName}.</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div>
@@ -185,11 +238,15 @@ export function DateTimePicker({ value, onChange, tz, peakHours = [] }: Props) {
             const on = v.h === s.h && v.min === s.m;
             const past = isPast(vKey, s.h, s.m);
             const peak = peakHours.includes(s.h);
+            const [sy, sm, sd] = vKey.split("-").map(Number);
+            const taken = nearSlot(onDay, fromTzParts(sy, sm, sd, s.h, s.m, tz)).length > 0;
             return (
               <button key={`${s.h}:${s.m}`} type="button" disabled={past} aria-pressed={on} onClick={() => set(vKey, s.h, s.m)} className={cn("gchip relative h-11 shrink-0 snap-start rounded-full px-4 text-[13px] font-medium tabular transition", on ? "lime-bg font-semibold shadow-[inset_0_1px_0_hsl(0_0%_100%/0.45),0_6px_16px_-8px_hsl(var(--lime)/0.75)]" : "bg-secondary/70 hover:bg-secondary hairline", past && "opacity-30")}>
                 {peak && !on && <span className="absolute right-2 top-1.5 h-1.5 w-1.5 rounded-full bg-cyan" aria-hidden="true" />}
+                {taken && !on && <span className="absolute left-2 top-1.5 h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />}
                 {label(s.h, s.m)}
                 {peak && <span className="sr-only"> (best time to post)</span>}
+                {taken && <span className="sr-only"> (another post goes out then)</span>}
               </button>
             );
           })}
