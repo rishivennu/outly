@@ -50,7 +50,7 @@ type Source =
   | { kind: "m"; id: string; card: VaultItem; files: Media[]; postId: null; liveOn: string[]; ext: null; media: Media };
 
 const notFound = () => new HttpError(404, "We couldn't find that item.", "NOT_FOUND");
-const usable = (m: Media | null | undefined): m is Media => !!m && !m.deletedAt && m.status !== "failed" && m.status !== "uploading";
+const usable = (m: Media | null | undefined): m is Media => !!m && !m.deletedAt && !m.originalGoneAt && m.status !== "failed" && m.status !== "uploading";
 
 /** The saved originals of an imported post, in the post's order, that are still in Outlly. */
 async function savedFiles(userId: string, ext: Pick<ExternalPost, "savedMediaId" | "savedFiles">): Promise<Media[]> {

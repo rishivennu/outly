@@ -9,11 +9,12 @@ import { api, ApiError } from "@/lib/client/api";
 import { QuotaCard, type QuotaView } from "@/components/billing/QuotaCard";
 import { fmtBytes, fmtDay } from "@/lib/storage/quota-core";
 import type { SnoozeDays } from "@/lib/storage/notice-core";
+import { POSTED_KEEP_DAYS } from "@/lib/storage/posted-core";
 import { cn } from "@/lib/utils";
 
-type FileRow = { id: string; name: string; kind: "video" | "image"; bytes: number; uploadedAt: string; status: "active" | "trash"; deletedAt: string | null; purgeAt: string | null; usedBy: { id: string; title: string; status: string; href: string }[]; freesBytes: number };
+type FileRow = { id: string; name: string; kind: "video" | "image"; bytes: number; uploadedAt: string; status: "active" | "trash"; deletedAt: string | null; purgeAt: string | null; usedBy: { id: string; title: string; status: string; href: string }[]; freesBytes: number; posted?: boolean };
 type DraftRow = { id: string; title: string; updatedAt: string; createdAt: string; href: string; mediaBytes: number; ownBytes: number; files: number };
-type Listing = { usage: QuotaView; files: FileRow[]; drafts: DraftRow[]; totals: { activeBytes: number; trashBytes: number; files: number; trash: number; drafts: number }; paidStorage: boolean; reminder?: { snoozeUntil: string | null }; listedAt?: string };
+type Listing = { usage: QuotaView; files: FileRow[]; drafts: DraftRow[]; totals: { activeBytes: number; trashBytes: number; files: number; trash: number; drafts: number }; paidStorage: boolean; reminder?: { snoozeUntil: string | null }; listedAt?: string; keepOriginals?: boolean; canChangeKeep?: boolean };
 type Sort = "largest" | "oldest" | "recent" | "drafts";
 type Pending = { kind: "trash" | "purge"; file: FileRow } | { kind: "draft"; draft: DraftRow } | { kind: "purgeAll" } | null;
 type TrashResult = { done: number; failed: { id: string; name: string; error: string; retryable: boolean }[]; left: number; freedBytes: number };
@@ -114,14 +115,21 @@ export function StorageManager() {
     return run(d.id, () => api<Freed>(`/api/posts/${d.id}?media=${dropMedia ? "delete" : "keep"}`, { method: "DELETE" }), (r) => (dropMedia ? (r.pendingBytes ? "Draft deleted. Its media is still being cleared from storage, so the space frees up shortly." : paid && r.freedBytes ? `Draft and its media deleted. ${fmtBytes(r.freedBytes)} of storage freed.` : "Draft and its media deleted.") : "Draft deleted. Its media is still in your files."));
   };
 
-  const restore = (f: FileRow) => run(f.id, () => api(`/api/media/${f.id}/restore`, { method: "POST" }), () => "Kept. It is back with your files.");
+  const restore = (f: FileRow) => run(f.id, () => api(`/api/media/${f.id}/restore`, { method: "POST" }), () => (f.posted ? "Kept. This original stays with your files from now on." : "Kept. It is back with your files."));
+
+  const keepSaved = (on: boolean, restored: number) => {
+    const back = restored ? ` ${restored} video${restored === 1 ? "" : "s"} came back from Trash.` : "";
+    toast(on ? `Original videos are kept after posting.${back}` : `Original videos now move to Trash ${POSTED_KEEP_DAYS} days after their post is live everywhere.`);
+    void load(sort);
+  };
 
   const dialog = (() => {
     if (!pending) return null;
     if (pending.kind === "purgeAll") {
       const n = data?.totals.trash ?? 0;
       const bytes = data?.totals.trashBytes ?? 0;
-      return { title: `Delete ${n} file${n === 1 ? "" : "s"} in Trash for good?`, body: `${effect(paid, monthly, bytes, "purge")} This can't be undone.`.trim(), label: "Delete all for good" };
+      const posted = data?.files.some((f) => f.status === "trash" && f.posted) ? " Posted videos lose only their original; their posts and thumbnails stay." : "";
+      return { title: `Delete ${n} file${n === 1 ? "" : "s"} in Trash for good?`, body: `${effect(paid, monthly, bytes, "purge")}${posted} This can't be undone.`.trim(), label: "Delete all for good" };
     }
     if (pending.kind === "draft") {
       const d = pending.draft;
@@ -132,6 +140,8 @@ export function StorageManager() {
       };
     }
     const f = pending.file;
+    if (pending.kind === "purge" && f.posted)
+      return { title: `Delete the original of "${f.name}"?`, body: `${effect(paid, monthly, f.bytes, "purge")} The post, its captions, numbers and thumbnail stay. To post this video again you'd upload it again. This can't be undone.`.trim(), label: "Delete original" };
     return pending.kind === "trash"
       ? { title: `Move "${f.name}" to Trash?`, body: effect(paid, monthly, f.bytes, "trash"), label: "Move to Trash" }
       : { title: `Delete "${f.name}" for good?`, body: `${effect(paid, monthly, f.bytes, "purge")} This can't be undone.`.trim(), label: "Delete for good" };
@@ -159,6 +169,7 @@ export function StorageManager() {
               bytes={data.totals.trashBytes}
               paid={paid}
               purgeFrom={data.files.filter((f) => f.purgeAt).map((f) => f.purgeAt!).sort()[0] ?? null}
+              posted={data.files.filter((f) => f.status === "trash" && f.posted).length}
               snoozeUntil={data.reminder?.snoozeUntil ?? null}
               busy={busy}
               onKeep={() => void decideAll("keep")}
@@ -166,6 +177,7 @@ export function StorageManager() {
               onSnooze={(d) => void snooze(d)}
             />
           )}
+          <KeepOriginals id={`${id}-keep`} on={!!data.keepOriginals} canChange={data.canChangeKeep !== false} onSaved={keepSaved} />
           <div role="group" aria-label="Sort files" className="mt-6 flex flex-wrap gap-2">
             {SORTS.map((s) => (
               <button
@@ -231,7 +243,9 @@ export function StorageManager() {
                         </span>
                         <span className="mt-0.5 block text-[12px]">
                           {trash ? (
-                            <span className="font-medium text-[hsl(0_72%_38%)] dark:text-destructive">In Trash, deleted for good from {fmtDay(f.purgeAt!)} unless you keep it</span>
+                            <span className="font-medium text-[hsl(0_72%_38%)] dark:text-destructive">
+                              {f.posted ? `Posted video in Trash. The original goes for good from ${fmtDay(f.purgeAt!)} unless you keep it; the post and thumbnail stay` : `In Trash, deleted for good from ${fmtDay(f.purgeAt!)} unless you keep it`}
+                            </span>
                           ) : f.usedBy.length ? (
                             <>
                               Used by{" "}
@@ -254,12 +268,12 @@ export function StorageManager() {
                             <Button type="button" size="sm" variant="outline" className="min-h-11" aria-label={`Keep ${f.name}`} disabled={busy === f.id} onClick={() => restore(f)}>
                               <RotateCcw className="h-4 w-4" aria-hidden /> Keep
                             </Button>
-                            <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-label={`Delete ${f.name} for good`} disabled={busy === f.id} onClick={() => setPending({ kind: "purge", file: f })}>
-                              Delete for good
+                            <Button type="button" size="sm" variant="ghost" className="min-h-11" aria-label={f.posted ? `Delete the original of ${f.name}` : `Delete ${f.name} for good`} disabled={busy === f.id} onClick={() => setPending({ kind: "purge", file: f })}>
+                              {f.posted ? "Delete original" : "Delete for good"}
                             </Button>
                           </>
                         ) : f.usedBy.length ? (
-                          <span className="max-w-[16rem] text-[12px] text-muted-foreground">Delete the draft to remove this file.</span>
+                          <span className="max-w-[16rem] text-[12px] text-muted-foreground">{f.usedBy.every((p) => p.status === "published") ? "Kept with its published post." : "Delete the draft to remove this file."}</span>
                         ) : (
                           <Button type="button" size="sm" variant="ghost" className="min-h-11" disabled={busy === f.id} onClick={() => setPending({ kind: "trash", file: f })}>
                             <Trash2 className="h-4 w-4" aria-hidden /> Delete file
@@ -304,11 +318,49 @@ export function StorageManager() {
   );
 }
 
+/** R1536: "Keep original videos after posting". Saved on change; a failed save puts the switch back. */
+function KeepOriginals(p: { id: string; on: boolean; canChange: boolean; onSaved: (on: boolean, restored: number) => void }) {
+  const toast = useToast();
+  const [on, setOn] = useState(p.on);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setOn(p.on), [p.on]);
+  const change = async (v: boolean) => {
+    setOn(v);
+    setSaving(true);
+    try {
+      const r = await api<{ keepOriginals: boolean; restored: number }>("/api/storage/keep-originals", { method: "POST", json: { on: v } });
+      p.onSaved(r.keepOriginals, r.restored);
+    } catch (e) {
+      setOn(!v);
+      toast(e instanceof ApiError ? e.message : "That didn't save. Nothing changed.", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="mt-6 flex items-start justify-between gap-4 rounded-2xl bg-secondary/50 p-4 hairline sm:p-5">
+      <div className="min-w-0">
+        <p id={`${p.id}-l`} className="text-[15px] font-medium">Keep original videos after posting</p>
+        <p id={`${p.id}-d`} className="mt-0.5 text-[13px] text-muted-foreground">
+          {on
+            ? "Original videos stay in your files until you delete them."
+            : `Off: a video's original moves to Trash ${POSTED_KEEP_DAYS} days after its post is live everywhere. We ask before it is deleted, and the post, captions, numbers and thumbnail stay.`}
+          {!p.canChange && " Only the studio owner can change this."}
+        </p>
+      </div>
+      <label className="flex min-h-[44px] shrink-0 cursor-pointer items-center">
+        <input type="checkbox" role="switch" checked={on} disabled={saving || !p.canChange} aria-labelledby={`${p.id}-l`} aria-describedby={`${p.id}-d`} onChange={(e) => void change(e.target.checked)} className="peer sr-only" />
+        <span aria-hidden className="relative h-7 w-12 shrink-0 rounded-full bg-muted transition-colors peer-checked:bg-lime peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-disabled:opacity-60 after:absolute after:left-1 after:top-1 after:h-5 after:w-5 after:rounded-full after:bg-background after:shadow after:transition-transform after:duration-300 peer-checked:after:translate-x-5 motion-reduce:after:transition-none" />
+      </label>
+    </div>
+  );
+}
+
 /**
  * R1477: what is in Trash, what deleting it frees, and the three answers to the Trash notice: Keep all, Delete all
  * for good, or Remind me (7, 14, 21 days, or Later = 3 days).
  */
-function TrashCard(p: { id: string; files: number; bytes: number; paid: boolean; purgeFrom: string | null; snoozeUntil: string | null; busy: string | null; onKeep: () => void; onPurge: () => void; onSnooze: (d: SnoozeDays) => void }) {
+function TrashCard(p: { id: string; files: number; bytes: number; paid: boolean; purgeFrom: string | null; posted: number; snoozeUntil: string | null; busy: string | null; onKeep: () => void; onPurge: () => void; onSnooze: (d: SnoozeDays) => void }) {
   const n = `${p.files} file${p.files === 1 ? "" : "s"}`;
   const it = p.files === 1 ? "it" : "them";
   return (
@@ -317,6 +369,7 @@ function TrashCard(p: { id: string; files: number; bytes: number; paid: boolean;
       <p className="mt-1 text-sm text-muted-foreground">
         {p.paid ? `${p.files === 1 ? "It still counts" : "They still count"} toward your storage. Delete ${it} for good to free ${fmtBytes(p.bytes)}, or keep ${it}.` : `${p.files === 1 ? "It still takes" : "They still take"} up ${fmtBytes(p.bytes)}. Delete ${it} for good to free that space, or keep ${it}.`}
         {p.purgeFrom && ` If you do nothing, files are deleted for good from ${fmtDay(p.purgeFrom)}.`}
+        {p.posted > 0 && ` ${p.posted === p.files ? (p.files === 1 ? "It is a posted video" : "They are posted videos") : `${p.posted} of them are posted videos`}: only the original goes, the post and its thumbnail stay.`}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" className="min-h-11" disabled={!!p.busy} onClick={p.onKeep}>

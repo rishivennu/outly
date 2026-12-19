@@ -37,7 +37,9 @@ export async function mediaView(m: Media, opts: PreviewOpts = {}) {
   const doc = isPdfMime(m.mimeType);
   const app = doc && (opts.app ?? (await fromApp()));
   // both in parallel (and, for direct links, batched with every other view on the page)
-  const [url, thumbnailUrl] = await Promise.all([app ? "" : previewUrl(m, "file", opts), m.thumbnailKey ? previewUrl(m, "thumb", opts) : null]);
+  // R1536: a posted video whose original was removed keeps its thumbnail and has no file to play.
+  const gone = !!m.originalGoneAt;
+  const [url, thumbnailUrl] = await Promise.all([app || gone ? "" : previewUrl(m, "file", opts), m.thumbnailKey ? previewUrl(m, "thumb", opts) : null]);
   return {
     id: m.id,
     filename: m.originalFilename,
@@ -53,6 +55,8 @@ export async function mediaView(m: Media, opts: PreviewOpts = {}) {
     kind: image ? ("image" as const) : doc && !app ? ("document" as const) : ("video" as const),
     /** R1445: pages in a PDF; null for a photo or a video. */
     pages: m.pages,
+    /** R1536: the original was removed after the post went live (url is empty, the thumbnail stays). */
+    originalGone: gone,
   };
 }
 

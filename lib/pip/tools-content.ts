@@ -273,7 +273,8 @@ export async function uploads(ctx: PipCtx, a: PipArgs, range: DateRange | null, 
     period,
   );
   const status = a.status && ["uploading", "uploaded", "processing", "ready", "failed"].includes(a.status) ? a.status : null;
-  const where = { userId: ctx.ownerId, createdAt: within(range), ...(status ? { status } : {}) };
+  // R1536: a posted video whose original was removed is a row only, not an upload to list.
+  const where = { userId: ctx.ownerId, createdAt: within(range), originalGoneAt: null, ...(status ? { status } : {}) };
   const [found, all] = await Promise.all([
     db.media.count({ where }).catch(() => -1),
     fetchAll((c, take) =>

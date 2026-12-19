@@ -575,7 +575,7 @@ const MEASURING: ProductPage[] = [
       {
         heading: "Media library",
         paragraphs: [
-          "Every finished upload is stored once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file, and start a new post from it without uploading it a second time. Your source files stay downloadable, so the library also works as the record of what you made.",
+          "Every finished upload is stored once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file, and start a new post from it without uploading it a second time. Your source files stay downloadable until you delete them, and posted videos keep their originals too if you switch on Keep original videos after posting, so the library also works as the record of what you made.",
           "On plans with the shared media library, the whole team works from the same library. Each file shows who uploaded it, anyone can narrow the list to their own uploads, and a file can be filed under one workspace or left shared with all of them.",
         ],
       },

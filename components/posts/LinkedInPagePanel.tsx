@@ -72,7 +72,7 @@ export function LinkedInPagePanel({ text, media }: { text: string; media?: { url
         )}
       </section>
 
-      {media && (
+      {media?.url && (
         <section aria-label="Photo or video" className="pm-card flex flex-wrap items-center justify-between gap-3 p-4">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">LinkedIn can&rsquo;t take a photo or video through a link. Download it, then add it in the composer.</p>
           <Button asChild variant="outline" size="sm">

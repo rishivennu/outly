@@ -465,7 +465,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     () => ({ duration: media?.duration ?? localMeta?.duration ?? null, width: media?.width ?? localMeta?.width ?? null, height: media?.height ?? localMeta?.height ?? null, size: media?.size ?? fileRef.current?.size ?? null, mimeType: media?.mimeType ?? fileRef.current?.type ?? null }),
     [media, localMeta],
   );
-  const src = localUrl ?? media?.url ?? null;
+  const src = localUrl ?? (media?.url || null);
   const poster = localPoster ?? media?.thumbnailUrl ?? null;
   const hasMedia = !!(media || localUrl);
   /** 1190: over three minutes, or landscape. YouTube then gets a regular video's title and description, never #Shorts. */
@@ -1183,7 +1183,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   };
   /** The video is read only when asked for (1190), from the file in this tab or the one already uploaded. */
   const analyze = () => {
-    const url = watchUrl.current ?? localUrl ?? media?.url ?? null;
+    const url = watchUrl.current ?? localUrl ?? (media?.url || null);
     if (!url) return toast("Add your video first.", "info");
     manualWatch.current = true;
     void watchVideo(url);

@@ -244,7 +244,7 @@ export function uploadCard(m: UploadRow): VaultItem {
 
 // Case-insensitive search: Postgres needs `mode`, SQLite's LIKE already ignores ASCII case (and rejects `mode`).
 const ci = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? { mode: "insensitive" as const } : {};
-const LISTED = { deletedAt: null, status: { notIn: ["failed", "uploading"] }, NOT: { storageKey: { startsWith: "sample/" } } };
+const LISTED = { deletedAt: null, originalGoneAt: null, status: { notIn: ["failed", "uploading"] }, NOT: { storageKey: { startsWith: "sample/" } } };
 const range = (q: VaultQuery) => (q.from || q.to ? { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) } : null);
 
 /** Sums of stored increases per destination (R1485: a negative row counts as nothing). */

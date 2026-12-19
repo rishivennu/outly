@@ -25,6 +25,7 @@ import { mergeOptions, storeOptions } from "../target-options";
 import { formatTakesThread, storeThread, supportsThread } from "../thread-parts";
 import { assertDocumentsOpen, featureOn } from "../release3";
 import type { SimulationMode } from "../social/types";
+import { ORIGINAL_GONE } from "../storage/posted-core";
 
 /*
  * R1424: the composer's save, launch and unschedule, moved out of app/api/posts so the studio's routes and the public
@@ -75,6 +76,9 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
     }
     const mediaId = format === "text" ? null : body.mediaId!;
     const main = mediaId ? await ownedMedia(user.id, mediaId) : null;
+    // R1536: a video whose original was removed after it was posted is a thumbnail only; a draft can't take it.
+    const goneBefore = new Set([existing?.mediaId, ...(existing?.items ?? []).map((i) => i.mediaId)]);
+    if (main?.originalGoneAt && (!existing || existing.status === "draft" || !goneBefore.has(main.id))) throw new HttpError(409, ORIGINAL_GONE, "original_gone");
     const items =
       format === "video" || format === "text"
         ? []
@@ -86,8 +90,9 @@ export async function savePost(user: SessionUser, raw: unknown, opts: SaveOption
       if (off) throw new HttpError(400, `${PLATFORM_META[off.platform].name} needs a photo or a video. ${TEXT_WHERE}`, "FORMAT_UNSUPPORTED");
     } else if (format !== "video") {
       // R1373: and within this person's reach, the same lock as the main file (ownedMedia above).
-      const owned = await reachableMedia(user.id, await db.media.findMany({ where: { userId: user.id, id: { in: items.map((i) => i.mediaId) } }, select: { id: true, mimeType: true, workspaceKey: true, uploadedById: true } }));
+      const owned = await reachableMedia(user.id, await db.media.findMany({ where: { userId: user.id, id: { in: items.map((i) => i.mediaId) } }, select: { id: true, mimeType: true, workspaceKey: true, uploadedById: true, originalGoneAt: true } }));
       if (owned.length !== items.length) throw new HttpError(404, "We couldn't find one of those photos or videos.");
+      if (owned.some((m) => m.originalGoneAt && (!existing || existing.status === "draft" || !goneBefore.has(m.id)))) throw new HttpError(409, ORIGINAL_GONE, "original_gone");
       if (!items.length || items[0].mediaId !== body.mediaId) throw new HttpError(400, "The first slide has to be the post's main photo or video.");
       if (format === "photo" && !isImageMime(main!.mimeType)) throw new HttpError(400, "A photo post needs an image.");
       if (format === "document" && !isPdfMime(main!.mimeType)) throw new HttpError(400, "A document post needs a PDF.");

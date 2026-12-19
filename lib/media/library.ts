@@ -21,7 +21,7 @@ export type LibraryUser = { id: string; name: string; actor: { id: string; name:
 // Case-insensitive search: Postgres needs `mode`, SQLite's LIKE already ignores ASCII case (and rejects `mode`).
 const ci = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? { mode: "insensitive" as const } : {};
 /** Files worth listing: finished uploads that are not in Trash, and not the built-in sample video. */
-const LISTED = { deletedAt: null, status: { notIn: ["failed", "uploading"] }, NOT: { storageKey: { startsWith: "sample/" } } };
+const LISTED = { deletedAt: null, originalGoneAt: null, status: { notIn: ["failed", "uploading"] }, NOT: { storageKey: { startsWith: "sample/" } } };
 
 /**
  * Who is looking and what their plan allows. A team member without "Shared media library" on the owner's plan gets

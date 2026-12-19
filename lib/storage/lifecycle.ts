@@ -8,6 +8,7 @@ import { entitlements } from "../billing/entitlements";
 import { consumedBytes, cycleFor, mediaBytes, storedBytes } from "./quota";
 import { MB, TRASH_DAYS, TRASH_NOTICE_GRACE_DAYS, monthlyAllowanceMb, usesStorage } from "./quota-core";
 import { purgeDate } from "./notice-core";
+import { ORIGINAL_GONE_KEEP, REPEATING, postedCutoff, postedDue } from "./posted-core";
 
 /**
  * R1209: what happens to an uploaded file after it lands. Active, then (optionally) Trash, then deleted for good.
@@ -18,13 +19,15 @@ import { purgeDate } from "./notice-core";
  * Free monthly upload consumption is never given back by any of this: it lives in UploadLedger.
  * R1477: every delete for good leaves an AuditLog row (action media.purge), and the daily job deletes only Trash the
  * owner was told about (lib/storage/monitor.ts notifyTrashDue) at least TRASH_NOTICE_GRACE_DAYS before.
+ * R1536: a video whose posts are all live goes to Trash a week later (trashPostedOriginals), and from Trash it loses
+ * only its original: the row stays for the posts that point at it, with its thumbnail and no bytes (originalGoneAt).
  */
 const DAY = 864e5;
 
 /** When the daily job may delete this file for good (lib/storage/notice-core.ts purgeDate). */
 export const purgeAt = (deletedAt: Date, trashNoticeAt: Date | null = null, now = new Date(), snoozeUntil: Date | null = null) => purgeDate(deletedAt, trashNoticeAt, now, snoozeUntil);
 
-export type PurgeNote = "user" | "backstop" | "draft" | "rerender" | "sweeper";
+export type PurgeNote = "user" | "backstop" | "draft" | "rerender" | "sweeper" | "posted";
 type PurgedRow = { id: string; userId: string; originalFilename: string; size: number; sizeBytes?: bigint | null; storageKey: string | null; deletedAt: Date | null; trashNoticeAt?: Date | null };
 
 /** The record of a delete for good. The object key is left out (it holds ids); a failed write never stops the delete. */
@@ -118,6 +121,44 @@ async function usedBy(mediaId: string) {
   return [...all.values()];
 }
 
+/** R1536: the posts using a file, with what the posted rule reads (lib/storage/posted-core.ts). */
+const POSTED_POST = { id: true, status: true, targets: { select: { platformStatus: true, practice: true, publishedAt: true } }, recycleRules: { select: { status: true } } } as const;
+
+async function postsOf(mediaId: string) {
+  const [posts, items] = await Promise.all([
+    db.post.findMany({ where: { mediaId }, select: POSTED_POST }),
+    db.postMedia.findMany({ where: { mediaId }, select: { post: { select: POSTED_POST } } }),
+  ]);
+  return [...new Map([...posts, ...items.map((i) => i.post)].map((p) => [p.id, p])).values()];
+}
+
+/** Content Vault saves of an import keep their original, posted or not (the Library leaves them out too). */
+const savedOriginal = { kind: "save_original", status: "ok", externalPostId: { not: null } } as const;
+
+/**
+ * R1536: this file may lose its original right now: a stored video with a thumbnail, every post using it live on
+ * every destination for POSTED_KEEP_DAYS, never kept, its owner not keeping originals, and no Clipper job, Clipper
+ * clip or Content Vault save holding it.
+ */
+export async function postedNow(mediaId: string, now = new Date()) {
+  const m = await db.media.findFirst({ where: { id: mediaId, ...inClipper, vaultOriginals: { none: {} }, user: { keepOriginals: false } } });
+  if (!m) return false;
+  if (await db.contentDownload.count({ where: { mediaId, ...savedOriginal } })) return false;
+  return postedDue(m, await postsOf(mediaId), now);
+}
+
+/**
+ * R1536: the original of a posted video is out of the bucket. The row stays (posts point at it, and deleting it would
+ * delete them), in Trash and out of every list, holding no bytes. `thumbToo`: the sweeper finished a full delete of a
+ * file a post picked up meanwhile, so the thumbnail went as well and is let go here.
+ */
+async function markOriginalGone(m: { id: string; thumbnailKey: string | null }, now: Date, thumbToo = false) {
+  const r = await db.media.updateMany({ where: { id: m.id, originalGoneAt: null }, data: { originalGoneAt: now, size: 0, sizeBytes: BigInt(0), ...(thumbToo ? { thumbnailKey: null } : {}) } });
+  return r.count === 1;
+}
+
+const closeClaims = (mediaId: string, now: Date) => db.storageCleanup.updateMany({ where: { mediaId, doneAt: null }, data: { doneAt: now, lastError: null } });
+
 async function paidStorage(userId: string) {
   return usesStorage((await entitlements(userId)).quotaPolicy);
 }
@@ -148,22 +189,28 @@ export async function trashMedia(userId: string, mediaId: string, now = new Date
 export async function restoreMedia(userId: string, mediaId: string) {
   const m = await owned(userId, mediaId);
   if (!m) throw new HttpError(404, "We couldn't find that file.", "NOT_FOUND");
+  const gone = () => new HttpError(409, ORIGINAL_GONE_KEEP, "original_gone");
+  if (m.originalGoneAt) throw gone();
   if (!m.deletedAt) return { ok: true as const, status: "active" as const };
   const deleting = () => new HttpError(409, "That file is already being deleted, so it can't be restored.", "deleting");
   if (await db.storageCleanup.count({ where: { mediaId: m.id, doneAt: null } })) throw deleting();
+  // R1536: a file a post uses comes back by the owner's choice, so the posted-originals job leaves it alone from now on.
+  const keep = (await usedBy(m.id)).length ? { keptAt: new Date() } : {};
   // Clips first: a restore cut short leaves the file in Trash, so trying again finishes both.
   const undoClips = await restoreClips(m.id);
-  const r = await db.media.updateMany({ where: { id: m.id, deletedAt: { not: null } }, data: { deletedAt: null, trashNoticeAt: null } });
+  const r = await db.media.updateMany({ where: { id: m.id, deletedAt: { not: null }, originalGoneAt: null }, data: { deletedAt: null, trashNoticeAt: null, ...keep } });
   // A delete for good that claimed the file in the meantime wins (removeKeys keeps its claim open until the row is
   // gone): the file and its clips go back to Trash.
   if (await db.storageCleanup.count({ where: { mediaId: m.id, doneAt: null } })) {
-    if (r.count) await db.media.updateMany({ where: { id: m.id, deletedAt: null }, data: { deletedAt: m.deletedAt, trashNoticeAt: m.trashNoticeAt } });
+    if (r.count) await db.media.updateMany({ where: { id: m.id, deletedAt: null }, data: { deletedAt: m.deletedAt, trashNoticeAt: m.trashNoticeAt, keptAt: m.keptAt } });
     await undoClips();
     throw deleting();
   }
-  if (!r.count && !(await db.media.count({ where: { id: m.id } }))) {
-    await undoClips();
-    throw new HttpError(404, "We couldn't find that file.", "NOT_FOUND");
+  if (!r.count) {
+    const now = await db.media.findUnique({ where: { id: m.id }, select: { originalGoneAt: true } });
+    if (!now || now.originalGoneAt) await undoClips();
+    if (!now) throw new HttpError(404, "We couldn't find that file.", "NOT_FOUND");
+    if (now.originalGoneAt) throw gone();
   }
   return { ok: true as const, status: "active" as const };
 }
@@ -181,15 +228,25 @@ const stillInTrash = (id: string) => async () => (await db.media.count({ where: 
  */
 export async function purgeMedia(userId: string, mediaId: string, now = new Date(), opts: { note?: PurgeNote; actor?: string; trashOnly?: boolean } = {}) {
   const m = await owned(userId, mediaId);
-  if (!m) return { ok: true as const, alreadyGone: true, freedBytes: 0, refunded: false };
+  if (!m || m.originalGoneAt) return { ok: true as const, alreadyGone: true, freedBytes: 0, refunded: false };
   if (m.status === "uploading") throw new HttpError(409, "That file is still uploading. Cancel the upload instead.", "uploading");
   if (opts.trashOnly && !m.deletedAt) throw keptNow();
   const posts = await usedBy(m.id);
-  if (posts.length) throw inUse(posts);
+  // R1536: a posted video in Trash loses its original only; its posts, the row they point at and the thumbnail stay.
+  const posted = posts.length > 0 && !!m.deletedAt && (await postedNow(m.id, now));
+  if (posts.length && !posted) throw inUse(posts);
   if (!m.deletedAt) await db.media.updateMany({ where: { id: m.id, deletedAt: null }, data: { deletedAt: now } });
-  const failed = await removeKeys([m.storageKey, m.thumbnailKey], { userId, mediaId: m.id }, now, stillInTrash(m.id));
+  const guard = posted ? async () => (await stillInTrash(m.id)()) && (await postedNow(m.id, now)) : stillInTrash(m.id);
+  const failed = await removeKeys(posted ? [m.storageKey] : [m.storageKey, m.thumbnailKey], { userId, mediaId: m.id }, now, guard);
   if (failed === null) throw keptNow();
   if (failed.length) throw retry();
+  if (posted) {
+    const marked = await markOriginalGone(m, now);
+    await closeClaims(m.id, now);
+    if (marked) await auditPurge(m, opts.actor ?? userId, "posted", now);
+    const freed = marked ? mediaBytes(m) : 0;
+    return { ok: true as const, alreadyGone: !marked, freedBytes: freed, refunded: freed > 0 && (await paidStorage(userId)) };
+  }
   const gone = await db.media.deleteMany({ where: { id: m.id, userId, deletedAt: { not: null }, ...unused } });
   // A restore caught between the bucket and this delete puts the row back in Trash: the claims stay open and the
   // sweeper deletes the row (finishMediaPurge), so it is never left active with its object gone.
@@ -200,19 +257,31 @@ export async function purgeMedia(userId: string, mediaId: string, now = new Date
   return { ok: true as const, alreadyGone: gone.count === 0, freedBytes, refunded: freedBytes > 0 && (await paidStorage(userId)) };
 }
 
-/** After the sweeper removed the last pending object of a purge, the row goes too (only if nothing uses it). */
-export async function finishMediaPurge(mediaId: string) {
+/**
+ * After the sweeper removed the last pending object of a purge, the row goes too (only if nothing uses it).
+ * R1536: a row posts still point at stays, marked as having lost its original (a posted video, or a file a post
+ * picked up while its delete waited for the bucket), so nothing offers a file that is not there.
+ */
+export async function finishMediaPurge(mediaId: string, now = new Date()) {
   if (await db.storageCleanup.count({ where: { mediaId, doneAt: null } })) return false;
   const m = await db.media.findUnique({ where: { id: mediaId } });
   if (!m) return false;
   const r = await db.media.deleteMany({ where: { id: mediaId, deletedAt: { not: null }, ...unused } });
-  if (r.count === 1) await auditPurge(m, "system", "sweeper");
-  return r.count === 1;
+  if (r.count === 1) {
+    await auditPurge(m, "system", "sweeper");
+    return true;
+  }
+  if (!m.deletedAt || m.originalGoneAt || !(await usedBy(m.id)).length) return false;
+  const removed = (key: string | null) => (key ? db.storageCleanup.count({ where: { mediaId, key, purpose: "media", doneAt: { not: null } } }) : Promise.resolve(0));
+  if (!(await removed(m.storageKey))) return false;
+  const marked = await markOriginalGone(m, now, (await removed(m.thumbnailKey)) > 0);
+  if (marked) await auditPurge(m, "system", "posted", now);
+  return marked;
 }
 
 /**
  * Start Over "Delete" (and Storage Manager "Delete draft, and its media"). Only a post that hasn't gone out:
- * published content keeps its original video unless the creator removes it on purpose later. The files go first
+ * published content keeps its original video here (R1536: it may leave through Trash later, trashPostedOriginals). The files go first
  * (owned by this account and not used by any other post), then the post (lib/posts/delete.ts stops anything booked),
  * then the media rows. A file the bucket refuses is queued for the cleanup sweeper and its row stays, so its bytes are
  * still counted (`pendingBytes`) until the file is really gone; the sweeper then drops the row (finishMediaPurge).
@@ -298,6 +367,61 @@ export async function trashOrphanMedia(now = new Date()) {
 }
 
 /**
+ * R1536, daily (retention cron): a video every post of which went live on every destination at least POSTED_KEEP_DAYS
+ * ago moves to Trash. From there it is told about and kept or deleted like any file in Trash, except that only its
+ * original goes (purgeTrash). Left alone: photos, videos without a thumbnail, files kept from Trash once, owners who
+ * keep originals (Settings, Storage), rehearsals, repeats still running, and anything the Clipper or the Content Vault
+ * holds. The rule is pure (lib/storage/posted-core.ts); the query narrows to it and each file is checked again.
+ */
+const POSTED_BATCH = 500;
+export async function trashPostedOriginals(now = new Date()) {
+  const cutoff = postedCutoff(now);
+  const settled = {
+    status: "published",
+    targets: { some: {}, every: { platformStatus: "published", practice: false, publishedAt: { lte: cutoff } } },
+    recycleRules: { none: { status: { in: REPEATING } } },
+  };
+  const where = {
+    deletedAt: null,
+    originalGoneAt: null,
+    keptAt: null,
+    status: { notIn: ["uploading", "failed"] },
+    mimeType: { startsWith: "video/" },
+    thumbnailKey: { not: null },
+    NOT: { storageKey: { startsWith: "sample/" } },
+    user: { keepOriginals: false },
+    ...inClipper,
+    vaultOriginals: { none: {} },
+    OR: [{ posts: { some: {} } }, { postItems: { some: {} } }],
+    posts: { every: settled },
+    postItems: { every: { post: settled } },
+  };
+  const rows = await db.media.findMany({ where, orderBy: { createdAt: "asc" }, take: POSTED_BATCH });
+  if (!rows.length) return 0;
+  const saved = new Set((await db.contentDownload.findMany({ where: { mediaId: { in: rows.map((m) => m.id) }, ...savedOriginal }, select: { mediaId: true } })).map((d) => d.mediaId));
+  const go: string[] = [];
+  for (const m of rows) if (!saved.has(m.id) && postedDue(m, await postsOf(m.id), now)) go.push(m.id);
+  if (!go.length) return 0;
+  // The same conditions again, so a file a new draft or a retry picked up since the read stays.
+  const r = await db.media.updateMany({ where: { ...where, id: { in: go } }, data: { deletedAt: now, trashNoticeAt: null } });
+  return r.count;
+}
+
+/**
+ * R1536: a copy of a post (Duplicate, a repeat) whose file sits in Trash takes the file back out, so the draft never
+ * points at a file on its way out. A file already being deleted, or gone, is left as it is (the copy refuses a gone one).
+ */
+export async function takeBackFromTrash(ids: (string | null | undefined)[]) {
+  const want = [...new Set(ids.filter((id): id is string => !!id))];
+  if (!want.length) return 0;
+  const busy = new Set((await db.storageCleanup.findMany({ where: { mediaId: { in: want }, doneAt: null }, select: { mediaId: true } })).map((c) => c.mediaId));
+  const go = want.filter((id) => !busy.has(id));
+  if (!go.length) return 0;
+  const r = await db.media.updateMany({ where: { id: { in: go }, deletedAt: { not: null }, originalGoneAt: null, status: { notIn: ["uploading", "failed"] } }, data: { deletedAt: null, trashNoticeAt: null } });
+  return r.count;
+}
+
+/**
  * Daily backstop: Trash older than TRASH_DAYS whose owner was told at least TRASH_NOTICE_GRACE_DAYS ago is deleted
  * for good (bucket first, audited). A file never told about waits for its notice. One a post picked up again goes
  * back to active. Bounded, and every step is conditional, so a run cut short simply continues the next day.
@@ -310,27 +434,39 @@ export async function purgeTrash(now = new Date(), batch = 100) {
   const due = await db.media.findMany({
     // Told a week ago, or a failed upload: a broken upload has no usable file, holds no counted bytes and is never
     // listed, so no notice ever goes out for it. Only status "failed"; every other file waits for its notice.
-    where: { deletedAt: { lt: new Date(now.getTime() - TRASH_DAYS * DAY) }, OR: [{ trashNoticeAt: { lte: told } }, { status: "failed" }], ...(busy.length ? { id: { notIn: busy } } : {}) },
+    where: { deletedAt: { lt: new Date(now.getTime() - TRASH_DAYS * DAY) }, originalGoneAt: null, OR: [{ trashNoticeAt: { lte: told } }, { status: "failed" }], ...(busy.length ? { id: { notIn: busy } } : {}) },
     orderBy: { deletedAt: "asc" },
     take: batch,
   });
   let purged = 0;
   let restored = 0;
   let queued = 0;
+  let originals = 0;
   for (const m of due) {
-    if ((await usedBy(m.id)).length) {
+    // R1536: a posted video loses its original only. A file a post uses for anything else goes back to active.
+    const used = (await usedBy(m.id)).length > 0;
+    const posted = used && (await postedNow(m.id, now));
+    if (used && !posted) {
       await restoreClips(m.id);
-      await db.media.updateMany({ where: { id: m.id, deletedAt: { not: null } }, data: { deletedAt: null, trashNoticeAt: null } });
+      await db.media.updateMany({ where: { id: m.id, deletedAt: { not: null }, originalGoneAt: null }, data: { deletedAt: null, trashNoticeAt: null } });
       restored++;
       continue;
     }
     if (await db.storageCleanup.count({ where: { mediaId: m.id, doneAt: null } })) continue; // the sweeper is on it
     // Restored, or put off by a snooze, since the list was read (asked after the claim): not this file.
-    const due = async () => (await db.media.count({ where: { id: m.id, deletedAt: { not: null }, OR: [{ trashNoticeAt: { lte: told } }, { status: "failed" }] } })) === 1;
-    const failed = await removeKeys([m.storageKey, m.thumbnailKey], { userId: m.userId, mediaId: m.id }, now, due);
+    const stillDue = async () => (await db.media.count({ where: { id: m.id, deletedAt: { not: null }, OR: [{ trashNoticeAt: { lte: told } }, { status: "failed" }] } })) === 1;
+    const guard = posted ? async () => (await stillDue()) && (await postedNow(m.id, now)) : stillDue;
+    const failed = await removeKeys(posted ? [m.storageKey] : [m.storageKey, m.thumbnailKey], { userId: m.userId, mediaId: m.id }, now, guard);
     if (failed === null) continue;
     if (failed.length) {
       queued++;
+      continue;
+    }
+    if (posted) {
+      const marked = await markOriginalGone(m, now);
+      await closeClaims(m.id, now);
+      if (marked) await auditPurge(m, "system", "posted", now);
+      originals += Number(marked);
       continue;
     }
     const r = await db.media.deleteMany({ where: { id: m.id, deletedAt: { not: null }, ...unused } });
@@ -342,7 +478,31 @@ export async function purgeTrash(now = new Date(), batch = 100) {
     if (r.count) await auditPurge(m, "system", "backstop", now);
     purged += r.count;
   }
-  return { purged, restored, queued };
+  const cleared = await clearGoneRows(now, batch);
+  return { purged, restored, queued, originals, cleared };
+}
+
+/**
+ * R1536: a row whose original went after it was posted stays while a post points at it. Once its last post is
+ * deleted nothing ever reads it again, so its thumbnail and the row go too. It holds no counted bytes (size 0) and
+ * was audited when the original went, so this is silent. Bounded and conditional, like the rest of purgeTrash.
+ */
+async function clearGoneRows(now: Date, batch: number) {
+  const where = { originalGoneAt: { not: null }, ...unused, ...inClipper, vaultOriginals: { none: {} } };
+  const rows = await db.media.findMany({ where, select: { id: true, userId: true, thumbnailKey: true }, orderBy: { originalGoneAt: "asc" }, take: batch });
+  let cleared = 0;
+  for (const m of rows) {
+    if (await db.storageCleanup.count({ where: { mediaId: m.id, doneAt: null } })) continue; // the sweeper is on it
+    const still = async () => (await db.media.count({ where: { ...where, id: m.id } })) === 1;
+    const failed = await removeKeys([m.thumbnailKey], { userId: m.userId, mediaId: m.id }, now, still);
+    if (failed === null || failed.length) continue;
+    const r = await db.media.deleteMany({ where: { ...where, id: m.id } });
+    // Picked up between the bucket and the delete (nothing should take a gone file): it keeps no thumbnail either.
+    if (!r.count) await db.media.updateMany({ where: { id: m.id }, data: { thumbnailKey: null } });
+    await closeClaims(m.id, now);
+    cleared += r.count;
+  }
+  return cleared;
 }
 
 /**

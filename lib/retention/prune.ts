@@ -2,7 +2,7 @@ import "server-only";
 import { pruneDeletions } from "../account-cleanup";
 import { db } from "../db";
 import { DRAFT_TTL_DAYS } from "../domain";
-import { purgeTrash, trashOrphanMedia } from "../storage/lifecycle";
+import { purgeTrash, trashOrphanMedia, trashPostedOriginals } from "../storage/lifecycle";
 import { notifyTrashDue } from "../storage/monitor";
 import { MAX_ANALYTICS_DAYS } from "../billing/plan-rules";
 import { PIP_CHAT_KEEP_DAYS } from "../support/conversations";
@@ -73,15 +73,20 @@ export async function pruneOldData(now: Date = new Date()) {
   // R1209: orphan uploads to Trash, then Trash past its 30 days deleted for good. Never fatal for the rest.
   // R1477: Trash nobody was told about gets its notice first; the purge takes only files told about a week ago.
   const trashed = await trashOrphanMedia(now).catch((e) => (console.error("[prune] trash", e), 0));
+  // R1536: original videos of posts live everywhere for a week join Trash (the purge then takes the original only).
+  const postedTrashed = await trashPostedOriginals(now).catch((e) => (console.error("[prune] posted", e), 0));
   const trashNotices = await notifyTrashDue(now).catch((e) => (console.error("[prune] trash notice", e), null));
-  const trash = await purgeTrash(now).catch((e) => (console.error("[prune] purge", e), { purged: 0, restored: 0, queued: 0 }));
+  const trash = await purgeTrash(now).catch((e) => (console.error("[prune] purge", e), { purged: 0, restored: 0, queued: 0, originals: 0, cleared: 0 }));
   const relaunchMarks = await pruneRelaunchMarks(now).catch((e) => (console.error("[prune] relaunch marks", e), 0));
   return {
     relaunchMarks,
     trashed,
+    postedTrashed,
     trashNotices,
     trashPurged: trash.purged,
     trashQueued: trash.queued,
+    originalsRemoved: trash.originals,
+    goneRowsCleared: trash.cleared,
     emailLogs: emailLogs.count,
     adminEvents: adminEvents.count,
     behaviorAnalyses: behaviorAnalyses.count,

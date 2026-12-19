@@ -153,7 +153,7 @@ export const PRODUCT_FEATURES: readonly ProductFeature[] = [
   },
   {
     id: "media-library", name: "Media library", pillar: "workflow", status: "live", plans: EVERY_PLAN, platforms: "All",
-    summary: "Every finished upload is kept once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file and start a new post from it without uploading again. Your source files stay downloadable.",
+    summary: "Every finished upload is kept once in private storage and listed in the media library. Search it by file name, filter to videos or photos, see how many posts used a file and start a new post from it without uploading again. Source files stay downloadable until you delete them, and a posted video keeps its original if you choose to.",
     limits: ["Files are served through signed links that expire and are never listed publicly.", "The library opens for the account owner on every plan. Team members open it on plans with the shared media library.", "A file that a post uses cannot be moved to Trash."],
     source: "lib/storage/index.ts, lib/media/library.ts, app/(studio)/content/library",
   },

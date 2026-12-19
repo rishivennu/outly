@@ -37,6 +37,7 @@ model User {
   referralCode String?   @unique // share link /signup?ref={code} (old /r/{code} still works)
   referredById String? // who invited this user (1052: the friend, not the sharer, earns a Creator month on their first payment)
   weeklyReport Boolean   @default(true) // Monday summary email
+  keepOriginals Boolean  @default(false) // R1536: keep original videos after posting. Off = a posted video moves to Trash 7 days after it is live on every platform (lib/storage/posted-core.ts)
   shareLearning Boolean  @default(false) // R1335: mirror of the current "Help improve Outlly AI" consent (AiDataConsent); written only by lib/intelligence/consent.ts, never preselected
   suspendedAt  DateTime? // R1388b: an admin suspended this account; while set, access falls to the Free floor (lib/billing/access.ts). Null = not suspended
   lastReportAt DateTime?
@@ -251,6 +252,12 @@ model Media {
   /// R1373: the workspace it is filed under (this owner's BrandProfile.scopeKey). Null = shared with every workspace.
   workspaceKey     String?
   analysis         String? // R1410: JSON { story, seen?, model, at } from the agent's analysis, so a file is analysed once
+  /// R1536: the original file was deleted from storage after every post using it was live everywhere. The row stays
+  /// because those posts point at it (a Media delete cascades to them); it keeps the thumbnail and its size columns are
+  /// zero from then on. Null = the original is still stored.
+  originalGoneAt   DateTime?
+  /// R1536: the owner chose Keep on this file in Trash, so the posted-originals job never moves it to Trash again.
+  keptAt           DateTime?
 
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   posts     Post[]

@@ -41,6 +41,7 @@ export async function notifyTrashDue(now = new Date(), opts: { owners?: number }
     where: {
       deletedAt: { lt: due },
       trashNoticeAt: null,
+      originalGoneAt: null,
       status: { notIn: ["uploading", "failed"] },
       user: {
         // A snoozed owner hears nothing until the date they chose; one told in the last few days waits as well.
@@ -57,20 +58,22 @@ export async function notifyTrashDue(now = new Date(), opts: { owners?: number }
     try {
       // Everything in Trash not told about yet goes in this one notice, the newer files too, so the next notice is days away.
       const rows = await db.media.findMany({
-        where: { userId, deletedAt: { not: null }, trashNoticeAt: null, status: { notIn: ["uploading", "failed"] } },
-        select: { id: true, deletedAt: true, size: true, sizeBytes: true },
+        where: { userId, deletedAt: { not: null }, trashNoticeAt: null, originalGoneAt: null, status: { notIn: ["uploading", "failed"] } },
+        // R1536: files a post still uses are posted videos (nothing else that a post uses sits in Trash).
+        select: { id: true, deletedAt: true, size: true, sizeBytes: true, _count: { select: { posts: true, postItems: true } } },
         orderBy: { deletedAt: "asc" },
         take: COVER_LIMIT,
       });
       if (!rows.length) continue;
       const c = await capacityOf(userId);
       const purgeFrom = new Date(Math.min(...rows.map((m) => purgeDate(m.deletedAt!, now, now).getTime())));
-      const n = trashNotice({ files: rows.length, bytes: rows.reduce((a, m) => a + mediaBytes(m), 0), purgeFrom, capacity: c.paid ? capacityLine(c.s) : null });
+      const posted = rows.filter((m) => m._count.posts + m._count.postItems > 0).length;
+      const n = trashNotice({ files: rows.length, bytes: rows.reduce((a, m) => a + mediaBytes(m), 0), purgeFrom, capacity: c.paid ? capacityLine(c.s) : null, posted });
       const key = trashNoticeKey(userId, rows[0]!.deletedAt!, now);
       const told = await db
         .$transaction(async (tx) => {
           await tx.notice.create({ data: { userId, ...n, key } });
-          return tx.media.updateMany({ where: { id: { in: rows.map((m) => m.id) }, userId, deletedAt: { not: null }, trashNoticeAt: null }, data: { trashNoticeAt: now } });
+          return tx.media.updateMany({ where: { id: { in: rows.map((m) => m.id) }, userId, deletedAt: { not: null }, trashNoticeAt: null, originalGoneAt: null }, data: { trashNoticeAt: now } });
         })
         .catch((e) => {
           if (isTaken(e)) return null; // another run told them today

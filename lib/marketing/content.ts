@@ -363,7 +363,7 @@ export const FAQS: Faq[] = [
   },
   {
     q: "Is there an export or a way out?",
-    a: "Your source files stay downloadable from the library, and posts keep the captions you shipped. Nothing you upload is locked to Outlly.",
+    a: "Your source files stay downloadable from the library until you delete them, and posts keep the captions you shipped. A posted video's original moves to Trash a week after it is live everywhere, unless you switch on Keep original videos after posting. Nothing you upload is locked to Outlly.",
   },
 ];
 

@@ -59,10 +59,19 @@ export interface Capacity {
   percent: number;
 }
 
-export function trashNotice(o: { files: number; bytes: number; purgeFrom: Date; capacity: Capacity | null }) {
+/** `posted`: how many of them are original videos of posts that went live (R1536); the posts stay either way. */
+export function trashNotice(o: { files: number; bytes: number; purgeFrom: Date; capacity: Capacity | null; posted?: number }) {
   const it = plural(o.files, "it", "them");
+  const posted = o.posted ?? 0;
   const parts = [
     `${plural(o.files, "It still takes", "They still take")} up ${fmtBytes(o.bytes)}. Delete ${it} for good to free that space, or keep ${it}.`,
+    ...(posted
+      ? [
+          posted === o.files
+            ? `${plural(posted, "It is the original video of a post", "They are original videos of posts")} that went live over a week ago. Deleting only removes the original; the post, its captions, numbers and thumbnail stay.`
+            : `${posted} of them are original videos of posts that went live over a week ago. Deleting those only removes the original; the posts, their captions, numbers and thumbnails stay.`,
+        ]
+      : []),
     o.capacity ? `You're using ${fmtBytes(o.capacity.usedBytes)} of ${fmtBytes(o.capacity.capacityBytes)}.` : "Your monthly upload allowance stays the same either way.",
     `If you do nothing, ${plural(o.files, "it is", "they are")} deleted for good from ${fmtDay(o.purgeFrom)}.`,
   ];

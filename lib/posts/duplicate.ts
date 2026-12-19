@@ -4,6 +4,8 @@ import { ownedPost, postView } from "../services";
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { assertPlatformsOpen } from "../social/switch";
 import { assertDocumentsOpen } from "../release3";
+import { HttpError } from "../http";
+import { ORIGINAL_GONE } from "../storage/posted-core";
 
 /**
  * "Duplicate" from the post sheet: a fresh draft of the same video, ready to edit. The copy keeps everything
@@ -29,6 +31,9 @@ type Source = Awaited<ReturnType<typeof ownedPost>>;
  * any post still holds it.
  */
 export async function copyPost(userId: string, src: Source, opts: { title: string | null; only?: string[] }) {
+  // R1536: a video whose original was removed after it was posted can't be copied into a new draft.
+  const files = [src.media, ...src.items.map((i) => i.media)];
+  if (files.some((m) => m?.originalGoneAt)) throw new HttpError(409, ORIGINAL_GONE, "original_gone");
   const targets = opts.only ? src.targets.filter((t) => opts.only!.includes(t.id)) : src.targets;
   const copy = await db.post.create({
     data: {
@@ -56,6 +61,8 @@ export async function copyPost(userId: string, src: Source, opts: { title: strin
       },
     },
   });
+  // R1536: a posted video on its way out through Trash comes back, now that a draft holds it again.
+  await (await import("../storage/lifecycle")).takeBackFromTrash(files.map((m) => m?.id)).catch((e) => console.error("[duplicate] take back", e));
   // R1234: the copy is an adaptation of the source, filed under the source's Content Memory item.
   await lineageAfterCreate(userId, copy.id, src.id, { origin: "adapt" });
   return copy;

@@ -72,7 +72,7 @@ export default function PrivacyPage() {
       <Shell>
         <PageHead
           title="Privacy"
-          updated="12 December 2026"
+          updated="19 December 2026"
           lead="How Outlly uses your data on the web and in the Android app, and what happens when you connect a social account."
         />
 
@@ -142,7 +142,9 @@ export default function PrivacyPage() {
           <p>
             Uploaded files go to private object storage tied to your account. Nothing is publicly listed. Playback inside Outlly, and the copy
             Instagram, Threads or Facebook fetch when they publish, use signed links that expire after a short time. When you delete a media
-            item it moves to Trash, and the stored file is deleted 30 days later, or at once if you delete it for good.
+            item it moves to Trash, and the stored file is deleted 30 days later, or at once if you delete it for good. The original video of a
+            post that is live on every platform you sent it to moves to Trash 7 days after that, unless you turn on Keep original videos after
+            posting in Settings, Storage. Only the original goes: the post, its captions, numbers and thumbnail stay.
           </p>
 
           <h2>AI features</h2>
@@ -250,7 +252,7 @@ export default function PrivacyPage() {
           </ul>
           <p>
             Invoices stay on your Billing page for as long as you have an account. If you delete it, each invoice is kept until 8 years after the date it was issued, because Indian tax law requires it, and is then deleted automatically. A kept invoice holds only what was printed on it: the invoice number, date, plan, amount, tax and the name and email it was made out to. It is no longer linked to any account. Saved drafts stay until you delete them. An upload no draft or post uses moves to Trash after 3 days and is
-            deleted for good 30 days later. Email logs and Pip conversations are deleted after 90 days (a Pip conversation counts from its last message), post metric history after 2 years and sign-in codes after one day. Source files your drafts and posts use stay downloadable from the library for as long as your account exists.
+            deleted for good 30 days later. Email logs and Pip conversations are deleted after 90 days (a Pip conversation counts from its last message), post metric history after 2 years and sign-in codes after one day. Source files your drafts and unpublished posts use stay for as long as your account exists. The original video of a post that is live everywhere moves to Trash 7 days later and is deleted 30 days after that, unless you keep it; the post, its captions, numbers and thumbnail stay.
           </p>
 
           <h2>Your rights</h2>

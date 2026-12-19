@@ -7,5 +7,6 @@ export const dynamic = "force-dynamic";
 export const GET = route(async (req, { user }) => {
   const s = new URL(req.url).searchParams.get("sort");
   const sort: StorageSort = (STORAGE_SORTS as readonly string[]).includes(s ?? "") ? (s as StorageSort) : "largest";
-  return json(await storageFiles(user.id, sort));
+  // R1536: "Keep original videos after posting" is the studio owner's to change.
+  return json({ ...(await storageFiles(user.id, sort)), canChangeKeep: user.role === "owner" && !user.viewAs });
 }, { limit: [120, 60_000] });

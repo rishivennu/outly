@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { mediaBytes, storageUsageFor } from "./quota";
-import { purgeAt } from "./lifecycle";
+import { postedNow, purgeAt } from "./lifecycle";
 import { usesStorage } from "./quota-core";
 import { reachableMedia } from "../media/reach";
 import { requestScope } from "../profiles";
@@ -23,6 +23,8 @@ export interface StorageFileRow {
   usedBy: { id: string; title: string; status: string; href: string }[];
   /** Bytes a permanent delete would give back to paid storage (0 on a monthly-only plan). */
   freesBytes: number;
+  /** R1536: in Trash as the original of posts that went live: deleting it removes the original only. */
+  posted: boolean;
 }
 
 export interface StorageDraftRow {
@@ -41,10 +43,11 @@ const titleOf = (t: string | null | undefined) => (t?.trim() ? t.trim().slice(0,
 const resume = (p: { id: string; status: string }) => (p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`);
 
 export async function storageFiles(userId: string, sort: StorageSort = "largest", now = new Date()) {
-  const [usage, every, saved, reminder] = await Promise.all([
+  const [usage, every, saved, reminder, owner] = await Promise.all([
     storageUsageFor(userId, now),
     db.media.findMany({
-      where: { userId, status: { notIn: ["failed", "uploading"] } },
+      // R1536: a posted video whose original went is a row only (its posts point at it), not a file to list.
+      where: { userId, status: { notIn: ["failed", "uploading"] }, originalGoneAt: null },
       select: {
         id: true, originalFilename: true, mimeType: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true, trashNoticeAt: true, workspaceKey: true, uploadedById: true,
         posts: { select: { id: true, title: true, status: true } },
@@ -59,6 +62,7 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
       take: 500,
     }),
     db.storageReminder.findUnique({ where: { userId }, select: { snoozeUntil: true } }),
+    db.user.findUnique({ where: { id: userId }, select: { keepOriginals: true } }),
   ]);
   const snoozeUntil = reminder?.snoozeUntil && reminder.snoozeUntil > now ? reminder.snoozeUntil : null;
   // R1373: a team member limited to some accounts gets the list they could open one by one: no name, size or id of
@@ -68,6 +72,9 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
   const drafts = saved.filter((d) => postInScope(d.targets, scope));
   const paid = usesStorage(usage.policy);
   const byId = new Map(media.map((m) => [m.id, m]));
+  // R1536: the same test the purge makes, so Trash only says "original only" for a file that would go that way.
+  const trashedUsed = media.filter((m) => m.deletedAt && (m.posts.length || m.postItems.length)).slice(0, 100);
+  const posted = new Set((await Promise.all(trashedUsed.map(async (m) => ((await postedNow(m.id, now)) ? m.id : null)))).filter((id): id is string => !!id));
   const files: StorageFileRow[] = media.map((m) => {
     const users = new Map<string, { id: string; title: string | null; status: string }>();
     for (const p of [...m.posts, ...m.postItems.map((i) => i.post)]) users.set(p.id, p);
@@ -77,6 +84,7 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
       status: m.deletedAt ? "trash" : "active", deletedAt: m.deletedAt?.toISOString() ?? null, purgeAt: m.deletedAt ? purgeAt(m.deletedAt, m.trashNoticeAt, now, snoozeUntil).toISOString() : null,
       usedBy: [...users.values()].map((p) => ({ id: p.id, title: titleOf(p.title), status: p.status, href: resume(p) })),
       freesBytes: paid ? bytes : 0,
+      posted: posted.has(m.id),
     };
   });
   const uses = new Map<string, number>();
@@ -111,5 +119,7 @@ export async function storageFiles(userId: string, sort: StorageSort = "largest"
     reminder: { snoozeUntil: snoozeUntil?.toISOString() ?? null },
     /** When this list was read: "Keep all" and "Delete all for good" touch only files already in Trash then. */
     listedAt: now.toISOString(),
+    /** R1536: the owner keeps original videos after posting (off = they go to Trash a week after going live). */
+    keepOriginals: !!owner?.keepOriginals,
   };
 }

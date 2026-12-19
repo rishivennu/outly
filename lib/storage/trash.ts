@@ -33,7 +33,8 @@ export interface TrashOpts {
 
 export async function decideTrash(userId: string, action: TrashAction, ids: string[] | "all", opts: TrashOpts = {}) {
   const now = opts.now ?? new Date();
-  const inTrash = { userId, deletedAt: { not: null, ...(opts.before ? { lte: opts.before } : {}) }, status: { notIn: ["uploading", "failed"] } };
+  // R1536: a posted video whose original already went stays in Trash as a row only, and is nothing to decide.
+  const inTrash = { userId, deletedAt: { not: null, ...(opts.before ? { lte: opts.before } : {}) }, originalGoneAt: null, status: { notIn: ["uploading", "failed"] } };
   const rows = await db.media.findMany({
     where: { ...inTrash, ...(ids === "all" ? {} : { id: { in: ids } }) },
     select: { id: true, originalFilename: true, workspaceKey: true, uploadedById: true },
@@ -63,7 +64,7 @@ export async function decideTrash(userId: string, action: TrashAction, ids: stri
   // Ids that are not in this Trash (already deleted, restored, or not yours) change nothing, so a retry is safe.
   const skipped = ids === "all" ? 0 : ids.length - files.length;
   const rest = await db.media.findMany({
-    where: { userId, deletedAt: { not: null }, status: { notIn: ["uploading", "failed"] } },
+    where: { userId, deletedAt: { not: null }, originalGoneAt: null, status: { notIn: ["uploading", "failed"] } },
     select: { workspaceKey: true, uploadedById: true },
     take: TRASH_SCAN,
   });
@@ -81,7 +82,7 @@ export async function snoozeStorage(userId: string, days: SnoozeDays, now = new 
   const snoozeUntil = new Date(now.getTime() + days * DAY);
   await db.$transaction([
     db.storageReminder.upsert({ where: { userId }, update: { snoozeUntil }, create: { userId, snoozeUntil } }),
-    db.media.updateMany({ where: { userId, deletedAt: { not: null }, trashNoticeAt: { not: null } }, data: { trashNoticeAt: null } }),
+    db.media.updateMany({ where: { userId, deletedAt: { not: null }, originalGoneAt: null, trashNoticeAt: { not: null } }, data: { trashNoticeAt: null } }),
     db.notice.updateMany({ where: { userId, kind: { in: Object.values(NOTICE_KINDS) }, readAt: null }, data: { readAt: now } }),
   ]);
   return { ok: true as const, snoozeUntil: snoozeUntil.toISOString() };

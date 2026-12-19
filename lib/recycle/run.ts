@@ -84,7 +84,7 @@ async function runOne(ruleId: string, now: Date): Promise<Outcome> {
   if (off) return pause(rule, switchedOffRefusal(off), title);
   if (src.format === "document" && !(await featureOn("linkedinPdf"))) return pause(rule, DOCUMENTS_OFF, title);
   const files = [src.media, ...src.items.map((i) => i.media)].filter(Boolean);
-  if ((src.mediaId && !src.media) || files.some((m) => m!.deletedAt || m!.status !== "ready")) return pause(rule, "The file for this post is gone, so it can't repeat.", title);
+  if ((src.mediaId && !src.media) || files.some((m) => m!.deletedAt || m!.originalGoneAt || m!.status !== "ready")) return pause(rule, "The file for this post is gone, so it can't repeat.", title);
 
   const runNo = rule.runs + 1;
   const copyTitle = repeatTitle(src.title || src.hook?.split("\n")[0], runNo, rule.maxRuns);

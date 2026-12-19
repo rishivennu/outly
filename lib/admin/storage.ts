@@ -17,7 +17,8 @@ export async function adminStorageFor(who: { userId?: string | null; email?: str
   if (!user) throw new HttpError(404, "No account with that email.", "NOT_FOUND");
   const e = await entitlements(user.id);
   const cycle = await cycleFor(user.id, e, now);
-  const kept = { userId: user.id, status: { notIn: ["failed", "uploading"] } };
+  // R1536: a posted video whose original went is a row only, not a file.
+  const kept = { userId: user.id, status: { notIn: ["failed", "uploading"] }, originalGoneAt: null };
   const pick = { id: true, originalFilename: true, size: true, sizeBytes: true, createdAt: true, deletedAt: true, mimeType: true } as const;
   const [usage, files, trash, drafts, largest, recent, deleted, purged, subs, cycles, adjustments] = await Promise.all([
     storageUsageFor(user.id, now),

@@ -18,6 +18,7 @@ import { enqueue, usingRedis } from "./index";
 import { movesBytes, withSendSlot } from "./send-gate";
 import type { JobName, JobPayloads } from "./jobs";
 import { track } from "../analytics/activity";
+import { ORIGINAL_GONE } from "../storage/posted-core";
 
 /**
  * Waits between automatic retries of a transient failure (1028). It used to be 1.5 / 3 / 6 s, so a platform
@@ -261,6 +262,12 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
   const main = t.post.media;
   if (format !== "text" && !main && (format === "video" || !t.post.items.length)) {
     await failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", "The file is missing", "This post's photo or video is missing. Add it again, then send it.", false));
+    return null;
+  }
+  // R1536: a video whose original was removed after it was posted (lib/storage/lifecycle.ts) can't go out again.
+  const files = format === "text" ? [] : (format === "video" || !t.post.items.length) && main ? [main] : t.post.items.map((i) => i.media);
+  if (files.some((m) => m.originalGoneAt)) {
+    await failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", "The original file was removed", ORIGINAL_GONE, false));
     return null;
   }
   const items = format === "text" ? [] : (format === "video" || !t.post.items.length) && main ? [slide(main)] : t.post.items.map((i) => slide(i.media, i.altText));
