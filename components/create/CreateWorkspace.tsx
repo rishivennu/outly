@@ -2225,9 +2225,13 @@ function Glow() {
   // R1223: the second glow hangs from the top (where the first screen ends), not the bottom. Pinned to the bottom it
   // slid down every time the workspace grew (drafts arriving, a step opening), and a visible blob that moves is a
   // layout shift: 0.2 CLS on a phone, measured, for a blur nobody could see moving.
+  // R1526: on desktop the layer is fixed to the screen, behind everything (z -1). Inside the page column the shell's
+  // overflow-x-clip cut the glow off in a hard line beside the rail, a dark frame around it (user 12-19). Fixed, it
+  // fades on under the rail's glass. The lime glow keeps its place by the page's left edge: the rail column is 104px
+  // folded and 264px open (rail plus its 12px gutters), so it starts 160px before that.
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-      <div className="animate-morph absolute -left-40 -top-40 h-[520px] w-[520px] bg-lime opacity-[0.13] blur-[120px] dark:opacity-[0.1]" />
+    <div className="pointer-events-none absolute inset-0 overflow-hidden lg:fixed lg:z-[-1]" aria-hidden="true">
+      <div className="animate-morph absolute -left-40 -top-40 h-[520px] w-[520px] bg-lime opacity-[0.13] blur-[120px] dark:opacity-[0.1] lg:left-[-56px] lg:[html[data-rail=open]_&]:left-[104px]" />
       <div className="animate-morph absolute right-0 top-[60dvh] h-[480px] w-[480px] bg-accent opacity-[0.1] blur-[130px] [animation-delay:-6s]" />
     </div>
   );
