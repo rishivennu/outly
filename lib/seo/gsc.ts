@@ -5,6 +5,8 @@ import { createSign } from "node:crypto";
  * The account's email is added as a user on the property; the key JSON lives in GSC_SERVICE_ACCOUNT_JSON.
  */
 export const GSC_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+/** R1535: only for re-submitting the sitemap. Google also needs the account to be a Full user on the property. */
+export const GSC_WRITE_SCOPE = "https://www.googleapis.com/auth/webmasters";
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GSC_CACHE_MS = 6 * 60 * 60_000;
 const TIMEOUT_MS = 8_000;
@@ -29,9 +31,9 @@ export function gscConfig(e: NodeJS.ProcessEnv = process.env): GscConfig {
 const b64url = (v: string | Buffer) => Buffer.from(v).toString("base64url");
 
 /** The signed assertion Google trades for an access token (RFC 7523 JWT bearer grant). */
-export function buildJwt(account: ServiceAccount, nowSec = Math.floor(Date.now() / 1000)): string {
+export function buildJwt(account: ServiceAccount, nowSec = Math.floor(Date.now() / 1000), scope = GSC_SCOPE): string {
   const head = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = b64url(JSON.stringify({ iss: account.client_email, scope: GSC_SCOPE, aud: TOKEN_URL, iat: nowSec, exp: nowSec + 3600 }));
+  const claims = b64url(JSON.stringify({ iss: account.client_email, scope, aud: TOKEN_URL, iat: nowSec, exp: nowSec + 3600 }));
   const sig = createSign("RSA-SHA256").update(`${head}.${claims}`).sign(account.private_key);
   return `${head}.${claims}.${b64url(sig)}`;
 }
@@ -86,10 +88,10 @@ async function call(url: string, init: RequestInit, fetcher: typeof fetch, where
 }
 
 /** A short-lived access token for the service account (one call to Google's token endpoint). */
-export async function accessToken(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date()): Promise<string> {
+export async function accessToken(cfg: Extract<GscConfig, { ok: true }>, fetcher: typeof fetch = fetch, now = new Date(), scope = GSC_SCOPE): Promise<string> {
   let jwt: string;
   try {
-    jwt = buildJwt(cfg.account, Math.floor(now.getTime() / 1000));
+    jwt = buildJwt(cfg.account, Math.floor(now.getTime() / 1000), scope);
   } catch {
     throw new GscError("The private key in GSC_SERVICE_ACCOUNT_JSON could not be read.");
   }
@@ -140,7 +142,20 @@ export function inspectRequest(site: string, token: string, url: string) {
 
 /** Google's own words for one URL: coverage ("Submitted and indexed", "URL is unknown to Google"), verdict and last crawl. */
 export type Inspection = { coverage: string; verdict: string; lastCrawl: string | null } | { error: string };
-export type GscBlogReport = { range: { startDate: string; endDate: string }; rows: GscRow[]; inspected: Record<string, Inspection> };
+/** R1535: what Search Console says about a submitted sitemap: when Google last read it, and its error count. */
+export type SitemapInfo = { path: string; lastSubmitted: string | null; lastDownloaded: string | null; errors: number; warnings: number; pending: boolean };
+/** R1535: `permission` is the service account's level on the property (siteOwner, siteFullUser, siteRestrictedUser, ...). */
+export type GscBlogReport = { range: { startDate: string; endDate: string }; rows: GscRow[]; inspected: Record<string, Inspection>; sitemaps?: SitemapInfo[]; permission?: string };
+
+export const siteInfoUrl = (site: string) => `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}`;
+export const sitemapsUrl = (site: string) => `${siteInfoUrl(site)}/sitemaps`;
+/** Only an owner or a Full user may submit a sitemap; a Restricted user gets 403. */
+export const canSubmitSitemap = (permission?: string) => permission === "siteOwner" || permission === "siteFullUser";
+/** PUT re-submits a sitemap (the Submit button in Search Console). */
+export const sitemapSubmitRequest = (site: string, token: string, feed: string) => ({ url: `${sitemapsUrl(site)}/${encodeURIComponent(feed)}`, init: { method: "PUT", headers: { authorization: `Bearer ${token}` } } });
+
+type ApiSitemap = { path?: string; lastSubmitted?: string; lastDownloaded?: string; errors?: string | number; warnings?: string | number; isPending?: boolean };
+export const sitemapInfo = (s: ApiSitemap): SitemapInfo => ({ path: s.path ?? "", lastSubmitted: s.lastSubmitted ?? null, lastDownloaded: s.lastDownloaded ?? null, errors: Number(s.errors ?? 0) || 0, warnings: Number(s.warnings ?? 0) || 0, pending: s.isPending === true });
 
 type ApiInspect = { inspectionResult?: { indexStatusResult?: { coverageState?: string; verdict?: string; lastCrawlTime?: string } } };
 
@@ -164,5 +179,18 @@ export async function fetchBlogReport(cfg: Extract<GscConfig, { ok: true }>, url
       }
     }));
   }
-  return { range: range28(now), rows, inspected };
+  // R1535: the sitemap's last read by Google, best effort: a refused list never hides the article numbers.
+  let sitemaps: SitemapInfo[] | undefined;
+  try {
+    sitemaps = (((await call(sitemapsUrl(cfg.site), { headers: { authorization: `Bearer ${token}` } }, fetcher, "query")).sitemap as ApiSitemap[] | undefined) ?? []).map(sitemapInfo);
+  } catch {
+    sitemaps = undefined;
+  }
+  let permission: string | undefined;
+  try {
+    permission = String((await call(siteInfoUrl(cfg.site), { headers: { authorization: `Bearer ${token}` } }, fetcher, "query")).permissionLevel ?? "") || undefined;
+  } catch {
+    permission = undefined;
+  }
+  return { range: range28(now), rows, inspected, ...(sitemaps ? { sitemaps } : {}), ...(permission ? { permission } : {}) };
 }

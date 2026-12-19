@@ -118,13 +118,14 @@ describe("R1375 one row per article", () => {
     expect(t.articles[1]).toMatchObject({ clicks: 0, impressions: 0, ctr: 0, position: null, inspection: ins["https://www.outlly.com/blog/newest"] });
     expect(t.articles[2].inspection).toBeUndefined();
     expect(t.other.map((o) => o.path)).toEqual(["/blog/category/growth", "/blog/taken-down"]);
-    expect(t.totals).toEqual({ clicks: 3, impressions: 40, ctr: 3 / 40, position: 5, inSearch: 1, published: 3 });
+    // R1535: indexed / inspected count Google's answers; "newest" was inspected and is not indexed.
+    expect(t.totals).toEqual({ clicks: 3, impressions: 40, ctr: 3 / 40, position: 5, inSearch: 1, published: 3, indexed: 0, inspected: 1 });
   });
 
   test("no rows at all: every article listed with zeros, no position, nothing invented", () => {
     const t = blogTable([], [{ id: "a", slug: "a", title: "A", publishedAt: null }]);
     expect(t.articles[0]).toMatchObject({ clicks: 0, impressions: 0, position: null });
-    expect(t.totals).toEqual({ clicks: 0, impressions: 0, ctr: 0, position: null, inSearch: 0, published: 1 });
+    expect(t.totals).toEqual({ clicks: 0, impressions: 0, ctr: 0, position: null, inSearch: 0, published: 1, indexed: 0, inspected: 0 });
   });
 
   test("index status tone: indexed is good, FAIL is bad, waiting is amber, unchecked is muted", () => {

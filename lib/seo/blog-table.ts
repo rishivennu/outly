@@ -1,4 +1,4 @@
-import type { GscRow, Inspection } from "./gsc";
+import type { GscRow, Inspection, SitemapInfo } from "./gsc";
 
 /*
  * R1375: turns Search Console's page rows into one row per published article. Google reports each address it
@@ -10,7 +10,7 @@ import type { GscRow, Inspection } from "./gsc";
 export type BlogPostRef = { id: string; slug: string; title: string; publishedAt: Date | string | null };
 export type ArticleRow = BlogPostRef & { url: string; clicks: number; impressions: number; ctr: number; position: number | null; inspection?: Inspection };
 export type OtherRow = { path: string; clicks: number; impressions: number; ctr: number; position: number | null };
-export type BlogTable = { articles: ArticleRow[]; other: OtherRow[]; totals: { clicks: number; impressions: number; ctr: number; position: number | null; inSearch: number; published: number } };
+export type BlogTable = { articles: ArticleRow[]; other: OtherRow[]; totals: { clicks: number; impressions: number; ctr: number; position: number | null; inSearch: number; published: number; indexed: number; inspected: number } };
 
 /** "/blog/<slug>" for an article address, "/blog" or "/blog/category/<c>" for the list pages, null for anything else. */
 export function blogPath(url: string): string | null {
@@ -66,7 +66,26 @@ export function blogTable(rows: GscRow[], posts: BlogPostRef[], inspected: Recor
     all.impressions += s.impressions;
     all.posImp += s.posImp;
   }
-  return { articles, other, totals: { ...view(all.impressions || all.clicks ? all : undefined), inSearch: articles.filter((a) => a.impressions > 0).length, published: posts.length } };
+  // R1535: "in the index" and "shown in search" are different things; an indexed article can have no impressions yet.
+  const answered = articles.filter((a) => a.inspection && !("error" in a.inspection));
+  const indexed = answered.filter((a) => isIndexed(a.inspection)).length;
+  return { articles, other, totals: { ...view(all.impressions || all.clicks ? all : undefined), inSearch: articles.filter((a) => a.impressions > 0).length, published: posts.length, indexed, inspected: answered.length } };
+}
+
+/** R1535: Google's PASS verdict, the only state that means the page can show in results. */
+export const isIndexed = (i?: Inspection) => !!i && !("error" in i) && i.verdict === "PASS";
+
+/**
+ * R1535: Search Console's URL Inspection for one address, where "Request indexing" lives. Google offers no API for
+ * that button outside job and livestream pages, so the admin presses it there.
+ */
+export const inspectLink = (site: string, url: string) => `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(site)}&id=${encodeURIComponent(url)}`;
+
+/** R1535: the site's main sitemap among the submitted ones (the root /sitemap.xml), else the most recently read. */
+export function mainSitemap(list: SitemapInfo[] | undefined, base = "https://www.outlly.com"): SitemapInfo | null {
+  if (!list?.length) return null;
+  const root = list.find((s) => s.path.replace(/\/+$/, "") === `${base}/sitemap.xml`);
+  return root ?? [...list].sort((a, b) => (b.lastDownloaded ?? "").localeCompare(a.lastDownloaded ?? ""))[0];
 }
 
 /** Pill tone for Google's verdict: indexed is good, a FAIL is bad, anything else (unknown, discovered) is waiting. */

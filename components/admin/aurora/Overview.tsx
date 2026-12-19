@@ -5,6 +5,7 @@ import type { overview } from "@/lib/admin/metrics";
 import type { todayBlog } from "@/lib/blog/posts";
 import type { LiveMap } from "@/lib/live-map-core";
 import { formatMoney } from "@/lib/billing/money";
+import { conversionCard } from "@/lib/admin/conversion-core";
 import { blogReady } from "@/lib/blog/llm";
 import { cn } from "@/lib/utils";
 import { MetricGrid, Unavailable } from "@/components/admin/ui";
@@ -53,6 +54,7 @@ function kpis(o: Awaited<ReturnType<typeof overview>>, role: AdminRole): KpiProp
       },
       { invert: true, label: "Failed payments, 7 days", value: String(k.failed7), change: delta(k.failed7, k.failedPrev7), compare: "the 7 days before", sub: k.failed7 ? "customers were told why" : undefined, tone: k.failed7 > 0 ? "bad" : undefined, hint: "Payment attempts the provider reported as failed in the last 7 days, compared with the 7 days before that. One customer can appear more than once if several attempts failed." },
       { spark: sp((r) => r.activeSubs), label: "Active subscriptions", value: String(k.activeSubs), change: delta(k.activeSubs, k.activeSubsPrev), compare: "30 days ago", hint: "Paid subscriptions that are active right now, compared with those live 30 days ago. Free plans and trials are not counted." },
+      conversionCard(k.conversion),
     );
   }
   if (can(role, "tickets")) {

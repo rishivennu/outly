@@ -3,7 +3,8 @@ import { json, HttpError } from "@/lib/http";
 import { adminRoute, adminEvent } from "@/lib/admin/route";
 import { getConfig } from "@/lib/settings";
 import { JobError } from "@/lib/blog/job";
-import { getPost, publishPost, regenerateSection, rejectPost, restorePost, schedulePost, unpublishPost, unschedulePost, updatePost, verifySource } from "@/lib/blog/posts";
+import { BlogLlmError } from "@/lib/blog/llm";
+import { fixPost, getPost, publishPost, recheckPost, regenerateSection, rejectPost, restorePost, schedulePost, unpublishPost, unschedulePost, updatePost, verifySource } from "@/lib/blog/posts";
 
 export const dynamic = "force-dynamic";
 /** Regenerating a section is one model call, budgeted at 55 s. */
@@ -14,6 +15,8 @@ const wrap = async <T,>(fn: () => Promise<T>) => {
     return await fn();
   } catch (e) {
     if (e instanceof JobError) throw new HttpError(e.status, e.message, "BLOG");
+    // R1535: an AI timeout on "Rewrite this section" used to surface as a bare 500.
+    if (e instanceof BlogLlmError) throw new HttpError(502, `${e.message} Try again in a minute.`, "BLOG");
     throw e;
   }
 };
@@ -49,10 +52,14 @@ const Act = z.discriminatedUnion("action", [
   z.object({ action: z.literal("schedule"), at: z.string().trim().min(1).max(40) }),
   z.object({ action: z.literal("unschedule") }),
   z.object({ action: z.literal("verifySource"), sourceId: z.string().trim().min(1).max(60), verified: z.boolean() }),
+  z.object({ action: z.literal("recheck") }),
+  z.object({ action: z.literal("fix") }),
 ]);
 
 export const POST = adminRoute<{ params: { id: string } }>("content", async (req, { params, admin }) => {
   const a = Act.parse(await req.json());
+  // R1535 "Fix it for me" answers with how many passages changed, so the desk can say so before it checks again.
+  if (a.action === "fix") return json(await wrap(() => fixPost(admin, params.id)));
   const post = await wrap(async () => {
     switch (a.action) {
       case "publish":
@@ -71,6 +78,8 @@ export const POST = adminRoute<{ params: { id: string } }>("content", async (req
         return unschedulePost(admin, params.id);
       case "verifySource":
         return verifySource(admin, params.id, a.sourceId, a.verified);
+      case "recheck":
+        return recheckPost(admin, params.id);
     }
   });
   if (a.action === "schedule" && post.scheduledFor) {

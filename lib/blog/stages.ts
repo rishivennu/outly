@@ -293,8 +293,8 @@ export interface QualityInput {
   body: string;
   seo: SeoStageOut;
   sources: ResearchStageOut["sources"];
-  /** Titles and keywords of every other article, for the overlap check. */
-  existing: { title: string; primaryKeyword: string }[];
+  /** Titles and keywords of every other article, for the overlap check. R1535: `status` names a draft still in review. */
+  existing: { title: string; primaryKeyword: string; status?: string }[];
   allowedHrefs: string[];
 }
 
@@ -374,12 +374,13 @@ export function qualityChecks(q: QualityInput): QualityCheck[] {
     },
     { id: "stats", label: stats ? `${stats} percentage figure${stats === 1 ? "" : "s"}, ${linkedStats} linked to a source` : "No unsourced percentages", ok: stats === 0 || linkedStats >= stats, critical: false, note: stats > linkedStats ? "A number without a link reads as a made-up statistic. Link it or remove it." : "" },
     { id: "restricted", label: restricted.length ? `Touches restricted topics: ${restricted.join(", ")}` : "Stays clear of restricted topics", ok: restricted.length === 0, critical: true, note: "" },
-    { id: "overlap", label: overlap ? `Overlaps "${overlap.title}"` : "No overlap with existing articles", ok: !overlap, critical: true, note: overlap ? "Two articles for one query compete with each other. Merge or change the angle." : "" },
+    { id: "overlap", label: overlap ? `Overlaps "${overlap.title}"` : "No overlap with existing articles", ok: !overlap, critical: true, note: overlap ? (overlap.status === "pending" ? "That one is an older draft still waiting for review. Reject one of the two, or change this article's angle." : "Two articles for one query compete with each other. Merge or change the angle.") : "" },
     { id: "promotion", label: `Outlly mentioned ${outllyMentions} time${outllyMentions === 1 ? "" : "s"}`, ok: outllyMentions <= (q.outline.featureTieIn ? 4 : 0), critical: false, note: outllyMentions > 4 ? "That is more promotion than the brief allows." : !q.outline.featureTieIn && outllyMentions ? "The outline found no natural tie-in, yet the body mentions Outlly." : "" },
   ];
 }
 
-export async function stageQuality(q: QualityInput): Promise<QualityReport> {
+/** `timeoutMs`: Check again on the review desk answers inside one request, so it asks for a shorter read. */
+export async function stageQuality(q: QualityInput, opts: { timeoutMs?: number } = {}): Promise<QualityReport> {
   const checks = qualityChecks(q);
   const prompt = `${audienceBlock(q.cfg)}
 
@@ -400,16 +401,20 @@ Then one short paragraph of editorial notes for the admin.
 JSON: {"checks":{"onePainPoint":{"ok":boolean,"note":string},"practical":{"ok":boolean,"note":string},"supported":{"ok":boolean,"note":string},"filler":{"ok":boolean,"note":string},"titleAccurate":{"ok":boolean,"note":string},"tieIn":{"ok":boolean,"note":string}},"editorNote":string}`;
   const labels: Record<string, [string, boolean]> = { onePainPoint: ["Solves one clear pain point", true], practical: ["Solution is practical", true], supported: ["Claims are supported or qualified", true], filler: ["No filler", false], titleAccurate: ["Title is accurate", false], tieIn: ["Outlly mention is relevant, not forced", false] };
   let editorNote = "";
+  let editorialAt: string | undefined;
   try {
-    const { data } = await blogJson<{ checks: Record<string, { ok: boolean; note: string }>; editorNote: string }>(VOICE, prompt, { maxTokens: 1500, temperature: 0.2 });
+    const { data } = await blogJson<{ checks: Record<string, { ok: boolean; note: string }>; editorNote: string }>(VOICE, prompt, { maxTokens: 1500, temperature: 0.2, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) });
     for (const [id, [label, critical]] of Object.entries(labels)) {
       const c = data?.checks?.[id];
-      checks.push({ id, label, ok: c?.ok !== false, critical, note: c?.ok === false ? String(c?.note ?? "") : "" });
+      // R1535: a check the AI left out is not a pass; it says so, and Check again asks once more.
+      const answered = typeof c?.ok === "boolean";
+      checks.push({ id, label, ok: c?.ok === true, critical, note: !answered ? "The AI editor did not answer this one. Press Check again." : c?.ok === false ? String(c?.note ?? "") : "" });
     }
     editorNote = String(data?.editorNote ?? "");
+    editorialAt = new Date().toISOString();
   } catch (e: any) {
     // The code checks still stand; the editorial read is marked as missing rather than faked.
     editorNote = `Editorial read unavailable (${e?.message ?? "AI did not answer"}). The checks above are automatic only.`;
   }
-  return { checks, ok: checks.every((c) => c.ok || !c.critical), editorNote, wordCount: countWords(q.body) };
+  return { checks, ok: checks.every((c) => c.ok || !c.critical), editorNote, wordCount: countWords(q.body), ...(editorialAt ? { editorialAt } : {}) };
 }

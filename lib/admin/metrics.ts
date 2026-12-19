@@ -3,6 +3,8 @@ import { subDays } from "date-fns";
 import { db } from "../db";
 import { cached } from "../cache";
 import { FX_PER_USD, isCurrency } from "../billing/currency";
+import { freeToPaid } from "./conversion-core";
+import { SAMPLE_DOMAIN } from "./sample";
 
 /** Visitors now pay in their own currency, so every total is converted to the reporting currency at the list-price rate. */
 const convert = (minor: number, from: string, to: string) => (from === to || !isCurrency(from) || !isCurrency(to) ? minor : Math.round((minor / FX_PER_USD[from]) * FX_PER_USD[to]));
@@ -18,13 +20,15 @@ async function computeOverview(days: number) {
   const now = new Date();
   const since = subDays(now, days - 1);
   since.setUTCHours(0, 0, 0, 0);
-  const [users, activity, subs, pays, tickets, plans] = await Promise.all([
-    db.user.findMany({ select: { id: true, createdAt: true } }),
+  const [users, activity, subs, pays, tickets, plans, planPays] = await Promise.all([
+    db.user.findMany({ select: { id: true, email: true, createdAt: true } }),
     db.userActivityDay.findMany({ where: { day: { gte: dayKey(subDays(now, Math.max(days, 30))) } }, select: { userId: true, day: true } }),
     db.subscription.findMany({ select: { id: true, planId: true, status: true, priceMinor: true, currency: true, interval: true, createdAt: true, canceledAt: true, sample: true } }),
     db.payment.findMany({ where: { createdAt: { gte: since } }, select: { amountMinor: true, currency: true, status: true, createdAt: true, planId: true, sample: true } }),
     db.ticket.groupBy({ by: ["status", "priority"], _count: true }),
     db.plan.findMany({ select: { id: true, name: true } }),
+    // R1535: every real plan payment ever, for the free-to-paid card (the `pays` above only cover the chart window).
+    db.payment.findMany({ where: { status: "succeeded", purpose: { not: "topup" }, amountMinor: { gt: 0 }, sample: false }, select: { userId: true, createdAt: true, status: true, purpose: true, amountMinor: true, sample: true } }),
   ]);
   const planName = new Map(plans.map((p) => [p.id, p.name]));
   const today = dayKey(now);
@@ -103,7 +107,7 @@ async function computeOverview(days: number) {
   return {
     currency: ccy,
     at: now.toISOString(),
-    kpi: { dau, dauPrev, wau, mau, totalUsers: users.length, signups30, signupsPrev, mrr, mrrPrev, rev30, revPrev: revPrev._sum.amountMinor ?? 0, failed7, failedPrev7, churn, churnBase, canceled30, churnPrev, activeSubs: active.length, activeSubsPrev: activeAtStart, openTickets, urgentTickets },
+    kpi: { dau, dauPrev, wau, mau, totalUsers: users.length, signups30, signupsPrev, mrr, mrrPrev, rev30, revPrev: revPrev._sum.amountMinor ?? 0, failed7, failedPrev7, churn, churnBase, canceled30, churnPrev, activeSubs: active.length, activeSubsPrev: activeAtStart, openTickets, urgentTickets, conversion: freeToPaid(users, planPays, SAMPLE_DOMAIN, { from: d30, end: now }) },
     series,
     revenueByPlan: [...byPlan.entries()].map(([name, v]) => ({ name, value: v / 100 })).sort((a, b) => b.value - a.value),
     sample,

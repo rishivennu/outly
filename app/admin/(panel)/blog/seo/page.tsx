@@ -4,7 +4,7 @@ import { ago, Card, CardTitle, Empty, ErrorState, fmtDate, MetricGrid, PageHead,
 import { AdminKpi } from "@/components/admin/motion/AdminKpi";
 import { GscRefreshButton } from "@/components/admin/seo/SeoActions";
 import { loadBlogSeo } from "@/lib/seo/blog-seo";
-import { inspectionTone } from "@/lib/seo/blog-table";
+import { inspectionTone, inspectLink, isIndexed } from "@/lib/seo/blog-table";
 import { INSPECT_MAX } from "@/lib/seo/gsc";
 
 export const metadata = { title: "Blog SEO" };
@@ -19,7 +19,7 @@ const n = (v: number) => Math.round(v).toLocaleString("en-IN");
  */
 export default async function BlogSeo() {
   await requireAdmin("content");
-  const { gsc, table } = await loadBlogSeo();
+  const { gsc, table, site, account, sitemap, submit, drafts, restricted } = await loadBlogSeo();
   return (
     <>
       <PageHead eyebrow="Content Studio" title="SEO performance" body="Clicks, impressions, position and index status for each published article, from Google Search Console." />
@@ -36,11 +36,33 @@ export default async function BlogSeo() {
             <>
               <p className="mb-3 text-[12.5px] text-muted-foreground">{gsc.report.range.startDate} to {gsc.report.range.endDate}, read {ago(gsc.fetchedAt)}.</p>
               <MetricGrid className="mb-4">
-                <AdminKpi i={0} label="Articles shown in search" value={`${table.totals.inSearch} of ${table.totals.published}`} />
-                <AdminKpi i={1} label="Clicks" value={n(table.totals.clicks)} />
-                <AdminKpi i={2} label="Impressions" value={n(table.totals.impressions)} />
-                <AdminKpi i={3} label="Average position" value={table.totals.position ? table.totals.position.toFixed(1) : "none"} />
+                {/* R1535: indexed first. "Shown in search" alone read as "Google is not indexing", though most articles were in. */}
+                <AdminKpi i={0} label="In Google's index" value={`${table.totals.indexed} of ${table.totals.inspected || table.totals.published}`} hint="Articles Search Console's URL Inspection reports as indexed. Only indexed pages can appear in results." />
+                <AdminKpi i={1} label="Shown in search" value={`${table.totals.inSearch} of ${table.totals.published}`} hint="Articles with at least one impression in these 28 days. Indexing comes first; impressions follow when Google ranks the page for a search." />
+                <AdminKpi i={2} label="Clicks" value={n(table.totals.clicks)} />
+                <AdminKpi i={3} label="Impressions" value={n(table.totals.impressions)} />
+                <AdminKpi i={4} label="Average position" value={table.totals.position ? table.totals.position.toFixed(1) : "none"} />
               </MetricGrid>
+              <div className="mb-4 grid gap-2 text-[13px]">
+                {sitemap && (
+                  <p data-testid="seo-sitemap">
+                    Google last read the sitemap {sitemap.lastDownloaded ? ago(sitemap.lastDownloaded) : "never"}
+                    {sitemap.errors ? <>, with {sitemap.errors} error{sitemap.errors === 1 ? "" : "s"}</> : null}.
+                    {submit?.ok && <span className="text-muted-foreground"> Outlly sent it again {ago(submit.at)}, when an article went live.</span>}
+                  </p>
+                )}
+                {restricted && (
+                  <p data-testid="seo-submit-restricted" className="rounded-2xl bg-warning/10 px-4 py-3">
+                    New articles are not sent to Google when they go live: the service account is a Restricted user in Search Console. Open Search Console, Settings, Users and permissions, and set {account ? <b className="break-all">{account}</b> : "the service account"} to Full.
+                  </p>
+                )}
+                {!restricted && submit && !submit.ok && !submit.restricted && <p className="text-muted-foreground">The last sitemap submit did not go through ({submit.error}). It is tried again when the next article goes live.</p>}
+                {drafts > 0 && (
+                  <p data-testid="seo-drafts" className="text-muted-foreground">
+                    {drafts} article{drafts === 1 ? " is" : "s are"} still waiting for review. Google can only find published articles. <Link href="/admin/blog/library" className="font-medium text-foreground underline underline-offset-4">Open the library</Link>
+                  </p>
+                )}
+              </div>
               {table.articles.length === 0 ? (
                 <Empty title="No published articles yet" body="Articles show here once they are published." />
               ) : (
@@ -69,6 +91,11 @@ export default async function BlogSeo() {
                               <>
                                 <Pill tone={inspectionTone(i)}>{i.coverage}</Pill>
                                 <div className="text-[12px] text-muted-foreground">{i.lastCrawl ? `Crawled ${ago(i.lastCrawl)}` : "Not crawled yet"}</div>
+                                {site && !isIndexed(i) && (
+                                  <a data-testid="seo-ask-google" className="mt-1 inline-flex min-h-8 items-center text-[12.5px] font-medium underline underline-offset-4" href={inspectLink(site, a.url)} target="_blank" rel="noopener noreferrer">
+                                    Request indexing in Search Console
+                                  </a>
+                                )}
                               </>
                             )}
                           </td>

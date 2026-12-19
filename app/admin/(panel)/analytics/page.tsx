@@ -7,6 +7,7 @@ import { parseAnalyticsSource } from "@/lib/analytics/outlly-core";
 import { countryMarkers, signupFlow } from "@/lib/admin/analytics-stacks";
 import { outllyAnalytics } from "@/lib/admin/analytics";
 import { parseWindow, windowLabel, type OutllyAnalytics } from "@/lib/admin/analytics-core";
+import { conversionLabel, ofAccounts, type Conversion } from "@/lib/admin/conversion-core";
 import { Card, CardTitle, Empty, ErrorState, Hint, MetricGrid, PageHead, Table } from "@/components/admin/ui";
 import { FilterChips } from "@/components/admin/SearchBox";
 import { AdminDateRangePicker, AdminFilterBar, ReportMeta } from "@/components/admin/FilterBar";
@@ -59,8 +60,26 @@ function ListPanel<T>({ title, hint, panel, empty, render }: { title: string; hi
   );
 }
 
+/**
+ * R1535: free to paid for the people who signed up in the range (paid by now), with the all-time rate beneath.
+ * Pricing Lab keeps the stricter 60-day cohort rate the pricing decision uses.
+ */
+function ConversionKpi({ c, span }: { c: Conversion; span: string }) {
+  const w = c.window;
+  const all = `${ofAccounts(c.allTime.paid, c.allTime.users)} ever paid`;
+  return (
+    <AdminKpi
+      label="Free to paid"
+      value={w && w.users ? conversionLabel(w) : conversionLabel(c.allTime)}
+      sub={!c.payments ? `No payments yet · ${all}` : w && w.users ? `${n(w.paid)} of ${n(w.users)} new account${w.users === 1 ? "" : "s"} ${span} · all time ${conversionLabel(c.allTime)}` : `all time · ${all}`}
+      hint={`Share of people who made a real plan payment after signing up: a successful payment above zero, not a credit top-up, a beta or referral gift, or sample data. The big number follows the people who signed up ${span}, whether they paid then or later; with no sign-ups in the range it shows the all-time rate.${c.medianDays !== null ? ` Half of those who paid did so within ${c.medianDays} day${c.medianDays === 1 ? "" : "s"} of signing up.` : ""} Pricing Lab shows the 60-day rate the pricing decision uses.`}
+      i={5}
+    />
+  );
+}
+
 /** 1166: Outlly's own records. Every account and post counts, no cookie needed; one window drives every panel. */
-function OutllyView({ r }: { r: OutllyAnalytics }) {
+function OutllyView({ r }: { r: OutllyAnalytics & { conversion: Conversion } }) {
   const w = r.window;
   const span = w.custom ? "in the range" : `in the last ${w.days} days`;
   const t = r.totals;
@@ -76,6 +95,7 @@ function OutllyView({ r }: { r: OutllyAnalytics }) {
         <AdminKpi label="Active people" value={n(t.active)} sub={`used Outlly ${span}`} hint="Distinct people with at least one active day (they opened the studio) inside the range." i={2} />
         <AdminKpi label="Active today" value={n(t.activeToday)} sub="today, UTC" hint="Distinct people active on today's UTC date, whatever range is picked." i={3} />
         <AdminKpi label="Posts published" value={n(t.postsPublished)} sub={`${n(t.publishes)} platform publishes`} hint="Posts with at least one real publish in the range. A post sent to three platforms is one post and three platform publishes. Practice runs do not count." i={4} />
+        <ConversionKpi c={r.conversion} span={span} />
       </MetricGrid>
 
       <div className="mb-5 grid gap-5 xl:grid-cols-2 [&>*]:min-w-0">

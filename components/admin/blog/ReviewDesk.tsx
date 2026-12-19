@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CalendarClock, Check, ExternalLink, Loader2, Monitor, RefreshCw, Smartphone } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ExternalLink, Loader2, Monitor, RefreshCw, Smartphone, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
@@ -12,7 +12,7 @@ import { adminApi } from "@/lib/client/admin-api";
 import { cn } from "@/lib/utils";
 import { ScrollX } from "@/components/ui/scroll-x";
 import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";
-import { countWords, readingMinutes, type BlogJobView, type BlogPostPatch, type BlogPostView } from "@/lib/blog/types";
+import { countWords, isEditorialCheck, isFixableCheck, readingMinutes, type BlogJobView, type BlogPostPatch, type BlogPostView } from "@/lib/blog/types";
 import { renderMarkdown } from "@/lib/blog/markdown";
 import { Card, CardTitle, Pill, Tooltip, fmtDate } from "../ui";
 import { BlogArticle } from "@/components/blog/BlogArticle";
@@ -73,17 +73,48 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
     setBusy(action);
     setErr(null);
     try {
-      if (dirty && !(await save())) return;
+      // R1535: rejecting discards the draft, so unsaved edits are not saved first (a failing save used to stop the reject).
+      if (action !== "reject" && dirty && !(await save())) return;
       const r = await adminApi<{ post: BlogPostView }>(`/api/admin/blog/posts/${post.id}`, { method: "POST", json: { action, ...extra } });
       setPost(r.post);
       setD(toPatch(r.post));
-      toast(action === "publish" ? "Published. It is live now." : action === "unschedule" ? "Schedule cancelled. Still approved, not live." : action === "unpublish" ? "Taken offline" : action === "reject" ? "Article rejected" : action === "restore" ? "Back in the review queue" : action === "verifySource" ? (extra.verified ? "Marked as checked" : "Marked as unchecked") : "Section rewritten");
+      toast(action === "publish" ? "Published. It is live now." : action === "unschedule" ? "Schedule cancelled. Still approved, not live." : action === "unpublish" ? "Taken offline" : action === "reject" ? "Article rejected" : action === "restore" ? "Back in the review queue" : action === "verifySource" ? (extra.verified ? "Marked as checked" : "Marked as unchecked") : action === "recheck" ? (r.post.quality?.ok ? "Checked again. All blocking checks pass." : "Checked again. Some checks still need attention.") : "Section rewritten");
       router.refresh();
     } catch (e: any) {
       setErr(e.message);
     } finally {
       setBusy(null);
       setConfirm(null);
+    }
+  }
+  // R1535: the AI edits only the flagged sentences, then the AI editor reads the result, so one press can clear the block.
+  async function fixIt() {
+    if (busy) return;
+    setErr(null);
+    if (dirty && !(await save())) return;
+    setBusy("fix");
+    try {
+      const f = await adminApi<{ post: BlogPostView; applied: number; skipped: number }>(`/api/admin/blog/posts/${post.id}`, { method: "POST", json: { action: "fix" } });
+      setPost(f.post);
+      setD(toPatch(f.post));
+      const changed = `Changed ${f.applied} passage${f.applied === 1 ? "" : "s"}.`;
+      setBusy("recheck");
+      try {
+        const r = await adminApi<{ post: BlogPostView }>(`/api/admin/blog/posts/${post.id}`, { method: "POST", json: { action: "recheck" } });
+        setPost(r.post);
+        setD(toPatch(r.post));
+        const left = r.post.quality?.checks.filter((c) => c.critical && !c.ok).length ?? 0;
+        toast(`${changed} ${left ? `${left} check${left === 1 ? " still needs" : "s still need"} you.` : "All blocking checks pass."}`);
+      } catch (e: any) {
+        // The fix is saved; only the second read failed.
+        toast(`${changed} Saved.`);
+        setErr(`${e.message} The changes are saved; press Check again.`);
+      }
+      router.refresh();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(null);
     }
   }
   // R1178: approving for a moment. Throws so the form shows the server's reason (a failing check, a bad date) inline.
@@ -113,6 +144,10 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
 
   const q = post.quality;
   const blocking = q?.checks.filter((c) => c.critical && !c.ok) ?? [];
+  // R1535: what the desk can offer for a block: the AI editor's verdicts clear with "Check again", text problems with a fix.
+  const aiBlock = blocking.some((c) => isEditorialCheck(c.id));
+  const staleBlock = blocking.some((c) => c.stale);
+  const canFix = blocking.some((c) => isFixableCheck(c.id));
   const scheduled = post.status === "approved" && !!post.scheduledFor;
   const st = scheduled ? { label: "Scheduled", tone: "info" as const } : (STATUS[post.status] ?? { label: post.status, tone: "muted" as const });
 
@@ -195,17 +230,40 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
             {err}
           </p>
         )}
-        {!live && blocking.length > 0 && (
-          <p className="basis-full rounded-2xl bg-warning/10 p-3 text-[13.5px]">
-            <AlertTriangle className="mr-1.5 inline h-4 w-4" aria-hidden /> Publishing is blocked until these pass: {blocking.map((c) => c.label).join("; ")}. Edit the article or regenerate a section, then save.{blocking.some((c) => c.id === "sources") && (
-              <>
-                {" "}
-                <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-0.5 align-baseline font-medium text-foreground underline underline-offset-4 touch:h-auto" onClick={() => setTab("sources")}>
-                  Check the sources
-                </Button>
-              </>
+        {!live && post.status !== "rejected" && blocking.length > 0 && (
+          <div data-testid="review-blocked" className="basis-full rounded-2xl bg-warning/10 p-3 text-[13.5px]">
+            <p>
+              <AlertTriangle className="mr-1.5 inline h-4 w-4" aria-hidden /> Publishing is blocked until these pass: {blocking.map((c) => c.label).join("; ")}.
+              {staleBlock ? " You changed the article after the AI editor read it, so check again." : canFix ? " Let the AI fix the flagged sentences, or edit them yourself and check again." : " Edit the article, then save."}
+              {blocking.some((c) => c.id === "sources") && (
+                <>
+                  {" "}
+                  <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-0.5 align-baseline font-medium text-foreground underline underline-offset-4 touch:h-auto" onClick={() => setTab("sources")}>
+                    Check the sources
+                  </Button>
+                </>
+              )}
+            </p>
+            {(canFix || aiBlock) && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {canFix && (
+                  <Button type="button" variant="lime" size="sm" className="min-h-11" onClick={fixIt} disabled={!!busy}>
+                    {busy === "fix" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />} Fix it for me
+                  </Button>
+                )}
+                {aiBlock && (
+                  <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => act("recheck")} disabled={!!busy}>
+                    {busy === "recheck" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Check again
+                  </Button>
+                )}
+              </div>
             )}
-          </p>
+            {(busy === "fix" || busy === "recheck") && (
+              <p role="status" className="mt-2 text-[12.5px] text-muted-foreground">
+                {busy === "fix" ? "Fixing the flagged sentences. This can take a minute." : "The AI editor is reading the article again. This can take a minute."}
+              </p>
+            )}
+          </div>
         )}
       </Card>
 
@@ -410,7 +468,18 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
 
         <div className="grid content-start gap-5">
           <Card as="div">
-            <CardTitle hint="Automatic checks run on every save. The editorial read is the AI's opinion of the draft; neither is a promise of search performance.">Quality report</CardTitle>
+            <CardTitle
+              hint="Code checks run on every save. The AI editor reads the article when it is written and when you press Check again. Neither is a promise of search performance."
+              action={
+                !live && q && post.status !== "rejected" ? (
+                  <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={() => act("recheck")} disabled={!!busy}>
+                    {busy === "recheck" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Check again
+                  </Button>
+                ) : undefined
+              }
+            >
+              Quality report
+            </CardTitle>
             {q ? (
               <>
                 <p className={cn("mt-3 text-[13.5px] font-medium", q.ok ? "text-success" : "text-warning")}>{q.ok ? "All blocking checks pass." : `${blocking.length} blocking check${blocking.length === 1 ? "" : "s"} need attention.`}</p>
@@ -424,6 +493,7 @@ export function ReviewDesk({ initial, categories, allowedLinks, siteUrl, timezon
                         <span className={cn(!c.ok && "font-medium")}>{c.label}</span>
                         {!c.ok && c.critical && <span className="sr-only"> (blocks publishing)</span>}
                         {c.note && <span className="block text-[12.5px] text-muted-foreground">{c.note}</span>}
+                        {c.stale && <span className="block text-[12px] text-warning">Read before your last edit</span>}
                       </span>
                     </li>
                   ))}

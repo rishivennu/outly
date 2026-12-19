@@ -7,9 +7,11 @@ import { adminEvent } from "../admin/route";
 import { allowedLinks, JobError, localDay, toView } from "./job";
 import { pingIndexNow, siteBase } from "./indexnow";
 import { categorySlug } from "./public";
-import { blogJson } from "./llm";
-import { qualityChecks } from "./stages";
-import { countWords, parseJson, parseList, readingMinutes, SLUG_RE, slugify, type BlogJobView, type BlogPostPatch, type BlogPostView, type OutlineStageOut, type QualityReport, type SeoStageOut, type TopicCandidate } from "./types";
+import { blogJson, BlogLlmError } from "./llm";
+import { qualityChecks, stageQuality, type QualityInput } from "./stages";
+import { applyEdits, fixPrompt } from "./fix-edits";
+import { submitSitemap } from "../seo/sitemap-submit";
+import { countWords, isEditorialCheck, isFixableCheck, markEditorialStale, parseJson, parseList, readingMinutes, SLUG_RE, slugify, type BlogJobView, type BlogPostPatch, type BlogPostView, type OutlineStageOut, type QualityReport, type SeoStageOut, type TopicCandidate } from "./types";
 
 /**
  * R1175 review desk: reading, editing, rejecting and publishing articles. Every change by an admin leaves an
@@ -139,7 +141,9 @@ export async function updatePost(admin: AdminSession, id: string, patch: BlogPos
   const title = (data.title as string) ?? cur.title;
   if (!title) throw new JobError("The title cannot be empty.");
   const merged = { ...cur, ...data } as typeof cur;
-  const report = await refreshQuality(merged);
+  // R1535: the AI editor read the old words; its verdicts stay (they still count) but say so until "Check again".
+  const textChanged = (["bodyMd", "title", "seoTitle"] as const).some((k) => k in data && data[k] !== cur[k]);
+  const report = await refreshQuality(merged, { textChanged });
   const saved = await db.blogPost.update({ where: { id }, data: { ...data, title, qualityReport: JSON.stringify(report), qualityOk: report.ok, reviewedBy: admin.login }, include: { sources: true } });
   await audit(admin, "blog.edit", id, pick(cur, Object.keys(data)), pick(saved, Object.keys(data)));
   if (saved.status === "published") {
@@ -150,19 +154,76 @@ export async function updatePost(admin: AdminSession, id: string, patch: BlogPos
 }
 const pick = (o: any, keys: string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 
-/** Re-runs the code checks against the current text; keeps the model's editorial checks from the last run. */
-async function refreshQuality(p: PostRow): Promise<QualityReport> {
+/** The inputs both halves of the gate read, rebuilt from the saved article. */
+async function qualityInput(p: PostRow): Promise<QualityInput> {
   const cfg = await getConfig("blog");
-  const prev = parseJson<QualityReport | null>(p.qualityReport, null);
   const topic: TopicCandidate = { topic: p.title, problem: p.painPoint, primaryKeyword: p.primaryKeyword, searchIntent: p.searchIntent, category: p.category, score: 0, basis: "" };
   const outline: OutlineStageOut = { workingTitle: p.title, sections: [], featureTieIn: p.featureTieIn, tieInReason: "" };
   const seo: SeoStageOut = { seoTitle: p.seoTitle || p.title, metaDescription: p.metaDescription, slug: p.slug, primaryKeyword: p.primaryKeyword, secondaryKeywords: parseList(p.secondaryKeywords), searchIntent: p.searchIntent, relatedQuestions: parseList(p.relatedQuestions), category: p.category, tags: parseList(p.tags), ogTitle: p.seoTitle, ogDescription: p.metaDescription, internalLinks: parseJson(p.internalLinks, []), excerpt: p.excerpt };
   // Overlap is judged against what is live or approved, plus older drafts: a newer duplicate in the queue must not block the original.
-  const existing = await db.blogPost.findMany({ where: { id: { not: p.id }, OR: [{ status: { in: ["published", "approved"] } }, { status: "pending", createdAt: { lt: p.createdAt } }] }, select: { title: true, primaryKeyword: true } });
-  const codeChecks = qualityChecks({ cfg, topic, outline, body: p.bodyMd, seo, sources: (p.sources ?? []).map((s) => ({ ...s, kind: s.kind as any })), existing, allowedHrefs: (await allowedLinks(p.id)).map((l) => l.href) });
+  const existing = await db.blogPost.findMany({ where: { id: { not: p.id }, OR: [{ status: { in: ["published", "approved"] } }, { status: "pending", createdAt: { lt: p.createdAt } }] }, select: { title: true, primaryKeyword: true, status: true } });
+  return { cfg, topic, outline, body: p.bodyMd, seo, sources: (p.sources ?? []).map((s) => ({ ...s, kind: s.kind as any })), existing, allowedHrefs: (await allowedLinks(p.id)).map((l) => l.href) };
+}
+
+/**
+ * Re-runs the code checks against the current text; keeps the model's editorial checks from the last run.
+ * R1535: when the text changed, those kept verdicts are marked stale so the desk asks for "Check again".
+ */
+async function refreshQuality(p: PostRow, opts: { textChanged?: boolean } = {}): Promise<QualityReport> {
+  const prev = parseJson<QualityReport | null>(p.qualityReport, null);
+  const codeChecks = qualityChecks(await qualityInput(p));
   const codeIds = new Set(codeChecks.map((c) => c.id));
-  const checks = [...codeChecks, ...(prev?.checks ?? []).filter((c) => !codeIds.has(c.id))];
-  return { checks, ok: checks.every((c) => c.ok || !c.critical), editorNote: prev?.editorNote ?? "", wordCount: countWords(p.bodyMd) };
+  const kept = (prev?.checks ?? []).filter((c) => !codeIds.has(c.id));
+  const checks = [...codeChecks, ...(opts.textChanged ? markEditorialStale(kept) : kept)];
+  return { checks, ok: checks.every((c) => c.ok || !c.critical), editorNote: prev?.editorNote ?? "", wordCount: countWords(p.bodyMd), ...(prev?.editorialAt ? { editorialAt: prev.editorialAt } : {}) };
+}
+
+/**
+ * R1535 "Check again": the AI editor reads the article as it is now, alongside the code checks. Before this, an
+ * edit could never clear an AI verdict (only a whole rewrite could), so a fixed draft stayed blocked. If the AI does
+ * not answer, the old report stays and the admin is told; a missing read never counts as a pass.
+ */
+export async function recheckPost(admin: AdminSession, id: string): Promise<BlogPostView> {
+  const cur = await db.blogPost.findUnique({ where: { id }, include: { sources: true } });
+  if (!cur) throw new JobError("Article not found.", 404);
+  if (cur.status === "published") throw new JobError("This article is already live.", 409);
+  // 45 s leaves room inside the route's 60 s for the code checks and the save.
+  const report = await stageQuality(await qualityInput(cur), { timeoutMs: 45_000 });
+  if (!report.checks.some((c) => isEditorialCheck(c.id))) throw new JobError("The AI editor did not answer. Nothing changed; try again in a minute.", 502);
+  const saved = await db.blogPost.update({ where: { id }, data: { qualityReport: JSON.stringify(report), qualityOk: report.ok, reviewedBy: admin.login }, include: { sources: { orderBy: { accessedAt: "asc" } } } });
+  await audit(admin, "blog.recheck", id, { qualityOk: cur.qualityOk }, { qualityOk: report.ok });
+  return postView(saved);
+}
+
+const FIX_SYSTEM = "You are a careful copy editor for Outlly's blog. You make the smallest edits that solve the problems you are given, you never invent facts, numbers, studies or quotes, and you answer only with the JSON asked for.";
+
+/**
+ * R1535 "Fix it for me": the AI rewrites only the sentences the failing checks point at (invented numbers, filler, a
+ * missing keyword, a forced mention), as exact find/replace edits that code applies when safe (lib/blog/fix-edits.ts).
+ * Saved like an admin edit (audit-logged, code checks re-run, AI verdicts marked stale); the desk then runs Check again.
+ */
+export async function fixPost(admin: AdminSession, id: string): Promise<{ post: BlogPostView; applied: number; skipped: number }> {
+  const cur = await db.blogPost.findUnique({ where: { id } });
+  if (!cur) throw new JobError("Article not found.", 404);
+  if (cur.status === "published") throw new JobError("Unpublish before changing a live article.", 409);
+  if (cur.status === "rejected") throw new JobError("Restore the article before fixing it.", 409);
+  const problems = (parseJson<QualityReport | null>(cur.qualityReport, null)?.checks ?? []).filter((c) => !c.ok && isFixableCheck(c.id));
+  if (!problems.length) throw new JobError("None of the failing checks can be fixed with small edits. Edit the article by hand.", 409);
+  const body = cur.bodyMd.replace(/\r\n/g, "\n");
+  let edits: unknown;
+  try {
+    const { data } = await blogJson<{ edits: unknown }>(FIX_SYSTEM, fixPrompt({ title: cur.title, keyword: cur.primaryKeyword, body, problems }), { maxTokens: 3000, temperature: 0.2, timeoutMs: 45_000 });
+    edits = data?.edits;
+  } catch (e) {
+    if (e instanceof BlogLlmError) throw new JobError(`${e.message} Nothing changed; try again in a minute.`, 502);
+    throw e;
+  }
+  const r = applyEdits(body, edits);
+  if (!r.applied) throw new JobError("The AI found nothing it could change safely. Edit the flagged sentences by hand, then press Check again.", 422);
+  if (countWords(r.text) < 200) throw new JobError("That fix would cut too much of the article, so nothing changed.", 422);
+  const post = await updatePost(admin, id, { bodyMd: r.text });
+  await audit(admin, "blog.fix", id, { checks: problems.map((c) => c.id) }, { applied: r.applied, skipped: r.skipped });
+  return { post, applied: r.applied, skipped: r.skipped };
 }
 
 export async function rejectPost(admin: AdminSession, id: string, reason: string): Promise<BlogPostView> {
@@ -205,6 +266,8 @@ export async function publishPost(admin: AdminSession, id: string): Promise<Blog
   revalidateBlog(saved.slug, saved.category);
   const base = siteBase();
   void pingIndexNow([`${base}/blog/${saved.slug}`, `${base}/blog`]).catch((e) => console.warn("[indexnow]", e));
+  // R1535: IndexNow does not reach Google. Re-submitting the sitemap in Search Console makes Google read it again soon.
+  void submitSitemap().catch((e) => console.warn("[sitemap-submit]", e));
   return postView(saved);
 }
 

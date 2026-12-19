@@ -289,6 +289,8 @@ describe("R1378 Search Console answers from the kept copy", () => {
     const google = (async (url: string) => {
       if (url === TOKEN_URL) return Response.json({ access_token: "tok" });
       if (url.includes("urlInspection")) return Response.json({ inspectionResult: { indexStatusResult: { verdict: "PASS", coverageState: "Submitted and indexed" } } });
+      // R1535: the sitemap list and the account's permission ride along with each refresh; only the query is counted.
+      if (url.includes("/sitemaps") || !url.includes("/searchAnalytics/")) return Response.json({});
       calls++;
       await gate;
       return Response.json({ rows: [{ keys: [urls[0]], clicks, impressions: 5, ctr: 0.2, position: 3 }] });

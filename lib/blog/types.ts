@@ -104,6 +104,8 @@ export interface QualityCheck {
   /** A failing critical check blocks Approve & Publish until the admin fixes or regenerates. */
   critical: boolean;
   note: string;
+  /** R1535: an AI editor verdict read from an older version of the text (the admin edited it since). Still counts. */
+  stale?: boolean;
 }
 export interface QualityReport {
   checks: QualityCheck[];
@@ -111,6 +113,23 @@ export interface QualityReport {
   /** Model's one-paragraph editorial read. Not an SEO guarantee, and the UI says so. */
   editorNote: string;
   wordCount: number;
+  /** R1535: when the AI editor last read the article (generation or "Check again"). */
+  editorialAt?: string;
+}
+
+/**
+ * R1535: the AI editor's checks. Code re-runs the other checks on every save; these only change when the AI reads the
+ * article again ("Check again"), so an edit marks them stale instead of leaving an old verdict looking current.
+ */
+export const EDITORIAL_CHECKS = ["onePainPoint", "practical", "supported", "filler", "titleAccurate", "tieIn"] as const;
+export const isEditorialCheck = (id: string) => (EDITORIAL_CHECKS as readonly string[]).includes(id);
+/** Problems small text edits can solve ("Fix it for me"). Overlap, sources, structure and slug need a person. */
+export const FIXABLE_CHECKS = ["supported", "stats", "filler", "practical", "keyword", "tieIn", "promotion"] as const;
+export const isFixableCheck = (id: string) => (FIXABLE_CHECKS as readonly string[]).includes(id);
+
+/** R1535: after an edit, the AI verdicts are kept (they still block) but marked as read from an older version. */
+export function markEditorialStale(checks: QualityCheck[]): QualityCheck[] {
+  return checks.map((c) => (isEditorialCheck(c.id) ? { ...c, stale: true } : c));
 }
 
 export type StageData = Partial<{

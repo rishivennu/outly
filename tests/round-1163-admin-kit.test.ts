@@ -139,7 +139,7 @@ describe("1163 pages", () => {
   test("Overview: every metric explains itself, Active subscriptions is gated on money not tickets", () => {
     const page = read("app/admin/(panel)/page.tsx");
     const kpis = page.split("\n").filter((l) => l.includes("<Kpi "));
-    expect(kpis.length).toBe(8);
+    expect(kpis.length).toBe(9); // R1535: Free to paid
     for (const l of kpis) expect(l).toContain("hint=");
     const ticketsBranch = page.slice(page.indexOf('can(admin.role, "tickets")'));
     expect(ticketsBranch).not.toContain('label="Active subscriptions"');
