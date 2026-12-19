@@ -762,7 +762,7 @@ function CommentProblems({ errors, accounts = [], busy, onRetry }: { errors: Inb
       title={
         <>
           {head.title}
-          {named.length > 0 && <span className="font-normal text-foreground/80"> ({joinNames(named.slice(0, 3))}{named.length > 3 ? ` and ${named.length - 3} more` : ""})</span>}
+          {named.length > 0 && <span className="font-normal text-foreground/80 pwa:hidden"> ({joinNames(named.slice(0, 3))}{named.length > 3 ? ` and ${named.length - 3} more` : ""})</span>}
         </>
       }
       body={head.body}

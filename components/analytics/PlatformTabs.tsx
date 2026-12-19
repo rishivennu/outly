@@ -202,10 +202,16 @@ export function AnalyticsAlerts({ links, lost: counts = {} }: { links: Partial<R
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
   return (
     <div role="status" className="page-frame">
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-warning/10 px-4 py-1.5 text-sm">
-        <CircleAlert className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
+      {/* R1530: in the Home Screen app it is one quiet line (no card): "X: sign in again · Reconnect". */}
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-warning/10 px-4 py-1.5 text-sm pwa:mt-2 pwa:gap-x-2 pwa:bg-transparent pwa:px-1 pwa:py-0 pwa:text-[13px]">
+        <CircleAlert className="h-4 w-4 shrink-0 text-warning-ink pwa:h-3.5 pwa:w-3.5" aria-hidden="true" />
         <p className="min-w-0 flex-1 py-1.5">
-          {list} {many ? "need" : "needs"} you to sign in again before {many ? "their" : "its"} numbers update.
+          <span className="pwa:hidden">
+            {list} {many ? "need" : "needs"} you to sign in again before {many ? "their" : "its"} numbers update.
+          </span>
+          <span className="hidden text-muted-foreground pwa:inline">
+            {list}: sign in again to update {many ? "their" : "its"} numbers.
+          </span>
         </p>
         <Link href="/accounts" className="inline-flex min-h-11 items-center font-semibold text-lime-ink underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           Reconnect<span className="sr-only"> {list}</span>

@@ -95,10 +95,11 @@ export function ReportButtons({ days, account, from = null, to = null, csv = tru
   const status = !job ? "" : "error" in job ? job.error : "done" in job ? `${label} saved to your downloads.` : job.pct === null ? `Preparing your ${label}...` : `Downloading your ${label}, ${job.pct}%`;
   return (
     <div ref={box} className="relative shrink-0">
-      <button ref={trigger} type="button" aria-expanded={open} aria-controls="report-menu" aria-disabled={busy || undefined} onClick={() => !busy && setOpen((o) => !o)} className={cn("inline-flex h-11 items-center gap-2 rounded-full px-4 text-sm font-medium transition-[background-color,transform] duration-150 hairline active:scale-[0.96] aria-disabled:cursor-progress [@media(hover:hover)]:hover:bg-secondary/70", ring)}>
+      <button ref={trigger} type="button" aria-expanded={open} aria-controls="report-menu" aria-disabled={busy || undefined} onClick={() => !busy && setOpen((o) => !o)} className={cn("inline-flex h-11 items-center gap-2 rounded-full px-4 pwa:w-11 pwa:justify-center pwa:px-0 text-sm font-medium transition-[background-color,transform] duration-150 hairline active:scale-[0.96] aria-disabled:cursor-progress [@media(hover:hover)]:hover:bg-secondary/70", ring)}>
         {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileDown className="h-4 w-4" aria-hidden="true" />}
-        <span className="tabular-nums">{busy ? (pct === null ? "Preparing" : `${pct}%`) : "Download"}</span>
-        {!busy && <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />}
+        {/* R1530: the Home Screen app shows the icon only; the word stays for screen readers. */}
+        <span className="tabular-nums pwa:sr-only">{busy ? (pct === null ? "Preparing" : `${pct}%`) : "Download"}</span>
+        {!busy && <ChevronDown className={cn("h-4 w-4 text-muted-foreground pwa:hidden transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />}
       </button>
       {open && (
         <div id="report-menu" className="absolute right-0 top-full z-30 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-background p-1.5 shadow-xl hairline sm:left-0 sm:right-auto">
@@ -149,41 +150,42 @@ export function AccountDrill({ accounts, active, onPick, busy }: { accounts: Acc
   if (accounts.length < 2) return null;
   const max = Math.max(...accounts.map((a) => a.views), 1);
   return (
-    <section aria-labelledby="by-account" className="glass mt-3 rounded-[24px] p-4 sm:p-5">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
+    // R1530: in the Home Screen app the accounts are one row of small chips (photo + handle), with no card around them.
+    <section aria-labelledby="by-account" className="glass mt-3 rounded-[24px] p-4 sm:p-5 pwa:!border-0 pwa:!bg-transparent pwa:!p-0 pwa:!shadow-none pwa:![backdrop-filter:none]">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 pwa:sr-only">
         <h2 id="by-account" className="text-lg font-semibold">By account</h2>
         <p className="text-sm text-muted-foreground">Pick one to see only its numbers.</p>
       </div>
       {/* R1514: on a phone the accounts are one row that scrolls sideways, so picking one never pushes the numbers a screen down. */}
       <ul aria-label="Accounts" className="scrollbar-none -m-1 flex snap-x gap-2 overflow-x-auto p-1 sm:m-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:p-0 lg:grid-cols-4">
-        <li className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto">
-          <button type="button" aria-pressed={active === null} disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === null ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold" aria-hidden="true">{accounts.length}</span>
+        <li className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto pwa:w-auto">
+          <button type="button" aria-pressed={active === null} disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left pwa:min-h-11 pwa:gap-2 pwa:rounded-full pwa:py-1 pwa:pl-1 pwa:pr-3.5 hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === null ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold pwa:h-9 pwa:w-9 pwa:text-xs" aria-hidden="true">{accounts.length}</span>
             <span className="min-w-0 flex-1">
-              <span className="block font-medium">All accounts</span>
-              <span className="block text-sm text-muted-foreground">Combined</span>
+              <span className="block font-medium pwa:text-sm">All accounts</span>
+              <span className="block text-sm text-muted-foreground pwa:hidden">Combined</span>
             </span>
           </button>
         </li>
         {accounts.map((a) => (
-          <li key={a.accountId} className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto">
-            <button type="button" aria-pressed={active === a.accountId} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === a.accountId ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
+          <li key={a.accountId} className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto pwa:w-auto">
+            <button type="button" aria-pressed={active === a.accountId} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left pwa:min-h-11 pwa:gap-2 pwa:rounded-full pwa:py-1 pwa:pl-1 pwa:pr-3.5 hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === a.accountId ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
               <span className="relative shrink-0">
                 {a.avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.avatar} alt="" width={40} height={40} loading="lazy" decoding="async" className="h-10 w-10 rounded-full object-cover" referrerPolicy="no-referrer" />
+                  <img src={a.avatar} alt="" width={40} height={40} loading="lazy" decoding="async" className="h-10 w-10 rounded-full object-cover pwa:h-9 pwa:w-9" referrerPolicy="no-referrer" />
                 ) : (
-                  <span className="grid h-10 w-10 place-items-center rounded-full bg-secondary text-sm font-semibold" aria-hidden="true">{a.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-secondary text-sm font-semibold pwa:h-9 pwa:w-9" aria-hidden="true">{a.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
                 )}
                 <span className="absolute -bottom-1 -right-1"><PlatformOrb platform={a.platform as Platform} size={18} /></span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{fmtHandle(a.username)}<span className="sr-only"> on {PLATFORM_META[a.platform as Platform]?.name ?? a.platform}</span></span>
-                <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
+                <span className="block truncate font-medium pwa:max-w-[9rem] pwa:text-sm">{fmtHandle(a.username)}<span className="sr-only"> on {PLATFORM_META[a.platform as Platform]?.name ?? a.platform}</span></span>
+                <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-secondary pwa:hidden" aria-hidden="true">
                   <span className="block h-full rounded-full lime-bg" style={{ width: `${(a.views / max) * 100}%` }} />
                 </span>
               </span>
-              <span className="shrink-0 text-right">
+              <span className="shrink-0 text-right pwa:hidden">
                 <AnimatedNumber value={a.views} id={`drill:${a.accountId}:views`} srSuffix=" views" className="block font-semibold" />
                 <AnimatedNumber value={a.engagement} format="pct" id={`drill:${a.accountId}:eng`} srSuffix=" engaged" className="block text-sm text-muted-foreground" />
               </span>

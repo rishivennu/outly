@@ -205,15 +205,33 @@ export function ScopeBar({
     </div>
   );
   if (chips) {
+    const on = list.find((v) => v.id === current) ?? list[0];
+    const row = platforms.length > 1 || !!extra;
     return (
       <div className="mt-2.5 flex flex-col gap-2">
-        {segmented}
-        {(platforms.length > 1 || extra) && (
-          <div className="flex min-w-0 items-center gap-1.5">
-            {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} counts={chipCounts} />}
-            {extra}
-          </div>
-        )}
+        {/* R1530: in the Home Screen app the four views become one menu pill at the start of the platform row, so the
+            filters are a single row (views, All, platform logos, account) instead of two stacked pill bars. */}
+        <div className="flex min-w-0 pwa:hidden">{segmented}</div>
+        <div className={cn("flex min-w-0 items-center gap-1.5", !row && "hidden pwa:flex")}>
+          {views && on && (
+            <label className="relative hidden h-11 shrink-0 items-center gap-1.5 rounded-full bg-card pl-3.5 pr-2 text-[13px] font-medium text-foreground hairline focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring pwa:flex">
+              <span className="sr-only">Which to show</span>
+              {/* The count already shows on the Comments or Messages tab above, so the pill names the view only. */}
+              <span aria-hidden="true" className="whitespace-nowrap">{on.label}</span>
+              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
+              <select value={current} onChange={(e) => pick(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0">
+                {list.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                    {v.count ? ` (${v.count})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} counts={chipCounts} />}
+          {extra}
+        </div>
       </div>
     );
   }
@@ -257,20 +275,22 @@ export function PlatformChips({ platforms, platform, onPlatform, counts }: { pla
   const count = (k: Platform | "all") => counts?.[k] ?? 0;
   const badge = (k: Platform | "all", on: boolean) =>
     count(k) > 0 ? (
-      <span aria-hidden="true" className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums leading-[17px]", on ? "bg-background/15" : "bg-foreground/10 text-foreground/80")}>
+      <span aria-hidden="true" className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums leading-[17px] pwa:hidden", on ? "bg-background/15" : "bg-foreground/10 text-foreground/80")}>
         {count(k)}
       </span>
     ) : null;
   return (
     <div role="group" aria-label="Platform" className="-my-1 flex min-w-0 flex-1 snap-x items-center gap-1.5 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-20px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <button type="button" aria-pressed={platform === "all"} aria-label={count("all") ? `All platforms, ${count("all")} waiting` : undefined} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
-        All platforms
+        {/* R1530: "All" in the Home Screen app, and every platform chip is its logo only there. */}
+        <span className="pwa:hidden">All platforms</span>
+        <span className="hidden pwa:inline">All</span>
         {badge("all", platform === "all")}
       </button>
       {platforms.map((p) => (
-        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={chip(platform === p)}>
+        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={cn(chip(platform === p), "pwa:px-0")}>
           <PlatformOrb platform={p} size={16} surface={platform === p ? "inverse" : undefined} />
-          <span aria-hidden="true" className="hidden min-[400px]:inline">
+          <span aria-hidden="true" className="hidden min-[400px]:inline pwa:hidden">
             {PLATFORM_META[p].name}
           </span>
           {badge(p, platform === p)}
@@ -377,11 +397,12 @@ export function Tag({ children, tone = "plain" }: { children: ReactNode; tone?: 
 /** One amber line for every connection problem, instead of a stack of red cards before any content. */
 export function ConnectionStrip({ title, body, actions, details }: { title: ReactNode; body?: ReactNode; actions?: ReactNode; details?: ReactNode }) {
   return (
-    <div role="status" className="rounded-2xl bg-warning/10 px-4 py-2.5 text-[13px] ring-1 ring-inset ring-warning/25">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    // R1530: in the Home Screen app a quiet line, not a card: no fill or ring, regular weight, the text keeps its width.
+    <div role="status" className="rounded-2xl bg-warning/10 px-4 py-2.5 text-[13px] ring-1 ring-inset ring-warning/25 pwa:bg-transparent pwa:px-1 pwa:py-0 pwa:ring-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pwa:gap-x-2">
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-warning" />
-        <p className="min-w-0 flex-1">
-          <span className="font-semibold">{title}</span>
+        <p className="min-w-0 flex-1 pwa:flex-[1_1_12rem]">
+          <span className="font-semibold pwa:font-medium">{title}</span>
           {body && <span className="hidden text-foreground/80 sm:inline"> {body}</span>}
         </p>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

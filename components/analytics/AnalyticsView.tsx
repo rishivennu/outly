@@ -101,9 +101,9 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
   const rail = useEdgeFade<HTMLDivElement>(custom ? -1 : value);
   // 1154: on a phone the options stay on one row (short labels, the row scrolls with its edges fading),
   // instead of wrapping into a second line that pushes the numbers down.
-  const opt = "relative h-11 shrink-0 whitespace-nowrap rounded-full px-3 text-sm font-medium tabular-nums transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+  const opt = "relative h-11 pwa:h-10 shrink-0 whitespace-nowrap rounded-full px-3 text-sm font-medium tabular-nums transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
   return (
-    <div ref={rail} role="radiogroup" aria-label="Time range" className="gseg edge-fade scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline">
+    <div ref={rail} role="radiogroup" aria-label="Time range" className="gseg edge-fade scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline pwa:flex-1 pwa:p-0.5">
       {shown.map((r) => (
         <button key={r.d} type="button" role="radio" aria-checked={!custom && value === r.d} aria-label={r.label} onClick={() => onPick(r.d)} className={cn(opt, !custom && value === r.d ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
           {!custom && value === r.d && <motion.span layoutId="range" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
@@ -117,7 +117,7 @@ function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: numb
         <span className="relative">Custom</span>
       </button>
       {maxDays < 365 && (
-        <Link href="/billing" aria-label="More history" className="inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4">
+        <Link href="/billing" aria-label="More history" className="inline-flex h-11 pwa:h-10 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4">
           {/* 1099: the short label keeps the four options on one row on a 360px phone */}
           <span className="sm:hidden">More</span>
           <span className="hidden sm:inline">More history</span>
@@ -842,10 +842,12 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     <div className={cn(FRAME, "transition-opacity", loading && "opacity-60")} aria-busy={loading}>
       {/* The human headline comes first and is the page's h1 on every view. The range picker sits with it because it
           changes exactly these numbers. R1514: compact, so the numbers that answer "how am I doing" are on the first screen. */}
-      <header className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 lg:mt-7">
+      {/* R1530: in the Home Screen app the header is the headline and one row of controls: the eyebrow, the notes and the
+          "Covering" line are left out there (the range pill already says the window). */}
+      <header className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 lg:mt-7 pwa:mt-4 pwa:gap-y-3">
         <section aria-labelledby="insight" className="min-w-0 max-w-4xl">
-          <p className="text-sm font-semibold text-muted-foreground">Published through Outlly</p>
-          <h1 id="insight" className="display mt-1.5 text-[clamp(1.9rem,3.8vw,3.25rem)]">
+          <p className="text-sm font-semibold text-muted-foreground pwa:hidden">Published through Outlly</p>
+          <h1 id="insight" className="display mt-1.5 text-[clamp(1.9rem,3.8vw,3.25rem)] pwa:mt-0 pwa:text-[1.6rem] pwa:leading-tight">
             {head.variant === "views" ? (
               <>
                 {head.before}<span className="energy-text"><AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" /></span> views {range.phrase}.
@@ -858,7 +860,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
               </>
             )}
           </h1>
-          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[15px] text-muted-foreground">
+          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[15px] text-muted-foreground pwa:hidden">
             {head.notes.map((n, i) => (
               <li key={n} className="flex items-center gap-1.5">
                 {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-5 w-5 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-5 w-5 text-warning" aria-hidden="true" />)}
@@ -866,7 +868,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="mt-2 text-sm text-muted-foreground pwa:hidden">
             Covering {rangeLabel(data.window)}.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
           </p>
         </section>

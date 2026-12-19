@@ -84,6 +84,9 @@ const config: Config = {
   plugins: [
     require("tailwindcss-animate"),
     require("tailwindcss/plugin")(({ addVariant }: { addVariant: (name: string, def: string) => void }) => addVariant("touch", "@media (pointer: coarse) and (max-width: 1023.98px)")),
+    // R1530: `pwa:` is Outlly opened from the Home Screen (html[data-pwa], set by the head script before first paint) on a
+    // phone or tablet. The website in a browser and the Android app never match it.
+    require("tailwindcss/plugin")(({ addVariant }: { addVariant: (name: string, def: string) => void }) => addVariant("pwa", "@media (max-width: 1023.98px) { html[data-pwa] & }")),
   ],
 };
 export default config;
