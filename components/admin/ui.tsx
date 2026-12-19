@@ -9,15 +9,19 @@ import { PLATFORM_STATUS } from "@/lib/admin/platform-status";
 /** Server-safe building blocks for admin pages. */
 /** `tight` is for working consoles (1191: Live Assist), where the screen below needs the height more than the title does. */
 /** R1378: `aside` sits on the title's own line (a small status beside the heading) and wraps under it when the line is full. */
-export function PageHead({ eyebrow, greet, title, body, actions, tight, aside }: { eyebrow?: string; greet?: React.ReactNode; title: string; body?: React.ReactNode; actions?: React.ReactNode; tight?: boolean; aside?: React.ReactNode }) {
+/**
+ * R1532: in the Home Screen app (`pwa:`, phones and tablets) the eyebrow goes (it repeats the menu section) and so does a
+ * plain intro under the title. `live` keeps a body that carries status (the gateway, the next run, a sample-data warning).
+ */
+export function PageHead({ eyebrow, greet, title, body, actions, tight, aside, live }: { eyebrow?: string; greet?: React.ReactNode; title: string; body?: React.ReactNode; actions?: React.ReactNode; tight?: boolean; aside?: React.ReactNode; live?: boolean }) {
   const h1 = <h1 className="text-[28px] font-[650] leading-[1.2] tracking-[-0.01em] lg:text-[30px]">{title}</h1>;
   return (
-    <header className={cn("flex flex-wrap items-end justify-between gap-4", tight ? "mb-4" : "mb-7")}>
+    <header className={cn("flex flex-wrap items-end justify-between gap-4", tight ? "mb-4" : "mb-7 pwa:mb-5")}>
       <div className="min-w-0">
         {greet && <div className="mb-3">{greet}</div>}
-        {eyebrow && <p className="eyebrow mb-2 text-[11px]">{eyebrow}</p>}
+        {eyebrow && <p className="eyebrow mb-2 text-[11px] pwa:hidden">{eyebrow}</p>}
         {aside ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{h1}{aside}</div> : h1}
-        {body && <p className="mt-1.5 max-w-prose text-[14px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-[15px]">{body}</p>}
+        {body && <p className={cn("mt-1.5 max-w-prose text-[14px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere] sm:text-[15px]", !live && "pwa:hidden")}>{body}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2 max-sm:w-full">{actions}</div>}
     </header>

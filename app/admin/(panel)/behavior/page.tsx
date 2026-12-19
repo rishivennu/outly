@@ -30,6 +30,7 @@ export default async function BehaviorPage(props: { searchParams: Promise<{ rang
       <PageHead
         eyebrow="Insights"
         title="User behavior"
+        live={!!stats.sample}
         body={stats.sample ? "Includes sample users. Clear sample data on the Overview before you share these numbers." : "Where people drop off, who comes back, and how often."}
       />
       <BehaviorView stats={stats} history={history} selected={selected} tab={searchParams.tab === "ai" ? "ai" : "breakdown"} aiReady={aiReady()} />

@@ -36,7 +36,7 @@ export default async function AppAnalyticsUserPage(props: { params: Promise<{ id
       <Link href="/admin/app-analytics?tab=users" className="mb-3 inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]">
         <ArrowLeft className="h-4 w-4" aria-hidden /> App Analytics
       </Link>
-      <PageHead eyebrow="User activity" title={u.name} body={u.email} actions={<StatusPill status={u.status} />} />
+      <PageHead eyebrow="User activity" title={u.name} body={u.email} live actions={<StatusPill status={u.status} />} />
       <EnterRoot>
         <MetricGrid>
           {[

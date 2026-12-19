@@ -105,7 +105,7 @@ describe("1191 the console is a working screen", () => {
   });
 
   test("the title above the console is one line and gives the screen its height back", () => {
-    expect(ui).toContain('tight ? "mb-4" : "mb-7"');
+    expect(ui).toContain('tight ? "mb-4" : "mb-7 pwa:mb-5"'); // R1532: a little less in the Home Screen app
     expect(page).toContain("<PageHead tight ");
     const body = page.match(/body="([^"]*)"/)?.[1] ?? "";
     expect(body.length).toBeGreaterThan(0);

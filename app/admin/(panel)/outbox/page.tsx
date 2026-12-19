@@ -14,6 +14,7 @@ export default async function Outbox() {
       <PageHead
         eyebrow="Support"
         title="Email outbox"
+        live={cfg.provider === "mock"}
         body={cfg.provider === "mock" ? "Mock mode: email is captured here, not delivered. Switch to Resend in Integrations." : "Every email Outlly sent through Resend, with delivery status."}
       />
       <OutboxView rows={rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }))} />

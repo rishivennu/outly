@@ -32,6 +32,7 @@ export default async function Payments(props: { searchParams: Promise<{ status?:
       <PageHead
         eyebrow="Run"
         title="Payments & invoices"
+        live
         body={<>Refunds go back through the same gateway and end the plan at once. Gateway: <b className="text-foreground">{gw.provider === "mock" ? "Mock (test)" : `${gw.provider} · ${gw.cfg.mode}`}</b>{gw.misconfigured && <span className="text-warning"> (your chosen gateway is missing keys, so checkout is using Mock)</span>}.</>}
       />
       <Card>

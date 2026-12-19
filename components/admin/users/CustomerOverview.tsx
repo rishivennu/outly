@@ -147,9 +147,9 @@ export function CustomerHead({ recent, summary, body, actions }: { recent: Recen
     <header className="mb-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="eyebrow mb-2 text-[11px]">Run · Users</p>
+          <p className="eyebrow mb-2 text-[11px] pwa:hidden">Run · Users</p>
           <h1 className="text-[28px] font-[650] leading-[1.2] lg:text-[30px]">Customer information</h1>
-          <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-muted-foreground">{body}</p>
+          <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-muted-foreground pwa:hidden">{body}</p>
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>

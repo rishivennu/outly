@@ -24,6 +24,7 @@ export default async function PartnerApplicationPage(props: { params: Promise<{ 
       <PageHead
         eyebrow="Creator Partnerships"
         title={app.fullName}
+        live
         body={
           <span className="flex flex-wrap items-center gap-2">
             <PartnerStatusBadge status={app.status} />

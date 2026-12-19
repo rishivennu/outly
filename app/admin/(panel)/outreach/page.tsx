@@ -36,6 +36,7 @@ export default async function Outreach() {
       <PageHead
         eyebrow="Insights"
         title="Outreach inbox"
+        live
         aside={engine ? <Pill tone={engine.enabled ? "ok" : "warn"}>{engine.enabled ? "Sending on" : "Sending paused"}</Pill> : undefined}
         body={
           engine

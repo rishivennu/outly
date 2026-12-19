@@ -53,6 +53,7 @@ export default async function Overview(props: { searchParams: Promise<{ denied?:
       <PageHead
         greet={<Greeting name={admin.name.split(" ")[0]} />}
         title="How Outlly is doing"
+        live
         body={`${o.sample ? "Showing sample data mixed with real data. Clear it here before you share numbers. " : ""}Last updated ${new Date(o.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC. The globe refreshes itself.`}
         actions={admin.role === "super" ? <SampleData hasSample={o.sample} /> : undefined}
       />
