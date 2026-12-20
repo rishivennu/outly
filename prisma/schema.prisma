@@ -142,6 +142,7 @@ model User {
   agentApprovals     AgentApproval[]
   agentInbox         AgentInboxItem[]
   agentEvents        AgentEvent[]
+  customerNotes      CustomerNote[] // R1539 staff-only notes (Admin, Users)
 }
 
 /// A browser the person chose to remember at sign-in (1053). The cookie holds `id.secret`; only a hash of
@@ -1543,6 +1544,21 @@ model Referral {
 }
 
 /// Audit trail of every administrative change to plans, grants and referrals (1052). Append-only.
+/// R1539: what the team knows about a customer (Admin, Users, the customer page). Staff only: never shown to the
+/// customer, never in their data export, and deleted with the account.
+model CustomerNote {
+  id         String   @id @default(cuid())
+  userId     String
+  authorId   String // AdminUser.id
+  authorName String
+  body       String
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
 model AuditLog {
   id         String   @id @default(cuid())
   actor      String // admin login, or "system"

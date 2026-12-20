@@ -584,6 +584,13 @@ export const templates = {
         tiles: pair({ tone: "ink", html: stat(`${o.left}`, `founding seat${o.left === 1 ? "" : "s"} left`, "ink", 44) }, { tone: "forest", html: stat(`${o.pct}% off`, "for life", "forest", 34) }),
       },
     ),
+  /** R1539: the plain "confirm your email" link an admin sends from the customer page. */
+  confirmEmail: (o: { name: string; url: string }) =>
+    wrap(
+      "Confirm your email address",
+      `${p(`Hi ${esc(o.name)}, please confirm this is the right email for your Outlly account. One tap does it:`)}${btn(o.url, "Confirm my email")}${small("The link works once, for 7 days. Didn't sign up for Outlly? Ignore this and nothing happens.")}`,
+      { kicker: "Your account", tone: "lime", art: "creator", preheader: "One tap to confirm your Outlly email" },
+    ),
   /** Refer & Earn (1066): the sharer earned a free month because a friend they invited made a first payment. */
   referralReward: (o: { name: string; friend: string; plan: string; length: string; starts: string; until: string; url: string }) =>
     wrap(

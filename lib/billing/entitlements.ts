@@ -187,7 +187,7 @@ export async function spendPost(userId: string, postId: string, now = new Date()
     // 1096: "unlimited" plans with a fair-use line never block; crossing it once a period tells the admin.
     if (fairUseCrossed(u.fairUsePosts, u.used, u.used + 1)) {
       const { adminEvent } = await import("../admin/route");
-      await adminEvent("fair_use", `Fair use passed on ${u.planName}`, `An account passed ${u.fairUsePosts} posts this ${u.postPeriod}. Nothing was blocked.`, `/admin/users?q=${userId}`);
+      await adminEvent("fair_use", `Fair use passed on ${u.planName}`, `An account passed ${u.fairUsePosts} posts this ${u.postPeriod}. Nothing was blocked.`, `/admin/users/${encodeURIComponent(userId)}`);
     }
     return { fresh: false, release: async () => {} };
   }

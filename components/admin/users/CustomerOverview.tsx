@@ -78,7 +78,7 @@ function RoundLink({ href, label, icon: Icon, external }: { href: string; label:
       href={href}
       aria-label={label}
       title={label}
-      scroll={!href.startsWith("?") && !href.startsWith("/admin/users")}
+      scroll={!href.startsWith("?") && !/^\/admin\/users(\?|$)/.test(href)}
       {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
       className="cx-round grid size-11 shrink-0 place-items-center rounded-full"
     >
@@ -120,7 +120,7 @@ export function Panel({ id, icon, title, hint, actions, as, phoneClosed, classNa
   );
 }
 
-function Avatar({ person, size = "sm" }: { person: Pick<Recent, "id" | "name" | "email">; size?: "sm" | "lg" }) {
+export function Avatar({ person, size = "sm" }: { person: Pick<Recent, "id" | "name" | "email">; size?: "sm" | "lg" }) {
   return (
     <span
       aria-hidden
@@ -161,8 +161,7 @@ export function CustomerHead({ recent, summary, body, actions }: { recent: Recen
             {recent.map((p) => (
               <li key={p.id} className="shrink-0">
                 <Link
-                  href={`/admin/users?q=${encodeURIComponent(p.email)}`}
-                  scroll={false}
+                  href={`/admin/users/${p.id}`}
                   className="cx-chip inline-flex min-h-11 items-center gap-2.5 rounded-full py-1 pl-1 pr-4"
                 >
                   <Avatar person={p} />
@@ -306,7 +305,7 @@ export function ProfilePanel({ p }: { p: Recent | null }) {
           <p className="mt-1 text-[13px] text-muted-foreground">{p.plan ? `${p.plan} plan` : "Free plan"} · joined {fmtDate(p.createdAt)}</p>
           <div className="mt-4 flex justify-center gap-2">
             <RoundLink href={`mailto:${p.email}`} label={`Email ${firstName(p.name, p.email)}`} icon={Mail} />
-            <RoundLink href={`/admin/users?q=${encodeURIComponent(p.email)}`} label="Find them in the list" icon={Search} />
+            <RoundLink href={`/admin/users/${p.id}`} label="Open their customer page" icon={ArrowUpRight} />
             <RoundLink href="/admin/users?joined=7" label="Everyone who joined this week" icon={UserPlus} />
           </div>
         </div>

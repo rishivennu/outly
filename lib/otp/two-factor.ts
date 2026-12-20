@@ -238,6 +238,21 @@ export async function enable(userId: string, code: string) {
   return { recoveryCodes: codes };
 }
 
+/**
+ * R1539: Admin, Users. A support admin clears two-step sign-in for someone locked out (lost phone and recovery
+ * codes). Same reset as turning it off, remembered devices forgotten, and the person gets the same security email,
+ * so a reset they didn't ask for never goes unnoticed. The caller writes the audit row.
+ */
+export async function adminReset(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { totpEnabledAt: true, totpSecret: true } });
+  if (!u) throw new HttpError(404, "We couldn't find that account.", "NOT_FOUND");
+  if (!u.totpEnabledAt && !u.totpSecret) return { changed: false };
+  await db.user.update({ where: { id: userId }, data: { totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: null } });
+  await forgetAllTrusted(userId);
+  if (u.totpEnabledAt) await securityMail(userId, "off");
+  return { changed: true };
+}
+
 /** Turning it off, or replacing the recovery codes, needs a current code: a borrowed laptop isn't enough. */
 export async function disable(userId: string, code: string) {
   const u = await db.user.findUnique({ where: { id: userId }, select: { totpSecret: true, totpLastStep: true, recoveryCodes: true, totpEnabledAt: true } });

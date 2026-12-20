@@ -12,6 +12,6 @@ export const POST = adminRoute<{ params: { id: string } }>("users", async (req, 
   const b = Body.parse(await req.json());
   const id = params.id.slice(0, 40);
   const r = await setSuspended(id, b.suspend, { login: admin.login, role: admin.role }, b.reason);
-  if (r.changed) await adminEvent("account", `${admin.name} ${b.suspend ? "put on hold" : "restored"} ${r.email}`, b.reason || undefined, `/admin/users?q=${encodeURIComponent(r.email)}`);
+  if (r.changed) await adminEvent("account", `${admin.name} ${b.suspend ? "put on hold" : "restored"} ${r.email}`, b.reason || undefined, `/admin/users/${encodeURIComponent(id)}`);
   return json({ ok: true, changed: r.changed, suspended: !!r.suspendedAt, suspendedAt: r.suspendedAt });
 }, [30, 60_000]);

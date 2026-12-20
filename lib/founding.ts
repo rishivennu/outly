@@ -209,6 +209,25 @@ export async function sendClaimLink(userId: string) {
   });
 }
 
+export const CONFIRM_SUBJECT = "Confirm your email for Outlly";
+
+/**
+ * R1539: Admin, Users. The plain "confirm your email" link an admin can send. Same signed, one-use, 7-day token as
+ * the claim link (it dies once the address is proven or changes); `for=email` makes it land on Settings with a
+ * plain note instead of the founding card. The Outbox keeps only the subject, never the link.
+ */
+export async function sendConfirmLink(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true, emailVerifiedAt: true, emailVerifiedFor: true } });
+  if (!u) throw new HttpError(404, "We couldn't find that account.", "NOT_FOUND");
+  if (isProven(u)) throw new HttpError(409, "Their email is already proven.", "PROVEN");
+  const recent = await db.emailLog.findFirst({ where: { to: u.email, subject: CONFIRM_SUBJECT, createdAt: { gt: new Date(Date.now() - 2 * 60_000) } }, select: { id: true } });
+  if (recent) throw new HttpError(429, "A link went to them less than two minutes ago. Give it a moment.", "CONFIRM_COOLDOWN");
+  const url = `${env.APP_URL}/api/founding/verify?for=email&t=${encodeURIComponent(claimToken(u.id, u.email, proofTag(u)))}`;
+  const r = await sendEmail({ to: u.email, kind: "security", private: true, subject: CONFIRM_SUBJECT, html: templates.confirmEmail({ name: u.name.split(" ")[0] || "there", url }) });
+  if (!r.ok) throw new HttpError(503, "The email didn't go out. The Outbox has the reason.", "EMAIL_FAILED");
+  return { to: u.email };
+}
+
 /**
  * 1067: where this account stands. One function, so the badge, Home, Billing and checkout always agree.
  *  member    seated and has paid: the badge shows, checkout uses the locked-in discount.
