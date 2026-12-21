@@ -72,7 +72,9 @@ export const isHardFailure = (status: number, body = "") =>
   status === 402 ||
   status === 403 ||
   status === 404 ||
-  (status === 429 && /balance|suspend|quota|billing|exceed/i.test(body)) ||
+  // R1560: Groq's free tier answers a busy minute with 429 "on tokens per minute (TPM) ... settings/billing". That
+  // clears in seconds, so it is a blip (benched briefly after two in a row), not ten minutes out. Its daily cap stays hard.
+  (status === 429 && /balance|suspend|quota|billing|exceed/i.test(body) && !/\bper minute\b/i.test(body)) ||
   (status === 400 && /degraded|cannot be invoked/i.test(body)) ||
   (status === 503 && /content safety screening/i.test(body));
 
@@ -83,11 +85,14 @@ export const isHardFailure = (status: number, body = "") =>
  * once benched they fall back into the normal order, so the preference never costs a dead model's wait.
  * Among themselves the preferred models keep the order they were listed in: NVIDIA_MODEL is the writer the
  * owner chose and NVIDIA_FAST_MODEL its hedge, so a 0.5 s prior on the small model must not jump the queue.
+ * R1560: `prefer` can also be a test, so a model of another provider (Groq's writer) joins the preferred ones at the
+ * place it was listed.
  */
-export function rank(models: ModelId[], stats: Map<string, ModelStat>, now: number, prefer?: Provider): ModelId[] {
+export function rank(models: ModelId[], stats: Map<string, ModelStat>, now: number, prefer?: Provider | ((m: ModelId) => boolean)): ModelId[] {
   const s = (m: ModelId) => stats.get(keyOf(m)) ?? freshStat(m);
   const benched = (m: ModelId) => (s(m).benchedUntil > now ? 1 : 0);
-  const first = (m: ModelId) => (prefer && m.provider === prefer && !benched(m) ? 0 : 1);
+  const preferred = typeof prefer === "function" ? prefer : (m: ModelId) => !!prefer && m.provider === prefer;
+  const first = (m: ModelId) => (preferred(m) && !benched(m) ? 0 : 1);
   return [...models].sort((a, b) => first(a) - first(b) || (first(a) === 0 ? 0 : benched(a) - benched(b) || s(a).ewmaMs - s(b).ewmaMs));
 }
 

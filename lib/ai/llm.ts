@@ -145,17 +145,31 @@ export type LlmOpts = {
   onRestart?: () => void;
 };
 
+/**
+ * R1560 (12-21): with Nemotron 3 Ultra DEGRADED at NVIDIA, Lightning wrote nearly every caption and made up facts the
+ * story never had (a founding year, debts). Groq's gpt-oss-120b answered the same prompts in 0.4-1.6 s and kept to the
+ * story, yet stood seventh in line and never wrote once. So for writing (text, not fast) Groq stands right behind the
+ * main writer. Pictures keep it behind Gemini (its free tier takes about one 3-frame call a minute), and fast calls
+ * (the public try page) keep the speed order, so visitors never use up its 100 requests a day.
+ */
+const groqLeads = (opts: LlmOpts) => !opts.images?.length && !opts.fast;
+
 function candidates(opts: LlmOpts): ModelId[] {
   const g = (opts.models?.length ? opts.models : GEMINI_DEFAULT).map((m) => ALIAS[m] ?? m);
   const vision = !!opts.images?.length;
   // R1540: Qwen 4 stands right behind the main writer (12-21: Nemotron 3 Ultra "DEGRADED", and Lightning, the hedge
   // that then led, adds "Link in bio"); Qwen 4 wrote the most human captions of every NIM model tried.
+  // R1560: Groq's writer now goes in between (see groqLeads).
   const nv = vision ? [env.NVIDIA_VISION_MODEL, env.NVIDIA_VISION_BACKUP_MODEL] : opts.fast ? [env.NVIDIA_FAST_MODEL] : [env.NVIDIA_MODEL, env.NVIDIA_BACKUP_MODEL, env.NVIDIA_FAST_MODEL];
   const list: ModelId[] = env.NVIDIA_API_KEY ? [...new Set(nv.filter(Boolean))].map((model) => ({ provider: "nvidia" as const, model })) : [];
   if (env.GEMINI_API_KEY) list.push(...[...new Set(g)].map((model) => ({ provider: "gemini" as const, model })));
   // R1540: Groq is its own provider (own servers, own key), so an NVIDIA, Google or OpenRouter outage never reaches it.
   const groq = vision ? env.GROQ_VISION_MODEL : env.GROQ_TEXT_MODEL;
-  if (env.GROQ_API_KEY && groq) list.push({ provider: "groq", model: groq });
+  if (env.GROQ_API_KEY && groq) {
+    const m: ModelId = { provider: "groq", model: groq };
+    if (groqLeads(opts) && list[0]?.provider === "nvidia") list.splice(1, 0, m);
+    else list.push(m);
+  }
   if (env.KIMI_API_KEY) list.push({ provider: "kimi", model: KIMI_MODEL });
   return opts.providers ? list.filter((m) => opts.providers!.includes(m.provider)) : list;
 }
@@ -287,7 +301,9 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
   }
   const vision = !!opts.images?.length;
   const health = vision ? vstats : stats;
-  const order = rank(candidates(opts), health, Date.now(), env.NVIDIA_API_KEY ? "nvidia" : undefined);
+  // R1560: for writing, Groq's model is preferred with NVIDIA's, so it keeps its place right behind the main writer.
+  const lead = groqLeads(opts);
+  const order = rank(candidates(opts), health, Date.now(), env.NVIDIA_API_KEY ? (m) => m.provider === "nvidia" || (lead && m.provider === "groq") : undefined);
   if (!order.length || opts.signal?.aborted) return null;
   const began = Date.now();
   const outcome: string[] = []; // what each model did, for the one line logged when nothing answered
