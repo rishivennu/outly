@@ -289,11 +289,17 @@ export function polish(platform: Platform, input: EngineCopy, rules: EngineRules
   const banned = new Set(rules.bannedTags.map((t) => t.toLowerCase()));
 
   // Models often repeat the tags as the last line of the text; those belong in the hashtags field only.
+  // R1561: or at the end of the last sentence ("...build updates. #Outlly #SoloDev #Shorts"). Publishing adds the
+  // hashtags field after the text, so those showed twice. Only a run that follows a sentence end (or an emoji) and
+  // has a letter in every tag moves, so "I love #coffee" keeps its word and "We made it! #1" keeps its number.
   const moved: string[] = [];
+  const TAIL = /^(.*[.!?\u2026)"'\u201d\u2019\uFE0F\u{1F3FB}-\u{1F3FF}\p{Extended_Pictographic}])[ \t]+((?:#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]+[ \t]*)+)$/u;
   const unTag = (s: string | undefined) => {
     if (!s) return s;
     const lines = s.trimEnd().split("\n");
     while (lines.length && /^\s*(#[\p{L}\p{N}_]+\s*)+$/u.test(lines[lines.length - 1])) moved.unshift(...lines.pop()!.trim().split(/\s+/));
+    const tail = lines.length ? TAIL.exec(lines[lines.length - 1].trimEnd()) : null;
+    if (tail) (lines[lines.length - 1] = tail[1]), moved.unshift(...tail[2].trim().split(/\s+/));
     return lines.join("\n").trimEnd();
   };
   copy = { ...copy, caption: unTag(copy.caption) ?? "", description: unTag(copy.description) };
