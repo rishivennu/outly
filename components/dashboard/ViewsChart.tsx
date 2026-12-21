@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { compact, niceMax, resample } from "@/lib/dashboard/pulse-core";
-import { clamp01, easeInOut, prefersReduced } from "./motion";
+import { clamp01, easeInOut, prefersReduced, useCalm } from "./motion";
 
 const N = 60; // every range is drawn with the same number of points, so ranges morph point for point
 const H = 240;
@@ -36,6 +36,7 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
   const shown = useRef<{ c: number[]; p: number[]; max: number } | null>(null);
   const raf = useRef(0);
   const focusIdx = useRef<number | null>(null);
+  const calm = useCalm();
 
   // ResizeObserver: the chart redraws to its box, never a fixed width.
   useEffect(() => {
@@ -81,7 +82,8 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
       // First draw: the line sweeps in left to right while the area rises from the baseline.
       set(c1, p1, max1);
       shown.current = { c: c1, p: p1, max: max1 };
-      if (reduced) { clipEl.current?.setAttribute("width", String(w)); return; }
+      // R1555: back on an already played dashboard, the first draw is the finished chart.
+      if (reduced || calm) { clipEl.current?.setAttribute("width", String(w)); return; }
       const tick = (now: number) => {
         const t = (now - t0) / 1000;
         // Charts draw in 700ms ease-in-out (Round 1).

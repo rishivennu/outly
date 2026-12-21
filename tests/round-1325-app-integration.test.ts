@@ -242,7 +242,9 @@ describe("R1325 stored pulse + tools (db)", () => {
 describe("R1325 wiring", () => {
   test("Home card, Pip registry, Android doc, plan", () => {
     const home = read("app/(studio)/home/page.tsx");
-    expect(home).toContain('soft(intelligencePulse(user.id), CARD_MS, null, "home intelligence")');
+    // R1555: through the short Home cache (intelCard wraps intelligencePulse(user.id)).
+    expect(home).toContain('soft(intelCard(user), CARD_MS, null, "home intelligence")');
+    expect(home).toContain('homeCached(user, "intel", () => intelligencePulse(user.id))');
     expect(home).toContain("{intel && <IntelligencePulseCard p={intel} />}");
     const card = read("components/home/IntelligencePulse.tsx");
     expect(card).toContain('href="/intelligence#intel-baselines"');

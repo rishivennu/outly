@@ -278,7 +278,7 @@ describe("R1326 wiring", () => {
     // The Monday email's baseline links are absolute (the template writes hrefs as they are).
     expect(read("lib/reports/weekly.ts")).toContain("items: items.map((i) => ({ ...i, href }))");
     // The pulse-style Home renders the Intelligence card once: classicView skips it when drawn as the fallback.
-    expect(read("app/(studio)/home/page.tsx")).toContain('user.actor || !firstRun ? null : soft(intelligencePulse(user.id), CARD_MS, null, "home intelligence")');
+    expect(read("app/(studio)/home/page.tsx")).toContain('user.actor || !firstRun ? null : soft(intelCard(user), CARD_MS, null, "home intelligence")'); // R1555: cached reader
     // The app's pulse route narrows a scoped teammate like Pip does.
     expect(read("app/api/intelligence/pulse/route.ts")).toContain("targetIds: await targetIdsForAccounts(user.id, user.scope)");
     expect(read("docs/intelligence-clipper-plan.md")).toContain("| 8 Hardening | R1326 DONE |");

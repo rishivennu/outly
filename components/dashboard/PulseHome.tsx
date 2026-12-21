@@ -14,7 +14,9 @@ import { useEdgeFade } from "@/lib/client/edge-fade";
 import { AnimIcon, useIconPlay } from "@/components/icons/animated";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { Thumb } from "@/components/shared/Thumb";
-import { useEnter } from "./motion";
+import { CalmEnter, useEnter } from "./motion";
+import { notePlayed, playedRecently } from "@/lib/client/home-motion";
+import { useUserKey } from "@/components/shell/UserContext";
 import { useSlider } from "./useSlider";
 import { RollingNumber } from "./RollingNumber";
 import { Sparkline } from "./Sparkline";
@@ -121,7 +123,12 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
   }
   const { save } = kept;
   useEffect(() => save({ range, tab }), [range, tab, save]);
-  const { root, replay } = useEnter<HTMLDivElement>();
+  // R1555: played once in this tab for this account: coming back shows it settled (lib/client/home-motion.ts).
+  // Decided once per mount; it only changes what the effects do, never the markup, so hydration matches.
+  const who = useUserKey();
+  const [calm] = useState(() => typeof window !== "undefined" && playedRecently(who));
+  useEffect(() => notePlayed(who), [who]);
+  const { root, replay } = useEnter<HTMLDivElement>(calm);
   const replayIc = useIconPlay();
   const newIc = useIconPlay();
   const p = data[range] ?? data[initial.days];
@@ -184,19 +191,24 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
 
   // Bars grow from zero each time their list changes (or the dashboard replays).
   const bars = useRef<HTMLDivElement>(null);
+  const barsGrown = useRef(false);
   useEffect(() => {
     const el = bars.current;
     if (!el) return;
+    // R1555: back on an already played dashboard the bars start full; a new tab or range still grows them.
+    const skip = calm && !barsGrown.current;
+    barsGrown.current = true;
     const grow = () => {
       const bs = [...el.querySelectorAll<HTMLElement>("[data-bar]")];
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       bs.forEach((b) => { b.style.transition = "none"; b.style.transform = reduced ? "" : "scaleX(0)"; });
       requestAnimationFrame(() => requestAnimationFrame(() => bs.forEach((b, i) => { b.style.transition = reduced ? "none" : `transform 500ms cubic-bezier(.2,.8,.2,1) ${80 + i * 40}ms`; b.style.transform = ""; })));
     };
-    grow();
+    if (!skip) grow();
     const r = root.current;
     r?.addEventListener("pulse:enter", grow);
     return () => r?.removeEventListener("pulse:enter", grow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- calm only decides the first run
   }, [key, range, root]);
 
   const onTabKey = (e: React.KeyboardEvent) => {
@@ -218,6 +230,7 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
   const scopeLabel = key === "all" ? allLabel : pname(key);
 
   return (
+    <CalmEnter.Provider value={calm}>
     <div ref={root} data-enter-root className="page-frame pb-16 pt-6 lg:pt-8">
       <header data-enter className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
@@ -366,5 +379,6 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
         )}
       </div>
     </div>
+    </CalmEnter.Provider>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef } from "react";
-import { drawIn, easeInOut } from "./motion";
+import { drawIn, easeInOut, useCalm } from "./motion";
 
 /**
  * KPI trend line (1080). Drawn left to right by widening a clip rectangle (a dash trick would break with
@@ -16,7 +16,16 @@ export function Sparkline({ data, tone = "up", delay = 0 }: { data: number[]; to
   const area = `${line} L100 32 L0 32 Z`;
   const key = data.join(",");
 
-  useEffect(() => drawIn((p) => clip.current?.setAttribute("width", String(p * 100)), { duration: 0.7, delay: delay + 0.35, ease: easeInOut }), [key, delay]);
+  const calm = useCalm();
+  const drawn = useRef(false);
+  useEffect(() => {
+    // R1555: back on an already played dashboard, the first draw is the finished line; a new range still draws in.
+    const skip = calm && !drawn.current;
+    drawn.current = true;
+    if (skip) return void clip.current?.setAttribute("width", "100");
+    return drawIn((p) => clip.current?.setAttribute("width", String(p * 100)), { duration: 0.7, delay: delay + 0.35, ease: easeInOut });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- calm only decides the first run
+  }, [key, delay]);
 
   return (
     <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" className={`pulse-spark pulse-${tone} h-10 w-full`}>

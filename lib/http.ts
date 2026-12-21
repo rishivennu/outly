@@ -14,6 +14,7 @@ import { joinedBeforeMaintenance } from "./maintenance";
 import { nativeClient } from "./native-client";
 import { capRequest, DEFAULT_MAX_BODY } from "./body-cap";
 import { edgeSafe } from "./edge-status";
+import { forgetHome } from "./home-cache";
 
 export class HttpError extends Error {
   /** `extra` is merged into the JSON body, e.g. { feature: "posts" } so the client knows which upgrade to offer. */
@@ -141,6 +142,8 @@ export async function unwrapCtx<C>(next: NextCtx<C> | C): Promise<C> {
 }
 
 /** Wraps a route: CSRF + auth + rate limit + uniform, human-safe error responses. */
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 export function route<C = { params: Record<string, string> }>(
   handler: Handler<C>,
   opts: { auth?: boolean; limit?: [number, number]; /** R1520: body cap in bytes (default 4 MB); Infinity for a route that streams and caps its own. */ maxBody?: number } = {},
@@ -190,7 +193,10 @@ export function route<C = { params: Record<string, string> }>(
         const blocked = memberBlock(user.role, req.method, req.nextUrl.pathname);
         if (blocked) return json({ error: blocked, code: "ROLE" }, { status: 403 });
       }
-      return await handler(req, { ...ctx, user: user as SessionUser });
+      const res = await handler(req, { ...ctx, user: user as SessionUser });
+      // R1555: whatever this person just changed shows on their next Home, not after the cards' short cache runs out.
+      if (user && !READ_METHODS.has(req.method.toUpperCase())) forgetHome(user.id);
+      return res;
     } catch (e) {
       if (over()) return json({ error: "That request is too large.", code: "TOO_LARGE" }, { status: 413 });
       if (e instanceof HttpError) return json({ ...e.extra, error: e.message, code: e.code }, { status: e.status });

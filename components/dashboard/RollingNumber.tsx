@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { prefersReduced } from "./motion";
+import { prefersReduced, useCalm } from "./motion";
 import { cssTiming as curve, type NumberTier } from "@/lib/motion/numbers";
 
 /**
@@ -14,6 +14,7 @@ import { cssTiming as curve, type NumberTier } from "@/lib/motion/numbers";
 export function RollingNumber({ value, className, tier = "secondary" }: { value: string; className?: string; tier?: NumberTier }) {
   const box = useRef<HTMLSpanElement>(null);
   const first = useRef(true);
+  const calm = useCalm();
 
   useEffect(() => {
     const el = box.current;
@@ -25,6 +26,11 @@ export function RollingNumber({ value, className, tier = "secondary" }: { value:
       s.style.transition = animate && !reduced ? `transform ${how} ${i * 60}ms` : "none";
       s.style.transform = `translate3d(0,${-d * 10}%,0)`;
     };
+    if (first.current && calm) {
+      // R1555: back on an already played dashboard: the digits stay where the page drew them.
+      first.current = false;
+      return;
+    }
     if (first.current) {
       // First paint: start every strip at 0 and roll up to the value when the card enters.
       first.current = false;
@@ -46,6 +52,7 @@ export function RollingNumber({ value, className, tier = "secondary" }: { value:
       }
     }
     strips.forEach((s, i) => set(s, Number(s.dataset.strip), i, true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- calm only decides the first run
   }, [value, tier]);
 
   // Digits keep their position from the right, so 999 -> 1,000 rolls the ones into place instead of re-mounting.

@@ -8,6 +8,7 @@ import type { ConnectedProfile } from "./social/types";
 import { dmsOn } from "./social/keys";
 import { checkAccounts, checkBrands, checkPlatforms, checkX, entitlements } from "./billing/entitlements";
 import { isMultiAccount } from "./billing/plan-rules";
+import { forgetHome } from "./home-cache";
 import { noticeAccountConnected } from "./notify-events";
 import { track } from "./analytics/activity";
 
@@ -76,6 +77,7 @@ export async function saveConnectedAccount(userId: string, platform: Platform, p
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
+  forgetHome(userId); // R1555: the setup flow ticks "connect" on the next Home (OAuth comes back on a GET)
   await subscribeDms(platform, acct);
   await noticeAccountConnected(acct); // 1118: never throws
   // R1433: only a change into connected is an event; signing in again on a connected account changes nothing for a subscriber.

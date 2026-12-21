@@ -7,7 +7,17 @@
  * a slow page). Now the last card is settled by about 0.6 s, however many there are.
  * Time-based: it plays at a fixed pace once the root is on screen, never scrubbed to scroll.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+const useIso = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/**
+ * R1555: true when the dashboard comes back already played (lib/client/home-motion.ts). Everything under it shows
+ * its final state at once on the first render: no entrance, no roll up from zero, no line drawing in. Later changes
+ * (a new range, a refresh) still move as before.
+ */
+export const CalmEnter = createContext(false);
+export const useCalm = () => useContext(CalmEnter);
 
 export const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 export const easeOut = (x: number) => 1 - (1 - x) ** 3;
@@ -29,7 +39,7 @@ export const ENTER_FAILSAFE_MS = 1000;
  * Returns `replay()`. Inline styles are cleared at the end so nothing keeps a stacking context.
  * R1487: and at ENTER_FAILSAFE_MS at the latest, and when the root unmounts mid-play.
  */
-export function useEnter<T extends HTMLElement>() {
+export function useEnter<T extends HTMLElement>(calm = false) {
   const root = useRef<T>(null);
   const raf = useRef(0);
   const failsafe = useRef(0);
@@ -79,9 +89,15 @@ export function useEnter<T extends HTMLElement>() {
     failsafe.current = window.setTimeout(settle, ENTER_FAILSAFE_MS);
   }, [settle]);
 
+  // R1555: calm, the CSS reveal stands down before the first paint and nothing is hidden; replay() still plays.
+  useIso(() => {
+    if (calm) root.current?.setAttribute("data-enter-js", "");
+  }, [calm]);
+
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    if (calm) return settle; // a replay cut short by leaving the page still leaves every card shown
     // No observer (very old browsers): no data-enter-js, so the CSS reveal (globals.css) shows the cards; nothing here hides them.
     if (typeof IntersectionObserver === "undefined") return;
     el.setAttribute("data-enter-js", "");
@@ -99,7 +115,7 @@ export function useEnter<T extends HTMLElement>() {
       io.disconnect();
       settle();
     };
-  }, [play, settle]);
+  }, [play, settle, calm]);
 
   return { root, replay: play };
 }

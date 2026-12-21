@@ -62,6 +62,7 @@ import { HomeContentMark } from "@/components/home/HomeContentMark";
 import { HomeRefresh } from "@/components/home/HomeRefresh";
 import { timingContent } from "@/lib/server-timing";
 import type { Pulse } from "@/lib/dashboard/pulse-core";
+import { homeCached } from "@/lib/home-cache";
 
 const NEW_FOR_DAYS = 14;
 /**
@@ -110,6 +111,15 @@ async function welcomeOffer(user: { id: string; createdAt: Date; actor: unknown;
 }
 
 type HomeUser = NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>;
+/**
+ * R1555: the optional cards, kept HOME_CARDS_MS per workspace and person (lib/home-cache.ts), so Home opened again,
+ * preloaded or brought up to date reuses them. Any write this person makes clears them, so a closed popup or a
+ * finished setup step never comes back from the copy.
+ */
+const welcomeCard = (user: HomeUser) => (user.actor || user.viewAs ? Promise.resolve(null) : homeCached(user, "welcome", () => welcomeOffer(user)));
+const foundingCard = (user: HomeUser) => homeCached(user, "founding", () => myFounding(user.id));
+const onboardingCard = (user: HomeUser) => homeCached(user, user.viewAs ? "onboarding:va" : "onboarding", () => onboardingFor(user));
+const intelCard = (user: HomeUser) => homeCached(user, "intel", () => intelligencePulse(user.id));
 /** R1480: day one already brings the setup flow and checklist, so the plan pitch waits until setup is done or a post went out. */
 const pitchReady = (onboarding: { finished: boolean } | null, published: number) => !onboarding || onboarding.finished || published > 0;
 /** R1507: the founding popup offers the free trial too when the admin's switch is on and this account can start one. */
@@ -151,11 +161,11 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
   const [, next, welcome, founding, onboarding, intel, published] = await Promise.all([
     loadKeys(),
     db.post.findFirst({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, select: { title: true, scheduledAt: true }, orderBy: { scheduledAt: "asc" } }),
-    soft(welcomeOffer(user), CARD_MS, null, "home welcome"),
-    user.actor ? null : soft(myFounding(user.id), CARD_MS, null, "home founding"),
-    soft(onboardingFor(user), CARD_MS, null, "home onboarding"),
+    soft(welcomeCard(user), CARD_MS, null, "home welcome"),
+    user.actor ? null : soft(foundingCard(user), CARD_MS, null, "home founding"),
+    soft(onboardingCard(user), CARD_MS, null, "home onboarding"),
     // R1326 review: the Intelligence pulse on the pulse-style Home as well (owners only, never fatal).
-    user.actor ? null : soft(intelligencePulse(user.id), CARD_MS, null, "home intelligence"),
+    user.actor ? null : soft(intelCard(user), CARD_MS, null, "home intelligence"),
     db.post.count({ where: { userId: user.id, status: { in: ["published", "partial"] } } }),
   ]);
   const tCards = performance.now();
@@ -226,7 +236,7 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
     db.post.findMany({ where: { userId: user.id, status: "draft", archivedAt: null, ...scope.where }, include: { targets: true, media: true }, orderBy: { updatedAt: "desc" }, take: 3 }),
     db.post.findFirst({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, include: { targets: true, media: true }, orderBy: { scheduledAt: "asc" } }),
     liveP,
-    firstRun ? soft(welcomeOffer(user), CARD_MS, null, "home welcome") : null,
+    firstRun ? soft(welcomeCard(user), CARD_MS, null, "home welcome") : null,
     publishedP,
     soft(meP.then((me) => homeRetention({ id: user.id, postingGoal: me?.postingGoal ?? 3, timezone: user.timezone })), CARD_MS, null, "home retention"),
     soft(
@@ -245,14 +255,14 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
       null,
       "home recap",
     ),
-    user.actor || !firstRun ? null : soft(myFounding(user.id), CARD_MS, null, "home founding"),
+    user.actor || !firstRun ? null : soft(foundingCard(user), CARD_MS, null, "home founding"),
     soft(savedTime(user.id, Date.now(), scope.where), CARD_MS, null, "home saved"),
     soft(storageUsage(user.id), CARD_MS, null, "home storage"),
     // Phase 2: the guided setup, saved on the account and merged with the studio's own data (lib/onboarding.ts)
-    firstRun ? soft(onboardingFor(user), CARD_MS, null, "home onboarding") : null,
+    firstRun ? soft(onboardingCard(user), CARD_MS, null, "home onboarding") : null,
     // R1325: the Intelligence pulse (baselines, one personal recommendation, the clipper queue); owners only, never fatal.
     // Inside the pulse view (firstRun false) the page already renders the card once (R1328 review).
-    user.actor || !firstRun ? null : soft(intelligencePulse(user.id), CARD_MS, null, "home intelligence"),
+    user.actor || !firstRun ? null : soft(intelCard(user), CARD_MS, null, "home intelligence"),
   ]);
   const started = Object.values(live).some(Boolean) || published > 0;
   const steps = ret?.steps ?? [];
