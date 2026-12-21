@@ -1,6 +1,6 @@
 "use client";
 import { ease } from "@/lib/motion/tokens";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
@@ -638,8 +638,16 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
                       <span className={cn("tabular-nums grid h-8 w-8 place-items-center rounded-full text-sm font-semibold", isToday && "bg-[#B5FF00] text-[#173A24]")}>{fmt(keyDate(d), "UTC", { day: "numeric" })}</span>
                     </div>
                     <div className="flex flex-1 flex-col gap-2 md:max-h-[560px] md:overflow-y-auto md:[scrollbar-width:thin]">
+                      {/* R1559: stacked days (under md) list compact rows; a full-width picture tile made each post a screen tall. */}
                       {items.map((p) => (
-                        <PostCard key={p.id} post={p} status={statusOf(p)} tz={tz} variant="tile" onOpen={openPost} onBatch={onBatch} dragging={dragId === p.id} onDragStart={dragStart} onDragEnd={dragEnd} />
+                        <Fragment key={p.id}>
+                          <div className="md:hidden">
+                            <PostCard post={p} status={statusOf(p)} tz={tz} variant="row" onOpen={openPost} onMove={movePost} onBatch={onBatch} />
+                          </div>
+                          <div className="hidden md:block">
+                            <PostCard post={p} status={statusOf(p)} tz={tz} variant="tile" onOpen={openPost} onBatch={onBatch} dragging={dragId === p.id} onDragStart={dragStart} onDragEnd={dragEnd} />
+                          </div>
+                        </Fragment>
                       ))}
                       {!past && items.length === 0 && ready && (
                         <Link href="/create" className={cn("group mt-auto flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border text-xs text-muted-foreground transition-colors [@media(hover:hover)]:hover:border-foreground/30 [@media(hover:hover)]:hover:text-foreground md:flex-1", RING)}>

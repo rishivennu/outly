@@ -93,3 +93,25 @@ export function quickIssues(rows: readonly QuickRow[], opts: { text: boolean; li
   }
   return out;
 }
+
+/**
+ * R1559: what Regenerate writes one place from. This place's words, then another place's, then the story saved on
+ * the post; a video with no words at all is watched instead. A bare title is never the source for a video: it is
+ * often only the file name ("Clip 17 day 17"), and the writer then fills the gap from the creator's other posts.
+ */
+export type RegenSource = { from: "words"; text: string } | { from: "video" } | null;
+export function regenSource(rows: readonly QuickRow[], p: Platform, post: { title?: string | null; story?: string | null; hook?: string | null; video: boolean }): RegenSource {
+  const cut = (s: string) => s.slice(0, 4000);
+  const own = rows.find((r) => r.platform === p)?.body.trim();
+  if (own) return { from: "words", text: cut(own) };
+  const other = rows
+    .filter((r) => r.platform !== p)
+    .map((r) => r.body.trim())
+    .sort((a, b) => b.length - a.length)[0];
+  if (other) return { from: "words", text: cut(other) };
+  const saved = post.story?.trim() || post.hook?.trim();
+  if (saved) return { from: "words", text: cut(saved) };
+  if (post.video) return { from: "video" };
+  const title = post.title?.trim();
+  return title ? { from: "words", text: cut(title) } : null;
+}

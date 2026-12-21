@@ -7,11 +7,12 @@ import { Input, Label, Textarea } from "@/components/ui/field";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
-import { editCopyOf, type AdaptItem } from "@/lib/client/bulk-captions";
+import { editCopyOf, genErrorText, NoFramesError, writeVideoCopy, type AdaptItem } from "@/lib/client/bulk-captions";
 import { mediaCaptionLimit } from "@/lib/client/checks";
 import { isLongForm } from "@/lib/ai/adapt-core";
+import { readFrames } from "@/components/create/frame";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
-import { quickCount, quickFields, quickIssues, quickPatch, quickRows, titleOver, type QuickRow } from "@/lib/posts/quick-edit";
+import { quickCount, quickFields, quickIssues, quickPatch, quickRows, regenSource, titleOver, type QuickRow } from "@/lib/posts/quick-edit";
 import type { PostView } from "@/lib/services";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +33,8 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [writing, setWriting] = useState<Platform | null>(null);
+  const regenAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => regenAbort.current?.abort(), []);
 
   const text = post.format === "text";
   const limit = (p: Platform) => (text ? PLATFORM_META[p].captionLimit : mediaCaptionLimit(p));
@@ -93,28 +96,55 @@ export function QuickEdit({ post, onSaved, onCancel, onDirty }: { post: PostView
     }
   };
 
-  /** One place written again by the AI, from that place's words (or the title when it has none). */
+  /**
+   * One place written again by the AI (R1559 lib/posts/quick-edit.ts regenSource): from words the post already has,
+   * or, for a video with none, from watching it (frames read in this browser, like a batch). Never from a bare title.
+   */
   const regenerate = async (p: Platform) => {
-    const row = rows.find((r) => r.platform === p);
-    const source = (row?.body.trim() || title.trim() || post.hook?.trim() || "").slice(0, 4000);
-    if (!source) return setError(`Write a few words for ${PLATFORM_META[p].name} first, then the AI can rewrite them.`);
+    const media = post.media;
+    const src = regenSource(rows, p, { title, story: post.story, hook: post.hook, video: post.format === "video" && !!media?.id });
+    if (!src) return setError(`Write a few words for ${PLATFORM_META[p].name} first, then the AI can rewrite them.`);
+    regenAbort.current?.abort();
+    const ctrl = new AbortController();
+    regenAbort.current = ctrl;
     setWriting(p);
     setError(null);
     try {
-      const r = await api<{ items?: AdaptItem[]; clarify?: string }>("/api/ai/adapt", {
-        method: "POST",
-        json: { text: source, platforms: [p], fresh: true, noClarify: true, longForm: isLongForm(post.media), duration: post.media?.duration ?? null },
-        upsell: false,
-      });
-      const c = editCopyOf(r.items ?? [], [p])[p];
+      let c: ReturnType<typeof editCopyOf>[Platform];
+      if (src.from === "video" && media?.id) {
+        const out = await writeVideoCopy(
+          { ask: "redo", platforms: [p], duration: media.duration ?? null, longForm: isLongForm(media) },
+          {
+            frames: (signal) => readFrames(`/api/media/${media.id}/preview`, 4, signal),
+            post: (url, body, signal) => api(url, { method: "POST", json: body, signal, upsell: false }),
+          },
+          ctrl.signal,
+        );
+        c = out.copy[p];
+      } else {
+        const text = src.from === "words" ? src.text : "";
+        const r = await api<{ items?: AdaptItem[]; clarify?: string }>("/api/ai/adapt", {
+          method: "POST",
+          json: { text, platforms: [p], fresh: true, noClarify: true, longForm: isLongForm(media), duration: media?.duration ?? null },
+          signal: ctrl.signal,
+          upsell: false,
+        });
+        c = editCopyOf(r.items ?? [], [p])[p];
+      }
+      if (ctrl.signal.aborted) return;
       if (!c) return setError("The AI didn't send anything back. Try again.");
       const f = quickFields(p);
       set(p, { body: c.caption, ...(f.hashtags ? { hashtags: c.hashtags } : {}), ...(f.title && c.title ? { title: c.title } : {}) });
     } catch (e) {
+      if (ctrl.signal.aborted) return;
       if (e instanceof ApiError && (e.status === 402 || e.status === 403)) offerUpgrade(e.message, "captions");
-      setError(e instanceof ApiError ? e.message : "Couldn't reach the AI. Try again.");
+      if (e instanceof NoFramesError) return setError(`We couldn't read this video to write about it. Write a few words for ${PLATFORM_META[p].name}, then Regenerate.`);
+      setError(src.from === "video" ? genErrorText(e) : e instanceof ApiError ? e.message : "Couldn't reach the AI. Try again.");
     } finally {
-      setWriting(null);
+      if (regenAbort.current === ctrl) {
+        regenAbort.current = null;
+        setWriting(null);
+      }
     }
   };
 
