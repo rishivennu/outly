@@ -16,6 +16,12 @@ import { isEnglish, LANG_RE, languageName } from "../captions/languages";
  * what it saw, then the point of the reel (the joke, payoff or takeaway), then the caption the creator would post,
  * in that order, so the caption is written after it has looked and understood. A caption that still narrates frames
  * is asked for once more. Measured 11-17 on Reels 50-53: Super VL 1.5-2 s, every caption on the point.
+ *
+ * R1540 (12-21, a 49 s draft got "couldn't watch your video" nine times in a row): NVIDIA's picture screening was
+ * down (503), and the one model that answered sent a cut-off reply that parsed to nothing, which was then cached for
+ * ten minutes, so every retry replayed it. Now an answer without a real caption is turned down inside the model race
+ * (the next model is asked, nothing is cached), and when no model can look at the frames but the video has words,
+ * the text models write it from what is said.
  */
 export type VideoStory = { story: string; seen?: string };
 
@@ -39,18 +45,34 @@ export function languageHint(code: string | null | undefined) {
   return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}, in the script the transcript uses.`;
 }
 
+const ANSWER = `Answer in JSON only:
+{"seen": string, "point": string, "caption": string, "hashtags": string}`;
+
 export function videoPrompt(frames: number, transcript: string | null, duration?: number | null, language?: string | null) {
   const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
   const lang = transcript ? languageHint(language) : "";
   const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""` : "\nThere is no transcript: go by what the frames show.";
   return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${lang}${heard}
-Answer in JSON only:
-{"seen": string, "point": string, "caption": string, "hashtags": string}
+${ANSWER}
 - seen: one sentence under 160 characters on what is on screen: the look (live action, animation, screen recording, talking head...), the setting, who or what appears, and any brand or product shown.
-- point: one sentence on what the video is really about for a viewer: the joke, payoff or takeaway. Not a summary of events.
+${FIELDS}`;
+}
+
+/** R1540: no model could look at the frames, so the caption is written from what is said in the video. */
+export function heardPrompt(transcript: string, duration?: number | null, language?: string | null) {
+  const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
+  return `The frames of this video could not be looked at, so go by what is said in it, in order from start to end.${len}${languageHint(language)}
+"""
+${transcript.slice(0, TRANSCRIPT_MAX)}
+"""
+${ANSWER}
+- seen: an empty string (nothing was looked at).
+${FIELDS}`;
+}
+
+const FIELDS = `- point: one sentence on what the video is really about for a viewer: the joke, payoff or takeaway. Not a summary of events.
 - caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise speaking to the viewer). A first line under 10 words that stops the scroll and teases the payoff without giving it away, then one or two short lines of why it matters, then one natural call to action (save it, send it to a friend who..., or a question to answer; never "link in bio" unless the video says it). 120 to 300 characters, a line break between the parts, at most one emoji, no hashtags.
 - hashtags: 3 to 6 hashtags as "#a #b", niche and specific to what is shown or said, nothing off-topic.`;
-}
 
 /** A frame-by-frame report instead of a caption: "A scene shows...", "The final scene...", "In this video we see...". */
 export function narrates(text: string): boolean {
@@ -77,21 +99,44 @@ async function videoTags(v: unknown): Promise<string> {
   return all.filter((t) => !banned.has(t.slice(1).toLowerCase())).slice(0, 6).join(" ");
 }
 
-/** Null when no model could watch the video in time. */
+/** R1540: shorter than this is a cut-off or empty reply, never a caption (the prompt asks for 120 to 300 characters). */
+export const CAPTION_MIN = 30;
+
+/** R1540: why a video answer can't go in the caption box, or null. Checked inside the model race, so the next model is asked. */
+export function videoAnswerProblem(a: Record<string, unknown>): string | null {
+  // An older answer shape ({"story"}) still counts: the caption is what goes in the box either way.
+  const c = tidy(asText(a.caption) || asText(a.story));
+  if (!c) return "no caption";
+  return c.length < CAPTION_MIN ? `caption only ${c.length} chars` : null;
+}
+
+/** The whole watch fits in the route's 60 s, with room to answer. */
+const BUDGET_MS = 55_000;
+
+/** Null when no model could watch the video in time (and, when it has words, none could write it from them). */
 export async function generateVideoStory(frames: { mime: string; data: string }[], transcript: string | null, opts: GeminiOpts & { voice?: string; duration?: number | null; language?: string | null } = {}): Promise<VideoStory | null> {
   const { voice, duration, language, ...rest } = opts;
+  const began = Date.now();
+  const left = (most: number) => Math.min(most, rest.timeoutMs ?? most, BUDGET_MS - (Date.now() - began));
+  /** Enough time left for one more ask (a caller's own short timeout counts as enough). */
+  const room = (most: number) => left(most) >= Math.min(5_000, rest.timeoutMs ?? 5_000);
+  type Answer = { caption?: unknown; story?: unknown; seen?: unknown; hashtags?: unknown };
   const ask = (extra = "") =>
-    gemini<{ caption?: unknown; story?: unknown; seen?: unknown; hashtags?: unknown }>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
+    gemini<Answer>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
       temperature: 0.7,
-      timeoutMs: 30_000,
       ...rest,
+      timeoutMs: left(30_000),
+      valid: videoAnswerProblem,
       ...(extra ? { cacheKey: undefined } : {}),
       images: frames,
     });
   let g = await ask();
-  // An older answer shape ({"story"}) still counts: the caption is what goes in the box either way.
+  // R1540: no model could look at the frames. The text models (more of them, and up far more often) write it from what is said.
+  const fromWords = !g && !!transcript && !rest.signal?.aborted && room(20_000);
+  if (fromWords) g = await gemini<Answer>(SYSTEM + (voice ?? ""), heardPrompt(transcript!, duration, language), { temperature: 0.7, ...rest, timeoutMs: left(20_000), valid: videoAnswerProblem, images: undefined });
   let story = tidy(asText(g?.caption) || asText(g?.story));
-  if (g && story && narrates(story) && !rest.signal?.aborted) {
+  // Asking again means looking at the frames again: not when no model could look at them.
+  if (g && story && !fromWords && narrates(story) && !rest.signal?.aborted && room(30_000)) {
     const again = await ask(AGAIN);
     const better = tidy(asText(again?.caption) || asText(again?.story));
     if (again && better && !narrates(better)) (g = again), (story = better);

@@ -126,9 +126,15 @@ const schema = z.object({
   NVIDIA_MODEL: z.string().optional().default("nvidia/nemotron-3-ultra-550b-a55b"),
   NVIDIA_FAST_MODEL: z.string().optional().default("nvidia/nemotron-3.5-lightning-30b-a3b"),
   NVIDIA_VISION_MODEL: z.string().optional().default("nvidia/nemotron-3.5-super-vl-120b-a12b"),
+  /** R1540: a second NIM model for pictures and one more for text (Qwen 4 35B: 1.4 s, reads images), so one NIM model down is not NIM down. Empty = none. */
+  NVIDIA_VISION_BACKUP_MODEL: z.string().optional().default("qwen/qwen4-35b-a3b"),
+  NVIDIA_BACKUP_MODEL: z.string().optional().default("qwen/qwen4-35b-a3b"),
   /** Groq key (R1177): Whisper large-v3 transcription for video captions, 15-20x faster than Gemini on the same chunk. Gemini stays as the fallback. */
   GROQ_API_KEY: z.string().optional().default(""),
   GROQ_WHISPER_MODEL: z.string().optional().default("whisper-large-v3-turbo"),
+  /** R1540: Groq as a fourth answer provider behind NVIDIA and Gemini (same key). Empty = Groq only transcribes. */
+  GROQ_TEXT_MODEL: z.string().optional().default("openai/gpt-oss-120b"),
+  GROQ_VISION_MODEL: z.string().optional().default("qwen/qwen3.8-27b"),
   /** Tavily search key (R1490): live web search for the blog's research stage, 3 searches (credits) per run. Empty = research writes without the web. */
   TAVILY_API_KEY: z.string().optional().default(""),
   /** Firebase service account (JSON, or the same JSON base64-encoded) for Android app push. Empty = no push. */

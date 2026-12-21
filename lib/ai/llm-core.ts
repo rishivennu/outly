@@ -3,11 +3,19 @@
  * working), how to read each provider's stream, and how to pull finished items out of half-written JSON.
  */
 
-export type Provider = "gemini" | "kimi" | "nvidia";
+export type Provider = "gemini" | "kimi" | "nvidia" | "groq";
 export type ModelId = { provider: Provider; model: string };
 
 /** Rolling speed and health of one model, kept in memory per server instance. */
 export type ModelStat = { ewmaMs: number; fails: number; benchedUntil: number; samples: number };
+
+/**
+ * R1540: what a check says about a finished answer. null: fine. A string: the model failed (not JSON, cut off, no
+ * caption) and counts against its health. { why, soft }: the answer is fine as text but not for this input (a rewrite
+ * that strayed from the post), so the model's health is untouched and only one more model is asked.
+ */
+export type Verdict = string | { why: string; soft: true } | null;
+export const verdictOf = (v: Verdict): { why: string; soft: boolean } | null => (v === null ? null : typeof v === "string" ? { why: v, soft: false } : { why: v.why, soft: true });
 
 export const HEDGE_MS = 2_500; // no text from the first model by now: start the next one alongside it
 export const BENCH_MS = 10 * 60_000; // a model out of credit or broken sits out this long
@@ -23,6 +31,12 @@ const PRIOR_MS: Record<string, number> = {
   "nvidia/nemotron-3-ultra-550b-a55b": 1_900,
   "nvidia/nemotron-3.5-lightning-30b-a3b": 500,
   "nvidia/nemotron-3.5-super-vl-120b-a12b": 600,
+  // R1540, measured 12-21: Qwen 4 on NIM 1.4 s (text and vision); Groq answers in 0.3-1 s but its free tier allows
+  // about one 3-frame vision call a minute, so its prior keeps it behind Gemini's light models until they are slow or
+  // failing, and ahead of Kimi, which spends OpenRouter credit.
+  "qwen/qwen4-35b-a3b": 1_500,
+  "openai/gpt-oss-120b": 2_900,
+  "qwen/qwen3.8-27b": 2_900,
 };
 
 export const keyOf = (m: ModelId) => `${m.provider}:${m.model}`;
@@ -44,8 +58,20 @@ export function recordFail(s: ModelStat, now: number, hard: boolean): ModelStat 
   return { ...s, fails, benchedUntil, ewmaMs: s.ewmaMs + 1_000 };
 }
 
-/** HTTP statuses that mean "this model won't work for a while": quota/credit, auth, gone. */
-export const isHardFailure = (status: number, body = "") => status === 401 || status === 403 || status === 404 || (status === 429 && /balance|suspend|quota|billing|exceed/i.test(body));
+/**
+ * HTTP statuses that mean "this model won't work for a while": quota/credit, auth, gone. R1540 adds what the 12-21
+ * outage showed: OpenRouter's 402 (out of credit), NIM's 400 "DEGRADED function cannot be invoked", and NIM's 503
+ * "content safety screening is temporarily unavailable", which refuses every picture on every NIM model at once.
+ * A benched model is still tried last when nothing else answers, so a long bench never costs an answer.
+ */
+export const isHardFailure = (status: number, body = "") =>
+  status === 401 ||
+  status === 402 ||
+  status === 403 ||
+  status === 404 ||
+  (status === 429 && /balance|suspend|quota|billing|exceed/i.test(body)) ||
+  (status === 400 && /degraded|cannot be invoked/i.test(body)) ||
+  (status === 503 && /content safety screening/i.test(body));
 
 /**
  * The order to try models in: working ones fastest first, benched ones last (still tried if nothing
@@ -92,12 +118,33 @@ export function usageOf(provider: Provider, data: string): TokenUsage | null {
       if (!u) return null;
       return { input: Number(u.promptTokenCount ?? 0), output: Number(u.candidatesTokenCount ?? 0), thoughts: Number(u.thoughtsTokenCount ?? 0) };
     }
-    const u = j.usage;
+    const u = j.usage ?? j.x_groq?.usage; // Groq puts the bill under x_groq on some models
     if (!u) return null;
     return { input: Number(u.prompt_tokens ?? 0), output: Number(u.completion_tokens ?? 0), thoughts: Number(u.completion_tokens_details?.reasoning_tokens ?? 0) };
   } catch {
     return null;
   }
+}
+
+/**
+ * R1540: why the model stopped, from one streamed event ("" when this event does not say). Gemini: STOP, MAX_TOKENS,
+ * SAFETY, RECITATION, OTHER...; OpenAI shape: stop, length, content_filter. Logged with a turned-down answer, so a cut
+ * short reply shows up as one instead of as nothing (12-21: a 43-token Gemini answer left no trace at all).
+ */
+export function finishOf(provider: Provider, data: string): string {
+  try {
+    const j = JSON.parse(data);
+    return String((provider === "gemini" ? j.candidates?.[0]?.finishReason : j.choices?.[0]?.finish_reason) ?? "");
+  } catch {
+    return "";
+  }
+}
+
+/** R1540: at most `n` pictures spread over the whole set (first and last kept), for a model that takes fewer. */
+export function spread<T>(items: readonly T[], n: number): T[] {
+  if (items.length <= n) return [...items];
+  if (n <= 1) return items.slice(0, Math.max(0, n));
+  return Array.from({ length: n }, (_, i) => items[Math.round((i * (items.length - 1)) / (n - 1))]);
 }
 
 /** The text of a whole, non-streamed answer (a proxy or a mock that ignores ?alt=sse / stream:true). */

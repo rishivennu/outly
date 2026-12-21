@@ -1,6 +1,6 @@
 import "server-only";
 import { llmText, type LlmOpts } from "./llm";
-import { cleanJson, partialArray, partialString } from "./llm-core";
+import { cleanJson, partialArray, partialString, type Verdict } from "./llm-core";
 import { PLATFORM_META, platformCut, type Platform } from "../domain";
 import { DEFAULT_RULES, enginePrompt, polish, type EngineWhy } from "./caption-engine";
 import { captionRules } from "./engine-store";
@@ -267,7 +267,35 @@ function offlineCopy(story: string, hook: string, platforms: Platform[]): Platfo
 /* Gemini (optional)                                                    */
 /* ------------------------------------------------------------------ */
 
-export type GeminiOpts = LlmOpts & { onModel?: (model: string) => void };
+export type GeminiOpts = LlmOpts & {
+  onModel?: (model: string) => void;
+  /**
+   * R1540: what a usable answer has, checked inside the model race: return why it is not usable, or null. An answer
+   * that is not JSON is always turned down. Either way the next model is asked and the reply is never cached.
+   */
+  valid?: (answer: Record<string, unknown>) => Verdict;
+};
+
+/** R1540: the check every JSON answer passes before it can win: JSON, an object or array, and what `valid` asks. */
+export function jsonCheck(valid?: GeminiOpts["valid"]) {
+  return (text: string): Verdict => {
+    let v: unknown;
+    try {
+      v = JSON.parse(cleanJson(text));
+    } catch {
+      return "not JSON";
+    }
+    if (!v || typeof v !== "object") return "not a JSON object";
+    // A bare array is read as {"items": [...]}, the way the copy writers already take it.
+    return valid ? valid(Array.isArray(v) ? { items: v } : (v as Record<string, unknown>)) : null;
+  };
+}
+
+/** R1540: an item with some copy in it: a caption, title, description or hashtags. */
+const hasCopy = (m: unknown) => !!m && typeof m === "object" && ["caption", "title", "description", "hashtags"].some((k) => asText((m as Record<string, unknown>)[k]));
+
+/** R1540: a `valid` for copy answers, {"items": [...]} or one bare item: at least one item has words in it. */
+export const copyAnswer = (a: Record<string, unknown>) => ((Array.isArray(a.items) ? a.items.some(hasCopy) : hasCopy(a)) ? null : "no copy in it");
 
 /** Pieces of a hook answer as they finish, in the order the model writes them. */
 export type HookPart = { t: "understood"; text: string; insight: string } | { t: "original"; text: string } | { t: "hook"; i: number; hook: Hook };
@@ -279,7 +307,10 @@ const cleanHook = (h: Partial<Hook> | null | undefined): Hook => ({ angle: asTex
  * a key). Kept under its old name so every caller (replies, support, Pip, reviews) got the speed-up at once.
  */
 export async function gemini<T>(system: string, prompt: string, opts: GeminiOpts = {}): Promise<T | null> {
-  const r = await llmText(system, prompt, { ...opts, json: true }).catch(() => null);
+  const { valid, ...rest } = opts;
+  const own = jsonCheck(valid);
+  const check = rest.check ? (t: string) => own(t) ?? rest.check!(t) : own;
+  const r = await llmText(system, prompt, { ...rest, json: true, check }).catch(() => null);
   if (!r) return null;
   try {
     const out = JSON.parse(cleanJson(r.text)) as T;
@@ -303,6 +334,11 @@ export async function generateHooks(story: string, tone: Tone, exclude: string[]
     ? rest
     : {
         ...rest,
+        // R1540: a new model starts over, so its pieces are sent again and replace the turned-down one's.
+        onRestart: () => {
+          rest.onRestart?.();
+          (said = false), (told = false), (sent = 0);
+        },
         onText: (t) => {
           rest.onText?.(t);
           const u = said ? null : partialString(t, "understood");
@@ -317,7 +353,7 @@ export async function generateHooks(story: string, tone: Tone, exclude: string[]
   const g = await gemini<{ understood: string; original: string; hooks: Hook[] }>(
     VOICE + (voice ?? ""),
     `Creator says the video is about: """${story}"""\nTone: ${toneLine}.\nEach hook stops the scroll in 5-10 words and uses a DIFFERENT hook type from: ${DEFAULT_RULES.hooks.join("; ")}. No engagement bait, no em dashes, no facts that are not in the story.\nAvoid these hooks: ${JSON.stringify(exclude)}\nReturn JSON {"understood": one-sentence paraphrase showing you get it, "original": the plain un-optimised title, "hooks": [{"angle": 2-word label like "The twist", "text": hook, may use one \\n line break}] x3}`,
-    call,
+    { ...call, valid: (a) => (Array.isArray(a.hooks) && a.hooks.some((h) => asText((h as Partial<Hook> | null)?.text)) ? null : "no hooks") },
   );
   const hooks = (Array.isArray(g?.hooks) ? g.hooks : []).map(cleanHook).filter((h) => h.text);
   if (!g || !hooks.length) return fallback;
@@ -352,6 +388,10 @@ export async function generatePlatformCopy(story: string, hook: string, platform
     ? rest
     : {
         ...rest,
+        onRestart: () => {
+          rest.onRestart?.();
+          done.clear();
+        },
         onText: (t) => {
           rest.onText?.(t);
           for (const m of partialArray<Item>(t, "items")) {
@@ -363,7 +403,7 @@ export async function generatePlatformCopy(story: string, hook: string, platform
   const raw = await gemini<{ items: Item[] } | Item[]>(
     `${VOICE}${voice ?? ""}\n\n${enginePrompt(rules, platforms)}`,
     `Video story: """${story}"""\nChosen hook: """${hook}"""\nWrite captions for: ${platforms.join(", ")}. Build each one on the chosen hook, adapted to that platform's rules, with a DIFFERENT formula each time. youtube needs "title" and "description" (caption may be empty); the others need "caption".\nReturn JSON {"items":[{"platform","title"?,"caption","description"?,"hashtags": "#a #b","formula": formula name,"hookType": hook type,"cta": the CTA type,"signal": the signal it optimises for}]}`,
-    call,
+    { ...call, valid: copyAnswer },
   );
   // A bare array instead of {"items": [...]} (seen in the 10-30 benchmark) used to throw the AI copy away.
   const g = Array.isArray(raw) ? { items: raw } : raw;
@@ -393,7 +433,17 @@ export async function askPlatformCopy(
   const raw = await gemini<Item | { items: Item[] }>(
     `${VOICE}${voice ?? ""}\n\n${enginePrompt(rules, [platform])}\n\nYou are editing ONE existing ${platform} caption on request. Never invent anything about the video that the creator's words do not say: no places, numbers, people or results that are not there.`,
     `Creator's own words about the video: """${story}"""\nCurrent ${platform} copy:\n${yt ? `title: """${current.title}"""\ndescription: """${current.description}"""` : `caption: """${current.caption}"""`}\nhashtags: """${current.hashtags}"""\nRequest: ${PIP_ASK_RULE[ask]}\nLimit: ${PLATFORM_META[platform].name} allows ${PLATFORM_META[platform].captionLimit} characters; keep the ${yt ? "description" : "caption"} and its hashtags within that.\nReturn JSON {${yt ? '"title","description"' : '"caption"'},"hashtags": "#a #b","why": one short sentence saying what you changed}`,
-    rest,
+    {
+      ...rest,
+      // R1540: the words this ask changes have to come back (the text ones first: a hashtag-only reply to "shorter" is not it).
+      valid: (a) => {
+        const it = (Array.isArray(a.items) ? a.items[0] : a) as Item | undefined;
+        const want = ASK_KEYS[ask].filter((k) => (yt ? k !== "caption" : k !== "title" && k !== "description"));
+        const words = want.filter((k) => k !== "hashtags");
+        const need = words.length ? words : want;
+        return need.some((k) => asText(it?.[k])) ? null : `no ${need.join(" or ")}`;
+      },
+    },
   );
   const m: Item | undefined = raw && "items" in raw && Array.isArray(raw.items) ? raw.items[0] : (raw as Item | null) ?? undefined;
   if (!m) return null;

@@ -66,6 +66,8 @@ export async function generatePhotoCopy(images: { mime: string; data: string }[]
     temperature: 0.8,
     timeoutMs: 30_000,
     ...rest,
+    // R1540: an answer without a caption is turned down inside the race, so the next model looks at the photos.
+    valid: (a) => (asText(a.caption).replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").trim() ? null : "no caption"),
     images,
   });
   const caption = fitCaption(asText(g?.caption).replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").trim().slice(0, 1800), maxChars ? captionRoom(maxChars) : 1800);

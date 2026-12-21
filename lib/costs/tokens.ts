@@ -9,7 +9,7 @@ import { raiseAlert } from "./manual";
  * with no price on file is still booked (units, amount 0, meta.unpriced) and raises one alert asking for a price,
  * so the gap is visible instead of silently zero.
  */
-export const LEDGER_PROVIDER: Record<string, string> = { gemini: "gemini", nvidia: "nvidia", kimi: "openrouter" };
+export const LEDGER_PROVIDER: Record<string, string> = { gemini: "gemini", nvidia: "nvidia", kimi: "openrouter", groq: "groq" };
 /** Price SKUs are keyed by the bare model id: "moonshotai/kimi-k2.6" and "kimi-k2.6" are one SKU. */
 export const skuModel = (model: string) => model.replace(/^.*\//, "").toLowerCase();
 

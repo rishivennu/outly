@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { partialArray, partialString } from "./llm-core";
-import { gemini, asTags, asText, type GeminiOpts, type PlatformCopy } from "./creative";
+import { partialArray, partialString, type Verdict } from "./llm-core";
+import { gemini, asTags, asText, copyAnswer, type GeminiOpts, type PlatformCopy } from "./creative";
 import { enginePrompt, polish, type EngineRules } from "./caption-engine";
 import { captionRules } from "./engine-store";
 import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, splitStory, toneLine, withHashtags, type AdaptTone } from "./adapt-core";
@@ -86,7 +86,14 @@ export async function askSourceCaption(text: string, ask: CaptionAsk, opts: Gemi
           ? `Return JSON {"caption": the whole caption with only that change made and no hashtags added inside it, "hashtags": "#a #b" (3 to 6, taken only from what the caption really says), "why": one short sentence saying what you changed}`
           : `Return JSON {"caption": the whole caption with only that change made, "why": one short sentence saying what you changed}`,
     ].join("\n"),
-    rest,
+    {
+      ...rest,
+      // R1540: the field this ask is for has to come back, or the next model is asked.
+      valid: (a) => {
+        const m = (Array.isArray(a.items) ? a.items[0] : a) as Item | undefined;
+        return asText(tagsOnly ? m?.hashtags : m?.caption) ? null : tagsOnly ? "no hashtags" : "no caption";
+      },
+    },
   );
   const m: Item | undefined = raw && "items" in raw && Array.isArray(raw.items) ? raw.items[0] : ((raw as Item | null) ?? undefined);
   if (!m) return null;
@@ -265,11 +272,21 @@ export function fitText(text: string, rooms: ReturnType<typeof textRooms>) {
 export async function rewriteText(input: TextRewriteInput, opts: GeminiOpts & { voice?: string } = {}): Promise<{ text: string } | null> {
   const { voice, ...rest } = opts;
   const rooms = textRooms(input.platforms, input.hashtags);
-  const g = await gemini<{ text?: unknown }>(`${TEXT_EDITOR}${voice ?? ""}\n\n${TEXT_RULES}`, textRewritePrompt(input), { temperature: input.mode === "tighten" ? 0.3 : 0.6, timeoutMs: 30_000, ...rest });
-  const raw = asText(g?.text)
-    .replace(/\s*[\u2013\u2014]\s*/g, ", ")
-    .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, (m, lead: string) => (input.text.includes(m.trim()) ? m : lead))
-    .trim();
+  const clean = (v: unknown) =>
+    asText(v)
+      .replace(/\s*[\u2013\u2014]\s*/g, ", ")
+      .replace(/(^|\s)#[\p{L}\p{N}_]+/gu, (m, lead: string) => (input.text.includes(m.trim()) ? m : lead))
+      .trim();
+  // R1540: a rewrite that strays from the post, or keeps too few of its words, gets one more model. That is about this
+  // post, not the model (some posts make every model stray), so it is a soft verdict: no model's health is touched.
+  const valid = (a: Record<string, unknown>): Verdict => {
+    const t = clean(a.text);
+    if (!t) return "no text";
+    if (strayFromSource(input.text, t)) return { why: "strayed from the post", soft: true };
+    return tooFewOwnWords(input.text, t, input.mode) ? { why: "too few of the post's words", soft: true } : null;
+  };
+  const g = await gemini<{ text?: unknown }>(`${TEXT_EDITOR}${voice ?? ""}\n\n${TEXT_RULES}`, textRewritePrompt(input), { temperature: input.mode === "tighten" ? 0.3 : 0.6, timeoutMs: 30_000, ...rest, valid });
+  const raw = clean(g?.text);
   if (!raw || strayFromSource(input.text, raw)) return null;
   if (tooFewOwnWords(input.text, raw, input.mode)) return null;
   const text = fitText(raw, rooms);
@@ -351,6 +368,12 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
     ? rest
     : {
         ...rest,
+        // R1540: a new model starts over, so its core and items are sent again and replace the turned-down one's.
+        onRestart: () => {
+          rest.onRestart?.();
+          sent.clear();
+          cored = false;
+        },
         onText: (t) => {
           rest.onText?.(t);
           if (!cored) {
@@ -389,7 +412,7 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
     ]
       .filter(Boolean)
       .join("\n"),
-    call,
+    { ...call, valid: copyAnswer },
   );
   const g = Array.isArray(raw) ? { items: raw } : raw;
   const core = firstSentence(asText(g && !Array.isArray(g) ? g.core : "") || body || cta, 160);

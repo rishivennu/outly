@@ -248,7 +248,7 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   },
 
   async "ai-text"(ctx) {
-    const keys = [env.NVIDIA_API_KEY && "nvidia", env.GEMINI_API_KEY && "gemini", env.KIMI_API_KEY && "kimi"].filter(Boolean) as string[];
+    const keys = [env.NVIDIA_API_KEY && "nvidia", env.GEMINI_API_KEY && "gemini", env.GROQ_API_KEY && env.GROQ_TEXT_MODEL && "groq", env.KIMI_API_KEY && "kimi"].filter(Boolean) as string[];
     const stats = modelStats();
     const now = ctx.now.getTime();
     const models = Object.entries(stats);

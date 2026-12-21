@@ -75,7 +75,8 @@ describe("R1177 NVIDIA first", () => {
     fake((u) => (isNim(u) ? { status: 503 } : { events: gem('{"from":"gemini"}') }));
     const r = await llmText("s", "p-1177-fallback", { models: ["g-1177"], timeoutMs: 3_000 });
     expect(r).toEqual({ text: '{"from":"gemini"}', model: "g-1177" });
-    expect(seen.filter((x) => isNim(x.url)).map((x) => x.body.model)).toEqual([env.NVIDIA_MODEL, env.NVIDIA_FAST_MODEL]);
+    // R1540: Qwen 4 (NVIDIA_BACKUP_MODEL) stands between the main writer and the fast hedge.
+    expect(seen.filter((x) => isNim(x.url)).map((x) => x.body.model)).toEqual([env.NVIDIA_MODEL, env.NVIDIA_BACKUP_MODEL, env.NVIDIA_FAST_MODEL]);
   });
 
   test("a reasoning_content delta never reaches the text, only content does", async () => {

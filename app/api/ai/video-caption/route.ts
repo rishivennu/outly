@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { HttpError, json, route } from "@/lib/http";
 import { realUserId } from "@/lib/auth";
-import { chargeAi } from "@/lib/ai-quota";
+import { chargeAi, refundAi } from "@/lib/ai-quota";
 import { voiceFor } from "@/lib/ai/voice";
 import { generateVideoStory, TRANSCRIPT_MAX } from "@/lib/ai/video-caption";
 import { LANG_RE } from "@/lib/captions/languages";
@@ -47,16 +47,25 @@ export const POST = route(
     }
 
     const uid = realUserId(user);
+    // R1540: read before the charge, so nothing between the charge and the refund below can throw.
+    const voice = await voiceFor(uid);
+    const now = new Date();
+    let charged: { used: number };
     try {
-      await chargeAi(uid, "ai", undefined, undefined, "captions");
+      charged = await chargeAi(uid, "ai", now, undefined, "captions");
     } catch (e) {
       if (auto && e instanceof HttpError) return json({ skipped: e.code ?? "limit" });
       throw e;
     }
     const heard = transcript?.trim() ? transcript.trim().slice(0, TRANSCRIPT_MAX) : null;
     const lang = language && LANG_RE.test(language) ? language : null;
-    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice: await voiceFor(uid), cacheKey: uid, duration, language: lang, meter: { feature: "captions", userId: uid } });
+    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice, cacheKey: uid, duration, language: lang, meter: { feature: "captions", userId: uid } }).catch(async (e) => {
+      await refundAi(uid, charged, "ai", now); // an error is not a caption either
+      throw e;
+    });
     if (!out) {
+      // R1540: nothing came back, so nothing is counted: a retry (the workspace makes one on its own) is free.
+      await refundAi(uid, charged, "ai", now);
       // Each model's refusal is already in the [llm] lines above this one; this says what was asked.
       console.warn(`[video-caption] no model watched the video: ${picked.length} frame(s), ${Math.round(total / 1024)} KB${heard ? ", with transcript" : ""}${auto ? ", auto" : ""}`);
       if (auto) return json({ skipped: "busy" });

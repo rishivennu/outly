@@ -95,6 +95,8 @@ interface Props {
 
 type Meta = { duration: number; width: number; height: number };
 const ASSISTANT_PANEL = "create-assistant-panel";
+/** R1540: how long a busy watch waits before its one automatic retry. */
+const WATCH_RETRY_MS = 4000;
 const LIVE = ["publishing", "published", "partial", "failed"];
 /** The older version's drafts are offered once per tab, not on every visit to Create. */
 let legacyOffered = false;
@@ -493,7 +495,18 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       if (!manual && duration > LONG_FORM_SEC) return setWatch(NO_WATCH);
       const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || undefined;
       // R1209 A1: a watch the creator asked for (Generate or Regenerate caption) says why it stopped; an automatic one stays quiet.
-      const r = await api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: { frames, duration, transcript: heard, auto: !manual, ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}) }, signal: ctrl.signal });
+      const body = { frames, duration, transcript: heard, auto: !manual, ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}) };
+      const ask = () => api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: body, signal: ctrl.signal });
+      // R1540: a busy assistant gets one more try on its own after a short wait (the server gives the allowance back when it fails).
+      const BUSY = new Error("busy");
+      const r = await ask()
+        .then((x) => (x.skipped === "busy" ? Promise.reject(BUSY) : x))
+        .catch(async (e) => {
+          if (ctrl.signal.aborted || !(e === BUSY || (e instanceof ApiError && e.status === 503))) throw e;
+          await new Promise((ok) => setTimeout(ok, WATCH_RETRY_MS));
+          if (ctrl.signal.aborted) throw e;
+          return ask();
+        });
       if (ctrl.signal.aborted) return;
       // A plan or quota stop stays quiet (the plan says so elsewhere); a busy AI is said out loud, with a retry (1174).
       const story = r.story?.trim();

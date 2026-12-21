@@ -50,7 +50,8 @@ describe("1315 token usage parsing", () => {
   });
   test("the call loop reads usage from every event, asks OpenAI-shaped APIs for a usage chunk, and books hedged losers too", () => {
     const src = read("lib/ai/llm.ts");
-    expect(src.match(/stream_options: \{ include_usage: true \}/g)?.length).toBe(2);
+    // NVIDIA, Groq (R1540) and Kimi each ask for the usage chunk.
+    expect(src.match(/stream_options: \{ include_usage: true \}/g)?.length).toBe(3);
     expect(src.match(/const u = usageOf\(m\.provider, e\);/g)?.length).toBe(2); // stream loop and the trailing buffer
     expect(src).toContain("meter?: { feature: string; userId?: string | null }");
     // Both the success path and the failure/cancel path book: a cancelled hedge model still consumed its prompt.
