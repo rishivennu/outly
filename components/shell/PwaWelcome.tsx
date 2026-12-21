@@ -7,7 +7,7 @@ import { startTour } from "@/components/onboarding/Tour";
 import { cn } from "@/lib/utils";
 import { useUser } from "./UserContext";
 import { WelcomeCollage } from "./WelcomeCollage";
-import { HEADLINE_NOWRAP, WELCOMED_EVENT, WELCOME_DEFAULT, WELCOME_KEY, WELCOME_SESSION_KEY, fillGreeting, fillName, headlineParts, shouldWelcome, welcomeLandsHome, type WelcomeConfig } from "@/lib/pwa-welcome";
+import { HEADLINE_NOWRAP, WELCOMED_EVENT, WELCOME_DEFAULT, WELCOME_KEY, WELCOME_SESSION_KEY, fillGreeting, fillName, headlineParts, shouldWelcome, welcomeAutoLeft, welcomeLandsHome, welcomeShownAt, type WelcomeConfig } from "@/lib/pwa-welcome";
 
 /** What the person picked on the way out (1101). Every one of them counts as seen. */
 type Exit = "start" | "connect" | "tour" | "skip";
@@ -58,6 +58,8 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
   const exit = useRef<number | undefined>(undefined);
   // R1385: the auto exit calls the latest leave (it is defined further down, after the early return).
   const leaveRef = useRef<(how: Exit) => void>(() => {});
+  // R1556: when the head script first showed it (null when this component showed it itself, after a soft navigation).
+  const shownAt = useRef<number | null>(null);
 
   // Unmounted mid-exit: the timer that lifts the screen won't run, so lift it here.
   useEffect(
@@ -92,6 +94,7 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
       if (!ok) return setPhase("gone");
       d.setAttribute("data-welcome", "");
     } else if (seen) return done();
+    else shownAt.current = welcomeShownAt(); // R1556: the head script showed it, so its time on screen has begun
     setPhase("show");
   }, [config.enabled]);
 
@@ -105,7 +108,8 @@ export function PwaWelcome({ config }: { config: WelcomeConfig }) {
   useEffect(() => {
     const me = box.current;
     if (phase !== "show" || !me) return;
-    const t = window.setTimeout(() => leaveRef.current("start"), WELCOME_AUTO_MS);
+    // R1556: counted from when it first showed, not from hydration (on a slow phone that came 3 to 4 s later).
+    const t = window.setTimeout(() => leaveRef.current("start"), welcomeAutoLeft(WELCOME_AUTO_MS, Date.now(), shownAt.current));
     const hold = (e: Event) => {
       // The dialog takes focus itself when it shows: that focus is not the person reaching for it.
       if ((e.type === "focusin" || e.type === "pointerover") && !(e.target instanceof Element && e.target !== me && e.target.closest("button, a"))) return;

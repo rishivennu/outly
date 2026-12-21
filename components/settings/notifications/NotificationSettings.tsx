@@ -556,7 +556,7 @@ function Preview({ canTest, busy, onTest }: { canTest: boolean; busy: boolean; o
             <span className="nf-chip mb-2">{p.label} sample</span>
             <div className="nf-toast">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/brand/app/icon-192.png" alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-[9px]" />
+              <img src="/brand/app/icon-192.webp" alt="" width={36} height={36} className="h-9 w-9 shrink-0 rounded-[9px]" />
               <div className="min-w-0 flex-1">
                 <p className="flex items-center justify-between gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground"><span>Outlly</span><span className="normal-case tracking-normal">now</span></p>
                 <p className="mt-0.5 text-[15px] font-semibold leading-snug">{p.title}</p>

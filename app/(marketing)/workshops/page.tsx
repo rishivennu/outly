@@ -47,11 +47,11 @@ const STEPS = [
 const COLLAGE: { src: string; w: number; h: number; r: number; size: string; lift?: string }[] = [
   { src: "/brand/founding/05-outlly-ring.webp", w: 512, h: 512, r: -8, size: "w-14 sm:w-28" },
   { src: "/brand/welcome/koko-480.webp", w: 480, h: 525, r: 4, size: "w-20 sm:w-36", lift: "-mb-2" },
-  { src: "/brand/platforms/youtube-192.png", w: 192, h: 192, r: -12, size: "hidden sm:block sm:w-16", lift: "mb-8" },
+  { src: "/brand/platforms/youtube-192.webp", w: 192, h: 192, r: -12, size: "hidden sm:block sm:w-16", lift: "mb-8" },
   { src: "/brand/founding/01-rocket-badge.webp", w: 512, h: 508, r: 6, size: "w-16 sm:w-32" },
   { src: "/brand/founding/04-rocket-flower.webp", w: 512, h: 512, r: -5, size: "hidden sm:block sm:w-24", lift: "mb-6" },
   { src: "/brand/welcome/kiki-480.webp", w: 480, h: 497, r: -3, size: "w-20 sm:w-36", lift: "-mb-1" },
-  { src: "/brand/platforms/instagram-192.png", w: 192, h: 192, r: 10, size: "hidden sm:block sm:w-16", lift: "mb-10" },
+  { src: "/brand/platforms/instagram-192.webp", w: 192, h: 192, r: 10, size: "hidden sm:block sm:w-16", lift: "mb-10" },
   { src: "/brand/founding/03-app-tile.webp", w: 512, h: 509, r: 7, size: "w-16 sm:w-28" },
 ];
 

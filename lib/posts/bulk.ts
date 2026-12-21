@@ -11,6 +11,15 @@ export interface BulkItemCopy {
   title?: string | null;
   caption?: string | null;
   hashtags?: string | null;
+  /** R1557: words written for one place (a video batch's AI captions, as reviewed). They stand in for the shared ones there. */
+  copy?: BulkPlatformCopy[] | null;
+}
+
+export interface BulkPlatformCopy {
+  platform: Platform;
+  title?: string | null;
+  caption?: string | null;
+  hashtags?: string | null;
 }
 
 const clip = (s: string, n: number, p = "") => (platformLength(p, s) <= n ? s : `${platformCut(p, s, Math.max(0, n - 1)).trimEnd()}…`);
@@ -29,12 +38,14 @@ export function titleFromFilename(name: string) {
  * caption over a limit is refused at booking with the platform's own message instead of going out shortened.
  */
 export function bulkTargets(item: BulkItemCopy, platforms: Platform[], { exact = false } = {}) {
-  const title = item.title?.trim() || null;
-  const caption = item.caption?.trim() || "";
-  const tags = item.hashtags?.trim() || "";
   const cut = exact ? (s: string) => s : clip;
   return platforms.map((platform) => {
     const meta = PLATFORM_META[platform];
+    // R1557: a place with its own words takes them (its hashtags as given, even none); the rest share the item's.
+    const own = item.copy?.find((c) => c.platform === platform);
+    const title = own?.title?.trim() || item.title?.trim() || null;
+    const caption = own?.caption?.trim() || item.caption?.trim() || "";
+    const tags = (own ? own.hashtags : item.hashtags)?.trim() || "";
     if (platform === "x") {
       const withTags = tags && platformLength(platform, `${caption} ${tags}`) <= meta.captionLimit ? `${caption} ${tags}`.trim() : caption;
       return { platform, title: null, caption: cut(withTags || (exact ? "" : title) || "", meta.captionLimit, platform) || null, description: null, hashtags: null };

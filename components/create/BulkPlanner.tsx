@@ -3,7 +3,7 @@ import { fmtHandle } from "@/lib/handle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, CalendarCheck2, CalendarClock, Check, ChevronLeft, Download, Film, FileSpreadsheet, Loader2, RotateCcw, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, CalendarCheck2, CalendarClock, Check, ChevronLeft, Download, Film, FileSpreadsheet, Loader2, RotateCcw, Sparkles, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/field";
 import { DateTimePicker } from "@/components/shared/DateTimePicker";
@@ -11,18 +11,20 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
-import { api, ApiError } from "@/lib/client/api";
+import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { uploadVideo } from "@/lib/client/upload";
 import { takeBatch, validateVideoFile } from "@/lib/client/handoff";
 import { fileKey } from "./UploadCard";
 import { BulkKindTabs } from "./BulkKindTabs";
-import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
-import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, titleFromFilename, tooLongFor } from "@/lib/posts/bulk";
+import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
+import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, titleFromFilename, titleFromText, tooLongFor } from "@/lib/posts/bulk";
+import { GEN_CONCURRENT, captionProgress, copyPayload, genErrorText, hasWords, missingCopy, stopsTheBatch, titleFromCopy, writeVideoCopy, type CopyMap, type EditCopy, type GenAsk, type GenDeps, type GenState } from "@/lib/client/bulk-captions";
+import { isLongForm } from "@/lib/ai/adapt-core";
 import { CSV_MAX_BYTES, bookingGroups, bookingOutcome, bookingSummary, claimFiles, csvTemplate, decodeCsv, firstTooSoon, importCsv, joinAnd, matchRows, sameFile, splitMatches, type CsvMatch, type CsvRow, type GroupAnswer } from "@/lib/posts/csv";
 import { MEDIA_Q_MAX, type LibraryFile, type LibraryView } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
-import { readVideo } from "./frame";
+import { readFrames, readVideo } from "./frame";
 import type { AccountView, PostView } from "./types";
 
 interface Row {
@@ -45,7 +47,27 @@ interface Row {
   line?: number;
   platforms?: Platform[];
   hashtags?: string;
+  /** R1557: this video's captions, written by the assistant the moment it is added (never its file name). */
+  gen: GenState;
+  /** What the next run does (see GenAsk). */
+  genAsk?: GenAsk;
+  /** The next run writes from the creator's own caption instead of watching the video. */
+  genWords?: boolean;
+  genError?: string;
+  /** The words for each place, as written and then reviewed. */
+  copy?: CopyMap;
+  /** What the assistant understood the video to be about, and where that came from. */
+  story?: string;
+  seen?: string;
+  storyFrom?: "video" | "words";
+  /** The creator typed this title (or the CSV named one), so written captions leave it alone. */
+  titleOwn?: boolean;
+  width?: number;
+  height?: number;
+  /** The place whose words are open in the editor. */
+  open?: Platform;
 }
+const NO_COPY: EditCopy = { title: "", caption: "", hashtags: "" };
 type LibraryPick = Pick<LibraryFile, "id" | "name" | "duration" | "thumbnailUrl">;
 interface Sheet {
   name: string;
@@ -69,9 +91,21 @@ type Done = { posts: PostView[]; failed: { index: number; postId?: string; messa
 const CONCURRENT = 2;
 let seq = 0;
 
-/** What a CSV row sets on a video. No time in the file leaves the video's suggested time alone. */
+/**
+ * What a CSV row sets on a video. No time in the file leaves the video's suggested time alone. R1557: a title the
+ * file only made from the file name is not kept (the written captions bring one), and a caption in the file is the
+ * creator's own words, so nothing is written over it.
+ */
 function fromCsv(r: CsvRow): Partial<Row> {
-  return { title: r.title, caption: r.caption, line: r.line, platforms: r.platforms ?? undefined, hashtags: r.hashtags || undefined, ...(r.at ? { at: r.at, pinned: true } : {}) };
+  const named = !!r.title.trim() && r.title !== titleFromFilename(r.file) && !sameFile(r.title, r.file);
+  return { title: named ? r.title : "", titleOwn: named, caption: r.caption, line: r.line, platforms: r.platforms ?? undefined, hashtags: r.hashtags || undefined, ...(r.at ? { at: r.at, pinned: true } : {}), ...(r.caption.trim() ? { gen: "idle" as const } : {}) };
+}
+
+/** A CSV row laid over a video already in the batch: its own caption replaces any written ones, a title it names wins. */
+function withCsv(r: Row, c: CsvRow): Row {
+  const next = fromCsv(c);
+  const own = !!c.caption.trim();
+  return { ...r, ...next, caption: own ? c.caption : r.caption, title: next.titleOwn ? next.title! : r.title, titleOwn: next.titleOwn || r.titleOwn, ...(own ? { gen: "idle", genAsk: undefined, genError: undefined, copy: undefined } : { gen: r.gen }) };
 }
 
 export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz: string; noX: string | null }) {
@@ -129,14 +163,14 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
       const claims = claimFiles(missing, taking.map((f) => f.name));
       const fresh: Row[] = taking.map((file, i) => {
         const want = claims[i];
-        return { key: `r${++seq}`, file, name: file.name, title: titleFromFilename(file.name), caption: "", state: "waiting", progress: 0, at: null, pinned: false, ...(want ? fromCsv(want) : {}) };
+        return { key: `r${++seq}`, file, name: file.name, title: "", caption: "", state: "waiting", progress: 0, at: null, pinned: false, gen: "queued", ...(want ? fromCsv(want) : {}) };
       });
       setRows((rs) => [...rs, ...fresh]);
       if (claims.some(Boolean)) setMissing((ms) => ms.filter((m) => !claims.includes(m)));
       for (const r of fresh) {
         const url = URL.createObjectURL(r.file!);
         readVideo(url)
-          .then((m) => patch(r.key, { duration: m.duration || undefined, poster: m.poster ? URL.createObjectURL(m.poster) : undefined }))
+          .then((m) => patch(r.key, { duration: m.duration || undefined, width: m.width || undefined, height: m.height || undefined, poster: m.poster ? URL.createObjectURL(m.poster) : undefined }))
           .catch(() => {})
           .finally(() => URL.revokeObjectURL(url));
       }
@@ -196,6 +230,116 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   }, [rows]);
 
   useEffect(() => () => aborts.current.forEach((c) => c.abort()), []);
+
+  /* ---------- R1557: captions written for every video, three at a time ---------- */
+  const genAborts = useRef(new Map<string, AbortController>());
+  const [aiStop, setAiStop] = useState<string | null>(null);
+  const upsold = useRef(false);
+  const placesRef = useRef(destOf);
+  placesRef.current = destOf;
+
+  const startGen = useCallback(
+    (r: Row, places: Platform[]) => {
+      const ask: GenAsk = r.genAsk ?? "all";
+      genAborts.current.get(r.key)?.abort();
+      const ctrl = new AbortController();
+      genAborts.current.set(r.key, ctrl);
+      const asked = ask === "missing" ? missingCopy(r.copy, places) : places;
+      if (ask === "missing" && !asked.length) {
+        genAborts.current.delete(r.key);
+        patch(r.key, { gen: "ready", genAsk: undefined });
+        return;
+      }
+      const words = ask === "missing" ? null : r.genWords ? r.caption : r.storyFrom === "words" ? r.story : null;
+      patch(r.key, { gen: "working", genError: undefined });
+      const deps: GenDeps = {
+        frames: async (signal) => {
+          if (r.file) {
+            const url = URL.createObjectURL(r.file);
+            try {
+              return await readFrames(url, 4, signal);
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+          }
+          return r.media ? readFrames(`/api/media/${r.media.id}/preview`, 4, signal) : { frames: [], duration: 0 };
+        },
+        post: (url, body, signal) => api(url, { method: "POST", json: body, signal, upsell: false }),
+      };
+      writeVideoCopy({ ask, platforms: asked, story: r.story, seen: r.seen, words, duration: r.duration, longForm: isLongForm({ duration: r.duration, width: r.width, height: r.height }) }, deps, ctrl.signal)
+        .then((out) => {
+          if (ctrl.signal.aborted) return;
+          setRows((rs) =>
+            rs.map((x) => {
+              if (x.key !== r.key) return x;
+              const copy = ask === "missing" ? { ...x.copy, ...out.copy } : out.copy;
+              const now = placesRef.current(x);
+              const gap = now.filter((p) => asked.includes(p) && !copy[p]);
+              const title = x.titleOwn && x.title.trim() ? x.title : titleFromCopy(copy, out.core) || x.title;
+              return {
+                ...x,
+                gen: gap.length ? "failed" : "ready",
+                genAsk: undefined,
+                genWords: undefined,
+                genError: gap.length ? `Couldn't write for ${joinAnd(gap.map((p) => PLATFORM_META[p].name))}. Try again, or write ${gap.length === 1 ? "it" : "them"} yourself.` : undefined,
+                copy,
+                story: out.story,
+                seen: out.seen,
+                storyFrom: out.from,
+                title,
+                open: x.open && now.includes(x.open) ? x.open : now[0],
+              };
+            }),
+          );
+        })
+        .catch((e) => {
+          if (ctrl.signal.aborted) return;
+          // A plan or allowance stop would stop every other video too: the rest wait, and the creator is told once.
+          if (stopsTheBatch(e)) {
+            setAiStop(genErrorText(e));
+            if (e instanceof ApiError && e.status === 402 && !upsold.current) {
+              upsold.current = true;
+              offerUpgrade(e.message, typeof e.data?.feature === "string" ? e.data.feature : undefined);
+            }
+          }
+          patch(r.key, { gen: "failed", genAsk: undefined, genWords: undefined, genError: genErrorText(e) });
+        })
+        .finally(() => {
+          if (genAborts.current.get(r.key) === ctrl) genAborts.current.delete(r.key);
+        });
+    },
+    [patch],
+  );
+
+  useEffect(() => {
+    if (aiStop) {
+      // Nothing more is asked while stopped; queued videos say why, and Try again starts them.
+      if (rows.some((r) => r.gen === "queued")) setRows((rs) => rs.map((r) => (r.gen === "queued" ? { ...r, gen: "failed", genError: aiStop } : r)));
+      return;
+    }
+    const running = rows.filter((r) => r.gen === "working").length;
+    const next = rows.filter((r) => r.gen === "queued" && destOf(r).length && (r.file || r.media)).slice(0, Math.max(0, GEN_CONCURRENT - running));
+    for (const r of next) startGen(r, destOf(r));
+    // A place switched on after the words were written gets its own, from the same understanding (no new watch).
+    const stale = rows.filter((r) => r.gen === "ready" && r.copy && r.story && destOf(r).some((p) => !r.copy![p]));
+    if (stale.length) setRows((rs) => rs.map((r) => (stale.some((s) => s.key === r.key) ? { ...r, gen: "queued", genAsk: "missing" } : r)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, aiStop, startGen, platforms.join(",")]);
+
+  useEffect(() => () => genAborts.current.forEach((c) => c.abort()), []);
+
+  /** Ask again: the places still missing when some were written, else the whole video. */
+  const retryGen = (keys: string[]) => {
+    setAiStop(null);
+    setRows((rs) => rs.map((r) => (keys.includes(r.key) && r.gen !== "working" ? { ...r, gen: "queued", genError: undefined, genAsk: r.copy && r.story && missingCopy(r.copy, destOf(r)).length ? "missing" : "all" } : r)));
+  };
+  /** A different take: watched again with the last one passed along, so the new words really differ. */
+  const redoGen = (keys: string[]) => {
+    setAiStop(null);
+    setRows((rs) => rs.map((r) => (keys.includes(r.key) && r.gen !== "working" && r.gen !== "queued" ? { ...r, gen: "queued", genError: undefined, genAsk: r.story ? "redo" : "all" } : r)));
+  };
+  const editCopy = (key: string, p: Platform, c: Partial<EditCopy>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, copy: { ...r.copy, [p]: { ...(r.copy?.[p] ?? NO_COPY), ...c } } } : r)));
 
   /* ---------- R1422: CSV import ---------- */
   const destKey = platforms.join(",");
@@ -260,9 +404,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
     const want = split.missing;
     const fromLibrary: Row[] = split.library.map(({ row, file }) => {
       synced.current.add(file.id);
-      return { key: `r${++seq}`, file: null, name: file.name, title: row.title, caption: "", state: "ready", progress: 1, media: { id: file.id }, poster: file.thumbnailUrl ?? undefined, duration: file.duration ?? undefined, at: null, pinned: false, ...fromCsv(row) };
+      return { key: `r${++seq}`, file: null, name: file.name, title: "", caption: "", state: "ready", progress: 1, media: { id: file.id }, poster: file.thumbnailUrl ?? undefined, duration: file.duration ?? undefined, at: null, pinned: false, gen: "queued", ...fromCsv(row) };
     });
-    setRows((rs) => [...rs.map((r) => (byKey.has(r.key) ? { ...r, ...fromCsv(byKey.get(r.key)!) } : r)), ...fromLibrary]);
+    for (const [k, c] of byKey) if (c.caption.trim()) genAborts.current.get(k)?.abort(); // the file's own caption stands
+    setRows((rs) => [...rs.map((r) => (byKey.has(r.key) ? withCsv(r, byKey.get(r.key)!) : r)), ...fromLibrary]);
     setMissing(want);
     setSheet(null);
     backToImport();
@@ -307,7 +452,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   // A row that names its own places needs an account picked on each of them.
   const gap = multi ? rows.map((r) => ({ r, off: (r.platforms ?? []).filter((p) => !acctsFor([p]).length) })).find((x) => x.off.length) : undefined;
   const overPlan = plan?.left != null && total > plan.left;
-  const canBook = rows.length > 0 && !nowhere && !gap && !sheet && !missing.length && !uploading && !failedUploads && !missingTime && !overPlan && !busy;
+  // R1557: never booked with words still being written, or with none (a file name is not a caption).
+  const writing = rows.filter((r) => r.gen === "queued" || r.gen === "working").length;
+  const wordless = rows.findIndex((r) => !hasWords(r, destOf(r)));
+  const canBook = rows.length > 0 && !nowhere && !gap && !sheet && !missing.length && !uploading && !failedUploads && !writing && wordless < 0 && !missingTime && !overPlan && !busy;
   const why = !rows.length
     ? "Add some videos first."
     : sheet
@@ -322,11 +470,23 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
         ? "Waiting for uploads to finish."
         : failedUploads
           ? "Retry or remove the videos that didn't upload."
+          : writing
+            ? `Writing captions: ${rows.length - writing} of ${rows.length} done.`
+          : wordless >= 0
+            ? `Video ${wordless + 1} has no caption yet. Try again, or write one.`
           : overPlan
             ? `${plan!.planName} has ${plan!.left} post${plan!.left === 1 ? "" : "s"} left ${plan!.period === "week" ? "this week" : "this month"} and this batch is ${total}. Remove some or upgrade in Billing.`
             : missingTime
               ? "Finding times…"
               : null;
+
+  /** One video as booked: each place's reviewed words (the batch's hashtags added), the title, and what was seen. */
+  const bookItem = (x: Row, places: Platform[]) => {
+    const tags = x.hashtags || hashtags;
+    const copy = copyPayload(x.copy, places, tags);
+    const title = x.title.trim() || titleFromText(copy?.[0]?.caption || x.caption || "");
+    return { mediaId: x.media!.id, title, caption: x.caption, hashtags: tags, scheduledAt: x.at, ...(copy ? { copy } : {}), ...(x.story && x.storyFrom === "video" ? { story: x.story.slice(0, 4000) } : {}) };
+  };
 
   const book = async () => {
     const late = firstTooSoon(rows.map((r) => r.at), Date.now());
@@ -345,7 +505,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
           answers.push(
             await api<Done>("/api/posts/bulk", {
               method: "POST",
-              json: { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: list.map((x) => ({ mediaId: x.media!.id, title: x.title, caption: x.caption, hashtags: x.hashtags || hashtags, scheduledAt: x.at })) },
+              json: { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: list.map((x) => bookItem(x, g.platforms)) },
             }),
           );
         } catch (e) {
@@ -365,6 +525,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
 
   const remove = (key: string) => {
     aborts.current.get(key)?.abort();
+    genAborts.current.get(key)?.abort();
     setRows((rs) => rs.filter((r) => r.key !== key));
     if (editing === key) setEditing(null);
   };
@@ -546,6 +707,7 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
           )}
 
           {rows.length > 1 && <BatchProgress rows={rows} />}
+          {rows.length > 1 && <CaptionProgress rows={rows} placesOf={(i) => destOf(rows[i]!)} stop={aiStop} busy={busy} onRetry={() => retryGen(rows.filter((r) => r.gen === "failed").map((r) => r.key))} onRedoAll={() => redoGen(rows.filter((r) => r.copy || r.gen === "failed" || !r.caption.trim()).map((r) => r.key))} />}
 
           <ol className="mt-6 space-y-3" aria-label="Videos in this batch">
             <AnimatePresence initial={false}>
@@ -568,14 +730,23 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
                         <div className="flex items-start gap-2">
                           <div className="min-w-0 flex-1">
                             <Label htmlFor={`t-${r.key}`} className="sr-only">Title for video {i + 1}</Label>
-                            <Input id={`t-${r.key}`} value={r.title} maxLength={200} onChange={(e) => patch(r.key, { title: e.target.value })} placeholder="Title" />
+                            <Input id={`t-${r.key}`} value={r.title} maxLength={200} onChange={(e) => patch(r.key, { title: e.target.value, titleOwn: !!e.target.value.trim() })} placeholder={!r.title && (r.gen === "queued" || r.gen === "working") ? "Writing a title…" : "Title"} />
                           </div>
                           <Button variant="ghost" size="icon" onClick={() => remove(r.key)} aria-label={`Remove video ${i + 1}`}>
                             <X className="h-4 w-4" />
                           </Button>
                         </div>
-                        <Label htmlFor={`c-${r.key}`} className="sr-only">Caption for video {i + 1}</Label>
-                        <Textarea id={`c-${r.key}`} rows={2} value={r.caption} maxLength={5000} onChange={(e) => patch(r.key, { caption: e.target.value })} placeholder="Caption (optional)" />
+                        <RowWords
+                          r={r}
+                          n={i + 1}
+                          places={destOf(r)}
+                          onCaption={(v) => patch(r.key, { caption: v })}
+                          onCopy={(p, c) => editCopy(r.key, p, c)}
+                          onOpen={(p) => patch(r.key, { open: p })}
+                          onRetry={() => retryGen([r.key])}
+                          onRedo={() => redoGen([r.key])}
+                          onWrite={() => (setAiStop(null), patch(r.key, { gen: "queued", genAsk: "all", genWords: !!r.caption.trim(), genError: undefined }))}
+                        />
                         {r.line !== undefined && (
                           <p className="text-xs text-muted-foreground">
                             Line {r.line} of your file{r.platforms ? ` · To ${r.platforms.map((p) => PLATFORM_META[p].name).join(", ")}` : ""}
@@ -621,7 +792,7 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
           {rows.length > 0 && (
             <div className="mt-6">
               <Label htmlFor="bulk-tags">Hashtags for every video</Label>
-              <p id="bulk-tags-hint" className="mt-1 text-xs text-muted-foreground">Optional. Left off X when they don&apos;t fit in 280 characters.</p>
+              <p id="bulk-tags-hint" className="mt-1 text-xs text-muted-foreground">Optional. Added to each video&apos;s own hashtags. Left off X when they don&apos;t fit in 280 characters.</p>
               <Input id="bulk-tags" aria-describedby="bulk-tags-hint" className="mt-2" value={hashtags} maxLength={1000} onChange={(e) => setHashtags(e.target.value)} placeholder="#travel #weekend" />
             </div>
           )}
@@ -745,6 +916,161 @@ function ImportPreview({ sheet, notes, matches, defaults, when, onApply, onCance
         </Button>
       </div>
     </section>
+  );
+}
+
+/** R1557: the alert for a video whose captions could not be written, with its own Try again. */
+function GenFailed({ r, n, onRetry }: { r: Row; n: number; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl bg-destructive/10 p-2 pl-3 text-xs text-[hsl(0_72%_38%)] dark:text-destructive">
+      <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+      <p className="min-w-0 flex-1">{r.genError ?? "We couldn't write captions for this video."}</p>
+      <Button variant="danger" size="sm" className="min-h-11" onClick={onRetry} aria-label={`Try again: write captions for video ${n}`}>
+        <RotateCcw className="h-4 w-4" aria-hidden /> Try again
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * R1557: one video's words. While they are written it says so; once written, each place has its own tab to read,
+ * edit or regenerate; a failure says why with Try again, and the creator can always write the caption themselves.
+ */
+function RowWords({ r, n, places, onCaption, onCopy, onOpen, onRetry, onRedo, onWrite }: { r: Row; n: number; places: Platform[]; onCaption: (v: string) => void; onCopy: (p: Platform, c: Partial<EditCopy>) => void; onOpen: (p: Platform) => void; onRetry: () => void; onRedo: () => void; onWrite: () => void }) {
+  const writing = r.gen === "queued" || r.gen === "working";
+  const status = r.gen === "queued" ? "Waiting its turn to be written…" : r.copy ? "Writing new captions…" : r.genWords ? "Writing for each place from your words…" : "Watching the video and writing captions…";
+  if (!r.copy) {
+    return (
+      <div className="space-y-2">
+        {writing && (
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            {status}
+          </p>
+        )}
+        {r.gen === "failed" && <GenFailed r={r} n={n} onRetry={onRetry} />}
+        {!writing && (
+          <>
+            <Label htmlFor={`c-${r.key}`} className="sr-only">Caption for video {n}</Label>
+            <Textarea id={`c-${r.key}`} rows={2} value={r.caption} maxLength={5000} onChange={(e) => onCaption(e.target.value)} placeholder={r.gen === "failed" ? "Or write the caption yourself" : "Caption"} />
+            {(r.gen === "idle" || r.caption.trim()) && places.length > 0 && (
+              <Button variant="subtle" size="sm" className="min-h-11" onClick={onWrite}>
+                <Sparkles className="h-4 w-4" aria-hidden /> {r.caption.trim() ? "Write for each place from this" : "Write captions"}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+  const open = r.open && places.includes(r.open) ? r.open : places[0];
+  const c = (open && r.copy[open]) || NO_COPY;
+  const meta = open ? PLATFORM_META[open] : null;
+  const id = `w-${r.key}-${open}`;
+  const used = open ? platformLength(open, c.caption) : 0;
+  return (
+    <div className="space-y-2 rounded-2xl p-2 hairline sm:p-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label={`Captions for video ${n}`} className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          {places.map((p) => {
+            const on = p === open;
+            const empty = !r.copy?.[p]?.caption.trim();
+            return (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onOpen(p)}
+                className={cn("inline-flex min-h-[44px] items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-medium transition hairline", on ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")}
+              >
+                <PlatformOrb platform={p} size={24} surface={on ? "inverse" : undefined} />
+                {PLATFORM_META[p].name}
+                {empty && !writing && <AlertTriangle className="h-3.5 w-3.5" aria-label="No caption yet" />}
+              </button>
+            );
+          })}
+        </div>
+        <Button variant="ghost" size="sm" className="min-h-11" onClick={onRedo} disabled={writing} aria-label={`Regenerate the captions for video ${n}`}>
+          {writing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <RotateCcw className="h-4 w-4" aria-hidden />}
+          {writing ? "Writing…" : "Regenerate"}
+        </Button>
+      </div>
+      {writing && (
+        <p role="status" className="sr-only">
+          {status}
+        </p>
+      )}
+      {open && meta && (
+        <div className={cn("space-y-2", writing && "opacity-60")}>
+          {meta.titleLimit ? (
+            <div>
+              <Label htmlFor={`${id}-t`} className="text-xs">{meta.name} title</Label>
+              <Input id={`${id}-t`} className="mt-1" value={c.title} maxLength={meta.titleLimit} disabled={writing} onChange={(e) => onCopy(open, { title: e.target.value })} placeholder="Uses the video's title" />
+            </div>
+          ) : null}
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <Label htmlFor={`${id}-c`} className="text-xs">{open === "youtube" ? "YouTube description" : `${meta.name} caption`}</Label>
+              <span id={`${id}-n`} className={cn("text-xs tabular-nums", used > meta.captionLimit ? "font-semibold text-[hsl(0_72%_38%)] dark:text-destructive" : "text-muted-foreground")}>
+                {used}/{meta.captionLimit}
+              </span>
+            </div>
+            <Textarea id={`${id}-c`} aria-describedby={`${id}-n`} className="mt-1" rows={4} value={c.caption} maxLength={5000} disabled={writing} onChange={(e) => onCopy(open, { caption: e.target.value })} placeholder={`Write the ${meta.name} caption`} />
+            {used > meta.captionLimit && <p className="mt-1 text-xs text-[hsl(0_72%_38%)] dark:text-destructive">Over {meta.name}&apos;s limit, so it will be shortened to fit.</p>}
+          </div>
+          {meta.hashtagStyle !== "none" && (
+            <div>
+              <Label htmlFor={`${id}-h`} className="text-xs">{meta.name} hashtags</Label>
+              <Input id={`${id}-h`} className="mt-1" value={c.hashtags} maxLength={1000} disabled={writing} onChange={(e) => onCopy(open, { hashtags: e.target.value })} placeholder="#hashtags" />
+            </div>
+          )}
+        </div>
+      )}
+      {r.gen === "failed" && <GenFailed r={r} n={n} onRetry={onRetry} />}
+      {!writing && r.gen !== "failed" && !hasWords(r, places) && (
+        <Button variant="subtle" size="sm" className="min-h-11" onClick={onRetry} aria-label={`Write the missing captions for video ${n}`}>
+          <Sparkles className="h-4 w-4" aria-hidden /> Write the missing ones
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** R1557: the batch's captions at a glance, with Try again for the ones that failed and Regenerate all. */
+function CaptionProgress({ rows, placesOf, stop, busy, onRetry, onRedoAll }: { rows: Row[]; placesOf: (i: number) => Platform[]; stop: string | null; busy: boolean; onRetry: () => void; onRedoAll: () => void }) {
+  const c = captionProgress(rows, placesOf);
+  return (
+    <div className="mt-4" data-testid="caption-progress">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <p className="font-medium tabular-nums" aria-live="polite">
+          {c.working ? `Writing captions: ${c.ready} of ${c.total} ready` : c.ready === c.total ? `Captions ready for all ${c.total}` : `Captions ready for ${c.ready} of ${c.total}`}
+          {c.failed > 0 && <span className="text-muted-foreground">, {c.failed} need{c.failed === 1 ? "s" : ""} another try</span>}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {c.failed > 0 && (
+            <Button variant="subtle" size="sm" className="min-h-11" onClick={onRetry} disabled={busy}>
+              <RotateCcw className="h-4 w-4" aria-hidden /> Try {c.failed === 1 ? "it" : `all ${c.failed}`} again
+            </Button>
+          )}
+          {!c.working && (
+            <Button variant="ghost" size="sm" className="min-h-11" onClick={onRedoAll} disabled={busy}>
+              <Sparkles className="h-4 w-4" aria-hidden /> Regenerate all
+            </Button>
+          )}
+        </div>
+      </div>
+      {c.working > 0 && (
+        <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Caption writing progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={c.pct}>
+          <span className="block h-full rounded-full bg-lime transition-[width] duration-300 ease-out motion-reduce:transition-none" style={{ width: `${Math.max(c.pct, 2)}%` }} />
+        </span>
+      )}
+      {stop && (
+        <p role="alert" className="mt-2 flex items-start gap-1.5 text-sm text-[hsl(0_72%_38%)] dark:text-destructive">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {stop}
+        </p>
+      )}
+    </div>
   );
 }
 

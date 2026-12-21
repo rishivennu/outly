@@ -16,7 +16,8 @@ describe("R1385 the greeting steps aside on its own after 1.5 s", () => {
 
   test("only while it shows, it leaves the same way Get started does (remembered for the entry, same exit)", () => {
     expect(effect).toContain('if (phase !== "show" || !me) return;');
-    expect(effect).toContain('const t = window.setTimeout(() => leaveRef.current("start"), WELCOME_AUTO_MS);');
+    // R1556: the 1.5 s count from when the head script showed it (tests/round-1556-first-open.test.ts)
+    expect(effect).toContain('const t = window.setTimeout(() => leaveRef.current("start"), welcomeAutoLeft(WELCOME_AUTO_MS, Date.now(), shownAt.current));');
     expect(w).toContain("const leaveRef = useRef<(how: Exit) => void>(() => {});");
     expect(w).toContain("leaveRef.current = leave;");
     // leave() is the one exit: it stores the seen flags and only runs from "show", so a late timer does nothing.

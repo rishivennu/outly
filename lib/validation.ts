@@ -173,6 +173,21 @@ export const bulkScheduleSchema = z
           caption: z.string().max(5000).optional().nullable(),
           hashtags: z.string().max(1000).optional().nullable(),
           scheduledAt: z.string().datetime(),
+          /** R1557: words written for each place (the batch's AI captions, as reviewed). A place listed here uses these instead of the shared caption. */
+          copy: z
+            .array(
+              z.object({
+                platform: platformSchema,
+                title: z.string().trim().max(200).optional().nullable(),
+                caption: z.string().max(5000).optional().nullable(),
+                hashtags: z.string().max(1000).optional().nullable(),
+              }),
+            )
+            .max(PLATFORMS.length)
+            .optional()
+            .nullable(),
+          /** R1557: what the assistant understood the video to be about, kept on the post as its story. */
+          story: z.string().max(4000).optional().nullable(),
         }),
       )
       .min(1, "Add at least one post.")
@@ -187,6 +202,8 @@ export const bulkScheduleSchema = z
         if (it.mediaId) ctx.addIssue({ code: "custom", path: ["items", i, "mediaId"], message: `${label} ${i + 1}: a text post has no files.` });
         if (!(it.caption ?? "").trim()) ctx.addIssue({ code: "custom", path: ["items", i, "caption"], message: `${label} ${i + 1}: write something for it.` });
       } else if (!it.mediaId) ctx.addIssue({ code: "custom", path: ["items", i, "mediaId"], message: `${label} ${i + 1}: add the ${noun} first.` });
+      const places = (it.copy ?? []).map((c) => c.platform);
+      if (new Set(places).size !== places.length) ctx.addIssue({ code: "custom", path: ["items", i, "copy"], message: `${label} ${i + 1}: one set of words per place, please.` });
     });
     const files = b.items.map((x) => x.mediaId).filter(Boolean);
     if (new Set(files).size !== files.length) ctx.addIssue({ code: "custom", path: ["items"], message: `The same ${noun} is in the batch twice.` });

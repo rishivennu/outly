@@ -10,7 +10,8 @@ import { fmt, tzShort, useUser, useUserKey } from "@/components/shell/UserContex
 import { PostSheet } from "@/components/posts/PostSheet";
 import { dayKey } from "@/lib/client/tz";
 import { useToast } from "@/components/shared/Toast";
-import { api, ApiError, cachedApi } from "@/lib/client/api";
+import { api, ApiError, cachedApi, forgetCached } from "@/lib/client/api";
+import { onPostsChanged } from "@/lib/client/posts-changed";
 import { cn } from "@/lib/utils";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
@@ -34,6 +35,11 @@ type Win = readonly [number, number];
 type Cut = readonly [number, number, number];
 type Page = { posts: CalendarPost[]; nextCursor: string | null; accounts: AccountState[]; truncated?: boolean };
 const prefKey = (who: string) => `outlly:calendar-view:${who}`;
+const rangeUrl = (from: number, to: number) => `/api/calendar?list=range&from=${encodeURIComponent(new Date(from).toISOString())}&to=${encodeURIComponent(new Date(to).toISOString())}`;
+/** R1557: a Calendar left open this long is asked again when it is looked at. */
+const STALE_MS = 60_000;
+/** R1557: at most one refresh this often (a draft autosaving while typing announces every second or two). */
+const REFRESH_GAP_MS = 5_000;
 const UNIT: Record<CalView, string> = { day: "day", week: "week", month: "month", upcoming: "page" };
 
 interface Props {
@@ -147,7 +153,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     const my = ++seq.current;
     setLoading(true);
     setLoadError(null);
-    cachedApi<Page>(`/api/calendar?list=range&from=${encodeURIComponent(new Date(fromMs).toISOString())}&to=${encodeURIComponent(new Date(toMs).toISOString())}`, 30_000)
+    cachedApi<Page>(rangeUrl(fromMs, toMs), 30_000)
       .then((r) => {
         if (my !== seq.current) return;
         setPosts((ps) => mergeWindow(ps, r.posts, fromMs, toMs));
@@ -223,6 +229,88 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     setPosts((ps) => ps.filter((x) => x.id !== id));
     setDrafts((d) => ({ ...d, posts: d.posts.filter((x) => x.id !== id) }));
   }, []);
+
+  /*
+   * R1557: a post scheduled, moved or deleted anywhere (another tab, a batch, Pip, this page's own sheets) shows here
+   * without a reload: the days on screen, what's coming up and the drafts are asked for again, and the lists re-sort.
+   */
+  const shown = useRef({ fromMs, toMs, upLoaded: up.loaded });
+  shown.current = { fromMs, toMs, upLoaded: up.loaded };
+  const freshAt = useRef(Date.now());
+  const stale = useRef(false);
+  const refresh = useCallback(async () => {
+    freshAt.current = Date.now();
+    stale.current = false;
+    // A load of these days started before the change must not land after this answer and bring old posts back.
+    ++seq.current;
+    setLoading(false);
+    forgetCached("/api/calendar");
+    const { fromMs: f, toMs: t, upLoaded } = shown.current;
+    const jobs: Promise<unknown>[] = [
+      cachedApi<Page>("/api/calendar?list=drafts", 0).then((r) => setDrafts({ posts: r.posts, nextCursor: r.nextCursor })),
+    ];
+    if (f)
+      jobs.push(
+        cachedApi<Page>(rangeUrl(f, t), 0).then((r) => {
+          setPosts((ps) => mergeWindow(ps, r.posts, f, t));
+          // Other windows are asked again when they are next shown.
+          setWins([[f, t] as const]);
+          setCuts(r.truncated ? [[f, t, r.posts.length] as const] : []);
+          setAccounts(r.accounts);
+        }),
+      );
+    if (upLoaded)
+      jobs.push(
+        cachedApi<Page>("/api/calendar?list=upcoming", 0).then((r) => {
+          // The first page replaces what was booked up to its last post (a post deleted, moved later or back to drafts goes).
+          const horizon = r.nextCursor ? (r.posts[r.posts.length - 1]?.scheduledAt ?? null) : null;
+          const now = Date.now();
+          setPosts((ps) => mergeWindow(ps.filter((p) => p.status === "published" || !p.scheduledAt || +new Date(p.scheduledAt) < now || r.posts.some((x) => x.id === p.id) || (horizon !== null && +new Date(p.scheduledAt) > +new Date(horizon))), r.posts, now, horizon ? +new Date(horizon) + 1 : Infinity));
+          setUp({ loaded: true, nextCursor: r.nextCursor, horizon });
+        }),
+      );
+    await Promise.allSettled(jobs); // a failed refresh keeps what is shown; the next change or look tries again
+  }, []);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // Leading and trailing: the first change shows within half a second, a burst of them costs one refresh per 5 s.
+    const soon = () => {
+      clearTimeout(t);
+      const wait = Math.max(400, freshAt.current + REFRESH_GAP_MS - Date.now());
+      t = setTimeout(() => (document.visibilityState === "visible" ? void refresh() : (stale.current = true)), wait);
+    };
+    const off = onPostsChanged((c) => {
+      if (c.removed) removeLocal(c.removed);
+      soon();
+    });
+    const back = () => {
+      if (document.visibilityState === "visible" && (stale.current || Date.now() - freshAt.current > STALE_MS)) soon();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      off();
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [refresh, removeLocal]);
+  const [dueTick, setDueTick] = useState(0);
+  // A post due soon is looked at again just after its time, so it turns from Scheduled to Published (or needs a look) on its own.
+  const nextDue = useMemo(() => {
+    const now = Date.now();
+    let m = Infinity;
+    for (const p of posts) if (p.status === "scheduled" && p.scheduledAt) m = Math.min(m, ...(+new Date(p.scheduledAt) > now - STALE_MS ? [+new Date(p.scheduledAt)] : []));
+    return m;
+  }, [posts]);
+  useEffect(() => {
+    if (!Number.isFinite(nextDue)) return;
+    const wait = nextDue + 90_000 - Date.now();
+    // A long wait is checked again every 6 hours (timers drift on a sleeping laptop), so it is never left unarmed.
+    const [tick, setTick] = [wait > 6 * 3600_000, setDueTick];
+    const t = setTimeout(() => (tick ? setTick((n) => n + 1) : document.visibilityState === "visible" ? void refresh() : (stale.current = true)), tick ? 6 * 3600_000 : Math.max(5_000, wait));
+    return () => clearTimeout(t);
+  }, [nextDue, refresh, dueTick]);
 
   /** A drop on a day: same time of day there, and nothing saves until the Move sheet's check and confirm. */
   const dropOn = (id: string, key: string) => {

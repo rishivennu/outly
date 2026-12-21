@@ -273,7 +273,7 @@ export function InstallGuide({ open, onClose, kind, browser, tablet }: { open: b
                 <span aria-hidden="true" className="mx-auto mb-3 block h-1.5 w-10 shrink-0 rounded-full bg-foreground/15 sm:hidden" />
                 <div className="flex items-start gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/brand/app/icon-192.png" alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-[13px] shadow-sm ring-1 ring-foreground/10" />
+                  <img src="/brand/app/icon-192.webp" alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-[13px] shadow-sm ring-1 ring-foreground/10" />
                   <div className="min-w-0 flex-1">
                     <Dialog.Title className="font-display text-[19px] font-bold leading-tight tracking-[-0.02em]">{g.title}</Dialog.Title>
                     <Dialog.Description id="install-guide-d" className="mt-1 text-[14px] leading-snug text-muted-foreground">{g.lead}</Dialog.Description>

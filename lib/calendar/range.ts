@@ -78,7 +78,20 @@ export function rangeOf(days: string[], tz: string) {
 export const placedAt = (p: { scheduledAt: string | null; publishedAt: string | null }) => p.scheduledAt ?? p.publishedAt;
 export const isUnscheduledDraft = (p: { status: string; scheduledAt: string | null }) => p.status === "draft" && !p.scheduledAt;
 
-export function groupByDay<P extends { scheduledAt: string | null; publishedAt: string | null }>(posts: P[], tz: string) {
+/**
+ * R1557: calendar order. Earlier first by the time a post goes (or went) out, whatever order it was made or loaded
+ * in; posts at the same minute (a batch) keep the order they were made, then their id, so the list never shuffles.
+ */
+export function byPlacedAt(a: { id: string; scheduledAt: string | null; publishedAt: string | null; createdAt?: string | null }, b: typeof a) {
+  const ta = placedAt(a);
+  const tb = placedAt(b);
+  const d = (ta ? +new Date(ta) : Infinity) - (tb ? +new Date(tb) : Infinity);
+  if (d) return d;
+  const c = (a.createdAt ? +new Date(a.createdAt) : 0) - (b.createdAt ? +new Date(b.createdAt) : 0);
+  return c || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+export function groupByDay<P extends { id: string; scheduledAt: string | null; publishedAt: string | null; createdAt?: string | null }>(posts: P[], tz: string) {
   const m = new Map<string, P[]>();
   for (const p of posts) {
     const t = placedAt(p);
@@ -88,7 +101,7 @@ export function groupByDay<P extends { scheduledAt: string | null; publishedAt: 
     if (list) list.push(p);
     else m.set(k, [p]);
   }
-  for (const list of m.values()) list.sort((a, b) => +new Date(placedAt(a)!) - +new Date(placedAt(b)!));
+  for (const list of m.values()) list.sort(byPlacedAt);
   return m;
 }
 
@@ -131,9 +144,9 @@ export function upsertAll<P extends { id: string }>(list: P[], fresh: P[]) {
  * The upcoming list, from what is loaded: booked from `now` on, soonest first. While more pages wait on the server,
  * it stops at the last one it was handed (`horizon`), so a gap is never shown as "nothing booked".
  */
-export function upcomingOf<P extends { status: string; scheduledAt: string | null; id: string }>(list: P[], now: number, horizon: string | null) {
+export function upcomingOf<P extends { status: string; scheduledAt: string | null; publishedAt?: string | null; createdAt?: string | null; id: string }>(list: P[], now: number, horizon: string | null) {
   const end = horizon ? +new Date(horizon) : Infinity;
   return list
     .filter((p) => p.scheduledAt && p.status !== "published" && +new Date(p.scheduledAt) >= now && +new Date(p.scheduledAt) <= end)
-    .sort((a, b) => +new Date(a.scheduledAt!) - +new Date(b.scheduledAt!) || (a.id < b.id ? -1 : 1));
+    .sort((a, b) => byPlacedAt({ ...a, publishedAt: a.publishedAt ?? null }, { ...b, publishedAt: b.publishedAt ?? null }));
 }

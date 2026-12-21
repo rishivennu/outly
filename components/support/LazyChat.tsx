@@ -1,13 +1,20 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { whenSettled } from "@/lib/client/when-idle";
+import { afterWelcome } from "@/lib/pwa-welcome";
 
 const ChatWidget = dynamic(() => import("./ChatWidget").then((m) => m.ChatWidget), { ssr: false });
 
 /**
  * Pip loads after the page is idle, so its code (chat, help copy in 12 languages, the mascot)
  * never competes with the first paint. The bubble appears a moment later; nothing shifts.
+ *
+ * R1556: its chunk takes about a second to run on a slow phone, so it now waits until the welcome has gone, the
+ * page has fully loaded, PIP_SETTLE_MS more and an idle moment. Asking for Pip (outly:chat-open) still loads it at once.
  */
+export const PIP_SETTLE_MS = 3_000;
+
 export function LazyChat() {
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState<{ q?: string } | null>(null);
@@ -19,12 +26,12 @@ export function LazyChat() {
       go();
     };
     window.addEventListener("outly:chat-open", open, { once: true });
-    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
-    const id = w.requestIdleCallback ? w.requestIdleCallback(go, { timeout: 2500 }) : window.setTimeout(go, 1200);
+    let stop = () => {};
+    const unwelcome = afterWelcome(() => (stop = whenSettled(go, PIP_SETTLE_MS)));
     return () => {
       window.removeEventListener("outly:chat-open", open);
-      if (w.cancelIdleCallback) w.cancelIdleCallback(id);
-      else clearTimeout(id);
+      unwelcome();
+      stop();
     };
   }, []);
   return ready ? <ChatWidget pending={pending} /> : null;

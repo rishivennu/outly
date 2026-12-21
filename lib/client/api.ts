@@ -3,6 +3,7 @@
 import { VIEW_AS_WORDS } from "@/lib/view-as-words";
 import { SHELL_HEADER, runningInstalled } from "@/lib/analytics/shell";
 import { realStatus } from "@/lib/edge-status";
+import { announcePostsChanged, changeOf } from "@/lib/client/posts-changed";
 
 export class ApiError extends Error {
   /** `data` = the whole error body, for routes that send more than a message (e.g. the post's new state). */
@@ -124,6 +125,10 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown;
   if (res.status === 401 && typeof window !== "undefined" && !url.startsWith("/api/auth")) {
     window.location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
   }
+  // R1557: an open Calendar (this tab or another) shows the change without a reload. A server error on a post write
+  // is announced too: part of it may have landed (a batch answers BULK_UNCERTAIN), so the Calendar asks again.
+  const change = writes && (res.ok || res.status >= 500) ? changeOf(url, rest.method ?? "GET") : null;
+  if (change) announcePostsChanged(res.ok ? change : {});
   if (!res.ok) {
     if (upsell) planLimit(res.status, data);
     throw new ApiError(realStatus(res), data.error ?? "Something got in the way.", data.code, data);
@@ -157,6 +162,8 @@ export async function streamApi<T>(url: string, json: unknown, onEvent: (ev: { t
         planLimit(res.status, data);
         throw new ApiError(realStatus(res), data.error ?? "Something got in the way.", data.code, data);
       }
+      const change = changeOf(url, "POST");
+      if (change) announcePostsChanged(change);
       return data as T;
     }
     const reader = res.body.getReader();
@@ -177,7 +184,11 @@ export async function streamApi<T>(url: string, json: unknown, onEvent: (ev: { t
         } catch {
           continue;
         }
-        if (ev.t === "done") return ev.data as T;
+        if (ev.t === "done") {
+          const change = changeOf(url, "POST");
+          if (change) announcePostsChanged(change);
+          return ev.data as T;
+        }
         if (ev.t === "error") throw new ApiError(500, String(ev.error ?? "Something got in the way."), ev.code as string | undefined);
         onEvent(ev);
       }

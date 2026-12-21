@@ -148,7 +148,34 @@ const WELCOME_PRELOAD = `try{${JSON.stringify(WELCOME_PRELOAD_ART)}.forEach(func
  * hydrates (a failed chunk on a bad connection), the watchdog lifts the screen so nobody is stuck on it;
  * PwaWelcome cancels it (window.__owT) the moment it hydrates. Storage blocked: no welcome (it could never be closed for good).
  */
-export const welcomeScript = `try{var d=document.documentElement,r=document.referrer,o=location.origin,i=false;try{i=!!r&&r.indexOf(o+"/")===0&&${STUDIO_RE}.test(new URL(r).pathname)}catch(e){}if(!i&&${STUDIO_RE}.test(location.pathname)&&!sessionStorage.getItem("${WELCOME_SESSION_KEY}")){d.setAttribute("data-welcome","");window.__owT=setTimeout(function(){d.removeAttribute("data-welcome")},${WELCOME_WATCHDOG_MS});${WELCOME_PRELOAD}}}catch(e){}`;
+export const welcomeScript = `try{var d=document.documentElement,r=document.referrer,o=location.origin,i=false;try{i=!!r&&r.indexOf(o+"/")===0&&${STUDIO_RE}.test(new URL(r).pathname)}catch(e){}if(!i&&${STUDIO_RE}.test(location.pathname)&&!sessionStorage.getItem("${WELCOME_SESSION_KEY}")){d.setAttribute("data-welcome","");window.__owAt=Date.now();window.__owT=setTimeout(function(){d.removeAttribute("data-welcome")},${WELCOME_WATCHDOG_MS});${WELCOME_PRELOAD}}}catch(e){}`;
+
+/**
+ * R1556: the welcome's 1.5 s (WELCOME_AUTO_MS) count from when it first painted, not from when the page's JavaScript
+ * caught up: on a slow phone that came 3 to 4 s later, so the screen stayed up 5 to 7 s and held the dashboard back.
+ * Once the page can answer taps it still stays WELCOME_MIN_MS, so its buttons can be reached (reaching keeps it open).
+ */
+export const WELCOME_MIN_MS = 700;
+
+/** How much longer the welcome stays on its own. No start time known (it showed after a soft navigation): all of `auto`. */
+export function welcomeAutoLeft(auto: number, now: number, shownAt: number | null | undefined) {
+  if (typeof shownAt !== "number" || !Number.isFinite(shownAt) || shownAt > now) return auto;
+  return Math.max(WELCOME_MIN_MS, auto - (now - shownAt));
+}
+
+/** When the head script showed the welcome: its own mark, or the first paint if that came later. Null if it did not. */
+export function welcomeShownAt(): number | null {
+  const at = (window as Window & { __owAt?: number }).__owAt;
+  if (typeof at !== "number") return null;
+  let paint = 0;
+  try {
+    const e = performance.getEntriesByName("first-contentful-paint")[0];
+    if (e) paint = performance.timeOrigin + e.startTime;
+  } catch {
+    /* no paint timing: the head script's mark */
+  }
+  return Math.max(at, paint);
+}
 
 /**
  * R1311: where the greeting's primary action lands. Home is the default screen after the welcome: an entry that

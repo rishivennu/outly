@@ -139,6 +139,8 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
             mediaId,
             format,
             title: it.title?.trim() || null,
+            // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
+            ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
             targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
             // 1131: a photo post's one slide is its main image, as Create saves it.
             ...(format === "photo" ? { items: { create: [{ mediaId: mediaId!, position: 0 }] } } : {}),

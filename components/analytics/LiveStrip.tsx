@@ -8,6 +8,7 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { api } from "@/lib/client/api";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { useLivePlatforms } from "@/components/shell/LivePlatforms";
+import { useUserKey } from "@/components/shell/UserContext";
 import { cn } from "@/lib/utils";
 import type { AccountCard, AccountsAnswer } from "@/lib/analytics/cards";
 import { loadGsap, type GsapApi } from "@/lib/motion/gsap-lazy";
@@ -15,6 +16,23 @@ import { MOTION_OK } from "@/lib/motion/prefs";
 import { LiveCard } from "./LiveCard";
 import { LivePill } from "./LivePill";
 import { splitTiles } from "./live-cards";
+
+/**
+ * R1556: the last answer, kept in this tab's memory per account (never in storage) for LIVE_KEEP_MS. Coming back to
+ * Analytics paints those cards at once while the page asks again (a platform that has not been asked for a while
+ * can take 3 to 4 s to answer); the new answer replaces them. A reload starts empty.
+ */
+export const LIVE_KEEP_MS = 10 * 60_000;
+const kept = new Map<string, { at: number; r: AccountsAnswer }>();
+export function keptAnswer(key: string | null, now = Date.now()) {
+  const k = key ? kept.get(key) : undefined;
+  return k && now - k.at < LIVE_KEEP_MS ? k.r : null;
+}
+export function keepAnswer(key: string | null, r: AccountsAnswer, now = Date.now()) {
+  if (!key) return;
+  kept.set(key, { at: now, r });
+  if (kept.size > 8) kept.delete(kept.keys().next().value as string);
+}
 
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
@@ -63,8 +81,9 @@ function useEntrance(grid: HTMLDivElement | null) {
  * With an account picked in "By account" (focus), only that account's card shows, one cell wide.
  */
 export function LiveStrip({ connected, focus = null, focusPlatform = null, inGroup = false }: { connected: Partial<Record<Platform, boolean>>; focus?: string | null; focusPlatform?: Platform | null; inGroup?: boolean }) {
-  const [cards, setCards] = useState<AccountCard[] | null>(null);
-  const [slots, setSlots] = useState<AccountsAnswer["slots"]>([]);
+  const who = useUserKey();
+  const [cards, setCards] = useState<AccountCard[] | null>(() => keptAnswer(who)?.accounts ?? null);
+  const [slots, setSlots] = useState<AccountsAnswer["slots"]>(() => keptAnswer(who)?.slots ?? []);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [grid, setGrid] = useState<HTMLDivElement | null>(null);
@@ -75,13 +94,16 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null, inGro
     setFailed(false);
     try {
       const r = await api<AccountsAnswer>("/api/analytics/accounts");
+      keepAnswer(who, r);
       setCards(r.accounts);
       setSlots(r.slots);
     } catch {
+      // A kept copy stays on screen; with nothing to show, say it failed.
+      if (keptAnswer(who)) return;
       setCards([]);
       setFailed(true);
     }
-  }, []);
+  }, [who]);
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
@@ -93,12 +115,14 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null, inGro
       const r = await api<{ accounts: AccountCard[] }>(`/api/analytics/accounts?account=${encodeURIComponent(id)}&fresh=1`);
       const one = r.accounts[0];
       if (one) setCards((xs) => (xs ?? []).map((c) => (c.accountId === one.accountId ? one : c)));
+      const k = keptAnswer(who);
+      if (one && k) keepAnswer(who, { ...k, accounts: k.accounts.map((c) => (c.accountId === one.accountId ? one : c)) });
     } catch {
       /* the card keeps the numbers it had; the error is on the platform's side */
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [who]);
 
   /* Order from what is connected, never from what has loaded, so no card jumps when the numbers land. */
   const { on, off } = useMemo(() => splitTiles({ cards, slots, live, connected, focus, focusPlatform }), [cards, slots, live, connected, focus, focusPlatform]);
