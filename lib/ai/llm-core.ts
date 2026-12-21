@@ -13,9 +13,12 @@ export type ModelStat = { ewmaMs: number; fails: number; benchedUntil: number; s
  * R1540: what a check says about a finished answer. null: fine. A string: the model failed (not JSON, cut off, no
  * caption) and counts against its health. { why, soft }: the answer is fine as text but not for this input (a rewrite
  * that strayed from the post), so the model's health is untouched and only one more model is asked.
+ * R1541: { why, soft, keep }: a usable answer that could be better (a cliche, nothing specific to the post). The next
+ * model is still asked, but when none does better the first such answer is used rather than none.
  */
-export type Verdict = string | { why: string; soft: true } | null;
-export const verdictOf = (v: Verdict): { why: string; soft: boolean } | null => (v === null ? null : typeof v === "string" ? { why: v, soft: false } : { why: v.why, soft: true });
+export type Verdict = string | { why: string; soft: true; keep?: boolean } | null;
+export const verdictOf = (v: Verdict): { why: string; soft: boolean; keep: boolean } | null =>
+  v === null ? null : typeof v === "string" ? { why: v, soft: false, keep: false } : { why: v.why, soft: true, keep: !!v.keep };
 
 export const HEDGE_MS = 2_500; // no text from the first model by now: start the next one alongside it
 export const BENCH_MS = 10 * 60_000; // a model out of credit or broken sits out this long

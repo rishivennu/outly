@@ -21,7 +21,7 @@ export const POST = route(
     const hit = fresh ? null : remembered(key);
     if (hit) return json({ ...hit, cached: true });
     await chargeAi(uid, "ai", undefined, undefined, "captions");
-    const opts = { cacheKey: uid, signal: req.signal, voice: await voiceFor(uid) };
+    const opts = { cacheKey: uid, signal: req.signal, voice: await voiceFor(uid, { about: input.text, platforms: input.platforms }) };
     if (!wantsStream(req)) {
       const out = await adaptCaptions(input, opts);
       remember(key, out);

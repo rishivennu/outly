@@ -17,11 +17,19 @@ export function dueSlot(hour: number, minute: number, grace = GREET_GRACE_MIN): 
   return null;
 }
 
-/** A small stable hash: the same creator and the same day always get the same line, so a retry reads the same. */
+/**
+ * A small stable hash: the same creator and the same day always get the same line, so a retry reads the same.
+ * R1550: finished with a mixing step, because plain FNV keeps the low bits of its input, so a modulo by a small
+ * line count picked the same line for most creators on most days.
+ */
 export function seedOf(s: string) {
   let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = ((h ^ s.charCodeAt(i)) * 16777619) >>> 0;
-  return h;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
 }
 
 export function pickLine(lines: string[], seed: string, name: string) {

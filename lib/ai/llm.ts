@@ -291,6 +291,7 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
   if (!order.length || opts.signal?.aborted) return null;
   const began = Date.now();
   const outcome: string[] = []; // what each model did, for the one line logged when nothing answered
+  let lastResort = false; // R1541: the answer is one that was turned down softly but kept: used, never cached
 
   const out = await new Promise<{ text: string; model: string } | null>((resolve) => {
     const ctrls: (AbortController | undefined)[] = [];
@@ -305,6 +306,7 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
     const live = new Set<string>();
     let spare: { text: string; model: string } | null = null; // a good answer that finished while another model led
     let soft = 0; // answers turned down for this input, not for the model (Verdict soft)
+    let kept: { text: string; model: string; why: string } | null = null; // R1541: the first soft answer worth using if nothing beats it
     const wait = opts.timeoutMs ?? 15_000;
     const deadline = setTimeout(() => {
       if (spare) return useSpare(); // the leader is still writing, but a good answer is already in hand
@@ -315,6 +317,13 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
     opts.signal?.addEventListener("abort", gone);
     function finish(v: { text: string; model: string } | null) {
       if (done) return;
+      // R1541: nothing better came, so the first answer turned down for its words (not its shape) is used after all.
+      if (!v && kept && !opts.signal?.aborted) {
+        console.warn(`[llm] ${kept.model} used after all: ${kept.why}`);
+        opts.onRestart?.();
+        opts.onText?.(kept.text);
+        (v = { text: kept.text, model: kept.model }), (lastResort = true);
+      }
       done = true;
       clearTimeout(deadline);
       clearTimeout(hedge);
@@ -388,6 +397,7 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
           if (ctrls[i] !== c) {
             // A stopped run that answered after its model was asked again: the new run speaks for the model.
             // A good answer is still worth keeping (or taking, when no one is writing).
+            if (bad?.keep && !done) kept ??= { text, model: m.model, why: bad.why };
             if (bad || done) return idle();
             if (leader !== -1) return void (spare ??= { text, model: m.model });
             spare = { text, model: m.model };
@@ -398,7 +408,8 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
             // A reply that is not the answer asked for: never the winner, never cached. A model fault also counts
             // against its health; a soft one (fine text, wrong for this input) does not, and only one more is asked.
             if (bad.soft) soft++;
-            else health.set(k, recordFail(health.get(k) ?? freshStat(m), Date.now(), false));
+            if (bad.keep) kept ??= { text, model: m.model, why: bad.why };
+            if (!bad.soft) health.set(k, recordFail(health.get(k) ?? freshStat(m), Date.now(), false));
             const why = `${bad.why}${stop ? `, finish ${stop}` : ""}`;
             console.warn(`[llm] ${k} turned down: ${bad.why} (${text.length} chars${stop ? `, finish ${stop}` : ""})`);
             outcome.push(`${k} turned down (${why})`);
@@ -442,7 +453,7 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
     }
     launch();
   });
-  if (out && id) {
+  if (out && id && !lastResort) {
     cache.set(id, { at: Date.now(), ...out });
     if (cache.size > 500) cache.delete(cache.keys().next().value!);
   }

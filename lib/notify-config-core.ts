@@ -36,28 +36,51 @@ export interface NotifyConfig {
   greet: Record<GreetSlot, { on: boolean; lines: string[] }>;
   /** Grouping: when more than `min` quiet notifications land inside `windowMin`, send one summary instead. */
   digest: { on: boolean; windowMin: number; min: number };
+  /**
+   * R1550: the line under each greeting and away nudge is written for the one creator, in a warm voice, from
+   * their own drafts, schedule and week (lib/notify-voice-core.ts). Off = the plain factual line and the
+   * typed step bodies.
+   */
+  personal: boolean;
 }
 
 export const NOTIFY_CONFIG_DEFAULT: NotifyConfig = {
   paused: false,
   cooldown: { ...COOLDOWN_MIN },
   idle: {
-    m30: { on: true, minutes: IDLE_MINUTES.m30, title: "Ready to create?", body: "Your next content idea is waiting." },
-    h24: { on: true, minutes: IDLE_MINUTES.h24, title: "Your calendar needs a little attention", body: "Plan tomorrow's post now and it is off your mind." },
-    d3: { on: true, minutes: IDLE_MINUTES.d3, title: "Let's plan your next week", body: "It has been a few days. A plan for the week takes about five minutes." },
-    d7: { on: true, minutes: IDLE_MINUTES.d7, title: "Your audience is waiting for your next post", body: "A week is long enough for people to drift. One post today starts the run again." },
+    m30: { on: true, minutes: IDLE_MINUTES.m30, title: "Left something behind, {name}?", body: "Your next post is one tap away. Come finish while the idea is fresh." },
+    h24: { on: true, minutes: IDLE_MINUTES.h24, title: "Did you eat today, {name}?", body: "Take care of you first. Tomorrow's post takes five minutes when you are ready." },
+    d3: { on: true, minutes: IDLE_MINUTES.d3, title: "Hey {name}, everything okay?", body: "It has been a few days. No rush, we are here when you are." },
+    d7: { on: true, minutes: IDLE_MINUTES.d7, title: "We miss you, {name}.", body: "It has been a week. No guilt, one small post when you are ready." },
   },
+  // R1550: asked after first, the way a friend texts. Every line carries {name}; the line underneath is theirs.
   greet: {
-    morning: {
-      on: true,
-      lines: ["Good morning, {name}.", "Morning, {name}. A fresh day to post.", "Good morning, {name}. Let's get one thing out today."],
-    },
-    afternoon: { on: true, lines: ["Good afternoon, {name}.", "Afternoon, {name}. Still time to post today.", "Hello, {name}. How is the day going?"] },
-    evening: { on: true, lines: ["Good evening, {name}.", "Evening, {name}. A good time to line up tomorrow.", "Evening, {name}. Worth a look before you stop."] },
-    night: { on: true, lines: ["Winding down, {name}?", "Good night, {name}.", "One quiet look before bed, {name}?"] },
+    morning: { on: true, lines: ["Good morning, {name}. Did you sleep well?", "Morning, {name}. Had breakfast yet?", "Rise and shine, {name}.", "Good morning, {name}. Chai or coffee today?"] },
+    afternoon: { on: true, lines: ["Did you eat lunch, {name}?", "Hey {name}, lunch done?", "Did you eat today, {name}?", "Afternoon, {name}. Had some water today?"] },
+    evening: { on: true, lines: ["How was your day, {name}?", "Evening, {name}. Tea time?", "Hey {name}, long day?", "Good evening, {name}. Did you eat something?"] },
+    night: { on: true, lines: ["Still up, {name}?", "Did you have dinner, {name}?", "Don't stay up too late, {name}.", "Almost bedtime, {name}?"] },
   },
   digest: { on: true, windowMin: 30, min: 4 },
+  personal: true,
 };
+
+/**
+ * R1550: the defaults before the warm voice. A stored config still holding one of these word for word was
+ * never edited by anyone, so it moves to the new default; anything an admin actually typed stays.
+ */
+export const LEGACY_IDLE: Record<IdleTier, { title: string; body: string }> = {
+  m30: { title: "Ready to create?", body: "Your next content idea is waiting." },
+  h24: { title: "Your calendar needs a little attention", body: "Plan tomorrow's post now and it is off your mind." },
+  d3: { title: "Let's plan your next week", body: "It has been a few days. A plan for the week takes about five minutes." },
+  d7: { title: "Your audience is waiting for your next post", body: "A week is long enough for people to drift. One post today starts the run again." },
+};
+export const LEGACY_GREET: Record<GreetSlot, string[]> = {
+  morning: ["Good morning, {name}.", "Morning, {name}. A fresh day to post.", "Good morning, {name}. Let's get one thing out today."],
+  afternoon: ["Good afternoon, {name}.", "Afternoon, {name}. Still time to post today.", "Hello, {name}. How is the day going?"],
+  evening: ["Good evening, {name}.", "Evening, {name}. A good time to line up tomorrow.", "Evening, {name}. Worth a look before you stop."],
+  night: ["Winding down, {name}?", "Good night, {name}.", "One quiet look before bed, {name}?"],
+};
+const untouched = (v: unknown, legacy: string) => (typeof v === "string" && v.trim() === legacy ? undefined : v);
 
 const num = (v: unknown, fallback: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : fallback);
 const str = (v: unknown, fallback: string, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : fallback);
@@ -68,6 +91,7 @@ export function mergeNotifyConfig(input: unknown): NotifyConfig {
   if (!input || typeof input !== "object" || Array.isArray(input)) return d;
   const o = input as Record<string, any>;
   if (typeof o.paused === "boolean") d.paused = o.paused;
+  if (typeof o.personal === "boolean") d.personal = o.personal;
   if (o.cooldown && typeof o.cooldown === "object") for (const k of Object.keys(d.cooldown) as (CategoryId | "assist")[]) d.cooldown[k] = num(o.cooldown[k], d.cooldown[k], 24 * 60);
   if (o.idle && typeof o.idle === "object")
     for (const t of IDLE_TIERS) {
@@ -76,8 +100,8 @@ export function mergeNotifyConfig(input: unknown): NotifyConfig {
       if (typeof s.on === "boolean") d.idle[t].on = s.on;
       // A step can be moved but never to zero: an "0 minutes away" reminder would fire at every sweep.
       d.idle[t].minutes = Math.max(5, num(s.minutes, d.idle[t].minutes, 60 * 24 * 60));
-      d.idle[t].title = str(s.title, d.idle[t].title, 80);
-      d.idle[t].body = str(s.body, d.idle[t].body, 200);
+      d.idle[t].title = str(untouched(s.title, LEGACY_IDLE[t].title), d.idle[t].title, 80);
+      d.idle[t].body = str(untouched(s.body, LEGACY_IDLE[t].body), d.idle[t].body, 200);
     }
   if (o.greet && typeof o.greet === "object")
     for (const s of GREET_SLOTS) {
@@ -86,7 +110,7 @@ export function mergeNotifyConfig(input: unknown): NotifyConfig {
       if (typeof g.on === "boolean") d.greet[s].on = g.on;
       if (Array.isArray(g.lines)) {
         const lines = g.lines.filter((l: unknown) => typeof l === "string" && l.trim()).map((l: string) => l.trim().slice(0, 140)).slice(0, 12);
-        if (lines.length) d.greet[s].lines = lines;
+        if (lines.length && lines.join("\n") !== LEGACY_GREET[s].join("\n")) d.greet[s].lines = lines;
       }
     }
   if (o.digest && typeof o.digest === "object") {

@@ -7,6 +7,7 @@ import { realUserId } from "@/lib/auth";
 import { chargeAi } from "@/lib/ai-quota";
 import { voiceFor } from "@/lib/ai/voice";
 import { generatePhotoCopy } from "@/lib/ai/photo-caption";
+import { recordGenerated } from "@/lib/ai/signals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,11 +64,13 @@ export const POST = route(
       throw e;
     }
     const images = await Promise.all(picked.map(async (p) => ({ mime: "image/jpeg", data: (await bytesOf(p.key)).toString("base64") })));
-    const out = await generatePhotoCopy(images, format, { signal: req.signal, voice: await voiceFor(uid), maxChars, cacheKey: uid, meter: { feature: "captions", userId: uid } });
+    let model: string | null = null;
+    const out = await generatePhotoCopy(images, format, { signal: req.signal, voice: await voiceFor(uid), maxChars, cacheKey: uid, onModel: (m) => (model = m), meter: { feature: "captions", userId: uid } });
     if (!out) {
       if (auto) return json({ skipped: "busy" });
       throw new HttpError(503, "The assistant couldn't look at your photos just now. Try again in a moment, or write your own.", "AI_BUSY");
     }
+    void recordGenerated(uid, { surface: "photo", model, text: out.caption }); // R1546, never throws
     return json({ caption: out.caption, hashtags: out.hashtags, slides: picked.map((p, i) => ({ mediaId: p.id, altText: out.alts[i] ?? "" })) });
   },
   { limit: [20, 60_000] },

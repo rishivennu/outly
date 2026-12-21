@@ -5,7 +5,9 @@ import { notifyConfig } from "../notify-config";
 import { assistKey, dueIdleTier, dueSlot, minutesAway, pickLine } from "../notify-assist";
 import { parseNotifyPrefs, GREET_LABEL, type GreetSlot } from "../notify-core";
 import { recordEvent } from "../notify-engine";
+import { FACTS_FRESH_MS, INDIA_ZONES, fillName, greetingBody, idleCopy, laterBody, type NudgeFacts } from "../notify-voice-core";
 import { zoneParts } from "./core";
+import { goalFor } from "./sweep";
 
 /**
  * 1141 section 19: the assistant's own two nudges, both decided in the creator's own time zone by the
@@ -59,16 +61,76 @@ export async function greetBody(userId: string, now: Date) {
   return "Nothing is scheduled yet. A few minutes now sets up the day.";
 }
 
-/** Records the greeting event for one creator and slot. Exported so a test, or the admin's test send, can call it. */
-export async function recordGreeting(u: { id: string; name: string }, slot: GreetSlot, day: string, lines: string[], now: Date) {
-  const title = pickLine(lines, `${u.id}:${day}:${slot}`, u.name.split(" ")[0] || "there");
+/**
+ * R1550: everything a personal nudge may mention, read from the creator's own posts at send time. Nothing
+ * else reaches the warm lines, so they cannot claim what is not true.
+ */
+export async function nudgeFacts(userId: string, now: Date): Promise<NudgeFacts> {
+  const soon = new Date(now.getTime() + 864e5);
+  const [user, dueSoon, scheduled, drafts, last] = await Promise.all([
+    db.user.findUnique({ where: { id: userId }, select: { postingGoal: true, timezone: true } }),
+    db.post.count({ where: { userId, status: "scheduled", scheduledAt: { gte: now, lt: soon } } }),
+    db.post.count({ where: { userId, status: "scheduled", scheduledAt: { gte: now } } }),
+    db.post.count({ where: { userId, status: "draft", archivedAt: null } }),
+    db.postTarget.findFirst({ where: { post: { userId }, practice: false, platformStatus: "published", publishedAt: { not: null, lte: now } }, orderBy: { publishedAt: "desc" }, select: { publishedAt: true } }),
+  ]);
+  const timezone = user?.timezone || "UTC";
+  let week = { done: 0, goal: 0, streak: 0 };
+  try {
+    if (user) week = await goalFor({ id: userId, postingGoal: user.postingGoal, timezone }, now);
+  } catch {
+    // A broken time zone: say nothing about the week rather than something wrong.
+  }
+  return {
+    drafts,
+    dueSoon,
+    scheduled,
+    weekDone: week.done,
+    goal: Math.max(0, week.goal),
+    streak: week.streak,
+    lastPostDays: last?.publishedAt ? Math.floor((now.getTime() - last.publishedAt.getTime()) / 864e5) : null,
+    india: INDIA_ZONES.has(timezone),
+  };
+}
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? "";
+
+/**
+ * The keys of `keys` already recorded, in one read per 500. The sweeps run every minute and re-offer the same
+ * greeting or away step until its window passes, so this comes first: a creator's posts are only read (nudgeFacts)
+ * for a nudge that is really about to be written.
+ */
+async function sentKeys(keys: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < keys.length; i += 500) {
+    const rows = await db.notifyEvent.findMany({ where: { idemKey: { in: keys.slice(i, i + 500) } }, select: { idemKey: true } }).catch(() => []);
+    for (const r of rows) out.add(r.idemKey);
+  }
+  return out;
+}
+
+/** What a personal nudge carries so a late send falls back to a line without facts (lib/notify-engine noticeHandler). */
+const freshness = (now: Date, seed: string) => ({ freshUntil: new Date(now.getTime() + FACTS_FRESH_MS).toISOString(), later: laterBody(seed) });
+
+/**
+ * Records the greeting event for one creator and slot. Exported so a test, or the admin's test send, can call it.
+ * `personal` (the admin's switch, on by default) writes the line underneath for this creator; off keeps the plain one.
+ */
+export async function recordGreeting(u: { id: string; name: string }, slot: GreetSlot, day: string, lines: string[], now: Date, personal = true) {
+  const seed = `${u.id}:${day}:${slot}`;
+  const key = assistKey.greet(u.id, day, slot);
+  const title = pickLine(lines, seed, firstName(u.name) || "there");
   if (!title) return { id: null, duplicate: true };
+  // Already greeted in this slot: done, before any of their posts are read.
+  const seen = await db.notifyEvent.findUnique({ where: { idemKey: key }, select: { id: true } }).catch(() => null);
+  if (seen) return { id: seen.id, duplicate: true };
+  const body = personal ? greetingBody(slot, await nudgeFacts(u.id, now), seed, title) : await greetBody(u.id, now);
   return recordEvent({
     userId: u.id,
     kind: "greet",
     source: `sweep:greet:${slot}`,
-    idemKey: assistKey.greet(u.id, day, slot),
-    payload: { title, body: await greetBody(u.id, now), href: "/home", action: "Open Outlly", tone: "info", key: assistKey.greet(u.id, day, slot) },
+    idemKey: key,
+    payload: { title, body, href: "/home", action: "Open Outlly", tone: "info", key, ...(personal ? freshness(now, seed) : {}) },
     nextAt: now,
   });
 }
@@ -77,20 +139,28 @@ export async function sweepGreetings(now = new Date(), cand?: Cand[]) {
   const cfg = await notifyConfig();
   const users = cand ?? (await assistCandidates(now));
   const out = { looked: users.length, sent: 0 };
+  const due: { u: Cand; slot: GreetSlot; day: string; key: string }[] = [];
   for (const u of users) {
-    if (out.sent >= SEND_CAP) break;
     const tz = u.timezone || "UTC";
-    let hour = 0, minute = 0;
+    let hour = 0, minute = 0, day = "";
     try {
       ({ hour, minute } = zoneParts(now, tz));
+      day = dayStamp(now, tz);
     } catch {
       continue;
     }
     const slot = dueSlot(hour, minute);
     if (!slot || !cfg.greet[slot].on) continue;
     if (!parseNotifyPrefs(u.notifyPrefs).assist.greet[slot]) continue;
+    due.push({ u, slot, day, key: assistKey.greet(u.id, day, slot) });
+  }
+  // A slot is open for nine minutes: every creator greeted in the first one is skipped here in one read.
+  const sent = await sentKeys(due.map((d) => d.key));
+  for (const d of due) {
+    if (out.sent >= SEND_CAP) break;
+    if (sent.has(d.key)) continue;
     // One bad row (a broken time zone, a deleted user) skips that creator, never the rest of the sweep.
-    const r = await recordGreeting(u, slot, dayStamp(now, tz), cfg.greet[slot].lines, now).catch(() => null);
+    const r = await recordGreeting(d.u, d.slot, d.day, cfg.greet[d.slot].lines, now, cfg.personal).catch(() => null);
     if (r?.id && !r.duplicate) out.sent++;
   }
   return out;
@@ -100,22 +170,32 @@ export async function sweepInactivity(now = new Date(), cand?: Cand[]) {
   const cfg = await notifyConfig();
   const users = cand ?? (await assistCandidates(now));
   const out = { looked: users.length, sent: 0 };
+  const due: { u: Cand; tier: NonNullable<ReturnType<typeof dueIdleTier>>; away: number; key: string }[] = [];
   for (const u of users) {
-    if (out.sent >= SEND_CAP) break;
     if (!parseNotifyPrefs(u.notifyPrefs).assist.inactivity) continue;
     const since = lastHere(u);
     const away = minutesAway(since, now);
     if (!Number.isFinite(away) || away > AWAY_GIVE_UP_MIN) continue;
     const tier = dueIdleTier(away, cfg.idle);
     if (!tier) continue;
+    due.push({ u, tier, away, key: assistKey.idle(u.id, tier, since) });
+  }
+  // A step stays due every minute until the next one, so most of these were sent already: one read skips them all.
+  const sent = await sentKeys(due.map((d) => d.key));
+  for (const { u, tier, away, key } of due) {
+    if (out.sent >= SEND_CAP) break;
+    if (sent.has(key)) continue;
     const step = cfg.idle[tier];
-    const key = assistKey.idle(u.id, tier, since);
+    const name = firstName(u.name);
+    // R1550: the nudge asks after them first, then says one true thing about their own posts.
+    const facts = cfg.personal ? await nudgeFacts(u.id, now).catch(() => null) : null;
+    const copy = facts ? idleCopy(tier, step, { ...facts, awayDays: Math.floor(away / 1440) }, key, name) : { title: fillName(step.title, name), body: fillName(step.body, name) };
     const r = await recordEvent({
       userId: u.id,
       kind: "inactivity",
       source: `sweep:idle:${tier}`,
       idemKey: key,
-      payload: { title: step.title, body: step.body, href: tier === "m30" ? "/create" : "/home", action: "Open Outlly", tone: "info", key },
+      payload: { ...copy, href: tier === "m30" ? "/create" : "/home", action: "Open Outlly", tone: "info", key, ...(facts ? freshness(now, key) : {}) },
       nextAt: now,
     }).catch(() => null);
     if (r?.id && !r.duplicate) out.sent++;

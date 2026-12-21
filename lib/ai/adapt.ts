@@ -1,7 +1,9 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { partialArray, partialString, type Verdict } from "./llm-core";
-import { gemini, asTags, asText, copyAnswer, type GeminiOpts, type PlatformCopy } from "./creative";
+import { gemini, asTags, asText, guardedCopy, type GeminiOpts, type PlatformCopy } from "./creative";
+import { guardVerdict } from "./caption-guard-core";
+import { CLICHE_RULE } from "./cliche-core";
 import { enginePrompt, polish, type EngineRules } from "./caption-engine";
 import { captionRules } from "./engine-store";
 import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, splitStory, toneLine, withHashtags, type AdaptTone } from "./adapt-core";
@@ -47,6 +49,7 @@ const FAITHFUL = [
   "- If the creator gave a CTA, use it (adapted to the platform) and no other offer. If not, end with a soft platform-native CTA that promises nothing.",
   "- Hashtags come from the creator's keywords first, then from words that are really in the text. Nothing off-topic, nothing trending for its own sake.",
   "- Each platform reads differently: never paste the same caption everywhere.",
+  `- ${CLICHE_RULE}`,
 ].join("\n");
 
 /* ---------------- R1206: Pip's asks on the creator's own caption ---------------- */
@@ -91,7 +94,9 @@ export async function askSourceCaption(text: string, ask: CaptionAsk, opts: Gemi
       // R1540: the field this ask is for has to come back, or the next model is asked.
       valid: (a) => {
         const m = (Array.isArray(a.items) ? a.items[0] : a) as Item | undefined;
-        return asText(tagsOnly ? m?.hashtags : m?.caption) ? null : tagsOnly ? "no hashtags" : "no caption";
+        if (!asText(tagsOnly ? m?.hashtags : m?.caption)) return tagsOnly ? "no hashtags" : "no caption";
+        // R1541: what the model adds to the creator's words is checked; their own words never count against it.
+        return tagsOnly ? null : guardVerdict([asText(m?.caption)], { sources: [text, seen], voice });
       },
     },
   );
@@ -283,7 +288,8 @@ export async function rewriteText(input: TextRewriteInput, opts: GeminiOpts & { 
     const t = clean(a.text);
     if (!t) return "no text";
     if (strayFromSource(input.text, t)) return { why: "strayed from the post", soft: true };
-    return tooFewOwnWords(input.text, t, input.mode) ? { why: "too few of the post's words", soft: true } : null;
+    if (tooFewOwnWords(input.text, t, input.mode)) return { why: "too few of the post's words", soft: true };
+    return guardVerdict([t], { sources: [input.text], voice });
   };
   const g = await gemini<{ text?: unknown }>(`${TEXT_EDITOR}${voice ?? ""}\n\n${TEXT_RULES}`, textRewritePrompt(input), { temperature: input.mode === "tighten" ? 0.3 : 0.6, timeoutMs: 30_000, ...rest, valid });
   const raw = clean(g?.text);
@@ -412,7 +418,7 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
     ]
       .filter(Boolean)
       .join("\n"),
-    { ...call, valid: copyAnswer },
+    { ...call, valid: guardedCopy({ sources: [input.text, input.seen, input.transcript], voice }) },
   );
   const g = Array.isArray(raw) ? { items: raw } : raw;
   const core = firstSentence(asText(g && !Array.isArray(g) ? g.core : "") || body || cta, 160);

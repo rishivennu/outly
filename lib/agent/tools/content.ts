@@ -118,7 +118,7 @@ const analyzeVideo: AgentTool<MediaInput> = {
       const client = ClientFrames.safeParse(ctx.client);
       if (!client.success) return framesNeeded(mediaId, "a few frames of the video");
       const c = client.data;
-      const voice = await voiceFor(ctx.ownerId);
+      const voice = await voiceFor(ctx.ownerId, { about: c.transcript });
       const duration = c.duration ?? media.duration ?? null;
       const { value, blocked } = await chargedAi(
         ctx,
@@ -202,7 +202,7 @@ const generateHook: AgentTool<z.infer<typeof hookInput>> = {
     const story = input.story ?? depStory(ctx)?.story ?? "";
     if (!story.trim()) return { outcome: "needs_info", message: "I need to know what the video is about to write hooks.", question: "What is the video about, in a sentence or two?" };
     const tone: Tone = input.tone ?? "default";
-    const voice = await voiceFor(ctx.ownerId);
+    const voice = await voiceFor(ctx.ownerId, { about: story });
     const { value, blocked } = await chargedAi(ctx, () => generateHooks(story, tone, [], { voice, ...meter(ctx) }), (v) => v.source === "gemini");
     if (blocked) return fromError(blocked, "The hooks could not be written.");
     const r = value;
@@ -219,14 +219,14 @@ const generateHook: AgentTool<z.infer<typeof hookInput>> = {
 type WriterContext = { voice: string; banned: string[] };
 
 /** The creator's voice, their brand tone and every do-not-say rule they wrote, for the caption writer. */
-async function writerContext(ownerId: string): Promise<WriterContext> {
+async function writerContext(ownerId: string, about?: string, platforms?: Platform[]): Promise<WriterContext> {
   const [voice, brand, rules] = await Promise.all([
-    voiceFor(ownerId).catch(() => ""),
+    // R1549: the voice note already carries the brand kit (tone, audience, pillars, never-say words).
+    voiceFor(ownerId, { about, platforms }).catch(() => ""),
     getBrandProfile(ownerId, "").catch(() => null),
     db.agentKnowledge.findMany({ where: { ownerId, active: true, deletedAt: null, kind: { in: ["prohibited", "avoid"] } }, orderBy: { updatedAt: "desc" }, take: 50, select: { title: true, body: true } }),
   ]);
   const lines: string[] = [];
-  if (brand?.tone?.trim()) lines.push(`Brand tone: ${brand.tone.trim().slice(0, 200)}.`);
   const banned = [...(brand?.avoid ?? []), ...rules.map((r) => r.title)].map((s) => s.trim()).filter((s) => s.length >= 2);
   if (banned.length) lines.push(`Never use these words or topics: ${banned.slice(0, 40).join("; ")}.`);
   for (const r of rules.slice(0, 20)) if (r.body.trim()) lines.push(`Rule: ${r.body.trim().slice(0, 200)}`);
@@ -246,7 +246,7 @@ export function bannedHits(items: Pick<PlatformCopy, "platform" | "title" | "cap
 const copyItem = (c: PlatformCopy) => ({ platform: c.platform, title: c.title ?? null, caption: c.caption ?? null, description: c.description ?? null, hashtags: c.hashtags ?? null });
 
 async function writeCopy(ctx: ToolCtx, text: string, platforms: Platform[], extra: { seen?: string | null; duration?: number | null }, what: string): Promise<ToolResult> {
-  const w = await writerContext(ctx.ownerId);
+  const w = await writerContext(ctx.ownerId, text, platforms);
   const input = { text, platforms, duration: extra.duration ?? null, seen: extra.seen ?? undefined, longForm: (extra.duration ?? 0) > 180 };
   const { value, blocked } = await chargedAi(ctx, () => adaptCaptions(input, { voice: w.voice, ...meter(ctx) }), (v) => v.source === "ai");
   const items = value?.items.length ? value.items : offlineAdapt(text, platforms, { longForm: input.longForm });

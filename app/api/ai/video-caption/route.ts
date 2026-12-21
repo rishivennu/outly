@@ -4,7 +4,10 @@ import { realUserId } from "@/lib/auth";
 import { chargeAi, refundAi } from "@/lib/ai-quota";
 import { voiceFor } from "@/lib/ai/voice";
 import { generateVideoStory, TRANSCRIPT_MAX } from "@/lib/ai/video-caption";
+import type { Redo } from "@/lib/ai/redo-core";
 import { LANG_RE } from "@/lib/captions/languages";
+import { REDO_IDS, REDO_MAX } from "@/lib/ai/redo-core";
+import { recordGenerated } from "@/lib/ai/signals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +25,15 @@ const schema = z.object({
   language: z.string().max(20).optional(),
   /** Asked by the workspace on its own (a video was just added): a plan or quota stop is a quiet skip, not an error. */
   auto: z.boolean().optional(),
+  /** R1545: Regenerate caption: the caption the creator turned down, and why (no reason: just another one). */
+  redo: z
+    .object({
+      previous: z.string().max(REDO_MAX * 4),
+      reason: z.enum(REDO_IDS as [string, ...string[]]).nullish(),
+    })
+    .optional(),
+  /** R1544: the draft this caption is for, so the launch can be matched back to it. */
+  postId: z.string().max(40).optional(),
 });
 
 /** Gemini takes about 20 MB per request and Vercel 4.5 MB per body; frames past this many base64 bytes are left out. */
@@ -33,7 +45,8 @@ const BUDGET = 3 * 1024 * 1024;
  */
 export const POST = route(
   async (req, { user }) => {
-    const { frames, transcript, duration, auto, language } = schema.parse(await req.json());
+    const { frames, transcript, duration, auto, language, redo: asked, postId } = schema.parse(await req.json());
+    const redo = asked?.previous.trim() ? { previous: asked.previous.trim().slice(0, REDO_MAX), reason: (asked.reason ?? null) as Redo["reason"] } : null;
     const picked: { mime: string; data: string }[] = [];
     let total = 0;
     for (const data of frames) {
@@ -48,7 +61,8 @@ export const POST = route(
 
     const uid = realUserId(user);
     // R1540: read before the charge, so nothing between the charge and the refund below can throw.
-    const voice = await voiceFor(uid);
+    const heard = transcript?.trim() ? transcript.trim().slice(0, TRANSCRIPT_MAX) : null;
+    const voice = await voiceFor(uid, { about: heard });
     const now = new Date();
     let charged: { used: number };
     try {
@@ -57,9 +71,9 @@ export const POST = route(
       if (auto && e instanceof HttpError) return json({ skipped: e.code ?? "limit" });
       throw e;
     }
-    const heard = transcript?.trim() ? transcript.trim().slice(0, TRANSCRIPT_MAX) : null;
     const lang = language && LANG_RE.test(language) ? language : null;
-    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice, cacheKey: uid, duration, language: lang, meter: { feature: "captions", userId: uid } }).catch(async (e) => {
+    let model: string | null = null;
+    const out = await generateVideoStory(picked, heard, { signal: req.signal, voice, cacheKey: uid, duration, language: lang, redo, onModel: (m) => (model = m), meter: { feature: "captions", userId: uid } }).catch(async (e) => {
       await refundAi(uid, charged, "ai", now); // an error is not a caption either
       throw e;
     });
@@ -71,6 +85,7 @@ export const POST = route(
       if (auto) return json({ skipped: "busy" });
       throw new HttpError(503, "The assistant couldn't watch your video just now. Try again in a moment, or tell me about it yourself.", "AI_BUSY");
     }
+    void recordGenerated(uid, { surface: "video", model, text: out.story, redo, postId: postId ?? null }); // R1544, never throws
     return json({ story: out.story, ...(out.seen ? { seen: out.seen } : {}) });
   },
   { limit: [20, 60_000] },

@@ -5,6 +5,9 @@ import { PLATFORM_META, platformCut, type Platform } from "../domain";
 import { DEFAULT_RULES, enginePrompt, polish, type EngineWhy } from "./caption-engine";
 import { captionRules } from "./engine-store";
 import { ASK_KEYS, PIP_ASK_RULE, type PipAsk } from "./pip-asks";
+import { guardVerdict, type GuardContext } from "./caption-guard-core";
+import { CLICHE_RULE } from "./cliche-core";
+import { factsBlock, factsOf } from "./grounding-core";
 
 export type Tone = "default" | "punchier" | "professional" | "genz";
 
@@ -297,6 +300,18 @@ const hasCopy = (m: unknown) => !!m && typeof m === "object" && ["caption", "tit
 /** R1540: a `valid` for copy answers, {"items": [...]} or one bare item: at least one item has words in it. */
 export const copyAnswer = (a: Record<string, unknown>) => ((Array.isArray(a.items) ? a.items.some(hasCopy) : hasCopy(a)) ? null : "no copy in it");
 
+/** R1541: the words a copy answer would put on the posts: every caption, title and description (hashtags are not words). */
+export function copyTexts(a: Record<string, unknown>): string[] {
+  const items = Array.isArray(a.items) ? a.items : [a];
+  return items.flatMap((m) => (m && typeof m === "object" ? ["caption", "title", "description"].map((k) => asText((m as Record<string, unknown>)[k])) : [])).filter(Boolean);
+}
+
+/** R1541: copyAnswer, then the cliche and grounding guard (soft: the next model is asked, the first miss kept). */
+export const guardedCopy =
+  (ctx: GuardContext) =>
+  (a: Record<string, unknown>): Verdict =>
+    copyAnswer(a) ?? guardVerdict(copyTexts(a), ctx);
+
 /** Pieces of a hook answer as they finish, in the order the model writes them. */
 export type HookPart = { t: "understood"; text: string; insight: string } | { t: "original"; text: string } | { t: "hook"; i: number; hook: Hook };
 
@@ -321,7 +336,7 @@ export async function gemini<T>(system: string, prompt: string, opts: GeminiOpts
   }
 }
 
-const VOICE = `You are a warm, sharp creative collaborator for short-form video creators. Talk like a friend who is great at hooks. Never sound like a corporate tool. Use at most one emoji per line, and only when it adds energy.`;
+const VOICE = `You are a warm, sharp creative collaborator for short-form video creators. Talk like a friend who is great at hooks. Never sound like a corporate tool. Use at most one emoji per line, and only when it adds energy.\n${CLICHE_RULE}`;
 
 /** `opts` tunes the model call (the public Try it box passes a tight timeout and one model). */
 export async function generateHooks(story: string, tone: Tone, exclude: string[], opts: GeminiOpts & { onPart?: (p: HookPart) => void; voice?: string } = {}): Promise<HookResult> {
@@ -352,8 +367,14 @@ export async function generateHooks(story: string, tone: Tone, exclude: string[]
   const toneLine = { default: "confident and curious", punchier: "shorter and sharper, under 10 words", professional: "polished and credible, no emoji, no slang", genz: "Gen Z voice, lowercase, playful, still clear" }[tone];
   const g = await gemini<{ understood: string; original: string; hooks: Hook[] }>(
     VOICE + (voice ?? ""),
-    `Creator says the video is about: """${story}"""\nTone: ${toneLine}.\nEach hook stops the scroll in 5-10 words and uses a DIFFERENT hook type from: ${DEFAULT_RULES.hooks.join("; ")}. No engagement bait, no em dashes, no facts that are not in the story.\nAvoid these hooks: ${JSON.stringify(exclude)}\nReturn JSON {"understood": one-sentence paraphrase showing you get it, "original": the plain un-optimised title, "hooks": [{"angle": 2-word label like "The twist", "text": hook, may use one \\n line break}] x3}`,
-    { ...call, valid: (a) => (Array.isArray(a.hooks) && a.hooks.some((h) => asText((h as Partial<Hook> | null)?.text)) ? null : "no hooks") },
+    `Creator says the video is about: """${story}"""${factsBlock(factsOf([story]))}\nTone: ${toneLine}.\nEach hook stops the scroll in 5-10 words and uses a DIFFERENT hook type from: ${DEFAULT_RULES.hooks.join("; ")}. No engagement bait, no em dashes, no facts that are not in the story.\nAvoid these hooks: ${JSON.stringify(exclude)}\nReturn JSON {"understood": one-sentence paraphrase showing you get it, "original": the plain un-optimised title, "hooks": [{"angle": 2-word label like "The twist", "text": hook, may use one \\n line break}] x3}`,
+    {
+      ...call,
+      valid: (a) => {
+        const texts = (Array.isArray(a.hooks) ? a.hooks : []).map((h) => asText((h as Partial<Hook> | null)?.text)).filter(Boolean);
+        return texts.length ? guardVerdict(texts, { sources: [story], voice }) : "no hooks";
+      },
+    },
   );
   const hooks = (Array.isArray(g?.hooks) ? g.hooks : []).map(cleanHook).filter((h) => h.text);
   if (!g || !hooks.length) return fallback;
@@ -402,8 +423,8 @@ export async function generatePlatformCopy(story: string, hook: string, platform
       };
   const raw = await gemini<{ items: Item[] } | Item[]>(
     `${VOICE}${voice ?? ""}\n\n${enginePrompt(rules, platforms)}`,
-    `Video story: """${story}"""\nChosen hook: """${hook}"""\nWrite captions for: ${platforms.join(", ")}. Build each one on the chosen hook, adapted to that platform's rules, with a DIFFERENT formula each time. youtube needs "title" and "description" (caption may be empty); the others need "caption".\nReturn JSON {"items":[{"platform","title"?,"caption","description"?,"hashtags": "#a #b","formula": formula name,"hookType": hook type,"cta": the CTA type,"signal": the signal it optimises for}]}`,
-    { ...call, valid: copyAnswer },
+    `Video story: """${story}"""${factsBlock(factsOf([story]))}\nChosen hook: """${hook}"""\nWrite captions for: ${platforms.join(", ")}. Build each one on the chosen hook, adapted to that platform's rules, with a DIFFERENT formula each time. youtube needs "title" and "description" (caption may be empty); the others need "caption".\nReturn JSON {"items":[{"platform","title"?,"caption","description"?,"hashtags": "#a #b","formula": formula name,"hookType": hook type,"cta": the CTA type,"signal": the signal it optimises for}]}`,
+    { ...call, valid: guardedCopy({ sources: [story, hook], voice }) },
   );
   // A bare array instead of {"items": [...]} (seen in the 10-30 benchmark) used to throw the AI copy away.
   const g = Array.isArray(raw) ? { items: raw } : raw;
@@ -441,7 +462,9 @@ export async function askPlatformCopy(
         const want = ASK_KEYS[ask].filter((k) => (yt ? k !== "caption" : k !== "title" && k !== "description"));
         const words = want.filter((k) => k !== "hashtags");
         const need = words.length ? words : want;
-        return need.some((k) => asText(it?.[k])) ? null : `no ${need.join(" or ")}`;
+        if (!need.some((k) => asText(it?.[k]))) return `no ${need.join(" or ")}`;
+        // R1541: words the creator already has there are theirs; only what the model adds is checked.
+        return guardVerdict(words.map((k) => asText(it?.[k])), { sources: [story, current.title, current.caption, current.description], voice });
       },
     },
   );

@@ -14,7 +14,13 @@ export interface VoiceState {
   on: boolean;
   samples: string[];
   updatedAt: string | null;
+  /** R1549: the newest captions per platform (PLATFORM_SAMPLES each), so each place's own voice can be told apart. */
+  byPlatform?: Record<string, string[]>;
 }
+
+/** R1549: captions kept per platform. */
+export const PLATFORM_SAMPLES = 4;
+const PLATFORM_ID = /^[a-z]{1,20}$/;
 
 export const VOICE_EMPTY: VoiceState = { on: true, samples: [], updatedAt: null };
 
@@ -22,10 +28,17 @@ export function parseVoice(raw: string | null | undefined): VoiceState {
   if (!raw) return { ...VOICE_EMPTY, samples: [] };
   try {
     const o = JSON.parse(raw) as Partial<VoiceState>;
+    const by: Record<string, string[]> = {};
+    if (o.byPlatform && typeof o.byPlatform === "object" && !Array.isArray(o.byPlatform))
+      for (const [p, list] of Object.entries(o.byPlatform)) {
+        const kept = Array.isArray(list) ? list.filter((s): s is string => typeof s === "string").slice(0, PLATFORM_SAMPLES) : [];
+        if (PLATFORM_ID.test(p) && kept.length) by[p] = kept;
+      }
     return {
       on: o.on !== false,
       samples: Array.isArray(o.samples) ? o.samples.filter((s): s is string => typeof s === "string").slice(0, VOICE_MAX) : [],
       updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : null,
+      ...(Object.keys(by).length ? { byPlatform: by } : {}),
     };
   } catch {
     return { ...VOICE_EMPTY, samples: [] };
@@ -55,6 +68,17 @@ export function addSamples(current: readonly string[], incoming: readonly string
     seen.add(sampleKey(s));
     out.push(s);
     if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** R1549: each platform's newest captions, the launched ones in front. Platforms with nothing new keep theirs. */
+export function addPlatformSamples(current: Record<string, string[]> | undefined, incoming: readonly { platform: string; text: string }[]) {
+  const out: Record<string, string[]> = { ...(current ?? {}) };
+  for (const p of new Set(incoming.map((i) => i.platform))) {
+    if (!PLATFORM_ID.test(p)) continue;
+    const kept = addSamples(out[p] ?? [], incoming.filter((i) => i.platform === p).map((i) => i.text), PLATFORM_SAMPLES);
+    if (kept.length) out[p] = kept;
   }
   return out;
 }

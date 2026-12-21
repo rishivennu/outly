@@ -210,7 +210,9 @@ describe("1160 workspace", () => {
     expect(w).toContain("if (look) void watchVideo(url);");
     expect(w).toContain("const { frames, duration } = await readFrames(url, 4, ctrl.signal);");
     expect(w).toContain('api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption"');
-    expect(w).toContain("transcript: heard, auto: !manual");
+    // R1545: the body is built once so a Regenerate reason and the post id ride along.
+    expect(w).toMatch(/transcript: heard,\s+auto: !manual,/);
+    expect(w).toContain("...(redo ? { redo } : {}),");
     expect(w.indexOf("stopWatching();")).toBeGreaterThan(0);
     // R1209 A1/A3: Pip's caption lands on the page through takeGenerated (never over words the creator edited), so
     // the assistant has no "Use this" or "Edit it first" of its own; it only says it is watching.

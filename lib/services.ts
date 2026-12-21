@@ -7,6 +7,7 @@ import { isPlatform, PLATFORMS, REMOVAL, STOPPABLE, type Platform, type RemoveMo
 import { enqueue } from "./queue";
 import { spendPost, spendXPosts } from "./billing/entitlements";
 import { recordVoice } from "./ai/voice";
+import { recordLaunch } from "./ai/signals";
 import { syncPost } from "./queue/handlers";
 import type { SimulationMode } from "./social/types";
 import { isPracticeAccount } from "./social/registry";
@@ -315,7 +316,8 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
     // simultaneous requests can never both schedule — and never both enqueue — the same post.
     if (!(await claimWithSlot(userId, post, toSend, { status: "scheduled", scheduledAt }))) throw new HttpError(409, "This one is already on its way.");
     await markLaunched(post.id);
-    void recordVoice(userId, toSend.map((t) => t.caption));
+    void recordVoice(userId, toSend.map((t) => ({ platform: t.platform, caption: t.caption, description: t.description })));
+    void recordLaunch(userId, post); // R1544
     await db.$transaction([
       ...toSend.map((t) =>
         // R1425: a new run starts clean, so a lookup by words never reaches back to an earlier run's request time.
@@ -333,7 +335,8 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   const stamp = await claimWithSlot(userId, post, toSend, { status: "publishing", scheduledAt: null });
   if (!stamp) throw new HttpError(409, "This one is already on its way.");
   await markLaunched(post.id);
-  void recordVoice(userId, toSend.map((t) => t.caption));
+  void recordVoice(userId, toSend.map((t) => ({ platform: t.platform, caption: t.caption, description: t.description })));
+  void recordLaunch(userId, post); // R1544
   await db.$transaction(
     toSend.map((t) =>
       db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "queued", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, uploadRef: null, publishRequestedAt: null } }),

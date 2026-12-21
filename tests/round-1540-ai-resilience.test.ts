@@ -364,16 +364,19 @@ describe("R1540 what counts as an answer", () => {
 
   test("every caption writer passes its check into the race", () => {
     const creative = src("lib/ai/creative.ts");
-    expect(creative).toContain("valid: copyAnswer");
+    // R1541: copyAnswer now runs inside guardedCopy, with the cliche and grounding guard after it
+    expect(creative).toContain("valid: guardedCopy");
+    expect(creative).toContain("copyAnswer(a) ?? guardVerdict(");
     expect(creative).toContain('"no hooks"');
     expect(src("lib/ai/photo-caption.ts")).toContain('"no caption"');
     const adapt = src("lib/ai/adapt.ts");
-    expect(adapt.match(/valid: copyAnswer/g)?.length).toBe(1);
+    expect(adapt.match(/valid: guardedCopy/g)?.length).toBe(1);
     expect(adapt).toContain('{ why: "strayed from the post", soft: true }');
     // R1540 review: the streaming writers forget what they sent when another model starts over
     expect(creative.match(/onRestart: \(\) => \{/g)?.length).toBe(2);
     expect(adapt).toContain("sent.clear();\n          cored = false;");
-    expect(src("lib/ai/video-caption.ts")).toContain("valid: videoAnswerProblem");
+    expect(src("lib/ai/video-caption.ts")).toContain("const bad = videoAnswerProblem(a);");
+    expect(src("lib/ai/video-caption.ts")).toContain("const valid = videoVerdict(");
   });
 });
 

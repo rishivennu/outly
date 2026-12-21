@@ -1,5 +1,7 @@
 import "server-only";
 import { gemini, type GeminiOpts } from "./creative";
+import { guardVerdict } from "./caption-guard-core";
+import { CLICHE_RULE } from "./cliche-core";
 
 /**
  * 1133: the assistant looks at the photos of a photo post or carousel (and reads any words in them: signs,
@@ -13,7 +15,8 @@ export type PhotoCopy = { caption: string; hashtags: string; alts: string[] };
 const asText = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 const SYSTEM = `You write social media captions for a creator, from their photos. Look closely at every photo and read any text in it (signs, menus, posters, slides, product labels, screenshots, price tags) and use those facts. Be specific to what is really there. Never invent names, places, prices, dates or claims you can't see. Sound like a friendly person, not a brand: short lines, plain words, at most one emoji per line, no hashtags inside the caption.
-Write the caption in the language and script the creator uses: their own captions below when there are any, else the words written in the photos. Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.`;
+Write the caption in the language and script the creator uses: their own captions below when there are any, else the words written in the photos. Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
+${CLICHE_RULE}`;
 
 /** Hashtags as "#a #b", at most `max`, each one word. */
 export function tidyTags(raw: string, max = 10) {
@@ -67,7 +70,12 @@ export async function generatePhotoCopy(images: { mime: string; data: string }[]
     timeoutMs: 30_000,
     ...rest,
     // R1540: an answer without a caption is turned down inside the race, so the next model looks at the photos.
-    valid: (a) => (asText(a.caption).replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").trim() ? null : "no caption"),
+    // R1541: and one without generic AI copy (the photos can't be read here, so only cliches are checked, never facts).
+    valid: (a) => {
+      const c = asText(a.caption).replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").trim();
+      // The alts are the model's own words, so they can't excuse a cliche in its caption.
+      return c ? guardVerdict([c], { voice, ground: false }) : "no caption";
+    },
     images,
   });
   const caption = fitCaption(asText(g?.caption).replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").trim().slice(0, 1800), maxChars ? captionRoom(maxChars) : 1800);

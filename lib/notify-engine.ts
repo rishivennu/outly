@@ -50,9 +50,13 @@ export function registerHandler(kind: string, fn: EventHandler) {
 export const noticeHandler: EventHandler = async (ev, payload) => {
   const n = payload as Partial<NoticeInput>;
   if (!n.title || !n.body || !n.key) return { ok: false, reason: "payload missing title, body or key" };
+  // R1550: a nudge written from the creator's own week ("2 posts going out in the next day") carries a plainer
+  // body for when it is sent late (a retry, an admin resend), so it never states what stopped being true.
+  const stale = typeof payload.freshUntil === "string" && typeof payload.later === "string" && Date.now() > Date.parse(payload.freshUntil);
+  const body = stale ? (payload.later as string) : n.body;
   const r = await notify(
     ev.userId,
-    { kind: ev.kind as NoticeInput["kind"], tone: n.tone ?? "info", title: n.title, body: n.body, href: n.href ?? null, action: n.action ?? null, key: n.key },
+    { kind: ev.kind as NoticeInput["kind"], tone: n.tone ?? "info", title: n.title, body, href: n.href ?? null, action: n.action ?? null, key: n.key },
     { email: payload.email === true, push: payload.push as any, eventId: ev.id },
   );
   return { ok: true, reason: r.created ? undefined : "already recorded" };

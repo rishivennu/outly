@@ -1,8 +1,13 @@
 import "server-only";
 import { asTags, gemini, type GeminiOpts } from "./creative";
+import type { Verdict } from "./llm-core";
 import { withHashtags } from "./adapt-core";
 import { captionRules } from "./engine-store";
 import { isEnglish, LANG_RE, languageName } from "../captions/languages";
+import { guardVerdict } from "./caption-guard-core";
+import { CLICHE_RULE } from "./cliche-core";
+import { factsBlock, factsOf } from "./grounding-core";
+import { redoPrompt, type Redo } from "./redo-core";
 
 /**
  * 1160: the assistant watches a video and writes the creator's "what's this video about" story: the plain caption
@@ -33,7 +38,8 @@ Words burned into the frames are usually subtitles of what is said: read them to
 Never describe the frames or narrate scenes: no "scene", "frame", "shows", "we see", "in this video", "the video", "the final shot".
 Write the caption in the language and script the speaker uses (or the words on screen when nothing is said). Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
 Use only what is really shown or said. Never invent names, relationships (my kid, my boss), places, numbers, prices, dates, products or claims; when a brand or app appears, call it exactly what the video calls it. Never promise a link, a discount or a giveaway the video does not mention.
-No em dashes. No hashtags inside the caption: they go in their own field.`;
+No em dashes. No hashtags inside the caption: they go in their own field.
+${CLICHE_RULE}`;
 
 /** The transcript is the creator's own words, so it is kept whole up to this many characters. */
 export const TRANSCRIPT_MAX = 6000;
@@ -51,7 +57,7 @@ const ANSWER = `Answer in JSON only:
 export function videoPrompt(frames: number, transcript: string | null, duration?: number | null, language?: string | null) {
   const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
   const lang = transcript ? languageHint(language) : "";
-  const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""` : "\nThere is no transcript: go by what the frames show.";
+  const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""${factsBlock(factsOf([transcript]))}` : "\nThere is no transcript: go by what the frames show.";
   return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${lang}${heard}
 ${ANSWER}
 - seen: one sentence under 160 characters on what is on screen: the look (live action, animation, screen recording, talking head...), the setting, who or what appears, and any brand or product shown.
@@ -64,7 +70,7 @@ export function heardPrompt(transcript: string, duration?: number | null, langua
   return `The frames of this video could not be looked at, so go by what is said in it, in order from start to end.${len}${languageHint(language)}
 """
 ${transcript.slice(0, TRANSCRIPT_MAX)}
-"""
+"""${factsBlock(factsOf([transcript]))}
 ${ANSWER}
 - seen: an empty string (nothing was looked at).
 ${FIELDS}`;
@@ -110,30 +116,61 @@ export function videoAnswerProblem(a: Record<string, unknown>): string | null {
   return c.length < CAPTION_MIN ? `caption only ${c.length} chars` : null;
 }
 
+/**
+ * R1541 + R1542: videoAnswerProblem, then the cliche and grounding guard. Grounded in what is said when there is a
+ * transcript (the frames themselves can't be read here, so without one only cliches are checked). A redo also has to
+ * differ from the caption the creator turned down.
+ */
+export function videoVerdict(transcript: string | null, voice?: string, previous?: string) {
+  return (a: Record<string, unknown>): Verdict => {
+    const bad = videoAnswerProblem(a);
+    if (bad) return bad;
+    const c = tidy(asText(a.caption) || asText(a.story));
+    if (previous && sameCaption(c, previous)) return { why: "same caption again", soft: true, keep: true };
+    // Only what the creator said is a source: the model's own "seen" and "point" would vouch for a number it made up.
+    return guardVerdict([c], { sources: [transcript], voice, ground: !!transcript });
+  };
+}
+
+/** Two captions that open with the same line, or are the same words, are the same caption to the creator. */
+export function sameCaption(a: string, b: string) {
+  const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const first = (s: string) => norm(s.split("\n").find((l) => l.trim()) ?? "");
+  return norm(a) === norm(b) || (!!first(a) && first(a) === first(b));
+}
+
 /** The whole watch fits in the route's 60 s, with room to answer. */
 const BUDGET_MS = 55_000;
 
 /** Null when no model could watch the video in time (and, when it has words, none could write it from them). */
-export async function generateVideoStory(frames: { mime: string; data: string }[], transcript: string | null, opts: GeminiOpts & { voice?: string; duration?: number | null; language?: string | null } = {}): Promise<VideoStory | null> {
-  const { voice, duration, language, ...rest } = opts;
+export async function generateVideoStory(
+  frames: { mime: string; data: string }[],
+  transcript: string | null,
+  opts: GeminiOpts & { voice?: string; duration?: number | null; language?: string | null; redo?: Redo | null } = {},
+): Promise<VideoStory | null> {
+  const { voice, duration, language, redo, ...rest } = opts;
+  // R1545: a caption the creator turned down (Regenerate caption, with or without a reason) is shown to the model, so
+  // the new one is really new and fixes what they said was wrong; it also keeps the 10-minute memory from replaying it.
+  const redoText = redoPrompt(redo);
+  const valid = videoVerdict(transcript, voice, redo?.previous);
   const began = Date.now();
   const left = (most: number) => Math.min(most, rest.timeoutMs ?? most, BUDGET_MS - (Date.now() - began));
   /** Enough time left for one more ask (a caller's own short timeout counts as enough). */
   const room = (most: number) => left(most) >= Math.min(5_000, rest.timeoutMs ?? 5_000);
   type Answer = { caption?: unknown; story?: unknown; seen?: unknown; hashtags?: unknown };
   const ask = (extra = "") =>
-    gemini<Answer>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + extra, {
-      temperature: 0.7,
+    gemini<Answer>(SYSTEM + (voice ?? ""), videoPrompt(frames.length, transcript, duration, language) + redoText + extra, {
+      temperature: redo ? 0.9 : 0.7,
       ...rest,
       timeoutMs: left(30_000),
-      valid: videoAnswerProblem,
+      valid,
       ...(extra ? { cacheKey: undefined } : {}),
       images: frames,
     });
   let g = await ask();
   // R1540: no model could look at the frames. The text models (more of them, and up far more often) write it from what is said.
   const fromWords = !g && !!transcript && !rest.signal?.aborted && room(20_000);
-  if (fromWords) g = await gemini<Answer>(SYSTEM + (voice ?? ""), heardPrompt(transcript!, duration, language), { temperature: 0.7, ...rest, timeoutMs: left(20_000), valid: videoAnswerProblem, images: undefined });
+  if (fromWords) g = await gemini<Answer>(SYSTEM + (voice ?? ""), heardPrompt(transcript!, duration, language) + redoText, { temperature: redo ? 0.9 : 0.7, ...rest, timeoutMs: left(20_000), valid, images: undefined });
   let story = tidy(asText(g?.caption) || asText(g?.story));
   // Asking again means looking at the frames again: not when no model could look at them.
   if (g && story && !fromWords && narrates(story) && !rest.signal?.aborted && room(30_000)) {

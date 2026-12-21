@@ -19,6 +19,7 @@ const Idle = z.partialRecord(z.enum(IDLE_TIERS as unknown as [string, ...string[
 const Greet = z.partialRecord(z.enum(GREET_SLOTS as unknown as [string, ...string[]]), z.object({ on: z.boolean().optional(), lines: z.array(z.string().trim().min(1).max(140)).max(12).optional() })).optional();
 const Patch = z.object({
   paused: z.boolean().optional(),
+  personal: z.boolean().optional(),
   cooldown: Cooldown,
   idle: Idle,
   greet: Greet,

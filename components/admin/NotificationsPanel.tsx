@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { BellOff, BellRing, Clock, Send, Sparkles } from "lucide-react";
+import { BellOff, BellRing, Clock, Heart, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
@@ -10,6 +10,7 @@ import { GREET_LABEL, GREET_SLOTS, type CategoryId, type GreetSlot } from "@/lib
 import { IDLE_LABEL, IDLE_TIERS, type IdleTier, type NotifyConfig } from "@/lib/notify-config-core";
 import { COOLDOWN_MIN } from "@/lib/notify-core";
 import { greetingProblems, renderGreeting } from "@/lib/admin/notifications-core";
+import { NO_FACTS, fillName, greetingBody, idleCopy } from "@/lib/notify-voice-core";
 import type { NotifyAuditEntry } from "@/lib/admin/notifications";
 import { Card, CardTitle, Pill, StatusBadge, ago } from "./ui";
 
@@ -149,7 +150,25 @@ export function NotificationsPanel({ initial, adminLogin, adminName = "", audit 
       </Card>
 
       <Card>
-        <CardTitle hint="How long away counts as away, and what the nudge says. A step can be moved but never to nothing, and a creator who switched away nudges off gets none of them.">
+        <CardTitle hint="The line under each greeting and away nudge, written for one creator from their own drafts, schedule and weekly goal. It asks after them first and never mentions a number they do not have.">
+          <span className="flex items-center gap-2"><Heart className="h-4 w-4" aria-hidden="true" /> Personal lines</span>
+        </CardTitle>
+        <div className={cn("flex flex-wrap items-center justify-between gap-4 rounded-[20px] p-4", cfg.personal ? "bg-secondary/40" : "bg-warning/10")}>
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] font-semibold">{cfg.personal ? "On: every creator reads their own line" : "Off: everyone reads the plain line"}</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">
+              Example for {previewName} with 2 drafts, at lunch: <span className="text-foreground/80">{renderGreeting(cfg.greet.afternoon.lines[0] ?? "", previewName)}</span>{" "}
+              {cfg.personal ? greetingBody("afternoon", { ...NO_FACTS, drafts: 2, lastPostDays: 1 }, "preview", renderGreeting(cfg.greet.afternoon.lines[0] ?? "", previewName)) : "2 drafts are waiting. Pick one up when you have a minute."}
+            </p>
+          </div>
+          <Button variant="outline" disabled={busy === "personal"} onClick={() => save({ personal: !cfg.personal }, cfg.personal ? "Personal lines off." : "Personal lines on.", "personal")}>
+            {cfg.personal ? "Switch off" : "Switch on"}
+          </Button>
+        </div>
+      </Card>
+
+      <Card>
+        <CardTitle hint="How long away counts as away, and what the nudge says. Write {name} where their first name goes. While a title or body is the built-in one and personal lines are on, it rotates and speaks to the creator's own week; anything typed here is sent as typed. A step can be moved but never to nothing, and a creator who switched away nudges off gets none of them.">
           <span className="flex items-center gap-2"><Clock className="h-4 w-4" aria-hidden="true" /> Inactivity steps</span>
         </CardTitle>
         <p className="mb-3 text-[13px] text-muted-foreground">
@@ -173,7 +192,8 @@ export function NotificationsPanel({ initial, adminLogin, adminName = "", audit 
               </div>
               <Input className="mt-2" aria-label={`${IDLE_LABEL[t]} body`} defaultValue={cfg.idle[t].body} maxLength={200} onBlur={(e) => e.currentTarget.value.trim() && e.currentTarget.value !== cfg.idle[t].body && idle(t, { body: e.currentTarget.value.trim() })} />
               <p className="mt-2 text-[12.5px] text-muted-foreground">
-                What they see after {cfg.idle[t].minutes >= 1440 ? `${Math.round(cfg.idle[t].minutes / 1440)} day${Math.round(cfg.idle[t].minutes / 1440) === 1 ? "" : "s"}` : cfg.idle[t].minutes >= 60 ? `${Math.round(cfg.idle[t].minutes / 60)} hour${Math.round(cfg.idle[t].minutes / 60) === 1 ? "" : "s"}` : `${cfg.idle[t].minutes} minutes`} away: <span className="text-foreground/80">{cfg.idle[t].title}</span> {cfg.idle[t].body}
+                What they see after {cfg.idle[t].minutes >= 1440 ? `${Math.round(cfg.idle[t].minutes / 1440)} day${Math.round(cfg.idle[t].minutes / 1440) === 1 ? "" : "s"}` : cfg.idle[t].minutes >= 60 ? `${Math.round(cfg.idle[t].minutes / 60)} hour${Math.round(cfg.idle[t].minutes / 60) === 1 ? "" : "s"}` : `${cfg.idle[t].minutes} minutes`} away (shown for {previewName}, nothing in drafts): <span className="text-foreground/80">{cfg.personal ? idleCopy(t, cfg.idle[t], { ...NO_FACTS, lastPostDays: 9, awayDays: Math.floor(cfg.idle[t].minutes / 1440) }, `preview:${t}`, previewName).title : fillName(cfg.idle[t].title, previewName)}</span>{" "}
+                {cfg.personal ? idleCopy(t, cfg.idle[t], { ...NO_FACTS, lastPostDays: 9, awayDays: Math.floor(cfg.idle[t].minutes / 1440) }, `preview:${t}`, previewName).body : fillName(cfg.idle[t].body, previewName)}
               </p>
               {!cfg.idle[t].on && <p className="mt-2 text-[12.5px] text-warning">Off: this step is skipped, and the step below is not sent in its place.</p>}
             </div>
@@ -182,7 +202,7 @@ export function NotificationsPanel({ initial, adminLogin, adminName = "", audit 
       </Card>
 
       <Card>
-        <CardTitle hint="One line is picked per creator per day, so the same person never reads the same hello twice in a row. Write {name} where their first name goes. The line underneath is read from their calendar, not from here.">
+        <CardTitle hint="One line is picked per creator per day, so the same person never reads the same hello twice in a row. Write {name} where their first name goes. The line underneath is written per creator from their own posts (see Personal lines), not from here.">
           <span className="flex items-center gap-2"><Sparkles className="h-4 w-4" aria-hidden="true" /> Greeting templates</span>
         </CardTitle>
         <div className="grid gap-3">

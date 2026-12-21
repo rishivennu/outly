@@ -60,6 +60,7 @@ import { FRESH, hasCopy, withEditState } from "./review-state";
 import { SubtitleStatusCard } from "./VideoSubtitles";
 import type { PipActionsProps } from "./PipActions";
 import { ASK_KEYS, CAPTION_ASK_LABEL, type CaptionAsk, type PipAsk } from "@/lib/ai/pip-asks";
+import type { RedoReason } from "@/lib/ai/redo-core";
 import { acceptRewrite, parseMeta, serializeMeta, startMeta, staleFor, switchMode, takeGenerated, captionKey, type CaptionMode, type StoryMeta } from "./story-meta";
 import type { Prefill } from "@/lib/intelligence/planner-core";
 import { acceptsOnOpen, editorEmpty, prefillToDraft, type PrefillDraft } from "@/lib/intelligence/prefill-core";
@@ -190,6 +191,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const watchUrl = useRef<string | null>(null);
   /** 1190: the creator asked for this watch, so a long video is read too. Set just before the call, used once. */
   const manualWatch = useRef(false);
+  /** R1545: the caption a Regenerate turned down, and why; read (and cleared) by the next watch. */
+  const redoNext = useRef<{ previous: string; reason: RedoReason | null } | null>(null);
   /** R1209 A1: where Outlly's caption goes when a watch lands (set each render, so it sees the box as it is). */
   const watched = useRef<(text: string, seen?: string) => void>(() => {});
   /** R1209 B: once Start over's delete has begun nothing saves or writes again, so the draft can't come back by itself. */
@@ -482,6 +485,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const watchVideo = useCallback(async (url: string) => {
     const manual = manualWatch.current;
     manualWatch.current = false;
+    const redo = manual ? redoNext.current : null;
+    redoNext.current = null;
     watchAbort.current?.abort();
     const ctrl = new AbortController();
     watchAbort.current = ctrl;
@@ -495,7 +500,15 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       if (!manual && duration > LONG_FORM_SEC) return setWatch(NO_WATCH);
       const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || undefined;
       // R1209 A1: a watch the creator asked for (Generate or Regenerate caption) says why it stopped; an automatic one stays quiet.
-      const body = { frames, duration, transcript: heard, auto: !manual, ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}) };
+      const body = {
+        frames,
+        duration,
+        transcript: heard,
+        auto: !manual,
+        ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}),
+        ...(redo ? { redo } : {}),
+        ...(postIdRef.current ? { postId: postIdRef.current } : {}),
+      };
       const ask = () => api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: body, signal: ctrl.signal });
       // R1540: a busy assistant gets one more try on its own after a short wait (the server gives the allowance back when it fails).
       const BUSY = new Error("busy");
@@ -1194,10 +1207,16 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       }
     }
   };
-  /** The video is read only when asked for (1190), from the file in this tab or the one already uploaded. */
-  const analyze = () => {
+  /**
+   * The video is read only when asked for (1190), from the file in this tab or the one already uploaded.
+   * R1545: Regenerate caption passes why the creator turned the caption down (null: just a new one), and the caption
+   * itself goes along, so the next one is really different.
+   */
+  const analyze = (reason?: RedoReason | null) => {
     const url = watchUrl.current ?? localUrl ?? (media?.url || null);
     if (!url) return toast("Add your video first.", "info");
+    const previous = (story.trim() || metaRef.current.original).trim();
+    redoNext.current = reason !== undefined && previous ? { previous, reason } : null;
     manualWatch.current = true;
     void watchVideo(url);
   };

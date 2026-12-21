@@ -1,11 +1,12 @@
 "use client";
-import { useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { motion } from "framer-motion";
 import { Check, Eye, Hash, Megaphone, PenLine, RotateCcw, Sparkles, Undo2, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Counter, Textarea } from "@/components/ui/field";
 import { ADAPT_MAX, CTA_PREFIX, KEYWORDS_PREFIX, withLine } from "@/lib/ai/adapt-core";
 import { REFINE_ASKS, type CaptionAsk } from "@/lib/ai/pip-asks";
+import { REDO_REASONS, type RedoReason } from "@/lib/ai/redo-core";
 import { cn } from "@/lib/utils";
 import { T } from "@/lib/motion/tokens";
 import type { CaptionMode } from "./story-meta";
@@ -26,8 +27,8 @@ interface Props {
   original: string;
   /** R1510: the last suggestion the creator accepted, still Outlly's words when it came from a refine. */
   accepted?: string;
-  /** Generate, or Regenerate, the caption from the video. */
-  onGenerate: () => void;
+  /** Generate, or Regenerate, the caption from the video. R1545: a regenerate says why (null: just a new one). */
+  onGenerate: (reason?: RedoReason | null) => void;
   onRestore: () => void;
   /** Use this caption: on to Everywhere with it. */
   onUse: () => void;
@@ -69,8 +70,43 @@ const EXAMPLE = "I tried the 5am routine for 30 days. Days 1 to 4 were rough, by
 export function StoryComposer(p: Props) {
   const box = useRef<HTMLTextAreaElement | null>(null);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  /** R1545: Regenerate caption first asks what should change. */
+  const [asksWhy, setAsksWhy] = useState(false);
+  const redoId = useId();
+  const regen = useRef<HTMLButtonElement | null>(null);
+  const reasons = useRef<HTMLDivElement | null>(null);
+  /** A reason was picked: the chips go away and Regenerate is busy, so focus comes back to it once it is free. */
+  const refocus = useRef(false);
+  const watchingNow = useRef(false);
+  const redo = (reason: RedoReason | null) => {
+    setAsksWhy(false);
+    refocus.current = true;
+    p.onGenerate(reason);
+    // No watch started (no video yet, it said so): focus goes back now, and a later automatic watch never pulls it.
+    requestAnimationFrame(() => {
+      if (watchingNow.current || !refocus.current) return;
+      refocus.current = false;
+      regen.current?.focus();
+    });
+  };
+  // Opening the reasons moves focus to the first one; Escape closes them and goes back to Regenerate.
+  useEffect(() => {
+    if (asksWhy) reasons.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [asksWhy]);
+  const closeReasons = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    setAsksWhy(false);
+    regen.current?.focus();
+  };
   const gen = p.mode === "generate";
   const watching = p.watch.kind === "watching";
+  useEffect(() => {
+    watchingNow.current = watching;
+    if (watching || !refocus.current) return;
+    refocus.current = false;
+    regen.current?.focus();
+  }, [watching]);
   const failed = p.watch.kind === "failed";
   const has = p.story.trim().length > 0;
   const offline = p.online === false;
@@ -191,11 +227,24 @@ export function StoryComposer(p: Props) {
                     {p.asking === "rephrase" ? "Rewriting…" : "Rewrite my caption"}
                   </Button>
                 ) : (
-                  <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" disabled={watching || offline} onClick={p.onGenerate}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-11 rounded-full px-3.5"
+                    disabled={watching || offline}
+                    ref={regen}
+                    onClick={() => setAsksWhy((v) => !v)}
+                    aria-expanded={asksWhy && !watching}
+                    aria-controls={asksWhy && !watching ? `${redoId}-reasons` : undefined}
+                  >
                     <RotateCcw className={cn("mr-1.5 h-3.5 w-3.5", watching && "motion-safe:animate-spin")} aria-hidden="true" />
                     {watching ? "Writing a new one…" : "Regenerate caption"}
                   </Button>
                 )}
+                <span className="sr-only" role="status" aria-live="polite">
+                  {watching && !mine ? "Writing a new caption" : ""}
+                </span>
                 {canRestore && (
                   <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={p.onRestore}>
                     <Undo2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
@@ -203,6 +252,23 @@ export function StoryComposer(p: Props) {
                   </Button>
                 )}
               </div>
+              {asksWhy && !watching && !mine && (
+                <div id={`${redoId}-reasons`} ref={reasons} className="mt-3.5" role="group" aria-labelledby={`${redoId}-label`} onKeyDown={closeReasons}>
+                  <p id={`${redoId}-label`} className="text-xs font-semibold text-muted-foreground">
+                    What should change?
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {REDO_REASONS.map((r) => (
+                      <Chip key={r.id} onClick={() => redo(r.id)} disabled={offline}>
+                        {r.label}
+                      </Chip>
+                    ))}
+                    <Chip onClick={() => redo(null)} disabled={offline}>
+                      Just a new one
+                    </Chip>
+                  </div>
+                </div>
+              )}
               <div className="mt-3.5" role="group" aria-labelledby="refine-label">
                 <p id="refine-label" className="text-xs font-semibold text-muted-foreground">
                   Refine it, if you like
@@ -226,7 +292,7 @@ export function StoryComposer(p: Props) {
                 </p>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="lime" size="sm" className="min-h-11 rounded-full px-4" disabled={offline} onClick={p.onGenerate}>
+                  <Button type="button" variant="lime" size="sm" className="min-h-11 rounded-full px-4" disabled={offline} onClick={() => p.onGenerate()}>
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                     {failed ? "Try again" : "Generate caption"}
                   </Button>

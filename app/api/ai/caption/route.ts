@@ -16,7 +16,7 @@ export const POST = route(
     const uid = realUserId(user);
     const now = new Date();
     const charged = await chargeAi(uid, "ai", now, undefined, "rewrite");
-    const out = await askSourceCaption(text, ask, { cacheKey: uid, signal: req.signal, voice: await voiceFor(uid), seen });
+    const out = await askSourceCaption(text, ask, { cacheKey: uid, signal: req.signal, voice: await voiceFor(uid, { about: text }), seen });
     if (!out) {
       await refundAi(uid, charged, "ai", now);
       throw new HttpError(503, "Pip couldn't do that just now. Your caption is unchanged, so try again in a moment.", "ai_busy");

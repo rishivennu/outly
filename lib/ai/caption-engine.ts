@@ -172,11 +172,14 @@ export const DEFAULT_RULES: EngineRules = {
     "Hook in the first 80-125 characters.",
     "1-3 search keywords worked in naturally.",
     "ONE clear call to action.",
-    "2-3 power words at most (proven, tested, honest, behind-the-scenes, unlock...).",
+    "2-3 power words at most (proven, tested, honest, behind-the-scenes...).",
     "Short paragraphs with line breaks, never a wall of text.",
     "A DIFFERENT formula on every platform.",
   ],
 };
+
+const LEGACY_POWER_WORDS = "2-3 power words at most (proven, tested, honest, behind-the-scenes, unlock...).";
+const POWER_WORDS = "2-3 power words at most (proven, tested, honest, behind-the-scenes...).";
 
 /** Stored rules can be old or hand-edited: keep any valid parts, fill the rest from the defaults. */
 export function mergeRules(stored: unknown): EngineRules {
@@ -211,7 +214,8 @@ export function mergeRules(stored: unknown): EngineRules {
     bannedTags: list(s.bannedTags, DEFAULT_RULES.bannedTags),
     bait: list(s.bait, DEFAULT_RULES.bait),
     fbTriggers: triggers,
-    checklist: list(s.checklist, DEFAULT_RULES.checklist),
+    // R1541: the old power-word line listed "unlock", which the cliche guard turns down; a stored copy is moved on.
+    checklist: list(s.checklist, DEFAULT_RULES.checklist).map((x) => (x === LEGACY_POWER_WORDS ? POWER_WORDS : x)),
   };
 }
 

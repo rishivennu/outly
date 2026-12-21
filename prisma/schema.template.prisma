@@ -84,6 +84,7 @@ model User {
   usageCycles    UsageCycle[] // R1209: closed monthly cycles
   quotaAdjustments QuotaAdjustment[] // R1209: admin extra allowance / cycle resets
   posts          Post[]
+  captionSignals CaptionSignal[] // R1544: what the creator did with Outlly's captions
   subscriptions  Subscription[]
   payments       Payment[]
   invoices       Invoice[]
@@ -1041,6 +1042,32 @@ model Setting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+/// R1544-R1547: one thing a creator did with an Outlly caption. "generated": Outlly wrote one (model, surface);
+/// "regenerated": they turned one down (reason, R1545); "published" / "edited" / "replaced": at launch, Outlly's
+/// caption went out as written, changed, or swapped for their own words (editRatio 0 to 1). The learner
+/// (lib/ai/learn-core.ts) and the admin caption quality page read these. Kept CAPTION_SIGNAL_DAYS (lib/ai/signals.ts).
+model CaptionSignal {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String?
+  kind      String // generated | regenerated | published | edited | replaced
+  surface   String   @default("video") // video | photo | text | platform
+  model     String?
+  aiKey     String? // short hash of the AI caption, to join a launch back to the model that wrote it
+  aiText    String?
+  finalText String?
+  reason    String? // R1545: generic | wrong | long | salesy | tone
+  editRatio Float?
+  cliches   Int      @default(0) // cliche-core hits in aiText
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@index([userId, aiKey])
 }
 
 model AdminUser {

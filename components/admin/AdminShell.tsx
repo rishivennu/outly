@@ -37,6 +37,7 @@ export const NAV: { href: string; label: string; icon: typeof Users; area: Admin
   { href: "/admin/subscriptions", label: "Subscriptions", icon: Repeat, area: "pricing", group: "Run" },
   { href: "/admin/plans", label: "Plan grants", icon: BadgeCheck, area: "plans", group: "Run" },
   { href: "/admin/ai-usage", label: "AI usage", icon: Sparkles, area: "users", group: "Run" },
+  { href: "/admin/caption-quality", label: "Caption quality", icon: Sparkles, area: "users", group: "Run" },
   { href: "/admin/link-pages", label: "Link pages", icon: AtSign, area: "users", group: "Run" },
   { href: "/admin/referrals", label: "Refer & Earn", icon: Gift, area: "referrals", group: "Run" },
   { href: "/admin/partners", label: "Creator Partnerships", icon: Handshake, area: "partners", group: "Run" },

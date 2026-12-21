@@ -34,7 +34,7 @@ export const POST = route(
     const full = textRooms(input.platforms, input.hashtags).find((r) => r.room < 1);
     if (full) throw new HttpError(400, `Your hashtags fill ${PLATFORM_META[full.platform].name}'s ${full.limit} characters. Take some out first.`);
     const uid = realUserId(user);
-    const voice = await voiceFor(uid);
+    const voice = await voiceFor(uid, { about: input.text, platforms: input.platforms });
     const now = new Date();
     const charged = await chargeAi(uid, "ai", now, undefined, "captions");
     // A creator is never charged for a rewrite they did not get: no answer, an answer that strayed, or an error.

@@ -3,6 +3,7 @@ import { db } from "../db";
 import { env } from "../env";
 import { getConfig } from "../settings";
 import { sendEmail, templates } from "../email";
+import { goalNudgeCopy } from "../notify-voice-core";
 import { goalState, noticeKey, nudgeDue, weekStamp } from "./core";
 import { notify, sweepAccountHealth } from "./notices";
 
@@ -59,11 +60,13 @@ export async function sendGoalNudges(now = new Date()) {
     const claimed = await db.user.updateMany({ where: { id: u.id, OR: [{ nudgeAt: null }, { nudgeAt: u.nudgeAt }] }, data: { nudgeAt: now } });
     if (!claimed.count) continue;
     const left = g.goal - g.done;
+    // R1550: the same warm voice as the greetings, with only this creator's own numbers in it.
+    const copy = goalNudgeCopy(u.name.trim().split(/\s+/)[0] ?? "", g, `${u.id}:${weekStamp(now, u.timezone)}`);
     await notify(u.id, {
       kind: "goal_nudge",
       tone: "info",
-      title: `${left} more post${left === 1 ? "" : "s"} to hit your goal`,
-      body: `${g.done} of ${g.goal} out this week. The weekend is still yours.`,
+      title: copy.title,
+      body: copy.body,
       href: "/create",
       action: "Create a post",
       key: noticeKey.nudge(u.id, weekStamp(now, u.timezone)),

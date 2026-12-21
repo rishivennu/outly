@@ -415,7 +415,7 @@ export async function classifyMessage(ownerId: string, text: string, platform: P
 export type ReplyContext = { facts: KnowledgeFact[]; avoid: string[]; tone: string | null; voice: string };
 
 export async function replyContext(ownerId: string): Promise<ReplyContext> {
-  const [facts, brand, voice] = await Promise.all([loadFacts(ownerId), getBrandProfile(ownerId).catch(() => null), voiceFor(ownerId)]);
+  const [facts, brand, voice] = await Promise.all([loadFacts(ownerId), getBrandProfile(ownerId).catch(() => null), voiceFor(ownerId, { kind: "reply" })]);
   return { facts, avoid: brand?.avoid ?? [], tone: brand?.tone ?? null, voice };
 }
 
