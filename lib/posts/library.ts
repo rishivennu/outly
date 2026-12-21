@@ -3,6 +3,8 @@ import { db } from "../db";
 import { postFilter } from "../profiles";
 import { postView, type PostView } from "../services";
 import type { SessionUser } from "../auth";
+import type { Platform } from "../domain";
+import { LIBRARY_SORTS, type LibraryBatch, type LibrarySort } from "../../components/content/content-view";
 
 /**
  * Content library pages (1091). The page used to load 200 posts with every review, sign 400+ media URLs
@@ -52,29 +54,53 @@ const statusWhere = (s?: LibraryStatus | null) =>
 const ci = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? { mode: "insensitive" as const } : {};
 /** 1148: the library's search box, when not every post is loaded yet: title, caption, hook, file name or tags. */
 export const LIBRARY_Q_MAX = 100;
-const searchWhere = (q?: string | null) => {
+/** R1558: shared with the Calendar's search (lib/calendar/load.ts); also finds a batch by its name. */
+export const searchWhere = (q?: string | null) => {
   const s = q?.trim().slice(0, LIBRARY_Q_MAX);
   if (!s) return [];
   const c = { contains: s, ...ci };
-  return [{ OR: [{ title: c }, { hook: c }, { story: c }, { media: { originalFilename: c } }, { targets: { some: { OR: [{ title: c }, { caption: c }, { description: c }, { hashtags: c }] } } }] }];
+  return [{ OR: [{ title: c }, { hook: c }, { story: c }, { batchName: c }, { media: { originalFilename: c } }, { targets: { some: { OR: [{ title: c }, { caption: c }, { description: c }, { hashtags: c }] } } }] }];
 };
 
 /** `filter` is postFilter(user).where (the active profile); the page and API compute it, tests pass {}. */
 type Filter = Awaited<ReturnType<typeof postFilter>>["where"];
 const filterFor = async (user: U, filter?: Filter) => filter ?? (await postFilter(user)).where;
 
-export async function libraryPage(user: U, cursor: string | null = null, take = LIBRARY_PAGE, filter?: Filter, status?: LibraryStatus | null, q?: string | null): Promise<LibraryPage> {
+export { LIBRARY_SORTS };
+export type { LibrarySort };
+/** R1558: the toolbar's sort and filters. Every sort ends on the id, so a cursor never skips or repeats a post. */
+export type LibraryQuery = { sort?: LibrarySort | null; platform?: Platform | null; batch?: string | null };
+const last = (sort: "asc" | "desc") => ({ sort, nulls: "last" as const });
+export function orderFor(sort?: LibrarySort | null) {
+  switch (sort) {
+    case "created":
+      return [{ createdAt: "desc" as const }, { id: "desc" as const }];
+    case "oldest":
+      return [{ createdAt: "asc" as const }, { id: "asc" as const }];
+    case "upcoming":
+      return [{ scheduledAt: last("asc") }, { id: "asc" as const }];
+    case "published":
+      return [{ publishedAt: last("desc") }, { id: "desc" as const }];
+    case "title":
+      return [{ title: last("asc") }, { id: "asc" as const }];
+    default:
+      return [{ updatedAt: "desc" as const }, { id: "desc" as const }];
+  }
+}
+const narrowWhere = (o: LibraryQuery) => [...(o.platform ? [{ targets: { some: { platform: o.platform } } }] : []), ...(o.batch ? [{ batchId: o.batch }] : [])];
+
+export async function libraryPage(user: U, cursor: string | null = null, take = LIBRARY_PAGE, filter?: Filter, status?: LibraryStatus | null, q?: string | null, more: LibraryQuery = {}): Promise<LibraryPage> {
   const n = Math.max(1, Math.min(LIBRARY_PAGE, Math.floor(take) || LIBRARY_PAGE));
   // A tab pages through its own posts, so "Scheduled" never shows an empty grid while the count says 5.
   // The tab and the search go under AND: the profile filter owns the top-level `targets` key (R1219).
-  const where = { ...(await filterFor(user, filter)), userId: user.id, AND: [statusWhere(status), ...searchWhere(q)] };
+  const where = { ...(await filterFor(user, filter)), userId: user.id, AND: [statusWhere(status), ...searchWhere(q)].concat(narrowWhere(more) as never[]) };
   // A cursor from another workspace (or a deleted post) simply restarts nothing: it must belong to this user.
   const from = cursor ? await db.post.findFirst({ where: { id: cursor, userId: user.id }, select: { id: true } }) : null;
   if (cursor && !from) return { posts: [], views: {}, nextCursor: null };
   const rows = await db.post.findMany({
     where,
     include: { targets: true, media: true, reviews: { orderBy: { createdAt: "desc" } } },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    orderBy: orderFor(more.sort),
     take: n + 1,
     ...(from ? { cursor: { id: from.id }, skip: 1 } : {}),
   });
@@ -89,6 +115,21 @@ export async function libraryPage(user: U, cursor: string | null = null, take = 
     }
   }
   return { posts: await Promise.all(page.map(postView)), views, nextCursor: rows.length > n ? page[page.length - 1].id : null };
+}
+
+/** R1558: the Batch filter's list: every batch with an active post in this view, newest booking first. */
+export async function libraryBatches(user: U, filter?: Filter, take = 50): Promise<LibraryBatch[]> {
+  const where = { ...(await filterFor(user, filter)), userId: user.id, batchId: { not: null }, AND: [ACTIVE_WHERE] };
+  const groups = await db.post.groupBy({ by: ["batchId", "batchName"], where, _count: { _all: true }, _max: { createdAt: true }, orderBy: { _max: { createdAt: "desc" } }, take: take * 2 });
+  const seen = new Map<string, LibraryBatch>();
+  for (const g of groups) {
+    if (!g.batchId) continue;
+    const had = seen.get(g.batchId);
+    // One batch, renamed between bookings: one entry, under its newest name, counting every post.
+    if (had) had.posts += g._count._all;
+    else seen.set(g.batchId, { id: g.batchId, name: g.batchName, posts: g._count._all, at: (g._max.createdAt ?? new Date(0)).toISOString() });
+  }
+  return [...seen.values()].slice(0, take);
 }
 
 export async function libraryCounts(user: U, filter?: Filter): Promise<LibraryCounts> {

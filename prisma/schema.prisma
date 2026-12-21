@@ -396,6 +396,10 @@ model Post {
   /// R1219: lifecycle, kept apart from `status` (what publishing did). Set = the creator took the post out of the
   /// active views (Content, Calendar, Home); it stays live on the platforms and keeps its numbers. Null = active.
   archivedAt  DateTime?
+  /// R1558: the batch this post was booked in (Create > Batch): one id per booking, and the name Calendar and Content show.
+  /// Null for a post made on its own. Never used to publish; only to find, filter and manage a batch together.
+  batchId     String?
+  batchName   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -417,6 +421,7 @@ model Post {
   // 1091: the Content library lists newest edit first, page by page.
   @@index([userId, updatedAt])
   @@index([userId, archivedAt])
+  @@index([userId, batchId])
   @@unique([userId, clientKey])
 }
 

@@ -7,10 +7,10 @@ import { DOC_MIME, isPdfMime } from "../formats";
 import { featureOn } from "../release3";
 import { checkPerkOn, entitlements } from "../billing/entitlements";
 import { hasPerk } from "../billing/plan-rules";
-import type { Scope } from "../profiles-core";
+import { postAccountWhere, type Scope } from "../profiles-core";
 import { listWorkspaces } from "../workspaces";
 import { baseScopeOf, visibleWorkspaces } from "../workspaces-core";
-import { fileVisible, libraryScope, MEDIA_PAGE, MEDIA_Q_MAX, type LibraryFile, type LibraryView, type MediaKind } from "./library-core";
+import { fileVisible, libraryScope, MEDIA_PAGE, MEDIA_Q_MAX, USED_BY_MAX, type LibraryFile, type LibraryView, type MediaKind } from "./library-core";
 
 /**
  * R1373: the server side of the media library (rules in ./library-core.ts). Every read is by the studio owner's id
@@ -67,6 +67,14 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
     },
   });
   const page = rows.slice(0, MEDIA_PAGE);
+  // R1558: name the posts holding each file, but only ones this person may see (a member limited to some accounts
+  // never learns another account's post titles); the count above stays the true total.
+  const usedIds = [...new Set(page.flatMap((m) => [...m.posts.map((p) => p.id), ...m.postItems.map((i) => i.postId)]))];
+  const usedPosts = usedIds.length
+    ? await db.post.findMany({ where: { id: { in: usedIds }, userId: user.id, ...postAccountWhere(null, user.scope) }, select: { id: true, title: true, hook: true, status: true, updatedAt: true }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }] })
+    : [];
+  const usedOrder = new Map(usedPosts.map((p, i) => [p.id, i] as const));
+  const usedView = new Map(usedPosts.map((p) => [p.id, { id: p.id, title: (p.title || p.hook || "Untitled").split("\n")[0]!.trim().slice(0, 90) || "Untitled", status: p.status }] as const));
   const names = new Map<string, string>();
   if (a.shared) {
     const ids = [...new Set(page.map((m) => m.uploadedById).filter((x): x is string => !!x))];
@@ -94,6 +102,11 @@ export async function mediaLibrary(user: LibraryUser, opts: { q?: string | null;
         // A key this person can't name (a workspace since removed, or one they are not in) reads as shared.
         workspace: m.workspaceKey && known.has(m.workspaceKey) ? m.workspaceKey : null,
         uses: new Set([...m.posts.map((p) => p.id), ...m.postItems.map((i) => i.postId)]).size,
+        usedBy: [...new Set([...m.posts.map((p) => p.id), ...m.postItems.map((i) => i.postId)])]
+          .filter((id) => usedView.has(id))
+          .sort((x, y) => usedOrder.get(x)! - usedOrder.get(y)!)
+          .slice(0, USED_BY_MAX)
+          .map((id) => usedView.get(id)!),
       };
     }),
   );

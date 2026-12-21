@@ -249,7 +249,7 @@ describe("the bulk page", () => {
   test("the planner books once, with a key, pinned accounts, and only says nothing was booked on a refusal", () => {
     const src = read("components/create/BulkPostsPlanner.tsx");
     expect(src).toContain("if (inFlight.current) return;");
-    expect(src).toContain('const payload = { format: kind, platforms, accountIds: sendIds, items };');
+    expect(src).toContain('const payload = { format: kind, platforms, accountIds: sendIds, items, batch };');
     expect(src).toContain('headers: { "idempotency-key": idem.key }');
     expect(src).toContain('if (bookingFailure(e) === "refused") setBookError((e as ApiError).message);');
     expect(src).toContain("else setUnsure(");

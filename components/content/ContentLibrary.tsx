@@ -3,20 +3,27 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { ListChecks, Loader2, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { Archive, CalendarX2, ListChecks, Loader2, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Icon3D, type IconName } from "@/components/brand/Icon3D";
-import { Thumb } from "@/components/shared/Thumb";
+import { RecoveringThumb } from "@/components/content/RecoveringThumb";
 import { DocTile, TextTile, postText } from "@/components/shared/TextTile";
 import { CardWall } from "@/components/shared/CardWall";
-import { StatusBadge } from "@/components/shared/StatusBadge";
-import { PlatformOrb } from "@/components/shared/PlatformIcon";
-import { fmt, useUser } from "@/components/shell/UserContext";
+import { useUser, useUserKey } from "@/components/shell/UserContext";
+import { ContentCard } from "@/components/content/ContentCard";
+import { ContentTable } from "@/components/content/ContentTable";
+import { ContentToolbar, FilterPills } from "@/components/content/ContentToolbar";
+import {
+  batchLabel, bulkConfirmCopy, bulkPlan, bulkResultLine, cardTitle, CARD_MIN, COMPACT_VIEW_MIN, DEFAULT_PREFS, defaultSort, fitsTall, prefsKey, readPrefs, runPool, sortPosts,
+  type BulkAction, type LibraryBatch, type LibrarySort, type ViewPrefs,
+} from "@/components/content/content-view";
+import { onPostsChanged } from "@/lib/client/posts-changed";
+import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { ContentHeader } from "@/components/content/ContentTabs";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { ReelAnalytics } from "@/components/content/ReelAnalytics";
 import { DeviceDrafts } from "@/components/create/DeviceDrafts";
-import { cn, compact, formatDuration } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
@@ -83,13 +90,40 @@ export function ContentLibrary({
   views: initialViews,
   counts: serverCounts,
   nextCursor: firstCursor = null,
+  batches: firstBatches = [],
 }: {
   initial: PostView[];
   views: Record<string, number>;
   counts?: LibraryCounts;
   nextCursor?: string | null;
+  batches?: LibraryBatch[];
 }) {
   const { timezone: tz } = useUser();
+  // R1558: Gallery, List or Compact, and the Gallery's density, kept on this device for this person.
+  const who = useUserKey();
+  const [prefs, setPrefs] = useState<ViewPrefs>(DEFAULT_PREFS);
+  const prefsRead = useRef(false);
+  useEffect(() => {
+    if (!who) return;
+    try {
+      setPrefs(readPrefs(localStorage.getItem(prefsKey(who))));
+    } catch {
+      /* storage blocked: the defaults */
+    }
+    prefsRead.current = true;
+  }, [who]);
+  const pickPrefs = (next: Partial<ViewPrefs>) => {
+    setPrefs((cur) => {
+      const v = { ...cur, ...next };
+      try {
+        if (who && prefsRead.current) localStorage.setItem(prefsKey(who), JSON.stringify(v));
+      } catch {
+        /* storage blocked or full */
+      }
+      return v;
+    });
+  };
+  const [batches, setBatches] = useState(firstBatches);
   const [posts, setPosts] = useState(initial);
   const [views, setViews] = useState(initialViews);
   // One cursor per tab: "All" pages through everything, another tab through its own posts only.
@@ -120,6 +154,12 @@ export function ContentLibrary({
     setViews((v) => ({ ...v, ...initialViews }));
   }, [initial, initialViews]);
   const [open, setOpen] = useState<PostView | null>(null);
+  // R1558: the card's quick-edit button opens the sheet on its edit view (drafts and scheduled posts).
+  const [editFirst, setEditFirst] = useState(false);
+  const quickEdit = (p: PostView) => {
+    setEditFirst(p.status === "draft" || p.status === "scheduled");
+    setOpen(p);
+  };
   // 1088: a post that is live somewhere opens its analytics first; "Details and actions" leads on to the sheet.
   // R1488: Details & Actions stacks over Post Performance (which stays open, numbers kept) and gets its account names.
   const [stats, setStats] = useState<PostView | null>(null);
@@ -153,7 +193,14 @@ export function ContentLibrary({
     const list = [...base];
     return Object.fromEntries(FILTERS.map((f) => [f.id, Math.max(local[f.id], serverCounts[f.id] - countIn(list, f.id) + local[f.id])])) as Record<F, number>;
   }, [posts, serverCounts]);
-  const shown = posts.filter((p) => match(p, filter));
+  // R1558: sort, platform and batch. A sort nobody picked follows the tab: Scheduled by publish time, Published newest first.
+  const [sortPick, setSortPick] = useState<LibrarySort | null>(null);
+  const sort = sortPick ?? defaultSort(filter);
+  const [platform, setPlatform] = useState<Platform | null>(null);
+  const [batch, setBatch] = useState<string | null>(null);
+  const narrowed = (p: PostView) => (!platform || p.targets.some((t) => t.platform === platform)) && (!batch || p.batchId === batch);
+  const serverOrder = sort !== "updated" || !!platform || !!batch;
+  const shown = posts.filter((p) => match(p, filter) && narrowed(p));
   // What "Show more" would fetch on this tab: a cursor, "start" (first page of the tab), or null (all here).
   const nextFor = (f: F): string | null => {
     if (cursors.all === null) return null;
@@ -186,10 +233,11 @@ export function ContentLibrary({
     }
   };
   // Opening a tab whose posts are not loaded yet fetches its first page instead of showing "nothing here".
+  // R1558: a sorted or filtered view asks the server instead (below), so the tab's plain first page waits until it is needed.
   useEffect(() => {
-    if (filter !== "all" && nextFor(filter) === "start") void loadMore(filter);
+    if (filter !== "all" && !serverOrder && nextFor(filter) === "start") void loadMore(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter]);
+  }, [filter, serverOrder]);
   const toast = useToast();
   const later = useUndoDelete();
 
@@ -204,12 +252,22 @@ export function ContentLibrary({
   const allLoaded = cursors.all === null;
   type Found = { key: string; posts: PostView[]; next: string | null; loading: boolean; err: string | null };
   const [found, setFound] = useState<Found | null>(null);
-  const searchKey = `${filter}|${q}`;
+  // R1558: the server answers a search, a sort other than the default, or a platform or batch filter, while the library is not all here.
+  const remoteOn = (!!q || serverOrder) && !allLoaded;
+  const searchKey = `${filter}|${q}|${sort}|${platform ?? ""}|${batch ?? ""}`;
+  const viewParams = () => {
+    const p = new URLSearchParams({ library: "1" });
+    if (q) p.set("q", q);
+    if (filter !== "all") p.set("status", filter);
+    if (sort !== "updated") p.set("sort", sort);
+    if (platform) p.set("platform", platform);
+    if (batch) p.set("batch", batch);
+    return p;
+  };
   const searchPage = async (key: string, cursor: string | null) => {
     setFound((f) => (f && f.key === key ? { ...f, loading: true, err: null } : { key, posts: [], next: null, loading: true, err: null }));
     try {
-      const p = new URLSearchParams({ library: "1", q });
-      if (filter !== "all") p.set("status", filter);
+      const p = viewParams();
       if (cursor) p.set("cursor", cursor);
       const r = await api<LibraryPage>(`/api/posts?${p}`);
       setViews((v) => ({ ...v, ...r.views }));
@@ -224,13 +282,16 @@ export function ContentLibrary({
     }
   };
   useEffect(() => {
-    if (!q || allLoaded) return setFound(null);
+    if (!remoteOn) return setFound(null);
     void searchPage(searchKey, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchKey, allLoaded]);
-  const remote = q && !allLoaded && found?.key === searchKey ? found : null;
+  const remote = remoteOn && found?.key === searchKey ? found : null;
   // Local matches show at once; the server's answer replaces them when it lands.
-  const list = !q ? shown : remote && (remote.posts.length || !remote.loading) ? remote.posts.filter((p) => match(p, filter)) : shown.filter((p) => matchesQuery(p, q));
+  const searched = (p: PostView) => matchesQuery(p, q) || (!!p.batchName && p.batchName.toLowerCase().includes(q.toLowerCase()));
+  const local = sortPosts(q ? shown.filter(searched) : shown, sort);
+  const list = !remoteOn ? local : remote && (remote.posts.length || !remote.loading) ? remote.posts.filter((p) => match(p, filter) && narrowed(p)) : local;
+  const narrowing = !!platform || !!batch;
   const clearSearch = () => {
     snapGrid();
     setQuery("");
@@ -272,7 +333,7 @@ export function ContentLibrary({
     setSelecting(false);
     anchor.current = null;
   };
-  useEffect(clearSelection, [filter]);
+  useEffect(clearSelection, [filter, platform, batch]);
   const visibleIds = list.map((p) => p.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
@@ -280,16 +341,20 @@ export function ContentLibrary({
   // once; the request waits for the Undo toast. Studio only: anything live on a platform stays up there.
   const [del, setDel] = useState<PostView[] | null>(null);
   const failedPosts = posts.filter(isFailedPost);
+  // R1558: posts waiting on the Undo toast; a background refresh must not bring them back meanwhile.
+  const pendingGone = useRef(new Set<string>());
   const deleteLater = (ps: PostView[]) => {
     if (!ps.length) return;
     const ids = ps.map((p) => p.id);
     const gone = new Set(ids);
+    for (const id of ids) pendingGone.current.add(id);
     const at = new Map(ps.map((p) => [p.id, posts.findIndex((x) => x.id === p.id)] as const));
     const inFound = new Map(ps.map((p) => [p.id, found?.posts.findIndex((x) => x.id === p.id) ?? -1] as const));
     setPosts((xs) => xs.filter((x) => !gone.has(x.id)));
     setFound((f) => (f ? { ...f, posts: f.posts.filter((x) => !gone.has(x.id)) } : f));
     setSelected((s) => new Set([...s].filter((id) => !gone.has(id))));
     const restore = (back: PostView[]) => {
+      for (const p of back) pendingGone.current.delete(p.id);
       setPosts((xs) => back.reduce((acc, p) => reinsert(acc, p, at.get(p.id) ?? 0), xs));
       setFound((f) => (f ? { ...f, posts: back.reduce((acc, p) => ((inFound.get(p.id) ?? -1) >= 0 ? reinsert(acc, p, inFound.get(p.id)!) : acc), f.posts) } : f));
     };
@@ -298,6 +363,7 @@ export function ContentLibrary({
       {
         commit: async () => {
           const r = await api<{ done: string[]; failed: { id: string; error: string }[] }>("/api/posts/bulk", { method: "DELETE", json: { ids } });
+          for (const id of r.done) pendingGone.current.delete(id);
           if (!r.failed.length) return;
           const back = ps.filter((p) => r.failed.some((f) => f.id === p.id));
           restore(back);
@@ -337,15 +403,133 @@ export function ContentLibrary({
       setSyncing(false);
     }
   };
+  /*
+   * R1558: changes made elsewhere (the Calendar, the post sheet, another tab) refresh what is on screen: the first page of
+   * this view comes again and is merged in, so the posts loaded further down, the scroll and the filters all stay.
+   * Leading and trailing like the Calendar: the first change shows within half a second, a burst costs one call per 5 s.
+   */
+  const freshAt = useRef(0);
+  const stale = useRef(false);
+  const mountedAt = useRef(Date.now());
+  const refresh = useRef<() => Promise<void>>(async () => {});
+  refresh.current = async () => {
+    freshAt.current = Date.now();
+    stale.current = false;
+    const key = searchKey;
+    const p = remoteOn ? viewParams() : new URLSearchParams({ library: "1", ...(filter !== "all" && !serverOrder ? { status: filter } : {}) });
+    const [r, b] = await Promise.all([api<LibraryPage>(`/api/posts?${p}`).catch(() => null), api<{ batches: LibraryBatch[] }>("/api/posts?batches=1").catch(() => null)]);
+    if (b) setBatches(b.batches);
+    if (!r) return;
+    const fresh = r.posts.filter((x) => !pendingGone.current.has(x.id));
+    // A post that was already there when the page was drawn is in the server's counts; a new one is not.
+    for (const x of fresh) if (!baseline.current.has(x.id) && Date.parse(x.createdAt) < mountedAt.current) baseline.current.set(x.id, x);
+    const by = new Map(fresh.map((x) => [x.id, x] as const));
+    setViews((v) => ({ ...v, ...r.views }));
+    if (remoteOn) {
+      setPosts((ps) => ps.map((x) => by.get(x.id) ?? x));
+      setFound((f) => (f && f.key === key ? { ...f, posts: [...fresh, ...f.posts.filter((x) => !by.has(x.id))] } : f));
+    } else {
+      setPosts((ps) => mergeFresh(fresh, ps));
+    }
+  };
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(t);
+      const wait = Math.max(400, freshAt.current + 5_000 - Date.now());
+      t = setTimeout(() => (document.visibilityState === "visible" ? void refresh.current() : (stale.current = true)), wait);
+    };
+    const off = onPostsChanged((c) => {
+      if (c.removed) {
+        const id = c.removed;
+        setPosts((ps) => ps.filter((x) => x.id !== id));
+        setFound((f) => (f ? { ...f, posts: f.posts.filter((x) => x.id !== id) } : f));
+      }
+      soon();
+    });
+    const back = () => document.visibilityState === "visible" && stale.current && soon();
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      off();
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
+
+  // R1558: bulk Move to drafts and Archive on the selection. Each post is checked first; the rest go 3 at a time.
+  type BulkRun = { action: BulkAction; go: PostView[]; skipped: PostView[] };
+  const [bulk, setBulk] = useState<BulkRun | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{ line: string; failed: { id: string; title: string; error: string }[] } | null>(null);
+  const selectedPosts = () => [...posts, ...(found?.posts ?? [])].filter((p, i, a) => selected.has(p.id) && a.findIndex((x) => x.id === p.id) === i);
+  const startBulk = (action: BulkAction) => {
+    const plan = bulkPlan(selectedPosts(), action);
+    if (!plan.go.length) {
+      setBulkResult({ line: `${bulkResultLine(action, 0, 0, plan.skipped.length)} ${action === "drafts" ? "Only scheduled posts can move to drafts." : "Scheduled, sending and archived posts can't be archived."}`, failed: [] });
+      return;
+    }
+    setBulk({ action, ...plan });
+  };
+  const runBulk = async () => {
+    const b = bulk;
+    if (!b || bulkBusy) return;
+    setBulkBusy(true);
+    const answers = await runPool(b.go, 3, (p) =>
+      b.action === "drafts" ? api<{ post: PostView }>(`/api/posts/${p.id}/cancel`, { method: "POST" }) : api<{ post: PostView }>(`/api/posts/${p.id}/archive`, { method: "POST", json: { archived: true } }),
+    );
+    const by = new Map<string, PostView>();
+    const failed: { id: string; title: string; error: string }[] = [];
+    answers.forEach((a, i) => {
+      const p = b.go[i];
+      if (a.ok) by.set(p.id, a.value.post);
+      else failed.push({ id: p.id, title: cardTitle(p), error: a.error instanceof ApiError && a.error.status !== 0 ? a.error.message : "No answer. Check your connection and try again." });
+    });
+    setPosts((ps) => ps.map((x) => by.get(x.id) ?? x));
+    setFound((f) => (f ? { ...f, posts: f.posts.map((x) => by.get(x.id) ?? x) } : f));
+    setBulkResult({ line: bulkResultLine(b.action, by.size, failed.length, b.skipped.length), failed });
+    setBulkBusy(false);
+    setBulk(null);
+    clearSelection();
+  };
+  const bulkCopy = bulk ? bulkConfirmCopy(bulk.action, bulk.go.length, bulk.skipped.length) : null;
+
   useEffect(() => {
     if (!picking) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !open && !stats && !del && clearSelection();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !open && !stats && !del && !bulk && clearSelection();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picking, open, stats, del]);
+  }, [picking, open, stats, del, bulk]);
+
+  const quickOpen = (p: PostView) => {
+    setEditFirst(false);
+    setOpen(p);
+  };
+  const badgeOf = (p: PostView) => (LIFECYCLE_TABS.includes(cycle(p)) || cycle(p) === "unavailable" ? cycle(p) : p.status);
+  /** The picture for a card ("card") or a List row ("row"). Landscape and square media is shown whole, never cropped. */
+  const postMedia = (p: PostView, at: "card" | "row") =>
+    p.format === "text" ? (
+      <TextTile text={postText(p)} className={at === "card" ? "absolute inset-x-0 bottom-0 top-[3.6rem]" : "absolute inset-0"} />
+    ) : p.format === "document" ? (
+      // R1445: a PDF has no picture and is not a video: a page icon stands in for the thumbnail.
+      <DocTile className="absolute inset-0" />
+    ) : (
+      <RecoveringThumb media={p.media} src={p.coverUrl} video={at === "card" && p.media && p.media?.kind !== "image" ? p.media?.url : null} contain={!fitsTall(p.media)} />
+    );
+  // The platforms offered: every one this library posts to, and the one picked even when nothing loaded uses it.
+  const platformsHere = PLATFORMS.filter((x) => x === platform || posts.some((p) => p.targets.some((t) => t.platform === x)));
+  const clearFilters = () => {
+    snapGrid();
+    setPlatform(null);
+    setBatch(null);
+  };
+  const pickedBatch = batch ? batches.find((b) => b.id === batch) : null;
+  const pills = [
+    ...(platform ? [{ key: "platform", label: PLATFORM_META[platform].name, remove: () => (snapGrid(), setPlatform(null)) }] : []),
+    ...(batch ? [{ key: "batch", label: pickedBatch ? batchLabel(pickedBatch) : "One batch", remove: () => (snapGrid(), setBatch(null)) }] : []),
+  ];
 
   return (
-    <div className="page-frame pb-16 pt-8 lg:pt-14">
+    <div className="page-frame frame-wide pb-16 pt-8 lg:pt-14">
       {/* R1497: Posts, Media Library and Content Vault as tabs under the heading (they were two small links down here).
           R1504: the collage and Make something new sit beside the heading on a desktop (a small wall, not a 330px
           one in the middle of the page); below that width the button sits by the count, and the wall is left out. */}
@@ -396,7 +580,9 @@ export function ContentLibrary({
         ))}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      {/* R1558: search, sort, filters and view stay in reach while the grid scrolls (from a laptop up; a phone keeps its top bar). */}
+      <div data-content-tools className="z-20 -mx-2 mt-3 grid gap-2 rounded-[22px] px-2 py-2 lg:sticky lg:top-[var(--dtop-h,0px)] lg:bg-background/85 lg:backdrop-blur">
+      <div className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-0 flex-1 basis-60">
           <span className="sr-only">Search your content</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -427,9 +613,44 @@ export function ContentLibrary({
           </Button>
         )}
       </div>
+      <ContentToolbar
+        sort={sort}
+        onSort={(s) => (snapGrid(), setSortPick(s))}
+        platform={platform}
+        platforms={platformsHere}
+        onPlatform={(v) => (snapGrid(), setPlatform(v))}
+        batch={batch}
+        batches={batches}
+        onBatch={(v) => (snapGrid(), setBatch(v))}
+        view={prefs.view}
+        onView={(view) => pickPrefs({ view })}
+        density={prefs.density}
+        onDensity={(density) => pickPrefs({ density })}
+      />
+      <FilterPills pills={pills} onClear={clearFilters} />
+      </div>
       <p className="sr-only" role="status">
-        {q ? (remote?.loading ? "Searching…" : `${list.length} ${list.length === 1 ? "result" : "results"} for ${q}`) : ""}
+        {q || narrowing ? (remote?.loading ? "Searching…" : `${list.length} ${list.length === 1 ? "result" : "results"}${q ? ` for ${q}` : ""}`) : ""}
       </p>
+      {bulkResult && (
+        <div role="status" className="glass mt-3 flex items-start gap-3 rounded-2xl px-4 py-3 text-sm">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{bulkResult.line}</p>
+            {bulkResult.failed.length > 0 && (
+              <ul className="mt-1 grid gap-0.5 text-[13px] text-muted-foreground">
+                {bulkResult.failed.map((f) => (
+                  <li key={f.id}>
+                    <span className="font-medium text-foreground">{f.title}</span>: {f.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <button type="button" onClick={() => setBulkResult(null)} aria-label="Dismiss" className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-[hsl(var(--ring))]">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {filter === "draft" && <DeviceDrafts className="mt-6" limit={8} heading="Also saved on this device" grid="sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />}
 
@@ -458,57 +679,70 @@ export function ContentLibrary({
             <X className="h-4 w-4" aria-hidden="true" /> Clear search
           </Button>
         </div>
+      ) : list.length === 0 && narrowing ? (
+        <div className="mt-16 flex flex-col items-center text-center">
+          <p className="text-2xl font-semibold tracking-tight">No posts match these filters.</p>
+          <p className="mt-2 text-muted-foreground">{filter === "all" ? "Try another platform or batch." : "Try another platform or batch, or look in All."}</p>
+          {remote?.err && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {remote.err}
+            </p>
+          )}
+          <Button variant="primary" className="mt-6" onClick={clearFilters}>
+            <X className="h-4 w-4" aria-hidden="true" /> Clear filters
+          </Button>
+        </div>
       ) : list.length === 0 ? (
         <Empty filter={filter} />
+      ) : prefs.view === "list" ? (
+        <ContentTable
+          list={list}
+          media={(p) => postMedia(p, "row")}
+          badge={badgeOf}
+          tz={tz}
+          views={views}
+          picking={picking}
+          selected={selected}
+          onToggle={toggle}
+          onOpen={(p, i, shift) => (picking ? toggle(i, shift) : hasLive(p) ? setStats(p) : quickOpen(p))}
+          onQuickEdit={quickEdit}
+          openLabel={(p) => (hasLive(p) ? "Open analytics" : "Open details")}
+        />
       ) : (
-        // R1504: as many columns as the space really holds (the rail or the dock leave different widths): cards at
-        // least 152px wide on a phone (two on most), 200px on a tablet (three), 220px on a desktop (four or five).
-        // auto-fill keeps every card the same size when a filter leaves only a few.
-        <ul ref={grid} data-content-grid className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))] sm:gap-4 lg:grid-cols-[repeat(auto-fill,minmax(13.75rem,1fr))]">
+        // R1504: as many columns as the space really holds; auto-fill keeps every card the same size when a filter leaves
+        // only a few. R1558: the narrowest card follows the density (about 260/210/160px from a tablet up), so a wide
+        // screen holds more columns; a phone always fits two.
+        <ul
+          ref={grid}
+          data-content-grid
+          data-density={prefs.view === "compact" ? "compact-view" : prefs.density}
+          style={{ ["--card-min" as string]: `${prefs.view === "compact" ? COMPACT_VIEW_MIN : CARD_MIN[prefs.density]}px` }}
+          className={cn("mt-5 grid gap-3 sm:grid-cols-[repeat(auto-fill,minmax(var(--card-min),1fr))] sm:gap-4", prefs.view === "compact" ? "grid-cols-[repeat(auto-fill,minmax(min(100%,6.5rem),1fr))]" : "grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))]")}
+        >
             {list.map((p, i) => (
               <motion.li key={p.id} data-flip-id={p.id} className="group/card relative" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: Math.min(i * 0.03, 0.3), duration: 0.3 } }}>
-                <button
-                  type="button"
-                  onClick={(e) => (picking ? toggle(i, e.shiftKey) : hasLive(p) ? setStats(p) : setOpen(p))}
-                  // While selecting, the checkbox is the control for keyboards and screen readers; a click on the card still picks it.
-                  tabIndex={picking ? -1 : undefined}
-                  className="group block w-full text-left"
-                  aria-label={`${p.title ?? "Untitled"}, ${p.status}. ${hasLive(p) ? "Open analytics" : "Open details"}`}
-                >
-                  <div className={cn("relative aspect-[9/16] overflow-hidden rounded-[24px] hairline transition", p.format === "text" && "bg-muted", "duration-300 group-hover:-translate-y-1 group-hover:shadow-[0_30px_60px_-30px_hsl(var(--energy-b)/0.6)]", selected.has(p.id) && "ring-2 ring-foreground ring-offset-2 ring-offset-background")}>
-                    {p.format === "text" ? (
-                      <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-[3.6rem]" />
-                    ) : p.format === "document" ? (
-                      // R1445: a PDF has no picture and is not a video: a page icon stands in for the thumbnail.
-                      <DocTile className="absolute inset-0" />
-                    ) : (
-                      <Thumb src={p.media?.thumbnailUrl ?? null} video={!p.media || p.media.kind === "image" ? null : p.media.url} alt="" className="absolute inset-0" />
-                    )}
-                    <div className={cn("absolute inset-0 bg-gradient-to-t", p.format === "text" ? "from-black/85 via-black/25 to-transparent" : "from-black/85 via-black/10 to-black/30")} />
-                    <StatusBadge status={LIFECYCLE_TABS.includes(cycle(p)) || cycle(p) === "unavailable" ? cycle(p) : p.status} className={cn("absolute left-3", picking ? "top-[3.6rem]" : "top-3")} />
-                    {p.media?.duration ? <span className={cn("tabular absolute right-3 rounded-full bg-black/50 px-2 py-0.5 text-xs text-white backdrop-blur", isFailedPost(p) ? "top-[3.6rem]" : "top-3")}>{formatDuration(p.media.duration)}</span> : null}
-                    <div className="absolute inset-x-0 bottom-0 p-3.5 text-white">
-                      <p className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.title ?? "Untitled idea"}</p>
-                      <div className="mt-2 flex items-center justify-between gap-2 text-xs text-white/80">
-                        <span className="flex -space-x-1.5">
-                          {p.targets.map((t) => (
-                            <PlatformOrb key={t.id} platform={t.platform} size={22} ring surface="dark" />
-                          ))}
-                        </span>
-                        <span className="truncate">
-                          {p.status === "published" && views[p.id] ? `${compact(views[p.id])} views` : p.status === "scheduled" && p.scheduledAt ? fmt(p.scheduledAt, tz, { weekday: "short", hour: "numeric", minute: "2-digit" }) : fmt(p.updatedAt, tz, { month: "short", day: "numeric" })}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </button>
+                <ContentCard
+                  p={p}
+                  media={postMedia(p, "card")}
+                  badge={badgeOf(p)}
+                  tz={tz}
+                  views={views[p.id]}
+                  density={prefs.density}
+                  dense={prefs.view === "compact"}
+                  picking={picking}
+                  selected={selected.has(p.id)}
+                  trash={isFailedPost(p) && !picking}
+                  openLabel={hasLive(p) ? "Open analytics" : "Open details"}
+                  onOpen={(e) => (picking ? toggle(i, e.shiftKey) : hasLive(p) ? setStats(p) : quickOpen(p))}
+                  onQuickEdit={() => quickEdit(p)}
+                />
                 {picking && (
                   <label className="absolute left-2 top-2 grid h-11 w-11 cursor-pointer place-items-center rounded-full bg-black/55 text-white backdrop-blur has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-white">
                     <input
                       type="checkbox"
                       checked={selected.has(p.id)}
                       onChange={(e: ChangeEvent<HTMLInputElement>) => toggle(i, !!(e.nativeEvent as MouseEvent).shiftKey)}
-                      aria-label={`Select ${p.title ?? "Untitled idea"}`}
+                      aria-label={`Select ${cardTitle(p)}`}
                       className="h-5 w-5 cursor-pointer accent-[hsl(var(--lime))]"
                     />
                   </label>
@@ -517,7 +751,7 @@ export function ContentLibrary({
                   <button
                     type="button"
                     onClick={() => deleteLater([p])}
-                    aria-label={`Delete ${p.title ?? "Untitled idea"} from Outlly`}
+                    aria-label={`Delete ${cardTitle(p)} from Outlly`}
                     className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-[hsl(0_72%_45%)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -528,7 +762,7 @@ export function ContentLibrary({
         </ul>
       )}
 
-      {q && remote?.next && list.length > 0 && (
+      {remoteOn && remote?.next && list.length > 0 && (
         <div className="mt-8 flex flex-col items-center gap-2">
           <Button variant="subtle" onClick={() => void searchPage(searchKey, remote.next)} disabled={remote.loading} className="min-h-[44px]">
             {remote.loading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
@@ -542,7 +776,7 @@ export function ContentLibrary({
         </div>
       )}
 
-      {!q && next && (shown.length > 0 || !loadingMore) && (
+      {!remoteOn && next && (shown.length > 0 || !loadingMore) && (
         <div className="mt-8 flex flex-col items-center gap-2">
           <Button variant="subtle" onClick={() => void loadMore()} disabled={loadingMore} className="min-h-[44px]">
             {loadingMore && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
@@ -570,7 +804,13 @@ export function ContentLibrary({
             <Button variant="ghost" className="min-h-[44px]" onClick={clearSelection}>
               Clear selection
             </Button>
-            <Button variant="danger" className="min-h-[44px]" onClick={() => setDel([...posts, ...(found?.posts ?? [])].filter((p, i, a) => selected.has(p.id) && a.findIndex((x) => x.id === p.id) === i))}>
+            <Button variant="subtle" className="min-h-[44px]" onClick={() => startBulk("drafts")}>
+              <CalendarX2 className="h-4 w-4" aria-hidden="true" /> Move to drafts
+            </Button>
+            <Button variant="subtle" className="min-h-[44px]" onClick={() => startBulk("archive")}>
+              <Archive className="h-4 w-4" aria-hidden="true" /> Archive
+            </Button>
+            <Button variant="danger" className="min-h-[44px]" onClick={() => setDel(selectedPosts())}>
               <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete {selected.size}
             </Button>
           </div>
@@ -578,6 +818,17 @@ export function ContentLibrary({
       )}
 
       <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} title={copy?.title ?? ""} body={copy?.body ?? ""} confirmLabel={copy?.confirm ?? "Delete"} onConfirm={confirmDelete} />
+      <ConfirmDialog
+        open={!!bulk}
+        onOpenChange={(o) => !o && !bulkBusy && setBulk(null)}
+        title={bulkCopy?.title ?? ""}
+        body={bulkCopy?.body ?? ""}
+        confirmLabel={bulkBusy ? "Working…" : (bulkCopy?.confirm ?? "Go ahead")}
+        cancelLabel="Cancel"
+        tone="primary"
+        busy={bulkBusy}
+        onConfirm={() => void runBulk()}
+      />
 
       <ReelAnalytics
         post={stats}
@@ -591,8 +842,10 @@ export function ContentLibrary({
       <PostSheet
         post={open}
         accounts={statsAccounts && open && statsAccounts.id === open.id ? statsAccounts.names : undefined}
+        initialView={editFirst ? "edit" : undefined}
         onClose={() => {
           setOpen(null);
+          setEditFirst(false);
           if (want) window.history.replaceState(null, "", filter === "all" ? "/content" : `/content?filter=${filter}`);
         }}
         onChange={(np) => {

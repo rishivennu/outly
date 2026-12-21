@@ -3,6 +3,7 @@ import { fmt } from "@/components/shell/UserContext";
 import { cn } from "@/lib/utils";
 import type { CalendarPost } from "@/lib/calendar/load";
 import { PostCard } from "./PostCard";
+import { Popover } from "./Popover";
 import type { CardHandlers } from "./DayView";
 
 const SHOWN = 3;
@@ -61,9 +62,32 @@ export function MonthView({ days, month, today, byDay, onPickDay, dropFor, dragI
                   <PostCard key={p.id} post={p} status={h.statusOf(p)} tz={h.tz} variant="chip" onOpen={h.onOpen} dragging={dragId === p.id} onDragStart={onDragStart} onDragEnd={onDragEnd} />
                 ))}
                 {items.length > SHOWN && (
-                  <button type="button" onClick={() => onPickDay(d)} className="min-h-11 rounded-xl px-1.5 text-left text-xs font-medium text-muted-foreground transition-colors duration-200 [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    {items.length - SHOWN} more
-                  </button>
+                  // R1558: the rest of the day in a small list, each one opens; the day itself is one more tap.
+                  <Popover
+                    label={`${name}, all posts`}
+                    panelClassName="w-[min(18rem,calc(100vw-2.5rem))]"
+                    trigger={(t) => (
+                      <button type="button" {...t} aria-label={`${items.length - SHOWN} more on ${name}`} className="min-h-11 w-full rounded-xl px-1.5 text-left text-xs font-medium text-muted-foreground transition-colors duration-200 [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        +{items.length - SHOWN} more
+                      </button>
+                    )}
+                  >
+                    {(close) => (
+                      <div className="grid gap-1">
+                        <p className="px-1.5 pb-1 text-xs font-semibold">{name}</p>
+                        <ul className="grid max-h-72 gap-1 overflow-y-auto">
+                          {items.map((p) => (
+                            <li key={p.id}>
+                              <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="chip" onOpen={(x) => (close(), h.onOpen(x))} />
+                            </li>
+                          ))}
+                        </ul>
+                        <button type="button" onClick={() => (close(), onPickDay(d))} className="mt-1 min-h-11 rounded-xl px-1.5 text-left text-sm font-medium underline-offset-4 [@media(hover:hover)]:hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          Open the day
+                        </button>
+                      </div>
+                    )}
+                  </Popover>
                 )}
               </div>
             </li>

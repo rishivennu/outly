@@ -6,7 +6,9 @@ import { env } from "../env";
 import { supportsThread } from "../thread-parts";
 import { COVER_AFTER_LIVE, derivePostStatus, FIRST_COMMENT_LIMIT, firstCommentIsReply, isCredentialPlatform, isPlatform, PLATFORM_META, platformLength, supportsCover, type Platform, type TargetStatus } from "../domain";
 import { storage } from "../storage";
-import { probe, thumbnail } from "../media/probe";
+import { makeServerThumbnail, markThumbFailed, probeStored } from "../media/thumb-server";
+import { thumbRetryDelay, wantsServerThumb } from "../media/thumb-core";
+import { ffmpegBusy } from "../media/ffmpeg-gate";
 import { isPracticeAccount, publisherForAccount } from "../social/registry";
 import { asPublisherError, notConfirmed, PublisherError, type MediaContext, type PublishContext, type RemoteState, type SimulationMode } from "../social/types";
 import { DOCUMENTS_OFF, featureOn } from "../release3";
@@ -107,8 +109,11 @@ async function videoProcess({ mediaId }: { mediaId: string }) {
   if (!m) return;
   await db.media.update({ where: { id: m.id }, data: { status: "processing" } });
   try {
-    const path = storage.localPath?.(m.storageKey);
-    const p = path ? await probe(path) : null;
+    // R1558: object storage has no local path, so the probe reads a short signed link (lib/media/thumb-server.ts). It is
+    // skipped when the browser already sent the numbers, or when ffmpeg is busy (a clip render would hold the file in
+    // "processing" for minutes).
+    const known = !!m.duration && !!m.width;
+    const p = known || ffmpegBusy() ? null : await probeStored(m.storageKey).catch((e) => (console.warn(`[VIDEO_PROCESS] ${m.id} probe failed: ${(e as Error)?.name ?? "error"}`), null));
     await db.media.update({
       where: { id: m.id },
       data: {
@@ -125,14 +130,29 @@ async function videoProcess({ mediaId }: { mediaId: string }) {
   }
 }
 
-async function videoThumbnail({ mediaId }: { mediaId: string }) {
-  const m = await db.media.findUnique({ where: { id: mediaId } });
-  if (!m || m.thumbnailKey) return;
-  const input = storage.localPath?.(m.storageKey);
-  if (!input) return;
-  const key = `thumbs/${m.userId}/${m.id}.jpg`;
-  const ok = await thumbnail(input, storage.localPath!(key), Math.min(1, (m.duration ?? 2) / 2)).catch(() => false);
-  if (ok) await db.media.update({ where: { id: m.id }, data: { thumbnailKey: key } });
+/** R1558: `attempt` counts retries; jobs queued before it existed carry none. */
+type ThumbJob = JobPayloads["VIDEO_THUMBNAIL"] & { attempt?: number };
+
+/**
+ * R1558: one frame of the video as its picture, on the local disk and on object storage alike. A failure waits and goes
+ * again (thumbRetryDelay, three retries), then is marked so the backfill leaves it; the browser can still recover it
+ * (components/shared/useThumbRecovery.ts). Nothing here throws into the creator's upload.
+ */
+async function videoThumbnail(data: ThumbJob) {
+  const attempt = Math.max(0, Math.floor(Number(data.attempt) || 0));
+  const m = await db.media.findUnique({ where: { id: data.mediaId } });
+  if (!m || !wantsServerThumb(m)) return;
+  const r = await makeServerThumbnail(m);
+  if (r.ok) return;
+  const wait = r.retry ? thumbRetryDelay(attempt) : null;
+  if (wait === null) {
+    console.warn(`[VIDEO_THUMBNAIL] ${m.id} gave up after ${attempt + 1} tries: ${r.why}`);
+    if (r.retry) await markThumbFailed(m.id);
+    return;
+  }
+  console.warn(`[VIDEO_THUMBNAIL] ${m.id} try ${attempt + 1} failed (${r.why}), again in ${Math.round(wait / 1000)} s`);
+  const next: ThumbJob = { mediaId: m.id, attempt: attempt + 1 };
+  await enqueue("VIDEO_THUMBNAIL", next, { delayMs: wait, jobId: `thumb-${m.id}-r${attempt + 1}` }).catch(() => {});
 }
 
 /** R1361: hands the clip to this process's render line (one ffmpeg at a time) and returns; the sweep re-queues lost work. */

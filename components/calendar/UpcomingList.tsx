@@ -44,7 +44,7 @@ export function UpcomingList({ posts, hasMore, loading, error, onMore, ...h }: C
           <ol className="space-y-2">
             {g.items.map((p) => (
               <li key={p.id}>
-                <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} />
+                <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} onBatch={h.onBatch} />
               </li>
             ))}
           </ol>

@@ -16,7 +16,7 @@ import { fileKey } from "./UploadCard";
 import { BulkKindTabs } from "./BulkKindTabs";
 import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
 import { supportsFormat } from "@/lib/formats";
-import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, bulkCopyIssues, splitTextPosts, titleFromFilename, titleFromText } from "@/lib/posts/bulk";
+import { BULK_ACCOUNTS_MAX, BULK_PHOTO_MAX as BULK_MAX, accountRounds, newBatchId, bulkCopyIssues, splitTextPosts, titleFromFilename, titleFromText } from "@/lib/posts/bulk";
 import { firstTooSoon, joinAnd } from "@/lib/posts/csv";
 import { bookingFailure, isBookingAnswer, keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { cn } from "@/lib/utils";
@@ -78,6 +78,8 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
   const [rows, setRows] = useState<Row[]>([]);
   const [hashtags, setHashtags] = useState("");
   const [paste, setPaste] = useState("");
+  // R1558: every post from this planner session shares one batch id, so the Calendar and Content can filter by it.
+  const [batchId] = useState(newBatchId);
   const pasted = useMemo(() => splitTextPosts(paste), [paste]);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -200,7 +202,9 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     setBusy(true);
     setBookError(null);
     const items = rows.map((x) => ({ ...(kind === "photo" ? { mediaId: x.media!.id } : {}), title: kind === "text" ? titleFromText(x.caption) : x.title, caption: x.caption, hashtags: tags || null, scheduledAt: x.at! }));
-    const payload = { format: kind, platforms, accountIds: sendIds, items };
+    const n = items.length;
+    const batch = { id: batchId, name: `Batch · ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${n} ${kind === "photo" ? "photo" : "text post"}${n === 1 ? "" : "s"}` };
+    const payload = { format: kind, platforms, accountIds: sendIds, items, batch };
     const idem = (lastKey.current = keyForPayload(lastKey.current, JSON.stringify(payload), newIdempotencyKey));
     try {
       const r = await api<unknown>("/api/posts/bulk", { method: "POST", json: payload, headers: { "idempotency-key": idem.key } });

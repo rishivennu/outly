@@ -191,10 +191,17 @@ export const bulkScheduleSchema = z
         }),
       )
       .min(1, "Add at least one post.")
-      .max(10, "Ten posts at a time, please."),
+      .max(30, "Thirty videos at a time, please."),
+    /** R1558: the batch these posts belong to: one id for every booking the planner makes for it, and its name. */
+    batch: z
+      .object({ id: z.string().regex(/^[A-Za-z0-9_-]{8,40}$/), name: z.string().trim().min(1).max(80) })
+      .optional()
+      .nullable(),
   })
   .superRefine((b, ctx) => {
     const format = b.format ?? "video";
+    // R1558: videos go 30 at a time; photos and text posts, written row by row, stay at ten.
+    if (format !== "video" && b.items.length > 10) ctx.addIssue({ code: "custom", path: ["items"], message: "Ten posts at a time, please." });
     const noun = BULK_NOUN[format];
     const label = noun[0].toUpperCase() + noun.slice(1);
     b.items.forEach((it, i) => {

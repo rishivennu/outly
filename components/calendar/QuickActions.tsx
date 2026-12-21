@@ -1,43 +1,63 @@
+"use client";
 import Link from "next/link";
-import { FileText, Layers, Plus, CalendarCheck } from "lucide-react";
+import { CalendarCheck, FileText, Layers, MoreHorizontal, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Popover } from "./Popover";
 
 /**
- * P2: the four things people open the calendar to start. Real routes only: /create opens on the upload, the batch
- * planner takes several videos at once, and Content opens straight on a tab with ?filter=.
+ * P2: the things people open the calendar to start. Real routes only: /create opens on the upload, the batch
+ * planner takes several videos at once, and Content opens straight on a tab with ?filter=. R1558: New post and
+ * Batch upload sit in the toolbar; Drafts and Scheduled (and, on a phone, all four) are under More.
  */
-const ACTIONS = [
+const MAIN = [
   { href: "/create", label: "New post", icon: Plus, lime: true },
-  { href: "/create/bulk", label: "Upload videos", short: "Upload", icon: Layers },
+  { href: "/create/bulk", label: "Batch upload", icon: Layers },
+] as const;
+const MORE = [
   { href: "/content?filter=draft", label: "Drafts", icon: FileText },
   { href: "/content?filter=scheduled", label: "Scheduled", icon: CalendarCheck },
 ] as const;
+const RING = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
 
 export function QuickActions({ className }: { className?: string }) {
   return (
-    /* R1531: in the Home Screen app, New post is the + in the bottom bar, so the other three share one row. */
-    <nav aria-label="Quick actions" className={cn("grid grid-cols-2 gap-2 sm:flex sm:flex-wrap pwa:flex pwa:flex-nowrap pwa:gap-1.5", className)}>
-      {ACTIONS.map(({ href, label, icon: I, ...a }) => (
+    <nav aria-label="Quick actions" className={cn("flex shrink-0 items-center gap-2", className)}>
+      {MAIN.map(({ href, label, icon: I, ...a }) => (
         <Link
           data-press=""
           key={href}
           href={href}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            "lime" in a ? "lime-bg font-semibold pwa:hidden [@media(hover:hover)]:hover:brightness-[1.06]" : "bg-secondary text-secondary-foreground hairline pwa:flex-1 pwa:gap-1.5 pwa:px-3 pwa:text-[13px] [@media(hover:hover)]:hover:bg-secondary/70",
+            "inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none max-sm:hidden",
+            RING,
+            "lime" in a ? "bg-[#B5FF00] font-semibold text-[#173A24] pwa:hidden [@media(hover:hover)]:hover:brightness-[1.06]" : "bg-secondary text-secondary-foreground hairline [@media(hover:hover)]:hover:bg-secondary/70",
           )}
         >
-          <I className="h-4 w-4" aria-hidden="true" />{" "}
-          {"short" in a ? (
-            <>
-              <span className="pwa:hidden">{label}</span>
-              <span className="hidden pwa:inline">{a.short}</span>
-            </>
-          ) : (
-            label
-          )}
+          <I className="h-4 w-4" aria-hidden="true" /> {label}
         </Link>
       ))}
+      <Popover
+        label="More actions"
+        align="end"
+        trigger={(t) => (
+          <button type="button" {...t} aria-label="More actions" className={cn("grid h-11 w-11 place-items-center rounded-full hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary", RING)}>
+            <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+          </button>
+        )}
+        panelClassName="w-56 p-1.5"
+      >
+        {(close) => (
+          <ul className="grid gap-0.5">
+            {[...MAIN.map((m) => ({ ...m, phone: true })), ...MORE.map((m) => ({ ...m, phone: false }))].map(({ href, label, icon: I, phone }) => (
+              <li key={href} className={cn(phone && "sm:hidden")}>
+                <Link href={href} onClick={() => close()} className={cn("flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm font-medium [@media(hover:hover)]:hover:bg-secondary", RING)}>
+                  <I className="h-4 w-4" aria-hidden="true" /> {label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Popover>
     </nav>
   );
 }

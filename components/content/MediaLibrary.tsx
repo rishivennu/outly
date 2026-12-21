@@ -7,8 +7,9 @@ import { useToast } from "@/components/shared/Toast";
 import { useUser } from "@/components/shell/UserContext";
 import { useFeatures } from "@/components/shell/Features";
 import { ContentHeader } from "@/components/content/ContentTabs";
+import { RecoveringThumb } from "@/components/content/RecoveringThumb";
 import { api, ApiError } from "@/lib/client/api";
-import { fileLine, MEDIA_KINDS, MEDIA_Q_MAX, useInPostHref, usesLine, type LibraryFile, type LibraryView, type MediaKind } from "@/lib/media/library-core";
+import { fileLine, MEDIA_KINDS, MEDIA_Q_MAX, postHref, useInPostHref, usedByMore, usesLine, type LibraryFile, type LibraryView, type MediaKind } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL: Record<MediaKind, string> = { all: "All", video: "Videos", image: "Photos", document: "Documents" };
@@ -131,7 +132,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
 
   if (blocked || !view)
     return (
-      <div className="page-frame pb-16 pt-8 lg:pt-14">
+      <div className="page-frame frame-wide pb-16 pt-8 lg:pt-14">
         <ContentHeader
           eyebrow="Media library"
           title="Not on this plan yet."
@@ -157,7 +158,7 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
   const canFile = view.shared && view.workspaces.length > 0;
 
   return (
-    <div className="page-frame pb-16 pt-8 lg:pt-14">
+    <div className="page-frame frame-wide pb-16 pt-8 lg:pt-14">
       {/* R1497: the Content tabs under the heading replace the back link. */}
       <ContentHeader
         eyebrow="Media library"
@@ -242,20 +243,21 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
           </div>
         </div>
       ) : (
-        <ul data-library-grid className={cn("mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5", loading && "opacity-60")}>
+        // R1558: as many columns as the width holds (two on a phone, more on a wide screen), every card the same size.
+        <ul data-library-grid className={cn("mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,9.5rem),1fr))] gap-3 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] sm:gap-4", loading && "opacity-60")}>
           {files.map((f) => {
             const Icon = f.kind === "image" ? ImageIcon : f.kind === "document" ? FileText : Film;
             const inUse = f.uses > 0;
             return (
               <li key={f.id} data-file={f.id} className="flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-card/70 hairline">
                 <div className="relative aspect-[4/5] bg-secondary/60">
-                  {f.thumbnailUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={f.thumbnailUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                  ) : (
+                  {f.kind === "document" ? (
                     <div className="grid h-full w-full place-items-center text-muted-foreground">
                       <Icon className="h-8 w-8" aria-hidden="true" />
                     </div>
+                  ) : (
+                    // R1558: a video with no thumbnail gets one read from the file, or says why not.
+                    <RecoveringThumb media={{ id: f.id, thumbnailUrl: f.thumbnailUrl, kind: f.kind }} contain={!!f.width && !!f.height && f.width / f.height >= 0.8} />
                   )}
                   <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-background/85 px-2.5 py-1 text-xs font-medium backdrop-blur">
                     <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {f.kind === "image" ? "Photo" : f.kind === "document" ? "Document" : "Video"}
@@ -294,13 +296,32 @@ export function MediaLibrary({ initial, blocked }: { initial: LibraryView | null
                         Use in a post<span className="sr-only">: {f.name}</span>
                       </Link>
                     </Button>
-                    {!inUse && (
-                      <button type="button" disabled={busy === f.id} onClick={() => setConfirm(confirm === f.id ? null : f.id)} aria-expanded={confirm === f.id} aria-label={`Move ${f.name} to Trash`} className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-60", FOCUS)}>
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
+                    {/* R1558: a file in use keeps its Trash button, which says which posts hold it instead of offering the move. */}
+                    <button type="button" disabled={busy === f.id} onClick={() => setConfirm(confirm === f.id ? null : f.id)} aria-expanded={confirm === f.id} aria-label={`Move ${f.name} to Trash`} className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-60", FOCUS)}>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
                   </div>
-                  {confirm === f.id && (
+                  {confirm === f.id && inUse && (
+                    <div role="alert" data-used-by className="mt-2 grid gap-2 text-[13px]">
+                      <span>This file can&apos;t go to Trash while {f.uses === 1 ? "a post uses it" : `${f.uses} posts use it`}. Delete those posts or give them another file first.</span>
+                      {f.usedBy.length > 0 && (
+                        <ul aria-label={`Posts using ${f.name}`} className="grid gap-1">
+                          {f.usedBy.map((u) => (
+                            <li key={u.id} className="min-w-0">
+                              <Link href={postHref(u.id)} className={cn("block truncate rounded font-medium text-foreground underline underline-offset-4", FOCUS)} title={u.title}>
+                                {u.title}
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {usedByMore(f) > 0 && <span className="text-muted-foreground">{f.usedBy.length ? `And ${usedByMore(f)} more.` : `${usedByMore(f)} of them ${usedByMore(f) === 1 ? "is" : "are"} outside the accounts you can see.`}</span>}
+                      <Button variant="ghost" size="sm" className="min-h-11 justify-self-start" onClick={() => setConfirm(null)}>
+                        Close
+                      </Button>
+                    </div>
+                  )}
+                  {confirm === f.id && !inUse && (
                     <div role="alert" className="mt-2 grid gap-2 text-[13px]">
                       <span>Move this file to Trash? It can be restored for 30 days.</span>
                       <div className="flex flex-wrap gap-2">

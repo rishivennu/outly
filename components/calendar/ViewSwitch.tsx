@@ -8,7 +8,7 @@ import { useGlass } from "@/components/glass/UiStyleProvider";
 import { GlassLensSlot } from "@/components/glass/lazy";
 
 /**
- * Day / Week / Month / Upcoming. A radio group: arrows move along it, the pill slides to the pick. R1501: with Liquid
+ * Day / Week / Month / Upcoming / Gallery (R1558). A radio group: arrows move along it, the pill slides to the pick. R1501: with Liquid
  * Glass on, a glass lens travels instead of the pill (the flat highlight under it is the lens's colour and shape).
  */
 export function ViewSwitch({ value, onChange, className }: { value: CalView; onChange: (v: CalView) => void; className?: string }) {
@@ -40,7 +40,7 @@ export function ViewSwitch({ value, onChange, className }: { value: CalView; onC
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(v)}
             className={cn(
-              "relative min-h-11 flex-1 rounded-full px-3 text-sm font-medium transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-none sm:px-4",
+              "relative min-h-11 flex-1 rounded-full px-1.5 text-[13px] font-medium sm:text-sm transition-colors duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:flex-none sm:px-3.5",
               on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
             )}
           >

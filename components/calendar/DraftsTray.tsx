@@ -21,7 +21,7 @@ export function DraftsTray({ posts, hasMore, loading, onMore, ...h }: CardHandle
       <ol className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {posts.map((p) => (
           <li key={p.id} className="min-w-0">
-            <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} />
+            <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} onBatch={h.onBatch} />
           </li>
         ))}
       </ol>

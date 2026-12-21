@@ -52,6 +52,8 @@ async function sweep(req: NextRequest) {
   await recordSweep("cron");
   // Abandoned or oversized browser-to-bucket uploads (1031g). Never let cleanup break the post sweep.
   const cleaned = plan.housekeeping ? await sweepDirectUploads().catch(() => 0) : 0;
+  // R1558: recent videos still without a picture get a server thumbnail job, two per housekeeping run (never fatal).
+  const thumbs = plan.housekeeping ? await import("@/lib/media/thumb-server").then((m) => m.backfillThumbnails(now)).catch((e) => (console.error("[sweep] thumbnails", e), null)) : null;
   // R1365 support chat photos: uploads never attached to a message are removed on the housekeeping slot (never fatal).
   if (plan.housekeeping) await import("@/lib/support/attachments").then((m) => m.sweepSupportPhotos({ limit: 50 })).catch((e) => console.error("[sweep] support photos", e));
   // Files from deleted accounts (1053): retried with backoff until gone. Bounded, and never fatal.
@@ -137,7 +139,7 @@ async function sweep(req: NextRequest) {
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

@@ -5586,6 +5586,9 @@ html[data-contrast="more"]:not([data-app]) .mmain :is(.glass, .pulse-card, .card
   .page-frame { width: 100%; max-width: var(--frame-max); margin-inline: auto; padding-inline: var(--frame-gutter); }
   /* A full-width band inside the frame (the Content header): out to the frame edge, content back on the gutter. */
   .frame-bleed { margin-inline: calc(var(--frame-gutter) * -1); padding-inline: var(--frame-gutter); }
+  /* R1558: the Calendar and Content are workspaces (grids, timelines, galleries): they use the whole width beside
+     the rail on wide screens instead of stopping at 1680px. Same gutters, so their edges still line up on phones. */
+  .page-frame.frame-wide { --frame-max: none; }
 }
 /* R1504: a control reached with Tab (or scrolled to by the page) stops clear of the bar floating at the foot of the
    studio, the tab bar on a phone and the dock on a desktop, never under it. */

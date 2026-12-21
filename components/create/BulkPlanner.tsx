@@ -17,7 +17,7 @@ import { takeBatch, validateVideoFile } from "@/lib/client/handoff";
 import { fileKey } from "./UploadCard";
 import { BulkKindTabs } from "./BulkKindTabs";
 import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
-import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, titleFromFilename, titleFromText, tooLongFor } from "@/lib/posts/bulk";
+import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, newBatchId, titleFromFilename, titleFromText, tooLongFor } from "@/lib/posts/bulk";
 import { GEN_CONCURRENT, captionProgress, copyPayload, genErrorText, hasWords, missingCopy, stopsTheBatch, titleFromCopy, writeVideoCopy, type CopyMap, type EditCopy, type GenAsk, type GenDeps, type GenState } from "@/lib/client/bulk-captions";
 import { isLongForm } from "@/lib/ai/adapt-core";
 import { CSV_MAX_BYTES, bookingGroups, bookingOutcome, bookingSummary, claimFiles, csvTemplate, decodeCsv, firstTooSoon, importCsv, joinAnd, matchRows, sameFile, splitMatches, type CsvMatch, type CsvRow, type GroupAnswer } from "@/lib/posts/csv";
@@ -25,7 +25,12 @@ import { MEDIA_Q_MAX, type LibraryFile, type LibraryView } from "@/lib/media/lib
 import { cn } from "@/lib/utils";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { readFrames, readVideo } from "./frame";
+import { createLimiter, withBackoff } from "@/lib/media/thumb-retry";
 import type { AccountView, PostView } from "./types";
+
+/** R1558: videos read in the browser (length, size, poster) three at a time. Thirty dropped together used to start
+ * thirty decoders at once, and the browser gave up on some, leaving those rows without a poster. */
+const readOne = createLimiter(3);
 
 interface Row {
   key: string;
@@ -101,6 +106,11 @@ function fromCsv(r: CsvRow): Partial<Row> {
   return { title: named ? r.title : "", titleOwn: named, caption: r.caption, line: r.line, platforms: r.platforms ?? undefined, hashtags: r.hashtags || undefined, ...(r.at ? { at: r.at, pinned: true } : {}), ...(r.caption.trim() ? { gen: "idle" as const } : {}) };
 }
 
+/** R1558: the name a batch gets when the user leaves it blank, e.g. "Batch · Dec 21 · 10 videos". */
+export function defaultBatchName(n: number, now = new Date()): string {
+  return `Batch · ${now.toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${n} video${n === 1 ? "" : "s"}`;
+}
+
 /** A CSV row laid over a video already in the batch: its own caption replaces any written ones, a title it names wins. */
 function withCsv(r: Row, c: CsvRow): Row {
   const next = fromCsv(c);
@@ -123,6 +133,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const roundsOf = (r: Row) => (multi ? accountRounds(acctsFor(destOf(r))).length : 1);
   const [rows, setRows] = useState<Row[]>([]);
   const [hashtags, setHashtags] = useState("");
+  // R1558: one batch id per planner session, so every post booked from here (each place group too) shares it and
+  // the Calendar and Content can filter by it. The name is the user's; a blank one falls back to the date + count.
+  const [batchId] = useState(newBatchId);
+  const [batchName, setBatchName] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -169,7 +183,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
       if (claims.some(Boolean)) setMissing((ms) => ms.filter((m) => !claims.includes(m)));
       for (const r of fresh) {
         const url = URL.createObjectURL(r.file!);
-        readVideo(url)
+        readOne(() => readVideo(url))
           .then((m) => patch(r.key, { duration: m.duration || undefined, width: m.width || undefined, height: m.height || undefined, poster: m.poster ? URL.createObjectURL(m.poster) : undefined }))
           .catch(() => {})
           .finally(() => URL.revokeObjectURL(url));
@@ -209,23 +223,21 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   }, [rows, patch]);
 
   // Duration and poster go up once both the upload and the read have finished (same as single Create).
+  // R1558: each is sent up to 3 times with a growing wait, and the poster goes up even when the browser could not
+  // tell the length. A poster that still fails is made on the server (VIDEO_THUMBNAIL) or recovered by the card.
   const synced = useRef(new Set<string>());
   useEffect(() => {
     for (const r of rows) {
-      if (!r.media || !r.duration || synced.current.has(r.media.id)) continue;
+      if (!r.media || (!r.duration && !r.poster) || synced.current.has(r.media.id)) continue;
       synced.current.add(r.media.id);
       const id = r.media.id;
-      (async () => {
-        try {
-          await api(`/api/media/${id}`, { method: "PATCH", json: { duration: r.duration } });
-          if (r.poster) {
-            const blob = await fetch(r.poster).then((x) => x.blob());
-            await api(`/api/media/${id}/thumbnail`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } });
-          }
-        } catch {
-          /* a nicety: the calendar falls back to a plain tile */
-        }
-      })();
+      const { duration, poster } = r;
+      if (duration) void withBackoff(() => api(`/api/media/${id}`, { method: "PATCH", json: { duration } })).catch(() => {});
+      if (poster)
+        void (async () => {
+          const blob = await fetch(poster).then((x) => x.blob());
+          await withBackoff(() => api(`/api/media/${id}/thumbnail`, { method: "PUT", body: blob, headers: { "content-type": "image/jpeg" } }));
+        })().catch((e) => console.warn("[bulk] poster not sent", (e as Error)?.message ?? e));
     }
   }, [rows]);
 
@@ -505,7 +517,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
           answers.push(
             await api<Done>("/api/posts/bulk", {
               method: "POST",
-              json: { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: list.map((x) => bookItem(x, g.platforms)) },
+              json: { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: list.map((x) => bookItem(x, g.platforms)), batch: { id: batchId, name: batchName.trim().slice(0, 80) || defaultBatchName(rows.length) } },
             }),
           );
         } catch (e) {
@@ -788,6 +800,14 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
               })}
             </AnimatePresence>
           </ol>
+
+          {rows.length > 0 && (
+            <div className="mt-6">
+              <Label htmlFor="bulk-name">Batch name</Label>
+              <p id="bulk-name-hint" className="mt-1 text-xs text-muted-foreground">Find these posts by it on the Calendar and in Content.</p>
+              <Input id="bulk-name" aria-describedby="bulk-name-hint" className="mt-2" value={batchName} maxLength={80} onChange={(e) => setBatchName(e.target.value)} placeholder={defaultBatchName(rows.length)} />
+            </div>
+          )}
 
           {rows.length > 0 && (
             <div className="mt-6">

@@ -21,6 +21,7 @@ import { PLATFORM_META, TARGET_COPY, type Platform, type TargetStatus } from "@/
 import { targetErrorCopy } from "@/components/shared/errorCopy";
 import type { PostView, TargetView } from "@/lib/services";
 import { TeamNotes } from "./TeamNotes";
+import { QuickEdit } from "./QuickEdit";
 import { LinkedInPagePanel } from "./LinkedInPagePanel";
 import { pageShareText } from "@/lib/social/linkedin-page";
 import { TagsControl } from "@/components/content/TagsControl";
@@ -57,6 +58,8 @@ interface Props {
   attention?: AttentionReason[];
   /** R1488: account names by target id, from the Post Performance answer (a PostView carries none). */
   accounts?: Record<string, string>;
+  /** R1558: open straight on Quick Edit (a card's Edit button) instead of the details. */
+  initialView?: "edit";
 }
 
 
@@ -64,12 +67,14 @@ interface Props {
  * Post Details & Actions, shared by Content, Calendar and Approvals. R1488: a centred modal (components/posts/PostModal)
  * instead of the side panel; on Content it stacks over Post Performance. Every action and step is the one it was.
  */
-export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRestore, attention, accounts }: Props) {
+export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRestore, attention, accounts, initialView }: Props) {
   const { timezone: tz, workspace } = useUser();
   const toast = useToast();
   const later = useUndoDelete();
   const router = useRouter();
-  const [view, setView] = useState<"detail" | "reschedule" | "unschedule" | "unpublish" | "remove" | "takedown" | "lipage">("detail");
+  const [view, setView] = useState<"detail" | "edit" | "reschedule" | "unschedule" | "unpublish" | "remove" | "takedown" | "lipage">("detail");
+  /** R1558: Quick Edit has words typed that aren't saved; closing asks first. */
+  const editDirty = useRef(false);
   /** 1142: the second step of a delete. Nothing is deleted until the creator says yes on this one. */
   const [confirm, setConfirm] = useState<"everywhere" | "studio" | null>(null);
   const [takedownId, setTakedownId] = useState<string | null>(null);
@@ -77,10 +82,13 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setView("detail");
+    const canEdit = post?.status === "draft" || post?.status === "scheduled";
+    setView(initialView === "edit" && canEdit ? "edit" : "detail");
+    editDirty.current = false;
     setConfirm(null);
     setTakedownId(null);
     setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id, post?.scheduledAt]);
 
   /** R1488: which action card is working (its icon spins), and a guard so a double click never sends it twice. */
@@ -268,7 +276,8 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   if (links.length) acts.push({ key: "copy", label: "Copy link", icon: LinkIcon, onClick: () => void copyLink() });
   if (mediaUrl) acts.push({ key: "download", label: "Download media", icon: Download, href: mediaUrl, download: post.media?.filename, newTab: true });
   if (liText) acts.push({ key: "lipage", label: "Post to company page", icon: Building2, onClick: () => { setError(null); setView("lipage"); } });
-  if (editable) acts.push({ key: "edit", label: "Edit post", icon: PenLine, href: `/create?post=${post.id}` });
+  // R1558: Edit opens Quick Edit here (words per place, AI rewrite); the full editor is a link inside it.
+  if (editable) acts.push({ key: "edit", label: "Edit post", icon: PenLine, onClick: () => { setError(null); setView("edit"); } });
   if (needsHand) acts.push({ key: "fix", label: "Fix it", icon: Wrench, href: `/create?post=${post.id}` });
   // R1499: on a draft this books it (MovePanel schedules it); an editor, who can't book, only sets a time.
   const timeLabel = post.status === "scheduled" ? "Reschedule" : timeAction(post.status, workspace?.role) === "schedule" ? "Schedule" : "Set a time";
@@ -281,10 +290,17 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
   if (live.length) acts.push({ key: "unpublish", label: "Unpublish", icon: EyeOff, tone: "danger", onClick: openUnpublish, disabled: busy });
   acts.push({ key: "delete", label: post.status === "publishing" ? "Stop and delete" : "Delete post", icon: Trash2, tone: "danger", onClick: () => setView("remove"), disabled: busy });
 
+  /** R1558: closing with unsaved Quick Edit words asks first. */
+  const close = () => {
+    if (view === "edit" && editDirty.current && !window.confirm("Discard the changes you haven't saved?")) return;
+    editDirty.current = false;
+    onClose();
+  };
+
   return (
     <PostModal
       open={!!post}
-      onClose={onClose}
+      onClose={close}
       layer={1}
       icon={<FileText />}
       title="Post Details & Actions"
@@ -458,6 +474,38 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
           <ReviewBlock post={post} onChange={onChange} />
           <TeamNotes post={post} onChange={onChange} />
           <TagsControl postId={post.id} />
+        </div>
+      )}
+
+      {view === "edit" && (
+        <div className="space-y-6">
+          <SubHead
+            icon={<PenLine />}
+            title="Quick edit"
+            note="Change the words for each place. Media, places and options are in the full editor."
+            onBack={() => {
+              if (editDirty.current && !window.confirm("Discard the changes you haven't saved?")) return;
+              editDirty.current = false;
+              setView("detail");
+            }}
+            headRef={headRef}
+          />
+          <QuickEdit
+            post={post}
+            onDirty={(d) => {
+              editDirty.current = d;
+            }}
+            onCancel={() => {
+              if (editDirty.current && !window.confirm("Discard the changes you haven't saved?")) return;
+              editDirty.current = false;
+              setView("detail");
+            }}
+            onSaved={(np) => {
+              editDirty.current = false;
+              onChange(np);
+              setView("detail");
+            }}
+          />
         </div>
       )}
 

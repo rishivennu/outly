@@ -95,8 +95,9 @@ describe("bulkTargets", () => {
 describe("bulkScheduleSchema", () => {
   const id = "c" + "a".repeat(24);
   const at = new Date(Date.now() + 3600e3).toISOString();
-  test("caps a batch at 10 and refuses the same video twice", () => {
-    const items = Array.from({ length: 11 }, (_, i) => ({ mediaId: `c${String(i).padStart(24, "0")}`, scheduledAt: at }));
+  // R1558: a video batch holds 30 (photos and text stay at 10, tests/round-1558-lead.test.ts).
+  test("caps a batch at 30 and refuses the same video twice", () => {
+    const items = Array.from({ length: 31 }, (_, i) => ({ mediaId: `c${String(i).padStart(24, "0")}`, scheduledAt: at }));
     expect(bulkScheduleSchema.safeParse({ platforms: ["x"], items }).success).toBe(false);
     expect(bulkScheduleSchema.safeParse({ platforms: ["x"], items: [{ mediaId: id, scheduledAt: at }, { mediaId: id, scheduledAt: at }] }).success).toBe(false);
     expect(bulkScheduleSchema.safeParse({ platforms: [], items: [{ mediaId: id, scheduledAt: at }] }).success).toBe(false);
@@ -191,6 +192,6 @@ describe("bookBatch", () => {
     expect(p.slots).toHaveLength(5);
     expect(p.source).toBe("none"); // Phase 2: no "typical" hours without the creator's own data
     expect(p.slots.every((s) => Math.abs(+new Date(s) - +booked.scheduledAt!) >= 2 * 3600e3)).toBe(true);
-    expect((await bulk.planBatch(u.id, ["instagram"], 99, TZ)).slots).toHaveLength(10);
+    expect((await bulk.planBatch(u.id, ["instagram"], 99, TZ)).slots).toHaveLength(30);
   });
 });

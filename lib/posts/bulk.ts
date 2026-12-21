@@ -68,7 +68,15 @@ export function tooLongFor(durationSec: number | null | undefined, platforms: Pl
   return platforms.filter((p) => durationSec > PLATFORM_META[p].maxDurationSec + 0.5);
 }
 
-export const BULK_MAX = 10;
+/** R1558: videos in one batch (Create > Batch). Was 10; a creator plans a month of short videos in one go. */
+export const BULK_MAX = 30;
+/** Photos or text posts in one batch: these are written by hand, row by row, so the batch stays short. */
+export const BULK_PHOTO_MAX = 10;
+/** R1558: posts one booking may make (videos x account rounds), whatever the mix. */
+export const BULK_POSTS_MAX = 100;
+/** R1558: a batch's id as the planner makes it (also accepted from the client, so groups of one batch share it). */
+export const BATCH_ID_RE = /^[A-Za-z0-9_-]{8,40}$/;
+export const newBatchId = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 /** A text batch pasted in one go: posts are separated by a blank line, each trimmed, empty ones dropped. */
 export function splitTextPosts(text: string) {
@@ -91,7 +99,7 @@ export function bulkCopyIssues(item: BulkItemCopy, platforms: Platform[], format
 /** A working title for a text post (the Content library and Calendar show it): its first line, shortened. */
 export const titleFromText = (text: string) => clip(text.trim().split("\n")[0]!.trim(), 80) || "Untitled";
 
-/** Most accounts one batch can go to (1037). 10 videos x 10 accounts is already 100 posts. */
+/** Most accounts one batch can go to (1037). Videos x rounds is also held to BULK_POSTS_MAX (R1558). */
 export const BULK_ACCOUNTS_MAX = 10;
 
 /**

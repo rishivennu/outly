@@ -10,7 +10,7 @@ import { accountForTarget, connectedAccounts, launchPost, ownedMedia, ownedPost,
 import { postUsage } from "../billing/entitlements";
 import { getBestTimes } from "../schedule/best-time-server";
 import { spreadSlots } from "../schedule/spread";
-import { BULK_MAX, accountRounds, bulkTargets } from "./bulk";
+import { BULK_MAX, BULK_POSTS_MAX, accountRounds, bulkTargets, newBatchId } from "./bulk";
 import { requestScope } from "../profiles";
 import { inScope, pickAccount } from "../profiles-core";
 import { bookingIssues, throwGuard } from "./guard-server";
@@ -71,6 +71,10 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
   }
   await assertPlatformsOpen(userId, rounds.flat().map((r) => r.platform));
   const total = body.items.length * rounds.length;
+  if (total > BULK_POSTS_MAX) throw new HttpError(400, `That's ${total} posts in one go (${body.items.length} x ${rounds.length} accounts). A batch is up to ${BULK_POSTS_MAX}: pick fewer accounts or split the videos.`);
+  // R1558: every post of the booking carries the batch, so Calendar and Content can find and manage it together.
+  const batchId = body.batch?.id ?? newBatchId();
+  const batchName = body.batch?.name?.trim() || null;
 
   const usage = await postUsage(userId);
   const per = usage.postPeriod === "week" ? "this week" : "this month";
@@ -139,6 +143,8 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
             mediaId,
             format,
             title: it.title?.trim() || null,
+            batchId,
+            batchName,
             // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
             ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
             targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
@@ -160,5 +166,5 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
     console.error("[bulk] after first write", e instanceof Error ? e.message : e);
     throw new HttpError(500, "Part of this batch may already be booked. Check the Calendar before booking any of it again.", BULK_UNCERTAIN);
   }
-  return { posts, failed, warnings };
+  return { posts, failed, warnings, batchId };
 }

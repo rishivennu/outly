@@ -4,9 +4,10 @@
  */
 import { addDaysKey, dayKey, fromTzParts, partsInTz } from "@/lib/client/tz";
 
-export const VIEWS = ["day", "week", "month", "upcoming"] as const;
+// R1558: gallery = the month's posts (or the search results) as a grid of thumbnails.
+export const VIEWS = ["day", "week", "month", "upcoming", "gallery"] as const;
 export type CalView = (typeof VIEWS)[number];
-export const VIEW_LABEL: Record<CalView, string> = { day: "Day", week: "Week", month: "Month", upcoming: "Upcoming" };
+export const VIEW_LABEL: Record<CalView, string> = { day: "Day", week: "Week", month: "Month", upcoming: "Upcoming", gallery: "Gallery" };
 export const isView = (v: unknown): v is CalView => typeof v === "string" && (VIEWS as readonly string[]).includes(v);
 
 /** A month grid is at most 6 weeks; nothing asks the server for more than this many days at once. */
@@ -37,6 +38,10 @@ function addMonths(key: string, n: number) {
 export function visibleDays(view: CalView, anchor: string): string[] {
   if (view === "upcoming") return [];
   if (view === "day") return [anchor];
+  if (view === "gallery") {
+    const first = monthStart(anchor);
+    return Array.from({ length: daysBetween(first, addMonths(first, 1)) }, (_, i) => addDaysKey(first, i));
+  }
   if (view === "week") {
     const s = weekStart(anchor);
     return Array.from({ length: 7 }, (_, i) => addDaysKey(s, i));
@@ -52,7 +57,7 @@ export function visibleDays(view: CalView, anchor: string): string[] {
 export function shiftAnchor(view: CalView, anchor: string, n: number) {
   if (view === "day") return addDaysKey(anchor, n);
   if (view === "week") return addDaysKey(weekStart(anchor), n * 7);
-  if (view === "month") return addMonths(monthStart(anchor), n);
+  if (view === "month" || view === "gallery") return addMonths(monthStart(anchor), n);
   return anchor;
 }
 
@@ -60,7 +65,7 @@ export function shiftAnchor(view: CalView, anchor: string, n: number) {
 export function onPage(view: CalView, anchor: string, day: string) {
   if (view === "day") return anchor === day;
   if (view === "week") return weekStart(anchor) === weekStart(day);
-  if (view === "month") return anchor.slice(0, 7) === day.slice(0, 7);
+  if (view === "month" || view === "gallery") return anchor.slice(0, 7) === day.slice(0, 7);
   return true;
 }
 

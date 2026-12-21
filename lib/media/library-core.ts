@@ -38,7 +38,15 @@ export interface LibraryFile {
   workspace: string | null;
   /** Posts and drafts that use it. A file in use can't be moved to Trash. */
   uses: number;
+  /** R1558: which of those posts this person may open (newest first, at most USED_BY_MAX), to say what holds the file. */
+  usedBy: { id: string; title: string; status: string }[];
 }
+
+export const USED_BY_MAX = 5;
+/** R1558: where a post that uses a file opens: the Content page with that post's sheet up. */
+export const postHref = (id: string) => `/content?open=${encodeURIComponent(id)}`;
+/** "Used by these posts", and how many more there are than the ones named. */
+export const usedByMore = (f: Pick<LibraryFile, "uses" | "usedBy">) => Math.max(0, f.uses - f.usedBy.length);
 
 export interface LibraryView {
   files: LibraryFile[];

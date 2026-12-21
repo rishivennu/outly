@@ -41,17 +41,17 @@ describe("R1531 Home in the app", () => {
 describe("R1531 Calendar in the app", () => {
   const f = src("components/calendar/CalendarView.tsx");
   const q = src("components/calendar/QuickActions.tsx");
+  // R1558: the header became the sticky toolbar: no eyebrow and no empty-week art at all.
   test("no eyebrow or empty-week art", () => {
-    expect(f).toContain('<p className="eyebrow mb-3 pwa:hidden">Calendar');
-    expect(f).toContain('<div className="mt-6 flex items-center gap-4 pwa:hidden">');
+    expect(f).not.toContain("eyebrow");
+    expect(f).toContain("<CalendarToolbar");
   });
-  test("quick actions: New post hidden, the other three share one row with a short Upload label", () => {
-    expect(q).toContain('label: "Upload videos", short: "Upload"');
-    expect(q).toContain("pwa:flex pwa:flex-nowrap pwa:gap-1.5");
-    expect(q).toContain('"lime-bg font-semibold pwa:hidden');
-    expect(q).toContain("pwa:flex-1 pwa:gap-1.5 pwa:px-3 pwa:text-[13px]");
-    expect(q).toContain('<span className="pwa:hidden">{label}</span>');
-    expect(q).toContain('<span className="hidden pwa:inline">{a.short}</span>');
+  // R1558: New post (hidden in the app, as before) and Batch upload up front, the rest behind More.
+  test("quick actions: New post hidden in the app, Batch upload up front, the rest under More", () => {
+    expect(q).toContain('{ href: "/create", label: "New post", icon: Plus, lime: true }');
+    expect(q).toContain('{ href: "/create/bulk", label: "Batch upload", icon: Layers }');
+    expect(q).toContain("bg-[#B5FF00] font-semibold text-[#173A24] pwa:hidden");
+    expect(q).toContain('label="More actions"');
   });
 });
 

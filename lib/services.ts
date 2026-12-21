@@ -148,6 +148,9 @@ export async function postView(p: Post & { targets: PostTarget[]; media: Media |
     /** R1219: lifecycle, apart from status (lib/posts/lifecycle): archived, deleted, needs_verification, ... */
     lifecycle: lifecycleOf({ status: p.status, archivedAt: p.archivedAt, targets: p.targets.map((t) => ({ status: t.platformStatus, removeMode: t.removeMode, verifyState: t.verifyState, platformPostId: t.platformPostId })) }),
     archivedAt: p.archivedAt?.toISOString() ?? null,
+    /** R1558: the batch it was booked in (Create > Batch), null for a post made on its own. */
+    batchId: p.batchId ?? null,
+    batchName: p.batchName ?? null,
     scheduledAt: p.scheduledAt?.toISOString() ?? null,
     publishedAt: p.publishedAt?.toISOString() ?? null,
     createdAt: p.createdAt.toISOString(),

@@ -57,13 +57,16 @@ describe("R1406 tiles and titles in the studio", () => {
   test("page titles take the shared scale instead of their own sizes", () => {
     for (const p of [
       "components/billing/BillingView.tsx",
-      "components/calendar/CalendarView.tsx",
       "components/settings/SettingsShell.tsx",
       "components/intelligence/IntelligenceView.tsx",
       "components/dashboard/PulseHome.tsx",
       "components/inbox/InboxView.tsx",
       "app/(studio)/clipper/page.tsx",
     ]) expect(read(p), p).toMatch(/<h1[^>]*className="[^"]*\bst-title\b/);
+  });
+  // R1558: the Calendar's title lives in its sticky toolbar, where the 28-34px page scale would eat the grid.
+  test("the Calendar's title is the compact toolbar one", () => {
+    expect(read("components/calendar/CalendarView.tsx")).toContain('<h1 className="text-lg font-semibold tracking-tight">Calendar</h1>');
   });
   test("Clipper sits in the shared page frame like every other studio page", () => {
     expect(read("app/(studio)/clipper/page.tsx")).toContain('<div className="page-frame space-y-5 pb-16 pt-8 lg:pt-14">');

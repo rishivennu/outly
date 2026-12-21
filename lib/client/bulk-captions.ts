@@ -13,6 +13,8 @@ export const GEN_CONCURRENT = 3;
 /** Tries per call for a passing problem (a busy assistant, a dropped connection), with these waits between. */
 export const GEN_TRIES = 3;
 export const GEN_BACKOFF_MS = [3_000, 8_000] as const;
+/** R1558: the wait after "too many asks" (429): the AI routes count per minute. */
+export const RATE_WAIT_MS = 25_000;
 /** One call that says nothing for this long is given up and tried again. */
 export const GEN_CALL_MS = 60_000;
 
@@ -80,7 +82,9 @@ export async function withRetries<T>(
       return await run(attempt);
     } catch (e) {
       if (signal?.aborted || attempt >= tries - 1 || !transientError(e)) throw e;
-      await wait(backoff[Math.min(attempt, backoff.length - 1)] ?? 0, signal);
+      // R1558: a batch of 30 can outrun the AI routes' per-minute limit; a 429 waits for most of that minute.
+      const ms = backoff[Math.min(attempt, backoff.length - 1)] ?? 0;
+      await wait(e instanceof ApiError && e.status === 429 ? Math.max(ms, RATE_WAIT_MS) : ms, signal);
     }
   }
 }
