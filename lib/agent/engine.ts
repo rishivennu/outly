@@ -8,7 +8,7 @@ import { unschedulePost } from "../posts/compose";
 import { isPracticeAccount } from "../social/registry";
 import type { Platform } from "../domain";
 import type { WorkspaceRole } from "../team/roles";
-import { actionHash, approvalExpiresAt, checkDecision } from "./approval-core";
+import { actionHash, approvalExpiresAt, canDecide, checkDecision } from "./approval-core";
 import { dependencyMoves, deriveRunStatus, isRunFinal, leaseFrom, LEASE_MS, RUN_LABEL, stepAfter, type StepLite } from "./state-core";
 import {
   actsNow,
@@ -158,6 +158,7 @@ export async function createRun(input: CreateRunInput): Promise<{ runId: string;
       const prior = await db.agentRun.findUnique({ where: { ownerId_clientKey: { ownerId, clientKey } }, select: { id: true } });
       if (prior) return { runId: prior.id, created: false };
     }
+    if (input.conversationId && (e as { code?: string })?.code === "P2003") throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
     throw e;
   }
   const slot = await reserveAgentRun(ownerId, run.id);
@@ -1087,7 +1088,20 @@ export async function listApprovals(ownerId: string, opts: { status?: ApprovalSt
 
 /* ------------------------------------------------------------------ conversations */
 
-const convItem = (c: { id: string; title: string; updatedAt: Date }): ConversationListItem => ({ id: c.id, title: c.title || "New chat", updatedAt: c.updatedAt.toISOString() });
+type ConvRow = { id: string; title: string; createdAt: Date; updatedAt: Date; archivedAt: Date | null; actorId: string | null };
+type ConvActor = { actorId: string; role: WorkspaceRole };
+/** The person who started a chat, the owner or a manager may change it; another editor only reads it. */
+const mayChange = (c: Pick<ConvRow, "actorId">, who: ConvActor) => canDecide(who.role) || !c.actorId || c.actorId === who.actorId;
+const convItem = (c: ConvRow, status: RunStatus | null = null, who?: ConvActor): ConversationListItem => ({
+  id: c.id,
+  title: c.title || "New chat",
+  updatedAt: c.updatedAt.toISOString(),
+  createdAt: c.createdAt.toISOString(),
+  archived: !!c.archivedAt,
+  status,
+  ...(who ? { mine: mayChange(c, who) } : {}),
+});
+const CONV_SELECT = { id: true, title: true, createdAt: true, updatedAt: true, archivedAt: true, actorId: true } as const;
 const messageView = (m: { id: string; role: string; text: string; runId: string | null; createdAt: Date }): MessageView => ({
   id: m.id,
   role: m.role as MessageView["role"],
@@ -1096,9 +1110,23 @@ const messageView = (m: { id: string; role: string; text: string; runId: string 
   createdAt: m.createdAt.toISOString(),
 });
 
-export async function listConversations(ownerId: string): Promise<ConversationListItem[]> {
-  const rows = await db.agentConversation.findMany({ where: { ownerId, archivedAt: null }, orderBy: { updatedAt: "desc" }, take: 50, select: { id: true, title: true, updatedAt: true } });
-  return rows.map(convItem);
+/** R1554: the newest run of each chat, so the history list can say what each one is doing. */
+async function latestRunStatus(ownerId: string, convIds: string[]): Promise<Map<string, RunStatus>> {
+  const out = new Map<string, RunStatus>();
+  if (!convIds.length) return out;
+  // Only each chat's newest run is read, not every run the chats ever had.
+  const tops = await db.agentRun.groupBy({ by: ["conversationId"], where: { ownerId, conversationId: { in: convIds } }, _max: { createdAt: true } });
+  const newest = tops.flatMap((t) => (t.conversationId && t._max.createdAt ? [{ conversationId: t.conversationId, createdAt: t._max.createdAt }] : []));
+  if (!newest.length) return out;
+  const runs = await db.agentRun.findMany({ where: { ownerId, OR: newest }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { conversationId: true, status: true } });
+  for (const r of runs) if (r.conversationId && !out.has(r.conversationId)) out.set(r.conversationId, r.status as RunStatus);
+  return out;
+}
+
+export async function listConversations(ownerId: string, opts: { archived?: boolean; who?: ConvActor } = {}): Promise<ConversationListItem[]> {
+  const rows = await db.agentConversation.findMany({ where: { ownerId, archivedAt: opts.archived ? { not: null } : null }, orderBy: { updatedAt: "desc" }, take: 50, select: CONV_SELECT });
+  const status = await latestRunStatus(ownerId, rows.map((r) => r.id));
+  return rows.map((r) => convItem(r, status.get(r.id) ?? null, opts.who));
 }
 
 export async function createConversation(ownerId: string, actorId: string, title?: string | null): Promise<ConversationListItem> {
@@ -1109,8 +1137,66 @@ export async function createConversation(ownerId: string, actorId: string, title
 export async function conversationView(ownerId: string, id: string): Promise<ConversationView> {
   const c = await db.agentConversation.findFirst({ where: { id, ownerId } });
   if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
-  const msgs = await db.agentMessage.findMany({ where: { conversationId: id, ownerId }, orderBy: { createdAt: "desc" }, take: 50 });
-  return { id: c.id, title: c.title || "New chat", createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(), messages: msgs.reverse().map(messageView) };
+  const [msgs, runs] = await Promise.all([
+    db.agentMessage.findMany({ where: { conversationId: id, ownerId }, orderBy: { createdAt: "desc" }, take: 50 }),
+    db.agentRun.findMany({ where: { conversationId: id, ownerId }, orderBy: { createdAt: "desc" }, take: 50 }),
+  ]);
+  const steps = runs.length ? await db.agentStep.findMany({ where: { ownerId, runId: { in: runs.map((r) => r.id) } }, select: { runId: true, status: true } }) : [];
+  return {
+    id: c.id,
+    title: c.title || "New chat",
+    createdAt: c.createdAt.toISOString(),
+    updatedAt: c.updatedAt.toISOString(),
+    archived: !!c.archivedAt,
+    messages: msgs.reverse().map(messageView),
+    runs: runs.reverse().map((r) => listItem(r, steps.filter((s) => s.runId === r.id))),
+  };
+}
+
+/** R1554: rename or archive (and bring back) a chat. Only the title and the archive mark change; runs are untouched. */
+export const ConversationPatch = z
+  .object({ title: z.string().trim().min(1, "Give the chat a name.").max(120), archived: z.boolean() })
+  .partial()
+  .strict()
+  .refine((p) => p.title !== undefined || p.archived !== undefined, "Nothing to change.");
+
+async function ownConversation(ownerId: string, id: string, who: ConvActor) {
+  const c = await db.agentConversation.findFirst({ where: { id, ownerId }, select: CONV_SELECT });
+  if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
+  if (!mayChange(c, who)) throw new HttpError(403, "Only the person who started this chat, the owner or a manager can change it.", "FORBIDDEN");
+  return c;
+}
+
+export async function updateConversation(ownerId: string, id: string, patch: { title?: string; archived?: boolean }, who: ConvActor): Promise<ConversationListItem> {
+  const before = await ownConversation(ownerId, id, who);
+  // updatedAt is kept: the history orders chats by their last message, and a rename is not one.
+  const data: { title?: string; archivedAt?: Date | null; updatedAt: Date } = { updatedAt: before.updatedAt };
+  if (patch.title !== undefined) data.title = clip(patch.title.trim(), 120);
+  if (patch.archived !== undefined) data.archivedAt = patch.archived ? new Date() : null;
+  await db.agentConversation.updateMany({ where: { id, ownerId }, data });
+  const c = await db.agentConversation.findFirst({ where: { id, ownerId }, select: CONV_SELECT });
+  if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
+  return convItem(c, (await latestRunStatus(ownerId, [id])).get(id) ?? null, who);
+}
+
+/**
+ * R1554: deletes a chat and its messages. A run still working in it would lose the place its answers go, so the
+ * delete is refused until that run ends (archive hides it meanwhile). Finished runs are kept: the relation sets
+ * their conversationId to null, so Recent tasks and the activity log still show them.
+ */
+export async function deleteConversation(ownerId: string, id: string, who: ConvActor): Promise<{ deleted: true; id: string }> {
+  await ownConversation(ownerId, id, who);
+  // The running check and the deletes are one transaction, so a message sent in between can't start a task in a
+  // chat that is going away (sendMessage answers 404 for a chat deleted under it).
+  await db.$transaction(async (tx) => {
+    const working = await tx.agentRun.count({ where: { ownerId, conversationId: id, status: { notIn: FINAL_RUN } } });
+    if (working > 0) throw new HttpError(409, "A task in this chat is still going. Stop it or let it finish, then delete the chat. You can archive it now.", "RUN_ACTIVE");
+    await tx.agentRun.updateMany({ where: { ownerId, conversationId: id }, data: { conversationId: null } });
+    await tx.agentMessage.deleteMany({ where: { ownerId, conversationId: id } });
+    await tx.agentConversation.deleteMany({ where: { id, ownerId } });
+  });
+  await agentEvent(ownerId, { actorId: who.actorId, actor: "creator", type: "conversation.deleted", summary: "A chat was deleted. Its finished tasks stay in Recent tasks." });
+  return { deleted: true, id };
 }
 
 export type SendInput = { text: string; mediaIds?: string[]; accountIds?: string[]; clientKey: string };
@@ -1135,7 +1221,7 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
       return { message: messageView(prior), reply: reply ? messageView(reply) : null, run: prior.runId ? await runView(ownerId, prior.runId).catch(() => null) : null };
     }
   }
-  const { runId } = await createRun({
+  const { runId, created } = await createRun({
     ownerId,
     actorId,
     scope: user.scope,
@@ -1157,6 +1243,11 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
       await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "user", text: clip(text, MAX_INSTRUCTION), runId, clientKey: key, mediaIds: input.mediaIds?.length ? JSON.stringify(input.mediaIds) : null } }),
     );
   } catch (e) {
+    if ((e as { code?: string })?.code === "P2003") {
+      // The chat was deleted between the check and this write: the task it just started has nowhere to answer.
+      if (created) await cancelRun(ownerId, runId, actorId).catch(() => null);
+      throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+    }
     if ((e as { code?: string })?.code !== "P2002") throw e;
     const prior = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
     if (!prior) throw e;
@@ -1166,7 +1257,8 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
   const run = await runView(ownerId, runId);
   const replyText = runSummary(run, run.steps);
   const reply = messageView(await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "agent", text: replyText, runId } }));
-  await db.agentConversation.updateMany({ where: { id: convId, ownerId }, data: { updatedAt: new Date() } });
+  // A new message brings an archived chat back into the list.
+  await db.agentConversation.updateMany({ where: { id: convId, ownerId }, data: { updatedAt: new Date(), archivedAt: null } });
   return { message, reply, run };
 }
 
@@ -1184,7 +1276,7 @@ export async function homeView(user: SessionUser): Promise<AgentHomeView> {
     db.agentApproval.count({ where: { ownerId, status: "pending" } }),
     db.agentApproval.findMany({ where: { ownerId, status: "pending" }, orderBy: { createdAt: "desc" }, take: 5 }),
     listEvents(ownerId, { take: 10 }),
-    listConversations(ownerId),
+    listConversations(ownerId, { who: { actorId: realUserId(user), role: user.role } }),
     db.agentRun.findFirst({ where: { ownerId, status: { notIn: FINAL_RUN } }, orderBy: { createdAt: "desc" }, select: { id: true } }),
   ]);
   return {

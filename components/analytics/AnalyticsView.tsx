@@ -2,11 +2,11 @@
 import { fmtHandle } from "@/lib/handle";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { T } from "@/lib/motion/tokens";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Clapperboard, Clock, Layers, LayoutDashboard, Plus, SlidersHorizontal, TrendingUp, Users } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Clapperboard, Clock, Layers, LayoutDashboard, Plus, RefreshCw, SlidersHorizontal, TrendingUp, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
@@ -37,6 +37,8 @@ import { platformTabs, viewOf, withView, type ViewId } from "@/lib/analytics/nav
 import { nextSteps, type NextStep } from "@/lib/analytics/next-steps";
 import { hourLabel } from "@/lib/schedule/best-time";
 import { useEdgeFade } from "@/lib/client/edge-fade";
+import { ScopePicker } from "@/components/shared/ScopePicker";
+import { ALL_SCOPE, scopeGroups, scopeKind, scopePlatform } from "@/lib/scope-core";
 
 // 1154: the sentence words come from rangePhrase(window), never from here, so a 30-day range is never called a calendar month.
 const RANGES = [
@@ -425,6 +427,28 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     });
   };
   const applyCustom = (c: Custom) => load(data.rangeDays, drill, false, c);
+  // R1551: the shared account context. All accounts and one profile re-cut this page; one platform opens that
+  // platform's own dashboard, which is the platform view of the same numbers.
+  const router = useRouter();
+  const scopes = scopeGroups(
+    accounts.map((a) => ({ id: a.accountId, platform: a.platform, label: fmtHandle(a.username), sub: PLATFORM_META[a.platform as Platform]?.name ?? a.platform, avatar: a.avatar })),
+    Object.fromEntries(PLATFORMS.map((p) => [p, PLATFORM_META[p].name])),
+  );
+  const pickScope = (id: string) => {
+    const kind = scopeKind(id);
+    if (kind === "platform") return router.push(`/analytics/${scopePlatform(id)}`);
+    pickAccount(kind === "all" ? null : id);
+  };
+  const [refreshing, setRefreshing] = useState(false);
+  const [freshAt, setFreshAt] = useState<number | null>(null);
+  const refresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void load(data.rangeDays, drill, true, custom)
+      .then(() => setFreshAt(Date.now()))
+      .catch(() => {})
+      .finally(() => setRefreshing(false));
+  };
   const clearCustom = () => {
     setOpenCustom(false);
     return load(data.rangeDays, drill);
@@ -845,7 +869,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
       {/* R1530: in the Home Screen app the header is the headline and one row of controls: the eyebrow, the notes and the
           "Covering" line are left out there (the range pill already says the window). */}
       <header className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 lg:mt-7 pwa:mt-4 pwa:gap-y-3">
-        <section aria-labelledby="insight" className="min-w-0 max-w-4xl">
+        <section aria-labelledby="insight" className="min-w-0 flex-1 basis-[28rem]">
           <p className="text-sm font-semibold text-muted-foreground pwa:hidden">Published through Outlly</p>
           <h1 id="insight" className="display mt-1.5 text-[clamp(1.9rem,3.8vw,3.25rem)] pwa:mt-0 pwa:text-[1.6rem] pwa:leading-tight">
             {head.variant === "views" ? (
@@ -873,7 +897,12 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
           </p>
         </section>
         <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
+          {accounts.length > 0 && <ScopePicker groups={scopes} value={drill ?? ALL_SCOPE} onChange={pickScope} disabled={loading} className="max-sm:hidden" />}
           <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
+          <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn("inline-grid h-11 w-11 shrink-0 place-items-center rounded-full hairline transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70 pwa:hidden", ring)}>
+            <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+          </button>
+          <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
           <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
         </div>
         {(openCustom || custom) && <CustomRange value={custom} maxDays={maxDays} onApply={applyCustom} onClear={clearCustom} />}

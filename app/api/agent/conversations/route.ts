@@ -7,7 +7,11 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export const GET = route(async (_req, { user }) => json({ conversations: await listConversations(user.id) }, { headers: NO_STORE }), { limit: [60, 60_000] });
+/** R1554: ?archived=1 lists the archived chats instead, so they can be brought back. */
+export const GET = route(
+  async (req, { user }) => json({ conversations: await listConversations(user.id, { archived: new URL(req.url).searchParams.get("archived") === "1", who: { actorId: realUserId(user), role: user.role } }) }, { headers: NO_STORE }),
+  { limit: [60, 60_000] },
+);
 
 const Body = z.object({ title: z.string().max(120).nullish() });
 

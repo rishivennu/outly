@@ -9,19 +9,29 @@ import { useToast } from "@/components/shared/Toast";
 import { readFrames } from "@/components/create/frame";
 import { mediaPreviewBase } from "@/lib/media/preview-core";
 import { OUTCOME_LABEL, RUN_LABEL, STEP_LABEL } from "@/lib/agent/state-core";
-import type { RunView, StepView } from "@/lib/agent/views";
+import { PlatformGlyph } from "@/components/shared/PlatformIcon";
+import type { AccountCapsView, RunView, StepView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, PracticeTag, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
-import { canCancel, canPause, canResume, canRetryStep, outcomeNote, runOf, RUN_TONE, STEP_TONE } from "./agent-core";
+import { accountAnswer, accountChip, asksForAccounts, canCancel, canPause, canResume, canRetryStep, outcomeNote, runOf, RUN_TONE, STEP_TONE, TONE_DOT } from "./agent-core";
 import { ApprovalCard } from "./ApprovalCard";
+import { accountName } from "./AccountPicker";
 
 const runUrl = (id: string, tail = "") => `/api/agent/runs/${encodeURIComponent(id)}${tail}`;
 
-/** The current run: its steps in order with the status the engine stored, and the controls that apply right now. */
-export function RunCard({ run, canDecide, onRun, now }: { run: RunView; canDecide: boolean; onRun: (r: RunView) => void; now: number }) {
+/**
+ * The current run: its plan as a timeline with the status the engine stored for each step, and the controls that
+ * apply right now. R1554: when the agent asks which account it means, the usable accounts are offered as cards; the
+ * pick is written into the answer, so the agent reads exact handles and never guesses.
+ */
+export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: RunView; canDecide: boolean; onRun: (r: RunView) => void; now: number; accounts?: AccountCapsView[] }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const usable = accounts.filter((a) => !accountChip(a).disabled);
+  const offerAccounts = run.status === "awaiting_info" && usable.length > 1 && asksForAccounts(run.question);
+  const reply = accountAnswer(answer, usable.filter((a) => chosen.includes(a.accountId)));
   const [askCancel, setAskCancel] = useState(false);
   const pending = run.approvals.filter((a) => a.status === "pending");
 
@@ -54,7 +64,7 @@ export function RunCard({ run, canDecide, onRun, now }: { run: RunView; canDecid
   return (
     <section className={CARD} aria-labelledby="agent-run-title">
       <SectionTitle id="agent-run-title" aside={<StatusText tone={RUN_TONE[run.status]} label={RUN_LABEL[run.status]} />}>
-        Current run
+        Plan
       </SectionTitle>
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">{run.instruction}</p>
@@ -71,19 +81,39 @@ export function RunCard({ run, canDecide, onRun, now }: { run: RunView; canDecid
           className="mt-4 grid grid-cols-1 gap-2 rounded-[20px] bg-secondary/40 p-3 hairline"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!answer.trim()) return;
-            if (await act("answer", "/answer", { text: answer.trim() })) setAnswer("");
+            if (!reply) return;
+            if (await act("answer", "/answer", { text: reply.slice(0, 2000) })) {
+              setAnswer("");
+              setChosen([]);
+            }
           }}
         >
           <label htmlFor="agent-answer" className="text-sm font-medium">{run.question}</label>
+          {offerAccounts && (
+            <fieldset>
+              <legend className="text-[12px] text-muted-foreground">Pick the accounts you mean</legend>
+              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {usable.map((a) => {
+                  const on = chosen.includes(a.accountId);
+                  return (
+                    <button key={a.accountId} type="button" aria-pressed={on} onClick={() => setChosen((xs) => (on ? xs.filter((x) => x !== a.accountId) : [...xs, a.accountId]))} className={cn("flex min-h-11 min-w-0 items-center gap-2 rounded-2xl px-3 py-2 text-left text-[13px] font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", on ? "bg-foreground text-background" : "bg-background/70 [@media(hover:hover)]:hover:bg-secondary")}>
+                      <PlatformGlyph platform={a.platform} className="h-4 w-4 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{accountName(a)}</span>
+                      <span className="shrink-0 text-[11px] opacity-80">{on ? "Picked" : "Pick"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
           <Textarea id="agent-answer" rows={2} maxLength={2000} value={answer} onChange={(e) => setAnswer(e.target.value)} />
           <div>
-            <Button type="submit" variant="primary" size="sm" disabled={!answer.trim() || busy === "answer"}>{busy === "answer" ? "Working…" : "Send answer"}</Button>
+            <Button type="submit" variant="primary" size="sm" disabled={!reply || busy === "answer"}>{busy === "answer" ? "Working…" : "Send answer"}</Button>
           </div>
         </form>
       )}
 
-      <ol className="mt-4 grid grid-cols-1 gap-2" aria-label="Steps">
+      <ol className="mt-4 grid grid-cols-1" aria-label="Steps">
         {run.steps.map((s) => (
           <StepRow key={s.id} step={s} runId={run.id} busy={busy === `retry:${s.id}`} onRetry={() => act(`retry:${s.id}`, "/retry-step", { stepId: s.id }, "Trying that step again.")} onClientDone={refresh} />
         ))}
@@ -137,13 +167,15 @@ function StepRow({ step, runId, busy, onRetry, onClientDone }: { step: StepView;
   const tone = STEP_TONE[step.status];
   const note = outcomeNote(step.status, step.outcome);
   return (
-    <li className={cn("rounded-2xl px-3 py-2.5", step.status === "running" || step.status === "waiting_approval" ? "bg-secondary/60" : "bg-transparent")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="w-5 shrink-0 text-right text-[12px] tabular-nums text-muted-foreground">{step.idx + 1}</span>
-        <span className="min-w-0 flex-1 text-sm font-medium [overflow-wrap:anywhere]">{step.title}</span>
-        <StatusText tone={tone} label={STEP_LABEL[step.status]} />
-      </div>
-      <div className="pl-8">
+    <li className="relative grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 pb-3 last:pb-0 before:absolute before:bottom-0 before:left-[0.59rem] before:top-6 before:w-px before:bg-border/70 last:before:hidden">
+      <span aria-hidden className="relative z-[1] mt-1 grid h-5 w-5 place-items-center rounded-full bg-card hairline">
+        <span className={cn("h-2 w-2 rounded-full", TONE_DOT[tone])} />
+      </span>
+      <div className={cn("min-w-0 rounded-2xl px-2 py-1", (step.status === "running" || step.status === "waiting_approval") && "bg-secondary/60")}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="min-w-0 flex-1 text-sm font-medium [overflow-wrap:anywhere]"><span className="sr-only">Step {step.idx + 1}: </span>{step.title}</span>
+          <StatusText tone={tone} label={STEP_LABEL[step.status]} className="text-[12px]" />
+        </div>
         {note && <p className="text-[12px] font-medium text-muted-foreground">{OUTCOME_LABEL[note]}</p>}
         {step.message && <p className="mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{step.message}</p>}
         {step.status === "ready" && step.nextAt && <p className="mt-0.5 text-[12px] text-muted-foreground">Next try <When at={step.nextAt} /></p>}

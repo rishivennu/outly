@@ -161,6 +161,6 @@ describe("R1466 a locked studio gets its rules, not its history", () => {
 
   test("the view shows the Overview only when the studio is open", () => {
     const v = src("components/auto-replies/AutoRepliesView.tsx");
-    expect(v).toContain("{access.allowed && home.summary && (rules.length > 0 || hits.length > 0) && <Overview summary={home.summary} />}");
+    expect(v).toContain("{access.allowed && home.summary && (rules.length > 0 || hits.length > 0) && <Overview summary={home.summary} range={ui.range} />}");
   });
 });

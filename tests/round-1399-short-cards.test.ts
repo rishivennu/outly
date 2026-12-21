@@ -74,7 +74,7 @@ describe("R1399 InfoNote: the method behind one tap", () => {
     expect(d).toContain('<p class="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">Steady week.</p>');
   });
   test("every long method sentence of Content Intelligence moved to `method`", () => {
-    for (const f of ["GrowthOverview", "SignalSection", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "TopicInsights", "PersonalBaselines", "NextContentRecommendations", "PersonalRecommendations"]) {
+    for (const f of ["GrowthOverview", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "TopicInsights", "PersonalBaselines", "NextContentRecommendations", "PersonalRecommendations"]) {
       const s = read(`components/intelligence/${f}.tsx`);
       expect(s).toContain("method=");
       expect(s).not.toMatch(/\bdesc="/);

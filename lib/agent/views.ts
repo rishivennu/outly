@@ -158,8 +158,13 @@ export type RunView = RunListItem & {
 };
 
 export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; createdAt: string };
-export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; messages: MessageView[] };
-export type ConversationListItem = { id: string; title: string; updatedAt: string };
+/** `archived` and `runs` (R1554): the runs started in this chat, oldest first, so their cards sit under their turn. */
+export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; runs?: RunListItem[] };
+/**
+ * `createdAt`, `archived` and `status` (R1554): `status` is the newest run's in this chat, null before the first.
+ * `mine`: the viewer may rename, archive or delete it (they started it, or they are the owner or a manager).
+ */
+export type ConversationListItem = { id: string; title: string; updatedAt: string; createdAt?: string; archived?: boolean; status?: RunStatus | null; mine?: boolean };
 
 export type InboxItemView = {
   id: string;

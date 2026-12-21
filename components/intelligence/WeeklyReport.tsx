@@ -1,73 +1,92 @@
 "use client";
 import Link from "next/link";
 import { useMemo } from "react";
-import { weeklyIntelligence, type ReportLine } from "@/lib/intelligence/report-core";
+import { InfoNote } from "@/components/ui/InfoNote";
+import { weeklyIntelligence } from "@/lib/intelligence/report-core";
 import { Card } from "./bits";
 import { weeklyReportNote } from "./view-core";
 import { weeklyLine } from "./fold-core";
+import { weeklyEditorial } from "./hub-core";
 import type { Objective, Overview } from "./types";
 
 /**
  * R1243: section 9, the Monday summary built from the overview already on screen (no extra fetch), with the same
- * report-core the weekly email uses, so the two can never disagree.
+ * report-core the weekly email uses, so the two can never disagree. R1553: laid out as a short editorial: the
+ * summary, then the biggest improvement, the strongest content, what needs attention and the next step. Reports are
+ * not stored, so only this read is shown; there is no list of past weeks to pretend to.
  */
-function Lines({ label, lines }: { label: string; lines: ReportLine[] }) {
-  if (!lines.length) return null;
+function Tile({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
-      <h3 className="text-sm font-semibold">{label}</h3>
-      <ul className="mt-2 grid gap-2">
-        {lines.map((l) => (
-          <li key={l.title} className="rounded-2xl bg-secondary/40 p-3 hairline">
-            <p className="text-[14px] font-medium leading-snug">{l.title}</p>
-            <p className="mt-1 text-[13px] text-muted-foreground tabular">{l.evidence}</p>
-            <p className="mt-1.5 text-xs text-muted-foreground">{l.confidenceText}</p>
-          </li>
-        ))}
-      </ul>
+    <div className="min-w-0 rounded-2xl bg-secondary/40 p-4 hairline">
+      <h4 className="text-xs font-semibold text-muted-foreground">{label}</h4>
+      <div className="mt-1.5 grid gap-1">{children}</div>
     </div>
   );
 }
 
 export function WeeklyReport({ data, savedObjective, client }: { data: Overview; savedObjective: Objective | null; client?: string | null }) {
   const w = useMemo(() => weeklyIntelligence(data), [data]);
-  const r = w.topRecommendation;
+  const e = useMemo(() => weeklyEditorial(w, data.formats), [w, data.formats]);
   const line = weeklyLine(w);
   return (
     <Card id="intel-weekly" title="Weekly intelligence report" summary={line.summary} status={line.status} summaryFoldedOnly desc={weeklyReportNote({ days: data.period.days, objective: data.objective, savedObjective, client: client ?? null })}>
       <div className="grid gap-4">
         <div>
-          <p className="text-[15px] font-semibold leading-snug">{w.headline}</p>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            {w.period}, judged on {w.objectiveLabel}, {w.postsAnalyzed.toLocaleString("en")} posts analysed
-          </p>
+          <p className="display text-[clamp(1.15rem,2.4vw,1.45rem)] leading-snug">{e.summary}</p>
+          <p className="mt-1.5 text-[13px] text-muted-foreground">{e.sub}</p>
           {w.emptyText && <p className="mt-2 text-sm text-muted-foreground">{w.emptyText}</p>}
         </div>
-        <Lines label="What is working" lines={w.movers} />
-        <Lines label="Needs attention" lines={w.attention} />
-        {r ? (
-          <div>
-            <h3 className="text-sm font-semibold">Make next</h3>
-            <div className="mt-2 rounded-2xl bg-secondary/40 p-3 hairline">
-              <p className="text-[14px] font-medium leading-snug">{r.title}</p>
-              <p className="mt-1 text-[13px]">{r.concept}</p>
-              <p className="mt-1 text-[13px] text-muted-foreground">{r.why}</p>
-              <p className="mt-1.5 text-xs text-muted-foreground">{r.confidenceText}</p>
-              {r.href && (
-                <Link href={r.href} className="mt-2 inline-flex min-h-11 items-center rounded-full bg-secondary px-4 text-sm font-medium hairline transition-colors hover:bg-secondary/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        <div className="grid items-start gap-3 sm:grid-cols-2">
+          {e.improvement && (
+            <Tile label="Biggest improvement">
+              <p className="text-[14px] font-medium leading-snug">{e.improvement.title}</p>
+              <p className="text-[13px] text-muted-foreground tabular">{e.improvement.evidence}</p>
+            </Tile>
+          )}
+          {e.strongest && (
+            <Tile label="Strongest content">
+              <p className="text-[14px] leading-snug">{e.strongest}</p>
+            </Tile>
+          )}
+          {e.attention.length > 0 && (
+            <Tile label="Needs attention">
+              <ul className="grid gap-2">
+                {e.attention.map((a) => (
+                  <li key={a.title}>
+                    <p className="text-[14px] font-medium leading-snug">{a.title}</p>
+                    <p className="text-[13px] text-muted-foreground tabular">{a.evidence}</p>
+                  </li>
+                ))}
+              </ul>
+            </Tile>
+          )}
+          {e.next ? (
+            <Tile label="Next step">
+              <p className="text-[14px] font-medium leading-snug">{e.next.title}</p>
+              <p className="text-[13px] text-muted-foreground">{e.next.why}</p>
+              {e.next.href && (
+                <Link href={e.next.href} className="mt-1 inline-flex min-h-11 items-center self-start rounded-full bg-secondary px-4 text-sm font-medium hairline transition-colors hover:bg-secondary/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                   Create from this
                 </Link>
               )}
-            </div>
-          </div>
-        ) : (
-          w.recommendationNote && <p className="text-sm text-muted-foreground">{w.recommendationNote}</p>
+            </Tile>
+          ) : (
+            e.nextNote && (
+              <Tile label="Next step">
+                <p className="text-[13px] text-muted-foreground">{e.nextNote}</p>
+              </Tile>
+            )
+          )}
+        </div>
+        {w.caveats.length > 0 && (
+          <InfoNote label="How to read this report">
+            <span className="grid gap-1">
+              {w.caveats.map((c) => (
+                <span key={c} className="block">{c}</span>
+              ))}
+            </span>
+          </InfoNote>
         )}
-        <ul className="grid gap-1 text-xs leading-relaxed text-muted-foreground" aria-label="How to read this report">
-          {w.caveats.map((c) => (
-            <li key={c}>{c}</li>
-          ))}
-        </ul>
       </div>
     </Card>
   );

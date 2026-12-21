@@ -95,10 +95,12 @@ export function bestGroups(formats: FormatGroup[]): { key: string; platform: str
 
 export const createHref = (id: string | null | undefined) => (id ? `/create?rec=${encodeURIComponent(id)}` : null);
 
-export function overviewUrl(days: number, objective: string | null, account: string | null, client: string | null = null): string {
+export function overviewUrl(days: number, objective: string | null, account: string | null, client: string | null = null, platform: string | null = null): string {
   const q = new URLSearchParams({ days: String(days) });
   if (objective) q.set("objective", objective);
   if (account) q.set("account", account);
+  // R1553: every account of one platform; one account wins, so the two are never sent together.
+  else if (platform) q.set("platform", platform);
   // R1243: an agency client's brand profile; "" is the owner's own brand and is the default, so it is never sent.
   if (client) q.set("client", client);
   return `/api/intelligence/overview?${q.toString()}`;

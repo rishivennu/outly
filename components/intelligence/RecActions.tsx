@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/client/api";
 import { NOTE_MAX } from "@/lib/intelligence/planner-core";
@@ -24,11 +24,18 @@ export interface RecActionsViewProps {
   error: string | null;
   thanks: boolean;
   note: string;
+  noting: boolean;
   onMove: (m: RecMove) => void;
   onAskReject: () => void;
   onCancelReject: () => void;
   onNote: (v: string) => void;
+  onToggleNote: () => void;
   onFeedback: (helpful: boolean) => void;
+}
+
+/** What an answer sends: the note only while the note field is open ("No note" closes it and drops the text). */
+export function feedbackPayload(helpful: boolean, note: string, noting: boolean): { helpful: boolean; note: string | null } {
+  return { helpful, note: noting ? note.trim() || null : null };
 }
 
 export function RecActionsView(p: RecActionsViewProps) {
@@ -55,14 +62,14 @@ export function RecActionsView(p: RecActionsViewProps) {
         )}
         {has("reject") && (
           <button type="button" className={quiet} disabled={p.pending} onClick={p.onAskReject}>
-            Not for me
+            Dismiss
           </button>
         )}
         {has("reject-confirm") && (
-          <span role="group" aria-label="Confirm not for me" className="flex flex-wrap items-center gap-2">
+          <span role="group" aria-label="Confirm dismiss" className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-medium">Hide this one for good?</span>
             <button type="button" className={cn(btn, "bg-destructive/10 text-destructive hover:bg-destructive/15")} disabled={p.pending} onClick={() => p.onMove("reject")}>
-              Yes, not for me
+              Yes, dismiss
             </button>
             <button type="button" className={quiet} disabled={p.pending} onClick={p.onCancelReject}>
               Keep it
@@ -70,32 +77,54 @@ export function RecActionsView(p: RecActionsViewProps) {
           </span>
         )}
       </div>
-      {has("feedback") && (
-        <div role="group" aria-label="Feedback on this recommendation" className="flex flex-wrap items-center gap-2">
-          <span className="text-[13px] text-muted-foreground">Was this helpful?</span>
-          <input
-            type="text"
-            value={p.note}
-            maxLength={NOTE_MAX}
-            onChange={(e) => p.onNote(e.target.value)}
-            placeholder="Optional note"
-            aria-label={`Optional note, up to ${NOTE_MAX} characters`}
-            className="min-h-11 min-w-0 flex-1 rounded-full bg-background/70 px-4 text-sm hairline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-          />
-          <button type="button" className={quiet} disabled={p.pending} onClick={() => p.onFeedback(true)}>
-            Yes
-          </button>
-          <button type="button" className={quiet} disabled={p.pending} onClick={() => p.onFeedback(false)}>
-            No
-          </button>
-        </div>
-      )}
+      {has("feedback") && <Feedback {...p} />}
       {p.thanks && <p className="text-[13px] text-muted-foreground" role="status">Thanks, your feedback is saved.</p>}
       {p.error && (
         <p className="rounded-2xl bg-destructive/10 p-3 text-[13px] font-medium text-destructive hairline" role="alert">
           {p.error}
         </p>
       )}
+    </div>
+  );
+}
+
+/** R1553: Helpful or Not helpful in one tap; the optional note opens on request and is sent with the answer. */
+function Feedback(p: RecActionsViewProps) {
+  const noting = p.noting;
+  const noteId = useId();
+  return (
+    <div role="group" aria-label="Feedback on this recommendation" className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[13px] text-muted-foreground">Was this helpful?</span>
+        <button type="button" className={quiet} disabled={p.pending} onClick={() => p.onFeedback(true)}>
+          Helpful
+        </button>
+        <button type="button" className={quiet} disabled={p.pending} onClick={() => p.onFeedback(false)}>
+          Not helpful
+        </button>
+        <button
+          type="button"
+          aria-expanded={noting}
+          aria-controls={noteId}
+          onClick={p.onToggleNote}
+          className="inline-flex min-h-11 items-center rounded-full px-2 text-[13px] font-medium text-muted-foreground underline-offset-4 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:underline"
+        >
+          {noting ? "No note" : "Add a note"}
+        </button>
+      </div>
+      <div id={noteId} inert={!noting || undefined} className={cn("grid transition-[grid-template-rows,opacity] duration-menu motion-reduce:transition-none", noting ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
+        <div className="min-h-0 overflow-hidden">
+          <input
+            type="text"
+            value={p.note}
+            maxLength={NOTE_MAX}
+            onChange={(e) => p.onNote(e.target.value)}
+            placeholder="Optional note, sent with your answer"
+            aria-label={`Optional note, up to ${NOTE_MAX} characters`}
+            className="min-h-11 w-full min-w-0 rounded-full bg-background/70 px-4 text-sm hairline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -109,6 +138,11 @@ export function RecActions({ id, status, hadFeedback, onStatus }: { id: string; 
   const [error, setError] = useState<string | null>(null);
   const [thanks, setThanks] = useState(false);
   const [note, setNote] = useState("");
+  const [noting, setNoting] = useState(false);
+  const toggleNote = () => {
+    if (noting) setNote("");
+    setNoting(!noting);
+  };
 
   const send = (action: string, payload?: unknown) => api<ActAnswer>(`/api/recommendations/${encodeURIComponent(id)}`, { method: "POST", json: { action, payload } });
   const message = (err: unknown) => (err instanceof ApiError ? err.message : "That didn't save. Try again in a moment.");
@@ -136,7 +170,7 @@ export function RecActions({ id, status, hadFeedback, onStatus }: { id: string; 
     setError(null);
     setFeedbackGiven(true);
     try {
-      await send("feedback", { helpful, note: note.trim() || null });
+      await send("feedback", feedbackPayload(helpful, note, noting));
       setThanks(true);
     } catch (err) {
       // Already given (409) stays given; any other refusal hands the row back.
@@ -157,10 +191,12 @@ export function RecActions({ id, status, hadFeedback, onStatus }: { id: string; 
       error={error}
       thanks={thanks}
       note={note}
+      noting={noting}
       onMove={(m) => void onMove(m)}
       onAskReject={() => setConfirming(true)}
       onCancelReject={() => setConfirming(false)}
       onNote={setNote}
+      onToggleNote={toggleNote}
       onFeedback={(h) => void onFeedback(h)}
     />
   );

@@ -88,7 +88,8 @@ export function ApprovalsList({ initial, canDecide, now, onDecided }: { initial:
   );
 }
 
-export function UsageStrip({ usage }: { usage: UsageView }) {
+/** `bare` (R1554): inside the side panel's Usage tab, without its own card and heading. */
+export function UsageStrip({ usage, bare = false }: { usage: UsageView; bare?: boolean }) {
   // R1440: replies from a top-up pack count on top of the plan's own, and are named under the bar.
   const extra = usage.replies.extra ?? 0;
   const rows = [
@@ -96,9 +97,9 @@ export function UsageStrip({ usage }: { usage: UsageView }) {
     { label: "Automatic replies", used: usage.replies.used, limit: usage.replies.limit + extra, note: extra > 0 ? `Includes ${extra} from a top-up` : null },
   ];
   return (
-    <section className={CARD} aria-labelledby="agent-usage">
-      <h2 id="agent-usage" className="text-[15px] font-semibold tracking-tight">Usage</h2>
-      <dl className="mt-3 grid grid-cols-1 gap-3">
+    <section className={bare ? undefined : CARD} aria-labelledby="agent-usage">
+      <h2 id="agent-usage" className={bare ? "sr-only" : "text-[15px] font-semibold tracking-tight"}>Usage this month</h2>
+      <dl className={cn("grid grid-cols-1 gap-3", !bare && "mt-3")}>
         {rows.map((r) => (
           <div key={r.label}>
             <div className="flex justify-between gap-3 text-[13px]">

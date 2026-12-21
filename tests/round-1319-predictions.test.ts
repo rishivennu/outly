@@ -257,7 +257,7 @@ describe("R1319 wiring", () => {
     expect(route).toContain("export const POST");
     expect(route).toContain("resolveClient(user");
     expect(read("app/api/intelligence/platforms/[platform]/route.ts")).toContain("params.platform");
-    expect(read("components/intelligence/IntelligenceView.tsx")).toContain("<PersonalBaselines client={client || null} />");
+    expect(read("components/intelligence/IntelligenceView.tsx")).toContain("<PersonalBaselines client={client || null} overview={data} onPredictions={setPredictions} allAccountsNote={narrowed} />");
     expect(read("lib/intelligence/model/scorer-core.ts")).not.toContain("prisma");
     expect(read("lib/intelligence/model/predict.ts")).toContain('import "server-only"');
     expect(read("lib/intelligence/profile.ts")).toContain("syncPredictions(ownerId");

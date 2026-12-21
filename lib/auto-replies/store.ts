@@ -40,6 +40,23 @@ export interface AutoRepliesHome {
   hits: HitView[];
   /** R1464: the dashboard at the top of the page. */
   summary: AutoRepliesSummary;
+  /**
+   * R1552: Instagram accounts in scope that are no longer connected (signed out, expired). Their automations cannot
+   * send, so the page marks them Needs attention once, with a Reconnect action. Never offered in the builder.
+   */
+  lost?: AccountOption[];
+  /** R1552: the account the counts were narrowed to (?account=), or null for every account in scope. */
+  account?: string | null;
+}
+
+/**
+ * R1552: one account inside the member's scope. An id outside it narrows to nothing (an empty list matches no row), so
+ * a typed ?account= can never widen what a teammate sees; the owner check stays in every query (userId).
+ */
+export function narrowScope(scope: Scope, account: string | null | undefined): Scope {
+  if (!account) return scope;
+  if (scope && !scope.includes(account)) return [];
+  return [account];
 }
 
 const toInput = (r: CommentRule): RuleInput => ({
@@ -57,7 +74,7 @@ const toInput = (r: CommentRule): RuleInput => ({
   active: r.active,
 });
 
-const EMPTY_STATS: RuleView["stats"] = { matched: 0, sent: 0, dms: 0, replies: 0, clicks: 0, failed: 0, lastAt: null };
+const EMPTY_STATS: RuleView["stats"] = { matched: 0, sent: 0, dms: 0, replies: 0, clicks: 0, failed: 0, lastAt: null, tapped: 0 };
 
 function view(r: CommentRule, stats: RuleView["stats"] = EMPTY_STATS): RuleView {
   const i = toInput(r);
@@ -68,11 +85,13 @@ async function stats(ruleIds: string[]): Promise<Map<string, RuleView["stats"]>>
   const out = new Map<string, RuleView["stats"]>(ruleIds.map((id) => [id, { ...EMPTY_STATS }]));
   if (!ruleIds.length) return out;
   const where = { ruleId: { in: ruleIds } };
-  const [byStatus, byDm, byReply, sums] = await Promise.all([
+  const [byStatus, byDm, byReply, sums, byTapped] = await Promise.all([
     db.ruleHit.groupBy({ by: ["ruleId", "status"], where, _count: { _all: true } }),
     db.ruleHit.groupBy({ by: ["ruleId"], where: { ...where, dmStatus: "sent" }, _count: { _all: true } }),
     db.ruleHit.groupBy({ by: ["ruleId"], where: { ...where, replyStatus: "sent" }, _count: { _all: true } }),
     db.ruleHit.groupBy({ by: ["ruleId"], where, _sum: { clicks: true }, _max: { createdAt: true } }),
+    // R1552: messages tapped at least once, so a person tapping three times is one conversion.
+    db.ruleHit.groupBy({ by: ["ruleId"], where: { ...where, clicks: { gt: 0 } }, _count: { _all: true } }),
   ]);
   for (const g of byStatus) {
     const s = out.get(g.ruleId)!;
@@ -82,6 +101,7 @@ async function stats(ruleIds: string[]): Promise<Map<string, RuleView["stats"]>>
   }
   for (const g of byDm) out.get(g.ruleId)!.dms = g._count._all;
   for (const g of byReply) out.get(g.ruleId)!.replies = g._count._all;
+  for (const g of byTapped) out.get(g.ruleId)!.tapped = g._count._all;
   for (const g of sums) {
     const s = out.get(g.ruleId)!;
     s.clicks = g._sum.clicks ?? 0;
@@ -100,7 +120,7 @@ export async function listRules(ownerId: string, scope: Scope = null): Promise<R
 
 export async function recentHits(ownerId: string, scope: Scope = null, take = 30): Promise<HitView[]> {
   const rows = await db.ruleHit.findMany({ where: { rule: scoped(ownerId, scope) }, orderBy: { createdAt: "desc" }, take: Math.min(100, take) });
-  return rows.map((h) => ({ id: h.id, ruleId: h.ruleId, fromName: h.fromName, status: h.status as HitStatus, dmStatus: h.dmStatus, replyStatus: h.replyStatus, error: h.error, clicks: h.clicks, at: h.createdAt.toISOString() }));
+  return rows.map((h) => ({ id: h.id, ruleId: h.ruleId, fromName: h.fromName, status: h.status as HitStatus, dmStatus: h.dmStatus, replyStatus: h.replyStatus, error: h.error, clicks: h.clicks, at: h.createdAt.toISOString(), socialAccountId: h.socialAccountId, sentAt: h.sentAt ? h.sentAt.toISOString() : null, attempts: h.attempts }));
 }
 
 export async function instagramAccounts(ownerId: string, scope: Scope = null): Promise<AccountOption[]> {
@@ -124,8 +144,14 @@ async function recentDays(ownerId: string, scope: Scope): Promise<{ hits: HitDay
  * delete them (updateRule and deleteRule allow both), but none of the history: no latest answers and empty day counts.
  * So the dashboard is closed on the server too, not only in the view.
  */
-export async function autoRepliesHome(ownerId: string, scope: Scope = null, tz = "UTC"): Promise<AutoRepliesHome> {
-  const [access, accounts, rules, hits, days] = await Promise.all([autoRepliesAccess(ownerId), instagramAccounts(ownerId, scope), listRules(ownerId, scope), recentHits(ownerId, scope), recentDays(ownerId, scope)]);
+export async function autoRepliesHome(ownerId: string, scope: Scope = null, tz = "UTC", opts: { account?: string | null; hits?: number } = {}): Promise<AutoRepliesHome> {
+  // R1552: the account picker narrows the counts, rules and answers; the account list itself stays whole. Only an
+  // account that is listed here narrows anything, so the picker and the numbers always say the same thing.
+  const take = Math.max(1, Math.min(100, Math.trunc(opts.hits ?? 30) || 30));
+  const [access, accounts, lost] = await Promise.all([autoRepliesAccess(ownerId), instagramAccounts(ownerId, scope), lostAccounts(ownerId, scope)]);
+  const account = opts.account && [...accounts, ...lost].some((a) => a.id === opts.account) ? opts.account : null;
+  const narrow = narrowScope(scope, account);
+  const [rules, hits, days] = await Promise.all([listRules(ownerId, narrow), recentHits(ownerId, narrow, take), recentDays(ownerId, narrow)]);
   const open = access.allowed;
   return {
     access: { ...access, words: lockWords(access.lock) },
@@ -133,7 +159,15 @@ export async function autoRepliesHome(ownerId: string, scope: Scope = null, tz =
     rules,
     hits: open ? hits : [],
     summary: summarize(rules, open ? days.hits : [], new Date(), tz, open && days.capped),
+    lost,
+    account,
   };
+}
+
+/** R1552: Instagram accounts in scope that are not connected any more, for the Needs attention state. */
+async function lostAccounts(ownerId: string, scope: Scope): Promise<AccountOption[]> {
+  const rows = await db.socialAccount.findMany({ where: { userId: ownerId, platform: "instagram", status: { not: "connected" }, ...(scope ? { id: { in: scope } } : {}) }, orderBy: { createdAt: "asc" }, take: 50 });
+  return rows.map((a) => ({ id: a.id, username: fmtHandle(a.username) || a.username, avatar: a.avatar, practice: isPracticeAccount(a) }));
 }
 
 async function assertOpen(ownerId: string) {

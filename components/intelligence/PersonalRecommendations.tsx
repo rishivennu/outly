@@ -23,7 +23,7 @@ function PersonalCard({ r }: { r: StoredRecommendation }) {
   return (
     <li className="rounded-2xl bg-secondary/40 p-4 hairline">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3 className="min-w-0 text-[15px] font-semibold leading-snug">{r.title}</h3>
+        <h4 className="min-w-0 text-[15px] font-semibold leading-snug">{r.title}</h4>
         <span className="whitespace-nowrap rounded-full bg-background/70 px-2.5 py-1 text-xs font-semibold hairline" aria-live="polite">
           {recStatusWord(status)}
         </span>

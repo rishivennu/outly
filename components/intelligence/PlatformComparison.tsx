@@ -17,10 +17,10 @@ export function PlatformComparison({ formats }: { formats: FormatGroup[] }) {
         <div className="grid gap-3 sm:grid-cols-2">
           {groups.map((p) => (
             <div key={p.platform} className="rounded-2xl bg-secondary/40 p-4 hairline">
-              <h3 className="flex items-center gap-2 text-[15px] font-semibold">
+              <h4 className="flex items-center gap-2 text-[15px] font-semibold">
                 {isPlatformKey(p.platform) && <PlatformOrb platform={p.platform} size={18} />}
                 {platformLabel(p.platform)}
-              </h3>
+              </h4>
               <ul className="mt-3 grid gap-3">
                 {p.groups.map((g) => {
                   const primary = g.primary ? g.metrics.find((m) => m.metric === g.primary) : undefined;

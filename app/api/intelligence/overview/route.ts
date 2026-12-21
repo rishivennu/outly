@@ -1,5 +1,7 @@
 import { HttpError, json, route } from "@/lib/http";
-import { analyticsScope } from "@/lib/profiles";
+import { isPlatform } from "@/lib/domain";
+import { parseScope } from "@/lib/intelligence/scope-core";
+import { intelligenceAccounts } from "@/lib/intelligence/scope";
 import { isObjective } from "@/lib/intelligence/core";
 import { accountIdsForClient, getBrandProfile } from "@/lib/intelligence/memory";
 import { overview } from "@/lib/intelligence/service";
@@ -16,6 +18,7 @@ const DAYS = [7, 28, 90];
  * R1236: the Content Intelligence read model. ?days= picks the window (28 by default) and ?objective= judges this
  * read against another objective without saving it. Member scope is respected through analyticsScope, so a member
  * only ever sees the accounts they may work on.
+ * R1553: ?platform= reads every account of one platform this person may see (?account= wins when both are sent).
  */
 export const GET = route(
   async (req, { user }) => {
@@ -41,7 +44,9 @@ export const GET = route(
       clientObjective = profile.objective;
       clientIds = (await accountIdsForClient(user.id, client)) ?? [];
     }
-    const scoped = await analyticsScope(user, q.get("account"));
+    const platform = q.get("platform");
+    if (platform !== null && !isPlatform(platform)) throw new HttpError(400, "That platform is not one Outlly reads.", "BAD_PLATFORM");
+    const scoped = await intelligenceAccounts(user, parseScope({ account: q.get("account"), platform }));
     // Picking an account the client does not own leaves nothing, and the dashboard shows that as an empty read.
     const own = clientIds?.length ? new Set(clientIds) : null;
     const accountIds = own ? (scoped ? scoped.filter((id) => own.has(id)) : [...own]) : scoped;

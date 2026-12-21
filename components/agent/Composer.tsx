@@ -1,8 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { ImagePlus, Library, Paperclip, Send, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/field";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp, Library, Paperclip, Square, X } from "lucide-react";
 import { Sheet } from "@/components/shared/Sheet";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
@@ -10,22 +8,27 @@ import { api, offerUpgrade } from "@/lib/client/api";
 import { acceptAttr, limitsProblem, upgradeFor, uploadVideo, useUploadLimits } from "@/lib/client/upload";
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
 import type { LibraryFile, LibraryView } from "@/lib/media/library-core";
-import type { AccountCapsView, SendResult } from "@/lib/agent/views";
-import { fmtHandle } from "@/lib/handle";
+import { RUN_LABEL } from "@/lib/agent/state-core";
+import type { AccountCapsView, RunView, SendResult } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
-import { agentApi, CARD, errText, PracticeTag, SMALL_BTN } from "./bits";
-import { accountChip, EXAMPLES, newClientKey, platformName, unwrap } from "./agent-core";
+import { agentApi, errText, SMALL_BTN } from "./bits";
+import { accountChip, enterAction, sendKey, unwrap, type SendKey } from "./agent-core";
+import { AccountPicker, accountName } from "./AccountPicker";
 
 const MAX_TEXT = 2000;
 const MAX_FILES = 10;
+const MAX_HEIGHT = 224;
+const ICON_BTN = "grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
 
 type Attached = { key: string; id: string | null; name: string; kind: "video" | "image"; progress: number; thumb: string | null; problem: string | null };
 
 /**
- * What the creator asks for: the instruction, files (uploaded here or picked from the library) and the accounts it is
- * about. Sending creates the run on the server; the page shows only what the server answered.
+ * R1554: the chat composer. What the creator asks for: the instruction (grows as they type), files (uploaded here or
+ * picked from the library) and the accounts it is about. Sending creates the run on the server with one clientKey per
+ * send, so a double tap or a retry after a lost answer makes one run. Stop cancels this chat's running task through
+ * the run's own cancel; the page shows only what the server answered.
  */
-export function Composer({ accounts, conversationId, disabled, disabledWhy, onSent }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; onSent: (r: SendResult, conversationId: string) => void }) {
+export function Composer({ accounts, conversationId, disabled, disabledWhy, onSent, onSending, fill, stopRun, onStop }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void }) {
   const toast = useToast();
   const lim = useUploadLimits();
   const [text, setText] = useState("");
@@ -33,14 +36,39 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [library, setLibrary] = useState(false);
-  const key = useRef<string | null>(null);
+  const key = useRef<SendKey | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
 
   const uploading = files.some((f) => !f.id && !f.problem);
   const ready = text.trim().length > 0 && !uploading && !busy && !disabled;
 
-  const patch = (k: string, p: Partial<Attached>) => setFiles((xs) => xs.map((x) => (x.key === k ? { ...x, ...p } : x)));
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
+  }, [text]);
 
+  // A quick-action card fills the box and puts the caret at the end; it never sends by itself.
+  useEffect(() => {
+    if (!fill) return;
+    setText(fill.text.slice(0, MAX_TEXT));
+    key.current = null;
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, [fill]);
+
+  // Picked accounts that stop being usable (a reconnect, a permission taken away) drop out before the next send.
+  useEffect(() => {
+    setPicked((xs) => xs.filter((x) => accounts.some((a) => a.accountId === x && !accountChip(a).disabled)));
+  }, [accounts]);
+
+  const patch = (k: string, p: Partial<Attached>) => setFiles((xs) => xs.map((x) => (x.key === k ? { ...x, ...p } : x)));
   const addFile = async (file: File) => {
     const k = `${file.name}-${file.size}-${file.lastModified}`;
     if (files.some((f) => f.key === k)) return;
@@ -83,129 +111,135 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     setFiles((xs) => [...xs, { key: `lib-${f.id}`, id: f.id, name: f.name, kind, progress: 1, thumb: f.thumbnailUrl, problem: null }]);
   };
 
+  const shownConv = useRef(conversationId);
+  shownConv.current = conversationId;
+
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
     setBusy(true);
-    key.current ??= newClientKey();
+    const said = text.trim();
+    const k = (key.current = sendKey(key.current, said, conversationId));
+    const from = conversationId;
+    const created = !conversationId;
+    onSending?.(said);
     try {
       let cid = conversationId;
       if (!cid) {
-        const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: text.trim().slice(0, 80) } });
-        cid = unwrap<{ id: string }>(r, "conversation").id;
+        if (!k.cid) {
+          const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: said.slice(0, 80) } });
+          k.cid = unwrap<{ id: string }>(r, "conversation").id;
+        }
+        cid = k.cid;
       }
       const r = await agentApi<SendResult>(`/api/agent/conversations/${encodeURIComponent(cid)}/messages`, {
         method: "POST",
-        json: { text: text.trim(), mediaIds: files.filter((f) => f.id).map((f) => f.id), accountIds: picked, clientKey: key.current },
+        json: { text: said, mediaIds: files.filter((f) => f.id).map((f) => f.id), accountIds: picked, clientKey: k.key },
       });
       key.current = null;
-      setText("");
-      setFiles([]);
-      onSent(r, cid);
+      // R1554 review N7: one composer serves every chat. Clear it only if it still shows the chat this was sent from,
+      // so a late answer never wipes what was typed since in another chat.
+      if (shownConv.current === from) {
+        setText("");
+        setFiles([]);
+      }
+      onSent(r, cid, created);
     } catch (err) {
       toast(errText(err), "error");
+      onSending?.(null);
     } finally {
       setBusy(false);
     }
   };
 
+  const chosen = accounts.filter((a) => picked.includes(a.accountId));
+
   return (
-    <section className={CARD} aria-labelledby="agent-ask">
+    <section aria-labelledby="agent-ask" className="glass hairline rounded-[28px] p-2 shadow-[0_18px_40px_-24px_rgb(0_0_0/.45)]">
       <form onSubmit={send}>
-        <label id="agent-ask" htmlFor="agent-text" className="text-[15px] font-semibold tracking-tight">What should the agent do?</label>
-        <Textarea
-          id="agent-text"
-          className="mt-3 min-h-[7rem]"
-          rows={4}
-          maxLength={MAX_TEXT}
-          value={text}
-          disabled={disabled}
-          placeholder="Write captions for this video and schedule it for Friday 6 pm on Instagram and YouTube"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
-          }}
-        />
-        {!text && !disabled && (
-          <div className="mt-3 flex flex-wrap gap-2" aria-label="Examples">
-            {EXAMPLES.map((x) => (
-              <button key={x} type="button" className={cn(SMALL_BTN, "text-left text-muted-foreground")} onClick={() => setText(x)}>{x}</button>
-            ))}
-          </div>
-        )}
+        <label id="agent-ask" htmlFor="agent-text" className="sr-only">Message the agent</label>
 
-        {files.length > 0 && (
-          <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2" aria-label="Attached files">
-            {files.map((f) => (
-              <li key={f.key} className="flex items-center gap-3 rounded-2xl bg-secondary/40 p-2 hairline">
-                <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-secondary">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {f.thumb ? <img src={f.thumb} alt="" className="h-full w-full object-cover" /> : <Paperclip className="h-4 w-4 text-muted-foreground" aria-hidden />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{f.name}</span>
-                  <span className={cn("block text-[12px]", f.problem ? "text-destructive" : "text-muted-foreground")}>
-                    {f.problem ?? (f.id ? (f.kind === "video" ? "Video ready" : "Photo ready") : `Uploading ${Math.round(f.progress * 100)}%`)}
-                  </span>
-                </span>
-                <button type="button" aria-label={`Remove ${f.name}`} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-secondary" onClick={() => setFiles((xs) => xs.filter((x) => x.key !== f.key))}>
-                  <X className="h-4 w-4" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {accounts.length > 0 && (
-          <fieldset className="mt-4">
-            <legend className="text-[13px] font-medium text-muted-foreground">Accounts (none picked = the agent decides from your instruction)</legend>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {accounts.map((a) => {
-                const chip = accountChip(a);
-                const on = picked.includes(a.accountId);
-                const name = fmtHandle(a.handle) || a.displayName || platformName(a.platform);
-                return (
-                  <button
-                    key={a.accountId}
-                    type="button"
-                    aria-pressed={on}
-                    disabled={chip.disabled || disabled}
-                    title={chip.hint ?? undefined}
-                    onClick={() => setPicked((xs) => (on ? xs.filter((x) => x !== a.accountId) : [...xs, a.accountId]))}
-                    className={cn(SMALL_BTN, "max-w-full", on && "bg-foreground text-background [@media(hover:hover)]:hover:bg-foreground/90")}
-                  >
-                    <PlatformGlyph platform={a.platform} className="h-4 w-4" />
-                    <span className="min-w-0 truncate">{name}</span>
-                    {a.practice && <PracticeTag />}
-                    {chip.hint && <span className="sr-only">. {chip.hint}</span>}
-                  </button>
-                );
-              })}
-            </div>
-            {accounts.some((a) => accountChip(a).hint) && (
-              <ul className="mt-2 grid grid-cols-1 gap-0.5 text-[12px] text-muted-foreground">
-                {accounts.map((a) => ({ a, c: accountChip(a) })).filter((x) => x.c.hint).map(({ a, c }) => (
-                  <li key={a.accountId}>{platformName(a.platform)}{a.handle ? ` ${fmtHandle(a.handle)}` : ""}: {c.hint}</li>
+        {(files.length > 0 || chosen.length > 0) && (
+          <div className="flex flex-wrap gap-2 px-2 pt-1">
+            {files.length > 0 && (
+              <ul className="flex min-w-0 max-w-full flex-wrap gap-2" aria-label="Attached files">
+                {files.map((f) => (
+                  <li key={f.key} className="flex min-w-0 max-w-full items-center gap-2 rounded-2xl bg-secondary/50 p-1 pr-0 hairline sm:max-w-[16rem]">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-xl bg-secondary">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {f.thumb ? <img src={f.thumb} alt="" className="h-full w-full object-cover" /> : <Paperclip className="h-4 w-4 text-muted-foreground" aria-hidden />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12px] font-medium">{f.name}</span>
+                      <span className={cn("block text-[11px]", f.problem ? "text-destructive" : "text-muted-foreground")}>
+                        {f.problem ?? (f.id ? (f.kind === "video" ? "Video ready" : "Photo ready") : `Uploading ${Math.round(f.progress * 100)}%`)}
+                      </span>
+                    </span>
+                    <button type="button" aria-label={`Remove ${f.name}`} className={ICON_BTN} onClick={() => setFiles((xs) => xs.filter((x) => x.key !== f.key))}>
+                      <X className="h-4 w-4" aria-hidden />
+                    </button>
+                  </li>
                 ))}
               </ul>
             )}
-          </fieldset>
+            {chosen.length > 0 && (
+              <ul className="flex min-w-0 max-w-full flex-wrap gap-1.5" aria-label="Accounts for this instruction">
+                {chosen.map((a) => (
+                  <li key={a.accountId} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-secondary/60 pl-2.5 text-[12px] font-medium hairline">
+                    <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 truncate">{accountName(a)}</span>
+                    <button type="button" aria-label={`Remove ${accountName(a)}`} className="grid h-9 w-9 touch:h-11 touch:w-11 shrink-0 place-items-center rounded-full text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-secondary" onClick={() => setPicked((xs) => xs.filter((x) => x !== a.accountId))}>
+                      <X className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <textarea
+          ref={area}
+          id="agent-text"
+          rows={1}
+          maxLength={MAX_TEXT}
+          value={text}
+          disabled={disabled}
+          placeholder="Tell the agent what you need"
+          aria-describedby={disabled && disabledWhy ? "agent-why" : undefined}
+          className="block max-h-56 min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          data-lenis-prevent
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            const act = enterAction({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing }, window.matchMedia("(pointer: coarse)").matches);
+            if (act === "send") {
+              e.preventDefault();
+              void send();
+            }
+          }}
+        />
+
+        <div className="flex flex-wrap items-center gap-1 px-1">
           <input ref={input} type="file" multiple hidden accept={`${acceptAttr(lim)},${PHOTO_ACCEPT}`} onChange={(e) => (pickFiles(e.target.files), (e.target.value = ""))} />
-          <button type="button" className={SMALL_BTN} disabled={disabled || files.length >= MAX_FILES} onClick={() => input.current?.click()}>
-            <ImagePlus className="h-4 w-4" aria-hidden /> Attach
+          <button type="button" className={ICON_BTN} aria-label="Attach a photo or video" title="Attach" disabled={disabled || files.length >= MAX_FILES} onClick={() => input.current?.click()}>
+            <Paperclip className="h-5 w-5" aria-hidden />
           </button>
-          <button type="button" className={SMALL_BTN} disabled={disabled || files.length >= MAX_FILES} onClick={() => setLibrary(true)}>
-            <Library className="h-4 w-4" aria-hidden /> From library
+          <button type="button" className={ICON_BTN} aria-label="Pick from your Media Library" title="Media Library" disabled={disabled || files.length >= MAX_FILES} onClick={() => setLibrary(true)}>
+            <Library className="h-5 w-5" aria-hidden />
           </button>
-          <Button type="submit" variant="lime" size="sm" className="ml-auto" disabled={!ready}>
-            <Send className="h-4 w-4" aria-hidden />
-            {busy ? "Sending…" : uploading ? "Uploading…" : "Send"}
-          </Button>
+          <AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />
+          <div className="ml-auto flex items-center gap-2">
+            {stopRun && onStop && (
+              <button type="button" className={cn(SMALL_BTN, "min-h-11")} onClick={onStop} aria-label={`Stop the task. Now: ${RUN_LABEL[stopRun.status]}`}>
+                <Square className="h-3.5 w-3.5 fill-current" aria-hidden /> Stop
+              </button>
+            )}
+            <button type="submit" disabled={!ready} aria-label={busy ? "Sending" : uploading ? "Uploading" : "Send"} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
+              {busy ? <span aria-hidden className="h-4 w-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" /> : <ArrowUp className="h-5 w-5" aria-hidden />}
+            </button>
+          </div>
         </div>
-        {disabled && disabledWhy && <p className="mt-2 text-[13px] text-muted-foreground">{disabledWhy}</p>}
+        {disabled && disabledWhy && <p id="agent-why" className="px-3 pb-1 pt-1 text-[12px] text-muted-foreground">{disabledWhy}</p>}
       </form>
       <LibraryPicker open={library} onOpenChange={setLibrary} onPick={fromLibrary} chosen={files.map((f) => f.id).filter(Boolean) as string[]} />
     </section>

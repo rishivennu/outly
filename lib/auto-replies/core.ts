@@ -245,7 +245,7 @@ export interface RuleView {
   buttonUrl: string;
   active: boolean;
   createdAt: string;
-  stats: { matched: number; sent: number; dms: number; replies: number; clicks: number; failed: number; lastAt: string | null };
+  stats: { matched: number; sent: number; dms: number; replies: number; clicks: number; failed: number; lastAt: string | null; /** R1552: messages whose button was tapped at least once (unique), apart from total taps. */ tapped?: number };
 }
 
 export interface HitView {
@@ -258,6 +258,10 @@ export interface HitView {
   error: string | null;
   clicks: number;
   at: string;
+  /** R1552: the account it answered on, when it was sent and how many tries it took (the Recent activity panel). */
+  socialAccountId?: string;
+  sentAt?: string | null;
+  attempts?: number;
 }
 
 /* R1464: the Auto-replies dashboard. Totals over every rule (all time) and the same counts day by day, in the creator's

@@ -42,15 +42,16 @@ export function ApprovalCard({ a, canDecide, onDecided, now }: { a: ApprovalView
   };
 
   return (
-    <article className="rounded-[20px] bg-secondary/40 p-4 hairline" aria-label={a.summary}>
-      <div className="flex flex-wrap items-center gap-2">
-        {a.platform && <PlatformGlyph platform={a.platform as Platform} className="h-5 w-5" />}
+    <article className="rounded-[20px] bg-secondary/40 p-3 hairline sm:p-4" aria-label={a.summary}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {a.platform && <PlatformGlyph platform={a.platform as Platform} className="h-5 w-5 shrink-0" />}
         <span className="text-[13px] font-semibold">{KIND_LABEL[a.kind]}</span>
-        {a.accountLabel && <span className="text-[13px] text-muted-foreground">{a.platform ? `${platformName(a.platform)} · ` : ""}{a.accountLabel}</span>}
-        <StatusText tone={RISK_TONE[a.risk]} label={RISK_LABEL[a.risk]} className="ml-auto" />
+        {a.accountLabel && <span className="min-w-0 truncate text-[13px] text-muted-foreground">{a.platform ? `${platformName(a.platform)} · ` : ""}{a.accountLabel}</span>}
+        <StatusText tone={RISK_TONE[a.risk]} label={RISK_LABEL[a.risk]} className="ml-auto text-[12px]" />
         {a.practice && <PracticeTag />}
       </div>
-      <p className="mt-2 text-sm font-medium [overflow-wrap:anywhere]">{a.summary}</p>
+      <p className="mt-1.5 text-sm font-medium [overflow-wrap:anywhere]">{a.summary}</p>
+      <p className="text-[12px] text-muted-foreground">Asked <When at={a.createdAt} /></p>
       {a.reason && <p className="mt-1 text-[13px] text-muted-foreground">{a.reason}</p>}
 
       {original && (

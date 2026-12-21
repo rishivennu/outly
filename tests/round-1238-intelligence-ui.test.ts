@@ -139,7 +139,7 @@ describe("R1238 nav", () => {
 describe("R1238 the page and its sections", () => {
   const view = read("components/intelligence/IntelligenceView.tsx");
   const page = read("app/(studio)/intelligence/page.tsx");
-  const files = ["IntelligenceView", "GrowthOverview", "SignalSection", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "NextContentRecommendations", "bits"].map((f) => read(`components/intelligence/${f}.tsx`));
+  const files = ["IntelligenceView", "GrowthOverview", "SummaryCards", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "NextContentRecommendations", "bits"].map((f) => read(`components/intelligence/${f}.tsx`));
 
   test("the server page is dynamic, titled, and survives a failed first read", () => {
     expect(page).toContain('export const dynamic = "force-dynamic"');
@@ -150,7 +150,8 @@ describe("R1238 the page and its sections", () => {
     expect(read("app/(studio)/intelligence/loading.tsx")).toContain("RouteSkeleton");
   });
   test("every section is rendered by the view, in the spec's order", () => {
-    const order = ["<GrowthOverview", "<WhatIsWorking", "<WhatNeedsAttention", "<FormatPerformance", "<PlatformComparison", "<BestPerformingContent", "<NextContentRecommendations"];
+    // R1553: the hub groups them: overview (with the three summary cards), recommendations, then the patterns.
+    const order = ["<GrowthOverview", "<SummaryCards", "<NextContentRecommendations", "<FormatPerformance", "<PlatformComparison", "<BestPerformingContent"];
     let at = -1;
     for (const tag of order) {
       const i = view.indexOf(tag);

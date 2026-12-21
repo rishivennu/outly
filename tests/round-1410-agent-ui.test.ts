@@ -305,18 +305,26 @@ describe("R1410 QA a notification link opens its run, Recent runs always reachab
     expect(v).toContain("if (linkedRun) void open(linkedRun, true);");
     expect(v).toContain("shownRun(r, h.activeRun, pinned.current)");
     expect(v).not.toContain("!run && home.runs.length > 0");
-    expect(v).toContain("{home.runs.length > 0 && (");
-    expect(v).toContain('aria-current={shown ? "true" : undefined}');
-    expect(v).toContain("label={RUN_LABEL[r.status]}");
-    expect(v).toMatch(/min-h-11 w-full[^"]*"[\s\S]*?<span className="min-w-0 flex-1 truncate">\{r\.instruction\}/);
+    // R1554: Recent runs moved into the history panel as "Recent tasks", passed every run the home view has.
+    expect(v).toContain("runs={home.runs}");
+    const h = read(`${DIR}/HistoryPanel.tsx`);
+    expect(h).toContain("{runs.length > 0 && (");
+    expect(h).toContain('aria-current={shown ? "true" : undefined}');
+    expect(h).toContain("label={RUN_LABEL[r.status]}");
+    expect(h).toMatch(/min-h-11 w-full[^"]*"[\s\S]*?<span className="min-w-0 flex-1 truncate">\{r\.instruction\}/);
   });
 });
 
 describe("R1410 QA columns never grow past their track", () => {
   test("both AgentView columns and the page grid carry an explicit minmax(0,...) track", () => {
     const v = read(`${DIR}/AgentView.tsx`);
-    expect(v.match(/<div className="grid grid-cols-1 min-w-0 gap-4">/g)?.length).toBe(2);
-    expect(v).toContain("mt-6 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]");
+    // R1554: one three-panel grid; the middle track is always minmax(0,1fr) whichever panels are open.
+    expect(v).toContain('cn("mt-6 grid grid-cols-1 items-start gap-4", panelCols(panels.history, panels.side))');
+    expect(v).toContain('<div className="flex min-h-[calc(100dvh-14rem)] min-w-0 flex-col">');
+    const core = read(`${DIR}/agent-core.ts`);
+    const cols = [...core.matchAll(/return "(xl:grid-cols-\[[^"]+\])"/g)].map((m) => m[1]!);
+    expect(cols.length).toBe(4);
+    for (const c of cols) expect(c).toContain("_minmax(0,1fr)_");
   });
   test("no content grid in components/agent is left with an auto track", () => {
     for (const [f, s] of all.filter(([f]) => f.startsWith(DIR))) {

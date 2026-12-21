@@ -110,10 +110,12 @@ const props = (o: Partial<RecActionsViewProps> = {}): RecActionsViewProps => ({
   error: null,
   thanks: false,
   note: "",
+  noting: false,
   onMove: () => {},
   onAskReject: () => {},
   onCancelReject: () => {},
   onNote: () => {},
+  onToggleNote: () => {},
   onFeedback: () => {},
   ...o,
 });
@@ -129,18 +131,19 @@ describe("R1248 planner actions on a card", () => {
     expect(recControls("accepted")).toEqual(["done", "reject", "feedback"]);
     expect(recControls("edited")).toEqual(["done", "reject", "feedback"]);
     for (const s of ["done", "rejected", "expired", "nonsense"]) expect(recControls(s)).toEqual(["feedback"]);
-    const labels = ["Create from this", "Save for later", "Mark done", "Not for me"];
+    // R1553: "Not for me" is worded Dismiss, the feedback buttons Helpful and Not helpful.
+    const labels = ["Create from this", "Save for later", "Mark done", "Dismiss"];
     const want: Record<string, string[]> = {
-      open: ["Create from this", "Save for later", "Not for me"],
-      saved: ["Create from this", "Not for me"],
-      accepted: ["Mark done", "Not for me"],
+      open: ["Create from this", "Save for later", "Dismiss"],
+      saved: ["Create from this", "Dismiss"],
+      accepted: ["Mark done", "Dismiss"],
       done: [],
       expired: [],
     };
     for (const [status, shown] of Object.entries(want)) {
       const b = buttons({ status });
       for (const l of labels) expect(b.has(l), `${status}: ${l}`).toBe(shown.includes(l));
-      expect(b.has("Yes") && b.has("No"), `${status}: feedback`).toBe(true);
+      expect(b.has("Helpful") && b.has("Not helpful"), `${status}: feedback`).toBe(true);
     }
     expect(buttons({ status: "open" }).out).toContain('href="/create?rec=rec1"');
     expect(recStatusWord("expired")).toBe("Expired");
@@ -150,12 +153,12 @@ describe("R1248 planner actions on a card", () => {
   test("reject needs a confirm step", () => {
     expect(recControls("open", { confirming: true })).toEqual(["create", "save", "reject-confirm", "reject-cancel", "feedback"]);
     const ask = buttons({ status: "open" });
-    expect(ask.has("Not for me")).toBe(true);
-    expect(ask.has("Yes, not for me")).toBe(false);
+    expect(ask.has("Dismiss")).toBe(true);
+    expect(ask.has("Yes, dismiss")).toBe(false);
     const confirm = buttons({ status: "open", confirming: true });
-    expect(confirm.has("Yes, not for me")).toBe(true);
+    expect(confirm.has("Yes, dismiss")).toBe(true);
     expect(confirm.has("Keep it")).toBe(true);
-    expect(confirm.has("Not for me")).toBe(false);
+    expect(confirm.has("Dismiss")).toBe(false);
     const src = read("components/intelligence/RecActions.tsx");
     // The first click only asks; the move is sent from the confirm button.
     expect(src).toContain("onClick={p.onAskReject}");

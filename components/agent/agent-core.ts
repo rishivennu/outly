@@ -31,6 +31,17 @@ export function newClientKey(rand: () => string = () => Math.random().toString(3
   return `ui-${now.toString(36)}-${rand()}`;
 }
 
+/**
+ * The idempotency key of one send. A retry of the same words in the same chat reuses the key and the chat the first
+ * try made, so a lost answer never makes a second run or a second chat. Edited words are a new send with a new key.
+ */
+export type SendKey = { key: string; said: string; chat: string | null; cid: string | null };
+export function sendKey(prev: SendKey | null, said: string, chat: string | null, make: () => string = newClientKey): SendKey {
+  if (!prev || prev.chat !== chat) return { key: make(), said, chat, cid: null };
+  // The chat a failed first try already made is kept for the edited words too, so it never sits empty.
+  return prev.said === said ? prev : { key: make(), said, chat, cid: prev.cid };
+}
+
 export type Tone = "ok" | "busy" | "warn" | "bad" | "idle";
 
 export const STEP_TONE: Record<StepStatus, Tone> = {
@@ -355,4 +366,146 @@ export function outcomeNote(status: StepStatus, outcome: Outcome | null | undefi
   if (!outcome || outcome === "ok") return null;
   if (status === "done" || status === "skipped" || status === "cancelled") return null;
   return outcome;
+}
+
+/* ------------------------------------------------------------------ R1554 redesign */
+
+export type AgentState = "active" | "working" | "approval" | "attention" | "paused" | "off";
+export type AgentStatus = { state: AgentState; label: string; tone: Tone; line: string };
+
+/**
+ * R1554: the header's status control. Paused is the workspace stop (emergency-stop), so its line says what that
+ * holds; a plan or account problem is "Needs attention" with the access reason, never a made-up cause.
+ */
+export function agentStatus(o: { settings: Pick<SettingsView, "enabled" | "stoppedAt" | "stopReason">; access: Pick<AccessView, "ok" | "code" | "reason">; run: Pick<RunView, "status"> | null; pendingApprovals: number }): AgentStatus {
+  if (o.settings.stoppedAt || o.access.code === "stopped") return { state: "paused", label: "Paused", tone: "idle", line: o.settings.stopReason ? `Paused: ${o.settings.stopReason}.` : "Nothing runs, posts or replies until the agent is activated." };
+  if (!o.access.ok) return { state: "attention", label: "Needs attention", tone: "warn", line: o.access.reason ?? "The agent can't run right now." };
+  if (!o.settings.enabled) return { state: "off", label: "Off", tone: "idle", line: "The agent is off. Turn it on in Settings." };
+  const s = o.run?.status ?? null;
+  if (s === "awaiting_info") return { state: "attention", label: "Needs attention", tone: "warn", line: "A task is waiting for your answer." };
+  if (s === "awaiting_approval" || o.pendingApprovals > 0) return { state: "approval", label: "Waiting for approval", tone: "warn", line: o.pendingApprovals === 1 ? "1 action is waiting for your yes." : o.pendingApprovals > 1 ? `${o.pendingApprovals} actions are waiting for your yes.` : "A task is waiting for your yes." };
+  if (s && isRunActive(s)) return { state: "working", label: "Working", tone: "busy", line: "A task is running now." };
+  return { state: "active", label: "Active", tone: "ok", line: "Ready for your next instruction." };
+}
+
+export type DateGroup = "Today" | "Yesterday" | "Previous 7 days" | "Older";
+export const DATE_GROUPS: DateGroup[] = ["Today", "Yesterday", "Previous 7 days", "Older"];
+
+/** Which history group a chat falls in, by the viewer's own calendar days. */
+export function dateGroup(at: string, now: number): DateGroup {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "Older";
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const t = d.getTime();
+  if (t >= start.getTime()) return "Today";
+  const yesterday = new Date(start);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (t >= yesterday.getTime()) return "Yesterday";
+  const week = new Date(start);
+  week.setDate(week.getDate() - 7);
+  return t >= week.getTime() ? "Previous 7 days" : "Older";
+}
+
+/** Chats matching the search (title words, any case), in date groups, newest first; empty groups are left out. */
+export function groupConversations<T extends { title: string; updatedAt: string }>(items: T[], now: number, query = ""): { group: DateGroup; items: T[] }[] {
+  const q = query.trim().toLowerCase();
+  const hit = q ? items.filter((c) => c.title.toLowerCase().includes(q)) : items;
+  const sorted = [...hit].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return DATE_GROUPS.map((group) => ({ group, items: sorted.filter((c) => dateGroup(c.updatedAt, now) === group) })).filter((g) => g.items.length > 0);
+}
+
+export type QuickAction = { id: string; label: string; line: string; prompt: string; needs: Capability[] };
+
+/**
+ * R1554: the welcome cards. A card only fills the composer; the creator still reads and sends it. `needs` is
+ * any-of: the card shows when at least one connected account can do one of those (empty = no account needed).
+ */
+export const QUICK_ACTIONS: QuickAction[] = [
+  { id: "plan-week", label: "Plan my weekly content", line: "A week of posts with times", prompt: "Plan my content for next week: suggest what to post each day and the best time for each platform.", needs: ["schedule"] },
+  { id: "captions", label: "Generate captions", line: "Captions for each platform", prompt: "Write captions for this video for each of my platforms.", needs: [] },
+  { id: "publish", label: "Publish across platforms", line: "One post, every account", prompt: "Publish this to my connected accounts with a caption for each platform.", needs: ["publish_video", "publish_image", "publish_text"] },
+  { id: "reply", label: "Reply to comments", line: "Drafts for new comments", prompt: "Draft replies to the new comments on my latest posts.", needs: ["reply_comments"] },
+  { id: "inbox", label: "Manage my inbox", line: "Sort what needs you", prompt: "Go through my new comments and messages, sort them and tell me which need me.", needs: ["read_comments", "read_dms"] },
+  { id: "analyze", label: "Analyze my performance", line: "What worked and why", prompt: "How did my posts do over the last 30 days, and what should I change?", needs: ["analytics"] },
+  { id: "best", label: "Find my best-performing content", line: "Your top posts", prompt: "Which of my posts did best, and why?", needs: ["analytics"] },
+  { id: "repurpose", label: "Repurpose existing videos", line: "New posts from old videos", prompt: "Turn this video into short clips with captions for my other platforms.", needs: ["publish_video"] },
+];
+
+/** The cards the creator's accounts and plan can do right now. */
+export function quickActions(accounts: Pick<AccountCapsView, "caps">[]): QuickAction[] {
+  return QUICK_ACTIONS.filter((q) => q.needs.length === 0 || accounts.some((a) => q.needs.some((c) => a.caps[c]?.state === "enabled")));
+}
+
+/** Accounts the agent may act on (the composer's chip rule). */
+export const authorizedIds = (accounts: Pick<AccountCapsView, "accountId" | "caps" | "status" | "practice">[]) => accounts.filter((a) => !accountChip(a).disabled).map((a) => a.accountId);
+
+export type AccountGroup<A> = { platform: Platform; label: string; items: { a: A; chip: { disabled: boolean; hint: string | null } }[] };
+
+/** The account picker's rows: grouped by platform in a fixed order, filtered by name, handle or platform. */
+export function accountGroups<A extends Pick<AccountCapsView, "accountId" | "platform" | "handle" | "displayName" | "caps" | "status" | "practice">>(accounts: A[], query = ""): AccountGroup<A>[] {
+  const q = query.trim().toLowerCase().replace(/^@/, "");
+  const hit = q ? accounts.filter((a) => [a.handle, a.displayName, platformName(a.platform)].some((s) => !!s && s.toLowerCase().replace(/^@/, "").includes(q))) : accounts;
+  const order = Object.keys(PLATFORM_NAME) as Platform[];
+  const platforms = [...new Set(hit.map((a) => a.platform))].sort((x, y) => order.indexOf(x) - order.indexOf(y));
+  return platforms.map((p) => ({ platform: p, label: platformName(p), items: hit.filter((a) => a.platform === p).map((a) => ({ a, chip: accountChip(a) })) }));
+}
+
+const PERMISSION_STATES: CapabilityState[] = ["reconnect", "permission_required", "blocked_by_settings"];
+const GAP_STATES: CapabilityState[] = ["reconnect", "permission_required", "blocked_by_settings", "out_of_credits", "not_on_plan"];
+
+export type AccountGap = { accountId: string; missing: { cap: Capability; label: string; reason: string }[] };
+
+/**
+ * R1554: what each account lacks for the agent, the things the creator can fix (reconnect, grant a permission,
+ * allow it in Settings, credits, plan). What the platform itself does not offer is not a gap.
+ */
+export function accountGaps(accounts: Pick<AccountCapsView, "accountId" | "caps">[]): AccountGap[] {
+  return accounts
+    .map((a) => ({ accountId: a.accountId, missing: CAP_ORDER.filter((c) => a.caps[c] && GAP_STATES.includes(a.caps[c].state)).map((c) => ({ cap: c, label: CAP_LABEL[c], reason: a.caps[c].reason })) }))
+    .filter((g) => g.missing.length > 0);
+}
+
+/** The one notice: shown when an account needs a reconnect, a platform permission or an agent permission. */
+export const needsPermission = (accounts: Pick<AccountCapsView, "caps">[]) => accounts.some((a) => CAP_ORDER.some((c) => a.caps[c] && PERMISSION_STATES.includes(a.caps[c].state)));
+
+/** Where each run's card goes, keyed by message id: under the last message of the turn that started the run. */
+export function runAnchors(messages: { id: string; runId: string | null }[]): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const m of messages) if (m.runId) last.set(m.runId, m.id);
+  return new Map([...last].map(([runId, msgId]) => [msgId, runId]));
+}
+
+/** Enter sends, Shift+Enter is a new line, Ctrl or Cmd+Enter always sends; on a touch keyboard Enter is a new line. */
+export function enterAction(e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; isComposing?: boolean }, touch: boolean): "send" | "newline" | null {
+  if (e.key !== "Enter" || e.isComposing) return null;
+  if (e.ctrlKey || e.metaKey) return "send";
+  if (e.shiftKey || touch) return "newline";
+  return "send";
+}
+
+/** A question about which account or profile to use: then the run card offers the accounts as cards to pick. */
+export const asksForAccounts = (q: string | null | undefined) => !!q && /\b(accounts?|profiles?|channels?|pages?|handles?|platforms?)\b/i.test(q);
+
+/** The answer text for picked accounts, appended to what the creator typed, so the agent reads exact handles. */
+export function accountAnswer(typed: string, picked: Pick<AccountCapsView, "platform" | "handle" | "displayName">[]): string {
+  const names = picked.map((a) => `${platformName(a.platform)} ${a.handle ? (a.handle.startsWith("@") ? a.handle : `@${a.handle}`) : a.displayName ?? ""}`.trim());
+  const t = typed.trim();
+  if (!names.length) return t;
+  const line = `Use ${names.join(", ")}.`;
+  return t ? `${t}\n${line}` : line;
+}
+
+/** The composer's Stop applies to a run of this chat that can still be cancelled. */
+export const stoppable = (run: Pick<RunView, "status" | "conversationId"> | null, conversationId: string | null) => !!run && !!conversationId && run.conversationId === conversationId && canCancel(run.status) && !isRunFinal(run.status);
+
+/**
+ * Grid tracks for the desktop page (history, chat, side panel); a collapsed panel keeps a 56px rail. Whole class
+ * strings, so Tailwind sees each one.
+ */
+export function panelCols(history: boolean, side: boolean): string {
+  if (history && side) return "xl:grid-cols-[minmax(220px,280px)_minmax(0,1fr)_minmax(300px,380px)]";
+  if (history) return "xl:grid-cols-[minmax(220px,280px)_minmax(0,1fr)_56px]";
+  if (side) return "xl:grid-cols-[56px_minmax(0,1fr)_minmax(300px,380px)]";
+  return "xl:grid-cols-[56px_minmax(0,1fr)_56px]";
 }

@@ -24,6 +24,10 @@ export const FOLD_IDS = [
   "intel-personal",
   "intel-upgrade",
   "intel-weekly",
+  // R1553: the "What to try next" summary card, Model learning and the pattern bars.
+  "intel-try",
+  "intel-learning",
+  "intel-patterns",
 ] as const;
 export type FoldId = (typeof FOLD_IDS)[number];
 export type Folds = Partial<Record<string, boolean>>;

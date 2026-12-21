@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Film, ImageIcon, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Film, ImageIcon, Lock, MessageCircle, Plus, RefreshCw, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Counter, Input, Label, Textarea } from "@/components/ui/field";
 import { ChipInput } from "@/components/ui/chip-input";
@@ -11,14 +11,21 @@ import { cleanKeywords, cleanRule, keywordHit, LIMITS, ruleProblem, RuleFields, 
 import type { AccountOption, PostOption } from "@/lib/auto-replies/store";
 import { cn } from "@/lib/utils";
 import { SMALL_BTN, When } from "@/components/agent/bits";
+import { overlapping } from "@/lib/auto-replies/view-core";
+import { AccountAvatar } from "./RuleCard";
 import { arApi, errWords, LINE } from "./parts";
 
 /**
  * R1455: making or changing a keyword auto-reply, in the order SuperProfile uses: which post, which words, what to send,
  * then a last look. Each step is checked before the next; the server checks the whole rule again (lib/auto-replies/core.ts).
+ * R1552 (12-21): five steps. Account and content (with the name), Trigger (with a clash warning against the account's other
+ * live automations), Response (public reply and message together), Preview (the conversation as the commenter sees it) and
+ * Review (what it needs and its limits). Nothing is shown as saved until the server answers.
  */
 
-const STEPS = ["Post", "Trigger", "Message", "Review"] as const;
+const STEPS = ["Content", "Trigger", "Response", "Preview", "Review"] as const;
+const HEADINGS = ["Account and content", "What starts it", "What it sends", "How it looks to them", "Check and save"] as const;
+const LAST = STEPS.length - 1;
 
 interface Draft {
   socialAccountId: string;
@@ -108,30 +115,31 @@ function wholeProblem(d: Draft): string | null {
 function stepProblem(d: Draft, i: number): string | null {
   if (i === 0) {
     if (!d.socialAccountId) return "Pick the Instagram account.";
+    if (d.name.trim().length > LIMITS.name) return `A name can have up to ${LIMITS.name} characters.`;
     if (d.postMode === "specific" && !d.mediaId) return "Pick the post this auto-reply is for.";
   }
   if (i === 1) {
     if (!d.anyComment && !cleanKeywords(d.keywords).length) return "Add at least one keyword, or choose Any comment.";
+  }
+  if (i === 2) {
     if (d.replyOn) {
       if (!d.replies.some((r) => r.trim())) return "Write a public reply, or switch public replies off.";
       if (d.replies.some((r) => r.trim().length > LIMITS.replyChars)) return `A public reply can have up to ${LIMITS.replyChars} characters.`;
     }
-  }
-  if (i === 2) {
     if (!d.dmOn && !d.replyOn) return "Switch on the message or a public reply, so the auto-reply has something to send.";
     if (d.dmOn && !d.dmText.trim()) return "Write the message, or switch it off.";
     const max = d.buttonOn ? LIMITS.dmCharsWithButton : LIMITS.dmChars;
     if (d.dmOn && d.dmText.trim().length > max) return `${d.buttonOn ? "With a button, the" : "The"} message can have up to ${max} characters.`;
     if (d.dmOn && d.buttonOn) return wholeProblem(d);
   }
-  if (i === 3) return wholeProblem(d);
+  if (i >= 3) return wholeProblem(d);
   return null;
 }
 
 /** Centered on screen at lg+: top and bottom 0 with auto margins and a fit-content height (capped by the Sheet's max-h). */
 const WINDOW = "lg:top-0 lg:bottom-0 lg:my-auto lg:h-fit lg:w-[min(720px,calc(100vw-4rem))]";
 
-const OPTION = "flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 hairline transition-colors";
+const OPTION = "flex min-h-11 min-w-0 cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 hairline transition-colors";
 const RADIO = "mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--lime-ink))]";
 
 function Choice({ name, checked, onChange, title, line, disabled }: { name: string; checked: boolean; onChange: () => void; title: string; line?: string; disabled?: boolean }) {
@@ -146,7 +154,22 @@ function Choice({ name, checked, onChange, title, line, disabled }: { name: stri
   );
 }
 
-export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; rule: RuleView | null; accounts: AccountOption[]; onSaved: (r: RuleView) => void }) {
+export function RuleBuilder({
+  open,
+  onOpenChange,
+  rule,
+  accounts,
+  rules = [],
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  rule: RuleView | null;
+  accounts: AccountOption[];
+  /** The owner's other automations, for the clash warning on the Trigger step. */
+  rules?: readonly RuleView[];
+  onSaved: (r: RuleView) => void;
+}) {
   const toast = useToast();
   const [d, setD] = useState<Draft>(() => startDraft(rule, accounts));
   const [step, setStep] = useState(0);
@@ -161,8 +184,8 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
   };
   // The furthest step that may be opened: every step before it is complete.
   const reach = useMemo(() => {
-    for (let i = 0; i < STEPS.length - 1; i++) if (stepProblem(d, i)) return i;
-    return STEPS.length - 1;
+    for (let i = 0; i < LAST; i++) if (stepProblem(d, i)) return i;
+    return LAST;
   }, [d]);
 
   useEffect(() => {
@@ -181,7 +204,7 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
   };
 
   const save = async () => {
-    const why = stepProblem(d, 3);
+    const why = stepProblem(d, LAST);
     if (why) return setError(why);
     setSaving(true);
     try {
@@ -199,13 +222,18 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
   };
 
   const account = accounts.find((a) => a.id === d.socialAccountId);
+  const clashes = useMemo(
+    () => (d.active ? overlapping({ socialAccountId: d.socialAccountId, postMode: d.postMode, mediaId: d.mediaId, keywords: d.anyComment ? [] : d.keywords }, rules, rule?.id ?? null) : []),
+    [d.active, d.socialAccountId, d.postMode, d.mediaId, d.anyComment, d.keywords, rules, rule?.id],
+  );
+  const onAccount = rules.filter((r) => r.socialAccountId === d.socialAccountId && r.id !== rule?.id).length;
 
   return (
     // R1473: a centered window on desktop, wide and as tall as the step needs (up to 88% of the screen), so the whole step
     // is in view; phones keep the bottom sheet.
-    <Sheet open={open} onOpenChange={onOpenChange} title={rule ? "Edit auto-reply" : "New auto-reply"} side="center" className={WINDOW}>
+    <Sheet open={open} onOpenChange={onOpenChange} title={rule ? "Edit automation" : "New automation"} side="center" className={WINDOW}>
       <div style={LINE}>
-        <ol className="grid grid-cols-4 gap-1 rounded-full bg-secondary/60 p-1 hairline" aria-label="Steps">
+        <ol className="grid grid-cols-5 gap-1 rounded-full bg-secondary/60 p-1 hairline" aria-label="Steps">
           {STEPS.map((s, i) => (
             <li key={s} className="min-w-0">
               <button
@@ -214,11 +242,11 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
                 disabled={i > reach || saving}
                 aria-current={i === step ? "step" : undefined}
                 className={cn(
-                  "flex min-h-[36px] w-full items-center justify-center gap-1 rounded-full px-2 text-[13px] font-medium touch:min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex min-h-[36px] w-full items-center justify-center gap-1 rounded-full px-1.5 text-[12px] font-medium sm:px-2 sm:text-[13px] touch:min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
                   i === step ? "bg-background text-foreground shadow-sm" : "text-muted-foreground",
                 )}
               >
-                {i < step && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                {i < step && <Check className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />}
                 <span className="truncate">{s}</span>
                 {i < step && <span className="sr-only">, done</span>}
               </button>
@@ -227,14 +255,16 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
         </ol>
 
         <h3 ref={heading} tabIndex={-1} className="mt-5 text-[15px] font-semibold tracking-tight outline-none">
-          {["Which posts", "Which comments", "What to send", "Check and save"][step]}
+          {HEADINGS[step]}
         </h3>
+        <p className="sr-only" aria-live="polite">{`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}</p>
 
         <div className="mt-3">
           {step === 0 && <PostStep d={d} set={set} accounts={accounts} editing={!!rule} />}
-          {step === 1 && <TriggerStep d={d} set={set} />}
-          {step === 2 && <MessageStep d={d} set={set} />}
-          {step === 3 && <ReviewStep d={d} set={set} handle={account?.username ?? "Instagram"} />}
+          {step === 1 && <TriggerStep d={d} set={set} clashes={clashes} />}
+          {step === 2 && <ResponseStep d={d} set={set} />}
+          {step === 3 && <PreviewStep d={d} account={account ?? null} />}
+          {step === 4 && <ReviewStep d={d} set={set} handle={account?.username ?? "Instagram"} clashes={clashes.length} onAccount={onAccount} editing={!!rule} />}
         </div>
 
         {error && (
@@ -251,13 +281,13 @@ export function RuleBuilder({ open, onOpenChange, rule, accounts, onSaved }: { o
           ) : (
             <span />
           )}
-          {step < STEPS.length - 1 ? (
+          {step < LAST ? (
             <Button variant="lime" onClick={next}>
               Next
             </Button>
           ) : (
             <Button variant="lime" onClick={() => void save()} disabled={saving}>
-              {saving ? "Saving" : rule ? "Save changes" : "Save auto-reply"}
+              {saving ? "Saving" : rule ? "Save changes" : d.active ? "Save and turn on" : "Save automation"}
             </Button>
           )}
         </div>
@@ -270,24 +300,32 @@ type StepProps = { d: Draft; set: (p: Partial<Draft>) => void };
 
 function PostStep({ d, set, accounts, editing }: StepProps & { accounts: AccountOption[]; editing: boolean }) {
   return (
-    <div className="grid gap-5">
-      {(accounts.length > 1 || editing) && (
-        <fieldset className="grid gap-2">
-          <legend className="mb-2 text-[13px] font-medium text-muted-foreground">Instagram account</legend>
+    <div className="grid min-w-0 grid-cols-1 gap-5">
+      <fieldset className="grid min-w-0 grid-cols-1 gap-2">
+        <legend className="mb-2 text-[13px] font-medium text-muted-foreground">Instagram account</legend>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {accounts.map((a) => (
-            <Choice
+            <AccountChoice
               key={a.id}
-              name="ar-account"
+              account={a}
               checked={d.socialAccountId === a.id}
               onChange={() => set({ socialAccountId: a.id, mediaId: null, mediaTitle: null, mediaUrl: null })}
-              title={a.username}
               disabled={editing && d.socialAccountId !== a.id}
             />
           ))}
-          {editing && accounts.length > 1 && <p className="text-[12.5px] text-muted-foreground">An auto-reply stays on its account. Make a new one for another account.</p>}
-        </fieldset>
-      )}
-      <fieldset className="grid gap-2">
+        </div>
+        {editing && accounts.length > 1 && <p className="text-[12.5px] text-muted-foreground">An automation stays on its account. Make a new one for another account.</p>}
+      </fieldset>
+      <div>
+        <Label htmlFor="ar-name">
+          Automation name <Counter value={d.name.trim().length} max={LIMITS.name} />
+        </Label>
+        <Input id="ar-name" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={ruleTitle({ name: "", keywords: cleanKeywords(d.anyComment ? [] : d.keywords), postMode: d.postMode })} aria-describedby="ar-name-d" />
+        <p id="ar-name-d" className="mt-1.5 text-[12.5px] text-muted-foreground">
+          Optional. Left empty, it is named after its keywords.
+        </p>
+      </div>
+      <fieldset className="grid min-w-0 grid-cols-1 gap-2">
         <legend className="mb-2 text-[13px] font-medium text-muted-foreground">Answer comments on</legend>
         <Choice name="ar-mode" checked={d.postMode === "specific"} onChange={() => set({ postMode: "specific" })} title="A specific post or reel" />
         <Choice name="ar-mode" checked={d.postMode === "next"} onChange={() => set({ postMode: "next" })} title="Your next post" line="The first post or reel you publish after saving." />
@@ -295,6 +333,19 @@ function PostStep({ d, set, accounts, editing }: StepProps & { accounts: Account
       </fieldset>
       {d.postMode === "specific" && d.socialAccountId && <PostPicker key={d.socialAccountId} account={d.socialAccountId} d={d} set={set} />}
     </div>
+  );
+}
+
+function AccountChoice({ account, checked, onChange, disabled }: { account: AccountOption; checked: boolean; onChange: () => void; disabled?: boolean }) {
+  return (
+    <label className={cn(OPTION, "items-center", checked ? "bg-secondary/80" : "bg-transparent [@media(hover:hover)]:hover:bg-secondary/40", disabled && "cursor-not-allowed opacity-60")}>
+      <input type="radio" name="ar-account" className={cn(RADIO, "mt-0")} checked={checked} onChange={onChange} disabled={disabled} />
+      <AccountAvatar username={account.username} avatar={account.avatar} size={32} />
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-medium">@{account.username.replace(/^@/, "")}</span>
+        <span className="block text-[12px] text-muted-foreground">Instagram</span>
+      </span>
+    </label>
   );
 }
 
@@ -396,13 +447,12 @@ function PostPicker({ account, d, set }: StepProps & { account: string }) {
 
 const oneSpace = (s: string) => s.replace(/\s+/g, " ").trim();
 
-function TriggerStep({ d, set }: StepProps) {
+function TriggerStep({ d, set, clashes }: StepProps & { clashes: readonly RuleView[] }) {
   const [sample, setSample] = useState("");
   const hit = sample.trim() ? (d.anyComment ? "any" : keywordHit(sample, d.keywords)) : null;
-  const setReply = (i: number, v: string) => set({ replies: d.replies.map((r, j) => (j === i ? v : r)) });
   return (
-    <div className="grid gap-5">
-      <fieldset className="grid gap-2">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
+      <fieldset className="grid min-w-0 grid-cols-1 gap-2">
         <legend className="mb-2 text-[13px] font-medium text-muted-foreground">Answer when a comment has</legend>
         <Choice name="ar-trigger" checked={!d.anyComment} onChange={() => set({ anyComment: false })} title="Specific words" />
         <Choice name="ar-trigger" checked={d.anyComment} onChange={() => set({ anyComment: true })} title="Any comment" line="Every new comment gets an answer." />
@@ -433,6 +483,24 @@ function TriggerStep({ d, set }: StepProps) {
         )}
       </div>
 
+      {clashes.length > 0 && (
+        <div role="status" className="flex items-start gap-2.5 rounded-2xl bg-amber-500/10 px-3 py-2.5 text-[13px] hairline">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+          <p className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="font-medium">Overlaps with {clashes.length === 1 ? `\u201c${clashes[0].name}\u201d` : `${clashes.length} live automations`}.</span>{" "}
+            Both answer the same comments on the same posts. Instagram allows one message per comment, so only one of them can send it.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ResponseStep({ d, set }: StepProps) {
+  const max = d.buttonOn ? LIMITS.dmCharsWithButton : LIMITS.dmChars;
+  const setReply = (i: number, v: string) => set({ replies: d.replies.map((r, j) => (j === i ? v : r)) });
+  return (
+    <div className="grid gap-4">
       <div className="rounded-2xl px-3 hairline">
         <SwitchRow id="ar-reply-on" label="Reply under the comment" hint="One of these is picked at random each time." on={d.replyOn} onChange={(replyOn) => set({ replyOn })} />
         {d.replyOn && (
@@ -460,14 +528,6 @@ function TriggerStep({ d, set }: StepProps) {
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function MessageStep({ d, set }: StepProps) {
-  const max = d.buttonOn ? LIMITS.dmCharsWithButton : LIMITS.dmChars;
-  return (
-    <div className="grid gap-4">
       <div className="rounded-2xl px-3 hairline">
         <SwitchRow id="ar-dm-on" label="Send a private message" hint="Instagram allows one message per comment, within 7 days of it." on={d.dmOn} onChange={(dmOn) => set({ dmOn })} />
         {d.dmOn && (
@@ -496,44 +556,112 @@ function MessageStep({ d, set }: StepProps) {
           </div>
         )}
       </div>
-      {!d.dmOn && <p className="text-[13px] text-muted-foreground">Only the public reply is sent.</p>}
+      {!d.dmOn && d.replyOn && <p className="text-[13px] text-muted-foreground">Only the public reply is sent.</p>}
     </div>
   );
 }
 
-function ReviewStep({ d, set, handle }: StepProps & { handle: string }) {
+/** R1552: the conversation as the commenter sees it, built from the draft only (no sample numbers). */
+function PreviewStep({ d, account }: { d: Draft; account: AccountOption | null }) {
   const input = toInput(d);
-  const title = ruleTitle({ name: "", keywords: cleanKeywords(input.keywords), postMode: d.postMode });
+  const handle = account ? `@${account.username.replace(/^@/, "")}` : "You";
+  const comment = d.anyComment ? "Love this!" : `Can I get the ${cleanKeywords(d.keywords)[0] ?? "link"}?`;
+  const replies = input.replies.map((r) => r.trim()).filter(Boolean);
+  const dm = input.dmText.trim();
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <figure className="rounded-2xl bg-secondary/40 p-3 hairline">
+        <figcaption className="mb-3 flex items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground">
+          <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" /> Under the post
+        </figcaption>
+        <div className="grid gap-3 text-[13.5px]">
+          <div>
+            <p className="text-[12px] font-semibold text-muted-foreground">A follower comments</p>
+            <p className="mt-1 [overflow-wrap:anywhere]">{comment}</p>
+          </div>
+          {replies.length ? (
+            <div className="ml-6 border-l-2 border-[hsl(var(--lime-ink)/0.5)] pl-3">
+              <p className="flex items-center gap-1.5 text-[12px] font-semibold">
+                {account && <AccountAvatar username={account.username} avatar={account.avatar} size={18} />}
+                {handle} replies
+              </p>
+              <p className="mt-1 [overflow-wrap:anywhere]">{replies[0]}</p>
+              {replies.length > 1 && <p className="mt-1 text-[12px] text-muted-foreground">{`Or one of ${replies.length - 1} other ${replies.length === 2 ? "version" : "versions"}, picked at random.`}</p>}
+            </div>
+          ) : (
+            <p className="text-[12.5px] text-muted-foreground">No public reply.</p>
+          )}
+        </div>
+      </figure>
+      <figure className="rounded-2xl bg-secondary/40 p-3 hairline">
+        <figcaption className="mb-3 flex items-center gap-1.5 text-[12.5px] font-medium text-muted-foreground">
+          <Send className="h-3.5 w-3.5" aria-hidden="true" /> In their messages
+        </figcaption>
+        {dm ? (
+          <div className="max-w-[320px] rounded-[20px] rounded-bl-md bg-background p-3 text-[13.5px] hairline">
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{dm}</p>
+            {input.buttonLabel && <span className="mt-2.5 flex min-h-10 items-center justify-center rounded-xl bg-secondary px-3 text-[13px] font-semibold [overflow-wrap:anywhere]">{input.buttonLabel}</span>}
+          </div>
+        ) : (
+          <p className="text-[12.5px] text-muted-foreground">No private message: only the public reply is sent.</p>
+        )}
+      </figure>
+      <p className="text-[12.5px] text-muted-foreground lg:col-span-2">A preview. The comment is an example; real comments are answered as they arrive.</p>
+    </div>
+  );
+}
+
+function ReviewStep({ d, set, handle, clashes, onAccount, editing }: StepProps & { handle: string; clashes: number; onAccount: number; editing: boolean }) {
+  const input = toInput(d);
+  const title = d.name.trim() || ruleTitle({ name: "", keywords: cleanKeywords(input.keywords), postMode: d.postMode });
   const posts = d.postMode === "any" ? "Any post or reel" : d.postMode === "next" ? "Your next post" : d.mediaTitle || "One post";
   const replies = input.replies.map((r) => r.trim()).filter(Boolean);
+  const full = !editing && onAccount >= LIMITS.rulesPerAccount;
   return (
     <div className="grid gap-4">
-      <div>
-        <Label htmlFor="ar-name">
-          Name <Counter value={d.name.trim().length} max={LIMITS.name} />
-        </Label>
-        <Input id="ar-name" value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={title} />
-      </div>
       {d.anyComment && d.postMode === "any" && <p className="rounded-2xl bg-secondary/70 px-3 py-2 text-[13px] font-medium">This answers every new comment on every post.</p>}
       <dl className="grid gap-2 rounded-2xl bg-secondary/40 p-3 text-[13px]">
-        <Row term="Account" value={handle} />
-        <Row term="Posts" value={posts} />
-        <Row term="Answers" value={input.keywords.length ? cleanKeywords(input.keywords).join(", ") : "Any comment"} />
+        <Row term="Name" value={title} />
+        <Row term="Account" value={`@${handle.replace(/^@/, "")}`} />
+        <Row term="Content" value={posts} />
+        <Row term="Trigger" value={input.keywords.length ? cleanKeywords(input.keywords).join(", ") : "Any comment"} />
         <Row term="Public reply" value={replies.length ? (replies.length === 1 ? replies[0] : `${replies.length} versions, picked at random`) : "Off"} />
+        <Row term="Message" value={input.dmText.trim() ? (input.buttonLabel ? `On, with a "${input.buttonLabel}" button` : "On") : "Off"} />
       </dl>
-      {input.dmText.trim() ? (
-        <figure>
-          <figcaption className="mb-2 text-[13px] font-medium text-muted-foreground">The message they get</figcaption>
-          <div className="max-w-[320px] rounded-[20px] rounded-bl-md bg-secondary/70 p-3 text-[13.5px]">
-            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{input.dmText.trim()}</p>
-            {input.buttonLabel && <span className="mt-2.5 flex min-h-10 items-center justify-center rounded-xl bg-background px-3 text-[13px] font-semibold [overflow-wrap:anywhere]">{input.buttonLabel}</span>}
-          </div>
-        </figure>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">No private message: only the public reply is sent.</p>
+      <section aria-labelledby="ar-needs" className="grid gap-2 text-[13px]">
+        <h4 id="ar-needs" className="text-[13px] font-medium text-muted-foreground">
+          What it needs
+        </h4>
+        <ul className="grid gap-1.5">
+          <li className="flex items-start gap-2">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>{input.dmText.trim() ? "Comment and message access on Instagram. If either is missing, the rule shows Restricted and sends nothing." : "Comment access on Instagram."}</span>
+          </li>
+          {input.dmText.trim() && (
+            <li className="flex items-start gap-2">
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>Instagram allows one private message per comment, sent within 7 days of it.</span>
+            </li>
+          )}
+          <li className="flex items-start gap-2">
+            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>{`Up to ${LIMITS.rulesPerAccount} automations per account. This account has ${onAccount} other${onAccount === 1 ? "" : "s"}.`}</span>
+          </li>
+        </ul>
+      </section>
+      {clashes > 0 && (
+        <p role="status" className="flex items-start gap-2 rounded-2xl bg-amber-500/10 px-3 py-2 text-[13px] hairline">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+          <span>{`It overlaps with ${clashes === 1 ? "another live automation" : `${clashes} live automations`}. See the Trigger step.`}</span>
+        </p>
+      )}
+      {full && (
+        <p role="alert" className="text-[13px] font-medium text-destructive">
+          {`This account already has ${LIMITS.rulesPerAccount} automations. Delete one to add another.`}
+        </p>
       )}
       <div className="rounded-2xl px-3 hairline">
-        <SwitchRow id="ar-active" label="On" hint={d.active ? "Answers comments made from now on." : "Saved, but nothing is sent."} on={d.active} onChange={(active) => set({ active })} />
+        <SwitchRow id="ar-active" label="Turn on when saved" hint={d.active ? "Answers comments made from now on." : "Saved, but nothing is sent until you turn it on."} on={d.active} onChange={(active) => set({ active })} />
       </div>
     </div>
   );
@@ -541,7 +669,7 @@ function ReviewStep({ d, set, handle }: StepProps & { handle: string }) {
 
 function Row({ term, value }: { term: string; value: string }) {
   return (
-    <div className="grid grid-cols-[96px_1fr] gap-2">
+    <div className="grid grid-cols-[104px_1fr] gap-2">
       <dt className="text-muted-foreground">{term}</dt>
       <dd className="min-w-0 font-medium [overflow-wrap:anywhere]">{value}</dd>
     </div>

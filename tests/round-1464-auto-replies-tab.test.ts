@@ -197,6 +197,16 @@ describe("R1464 autoRepliesHome carries the dashboard", () => {
     expect(month.before?.matched).toBe(1);
     expect(s.days.reduce((n, d) => n + d.matched, 0)).toBe(3);
 
+    // R1552: ?account= narrows to a listed account only; any other id reads as all of them and says so.
+    const one = await store.autoRepliesHome(user.id, null, "Asia/Kolkata", { account: acct.id, hits: 1 });
+    expect(one.account).toBe(acct.id);
+    expect(one.rules).toHaveLength(1);
+    expect(one.hits).toHaveLength(1);
+    const odd = await store.autoRepliesHome(user.id, null, "Asia/Kolkata", { account: "not-listed" });
+    expect(odd.account).toBeNull();
+    expect(odd.rules).toHaveLength(1);
+    expect((await store.autoRepliesHome(user.id, ["no-such-account"], "Asia/Kolkata", { account: acct.id })).rules).toHaveLength(0);
+
     // A teammate limited to another account sees none of it.
     const other = await store.autoRepliesHome(user.id, ["no-such-account"], "Asia/Kolkata");
     expect(other.summary.rules).toBe(0);
@@ -209,22 +219,24 @@ describe("R1464 autoRepliesHome carries the dashboard", () => {
 describe("R1464 Auto-replies is a studio section", () => {
   test("its own page, with the creator's zone; the old address forwards there", () => {
     const page = src("app/(studio)/auto-replies/page.tsx");
-    expect(page).toContain("autoRepliesHome(user.id, user.scope, user.timezone)");
+    expect(page).toContain("autoRepliesHome(user.id, user.scope, user.timezone, {");
     expect(page).toContain('canEdit={user.role !== "editor"}');
     expect(existsSync("app/(studio)/auto-replies/loading.tsx")).toBe(true);
     expect(src("app/(studio)/agent/auto-replies/page.tsx")).toContain('redirect("/auto-replies")');
     expect(existsSync("app/(studio)/agent/auto-replies/loading.tsx")).toBe(false);
-    expect(src("app/api/auto-replies/route.ts")).toContain("autoRepliesHome(user.id, user.scope, user.timezone)");
+    // R1552: the API also takes ?account= and ?hits= (narrowed inside the same scope).
+    expect(src("app/api/auto-replies/route.ts")).toContain("autoRepliesHome(user.id, user.scope, user.timezone, {");
   });
 
   test("the page is a dashboard: Overview on top, no way back to Agent, rules and latest answers side by side when wide", () => {
     const v = src("components/auto-replies/AutoRepliesView.tsx");
-    expect(v).toContain("<Overview summary={home.summary} />");
+    expect(v).toContain("<Overview summary={home.summary} range={ui.range} />");
     expect(v).not.toContain('href="/agent"');
     expect(v).not.toContain("ArrowLeft");
-    expect(v).toContain("lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]");
+    // R1552: the rules take the room, the activity panel keeps a readable width beside them.
+    expect(v).toContain("lg:grid-cols-[minmax(0,1fr)_minmax(300px,380px)]");
     expect(v.indexOf("<Overview")).toBeLessThan(v.indexOf('id="ar-rules"'));
-    expect(v.indexOf('id="ar-rules"')).toBeLessThan(v.indexOf('id="ar-latest"'));
+    expect(v.indexOf('id="ar-rules"')).toBeLessThan(v.indexOf("<ActivityPanel"));
   });
 
   test("Agent no longer links it, nor asks for its access", () => {

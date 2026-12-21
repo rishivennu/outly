@@ -92,7 +92,7 @@ describe("R1531 the other studio pages in the app", () => {
   });
   test("Clipper, Auto-replies, Bio and Links ledes", () => {
     has("app/(studio)/clipper/page.tsx", 'text-muted-foreground pwa:hidden">Long video in');
-    has("components/auto-replies/AutoRepliesView.tsx", 'text-muted-foreground pwa:hidden">Comment keywords');
+    has("components/auto-replies/AutoRepliesView.tsx", 'text-muted-foreground pwa:hidden">Turn comments into conversations');
     has("components/bio/BioEditor.tsx", 'text-muted-foreground pwa:hidden">One page for every link');
     has("components/links/LinksView.tsx", 'text-muted-foreground pwa:hidden">Short links count');
   });

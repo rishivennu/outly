@@ -14,7 +14,7 @@ function TopicRow({ t }: { t: TopicInsight }) {
   return (
     <li className="rounded-2xl bg-secondary/40 p-4 hairline">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h3 className="min-w-0 text-[15px] font-semibold leading-snug">{t.topic}</h3>
+        <h4 className="min-w-0 text-[15px] font-semibold leading-snug">{t.topic}</h4>
         {lift && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-background/70 px-2.5 py-1 text-xs font-semibold hairline">
             <Icon className="h-3.5 w-3.5" aria-hidden="true" />

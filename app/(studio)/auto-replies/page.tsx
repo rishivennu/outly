@@ -14,8 +14,10 @@ export function generateMetadata() {
  * zone. The first read comes with the page; a failed read is not fatal, the view asks /api/auto-replies itself.
  * Editors see it, read only.
  */
-export default async function AutoRepliesPage() {
+export default async function AutoRepliesPage(props: { searchParams: Promise<{ account?: string }> }) {
+  const { account } = await props.searchParams;
   const user = (await getCurrentUser())!;
-  const initial = await autoRepliesHome(user.id, user.scope, user.timezone).catch(() => null);
+  // R1552: a reload keeps the account picked (?account=); an id that is not listed for this person reads as all of them.
+  const initial = await autoRepliesHome(user.id, user.scope, user.timezone, { account: typeof account === "string" ? account.slice(0, 40) : null }).catch(() => null);
   return <AutoRepliesView initial={initial} canEdit={user.role !== "editor"} />;
 }

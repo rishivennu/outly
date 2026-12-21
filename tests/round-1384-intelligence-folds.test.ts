@@ -306,15 +306,18 @@ describe("R1384 wiring and house rules", () => {
     expect(view).toMatch(/window\.removeEventListener\("hashchange", openHash\);\n  \}, \[\]\);/);
     // The plan gating is untouched.
     expect(view).toContain("{personal.enabled ? (");
-    expect(view).toContain("<IntelligenceUpgrade planName={personal.planName} client={client || null} />");
+    expect(view).toContain("<IntelligenceUpgrade planName={personal.planName} />");
     // Nothing is kept past the visit, so the server HTML and the first render agree.
     expect(view).not.toContain("localStorage");
     expect(fold).not.toContain("localStorage");
   });
   test("every section card passes its summary", () => {
-    const files = ["GrowthOverview", "SignalSection", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "NextContentRecommendations", "TopicInsights", "PersonalBaselines", "PersonalRecommendations", "IntelligenceUpgrade", "WeeklyReport"];
+    const files = ["GrowthOverview", "FormatPerformance", "PlatformComparison", "BestPerformingContent", "NextContentRecommendations", "TopicInsights", "PersonalBaselines", "PersonalRecommendations", "IntelligenceUpgrade", "WeeklyReport"];
     for (const f of files) expect(read(`components/intelligence/${f}.tsx`), f).toMatch(/summary=\{line\.summary\}/);
-    expect(read("components/intelligence/SignalSection.tsx").match(/summary=\{line\.summary\}/g)?.length).toBe(2);
+    // R1553: the two signal cards became summary cards; their lines are still workingLine and attentionLine.
+    const hub = read("components/intelligence/hub-core.ts");
+    expect(hub).toContain("const w = workingLine(o.working);");
+    expect(hub).toContain("const a = attentionLine(o.attention);");
   });
   test("smooth, short, reduced-motion safe, keyboard and touch friendly", () => {
     expect(fold).toContain("transition-[grid-template-rows,opacity]");

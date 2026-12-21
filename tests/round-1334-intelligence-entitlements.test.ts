@@ -225,14 +225,15 @@ describe("1334 wiring (source)", () => {
     expect(page).toContain("personal={{ enabled: access.enabled, planName: access.planName }}");
     const view = read("components/intelligence/IntelligenceView.tsx");
     expect(view).toContain("{personal.enabled ? (");
-    expect(view).toContain("<IntelligenceUpgrade planName={personal.planName} client={client || null} />");
-    expect(view).toContain("<PersonalBaselines client={client || null} />");
+    expect(view).toContain("<IntelligenceUpgrade planName={personal.planName} />");
+    expect(view).toContain("<PersonalBaselines client={client || null} overview={data} onPredictions={setPredictions} allAccountsNote={narrowed} />");
     const up = read("components/intelligence/IntelligenceUpgrade.tsx");
     expect(up).toContain("UPGRADE_COPY");
     expect(up).toContain('href="/billing"');
-    expect(up).toContain("{!client && <SharingRow />}");
     expect(up.slice(up.indexOf("return ("))).not.toMatch(/locked|blur|opacity-50/i);
-    expect(read("components/intelligence/PersonalBaselines.tsx")).toContain("{!client && <SharingRow />}");
+    // R1553: the switch moved off the cards into Intelligence settings, which the view mounts on every plan.
+    expect(view).toContain("<IntelligenceSettings open={settings}");
+    expect(read("components/intelligence/IntelligenceSettings.tsx")).toContain("<SharingRow />");
     expect(read("components/intelligence/SharingRow.tsx")).toContain("export function SharingRow(");
   });
 });

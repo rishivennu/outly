@@ -9,7 +9,7 @@ import { consentStatusLine, type ConsentSource, type ConsentView } from "@/lib/i
  * /api/intelligence/sharing; the switch shows the server's state and nothing else, so it is never preselected: a creator
  * who has not decided sees it off. Under it: the exact explanation they agree to, what it covers, what is never
  * included, when they said yes and under which policy version, and a way to withdraw or to ask for contributed data to
- * be removed. Shown under Your baselines (paid), on the upgrade card (free) and in Settings > Data & Privacy.
+ * be removed. Shown in Content Intelligence's settings panel on every plan (R1553) and in Settings > Data & Privacy.
  * R1339: the row is never blank. While the record loads it says so; if the read fails it says that and offers to try
  * again (Settings > Data & Privacy is where the spec says this setting must always be reachable).
  */
