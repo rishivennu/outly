@@ -45,6 +45,7 @@ export interface NoticeInput {
     | "agent_escalation"
     | "agent_stopped"
     | "agent_needs_info"
+    | "editor_export" // R1564: an Editor export finished or failed
     | "recycle"; // R1447: a repeat could not be booked and its rule paused
   tone: "danger" | "warn" | "info";
   title: string;

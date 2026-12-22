@@ -96,6 +96,7 @@ export function CommandPalette() {
       { id: "content", group: "Go to", label: "Content", keywords: "library posts drafts", href: "/content" },
       { id: "media-library", group: "Go to", label: "Media library", keywords: "files uploads videos photos reuse shared", href: "/content/library" },
       { id: "content-vault", group: "Go to", label: "Content Vault", keywords: "past posts history import download original republish repost vault", href: "/content/vault" },
+      ...(features.editor ? [{ id: "editor", group: "Go to" as const, label: "Editor", keywords: "video edit editor timeline project cut trim export", href: "/editor" }] : []),
       { id: "calendar", group: "Go to", label: "Calendar", keywords: "schedule plan week", href: "/calendar" },
       { id: "analytics", group: "Go to", label: "Analytics", keywords: "views stats numbers", href: "/analytics" },
       { id: "profile-review", group: "Go to", label: "Profile Review", keywords: "score review pip growth strengths", href: "/profile-review" },
@@ -136,7 +137,7 @@ export function CommandPalette() {
       href: p.status === "draft" ? `/create?post=${p.id}` : `/content?open=${p.id}`,
     }));
     return [...nav, ...ps];
-  }, [user.workspace, features.autoReplies, features.live, letters, posts, router, toast]);
+  }, [user.workspace, features.autoReplies, features.live, features.editor, letters, posts, router, toast]);
 
   // With no query, posts stay out of the way: the five most recent only.
   const shown = useMemo(() => {

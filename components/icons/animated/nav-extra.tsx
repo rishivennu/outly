@@ -1,7 +1,7 @@
 "use client";
 
-// R1464: two more sidebar icons (R1479: and a third, Live; R1511: and Clipper's scissors) in the lucide-animated manner (same API as the others: the parent plays them through a
-// ref). The drawings are lucide's message-square-reply, at-sign and scissors (ISC), the ones the dock and the drawer show.
+// R1464: two more sidebar icons (R1479: and a third, Live; R1511: and Clipper's scissors; R1562: the Editor's clapperboard) in the lucide-animated manner (same API as the others: the parent plays them through a
+// ref). The drawings are lucide's message-square-reply, at-sign, scissors and clapperboard (ISC), the ones the dock and the drawer show.
 
 import type { Variants } from "framer-motion";
 import { motion, useAnimation } from "framer-motion";
@@ -102,6 +102,26 @@ export const ScissorsIcon = forwardRef<Handle, Props>(({ className, size = 28, .
   );
 });
 ScissorsIcon.displayName = "ScissorsIcon";
+
+/** R1562: the Editor. The clapper's striped stick lifts on its hinge and claps shut, once. */
+export const ClapperboardIcon = forwardRef<Handle, Props>(({ className, size = 28, ...props }, ref) => {
+  const controls = useAnimation();
+  useImperativeHandle(ref, () => ({ startAnimation: () => controls.start("animate"), stopAnimation: () => controls.start("normal") }));
+  const clap: Variants = { normal: { rotate: 0 }, animate: { rotate: [0, -14, 0], transition: { duration: 0.45, ease: "easeInOut" } } };
+  return (
+    <span className={cn("inline-flex", className)} {...props}>
+      <motion.svg animate={controls} variants={{ normal: { scale: 1 }, animate: { scale: 1.04, transition: SETTLE } }} fill="none" height={size} width={size} stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <motion.g animate={controls} variants={clap} style={{ originX: "3px", originY: "11px", transformBox: "view-box" }}>
+          <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z" />
+          <path d="m6.2 5.3 3.1 3.9" />
+          <path d="m12.4 3.4 3.1 4" />
+        </motion.g>
+        <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      </motion.svg>
+    </span>
+  );
+});
+ClapperboardIcon.displayName = "ClapperboardIcon";
 
 /** R1479: Live. The dot stays; the waves fade out and back, like a signal going out. */
 export const RadioIcon = make(

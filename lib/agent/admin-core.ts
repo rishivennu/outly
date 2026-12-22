@@ -111,4 +111,91 @@ export type AgentAdminView = {
   ai: { calls: number; costInrMinor: number; costEvents: number; byProvider: { provider: string; inrMinor: number; events: number }[] };
   owners: { enabled: number; withSettings: number; active: number };
   topOwners: { id: string; email: string; runs: number; failed: number }[];
+  /** R1565: requests about posts that already exist (find, change in bulk, undo). */
+  tasks: AgentTasksAdmin;
+};
+
+/* ---------- R1565 Agent 2.0: tasks on existing posts ---------- */
+
+/** A share as a percentage with one decimal. null when there is nothing to divide by (the page says "No data"). */
+export function rate(part: number, whole: number): number | null {
+  if (!(whole > 0)) return null;
+  return Math.round((Math.max(0, part) / whole) * 1000) / 10;
+}
+
+/** Average seconds from start to finish over the rows that finished. null when none did. */
+export function avgSeconds(rows: readonly { createdAt: Date; finishedAt: Date | null }[]): number | null {
+  let sum = 0;
+  let n = 0;
+  for (const r of rows) {
+    if (!r.finishedAt) continue;
+    sum += Math.max(0, r.finishedAt.getTime() - r.createdAt.getTime());
+    n++;
+  }
+  return n ? Math.round(sum / n / 100) / 10 : null;
+}
+
+const TOOL_RE = /^[a-z][a-z_]{1,48}$/;
+
+/** The tool names of a stored plan (a JSON string[]). Anything that is not a plain tool name is dropped. */
+export function toolsOfPlan(plan: string | null | undefined): string[] {
+  if (!plan) return [];
+  try {
+    const v: unknown = JSON.parse(plan);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && TOOL_RE.test(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Steps every plan has that are not tools (the creator's yes, the write, the read-back). */
+export const PLAN_STAGES = new Set(["approve", "auto_approve", "apply", "verify"]);
+
+export const fmtSeconds = (s: number | null): string => (s === null ? "No data" : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+
+/**
+ * One task as an admin may see it: what kind of request, how it went, which tools ran and the counts. Never the
+ * creator's words, the question asked, a caption or a post title.
+ */
+export type TaskTraceRow = {
+  id: string;
+  owner: string;
+  intent: string;
+  status: string;
+  /** rules | model: who understood the request. */
+  source: string;
+  tools: string[];
+  turns: number;
+  clarifications: number;
+  aiCalls: number;
+  /** R1568: tokens and estimated cost (paise) of this task's model calls, from the cost ledger. */
+  tokensIn: number;
+  tokensOut: number;
+  costInrMinor: number;
+  seconds: number | null;
+  /** `auto` (R1568): applied without a yes, under the creator's "Auto-run reversible edits" level. */
+  operation: { kind: string; status: string; risk: string; matched: number; changed: number; already: number; skipped: number; flagged: number; failed: number; undone: boolean; auto: boolean } | null;
+  error: string | null;
+  createdAt: string;
+};
+
+export type AgentTasksAdmin = {
+  total: number;
+  byStatus: CountRow[];
+  byIntent: CountRow[];
+  bySource: CountRow[];
+  clarified: number;
+  /** % of tasks that had to ask at least one question. */
+  clarificationRate: number | null;
+  avgSeconds: number | null;
+  aiCalls: number;
+  /** R1568: tokens and estimated cost (paise) of the model calls made by the window's tasks. */
+  tokensIn: number;
+  tokensOut: number;
+  costInrMinor: number;
+  topTools: CountRow[];
+  /** `auto` (R1568): changes applied without a yes, under the creator's own autonomy level. */
+  operations: { total: number; byStatus: CountRow[]; byKind: CountRow[]; approved: number; declined: number; approvalRate: number | null; changed: number; failed: number; undone: number; auto: number };
+  toolFailures: ReasonRow[];
+  trace: TaskTraceRow[];
 };

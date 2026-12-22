@@ -1,0 +1,210 @@
+/** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
+import type { ChangeLine, OperationCounts, TaskView } from "@/lib/agent/views";
+import type { Tone } from "./agent-core";
+
+/** A change that is running is read again this often; the bar moves on what the server counted, never on a timer. */
+export const TASK_POLL_MS = 1_500;
+export const TASK_MAX_MISSES = 5;
+
+const LIVE = new Set(["queued", "executing", "verifying"]);
+const FINAL = new Set(["completed", "partial", "failed", "cancelled", "unsupported"]);
+export const isTaskLive = (status: string): boolean => LIVE.has(status);
+export const isTaskFinal = (status: string): boolean => FINAL.has(status);
+
+const TONE: Record<string, Tone> = {
+  understanding: "busy",
+  resolving: "busy",
+  retrieving: "busy",
+  planning: "busy",
+  awaiting_clarification: "warn",
+  awaiting_approval: "warn",
+  queued: "busy",
+  executing: "busy",
+  verifying: "busy",
+  completed: "ok",
+  partial: "warn",
+  failed: "bad",
+  paused: "warn",
+  cancelled: "idle",
+  unsupported: "idle",
+};
+export const taskTone = (status: string): Tone => TONE[status] ?? "idle";
+
+/**
+ * Which message carries a task's card: the task's latest agent message, so the card follows the conversation down
+ * (the question, then the preview, then the result) and is drawn once.
+ */
+export function taskAnchors(messages: { id: string; role: string; taskId?: string | null }[]): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const m of messages) if (m.taskId && m.role !== "user") last.set(m.taskId, m.id);
+  for (const m of messages) if (m.taskId && !last.has(m.taskId)) last.set(m.taskId, m.id);
+  return new Map([...last].map(([taskId, msgId]) => [msgId, taskId]));
+}
+
+/** The chat's tasks with one of them replaced by what the server just answered (or added at the end). */
+export function mergeTask(tasks: TaskView[] | undefined, next: TaskView): TaskView[] {
+  const list = tasks ?? [];
+  return list.some((t) => t.id === next.id) ? list.map((t) => (t.id === next.id ? next : t)) : [...list, next];
+}
+
+/**
+ * R1569: `confirm` is a change with no stored operation waiting for a yes (an Editor change, an auto-reply switched
+ * off); `outcome` is what happened after that yes was given on the card.
+ */
+export type CardKind = "ask" | "preview" | "confirm" | "progress" | "paused" | "result" | "outcome" | "list" | "note";
+
+/** What the card shows. null = the agent's words above already say everything, so no card. */
+export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome">>): CardKind | null {
+  if (t.status === "awaiting_clarification") return t.replies.length ? "ask" : null;
+  const op = t.operation;
+  if (op) {
+    if (t.status === "awaiting_approval" && op.status === "preview") return "preview";
+    if (isTaskLive(t.status)) return "progress";
+    if (t.status === "paused") return "paused";
+    // A change that was cancelled or replaced before anyone approved it wrote nothing: there is nothing to report.
+    if (op.status === "superseded" || (op.status === "cancelled" && op.counts.done === 0)) return null;
+    if (isTaskFinal(t.status)) return "result";
+  }
+  if (!op && t.status === "awaiting_approval") return "confirm";
+  if (t.list && t.list.lines.length) return "list";
+  if (!op && t.outcome && isTaskFinal(t.status)) return "outcome";
+  return t.error ? "note" : null;
+}
+
+export type NotePart = { text: string; href: string | null };
+const APP_PATH = /(^|\s)(\/[a-z][\w\-/?=&%]*)/g;
+
+/**
+ * A task's note cut into words and the pages of this app it names ("Open it in the Editor: /editor/abc"), so the
+ * card can make each one a link. Only a path that starts a word is a link; nothing outside this app ever is.
+ */
+export function noteParts(note: string): NotePart[] {
+  const out: NotePart[] = [];
+  let at = 0;
+  for (const m of note.matchAll(APP_PATH)) {
+    const start = m.index! + m[1]!.length;
+    if (start > at) out.push({ text: note.slice(at, start), href: null });
+    out.push({ text: m[2]!, href: m[2]! });
+    at = start + m[2]!.length;
+  }
+  if (at < note.length) out.push({ text: note.slice(at), href: null });
+  return out;
+}
+
+type PostNumbers = { views: number; likes: number; comments: number; shares: number; saves: number };
+const NUMBER_WORDS: [keyof PostNumbers, string, string][] = [
+  ["views", "view", "views"],
+  ["likes", "like", "likes"],
+  ["comments", "comment", "comments"],
+  ["shares", "share", "shares"],
+  ["saves", "save", "saves"],
+];
+
+/** A post's numbers on one line ("1,200 views · 80 likes"): only what is not zero, null when there is nothing. */
+export function numbersLabel(n: PostNumbers | null | undefined): string | null {
+  if (!n) return null;
+  const bits = NUMBER_WORDS.filter(([k]) => n[k] > 0).map(([k, one, many]) => `${Math.round(n[k]).toLocaleString("en-US")} ${n[k] === 1 ? one : many}`);
+  return bits.length ? bits.join(" · ") : null;
+}
+
+/** Progress from the database's own counts. null when there is nothing to count, so the card never says "0 of 0". */
+export function progressOf(c: Pick<OperationCounts, "done" | "total">): { done: number; total: number; pct: number } | null {
+  if (!c.total || c.total < 1) return null;
+  const done = Math.max(0, Math.min(c.done, c.total));
+  return { done, total: c.total, pct: Math.round((done / c.total) * 100) };
+}
+
+export type CountRow = { key: string; label: string; value: number; tone: Tone };
+
+/** The numbers on a card. Matched is always there; the others only when they are not zero. */
+export function countRows(c: OperationCounts, phase: "preview" | "result"): CountRow[] {
+  const rows: CountRow[] = [{ key: "posts", label: "Posts matched", value: c.posts, tone: "idle" }];
+  const add = (key: string, label: string, value: number, tone: Tone) => {
+    if (value > 0) rows.push({ key, label, value, tone });
+  };
+  if (phase === "preview") add("pending", "Will change", c.pending, "busy");
+  else add("changed", "Updated", c.changed, "ok");
+  add("already", "Already had it", c.already, "idle");
+  add("flagged", "Over a platform limit", c.flagged, "warn");
+  add("skipped", "Skipped", c.skipped, "idle");
+  add("failed", "Failed", c.failed, "bad");
+  if (phase === "result") add("pending", "Not done", c.pending, "warn");
+  return rows;
+}
+
+const CHANGE: Record<string, { label: string; tone: Tone }> = {
+  pending: { label: "Waiting", tone: "idle" },
+  applied: { label: "Updated", tone: "ok" },
+  already: { label: "Already had it", tone: "idle" },
+  flagged: { label: "Left alone", tone: "warn" },
+  skipped: { label: "Skipped", tone: "idle" },
+  conflict: { label: "Edited since the preview", tone: "warn" },
+  failed: { label: "Failed", tone: "bad" },
+  undone: { label: "Put back", tone: "idle" },
+  undo_conflict: { label: "Edited since, not put back", tone: "warn" },
+  undo_skipped: { label: "Not put back", tone: "idle" },
+};
+export const changeStatus = (status: string): { label: string; tone: Tone } => CHANGE[status] ?? { label: status, tone: "idle" };
+
+const FIELD: Record<string, string> = { caption: "Caption", description: "Description", title: "Title", hashtags: "Hashtags", firstComment: "First comment", scheduledAt: "Time", status: "Status", publish: "Publishing" };
+export const fieldLabel = (field: string): string => FIELD[field] ?? "Post";
+
+/** A time field holds an ISO date (the browser shows it on the reader's clock); every other field is plain text. */
+export const isTimeField = (l: Pick<ChangeLine, "field">): boolean => l.field === "scheduledAt";
+
+const WORD: Record<string, string> = { draft: "Draft", scheduled: "Scheduled", published: "Published", failed: "Failed", queued: "Queued to publish", publishing: "Publishing", partial: "Partly published" };
+/** A status word a creator reads ("draft" as "Draft"); anything else as it is. */
+export const statusWord = (s: string): string => WORD[s] ?? s;
+
+export const clip = (s: string, max = 280): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+
+export type ChangeTab = "all" | "changed" | "problems" | "pending";
+/** The filters of the posts list: after the change ran, and on the preview (nothing is "updated" yet there). */
+export const CHANGE_TABS: readonly { id: ChangeTab; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "changed", label: "Updated" },
+  { id: "problems", label: "Needs a look" },
+];
+export const PREVIEW_TABS: readonly { id: ChangeTab; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "pending", label: "Will change" },
+  { id: "problems", label: "Left out" },
+];
+
+/** "Undo" for every platform, or the platforms picked: the words on the confirm button. */
+/** What Stop says: "you can undo them" only for a change the agent can put back (a retry or an unschedule can't be). */
+export const stopText = (undoable?: boolean): string => (undoable === false ? "Stopped. Posts already changed stay changed." : "Stopped. Posts already changed stay changed; you can undo them.");
+
+/** Posts in a preview whose team approval this change would reset. Empty when there are none. */
+export const reapproveText = (n?: number): string => (!n || n < 1 ? "" : `${n} of these ${n === 1 ? "was" : "were"} already approved and will need approval again.`);
+
+/** A change only the owner or a manager can start (a retry publishes), looked at by someone who can't. */
+export const isLocked = (t: Pick<TaskView, "decideOnly">, canDecide: boolean): boolean => !!t.decideOnly && !canDecide;
+export const LOCKED_TEXT = "Only the owner or a manager can start this change.";
+
+export function undoLabel(picked: string[], all: string[]): string {
+  if (!picked.length || picked.length >= all.length) return "Undo all";
+  return `Undo on ${picked.length === 1 ? "1 platform" : `${picked.length} platforms`}`;
+}
+
+/**
+ * The part of a long text where the change is: both sides cut around the first character that differs, so words
+ * added at the end of a long caption are shown and never cut off.
+ */
+export function excerpt(before: string, after: string, max = 240, lead = 60): { before: string; after: string } {
+  if (before.length <= max && after.length <= max) return { before, after };
+  const min = Math.min(before.length, after.length);
+  let p = 0;
+  while (p < min && before[p] === after[p]) p++;
+  let start = Math.max(0, Math.min(p - lead, Math.max(before.length, after.length) - max));
+  // Never start in the middle of an emoji (a pair of code units).
+  const low = (t: string) => start > 0 && start < t.length && t.charCodeAt(start) >= 0xdc00 && t.charCodeAt(start) <= 0xdfff;
+  if (low(before) || low(after)) start -= 1;
+  const cut = (t: string) => {
+    if (!t) return t;
+    const from = Math.min(start, Math.max(0, t.length - 1));
+    const body = t.slice(from, from + max);
+    return `${from > 0 ? "…" : ""}${body}${from + max < t.length ? "…" : ""}`;
+  };
+  return { before: cut(before), after: cut(after) };
+}

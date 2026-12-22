@@ -67,6 +67,9 @@ export const PlanInput = z.object({
   agentRuns: z.number().int().min(0, "Agent workflows can't be negative").max(100_000).optional(),
   /** R1410. Automatic agent replies a month; 0 = no automatic replies. */
   agentReplies: z.number().int().min(0, "Agent replies can't be negative").max(100_000).optional(),
+  /** R1562. The Editor's tallest export: 720, 1080, 1440 or 2160 (4K); 0 = the plan's default. */
+  editorExportP: z.union([z.literal(0), z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)], { error: "Pick 720p, 1080p, 1440p or 4K" }).optional(),
+  editorMinutes: z.number().int().min(0, "Editor minutes can't be negative").max(100_000).optional(),
 });
 
 export const FaqInput = z.object({

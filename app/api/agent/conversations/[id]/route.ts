@@ -1,12 +1,13 @@
 import { json, route } from "@/lib/http";
 import { realUserId } from "@/lib/auth";
 import { ConversationPatch, conversationView, deleteConversation, updateConversation } from "@/lib/agent/engine";
+import { reachOf } from "@/lib/agent/task";
 
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export const GET = route<{ params: { id: string } }>(async (_req, { user, params }) => json({ conversation: await conversationView(user.id, params.id) }, { headers: NO_STORE }), { limit: [60, 60_000] });
+export const GET = route<{ params: { id: string } }>(async (_req, { user, params }) => json({ conversation: await conversationView(user.id, params.id, reachOf(user)) }, { headers: NO_STORE }), { limit: [60, 60_000] });
 
 /** R1554: rename a chat or archive it (archived: false brings it back). */
 export const PATCH = route<{ params: { id: string } }>(

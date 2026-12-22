@@ -5,6 +5,8 @@ import { contentTools } from "./tools/content";
 import { publishingTools } from "./tools/publishing";
 import { analyticsTools } from "./tools/analytics";
 import { communityTools } from "./tools/community";
+import { insightTools } from "./tools/insights";
+import { getOpsTool as getPostsTool, opsTools as postsTools, type OpsTool } from "./tools/posts";
 
 /** R1410: every tool the agent has, by name. The planner only ever sees plannerTools(); the engine runs any of them. */
 
@@ -51,3 +53,18 @@ export function inputShape(schema: z.ZodType): string {
 export function toolsDoc(tools: AgentTool[]): string {
   return tools.map((t) => `- ${t.name} ${inputShape(t.input as z.ZodType)}${t.approval === "always" ? " [asks the creator to approve first]" : ""}: ${t.description}`).join("\n");
 }
+
+/**
+ * R1565: the tools that work on posts that already exist (find, list, change in bulk, undo). They are not planner
+ * tools: a task picks one from what the creator asked (lib/agent/task.ts), never from a model's plan, and each has
+ * its own input and output schema, permission, risk level and confirmation rule.
+ */
+export type { OpsTool };
+/** R1568: plus what the agent can look up (numbers, best times, media, comments, auto-replies, Clipper jobs): lib/agent/tools/insights.ts. */
+export const opsTools: OpsTool[] = [...postsTools, ...insightTools];
+const OPS_BY_NAME = new Map(opsTools.map((t) => [t.name, t]));
+export const getOpsTool = (name: string): OpsTool | null => getPostsTool(name) ?? OPS_BY_NAME.get(name) ?? null;
+export const listOpsTools = (): OpsTool[] => [...opsTools];
+
+/** R1567: the Editor tools (captions, quiet parts, reframe, render, draft post). Like the ops tools, a task picks one; no planner uses them yet. */
+export { editorTools, getEditorTool, type EditorTool } from "./tools/editor";

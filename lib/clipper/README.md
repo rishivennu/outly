@@ -137,7 +137,8 @@ heartbeat for 3 minutes -> back in the queue, 3 attempts, then `failed` with a p
   10000), `CLIPPER_OUT_LONG` from `CLIPPER_WORKER_OUT_LONG` (default 1920), database `connection_limit=3`; starts
   `next start` on 127.0.0.1 (no db-sync, no cron scheduler; instrumentation starts no sweeper with `CLIPPER_WORKER=1`),
   then POSTs `/api/internal/clipper/worker` (CRON_SECRET bearer) until it answers idle twice 20 s apart or 40 minutes
-  pass, clears its heartbeat (`?bye=1`) and exits. `timeout` caps the whole job at 45 minutes.
+  pass (or, R1564, the answer has `"held":true`: an Editor export no longer fits before the hard stop and waits for a
+  fresh worker), clears its heartbeat (`?bye=1`) and exits. `timeout` caps the whole job at 45 minutes.
 - **The route** (404 outside the worker process, 401 without the bearer) calls `drainQueue`: heartbeat every 15 s;
   queued clips of every owner (up to 24 each per round) go through `queueRender`, so the claim, memory guard, three
   attempts, `settleClipJob` and events are the inline path's; each render's wall seconds are booked with

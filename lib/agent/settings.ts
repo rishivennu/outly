@@ -1,8 +1,8 @@
 import "server-only";
 import { db } from "../db";
 import { agentEvent } from "./audit";
-import { DEFAULT_SETTINGS, mergeSettings, parseHours, parsePermissions, parseReplyMode, type SettingsPatch } from "./settings-core";
-import type { AgentSettingsView } from "./types";
+import { DEFAULT_SETTINGS, clampAutoMax, mergeSettings, parseAutonomy, parseHours, parsePermissions, parsePrefs, parseReplyMode, type SettingsPatch } from "./settings-core";
+import type { AgentPrefs, AgentSettingsView } from "./types";
 import type { SettingsView } from "./views";
 
 export { withinHours, nextOpening } from "./settings-core";
@@ -10,7 +10,7 @@ export { withinHours, nextOpening } from "./settings-core";
 type Row = NonNullable<Awaited<ReturnType<typeof db.agentSettings.findUnique>>>;
 
 function fromRow(row: Row | null): AgentSettingsView {
-  if (!row) return { ...DEFAULT_SETTINGS, permissions: parsePermissions(null) };
+  if (!row) return { ...DEFAULT_SETTINGS, permissions: parsePermissions(null), preferences: parsePrefs(null) };
   return {
     enabled: row.enabled,
     replyMode: parseReplyMode(row.replyMode),
@@ -20,6 +20,9 @@ function fromRow(row: Row | null): AgentSettingsView {
     maxRepliesDay: row.maxRepliesDay,
     stoppedAt: row.stoppedAt,
     stopReason: row.stopReason,
+    autonomy: parseAutonomy(row.autonomy),
+    autoMaxPosts: clampAutoMax(row.autoMaxPosts),
+    preferences: parsePrefs(row.preferences),
   };
 }
 
@@ -45,8 +48,13 @@ export function settingsView(view: AgentSettingsView, updatedAt: Date | null): S
     stoppedAt: view.stoppedAt ? view.stoppedAt.toISOString() : null,
     stopReason: view.stopReason,
     updatedAt: updatedAt ? updatedAt.toISOString() : null,
+    autonomy: view.autonomy,
+    autoMaxPosts: view.autoMaxPosts,
+    preferences: view.preferences,
   };
 }
+
+const hasPrefs = (p: AgentPrefs) => !!(p.cta || p.hashtags.length || p.times.length || p.accounts.length);
 
 /**
  * Saves a validated patch (SettingsInput via parsePatch). Account ids are re-checked against the owner's own
@@ -60,6 +68,12 @@ export async function saveAgentSettings(ownerId: string, actorId: string, patch:
     const ok = new Set(owned.map((a) => a.id));
     next.permissions = { ...next.permissions, accounts: next.permissions.accounts.filter((id) => ok.has(id)) };
   }
+  if (patch.preferences?.accounts) {
+    // R1568: a preferred account has to be one of the owner's own, like the permissions list above.
+    const owned = await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: next.preferences.accounts } }, select: { id: true } });
+    const ok = new Set(owned.map((a) => a.id));
+    next.preferences = { ...next.preferences, accounts: next.preferences.accounts.filter((id) => ok.has(id)) };
+  }
   const data = {
     enabled: next.enabled,
     replyMode: next.replyMode,
@@ -67,12 +81,25 @@ export async function saveAgentSettings(ownerId: string, actorId: string, patch:
     hours: next.hours ? JSON.stringify(next.hours) : null,
     maxActionsDay: next.maxActionsDay,
     maxRepliesDay: next.maxRepliesDay,
+    autonomy: next.autonomy,
+    autoMaxPosts: next.autoMaxPosts,
+    preferences: hasPrefs(next.preferences) ? JSON.stringify(next.preferences) : null,
   };
   const row = await db.agentSettings.upsert({ where: { ownerId }, create: { ownerId, ...data }, update: data });
   const changed = Object.keys(patch);
+  // Which keys changed, never what was saved: a CTA or a hashtag list stays out of the event log.
   if (changed.length)
-    await agentEvent(ownerId, { actorId, actor: "creator", type: "settings_changed", summary: `Agent settings changed: ${changed.join(", ")}.`, data: { keys: changed, replyMode: next.replyMode } });
+    await agentEvent(ownerId, { actorId, actor: "creator", type: "settings_changed", summary: `Agent settings changed: ${changed.join(", ")}.`, data: { keys: changed, replyMode: next.replyMode, autonomy: next.autonomy, ...(patch.preferences ? { preferences: Object.keys(patch.preferences) } : {}) } });
   return settingsView(fromRow(row), row.updatedAt);
+}
+
+/**
+ * R1568: saves what the creator asked the agent to remember ("remember this CTA: ..."), and only that. Used by the
+ * chat (lib/agent/task.ts); the settings form goes through saveAgentSettings. Returns the preferences as saved.
+ */
+export async function savePreferences(ownerId: string, actorId: string, patch: Partial<AgentPrefs>): Promise<AgentPrefs> {
+  const view = await saveAgentSettings(ownerId, actorId, { preferences: patch });
+  return view.preferences;
 }
 
 /** The owner's timezone (User.timezone), UTC when unreadable. */

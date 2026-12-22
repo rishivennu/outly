@@ -18,6 +18,8 @@ import { CycleSwitch } from "@/components/billing/CycleSwitch";
 import { CARD_STYLES, CARD_STYLE_META, type CardStyle, type PricingDisplay } from "@/lib/billing/display";
 import { hasYearly, yearlyBase, yearlySaving, type Cycle } from "@/lib/billing/cycle";
 import { PERKS, PERK_LABEL, type Perk } from "@/lib/billing/plan-rules";
+import { EXPORT_P, exportMaxP, pLabel } from "@/lib/editor/doc-core";
+import { editorMinutesFor } from "@/lib/editor/export-minutes";
 import { PresetPanel } from "@/components/admin/PricingLab";
 import { CYCLE_ANCHORS, DEFAULT_MONTHLY_UPLOAD_MB, QUOTA_POLICIES, type CycleAnchor, type QuotaPolicySetting } from "@/lib/storage/quota-core";
 
@@ -47,7 +49,9 @@ type Draft = { name: string; slug: string; price: string; currency: string; inte
   uploadMonthly: string; quotaPolicy: QuotaPolicySetting; cycleAnchor: CycleAnchor;
   clipMinutes: number;
   // R1410: 0 = off
-  agentRuns: number; agentReplies: number };
+  agentRuns: number; agentReplies: number;
+  // R1562: 0 = the plan's default
+  editorExportP: number; editorMinutes: number };
 
 const toDraft = (p: Plan): Draft => ({
   name: p.name, slug: p.slug, price: String(p.priceMinor / 100), currency: p.currency, interval: p.interval, note: p.note, features: p.features.join("\n"), state: p.state, highlight: p.highlight, sortOrder: p.sortOrder,
@@ -60,8 +64,10 @@ const toDraft = (p: Plan): Draft => ({
   uploadMonthly: p.uploadMonthlyMb == null ? "" : String(p.uploadMonthlyMb), quotaPolicy: (QUOTA_POLICIES as readonly string[]).includes(p.quotaPolicy ?? "") ? (p.quotaPolicy as QuotaPolicySetting) : "auto", cycleAnchor: (CYCLE_ANCHORS as readonly string[]).includes(p.cycleAnchor ?? "") ? (p.cycleAnchor as CycleAnchor) : "billing",
   clipMinutes: p.clipMinutes ?? 0,
   agentRuns: p.agentRuns ?? 0, agentReplies: p.agentReplies ?? 0,
+  editorExportP: p.editorExportP ?? 0,
+  editorMinutes: p.editorMinutes ?? 0,
 });
-const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing", clipMinutes: 0, agentRuns: 0, agentReplies: 0 };
+const BLANK: Draft = { name: "", slug: "", price: "0", currency: "INR", interval: "month", note: "", features: "", state: "soon", highlight: false, sortOrder: 9, prices: {}, yearly: "", postLimit: 0, aiCaptions: true, seats: 0, postPeriod: "month", maxUploadMb: 0, replyLimit: 0, captionVideos: 0, burnCaptions: true, accountLimit: 0, storageMb: 500, yearlyPrices: {}, platformLimit: 0, brandLimit: 0, xPostLimit: 0, analyticsDays: 0, fairUsePosts: 0, perks: null, aiMonthly: 0, aiDaily: 0, uploadMonthly: "", quotaPolicy: "auto", cycleAnchor: "billing", clipMinutes: 0, agentRuns: 0, agentReplies: 0, editorExportP: 0, editorMinutes: 0 };
 
 const toMinor = (s: string) => {
   const n = Number(s.replace(/,/g, ""));
@@ -112,6 +118,8 @@ function parse(d: Draft) {
     clipMinutes: d.clipMinutes,
     agentRuns: d.agentRuns,
     agentReplies: d.agentReplies,
+    editorExportP: d.editorExportP,
+    editorMinutes: d.editorMinutes,
   };
 }
 
@@ -656,6 +664,16 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
                 <Label htmlFor="pl-agentreplies">Agent automatic replies a month (0 = off)</Label>
                 <Input id="pl-agentreplies" type="number" min={0} max={100000} value={draft.agentReplies} onChange={(e) => set("agentReplies", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-agentreplies-hint" />
                 <p id="pl-agentreplies-hint" className="mt-1 text-[12px] text-muted-foreground">Replies the agent may send on its own. 0 = it only drafts replies for approval.</p>
+              </div>
+              <div className="sm:col-span-2">
+                <Label>Editor exports up to</Label>
+                <Seg label="Editor exports up to" value={String(draft.editorExportP)} onChange={(v) => set("editorExportP", Number(v))} options={[{ value: "0", label: `Default (${pLabel(exportMaxP(draft.slug, 0))})` }, ...EXPORT_P.map((p) => ({ value: String(p), label: pLabel(p) }))]} />
+                <p className="mt-1 text-[12px] text-muted-foreground">The sharpest video the Editor renders on this plan, rendered on the server. Default: Free 720p, Starter and Creator 1080p, Studio and Pro 4K.</p>
+              </div>
+              <div>
+                <Label htmlFor="pl-editormin">Editor export minutes a month (0 = default)</Label>
+                <Input id="pl-editormin" type="number" min={0} max={100000} value={draft.editorMinutes} onChange={(e) => set("editorMinutes", Math.max(0, Math.min(100000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-editormin-hint" />
+                <p id="pl-editormin-hint" className="mt-1 text-[12px] text-muted-foreground">Minutes of finished video the Editor renders each month. An export uses its own length, rounded up to a minute. 0 = this plan&apos;s default, {editorMinutesFor(draft.slug, 0)} minutes.</p>
               </div>
               <div>
                 <Label htmlFor="pl-seats">Team seats</Label>

@@ -8,6 +8,8 @@ import type { WorkspaceRole } from "../team/roles";
 import type {
   AgentHours,
   AgentPermissions,
+  AgentPrefs,
+  Autonomy,
   AgentToolName,
   ApprovalKind,
   ApprovalStatus,
@@ -85,6 +87,11 @@ export type SettingsView = {
   stoppedAt: string | null;
   stopReason: string | null;
   updatedAt: string | null;
+  /** R1568: "ask" (ask before every change) or "auto_reversible" (small reversible edits run without a yes). */
+  autonomy: Autonomy;
+  autoMaxPosts: number;
+  /** R1568: what the creator asked the agent to remember (accounts are account ids). */
+  preferences: AgentPrefs;
 };
 
 export type LinkView = { label: string; href: string };
@@ -157,9 +164,10 @@ export type RunView = RunListItem & {
   approvals: ApprovalView[];
 };
 
-export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; createdAt: string };
+/** `taskId` (R1565): the Agent 2.0 task this turn belongs to; its card sits under the task's last agent message. */
+export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; taskId?: string | null; createdAt: string };
 /** `archived` and `runs` (R1554): the runs started in this chat, oldest first, so their cards sit under their turn. */
-export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; runs?: RunListItem[] };
+export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; runs?: RunListItem[]; tasks?: TaskView[] };
 /**
  * `createdAt`, `archived` and `status` (R1554): `status` is the newest run's in this chat, null before the first.
  * `mine`: the viewer may rename, archive or delete it (they started it, or they are the owner or a manager).
@@ -243,7 +251,113 @@ export type AgentHomeView = {
 };
 
 /** POST /api/agent/conversations/:id/messages (and POST /api/agent/runs) answer with this. */
-export type SendResult = { message: MessageView; reply: MessageView | null; run: RunView | null };
+/** `task` (R1565): set when the turn was work on existing posts; `run` is null then. */
+export type SendResult = { message: MessageView; reply: MessageView | null; run: RunView | null; task?: TaskView | null };
+
+/* ---------- R1565 Agent 2.0: tasks on existing posts ---------- */
+
+/** One post in a list the agent found. */
+export type PostLine = {
+  id: string;
+  title: string;
+  status: string;
+  at: string | null;
+  platforms: string[];
+  hasCaption: boolean;
+  /** R1569: the numbers Outlly holds for a published post, when the list is about how posts did. */
+  numbers?: { views: number; likes: number; comments: number; shares: number; saves: number } | null;
+};
+
+/** One field of one post (or one destination of it) inside an operation. */
+export type ChangeLine = {
+  id: string;
+  postId: string;
+  title: string;
+  platform: string | null;
+  account: string | null;
+  field: string;
+  before: string;
+  after: string;
+  /** pending | applied | already | flagged | skipped | conflict | failed | undone | undo_conflict | undo_skipped */
+  status: string;
+  reason: string | null;
+  at: string | null;
+};
+
+export type OperationCounts = {
+  /** Posts the scope matched. */
+  posts: number;
+  /** Changes to make (one per destination or per post) and how many are finished: the progress, straight from the database. */
+  total: number;
+  done: number;
+  /** Posts, each counted once. `pending`: posts with a change still to make (before approval: what will change). */
+  pending: number;
+  changed: number;
+  already: number;
+  flagged: number;
+  skipped: number;
+  failed: number;
+};
+
+export type OperationView = {
+  id: string;
+  kind: string;
+  /** The exact change, in words: Add "..." to the end of each caption. */
+  what: string;
+  /** Which posts, in words, with the resolved date range. */
+  scope: string;
+  risk: "reversible" | "high";
+  /** preview | approved | executing | verifying | completed | partial | failed | cancelled | superseded */
+  status: string;
+  counts: OperationCounts;
+  platforms: string[];
+  accounts: string[];
+  /** What this operation never touches, said on the preview. */
+  unchanged: string[];
+  examples: ChangeLine[];
+  canUndo: boolean;
+  canRetry: boolean;
+  undo: { undone: number; conflicts: number; skipped: number; platforms: string[] | null; at: string } | null;
+  /** More posts matched than one operation takes; the rest were left out. */
+  truncated: boolean;
+  /** R1568: applied without a yes because the creator turned on "Auto-run reversible edits". */
+  auto?: boolean;
+  /** False when Undo can't put this kind of change back (off the schedule, a retry, a new draft): the card says so before the yes. */
+  undoable?: boolean;
+  /** Posts in this change that a teammate already approved: saving new words sends them back for approval. */
+  reapprove?: number;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
+export type TaskView = {
+  id: string;
+  conversationId: string | null;
+  /** lib/agent/task-core.ts TASK_STATUSES. */
+  status: string;
+  statusLabel: string;
+  action: string | null;
+  objective: string;
+  /** Set while the task waits for an answer, with the quick replies to offer. */
+  question: string | null;
+  replies: string[];
+  scope: string | null;
+  operation: OperationView | null;
+  /** A "show me" task's posts (first page) and how many there are. `title` names the list when it is not a plain search. */
+  list: { lines: PostLine[]; total: number; title?: string | null } | null;
+  /** Why nothing ran, when the agent can't do this yet or found nothing. */
+  note: string | null;
+  /**
+   * R1569: what happened after a yes given on the card to a change with no `operation` (an Editor change, an
+   * auto-reply switched off). No chat message carries it, so the card shows it. null in every other case.
+   */
+  outcome?: string | null;
+  /** Only the owner or a manager may approve, retry or continue this one (a retry publishes; an auto-reply speaks for the brand). */
+  decideOnly?: boolean;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
 
 /** Every /api/agent error body (HttpError shape). */
 export type AgentError = { error: string; code?: string };

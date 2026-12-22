@@ -83,6 +83,41 @@ const AADHAAR = /\b\d{4}\s?\d{4}\s?\d{4}\b/;
 const PAN = /\b[A-Z]{5}\d{4}[A-Z]\b/;
 const SECRET_WORDS = /\b(password|passcode|otp|cvv|pin code|aadhaar|aadhar|pan card|ssn|social security|bank details|account number|ifsc)\b/i;
 
+/*
+ * What may not be kept as a saved CTA or saved hashtags (hasSecretDetails). Narrower than the inbox rules above,
+ * because a date, a pin code, a coupon code and a phone number are all fair in a call to action:
+ * a card is 13 to 19 digits that pass the Luhn check; a word like "password" or "OTP" counts only with a value
+ * after it ("pwd: hunter2", "cvc 123"), never as plain talk ("No OTP needed", "Reset your password in one tap").
+ */
+const DATES = /\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b/g;
+const DIGIT_RUN = /\d(?:[ .-]?\d)*/g;
+const CARD_GROUPS = /\b\d{4}([ .-]?)\d{4}\1\d{4}\1\d{4}\b/g;
+const ID_12 = /\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g;
+const PHONE_WORD = /\b(?:whats\s?app|call|phone|tel|telephone|mobile|cell|contact|sms|text|dial|ring)\b/i;
+const PAN_SHAPE = /\b[a-z]{5}\d{4}[a-z]\b/gi;
+const PAN_WORD = /\bpan\b/i;
+const COUPON_WORD = /\b(?:coupon|code|promo|voucher|offer|discount)\b/i;
+const SECRET_NAME = "password|passwd|pwd|pass\\s?code|otp|pin|cvv2?|cvc";
+const KEY_NAME = "token|secret|api[\\s_-]?key|secret[\\s_-]?key|access[\\s_-]?key";
+const SECRET_SET = new RegExp(`\\b(?:${SECRET_NAME}|${KEY_NAME})\\b\\s*[:=]\\s*\\S`, "i");
+const SECRET_IS = new RegExp(`\\b(?:${SECRET_NAME})\\b\\s+is\\s+(?=\\S*\\d)\\S{4,}`, "i");
+const CVV_VALUE = /\b(?:cvv2?|cvc)\b\W{0,3}(?:is\W{0,2})?\d{3,4}\b/i;
+const KEY_VALUE = new RegExp(`\\b(?:${KEY_NAME})\\b\\s+(?=[\\w-]*\\d)(?=[\\w-]*[a-z])[\\w-]{12,}`, "i");
+const ID_VALUE = /\b(?:aadhaar|aadhar|ssn|social security(?: number)?|account (?:number|no)|a\/c(?: no)?|ifsc(?: code)?)\b[^\w\n]{0,3}(?:(?:is|no|number)\b[^\w\n]{0,3})?[a-z]{0,4}\d/i;
+
+/** The Luhn check: what tells a card number from two dates, an order number or a phone number. */
+function isCard(run: string): boolean {
+  const d = run.replace(/\D/g, "");
+  if (d.length < 13 || d.length > 19) return false;
+  let sum = 0;
+  for (let i = d.length - 1, twice = false; i >= 0; i--, twice = !twice) {
+    let n = d.charCodeAt(i) - 48;
+    if (twice && (n *= 2) > 9) n -= 9;
+    sum += n;
+  }
+  return sum % 10 === 0;
+}
+
 /** A word list as one regex: whole words for Latin script, plain substring for Devanagari (no \b there). */
 function words(latin: string[], devanagari: string[] = []): RegExp {
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -185,6 +220,28 @@ export function detectLanguage(text: string): string | null {
 
 export function hasPersonalData(text: string): boolean {
   return EMAIL.test(text) || PHONE.test(text) || CARD.test(text) || AADHAAR.test(text) || PAN.test(text) || SECRET_WORDS.test(text);
+}
+
+/**
+ * Text the agent is asked to keep and put on posts later (a saved CTA, saved hashtags). An email address or a phone
+ * number is a fair call to action, so those pass, and so do dates, pin codes and coupon codes. A card number, an
+ * ID number (12 digits in fours, a PAN), or a password, OTP, CVV or key with its value never does.
+ */
+export function hasSecretDetails(text: string): boolean {
+  const t = String(text ?? "").replace(DATES, " / ");
+  for (const m of t.matchAll(DIGIT_RUN)) if (isCard(m[0])) return true;
+  for (const m of t.matchAll(CARD_GROUPS)) if (isCard(m[0])) return true;
+  for (const m of t.matchAll(ID_12)) {
+    const at = m.index ?? 0;
+    // 919876543210 after "WhatsApp", or with a + in front, is a phone number with its country code.
+    if (t[at - 1] !== "+" && !PHONE_WORD.test(t.slice(Math.max(0, at - 60), at))) return true;
+  }
+  for (const m of t.matchAll(PAN_SHAPE)) {
+    const before = t.slice(Math.max(0, (m.index ?? 0) - 30), m.index ?? 0);
+    // A coupon code can have the shape of a PAN (DIWAL2026A): it passes when the words before it say it is one.
+    if (PAN_WORD.test(before) || !COUPON_WORD.test(before)) return true;
+  }
+  return SECRET_SET.test(t) || SECRET_IS.test(t) || CVV_VALUE.test(t) || KEY_VALUE.test(t) || ID_VALUE.test(t);
 }
 
 /** How the agent reads one incoming comment or DM, before any model sees it. */

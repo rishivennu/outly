@@ -85,6 +85,10 @@ export interface PublicPlan {
   agentRuns?: number;
   /** R1410. Automatic (autopilot) agent replies a month; 0 = no automatic replies. */
   agentReplies?: number;
+  /** R1562. The Editor's tallest export (short side, px); 0 = the plan's default (lib/editor/doc-core.ts). Optional so older fixtures stay valid. */
+  editorExportP?: number;
+  /** R1564. Editor export minutes a month; 0 = the plan's default (lib/editor/export-minutes.ts). */
+  editorMinutes?: number;
   /**
    * R1455b. Keyword auto-replies on Instagram comments. Not a plan column: listPlans() sets it on every paid plan while
    * the admin switch (Admin > Social platforms > Instagram) is on, so a card never promises them while they are off.

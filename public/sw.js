@@ -28,7 +28,7 @@ const PAGES_MAX = 12;
 const NAV_WAIT = 2500;
 const PRECACHE = ["/offline.html", "/manifest.webmanifest"];
 const KEEP = [/^\/billing\/?$/, /^\/help\/?$/, /^\/api\/billing\/invoices\/[\w-]+$/];
-const STUDIO = /^\/(home|create|analytics|intelligence|clipper|profile-review|calendar|inbox|auto-replies|content|approvals|agent|settings|accounts|support|mascot|link-in-bio|live|dashboard)(\/|$)/; /* R1245: /intelligence joined the studio in R1238; R1344: /clipper (R1321); R1410: /agent; R1464: /auto-replies; R1481: /live (R1479) */
+const STUDIO = /^\/(home|create|analytics|intelligence|clipper|editor|profile-review|calendar|inbox|auto-replies|content|approvals|agent|settings|accounts|support|mascot|link-in-bio|live|dashboard)(\/|$)/; /* R1245: /intelligence joined the studio in R1238; R1344: /clipper (R1321); R1410: /agent; R1464: /auto-replies; R1481: /live (R1479); R1562: /editor */
 /* Signing out, or switching to another workspace (its pages differ at the same paths): forget every kept page. */
 const SIGN_OUT = /^\/api\/(auth\/logout(-all)?|profiles\/active)$/;
 

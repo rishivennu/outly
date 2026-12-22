@@ -1,0 +1,428 @@
+/**
+ * R1565 Outlly Agent 2.0: the task a conversation is working on, as state. Pure. One chat message becomes a Turn
+ * (intent-core); this file decides what the turn does to the open task: start one, merge a short answer into it
+ * ("this week", "Instagram only", "the first five", "8 PM"), approve, cancel, undo, or leave the message to the
+ * content planner. It also says what is still missing, with the one question to ask and its quick replies, so a task
+ * that needs an answer is a clarification and never an empty plan.
+ */
+import { PLATFORM_META, type Platform } from "../domain";
+import type { TargetOp } from "./caption-edit-core";
+import { parseTags } from "./caption-edit-core";
+import { timeLabel } from "./dates-core";
+import { EMPTY, type Action, type Entities, type PrefKey, type Refs, type Turn } from "./intent-core";
+import type { AgentPrefs } from "./types";
+
+/** Spec section 10, in order. A task row always carries exactly one of these. */
+export const TASK_STATUSES = [
+  "understanding",
+  "resolving",
+  "retrieving",
+  "planning",
+  "awaiting_clarification",
+  "awaiting_approval",
+  "queued",
+  "executing",
+  "verifying",
+  "completed",
+  "partial",
+  "failed",
+  "paused",
+  "cancelled",
+  /** The agent understood the request and has no tool for it yet: it says so, and nothing runs. */
+  "unsupported",
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  understanding: "Understanding request",
+  resolving: "Resolving context",
+  retrieving: "Retrieving records",
+  planning: "Preparing plan",
+  awaiting_clarification: "Waiting for your answer",
+  awaiting_approval: "Waiting for approval",
+  queued: "Queued",
+  executing: "Working",
+  verifying: "Verifying",
+  completed: "Completed",
+  partial: "Partially completed",
+  failed: "Failed",
+  paused: "Paused",
+  cancelled: "Cancelled",
+  unsupported: "Not available yet",
+};
+
+/** Still in play: a short follow-up belongs to a task in one of these. */
+export const OPEN_STATUSES: readonly TaskStatus[] = ["awaiting_clarification", "awaiting_approval", "queued", "executing", "verifying", "paused"];
+export const isOpenStatus = (s: string): boolean => (OPEN_STATUSES as readonly string[]).includes(s);
+export const isTaskStatus = (s: string): s is TaskStatus => (TASK_STATUSES as readonly string[]).includes(s);
+
+export const CAPTION_ACTIONS: readonly Action[] = ["append_caption", "prepend_caption", "remove_caption", "replace_caption", "set_caption", "add_hashtags", "remove_hashtags", "set_title"];
+/** R1568: generate_captions writes AI captions into posts that have none; repurpose_best makes one new draft. Both are previewed and approved like any change. */
+export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best"];
+export const isWrite = (a: Action | null): boolean => !!a && WRITE_ACTIONS.includes(a);
+
+export type Risk = "read" | "reversible" | "high";
+/** How careful an action is. Sending a failed post out again and taking many posts off the schedule can't be taken back quietly. */
+export function riskOf(action: Action, count = 0): Risk {
+  if (action === "list") return "read";
+  if (action === "retry_failed") return "high";
+  if (action === "unschedule" && count > 10) return "high";
+  return "reversible";
+}
+
+export type AskKey = "text" | "find" | "tags" | "title" | "to" | "ampm" | "scope";
+export type Ask = { key: AskKey; question: string; chips: string[] };
+
+const hasScope = (e: Entities) => !!(e.range || e.allDates || e.limit || e.batch || e.query || e.platforms?.length || e.accountNames?.length || e.fromOperationId || e.excludeOperationId || e.missingCaption);
+
+/** The ONE thing to ask next, or null when the task can go on. What to change comes before which posts. */
+export function missingOf(e: Entities): Ask | null {
+  const a = e.action;
+  if (!a) return null;
+  if ((a === "append_caption" || a === "prepend_caption") && !e.text) return { key: "text", question: "What text should I add? Paste it exactly as it should appear.", chips: [] };
+  if (a === "remove_caption" && !e.text) return { key: "text", question: "Which text should I remove? Paste it exactly as it appears in the captions.", chips: [] };
+  if (a === "replace_caption" && !e.find) return { key: "find", question: "Which text should I replace? Paste it exactly as it appears in the captions.", chips: [] };
+  if (a === "replace_caption" && !e.text) return { key: "text", question: "What should I replace it with?", chips: [] };
+  if (a === "set_caption" && !e.text) return { key: "text", question: "What should the new caption say?", chips: [] };
+  if ((a === "add_hashtags" || a === "remove_hashtags") && !e.tags?.length) return { key: "tags", question: a === "add_hashtags" ? "Which hashtags should I add?" : "Which hashtags should I remove?", chips: [] };
+  if (a === "set_title" && !e.title) return { key: "title", question: "What should the title be?", chips: [] };
+  if (a === "reschedule") {
+    if (!e.toDay && !e.toTime) return { key: "to", question: "When should I move them to? For example: Saturday at 8 PM.", chips: ["Tomorrow", "Saturday", "8 PM"] };
+    if (e.toTime?.ambiguous) {
+      const h = e.toTime.h % 12 || 12;
+      const m = e.toTime.min ? `:${String(e.toTime.min).padStart(2, "0")}` : "";
+      return { key: "ampm", question: `Is that ${h}${m} in the morning or in the evening?`, chips: [`${h}${m} AM`, `${h}${m} PM`] };
+    }
+  }
+  // A change to "all scheduled posts" with nothing to narrow it is asked about first: it could be every post there is.
+  // Writing captions is already narrowed to posts with none; the best post is one post, found by its numbers.
+  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "repurpose_best" && !hasScope(e)) {
+    const all = e.statuses?.length === 1 && e.statuses[0] === "draft" ? "All drafts" : "All scheduled posts";
+    return { key: "scope", question: "Which posts? Pick a date range, or say all of them.", chips: ["This week", "Next week", "Tomorrow", all] };
+  }
+  return null;
+}
+
+/** Statuses an action works on when the creator named none. Published posts are never edited. */
+export function statusesFor(e: Entities): NonNullable<Entities["statuses"]> {
+  // Only a post that went out has numbers to be the best by.
+  if (e.action === "repurpose_best") return ["published"];
+  if (e.statuses?.length) return e.statuses;
+  switch (e.action) {
+    case "retry_failed":
+      return ["failed"];
+    case "reschedule":
+    case "unschedule":
+      return ["scheduled"];
+    case "list":
+      return ["scheduled", "draft", "published", "failed"];
+    default:
+      return ["scheduled", "draft"];
+  }
+}
+
+const STATUS_WORDS: Record<string, string> = { scheduled: "scheduled posts", draft: "drafts", published: "published posts", failed: "failed posts" };
+const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** Which posts, in the words shown before anything is changed. */
+export function scopeLabel(e: Entities): string {
+  const st = statusesFor(e);
+  const words = st.length === 4 ? "posts" : list(st.map((s) => STATUS_WORDS[s] ?? s));
+  const what = e.format === "video" ? words.replace(/\bposts\b/g, "videos") : words;
+  const parts: string[] = [e.limit ? `The first ${e.limit} ${what}` : what[0]!.toUpperCase() + what.slice(1)];
+  if (e.missingCaption) parts.push("with no caption");
+  if (e.range) parts.push(e.range.label);
+  else if (e.allDates) parts.push("all dates");
+  // For "the best post as a draft somewhere else" the platform is where the draft goes, not which posts are looked at.
+  if (e.platforms?.length && e.action !== "repurpose_best") parts.push(list(e.platforms.map((p) => PLATFORM_META[p].name)));
+  if (e.accountNames?.length) parts.push(list(e.accountNames.map((n) => `@${n}`)));
+  if (e.batch) parts.push(`batch "${e.batch}"`);
+  if (e.query) parts.push(`matching "${e.query}"`);
+  if (e.fromOperationId) parts.push("from the last change");
+  if (e.excludeOperationId) parts.push("not covered by the last change");
+  return parts.join(" · ");
+}
+
+/** The caption change an action makes, in caption-edit-core's terms. Null for actions that don't edit words. */
+export function opOf(e: Entities): TargetOp | null {
+  switch (e.action) {
+    case "append_caption":
+      return e.text ? { kind: "append", text: e.text } : null;
+    case "prepend_caption":
+      return e.text ? { kind: "prepend", text: e.text } : null;
+    case "remove_caption":
+      return e.text ? { kind: "remove", text: e.text } : null;
+    case "replace_caption":
+      return e.find && e.text ? { kind: "replace", find: e.find, with: e.text } : null;
+    case "set_caption":
+      return e.text ? { kind: "set", text: e.text } : null;
+    case "add_hashtags":
+      return e.tags?.length ? { kind: "add_hashtags", tags: e.tags } : null;
+    case "remove_hashtags":
+      return e.tags?.length ? { kind: "remove_hashtags", tags: e.tags } : null;
+    case "set_title":
+      return e.title ? { kind: "set_title", text: e.title } : null;
+    default:
+      return null;
+  }
+}
+
+/** What a move does, in words: "Move to Sat 26 Dec at 8:00 PM", "Change the time to 7:00 PM (same day)". */
+export function moveLabel(e: Entities): string {
+  const day = e.toDay ? (e.toDay.name ?? `${e.toDay.d}/${e.toDay.m}/${e.toDay.y}`) : null;
+  const time = e.toTime ? timeLabel(e.toTime) : null;
+  if (day && time) return `Move to ${day} at ${time}`;
+  if (day) return `Move to ${day}, keeping each post's time`;
+  if (time) return `Change the time to ${time}, keeping each post's day`;
+  return "Move";
+}
+
+/* ---------- merging a turn into what is known ---------- */
+
+export type OpenTask = { id: string; status: TaskStatus; entities: Entities; operationId: string | null };
+/** The latest operation of this conversation that changed something (or tried to). */
+export type LastOp = { id: string; entities: Entities; status: string; undoable: boolean; hasFailed: boolean; unfinished: boolean };
+export type TaskCtx = {
+  open: OpenTask | null;
+  lastOp: LastOp | null;
+  /** The latest finished "show me" task, so "Instagram only" can narrow it. */
+  lastList: Entities | null;
+  /** R1568: what the creator asked the agent to remember ("add my CTA" reads it). Absent = nothing saved. */
+  prefs?: AgentPrefs | null;
+};
+
+export type Decision =
+  /** `lead` is said before the first answer: why a saved preference could not be used. */
+  | { do: "start"; entities: Entities; lead?: string }
+  | { do: "update"; entities: Entities }
+  | { do: "approve" }
+  | { do: "reject" }
+  | { do: "cancel" }
+  | { do: "continue" }
+  | { do: "retry" }
+  | { do: "undo"; platforms: Platform[] | null }
+  | { do: "show_changes" }
+  /** Ask the open question again, after these words. */
+  | { do: "reask"; lead: string }
+  | { do: "say"; text: string }
+  /** R1568: remember, forget or show a saved preference. `value` null on remember = there was nothing to save. */
+  | { do: "memory"; op: "remember" | "forget" | "show"; pref: PrefKey | null; value: string | null }
+  /** Not about a task: the content planner takes the message. */
+  | { do: "pass" };
+
+/** Lays a patch over what is known. A new date range replaces "all dates" and the other way round; [] clears a platform pick. */
+export function mergeEntities(base: Entities, patch: Partial<Entities>): Entities {
+  const out: Entities = { ...base };
+  for (const [k, v] of Object.entries(patch) as [keyof Entities, unknown][]) {
+    if (v === undefined) continue;
+    (out as Record<string, unknown>)[k] = v;
+  }
+  if (patch.platforms && !patch.platforms.length) out.platforms = null;
+  if (patch.range) out.allDates = false;
+  else if (patch.allDates) out.range = null;
+  return out;
+}
+
+/** "the same CTA", "the remaining posts", "those posts": filled from stored state, never guessed. */
+function withRefs(e: Entities, refs: Refs, ctx: TaskCtx, typedScope: boolean): Entities {
+  const out = { ...e };
+  const src = ctx.open?.entities.text || ctx.open?.entities.tags?.length ? ctx.open.entities : ctx.lastOp?.entities;
+  if (refs.sameText && src) {
+    if (!out.text && src.text && out.action !== "add_hashtags" && out.action !== "remove_hashtags") out.text = src.text;
+    if (!out.tags?.length && src.tags?.length && (out.action === "add_hashtags" || out.action === "remove_hashtags")) out.tags = src.tags;
+  }
+  if (refs.remaining && ctx.lastOp) {
+    out.excludeOperationId = ctx.lastOp.id;
+    out.fromOperationId = null;
+    if (!out.statuses) out.statuses = ctx.lastOp.entities.statuses;
+    if (!out.range && !out.limit) out.allDates = true;
+  } else if (refs.previousPosts && ctx.lastOp && !typedScope) {
+    out.fromOperationId = ctx.lastOp.id;
+    out.excludeOperationId = null;
+  }
+  return out;
+}
+
+/** R1568: "my CTA", "my hashtags", "my usual time": filled from what the creator asked the agent to remember, never guessed. */
+function withPrefs(e: Entities, refs: Refs, prefs: AgentPrefs | null | undefined): { entities: Entities; lead?: string } {
+  const out = { ...e };
+  let lead: string | undefined;
+  if (refs.myCta) {
+    if (prefs?.cta) out.text = prefs.cta;
+    else lead = "You haven't asked me to remember a CTA yet.";
+  }
+  if (refs.myTags) {
+    const tags = parseTags(prefs?.hashtags ?? []);
+    if (tags.length) out.tags = tags;
+    else lead = "You haven't asked me to remember any hashtags yet.";
+  }
+  if (refs.myTime) {
+    const t = /^(\d{2}):(\d{2})$/.exec(prefs?.times[0] ?? "");
+    if (t) out.toTime = { h: Number(t[1]), min: Number(t[2]) };
+    else lead = "You haven't asked me to remember a posting time yet.";
+  }
+  return lead ? { entities: out, lead } : { entities: out };
+}
+
+/** "Remember this CTA" with no words of its own: the text of the change being talked about. */
+function recalled(pref: PrefKey, ctx: TaskCtx): string | null {
+  for (const e of [ctx.open?.entities, ctx.lastOp?.entities]) {
+    if (!e) continue;
+    if (pref === "cta" && e.text && (e.action === "append_caption" || e.action === "prepend_caption")) return e.text;
+    if (pref === "hashtags" && e.tags?.length) return e.tags.join(" ");
+    if (pref === "times" && e.toTime && !e.toTime.ambiguous) return `${String(e.toTime.h).padStart(2, "0")}:${String(e.toTime.min).padStart(2, "0")}`;
+    if (pref === "accounts" && e.accountNames?.length) return e.accountNames.join(", ");
+  }
+  return null;
+}
+
+const unquote = (s: string) => s.trim().replace(/^["“'‘`]+|["”'’`]+$/g, "").trim();
+const scopeKeys = (p: Partial<Entities>) => (["range", "allDates", "platforms", "limit", "batch", "query", "statuses", "accountNames", "missingCaption"] as const).filter((k) => p[k] !== undefined);
+
+/**
+ * What a chat message does, given the task state of its conversation. `raw` is the message as typed: it is the
+ * answer itself when the open question asked for text.
+ */
+export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
+  const open = ctx.open;
+  const ask = open?.status === "awaiting_clarification" ? missingOf(open.entities) : null;
+  const words = raw.trim().split(/\s+/).filter(Boolean).length;
+
+  if (turn.kind === "request") {
+    const typed = { ...EMPTY, ...turn.entities, action: turn.action };
+    const typedScope = !!(typed.range || typed.allDates || typed.statuses || typed.limit || typed.batch || typed.query);
+    return { do: "start", ...withPrefs(withRefs(typed, turn.refs, ctx, typedScope), turn.refs, ctx.prefs) };
+  }
+
+  if (turn.kind === "memory") {
+    const value = turn.op === "remember" && !turn.value && turn.pref ? recalled(turn.pref, ctx) : turn.value;
+    return { do: "memory", op: turn.op, pref: turn.pref, value };
+  }
+
+  if (turn.kind === "control") {
+    switch (turn.control) {
+      case "approve":
+        if (open?.status === "awaiting_approval") return { do: "approve" };
+        if (ask) return { do: "reask", lead: "I still need one thing before I can start." };
+        if (open) return { do: "say", text: "That is already under way. I will tell you when it is done." };
+        return { do: "pass" };
+      case "reject":
+        if (open?.status === "awaiting_approval") return { do: "reject" };
+        // "No" to something else while a question is open: back to the open objective.
+        if (ask) return { do: "reask", lead: "No problem." };
+        return { do: "pass" };
+      case "cancel":
+        if (open) return { do: "cancel" };
+        if (ctx.lastOp?.unfinished) return { do: "cancel" };
+        return { do: "say", text: "Nothing is running right now, so there is nothing to cancel." };
+      case "continue":
+        if (open?.status === "awaiting_approval") return { do: "say", text: "The change is ready and waiting for you. Say yes to apply it, or cancel." };
+        if (ask) return { do: "reask", lead: "Happy to. I still need one thing." };
+        if (open || ctx.lastOp?.unfinished) return { do: "continue" };
+        return { do: "say", text: "There is no unfinished task to continue. Tell me what you'd like to do." };
+      case "retry":
+        if (ctx.lastOp?.hasFailed || ctx.lastOp?.unfinished) return { do: "retry" };
+        if (ask) return { do: "reask", lead: "Nothing has run yet." };
+        if (ctx.lastOp) return { do: "say", text: "Nothing failed in the last change, so there is nothing to try again." };
+        return { do: "pass" };
+      case "undo":
+        if (!ctx.lastOp) return { do: "say", text: "I haven't changed anything in this chat, so there is nothing to undo." };
+        if (!ctx.lastOp.undoable) return { do: "say", text: "The last change can't be undone: it was already undone, or it changed nothing." };
+        return { do: "undo", platforms: turn.patch.platforms?.length ? turn.patch.platforms : null };
+      case "show_changes":
+        if (!ctx.lastOp) return { do: "say", text: "I haven't changed any posts in this chat yet." };
+        return { do: "show_changes" };
+    }
+  }
+
+  if (turn.kind === "patch") {
+    const p = turn.patch;
+    const moves = p.toDay !== undefined || p.toTime !== undefined;
+    if (open && (open.status === "awaiting_clarification" || open.status === "awaiting_approval")) {
+      // A long unquoted answer to "what text?" is the text, even if it happens to contain a date word.
+      if (ask && (ask.key === "text" || ask.key === "find" || ask.key === "title") && p.text === undefined && words > 3 && !turn.negated) {
+        return { do: "update", entities: mergeEntities(open.entities, ask.key === "title" ? { title: unquote(raw) } : ask.key === "find" ? { find: unquote(raw) } : { text: unquote(raw) }) };
+      }
+      if (moves && open.entities.action !== "reschedule") {
+        // "Change it to 8 PM" while something else is open: a move of the posts that task is about.
+        const scope = ctx.lastOp ? { ...EMPTY, fromOperationId: ctx.lastOp.id } : { ...open.entities, text: null, find: null, tags: null, title: null };
+        return { do: "start", entities: mergeEntities({ ...scope, action: "reschedule" }, p) };
+      }
+      let next = mergeEntities(open.entities, p);
+      if (p.text !== undefined && ask?.key === "find") next = { ...next, text: open.entities.text, find: p.text ?? null };
+      if (p.text !== undefined && ask?.key === "title") next = { ...next, text: open.entities.text, title: p.text ?? null };
+      if (turn.refs.sameText || turn.refs.remaining) next = withRefs(next, { sameText: turn.refs.sameText, remaining: turn.refs.remaining }, ctx, false);
+      if (turn.negated && turn.refs.previousPosts && !scopeKeys(p).length) {
+        // "Not those posts": the selection is wrong, so ask which ones instead of guessing.
+        next = { ...next, range: null, allDates: false, limit: null, batch: null, query: null, platforms: null, accountNames: null, fromOperationId: null, excludeOperationId: null, missingCaption: false };
+      }
+      return { do: "update", entities: next };
+    }
+    if (moves && ctx.lastOp) return { do: "start", entities: mergeEntities({ ...EMPTY, action: "reschedule", fromOperationId: ctx.lastOp.id }, p) };
+    if ((turn.refs.remaining || turn.refs.sameText) && ctx.lastOp?.entities.action) {
+      const base: Entities = { ...EMPTY, action: ctx.lastOp.entities.action, text: ctx.lastOp.entities.text, find: ctx.lastOp.entities.find, tags: ctx.lastOp.entities.tags, title: ctx.lastOp.entities.title, toDay: ctx.lastOp.entities.toDay, toTime: ctx.lastOp.entities.toTime };
+      return { do: "start", entities: withRefs(mergeEntities(base, p), turn.refs, ctx, scopeKeys(p).length > 0) };
+    }
+    if (ctx.lastList && scopeKeys(p).length && !open) return { do: "start", entities: mergeEntities(ctx.lastList, p) };
+    return { do: "pass" };
+  }
+
+  // Not recognised by the rules or the model. While a question for text is open, the message IS the answer.
+  if (ask && raw.trim() && raw.length <= 2000) {
+    if (ask.key === "text") return { do: "update", entities: mergeEntities(open!.entities, { text: unquote(raw) }) };
+    if (ask.key === "find") return { do: "update", entities: mergeEntities(open!.entities, { find: unquote(raw) }) };
+    if (ask.key === "title") return { do: "update", entities: mergeEntities(open!.entities, { title: unquote(raw) }) };
+    if (ask.key === "tags") {
+      const tags = parseTags(raw.split(/[\s,]+/).map((t) => (t.startsWith("#") ? t : `#${t}`)));
+      if (tags.length && words <= 12) return { do: "update", entities: mergeEntities(open!.entities, { tags }) };
+    }
+    if (ask.key === "ampm" && open!.entities.toTime) {
+      const s = raw.trim().toLowerCase().replace(/[.!]/g, "");
+      const h = open!.entities.toTime.h % 12;
+      if (/^(?:am|a m|morning|in the morning)$/.test(s)) return { do: "update", entities: mergeEntities(open!.entities, { toTime: { h, min: open!.entities.toTime.min } }) };
+      if (/^(?:pm|p m|evening|night|afternoon|in the evening|at night)$/.test(s)) return { do: "update", entities: mergeEntities(open!.entities, { toTime: { h: h + 12, min: open!.entities.toTime.min } }) };
+    }
+  }
+  return { do: "pass" };
+}
+
+/** Did the selection or the change itself move? A task that was approved or previewed needs a fresh preview then. */
+export function materiallyChanged(a: Entities, b: Entities): boolean {
+  const key = (e: Entities) =>
+    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min]]);
+  return key(a) !== key(b);
+}
+
+/** Entities as stored JSON, read back defensively (a row from an older build may lack a key). */
+export function readEntities(v: unknown): Entities {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { ...EMPTY };
+  const o = v as Partial<Entities>;
+  const out: Entities = { ...EMPTY };
+  for (const k of Object.keys(EMPTY) as (keyof Entities)[]) if (o[k] !== undefined) (out as Record<string, unknown>)[k] = o[k];
+  return out;
+}
+
+/* ---------- what the agent says ---------- */
+
+export type Counts = { matched: number; total: number; changed: number; already: number; skipped: number; failed: number; flagged: number };
+const n = (c: number, one: string, many = `${one}s`) => `${c} ${c === 1 ? one : many}`;
+
+/** The chat line under a finished operation. Counts only: never caption text. */
+export function doneText(what: string, c: Counts, cancelled = false): string {
+  const bits: string[] = [];
+  if (c.changed) bits.push(`${n(c.changed, "post")} updated`);
+  if (c.already) bits.push(`${c.already} already had it`);
+  if (c.flagged) bits.push(`${c.flagged} left alone because of a platform limit`);
+  if (c.skipped) bits.push(`${c.skipped} skipped`);
+  if (c.failed) bits.push(`${c.failed} failed`);
+  const tail = bits.length ? `${bits.join(", ")}.` : "Nothing needed changing.";
+  if (cancelled) return `Stopped. ${tail}`;
+  if (c.failed && !c.changed) return `That didn't work. ${tail} You can try the failed ones again.`;
+  return `Done: ${what.charAt(0).toLowerCase()}${what.slice(1)}. ${tail}`;
+}
+
+export function previewText(what: string, scope: string, posts: number, toChange: number): string {
+  if (!posts) return `I looked for ${scope.charAt(0).toLowerCase()}${scope.slice(1)} and found none, so there is nothing to change.`;
+  if (!toChange) return `I found ${n(posts, "post")} (${scope}), and none of them needs this change.`;
+  return `I found ${n(posts, "post")} (${scope}). ${what} on ${toChange === posts ? "all of them" : `${toChange} of them`}? Nothing changes until you approve.`;
+}

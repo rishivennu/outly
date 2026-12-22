@@ -5,7 +5,8 @@
 import { z } from "zod";
 import { PLATFORMS } from "../domain";
 import { zoneParts } from "../retention/core";
-import { DEFAULT_PERMISSIONS, MESSAGE_CATEGORIES, REPLY_MODES, type AgentHours, type AgentPermissions, type AgentSettingsView } from "./types";
+import { CAPTION_ACTIONS } from "./task-core";
+import { AUTONOMY, DEFAULT_PERMISSIONS, MESSAGE_CATEGORIES, REPLY_MODES, type AgentHours, type AgentPermissions, type AgentPrefs, type AgentSettingsView, type Autonomy } from "./types";
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 09:00.");
 
@@ -24,6 +25,19 @@ export const HoursInput = z
   .object({ days: z.array(z.number().int().min(0).max(6)).min(1, "Pick at least one day.").max(7), start: HHMM, end: HHMM })
   .refine((h) => h.start !== h.end, "Start and end can't be the same time.");
 
+/** R1568: the most posts an auto-run change may touch, as the settings offer it. */
+export const AUTO_MAX_POSTS = { min: 1, max: 50, default: 10 } as const;
+export const AUTONOMY_LABEL: Record<Autonomy, string> = { ask: "Ask before every change", auto_reversible: "Auto-run reversible edits" };
+
+/** R1568: what the agent remembers for the creator. Every key is optional in a patch; a key that is sent replaces the saved one. */
+export const PrefsInput = z.object({
+  cta: z.string().trim().max(500).nullable(),
+  hashtags: z.array(z.string().trim().min(1).max(80)).max(30),
+  times: z.array(HHMM).max(6),
+  accounts: z.array(z.string().min(1).max(64)).max(20),
+});
+export const EMPTY_PREFS: AgentPrefs = { cta: null, hashtags: [], times: [], accounts: [] };
+
 export const SettingsInput = z.object({
   enabled: z.boolean(),
   replyMode: z.enum(REPLY_MODES),
@@ -31,6 +45,9 @@ export const SettingsInput = z.object({
   hours: HoursInput.nullable(),
   maxActionsDay: z.number().int().min(0).max(200),
   maxRepliesDay: z.number().int().min(0).max(500),
+  autonomy: z.enum(AUTONOMY),
+  autoMaxPosts: z.number().int().min(AUTO_MAX_POSTS.min).max(AUTO_MAX_POSTS.max),
+  preferences: PrefsInput.partial(),
 });
 export type SettingsPatch = Partial<z.output<typeof SettingsInput>>;
 
@@ -43,6 +60,9 @@ export const DEFAULT_SETTINGS: AgentSettingsView = {
   maxRepliesDay: 20,
   stoppedAt: null,
   stopReason: null,
+  autonomy: "ask",
+  autoMaxPosts: AUTO_MAX_POSTS.default,
+  preferences: EMPTY_PREFS,
 };
 
 function json(raw: string | null | undefined): unknown {
@@ -74,6 +94,62 @@ export function parseHours(raw: string | null | undefined): AgentHours {
 
 export function parseReplyMode(raw: string | null | undefined): AgentSettingsView["replyMode"] {
   return (REPLY_MODES as readonly string[]).includes(raw ?? "") ? (raw as AgentSettingsView["replyMode"]) : "suggest";
+}
+
+/** R1568: anything unreadable is "ask", so a broken value never lets the agent act on its own. */
+export function parseAutonomy(raw: string | null | undefined): Autonomy {
+  return (AUTONOMY as readonly string[]).includes(raw ?? "") ? (raw as Autonomy) : "ask";
+}
+
+export const clampAutoMax = (n: number | null | undefined): number =>
+  Number.isFinite(n) ? Math.min(AUTO_MAX_POSTS.max, Math.max(AUTO_MAX_POSTS.min, Math.round(n as number))) : AUTO_MAX_POSTS.default;
+
+const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+
+/** R1568: stored preferences, key by key: a bad key is empty, unknown keys are dropped. */
+export function parsePrefs(raw: string | null | undefined): AgentPrefs {
+  const o = json(raw);
+  const out: AgentPrefs = { cta: null, hashtags: [], times: [], accounts: [] };
+  if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+  const v = o as Record<string, unknown>;
+  const cta = PrefsInput.shape.cta.safeParse(v.cta);
+  if (cta.success) out.cta = cta.data || null;
+  const tags = PrefsInput.shape.hashtags.safeParse(v.hashtags);
+  if (tags.success) out.hashtags = uniq(tags.data);
+  const times = PrefsInput.shape.times.safeParse(v.times);
+  if (times.success) out.times = uniq(times.data).sort();
+  const accounts = PrefsInput.shape.accounts.safeParse(v.accounts);
+  if (accounts.success) out.accounts = uniq(accounts.data);
+  return out;
+}
+
+/** R1568: a patch over the saved preferences. Only the keys that were sent change. */
+export function mergePrefs(cur: AgentPrefs, patch: Partial<AgentPrefs> | undefined): AgentPrefs {
+  if (!patch) return cur;
+  return {
+    cta: patch.cta !== undefined ? patch.cta?.trim() || null : cur.cta,
+    hashtags: patch.hashtags !== undefined ? uniq(patch.hashtags).slice(0, 30) : cur.hashtags,
+    times: patch.times !== undefined ? uniq(patch.times).sort().slice(0, 6) : cur.times,
+    accounts: patch.accounts !== undefined ? uniq(patch.accounts).slice(0, 20) : cur.accounts,
+  };
+}
+
+/** R1568: the changes "Auto-run reversible edits" covers: words on a post (caption, hashtags, title) and its time. */
+export const AUTO_ACTIONS: readonly string[] = [...CAPTION_ACTIONS, "reschedule"];
+
+/**
+ * R1568: may this previewed change be applied without a yes? Only when the creator turned the level on, the change
+ * is one of AUTO_ACTIONS, it is not high risk, it touches no more posts than they allowed, and none of those posts
+ * has a teammate's approval that the change would reset. Everything else asks:
+ * a retry, taking posts off the schedule, AI-written captions, a new draft, and any change that is too big.
+ */
+export function mayAutoRun(s: Pick<AgentSettingsView, "autonomy" | "autoMaxPosts">, o: { action: string | null; risk: string; posts: number; reapprove?: number }): boolean {
+  if (s.autonomy !== "auto_reversible") return false;
+  // Posts a teammate approved would need approving again: that is never done without a yes.
+  if ((o.reapprove ?? 0) > 0) return false;
+  if (!o.action || !AUTO_ACTIONS.includes(o.action)) return false;
+  if (o.risk !== "reversible") return false;
+  return o.posts > 0 && o.posts <= clampAutoMax(s.autoMaxPosts);
 }
 
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
@@ -112,6 +188,9 @@ export function mergeSettings(cur: AgentSettingsView, patch: SettingsPatch): Age
     ...(patch.hours !== undefined ? { hours: patch.hours ? { days: [...new Set(patch.hours.days)].sort(), start: patch.hours.start, end: patch.hours.end } : null } : {}),
     ...(patch.maxActionsDay !== undefined ? { maxActionsDay: patch.maxActionsDay } : {}),
     ...(patch.maxRepliesDay !== undefined ? { maxRepliesDay: patch.maxRepliesDay } : {}),
+    ...(patch.autonomy !== undefined ? { autonomy: patch.autonomy } : {}),
+    ...(patch.autoMaxPosts !== undefined ? { autoMaxPosts: clampAutoMax(patch.autoMaxPosts) } : {}),
     permissions: { ...cur.permissions, ...(patch.permissions ?? {}) },
+    preferences: mergePrefs(cur.preferences, patch.preferences),
   };
 }

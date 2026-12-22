@@ -115,6 +115,11 @@ while :; do
   fails=0
   body=$(head -c 300 "$TMP")
   log "drain answered $body"
+  # R1564: an Editor export that no longer fits in this job's time waits for a fresh worker. Leave now, so the sweep
+  # starts one, instead of asking again and again until the 40 minutes are over.
+  case "$body" in
+    *'"held":true'*) log "an export needs a fresh worker, stopping"; break ;;
+  esac
   case "$body" in
     *'"idle":true'*) idle=$((idle + 1)) ;;
     *) idle=0 ;;

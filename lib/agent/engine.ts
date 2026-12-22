@@ -34,6 +34,8 @@ import { agentEvent, listEvents } from "./audit";
 import { notifyAgent } from "./notify";
 import { agentConfig } from "./config";
 import { accountCapabilities } from "./capabilities";
+import { sweepOperations } from "./bulk";
+import { reachOf, taskTurn, taskView, taskViews, type Reach } from "./task";
 import { narrowToPick } from "./policy-core";
 import type {
   AgentPlan,
@@ -925,6 +927,8 @@ export async function sweepAgents(now: Date, opts: { tools?: ToolLookup } = {}):
     const res = await advanceRun(r.ownerId, r.id, { budgetMs: deadline - Date.now(), tools: opts.tools }).catch((e) => (console.error("[agent] sweep", e instanceof Error ? e.message : e), null));
     ran += res?.ran ?? 0;
   }
+  // R1565: approved changes to existing posts whose tab was closed carry on here, inside the same budget.
+  await sweepOperations(now, deadline).catch((e) => console.error("[agent] sweep operations", e instanceof Error ? e.message : e));
   return { ran, runs };
 }
 
@@ -1102,11 +1106,12 @@ const convItem = (c: ConvRow, status: RunStatus | null = null, who?: ConvActor):
   ...(who ? { mine: mayChange(c, who) } : {}),
 });
 const CONV_SELECT = { id: true, title: true, createdAt: true, updatedAt: true, archivedAt: true, actorId: true } as const;
-const messageView = (m: { id: string; role: string; text: string; runId: string | null; createdAt: Date }): MessageView => ({
+const messageView = (m: { id: string; role: string; text: string; runId: string | null; taskId?: string | null; createdAt: Date }): MessageView => ({
   id: m.id,
   role: m.role as MessageView["role"],
   text: m.text,
   runId: m.runId,
+  taskId: m.taskId ?? null,
   createdAt: m.createdAt.toISOString(),
 });
 
@@ -1134,7 +1139,8 @@ export async function createConversation(ownerId: string, actorId: string, title
   return convItem(c);
 }
 
-export async function conversationView(ownerId: string, id: string): Promise<ConversationView> {
+/** `reach` is who is looking (lib/agent/task.ts reachOf): a member limited to some accounts sees only the tasks they started. */
+export async function conversationView(ownerId: string, id: string, reach: Reach = {}): Promise<ConversationView> {
   const c = await db.agentConversation.findFirst({ where: { id, ownerId } });
   if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
   const [msgs, runs] = await Promise.all([
@@ -1150,6 +1156,8 @@ export async function conversationView(ownerId: string, id: string): Promise<Con
     archived: !!c.archivedAt,
     messages: msgs.reverse().map(messageView),
     runs: runs.reverse().map((r) => listItem(r, steps.filter((s) => s.runId === r.id))),
+    // R1565: the tasks on existing posts this chat holds, so their cards come back after a refresh.
+    tasks: await taskViews(ownerId, id, 20, reach),
   };
 }
 
@@ -1182,7 +1190,8 @@ export async function updateConversation(ownerId: string, id: string, patch: { t
 /**
  * R1554: deletes a chat and its messages. A run still working in it would lose the place its answers go, so the
  * delete is refused until that run ends (archive hides it meanwhile). Finished runs are kept: the relation sets
- * their conversationId to null, so Recent tasks and the activity log still show them.
+ * their conversationId to null, so Recent tasks and the activity log still show them. Tasks on existing posts that
+ * were still waiting for an answer or a yes are cancelled, and their previews are closed.
  */
 export async function deleteConversation(ownerId: string, id: string, who: ConvActor): Promise<{ deleted: true; id: string }> {
   await ownConversation(ownerId, id, who);
@@ -1192,6 +1201,12 @@ export async function deleteConversation(ownerId: string, id: string, who: ConvA
     const working = await tx.agentRun.count({ where: { ownerId, conversationId: id, status: { notIn: FINAL_RUN } } });
     if (working > 0) throw new HttpError(409, "A task in this chat is still going. Stop it or let it finish, then delete the chat. You can archive it now.", "RUN_ACTIVE");
     await tx.agentRun.updateMany({ where: { ownerId, conversationId: id }, data: { conversationId: null } });
+    // A question or a preview that waits in this chat can never be answered once the chat is gone: it is closed
+    // with it. Left waiting, written captions would hold their posts ("already written in another chat") for good.
+    const waiting = await tx.agentTask.findMany({ where: { ownerId, conversationId: id, status: { in: ["awaiting_clarification", "awaiting_approval"] } }, select: { id: true, operationId: true } });
+    const previews = waiting.map((t) => t.operationId).filter((x): x is string => !!x);
+    await tx.agentOperation.updateMany({ where: { ownerId, status: { in: ["preview", "preparing"] }, OR: [{ conversationId: id }, { id: { in: previews } }] }, data: { status: "superseded", idemKey: null } });
+    if (waiting.length) await tx.agentTask.updateMany({ where: { ownerId, id: { in: waiting.map((t) => t.id) }, status: { in: ["awaiting_clarification", "awaiting_approval"] } }, data: { status: "cancelled", finishedAt: new Date(), question: null, replies: null } });
     await tx.agentMessage.deleteMany({ where: { ownerId, conversationId: id } });
     await tx.agentConversation.deleteMany({ where: { id, ownerId } });
   });
@@ -1200,10 +1215,15 @@ export async function deleteConversation(ownerId: string, id: string, who: ConvA
 }
 
 export type SendInput = { text: string; mediaIds?: string[]; accountIds?: string[]; clientKey: string };
+/** How long after a first message the same key is still taken as that message sent again. */
+const RESEND_WINDOW_MS = 60 * 60_000;
+/** A turn answers within seconds. A message this old with no answer lost its turn (the process died): it is run again. */
+const CLAIM_STALE_MS = 60_000;
 
 /**
  * A chat turn: stores the creator's message, starts the task, works on it for a few seconds, then answers in
- * plain words with only what the steps report. The same clientKey twice returns the first turn.
+ * plain words with only what the steps report. The same clientKey twice returns the first turn: in a chat the
+ * message claims its key before any work starts, so a double send never does the work twice.
  */
 export async function sendMessage(user: SessionUser, conversationId: string | null, input: SendInput, opts: { tools?: ToolLookup; budgetMs?: number } = {}): Promise<SendResult> {
   const ownerId = user.id;
@@ -1211,15 +1231,99 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
   const text = input.text.trim();
   if (!text) throw new HttpError(400, "Tell the agent what to do.", "EMPTY");
   const key = clip(input.clientKey, 100);
+  const reach = reachOf(user);
+  const media = input.mediaIds?.length ? JSON.stringify(input.mediaIds) : null;
+  type Sent = { id: string; conversationId: string; role: string; text: string; runId: string | null; taskId: string | null; createdAt: Date };
+  // The first turn's answer, for a message that was already sent with this key. While that turn is still working
+  // there is no reply yet: the chat shows it on its next load.
+  // The answer to a message: its run's, or its task's (a shared chat can hold someone else's answer in between).
+  const replyTo = (prior: Sent) => {
+    const mine = { conversationId: prior.conversationId, ownerId, role: "agent" };
+    if (prior.runId) return db.agentMessage.findFirst({ where: { ...mine, runId: prior.runId }, orderBy: { createdAt: "desc" } });
+    return db.agentMessage.findFirst({ where: { ...mine, runId: null, taskId: prior.taskId, createdAt: { gte: prior.createdAt } }, orderBy: { createdAt: "asc" } });
+  };
+  const again = async (prior: Sent): Promise<SendResult> => {
+    const reply = await replyTo(prior);
+    return { message: messageView(prior), reply: reply ? messageView(reply) : null, run: prior.runId ? await runView(ownerId, prior.runId).catch(() => null) : null, task: prior.taskId ? await taskView(ownerId, prior.taskId, reach) : null };
+  };
+  // A message whose turn never answered and is past any turn's time is taken away, so this send runs it fresh
+  // instead of coming back with no reply for ever.
+  const lostTurn = async (prior: Sent): Promise<boolean> => {
+    if (prior.role !== "user" || prior.createdAt.getTime() > Date.now() - CLAIM_STALE_MS) return false;
+    if (await replyTo(prior)) return false;
+    await db.agentMessage.deleteMany({ where: { id: prior.id, ownerId } });
+    return true;
+  };
   let convId = conversationId;
+  if (!convId) {
+    // A first message sent again (a retry after a dropped answer) gets the chat it already made, not a second one.
+    // Looked up through the workspace's latest chats, which is where the indexes are (owner + time, chat + key).
+    const latest = await db.agentConversation.findMany({ where: { ownerId, updatedAt: { gte: new Date(Date.now() - RESEND_WINDOW_MS) } }, orderBy: { updatedAt: "desc" }, take: 20, select: { id: true } });
+    const prior = latest.length ? await db.agentMessage.findFirst({ where: { conversationId: { in: latest.map((c) => c.id) }, ownerId, role: "user", clientKey: key } }) : null;
+    if (prior) {
+      if (!(await lostTurn(prior))) return again(prior);
+      // The turn that was lost had made the chat: the fresh one carries on in it.
+      convId = prior.conversationId;
+    }
+  }
+  // The creator's message, stored before the work so its key is taken (a chat that exists already).
+  let claim: Sent | null = null;
   if (convId) {
     const c = await db.agentConversation.findFirst({ where: { id: convId, ownerId }, select: { id: true } });
     if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
-    const prior = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
-    if (prior) {
-      const reply = await db.agentMessage.findFirst({ where: { conversationId: convId, ownerId, role: "agent", runId: prior.runId ?? "-" }, orderBy: { createdAt: "desc" } });
-      return { message: messageView(prior), reply: reply ? messageView(reply) : null, run: prior.runId ? await runView(ownerId, prior.runId).catch(() => null) : null };
+    const sent = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
+    if (sent && !(await lostTurn(sent))) return again(sent);
+    try {
+      claim = await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "user", text: clip(text, MAX_INSTRUCTION), clientKey: key, mediaIds: media } });
+    } catch (e) {
+      if ((e as { code?: string })?.code === "P2003") throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+      if ((e as { code?: string })?.code !== "P2002") throw e;
+      const prior = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
+      if (!prior) throw e;
+      return again(prior);
     }
+  }
+  // A turn that fails leaves no message behind, so sending it again is a fresh try and not an empty answer.
+  let sentId: string | null = claim?.id ?? null;
+  const unclaim = async () => {
+    if (sentId) await db.agentMessage.deleteMany({ where: { id: sentId, ownerId } }).catch(() => null);
+  };
+  // R1565: a message about existing posts, or an answer to a task in progress, is a task turn (lib/agent/task.ts):
+  // it never starts a new plan. Anything else falls through to the content planner below, unchanged.
+  let chatId = convId;
+  const turn = await taskTurn(user, convId, text, async () => (chatId ??= (await createConversation(ownerId, actorId, clip(text, 60))).id), { budgetMs: opts.budgetMs }).catch(async (e) => {
+    await unclaim();
+    throw e;
+  });
+  if (turn) {
+    const cid = chatId ?? (await createConversation(ownerId, actorId, clip(text, 60))).id;
+    let message: MessageView;
+    if (claim) {
+      if (turn.taskId) await db.agentMessage.updateMany({ where: { id: claim.id, ownerId }, data: { taskId: turn.taskId } });
+      message = messageView({ ...claim, taskId: turn.taskId });
+    } else {
+      try {
+        message = messageView(await db.agentMessage.create({ data: { conversationId: cid, ownerId, role: "user", text: clip(text, MAX_INSTRUCTION), taskId: turn.taskId, clientKey: key } }));
+        sentId = message.id;
+      } catch (e) {
+        if ((e as { code?: string })?.code === "P2003") throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+        if ((e as { code?: string })?.code !== "P2002") throw e;
+        const twin = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: cid, clientKey: key } } });
+        if (!twin) throw e;
+        return { message: messageView(twin), reply: null, run: null, task: twin.taskId ? await taskView(ownerId, twin.taskId, reach) : null };
+      }
+    }
+    let reply: MessageView;
+    try {
+      reply = messageView(await db.agentMessage.create({ data: { conversationId: cid, ownerId, role: "agent", text: turn.text, taskId: turn.taskId } }));
+    } catch (e) {
+      // No answer could be stored: the message goes too, so the same send again is a fresh turn with an answer.
+      await unclaim();
+      if ((e as { code?: string })?.code === "P2003") throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+      throw e;
+    }
+    await db.agentConversation.updateMany({ where: { id: cid, ownerId }, data: { updatedAt: new Date(), archivedAt: null } });
+    return { message, reply, run: null, task: turn.taskId ? await taskView(ownerId, turn.taskId, reach) : null };
   }
   const { runId, created } = await createRun({
     ownerId,
@@ -1231,6 +1335,9 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
     instruction: text,
     mediaIds: input.mediaIds ?? [],
     accountIds: input.accountIds ?? [],
+  }).catch(async (e) => {
+    await unclaim();
+    throw e;
   });
   if (!convId) {
     const run = await db.agentRun.findFirst({ where: { id: runId, ownerId }, select: { conversationId: true } });
@@ -1238,25 +1345,36 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
     await db.agentRun.updateMany({ where: { id: runId, ownerId, conversationId: null }, data: { conversationId: convId } });
   }
   let message: MessageView;
-  try {
-    message = messageView(
-      await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "user", text: clip(text, MAX_INSTRUCTION), runId, clientKey: key, mediaIds: input.mediaIds?.length ? JSON.stringify(input.mediaIds) : null } }),
-    );
-  } catch (e) {
-    if ((e as { code?: string })?.code === "P2003") {
-      // The chat was deleted between the check and this write: the task it just started has nowhere to answer.
-      if (created) await cancelRun(ownerId, runId, actorId).catch(() => null);
-      throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+  // The chat was deleted between the check and this write: the task it just started has nowhere to answer.
+  const chatGone = async (): Promise<never> => {
+    if (created) await cancelRun(ownerId, runId, actorId).catch(() => null);
+    throw new HttpError(404, "That chat was deleted.", "NOT_FOUND");
+  };
+  if (claim) {
+    const kept = await db.agentMessage.updateMany({ where: { id: claim.id, ownerId }, data: { runId } });
+    if (!kept.count) await chatGone();
+    message = messageView({ ...claim, runId });
+  } else {
+    try {
+      message = messageView(await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "user", text: clip(text, MAX_INSTRUCTION), runId, clientKey: key, mediaIds: media } }));
+      sentId = message.id;
+    } catch (e) {
+      if ((e as { code?: string })?.code === "P2003") await chatGone();
+      if ((e as { code?: string })?.code !== "P2002") throw e;
+      const prior = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
+      if (!prior) throw e;
+      return { message: messageView(prior), reply: null, run: await runView(ownerId, runId).catch(() => null) };
     }
-    if ((e as { code?: string })?.code !== "P2002") throw e;
-    const prior = await db.agentMessage.findUnique({ where: { conversationId_clientKey: { conversationId: convId, clientKey: key } } });
-    if (!prior) throw e;
-    return { message: messageView(prior), reply: null, run: await runView(ownerId, runId).catch(() => null) };
   }
   await advanceRun(ownerId, runId, { budgetMs: opts.budgetMs ?? 8000, tools: opts.tools }).catch((e) => console.error("[agent] advance", e instanceof Error ? e.message : e));
   const run = await runView(ownerId, runId);
   const replyText = runSummary(run, run.steps);
-  const reply = messageView(await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "agent", text: replyText, runId } }));
+  const reply = messageView(
+    await db.agentMessage.create({ data: { conversationId: convId, ownerId, role: "agent", text: replyText, runId } }).catch(async (e) => {
+      await unclaim();
+      throw e;
+    }),
+  );
   // A new message brings an archived chat back into the list.
   await db.agentConversation.updateMany({ where: { id: convId, ownerId }, data: { updatedAt: new Date(), archivedAt: null } });
   return { message, reply, run };

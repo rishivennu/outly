@@ -21,6 +21,11 @@ export async function POST(req: NextRequest) {
   if (!env.CRON_SECRET || !safeEqual(req.headers.get("authorization") ?? "", `Bearer ${env.CRON_SECRET}`)) return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: noStore });
   if (req.nextUrl.searchParams.get("bye") === "1") return NextResponse.json({ ok: true, cleared: await farewell() }, { headers: noStore });
   const deadline = Date.now() - process.uptime() * 1000 + LOOP_MS;
+  // R1564: Editor working copies and exports run after the clips, in the same CPU line (one ffmpeg at a time).
   const [fetched, r] = await Promise.all([drainFetches(deadline).catch((e) => (console.error("[clip-worker] fetches", String((e as Error)?.message ?? e).slice(0, 300)), 0)), drainQueue()]);
-  return NextResponse.json({ ...r, fetched, idle: r.idle && fetched === 0 }, { headers: noStore });
+  const ed = await import("@/lib/editor/export").then((m) => m.drainEditor(deadline)).catch((e) => (console.error("[clip-worker] editor", String((e as Error)?.message ?? e).slice(0, 300)), { proxies: 0, done: 0, failed: 0, held: false }));
+  const editor = ed.proxies + ed.done + ed.failed;
+  // An export that no longer fits in this worker's time stays queued (`held`). That is not idle: the script reads
+  // `"held":true` and leaves at once, so the sweep starts a fresh worker with a whole 40 minutes for it.
+  return NextResponse.json({ ...r, fetched, editor: ed, idle: r.idle && fetched === 0 && editor === 0 && !ed.held }, { headers: noStore });
 }

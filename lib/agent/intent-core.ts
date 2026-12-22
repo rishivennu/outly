@@ -1,0 +1,546 @@
+/**
+ * R1565 Outlly Agent 2.0: what a chat message asks for, as structure. Pure. Two readers produce the same shape:
+ *  - parseTurn: a deterministic pre-parser for the common edit, schedule and follow-up patterns, so "add X to the
+ *    captions of all scheduled posts this week" or "this week" can never become a content-creation request;
+ *  - IntentModel: the zod schema a model's answer is held to when the rules don't recognise the message. The model
+ *    returns WORDS ("next week", "8 PM"), never dates or ids; dates-core turns the words into bounds.
+ * Resources (posts, accounts, batches) are never named by id here: they come from tool results only.
+ */
+import { z } from "zod";
+import { PLATFORMS, type Platform } from "../domain";
+import { parseTime, resolveDay, resolveRange, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
+import { parseTags } from "./caption-edit-core";
+
+export const ACTIONS = [
+  "list",
+  "append_caption",
+  "prepend_caption",
+  "remove_caption",
+  "replace_caption",
+  "set_caption",
+  "add_hashtags",
+  "remove_hashtags",
+  "set_title",
+  "reschedule",
+  "unschedule",
+  "retry_failed",
+  "generate_captions",
+  /** R1568: the best-performing post, prepared as a draft for a platform it has not gone to. */
+  "repurpose_best",
+] as const;
+export type Action = (typeof ACTIONS)[number];
+export const CONTROLS = ["approve", "reject", "cancel", "continue", "retry", "undo", "show_changes"] as const;
+export type Control = (typeof CONTROLS)[number];
+export const POST_STATUSES = ["scheduled", "draft", "published", "failed"] as const;
+export type StatusFilter = (typeof POST_STATUSES)[number];
+
+/** What is known about a task so far. Every field is words or a rule's output; ids appear only after discovery. */
+export type Entities = {
+  action: Action | null;
+  statuses: StatusFilter[] | null;
+  /** UTC bounds on the SCHEDULED time (ISO), with the label shown to the creator. */
+  range: { from: string; to: string; label: string } | null;
+  /** The creator said "all" on purpose: no date range is needed. */
+  allDates: boolean;
+  platforms: Platform[] | null;
+  /** Account names as typed; discovery matches them to connected accounts. */
+  accountNames: string[] | null;
+  batch: string | null;
+  query: string | null;
+  limit: number | null;
+  missingCaption: boolean;
+  /** "the remaining posts": leave out what this earlier operation already covered. */
+  excludeOperationId: string | null;
+  /** "those posts", "the first five of them": the posts of this earlier operation. */
+  fromOperationId: string | null;
+  text: string | null;
+  find: string | null;
+  tags: string[] | null;
+  title: string | null;
+  toDay: (Civil & { name: string | null }) | null;
+  toTime: TimeOfDay | null;
+  /** R1568: only posts of this format ("my best-performing video"). */
+  format: "video" | null;
+};
+
+export const EMPTY: Entities = {
+  action: null,
+  statuses: null,
+  range: null,
+  allDates: false,
+  platforms: null,
+  accountNames: null,
+  batch: null,
+  query: null,
+  limit: null,
+  missingCaption: false,
+  excludeOperationId: null,
+  fromOperationId: null,
+  text: null,
+  find: null,
+  tags: null,
+  title: null,
+  toDay: null,
+  toTime: null,
+  format: null,
+};
+
+/**
+ * Words that point at something said or done earlier in the chat; the task layer fills them from stored state.
+ * R1568: myCta, myTags and myTime point at what the creator asked the agent to remember ("add my CTA").
+ */
+export type Refs = { sameText?: boolean; remaining?: boolean; previousPosts?: boolean; myCta?: boolean; myTags?: boolean; myTime?: boolean };
+
+/** R1568: the things the agent can remember for a creator (AgentPrefs keys). */
+export const PREF_KEYS = ["cta", "hashtags", "times", "accounts"] as const;
+export type PrefKey = (typeof PREF_KEYS)[number];
+/** R1568: "remember this CTA: ...", "forget my hashtags", "what do you remember". `value` is the words as typed, null when the message points at something earlier ("remember this CTA"). */
+export type MemoryTurn = { kind: "memory"; op: "remember" | "forget" | "show"; pref: PrefKey | null; value: string | null };
+
+export type Turn =
+  | { kind: "request"; action: Action; entities: Partial<Entities>; refs: Refs }
+  | { kind: "control"; control: Control; patch: Partial<Entities> }
+  /** A short follow-up that only narrows or corrects: "this week", "Instagram only", "the first five", "8 PM". */
+  | { kind: "patch"; patch: Partial<Entities>; refs: Refs; negated: boolean }
+  | MemoryTurn
+  | { kind: "none" };
+
+const ALIASES: [RegExp, Platform][] = [
+  [/\b(instagram|insta|ig|reels?)\b/, "instagram"],
+  [/\b(youtube|yt|shorts)\b/, "youtube"],
+  [/\b(tiktok|tik tok)\b/, "tiktok"],
+  [/\b(facebook|fb)\b/, "facebook"],
+  [/\b(linkedin)\b/, "linkedin"],
+  [/\b(threads)\b/, "threads"],
+  [/\b(bluesky|bsky)\b/, "bluesky"],
+  [/\b(telegram)\b/, "telegram"],
+  [/\b(twitter)\b|(?:\b(?:on|for|to|from|my|only|and|the) x\b)|^x(?: only)?$|\bx (?:posts?|only|account)\b/, "x"],
+];
+
+export function platformsIn(text: string): Platform[] {
+  const s = text.toLowerCase();
+  const out: Platform[] = [];
+  for (const [re, p] of ALIASES) if (re.test(s) && !out.includes(p)) out.push(p);
+  return PLATFORMS.filter((p) => out.includes(p));
+}
+
+const NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20 };
+const N = "(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)";
+const toNum = (s: string) => (/^\d+$/.test(s) ? Number(s) : (NUM[s] ?? NaN));
+
+function limitIn(s: string): number | null {
+  const m = s.match(new RegExp(`\\b(?:first|next|top|last|only|just) ${N}\\b(?! (?:days?|weeks?|months?|hours?))`)) ?? s.match(new RegExp(`\\b${N} (?:scheduled |upcoming |draft )?posts?\\b`));
+  if (!m) return /\b(?:the )?(?:next|first) (?:scheduled |upcoming )?post\b/.test(s) ? 1 : null;
+  const n = toNum(m[1]!);
+  return Number.isFinite(n) && n > 0 && n <= 500 ? n : null;
+}
+
+function statusesIn(s: string): StatusFilter[] | null {
+  const out: StatusFilter[] = [];
+  if (/\b(scheduled|upcoming|queued|booked|planned)\b/.test(s)) out.push("scheduled");
+  if (/\bdrafts?\b/.test(s) && !/\b(?:to|into|as) (?:a )?drafts?\b/.test(s)) out.push("draft");
+  if (/\b(published|posted|live|sent|went out)\b/.test(s)) out.push("published");
+  if (/\b(failed|failures?|errored|didn'?t (?:go out|publish|post))\b/.test(s)) out.push("failed");
+  return out.length ? out : null;
+}
+
+const QUOTE = /"([^"]{1,2000})"|“([^”]{1,2000})”|(?<![\p{L}\p{N}])'([^']{2,2000})'(?![\p{L}\p{N}])|‘([^’]{2,2000})’|`([^`]{1,2000})`/gu;
+export function quotedIn(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(QUOTE)) {
+    const q = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? "").trim();
+    if (q) out.push(q);
+  }
+  return out;
+}
+
+const POSTS = "(?:posts?|captions?|descriptions?|drafts?|videos?|reels?|shorts|uploads?|content|them|those|ones)";
+const SCOPE_START = `(?:the |all |all of |my |each |every |of |our )*(?:end of |bottom of |start of |beginning of |top of )?(?:the |all |my |each |every )*(?:${POSTS}|scheduled|upcoming|queued|remaining|rest|other|today|tomorrow|tonight|this|next|friday|monday|tuesday|wednesday|thursday|saturday|sunday|instagram|insta|ig|youtube|yt|tiktok|facebook|linkedin|threads|bluesky|telegram|twitter|x\\b|first|\\d+|one|two|three|four|five|six|seven|eight|nine|ten)`;
+const SAME = /\b(?:the )?same (?:cta|text|line|caption|thing|link|hashtags?|words?|message)\b|^\s*(?:add|append|put|do) (?:it|that|this) (?:to|on|in|for)\b|\b(?:that|this|the) (?:same )?cta\b|\bthe cta\b/;
+const REMAINING = /\b(?:remaining|the rest|the others?|other posts|rest of (?:the|my) posts|everything else|all the other)\b/;
+const PREVIOUS = /\b(?:those|these|them|that one|the same posts|not those)\b/;
+
+/** The text to add, from the words after the verb up to where the scope starts ("... in captions of all ..."). */
+function textAfterVerb(raw: string, verbs: string): string | null {
+  const m = raw.match(new RegExp(`^\\s*(?:please |can you |could you |pls )?(?:${verbs})\\s+(?:the text |the line |the words? |this |the following )?(.+?)\\s+(?:in|to|into|on|onto|at|for|from|across)\\s+${SCOPE_START}`, "iu"));
+  const got = m?.[1]?.trim().replace(/^[:\-–]\s*/, "").replace(/[\s,:]+$/, "");
+  if (!got || got.length > 2000) return null;
+  if (/^(?:a|an|the|this|that|it|some|new|another)$/i.test(got)) return null;
+  return got;
+}
+
+/**
+ * Takes a label off the front of the text ("the CTA: Try it free" is the text "Try it free"). Words that only NAME
+ * a text ("a line", "the CTA") give "", so the agent asks for it. A text that happens to start with such a word
+ * ("Link in bio") is kept whole.
+ */
+const stripRef = (t: string) => {
+  const s = t.trim();
+  if (/^(?:the |a |an |some |this |that |my |our )?(?:new |short |quick )?(?:cta|call to action|text|line|link|words?|sentence|message|note)$/i.test(s)) return "";
+  return s
+    .replace(/^(?:the |a |an )?(?:cta|text|line|link|words?)\s*[:\-–]\s*/i, "")
+    .replace(/^(?:the |a |an )?cta\s+/i, "")
+    .trim();
+};
+
+function changeTarget(s: string, raw: string, o: DateOpts): { toDay: Entities["toDay"]; toTime: TimeOfDay | null; source: string } {
+  // "Move all Friday posts to Saturday at 8 PM": the last " to " splits what is moved from where it goes.
+  const cut = s.lastIndexOf(" to ");
+  const dest = cut >= 0 ? raw.slice(cut + 4) : raw.match(/\bat\b.*$/i)?.[0] ?? "";
+  const source = cut >= 0 ? raw.slice(0, cut) : raw.replace(/\bat\b.*$/i, "");
+  const day = dest ? resolveDay(dest, o) : null;
+  return { toDay: day ? { ...day.day, name: day.name } : null, toTime: dest ? parseTime(` at ${dest.replace(/^at\s+/i, "")}`) ?? parseTime(dest) : null, source };
+}
+
+const CREATE = /\b(?:create|write|draft|make|compose|generate|prepare|upload|post|publish|schedule)\b (?:me )?(?:a|an|one|some|new|another|\d+|my|this|the attached)\b(?! (?:scheduled|draft|failed))/;
+
+/* ---------- R1568: what the agent is asked to remember ---------- */
+
+const PREF_WORD = "(cta|call to action|hashtags?|tags|posting times?|post times?|times?|accounts?)";
+const prefKey = (w: string): PrefKey => (/cta|call/.test(w) ? "cta" : /tag/.test(w) ? "hashtags" : /time/.test(w) ? "times" : "accounts");
+const MY = "(?:usual |default |saved |preferred |regular |normal |standard )?";
+const MY_CTA = new RegExp(`\\b(?:my|our) ${MY}(?:cta|call to action)\\b`);
+const MY_TAGS = new RegExp(`\\b(?:my|our) ${MY}(?:hashtags?|tags)\\b`);
+const MY_TIME = /\b(?:my|our) (?:usual|default|saved|preferred|regular|normal) (?:posting |post )?times?\b/;
+
+/** Words that only point at something else ("this", "it", "for later"): there is no value in the message itself. */
+const pointsBack = (v: string) => /^(?:this|that|it|these|those|this one|that one|for (?:me|later|next time)|please|too|as well|from now on)?[.!]?$/i.test(v.trim());
+
+/** "Remember this CTA: ...", "forget my hashtags", "what do you remember". Null when the message is not about memory. */
+export function memoryTurn(text: string): MemoryTurn | null {
+  const raw = text.trim().replace(/\s+/g, " ");
+  const s = raw.toLowerCase();
+  const bare = s.replace(/[.!?]+$/g, "").trim();
+  if (/^(?:what do you remember|what have you (?:saved|remembered)|what did you (?:save|remember)|(?:show|list|see|view) (?:me )?(?:my |the )?(?:saved |agent )?(?:preferences|memory))\b/.test(bare)) return { kind: "memory", op: "show", pref: null, value: null };
+  const what = bare.match(new RegExp(`^what(?:'s| is| are) (?:my|our) (?:saved |preferred |default |usual )?${PREF_WORD}$`));
+  if (what) return { kind: "memory", op: "show", pref: prefKey(what[1]!), value: null };
+  const forget =
+    bare.match(new RegExp(`^(?:please )?forget (?:my |our |the )?(?:saved |preferred |default |usual )?(?:${PREF_WORD}|(preferences|everything)(?: you (?:remember|saved|know))?)$`)) ??
+    bare.match(new RegExp(`^(?:please )?(?:clear|delete|remove) (?:my |our |the )?(?:saved|remembered|preferred|default) (?:${PREF_WORD}|(preferences))$`));
+  if (forget) return { kind: "memory", op: "forget", pref: forget[1] ? prefKey(forget[1]) : null, value: null };
+  const quoted = quotedIn(raw);
+  const remember = raw.match(new RegExp(`^(?:please |can you |could you |pls )?remember (?:that )?(?:this |these |my |the |our |that |those )?(?:as (?:my|the|our) )?(?:preferred |default |usual |favou?rite )?${PREF_WORD}\\b\\s*(?:is|are|as|to be|=)?\\s*[:\\-–]?\\s*(.*)$`, "i"));
+  if (remember) {
+    const v = (quoted[0] ?? remember[2] ?? "").trim();
+    return { kind: "memory", op: "remember", pref: prefKey(remember[1]!.toLowerCase()), value: pointsBack(v) ? null : v };
+  }
+  const saveAs = raw.match(new RegExp(`^(?:please |can you |could you |pls )?(?:save|set|use|keep|remember) (.+?) as (?:my|our|the) (?:preferred |default |usual |favou?rite )?${PREF_WORD}[.!]?$`, "i"));
+  if (saveAs) {
+    const v = (quoted[0] ?? saveAs[1] ?? "").trim();
+    return { kind: "memory", op: "remember", pref: prefKey(saveAs[2]!.toLowerCase()), value: pointsBack(v) ? null : v };
+  }
+  return null;
+}
+
+/** "9 am and 6:30 pm" as HH:MM strings. `unclear` lists the parts that named no clear time ("8" with no AM or PM). */
+export function timesIn(text: string): { times: string[]; unclear: string[] } {
+  const times: string[] = [];
+  const unclear: string[] = [];
+  for (const part of text.split(/,|;|&|\band\b/i).map((p) => p.trim()).filter(Boolean)) {
+    const t = parseTime(` at ${part.replace(/^at\s+/i, "")}`) ?? parseTime(part);
+    if (!t || t.ambiguous) unclear.push(part);
+    else times.push(`${String(t.h).padStart(2, "0")}:${String(t.min).padStart(2, "0")}`);
+  }
+  return { times: [...new Set(times)].sort(), unclear };
+}
+
+const BEST = /\b(?:best|top)(?:[- ]performing)?\b[^.?!]*\b(?:videos?|posts?|reels?|shorts?|clips?|content)\b|\b(?:videos?|posts?|reels?|shorts?|clips?) (?:that|which) (?:did|performed|got|has|had) (?:the )?(?:best|most)\b|\bmost[- ](?:viewed|watched|liked|popular)\b/;
+const REUSE = /\b(?:draft|repost|re-?publish|re-?purpose|re-?use|cross-?post|adapt|prepare|share|post)\b/;
+const ELSEWHERE = /\b(?:another|other|a different|a new|a second) (?:platform|account|channel|network|place)s?\b/;
+
+/* ---------- R1568: a batch's name is a name, never a filter ---------- */
+
+/** A quoted batch name is swapped for one private-use character per name, so nothing else reads its words. */
+const HOLD = 0xe000;
+const HELD = /\b(?:batch|campaign)(?: (?:named|called))? ([\uE000-\uE0FF])/i;
+const BATCH_QUOTED = /\b(batch|campaign)((?: (?:named|called))?) (?:"([^"]{1,80})"|“([^”]{1,80})”|‘([^’]{1,80})’|'([^']{1,80})'(?![\p{L}\p{N}]))/giu;
+const BATCH_PLAIN = /\b(?:batch|campaign)(?: (?:named|called))? ([^"“”'‘’,.\uE000-\uE0FF]{2,60}?)(?=$|[,.]| posts?\b| this\b| next\b)/i;
+
+/** `batch "Week 3"`: the name is taken out of the text and kept aside ("Week 3" is not "3 posts", "Dec 21" not a date). */
+export function holdBatchNames(raw: string): { text: string; names: string[] } {
+  const names: string[] = [];
+  const text = raw.replace(BATCH_QUOTED, (all: string, word: string, called: string, a?: string, b?: string, c?: string, d?: string) => {
+    const name = (a ?? b ?? c ?? d ?? "").trim();
+    if (!name || names.length >= 16) return all;
+    names.push(name);
+    return `${word}${called} ${String.fromCharCode(HOLD + names.length - 1)}`;
+  });
+  return { text, names };
+}
+
+/** Filters named in the message, the same for a request and for a follow-up. `names` are the batch names held by holdBatchNames. */
+function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[]): Partial<Entities> {
+  const out: Partial<Entities> = {};
+  let raw = raw0;
+  let rangeText = rangeText0;
+  const held = raw.match(HELD);
+  if (held && names[held[1]!.charCodeAt(0) - HOLD]) out.batch = names[held[1]!.charCodeAt(0) - HOLD]!;
+  else {
+    // An unquoted name ("batch Week 3 posts") is read up to where the sentence goes on, then taken out of the
+    // text, so the dates, counts, platforms and statuses below are read from the creator's words only.
+    const plain = raw.match(BATCH_PLAIN);
+    const name = plain?.[1]?.trim();
+    if (name) {
+      out.batch = name;
+      raw = raw.replace(name, " ");
+      rangeText = rangeText.replace(name, " ");
+    }
+  }
+  const s = raw.toLowerCase();
+  const st = statusesIn(s);
+  if (st) out.statuses = st;
+  const r = resolveRange(rangeText, o);
+  if (r) out.range = { from: r.from.toISOString(), to: r.to.toISOString(), label: r.label };
+  const p = platformsIn(raw);
+  if (p.length) out.platforms = p;
+  const lim = limitIn(s);
+  if (lim) out.limit = lim;
+  // "all accounts" clears a platform pick. "All scheduled posts" on its own names no dates (the agent asks which);
+  // only words that say "no date limit" on purpose switch the question off.
+  if (/\ball (?:accounts|platforms|profiles)\b|\bevery (?:account|platform)\b/.test(s)) out.platforms = out.platforms ?? [];
+  if (!r && /\b(?:all of them|all dates|all time|all upcoming|everything|any date|no date (?:range|limit)|regardless of (?:the )?date|whenever)\b/.test(s)) out.allDates = true;
+  if (/\b(?:missing|no|without|empty|blank) (?:a |an |any )?captions?\b|\bcaptions? (?:is|are) (?:missing|empty|blank)\b/.test(s)) out.missingCaption = true;
+  const acct = [...raw.matchAll(/(?<![\p{L}\p{N}._])@([A-Za-z0-9._]{2,40})/gu)].map((m) => m[1]!);
+  if (acct.length && /\b(?:account|profile|handle|on @|for @|from @)\b/i.test(raw)) out.accountNames = acct;
+  return out;
+}
+
+/**
+ * Reads one message with rules only. "none" means the rules don't recognise it as work on existing posts or as a
+ * follow-up: the caller may ask the model (IntentModel), and otherwise hands it to the content planner.
+ */
+export function parseTurn(text: string, o: DateOpts): Turn {
+  const typed = text.trim().replace(/\s+/g, " ");
+  if (!typed) return { kind: "none" };
+  // R1568: quoted batch names are held aside first; everything below reads the rest of the message.
+  const { text: raw, names: batchNames } = holdBatchNames(typed);
+  const scopeOf = (r: string, opts: DateOpts, rangeText = r) => scopeWith(r, opts, rangeText, batchNames);
+  const s = raw.toLowerCase();
+  const quoted = quotedIn(raw);
+  const bare = s.replace(/[.!?,]+$/g, "").trim();
+  const refs: Refs = {};
+  if (SAME.test(s)) refs.sameText = true;
+  if (REMAINING.test(s)) refs.remaining = true;
+  if (PREVIOUS.test(s)) refs.previousPosts = true;
+  const mentionsPosts = new RegExp(`\\b${POSTS}\\b`).test(s) || /\b(?:calendar|schedule|queue|publishing jobs?|jobs)\b/.test(s);
+
+  /* ---- R1568: what to remember comes first, so "remember this CTA: undo the doubt" is never read as an undo ---- */
+  const memory = memoryTurn(typed);
+  if (memory) return memory;
+
+  /* ---- controls ---- */
+  if (/\b(?:undo|revert|roll ?back|put (?:it|them|that) back|restore the (?:old|previous|original))\b/.test(s)) return { kind: "control", control: "undo", patch: scopeOf(raw, o) };
+  if (/\b(?:show|list|see|view|which|what)\b.*\b(?:updated|changed|edited|modified|touched|moved|rescheduled)\b/.test(s) || /\bwhat (?:did you|have you) (?:change|do|update)\b/.test(s)) return { kind: "control", control: "show_changes", patch: {} };
+  if (/^(?:please )?(?:cancel|stop|abort|halt)(?: (?:that|it|this|the|everything))?(?: (?:operation|task|job|edit|update|change|one))?$/.test(bare) || /^(?:never ?mind|forget it|forget that|scrap that|leave it)$/.test(bare)) return { kind: "control", control: "cancel", patch: {} };
+  if (/^(?:please )?(?:continue|resume|go on|carry on|keep going|pick up where you left off)(?: (?:the|that|with the|with that))?(?: (?:previous|last|earlier))?(?: (?:task|operation|job|one))?$/.test(bare)) return { kind: "control", control: "continue", patch: {} };
+  if (/^(?:please )?(?:try again|retry|try that again|try it again|again|retry that|retry it|retry (?:the )?failed(?: ones)?)$/.test(bare)) return { kind: "control", control: "retry", patch: {} };
+  if (/^(?:yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|approve|approved|confirm|confirmed|looks good|proceed|go for it|yes please|yes,? (?:go ahead|do it|approve))$/.test(bare)) return { kind: "control", control: "approve", patch: {} };
+  if (/^(?:no|nope|nah|no thanks|no thank you|don'?t|do not|reject|not now)$/.test(bare)) return { kind: "control", control: "reject", patch: {} };
+
+  const negated = /^(?:no|nope|nah|not that|not those|not those posts|wrong|actually|i meant|i mean|sorry)\b[,.:;!]?\s*/.test(s);
+  const rest = negated ? raw.replace(/^(?:no|nope|nah|not that|not those posts|not those|wrong|actually|i meant|i mean|sorry)\b[,.:;!]?\s*/i, "") : raw;
+  const rs = rest.toLowerCase();
+
+  /* ---- R1568: the best post as a draft somewhere else. Before the "new content" rule: "prepare a draft" is a create verb. ---- */
+  // "Write a post about my best video tips" is new content: a post ABOUT something is never this.
+  if (!negated && BEST.test(rs) && REUSE.test(rs) && !/\b(?:about|explaining|on how|on why)\b/.test(rs)) {
+    // Where it should go is what follows the last "for", "to" or "on"; a platform named earlier says where it came from.
+    const cut = Math.max(rs.lastIndexOf(" for "), rs.lastIndexOf(" to "), rs.lastIndexOf(" on "), rs.lastIndexOf(" onto "));
+    const named = cut >= 0 ? platformsIn(rest.slice(cut)) : [];
+    if (named.length || ELSEWHERE.test(rs) || /\b(?:repost|re-?purpose|cross-?post|re-?publish)\b/.test(rs)) {
+      const r = resolveRange(rest, o);
+      return {
+        kind: "request",
+        action: "repurpose_best",
+        entities: {
+          statuses: ["published"],
+          ...(named.length ? { platforms: named } : {}),
+          ...(r ? { range: { from: r.from.toISOString(), to: r.to.toISOString(), label: r.label } } : {}),
+          ...(/\b(?:videos?|reels?|shorts?|clips?)\b/.test(rs) ? { format: "video" as const } : {}),
+        },
+        refs: {},
+      };
+    }
+  }
+
+  /* ---- new content is the planner's job, never an edit ---- */
+  if (!negated && CREATE.test(s) && !/\b(?:scheduled|existing|upcoming|failed|all|every|tomorrow'?s|this week'?s)\b.*\bposts?\b/.test(s) && !/\bcaptions? for (?:all|every|the|my) /.test(s)) return { kind: "none" };
+
+  /* ---- scheduling ---- */
+  if (/\b(?:retry|re-?try|re-?run|re-?send|resend|re-?publish|try again)\b/.test(rs) && (/\bfailed\b/.test(rs) || mentionsPosts)) {
+    return { kind: "request", action: "retry_failed", entities: { ...scopeOf(rest, o), statuses: ["failed"] }, refs };
+  }
+  if (/\b(?:unschedule|un-schedule|take .* off the (?:schedule|calendar)|(?:move|put|send|turn|convert) .* (?:back )?(?:to|into) drafts?|back to drafts?|pause (?:all |the |my )?.*posts?)\b/.test(rs) || (/\bcancel\b/.test(rs) && mentionsPosts)) {
+    const sc = scopeOf(rest, o);
+    return { kind: "request", action: "unschedule", entities: { ...sc, statuses: ["scheduled"] }, refs };
+  }
+  const moveVerb = /\b(?:move|reschedule|re-schedule|shift|push|postpone|bring forward|delay)\b/.test(rs);
+  const changeTime = /\b(?:change|set|update|make)\b.*\b(?:to|at)\b/.test(rs) && !!(parseTime(rs) || /\bto (?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next )/.test(rs)) && !/\b(?:caption|title|hashtag|description|text)\b/.test(rs);
+  if (moveVerb || changeTime) {
+    const tgt = changeTarget(rs, rest, o);
+    const sc = scopeOf(tgt.source, o, tgt.source);
+    const to: Partial<Entities> = { ...(tgt.toDay ? { toDay: tgt.toDay } : {}), ...(tgt.toTime ? { toTime: tgt.toTime } : {}) };
+    const ents: Partial<Entities> = { ...sc, ...to };
+    // R1568: "move them to my usual time": the time comes from what the creator asked the agent to remember.
+    if (!tgt.toTime && MY_TIME.test(rs)) refs.myTime = true;
+    if (!mentionsPosts && !moveVerb) return { kind: "patch", patch: { ...to, ...(sc.platforms ? { platforms: sc.platforms } : {}) }, refs: { ...refs, previousPosts: true }, negated };
+    return { kind: "request", action: "reschedule", entities: ents, refs };
+  }
+
+  /* ---- captions for posts that have none ---- */
+  if (/\b(?:generate|write|create|add|fill in|draft)\b.*\bcaptions?\b.*\b(?:missing|no caption|without|empty|blank)\b/.test(rs) || /\b(?:generate|write|create|draft)\b (?:new )?captions? for (?:all|every|the|my)\b/.test(rs)) {
+    return { kind: "request", action: "generate_captions", entities: { ...scopeOf(rest, o), missingCaption: true }, refs };
+  }
+
+  /* ---- titles ---- */
+  const title = rest.match(/\b(?:change|set|update|rename|make)\b.*\btitles?\b.*?\b(?:to|as)\b\s+(.+)$/i);
+  if (title && /\btitles?\b/.test(rs)) {
+    const t = quoted[quoted.length - 1] ?? title[1]!.trim().replace(/^["“']|["”'.]+$/g, "");
+    return { kind: "request", action: "set_title", entities: { ...scopeOf(rest.slice(0, title.index! + title[0].length - title[1]!.length), o), title: t }, refs };
+  }
+
+  /* ---- caption and hashtag edits ---- */
+  const tags = parseTags(rest.match(/#[\p{L}\p{M}\p{N}_]+/gu) ?? []);
+  const scopeText = quoted.reduce((acc, q) => acc.replace(q, " "), rest);
+  const hashtagWord = /\bhashtags?\b/.test(rs);
+  const replace = rest.match(/\b(?:replace|swap|change)\s+(.+?)\s+(?:with|to|for)\s+(.+?)(?=\s+(?:in|on|for|across|from)\s+(?:the |all |my |every |each )|$)/i);
+  if (/\b(?:replace|swap)\b/.test(rs) && replace) {
+    const find = quoted[0] ?? stripRef(replace[1]!.replace(/^["“']|["”']$/g, ""));
+    const withText = quoted[1] ?? replace[2]!.replace(/^["“']|["”'.]+$/g, "").trim();
+    if (find && withText) return { kind: "request", action: "replace_caption", entities: { ...scopeOf(scopeText, o), find, text: withText }, refs: { ...refs, sameText: false } };
+  }
+  const removeVerb = /\b(?:remove|delete|strip|take out|drop|get rid of|take .* out)\b/.test(rs);
+  if (removeVerb && (mentionsPosts || quoted.length || tags.length || refs.sameText || hashtagWord)) {
+    if (/\b(?:delete|remove)\b (?:all |the |my |these |those )*(?:scheduled |draft |failed )?(?:posts?|drafts?)\b/.test(rs) && !quoted.length && !tags.length && !refs.sameText) return { kind: "none" };
+    const sc = scopeOf(scopeText, o);
+    if (tags.length && !quoted.length) return { kind: "request", action: "remove_hashtags", entities: { ...sc, tags }, refs: { ...refs, sameText: false } };
+    const t = quoted[0] ?? (refs.sameText ? null : textAfterVerb(rest, "remove|delete|strip|take out|drop|get rid of"));
+    return { kind: "request", action: "remove_caption", entities: { ...sc, text: t ? stripRef(t) || null : null }, refs: t ? { ...refs, sameText: false } : { ...refs, sameText: true } };
+  }
+  const addVerb = /\b(?:add|append|include|insert|put|attach|prepend|tack on)\b/.test(rs);
+  // R1568: "add my CTA", "add my usual hashtags": the words come from what the creator asked the agent to remember.
+  const myCta = addVerb && !quoted.length && MY_CTA.test(rs);
+  const myTags = addVerb && !quoted.length && !tags.length && MY_TAGS.test(rs);
+  if (myTags) return { kind: "request", action: "add_hashtags", entities: scopeOf(scopeText, o), refs: { ...refs, sameText: false, myTags: true } };
+  if (myCta) {
+    const start = /\b(?:prepend|at the (?:start|beginning|top)|to the (?:start|beginning|top)|before the caption|as the first line)\b/.test(rs);
+    return { kind: "request", action: start ? "prepend_caption" : "append_caption", entities: { ...scopeOf(scopeText, o), text: null }, refs: { ...refs, sameText: false, myCta: true } };
+  }
+  if (addVerb && (mentionsPosts || quoted.length || tags.length || refs.sameText || refs.remaining)) {
+    const sc = scopeOf(scopeText, o);
+    const start = /\b(?:prepend|at the (?:start|beginning|top)|to the (?:start|beginning|top)|before the caption|as the first line)\b/.test(rs);
+    const typed = quoted[0] ?? (refs.sameText ? null : textAfterVerb(rest, "add|append|include|insert|put|attach|prepend|tack on"));
+    const onlyTags = !quoted.length && tags.length > 0 && (!typed || parseTags(typed.split(/\s+/)).length === typed.split(/\s+/).filter(Boolean).length || hashtagWord);
+    if (onlyTags) return { kind: "request", action: "add_hashtags", entities: { ...sc, tags }, refs: { ...refs, sameText: false } };
+    if (hashtagWord && refs.sameText) return { kind: "request", action: "add_hashtags", entities: sc, refs };
+    const t = typed ? stripRef(typed) || null : null;
+    if (t || refs.sameText || mentionsPosts) return { kind: "request", action: start ? "prepend_caption" : "append_caption", entities: { ...sc, text: t }, refs: t ? { ...refs, sameText: false } : { ...refs, sameText: true } };
+  }
+  const setCaption = rest.match(/\b(?:change|set|update|rewrite)\b.*\bcaptions?\b.*?\b(?:to|as)\b\s+(.+)$/i);
+  if (setCaption && quoted.length) return { kind: "request", action: "set_caption", entities: { ...scopeOf(scopeText, o), text: quoted[quoted.length - 1]! }, refs };
+
+  /* ---- reading ---- */
+  if (/^(?:please )?(?:show|list|find|get|search|display|give me|see|view|check|pull up|look up|which|what|how many|do i have|are there|any)\b/.test(rs) && (mentionsPosts || /\b(?:scheduled|upcoming|drafts?|failed|published|calendar)\b/.test(rs)) && !/\b(?:analytics|performance|best|top performing|views|likes|comments|followers|insights|stats|engagement)\b/.test(rs)) {
+    const sc = scopeOf(scopeText, o);
+    const q = quoted[0] ?? rest.match(/\b(?:about|containing|with the (?:word|text)|mentioning|that (?:say|mention|contain)s?)\s+["“']?([^"”']{2,80}?)["”']?\s*(?:$|[.?!]| in | on | from | this | next | last )/i)?.[1] ?? null;
+    return { kind: "request", action: "list", entities: { ...sc, ...(q ? { query: q.trim() } : {}) }, refs };
+  }
+
+  /* ---- a short follow-up: only a scope, a time or a count ---- */
+  const sc = scopeOf(rest, o);
+  const time = parseTime(rs);
+  const words = rs.split(" ").length;
+  const patch: Partial<Entities> = { ...sc, ...(time && !sc.range ? { toTime: time } : {}) };
+  // "All scheduled posts" as a short answer to "which dates?" means all of them.
+  if (words <= 4 && /^(?:all|every|everything)\b/.test(rs) && !sc.range && !/\b(?:accounts|platforms|profiles)\b/.test(rs)) patch.allDates = true;
+  if (quoted.length === 1 && words <= 12 && !Object.keys(sc).length) return { kind: "patch", patch: { text: quoted[0]! }, refs, negated };
+  // A question ("How did my posts do this week?") is not an answer, whatever date words it carries.
+  if (!negated && /^(?:how|why|what|who|when|where|is|are|can|could|do|does|did|should|will|would)\b/.test(rs)) return { kind: "none" };
+  const meaningful = Object.keys(patch).length > 0 || refs.remaining || refs.sameText || refs.previousPosts;
+  if (meaningful && (words <= 8 || negated)) return { kind: "patch", patch, refs, negated };
+  return { kind: "none" };
+}
+
+/* ---------- the model's answer, when the rules don't recognise a message ---------- */
+
+const words = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+export const IntentModel = z.object({
+  /** "other" = not about existing posts (new content, analytics, replies, chat). */
+  kind: z.enum(["request", "control", "followup", "other"]),
+  action: z.enum(ACTIONS).nullish().transform((v) => v ?? null),
+  control: z.enum(CONTROLS).nullish().transform((v) => v ?? null),
+  text: words(2000),
+  find: words(2000),
+  hashtags: z.array(z.string().max(80)).max(30).nullish().transform((v) => v ?? null),
+  title: words(300),
+  statuses: z.array(z.enum(POST_STATUSES)).max(4).nullish().transform((v) => v ?? null),
+  platforms: z.array(z.enum(PLATFORMS)).max(PLATFORMS.length).nullish().transform((v) => v ?? null),
+  /** The date words exactly as the creator meant them: "this week", "tomorrow", "between Monday and Friday". */
+  dateWords: words(120),
+  allDates: z.boolean().nullish().transform((v) => !!v),
+  moveToDayWords: words(60),
+  moveToTimeWords: words(40),
+  limit: z.number().int().min(1).max(500).nullish().transform((v) => v ?? null),
+  missingCaption: z.boolean().nullish().transform((v) => !!v),
+  sameTextAsBefore: z.boolean().nullish().transform((v) => !!v),
+  remainingPosts: z.boolean().nullish().transform((v) => !!v),
+  batch: words(60),
+  search: words(100),
+});
+export type IntentModelOut = z.output<typeof IntentModel>;
+
+export const INTENT_SYSTEM = `You read ONE message a creator typed to the Outlly agent and say what it asks for, as JSON only.
+Outlly keeps posts (drafts, scheduled, published, failed) with captions, hashtags, titles and scheduled times.
+Return: {"kind":"request"|"control"|"followup"|"other","action":...,"control":...,"text":...,"find":...,"hashtags":[...],"title":...,"statuses":[...],"platforms":[...],"dateWords":...,"allDates":bool,"moveToDayWords":...,"moveToTimeWords":...,"limit":n,"missingCaption":bool,"sameTextAsBefore":bool,"remainingPosts":bool,"batch":...,"search":...}
+kind "request": work on EXISTING posts. action is one of: ${ACTIONS.join(", ")}.
+kind "control": the message only steers the task in progress. control is one of: ${CONTROLS.join(", ")}.
+kind "followup": a short answer that narrows or corrects the task in progress (a date, a platform, a count, a time, the text).
+kind "other": anything else (making new content, analytics, comments, questions). Use it whenever unsure.
+Rules:
+- Adding, removing or replacing words in captions of existing posts is a request, never new content.
+- text is the exact text to add or remove, or the replacement; find is the text being replaced. Copy them character for character.
+- dateWords are the creator's own date words for WHICH posts ("this week", "tomorrow"). Never write a date or a time yourself.
+- moveToDayWords and moveToTimeWords are where posts should move to ("Saturday", "8 PM").
+- statuses: scheduled, draft, published, failed. platforms: ${PLATFORMS.join(", ")}.
+- Never include ids, post names you were not given, or anything not in the message. Leave a field null when the message does not say it.`;
+
+/** A model's answer as the same Turn the rules produce. Date and time words go through dates-core here. */
+export function turnFromModel(m: IntentModelOut, o: DateOpts): Turn {
+  if (m.kind === "other") return { kind: "none" };
+  const patch: Partial<Entities> = {};
+  if (m.statuses?.length) patch.statuses = m.statuses;
+  if (m.platforms?.length) patch.platforms = m.platforms;
+  if (m.dateWords) {
+    const r = resolveRange(m.dateWords, o);
+    if (r) patch.range = { from: r.from.toISOString(), to: r.to.toISOString(), label: r.label };
+  }
+  if (m.allDates && !patch.range) patch.allDates = true;
+  if (m.limit) patch.limit = m.limit;
+  if (m.missingCaption) patch.missingCaption = true;
+  if (m.batch) patch.batch = m.batch;
+  if (m.search) patch.query = m.search;
+  if (m.text) patch.text = m.text;
+  if (m.find) patch.find = m.find;
+  if (m.title) patch.title = m.title;
+  const tags = parseTags(m.hashtags ?? []);
+  if (tags.length) patch.tags = tags;
+  if (m.moveToDayWords) {
+    const d = resolveDay(m.moveToDayWords, o);
+    if (d) patch.toDay = { ...d.day, name: d.name };
+  }
+  if (m.moveToTimeWords) {
+    const t = parseTime(` at ${m.moveToTimeWords}`) ?? parseTime(m.moveToTimeWords);
+    if (t) patch.toTime = t;
+  }
+  const refs: Refs = { ...(m.sameTextAsBefore ? { sameText: true } : {}), ...(m.remainingPosts ? { remaining: true } : {}) };
+  if (m.kind === "control" && m.control) return { kind: "control", control: m.control, patch };
+  if (m.kind === "request" && m.action) return { kind: "request", action: m.action, entities: patch, refs };
+  if (m.kind === "followup" && (Object.keys(patch).length || Object.keys(refs).length)) return { kind: "patch", patch, refs, negated: false };
+  return { kind: "none" };
+}
+
+/** Is this worth asking the model about? Only messages that talk about existing posts, or any message while a task is open. */
+export function looksOperational(text: string): boolean {
+  const s = text.toLowerCase();
+  return new RegExp(`\\b${POSTS}\\b`).test(s) && /\b(?:scheduled|upcoming|drafts?|failed|published|existing|all|every|my|tomorrow|today|week|calendar|caption|hashtags?|title|move|reschedule|edit|update|change|remove|add)\b/.test(s);
+}

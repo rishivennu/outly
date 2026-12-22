@@ -1,4 +1,4 @@
-import { Activity, AtSign, BarChart3, Bot, CalendarDays, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, MessagesSquare, Plus, Radio, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import { Activity, AtSign, BarChart3, Bot, CalendarDays, Clapperboard, ClipboardCheck, CreditCard, Globe, Handshake, Home, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, MessagesSquare, Plus, Radio, Scissors, Settings, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 
 /**
  * Navigation data shared by the classic sidebar, the pulse rail (1100), the phone tab bar and the account
@@ -11,6 +11,8 @@ export const MAIN: NavItem[] = [
   { href: "/create", label: "Create", icon: Plus },
   // R1322: the Shorts Clipper makes the posts Create publishes, so it sits right after it.
   { href: "/clipper", label: "Clipper", icon: Scissors },
+  // R1562: the video Editor (projects, then the timeline), next to the Clipper. Shown only while its admin switch is on: see studioItems.
+  { href: "/editor", label: "Editor", icon: Clapperboard },
   { href: "/content", label: "Content", icon: LayoutGrid },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
@@ -29,11 +31,11 @@ export const MAIN: NavItem[] = [
 ];
 
 /** Sections that show only while a switch is on (FeaturesProvider). */
-export type NavGates = { autoReplies: boolean; live?: boolean };
+export type NavGates = { autoReplies: boolean; live?: boolean; editor?: boolean };
 
-/** MAIN as this studio sees it: R1464 Auto-replies only once they are open (the page itself still answers by link); R1479 Live only while its switch is on. */
+/** MAIN as this studio sees it: R1464 Auto-replies only once they are open (the page itself still answers by link); R1479 Live only while its switch is on; R1562 Editor the same. */
 export function studioItems(gates: NavGates): NavItem[] {
-  return MAIN.filter((m) => (m.href !== "/auto-replies" || gates.autoReplies) && (m.href !== "/live" || !!gates.live));
+  return MAIN.filter((m) => (m.href !== "/auto-replies" || gates.autoReplies) && (m.href !== "/live" || !!gates.live) && (m.href !== "/editor" || !!gates.editor));
 }
 
 /**
@@ -73,7 +75,7 @@ export function accountItems(teammate: boolean): { account: NavItem[]; more: (Na
 }
 
 /** Animated-icon names for the pulse shell (1080), by route. */
-export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "clipper", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/live": "live", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
+export const ANIM: Record<string, string> = { "/home": "home", "/create": "plus", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/intelligence": "intelligence", "/clipper": "clipper", "/editor": "editor", "/profile-review": "review", "/inbox": "inbox", "/auto-replies": "reply", "/approvals": "approvals", "/agent": "posts", "/live": "live", "/link-in-bio": "link", "/accounts": "accounts", "/billing": "billing", "/dashboard/partnerships": "partnerships", "/support": "help", "/settings": "settings", "/": "website" };
 
 export const TOUR: Record<string, string> = { "/home": "home", "/billing": "billing", "/support": "support", "/settings": "settings", "/create": "new-post", "/content": "content", "/calendar": "calendar", "/analytics": "analytics", "/inbox": "inbox", "/approvals": "approvals", "/accounts": "accounts" };
 
@@ -89,7 +91,7 @@ export function isActive(path: string | null, href: string) {
  * two buttons on a 320px phone. Children use their section's ("/analytics/instagram" is Analytics).
  */
 const TITLES: [string, string][] = [
-  ["/home", "Home"], ["/create", "Create"], ["/content", "Content"], ["/calendar", "Calendar"], ["/analytics", "Analytics"], ["/intelligence", "Intelligence"], ["/clipper", "Clipper"], ["/profile-review", "Profile Review"],
+  ["/home", "Home"], ["/create", "Create"], ["/content", "Content"], ["/calendar", "Calendar"], ["/analytics", "Analytics"], ["/intelligence", "Intelligence"], ["/clipper", "Clipper"], ["/editor", "Editor"], ["/profile-review", "Profile Review"],
   ["/inbox", "Inbox"], ["/auto-replies", "Auto-replies"], ["/approvals", "Approvals"], ["/agent", "Agent"], ["/live", "Live"], ["/link-in-bio", "Link in bio"], ["/accounts", "Accounts"], ["/billing", "Billing"], ["/support", "Help"], ["/dashboard", "Partnerships"],
   ["/settings", "Settings"], ["/mascot", "Pip"],
 ];

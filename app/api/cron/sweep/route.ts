@@ -90,6 +90,8 @@ async function sweep(req: NextRequest) {
   const clipper = plan.housekeeping ? await import("@/lib/clipper/retention").then((m) => m.sweepClipper(now)).catch((e) => (console.error("[sweep] clipper", e), null)) : null;
   // R1361 clipper renders every tick: lost or stalled server renders re-queued (3 attempts), finished render stages moved on (never fatal).
   const clipRenders = await import("@/lib/clipper/render-sweep").then((m) => m.sweepRenders(now)).catch((e) => (console.error("[sweep] clip renders", e), null));
+  // R1564 Editor exports and working copies every tick: stalled ones re-queued (3 attempts, then failed with minutes given back), queued ones get a worker.
+  const editorExports = await import("@/lib/editor/export").then((m) => m.sweepExports(now)).catch((e) => (console.error("[sweep] editor exports", e), null));
   // R1511: YouTube fetches: a stalled one goes back in line (3 times, then it fails in words), queued ones get a worker.
   const clipFetches = await import("@/lib/clipper/youtube").then((m) => m.sweepFetches(now)).catch((e) => (console.error("[sweep] clip fetches", e), null));
   // R1424 webhooks every tick: due retries sent (25 a run); the 30-day delivery log pruned on the housekeeping slot (never fatal).
@@ -100,6 +102,8 @@ async function sweep(req: NextRequest) {
   const vaultImports = await import("@/lib/vault/sync").then((m) => m.sweepVaultSyncs(now)).catch((e) => (console.error("[sweep] vault imports", e), null));
   // R1410 Outlly Agent: a few due agent runs (at most agent:config maxRunsPerTick within sweepBudgetMs); skipped when shed (never fatal).
   const agents = shed ? null : await import("@/lib/agent/engine").then((m) => m.sweepAgents(now)).catch((e) => (console.error("[sweep] agents", e), null));
+  // R1569 agent tasks: an Editor or lookup task left in "executing" by a server that stopped is closed and its agent task given back, on the housekeeping slot (never fatal).
+  if (plan.housekeeping) await import("@/lib/agent/task-sweep").then((m) => m.sweepStuckTasks(now)).catch((e) => console.error("[sweep] agent tasks", e));
   // R1455 keyword auto-replies every tick: queued and retried messages and public replies, then the 15-minute backup read of
   // each rule's posts (8 s budget); skipped when shed (never fatal). Two small queries when no rule is due.
   const autoReplies = shed ? null : await import("@/lib/auto-replies/engine").then((m) => m.sweepAutoReplies(now)).catch((e) => (console.error("[sweep] auto-replies", e), null));
@@ -139,7 +143,7 @@ async function sweep(req: NextRequest) {
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

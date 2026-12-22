@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/field";
 import { Sheet } from "@/components/shared/Sheet";
@@ -8,14 +8,19 @@ import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { fmtHandle } from "@/lib/handle";
 import type { Platform } from "@/lib/domain";
-import { KNOWLEDGE_KINDS, REPLY_MODES, type AgentPermissions, type KnowledgeKind, type MessageCategory } from "@/lib/agent/types";
+import { AUTONOMY, KNOWLEDGE_KINDS, REPLY_MODES, type AgentPermissions, type Autonomy, type KnowledgeKind, type MessageCategory } from "@/lib/agent/types";
 import type { AccountCapsView, KnowledgeView, SettingsView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
 import { agentApi, errText, PracticeTag, SMALL_BTN, When } from "./bits";
-import { DAY_NAMES, KNOWLEDGE_LABEL, MODE_COPY, platformName, settingsPatch, unwrap, validClock } from "./agent-core";
+import { DAY_NAMES, forgetPatch, KNOWLEDGE_LABEL, MEMORY_EMPTY, memoryRows, MODE_COPY, platformName, settingsPatch, unwrap, validClock, type MemoryRow } from "./agent-core";
 
 /** Categories autopilot may answer. High-risk ones are never offered: they always come to the creator. */
 const AUTO_CATEGORIES: MessageCategory[] = ["greeting", "thanks", "faq", "question", "availability", "feedback"];
+/** R1568: how much the agent may change on posts without a yes (lib/agent/settings-core.ts mayAutoRun). */
+const AUTONOMY_COPY: Record<Autonomy, { label: string; line: string }> = {
+  ask: { label: "Ask before every change", line: "Every change to your posts waits for your yes." },
+  auto_reversible: { label: "Auto-run reversible edits", line: "Caption, hashtag and title edits and new times run straight away when they touch only a few posts. You see every change and can undo it. Anything bigger, or anything that can't be undone, still asks." },
+};
 const TAB = "inline-flex min-h-[36px] touch:min-h-11 flex-1 items-center justify-center rounded-full px-4 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 export function SettingsSheet({ open, onOpenChange, settings, accounts, canDecide, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; settings: SettingsView; accounts: AccountCapsView[]; canDecide: boolean; onSaved: (s: SettingsView) => void }) {
@@ -61,14 +66,22 @@ function SettingsForm({ settings, accounts, canDecide, onSaved }: { settings: Se
   const toast = useToast();
   const [draft, setDraft] = useState(settings);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setDraft(settings), [settings]);
+  const [forgetting, setForgetting] = useState<string | null>(null);
+  // Changes made in the form but not saved yet, kept when forgetting a preference brings new settings in.
+  const keep = useRef<ReturnType<typeof settingsPatch> | null>(null);
+  useEffect(() => {
+    setDraft(keep.current ? { ...settings, ...keep.current } : settings);
+    keep.current = null;
+  }, [settings]);
   const off = !canDecide || busy;
+  const remembered = memoryRows(settings.preferences, accounts);
   const perm = draft.permissions;
   const setPerm = (p: Partial<AgentPermissions>) => setDraft((d) => ({ ...d, permissions: { ...d.permissions, ...p } }));
   const platforms = Array.from(new Set(accounts.map((a) => a.platform)));
   const patch = settingsPatch(settings, draft);
   const hoursBad = !!draft.hours && (!validClock(draft.hours.start) || !validClock(draft.hours.end) || draft.hours.days.length === 0);
   const capsBad = [draft.maxActionsDay, draft.maxRepliesDay].some((n) => !Number.isInteger(n) || n < 0 || n > 1000);
+  const autoBad = draft.autonomy === "auto_reversible" && (!Number.isInteger(draft.autoMaxPosts) || draft.autoMaxPosts < 1 || draft.autoMaxPosts > 50);
 
   const save = async () => {
     setBusy(true);
@@ -81,6 +94,21 @@ function SettingsForm({ settings, accounts, canDecide, onSaved }: { settings: Se
       toast(errText(e), "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  // R1569: forgetting is its own small PATCH, sent at once; it never carries the unsaved changes of the form above.
+  const forget = async (row: MemoryRow) => {
+    setForgetting(row.key);
+    try {
+      const r = await agentApi<unknown>("/api/agent/settings", { method: "PATCH", json: forgetPatch(row.key) });
+      keep.current = patch;
+      onSaved(unwrap<SettingsView>(r, "settings"));
+      toast(`Forgotten: ${row.label}.`, "ok");
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setForgetting(null);
     }
   };
 
@@ -102,6 +130,27 @@ function SettingsForm({ settings, accounts, canDecide, onSaved }: { settings: Se
           ))}
         </div>
         <p className="mt-1 text-[12px] text-muted-foreground">Autopilot is off by default. Publishing and scheduling always wait for your approval.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend className="text-[13px] font-semibold">Changes to posts</legend>
+        <div className="mt-2 grid grid-cols-1 gap-1">
+          {AUTONOMY.map((a) => (
+            <label key={a} className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl p-2 text-sm [@media(hover:hover)]:hover:bg-secondary/50">
+              <input type="radio" name="agent-autonomy" className="mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--lime-ink))]" checked={(draft.autonomy ?? "ask") === a} disabled={off} onChange={() => setDraft((d) => ({ ...d, autonomy: a }))} />
+              <span>
+                <span className="font-medium">{AUTONOMY_COPY[a].label}</span>
+                <span className="block text-[12px] text-muted-foreground">{AUTONOMY_COPY[a].line}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {draft.autonomy === "auto_reversible" && (
+          <label className="mt-2 grid max-w-[220px] grid-cols-1 gap-1 text-[13px]">
+            Most posts in one change
+            <Input type="number" inputMode="numeric" min={1} max={50} value={draft.autoMaxPosts} disabled={off} onChange={(e) => setDraft((d) => ({ ...d, autoMaxPosts: Number(e.target.value) }))} />
+          </label>
+        )}
       </fieldset>
 
       <fieldset>
@@ -193,10 +242,34 @@ function SettingsForm({ settings, accounts, canDecide, onSaved }: { settings: Se
 
       {canDecide && (
         <div className="flex items-center gap-3">
-          <Button variant="lime" onClick={save} disabled={busy || Object.keys(patch).length === 0 || hoursBad || capsBad}>{busy ? "Saving…" : "Save"}</Button>
-          {(hoursBad || capsBad) && <p className="text-[13px] text-destructive">{hoursBad ? "Pick at least one day and a valid time." : "Limits are whole numbers from 0 to 1000."}</p>}
+          <Button variant="lime" onClick={save} disabled={busy || Object.keys(patch).length === 0 || hoursBad || capsBad || autoBad}>{busy ? "Saving…" : "Save"}</Button>
+          {(hoursBad || capsBad || autoBad) && <p className="text-[13px] text-destructive">{hoursBad ? "Pick at least one day and a valid time." : capsBad ? "Limits are whole numbers from 0 to 1000." : "Most posts in one change is a whole number from 1 to 50."}</p>}
         </div>
       )}
+
+      <section aria-labelledby="agent-memory-title" className="border-t border-border/60 pt-5">
+        <h3 id="agent-memory-title" className="text-[13px] font-semibold">What the agent remembers</h3>
+        <p className="mt-1 text-[12px] text-muted-foreground">Saved only when you tell the agent to remember something. It uses these when you say "my CTA", "my hashtags", "my usual time" or "my accounts".</p>
+        {remembered.length ? (
+          <ul className="mt-2 grid grid-cols-1 divide-y divide-border/60">
+            {remembered.map((row) => (
+              <li key={row.key} className="flex min-w-0 items-start gap-3 py-2.5">
+                <div className="min-w-0 flex-1 text-[13px]">
+                  <p className="font-medium">{row.label}</p>
+                  <p className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{row.value}</p>
+                </div>
+                {canDecide && (
+                  <button type="button" className={cn(SMALL_BTN, "shrink-0")} aria-label={`Forget ${row.label}`} disabled={busy || forgetting !== null} onClick={() => void forget(row)}>
+                    {forgetting === row.key ? "Forgetting…" : "Forget"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-[13px] text-muted-foreground">{MEMORY_EMPTY}</p>
+        )}
+      </section>
     </div>
   );
 }

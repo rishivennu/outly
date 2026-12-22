@@ -544,7 +544,7 @@ describe("R1446 wiring", () => {
     expect(deck).toContain("{threadChains && supportsThread(pl) && (");
     expect(src("components/create/FormatComposer.tsx")).toContain('{threadChains && on.includes("threads") && <div className="mt-3"><ThreadParts');
     // R1464 added the auto-replies gate to the same provider.
-    expect(src("app/(studio)/layout.tsx")).toContain("<FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies, live: liveTab }}>"); // R1479 added the Live tab gate
+    expect(src("app/(studio)/layout.tsx")).toContain("<FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies, editor: editorTab, live: liveTab }}>"); // R1479 added the Live tab gate, R1562 the Editor's
     expect(src("app/admin/(panel)/platforms/page.tsx")).toContain("<Release3Card initial={r3} />");
     const parts = src("components/create/ThreadParts.tsx");
     expect(parts).not.toMatch(/<button/);

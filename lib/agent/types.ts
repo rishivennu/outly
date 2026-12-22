@@ -220,6 +220,16 @@ export const DEFAULT_PERMISSIONS: AgentPermissions = {
 /** Operating hours for external actions, in the creator's timezone. null = any time. */
 export type AgentHours = { days: number[]; start: string; end: string } | null;
 
+/** R1568: how much the agent may do on its own. "ask" asks before every change; "auto_reversible" applies small edits that can be undone without a yes. */
+export const AUTONOMY = ["ask", "auto_reversible"] as const;
+export type Autonomy = (typeof AUTONOMY)[number];
+
+/**
+ * R1568: what the creator told the agent to remember. Saved only when they say so ("remember this CTA") or set it in
+ * the agent settings; never learned by watching. times are HH:MM in the creator's timezone, accounts are account ids.
+ */
+export type AgentPrefs = { cta: string | null; hashtags: string[]; times: string[]; accounts: string[] };
+
 /** Parsed AgentSettings row (what tools and the engine read). */
 export type AgentSettingsView = {
   enabled: boolean;
@@ -230,6 +240,10 @@ export type AgentSettingsView = {
   maxRepliesDay: number;
   stoppedAt: Date | null;
   stopReason: string | null;
+  autonomy: Autonomy;
+  /** The most posts one auto-run change may touch; a bigger change asks first. */
+  autoMaxPosts: number;
+  preferences: AgentPrefs;
 };
 
 export type Availability = { ok: true } | { ok: false; outcome: Outcome; reason: string };

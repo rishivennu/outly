@@ -18,8 +18,8 @@ const THANKS_FOR = 2600;
 const FACES = [Frown, Annoyed, Meh, Smile, Laugh] as const;
 // Real dialogs, the cookie choice and the other corner cards (dock intro, install) always come first.
 const OTHERS = '[role="dialog"],[role="alertdialog"],[aria-labelledby="cc-title"],[aria-label="Meet your new Outlly dock"],[aria-label="Meet Liquid Glass"],[aria-label="Install Outlly"]';
-// Writing a post or cutting clips is focused work: the card never shows there.
-const BUSY_PATHS = /^\/(create|clipper)(\/|$)/;
+// Writing a post, cutting clips or editing a video (R1562) is focused work: the card never shows there.
+const BUSY_PATHS = /^\/(create|clipper|editor)(\/|$)/;
 
 const otherUp = () => !!document.documentElement.dataset.onboarding || !!document.querySelector(OTHERS);
 

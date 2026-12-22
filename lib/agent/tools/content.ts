@@ -216,10 +216,10 @@ const generateHook: AgentTool<z.infer<typeof hookInput>> = {
   },
 };
 
-type WriterContext = { voice: string; banned: string[] };
+export type WriterContext = { voice: string; banned: string[] };
 
 /** The creator's voice, their brand tone and every do-not-say rule they wrote, for the caption writer. */
-async function writerContext(ownerId: string, about?: string, platforms?: Platform[]): Promise<WriterContext> {
+export async function writerContext(ownerId: string, about?: string, platforms?: Platform[]): Promise<WriterContext> {
   const [voice, brand, rules] = await Promise.all([
     // R1549: the voice note already carries the brand kit (tone, audience, pillars, never-say words).
     voiceFor(ownerId, { about, platforms }).catch(() => ""),

@@ -108,6 +108,20 @@ export async function reserveAgentRun(ownerId: string, runId: string, now = new 
   return reserve(ownerId, RUN_FEATURE, runId, l.runsLimit, `You've used all ${l.runsLimit} agent tasks on ${l.planName} this month. They come back on the 1st.`, now);
 }
 
+/** Does this run already hold a monthly slot, in any month? A retry in a new month then costs nothing more. */
+export async function holdsAgentRun(ownerId: string, runId: string): Promise<boolean> {
+  return !!(await db.featureUse.findFirst({ where: { userId: ownerId, feature: RUN_FEATURE, ref: runId.slice(0, 120) }, select: { id: true } }));
+}
+
+/** R1565: gives back the monthly slot an approved change held when nothing was changed in the end. */
+export async function releaseAgentRun(ownerId: string, runId: string): Promise<void> {
+  const rows = await db.featureUse.findMany({ where: { userId: ownerId, feature: RUN_FEATURE, ref: runId.slice(0, 120) }, select: { id: true, topUpId: true } });
+  for (const r of rows) {
+    const gone = await db.featureUse.deleteMany({ where: { id: r.id } }).catch(() => ({ count: 0 }));
+    if (gone.count && r.topUpId) await refundCredit(r.topUpId).catch(() => {});
+  }
+}
+
 /** The plan's monthly automatic replies first, then agent top-up packs (R1440). */
 export async function reserveAgentReply(ownerId: string, itemId: string, now = new Date()): Promise<Reservation> {
   const l = await agentLimits(ownerId);
@@ -159,6 +173,62 @@ async function costThisMonth(ownerId: string, now: Date): Promise<number> {
   let total = 0;
   for (const r of rows) total += r.currency === "USD" ? r._sum.amountMinor ?? 0 : usd > 0 ? (r._sum.inrMinor ?? 0) / usd : 0;
   return Math.round(total * 100) / 100;
+}
+
+/* ------------------------------------------------------------------ R1568: tokens and cost per task */
+
+/**
+ * Model calls book their tokens in the cost ledger a moment after they answer (lib/ai/llm.ts meterTokens, not
+ * awaited). Nearly always that is before the turn ends; a turn's last call can land just after. So a turn is read
+ * from the ledger when it ends, and what lands in the few seconds after it (the tail) is added when the task is
+ * next read or next has a turn.
+ */
+export const METER_GRACE_MS = 5_000;
+export type TaskCost = { tokensIn: number; tokensOut: number; inrMinor: number };
+const NO_COST: TaskCost = { tokensIn: 0, tokensOut: 0, inrMinor: 0 };
+const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Agent model calls of one owner between two instants (both included): tokens in, tokens out, estimated cost in paise. */
+export async function ledgerCost(ownerId: string, from: Date, to: Date): Promise<TaskCost> {
+  const out = { ...NO_COST };
+  if (to.getTime() < from.getTime()) return out;
+  const rows = await db.costEvent.groupBy({ by: ["unit"], where: { userId: ownerId, feature: "agent", category: "ai", day: { gte: dayOf(from), lte: dayOf(to) }, at: { gte: from, lte: to } }, _sum: { units: true, inrMinor: true } });
+  for (const r of rows) {
+    if (r.unit === "token-in") out.tokensIn += r._sum.units ?? 0;
+    else if (r.unit === "token-out") out.tokensOut += r._sum.units ?? 0;
+    out.inrMinor += r._sum.inrMinor ?? 0;
+  }
+  return out;
+}
+
+/** The tail of a turn that ended at `meterTo`: from just after it to the grace, and never into `before` (the next turn). */
+export function tailWindow(meterTo: Date, before?: Date): { from: Date; to: Date } {
+  const from = new Date(meterTo.getTime() + 1);
+  const end = meterTo.getTime() + METER_GRACE_MS;
+  return { from, to: new Date(before ? Math.min(end, before.getTime() - 1) : end) };
+}
+
+/**
+ * Called at the end of a task turn with the turn's own start and end: adds the turn's model calls to the task, and
+ * the tail of the turn before it. An estimate: the ledger knows the owner and the feature, not the task, so two
+ * agent jobs of one owner in the same seconds are counted together.
+ */
+export async function meterTask(ownerId: string, taskId: string, from: Date, to: Date): Promise<void> {
+  const t = await db.agentTask.findFirst({ where: { id: taskId, ownerId }, select: { meterTo: true } });
+  if (!t) return;
+  const tail = t.meterTo && t.meterTo.getTime() < from.getTime() ? tailWindow(t.meterTo, from) : null;
+  const [late, turn] = await Promise.all([tail ? ledgerCost(ownerId, tail.from, tail.to) : { ...NO_COST }, ledgerCost(ownerId, from, to)]);
+  await db.agentTask.updateMany({
+    where: { id: taskId, ownerId },
+    data: { tokensIn: { increment: Math.round(late.tokensIn + turn.tokensIn) }, tokensOut: { increment: Math.round(late.tokensOut + turn.tokensOut) }, costInrMinor: { increment: late.inrMinor + turn.inrMinor }, meterFrom: from, meterTo: to },
+  });
+}
+
+/** A task's tokens and estimated cost so far: what its turns added, plus the tail of its newest turn. */
+export async function taskCost(t: { ownerId: string; tokensIn: number; tokensOut: number; costInrMinor: number; meterTo: Date | null }): Promise<TaskCost> {
+  const w = t.meterTo ? tailWindow(t.meterTo) : null;
+  const late = w ? await ledgerCost(t.ownerId, w.from, w.to).catch(() => ({ ...NO_COST })) : { ...NO_COST };
+  return { tokensIn: t.tokensIn + Math.round(late.tokensIn), tokensOut: t.tokensOut + Math.round(late.tokensOut), inrMinor: t.costInrMinor + late.inrMinor };
 }
 
 export async function agentUsage(ownerId: string, _tz: string, now = new Date()): Promise<UsageView> {

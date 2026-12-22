@@ -71,7 +71,7 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
         {run.practice && <PracticeTag />}
       </div>
       <p className="mt-1 text-[12px] text-muted-foreground">
-        {run.stepsDone} of {run.stepsTotal} steps done · started <When at={run.createdAt} />
+        {run.stepsTotal > 0 ? `${run.stepsDone} of ${run.stepsTotal} steps done · started ` : "Started "}<When at={run.createdAt} />
       </p>
       {run.error && <p className="mt-2 text-[13px] text-destructive">{run.error}</p>}
       {run.outcome && <p className="mt-2 text-[13px]">{run.outcome}</p>}

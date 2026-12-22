@@ -15,6 +15,8 @@ import { Release3Card } from "@/components/admin/Release3Card";
 import { release3 } from "@/lib/release3";
 import { CommunityLiveCard } from "@/components/admin/CommunityLiveCard";
 import { communityOn } from "@/lib/community/stats";
+import { EditorTabCard } from "@/components/admin/EditorTabCard";
+import { editorOn } from "@/lib/editor/switch";
 
 export const metadata = { title: "Social platforms" };
 export const dynamic = "force-dynamic";
@@ -25,7 +27,7 @@ export default async function PlatformsAdmin() {
   const ready = PLATFORMS.filter(hasCredentials);
   const keys = redact("platforms", await getConfig("platforms"));
   const base = env.APP_URL.replace(/\/$/, "");
-  const [xConfig, xStatus, r3, liveTab, threadsLast] = await Promise.all([xNumbersConfig(), xNumbersStatus(), release3(), communityOn().catch(() => false), lastDelivery()]);
+  const [xConfig, xStatus, r3, liveTab, threadsLast, editorTab] = await Promise.all([xNumbersConfig(), xNumbersStatus(), release3(), communityOn().catch(() => false), lastDelivery(), editorOn().catch(() => false)]);
   const dm = { webhook: `${base}/api/webhooks/meta`, verifyToken: webhookVerifyToken(), deletion: `${base}/api/webhooks/meta/deletion` };
   const threadsHook = { webhook: `${base}/api/webhooks/threads`, verifyToken: webhookVerifyToken(), last: threadsLast };
   return (
@@ -42,6 +44,7 @@ export default async function PlatformsAdmin() {
       <XNumbersCard initial={xConfig} status={xStatus} />
       <Release3Card initial={r3} />
       <CommunityLiveCard initial={liveTab} />
+      <EditorTabCard initial={editorTab} />
     </>
   );
 }

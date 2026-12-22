@@ -15,6 +15,7 @@ import { useToast } from "@/components/shared/Toast";
 import { cn } from "@/lib/utils";
 import { ClipEditor } from "./ClipEditor";
 import { ClipPlayer } from "./ClipPlayer";
+import { OpenInEditor } from "./OpenInEditor";
 import { ProgressBar } from "./ClipperStudio";
 import { DELETE_COPY, cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, shortfallLine, stateWords, timesLine, type LiveClip } from "./view-core";
 import { actionProblem, planBanner, type RenderHostView, type ServerClipsView, type Upgrade } from "./plan-core";
@@ -346,6 +347,7 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
             <Check className="h-4 w-4" aria-hidden /> {c.kept ? "Kept" : "Keep"}
           </Button>
         )}
+        {c.renderStatus === "rendered" && <OpenInEditor mediaId={c.mediaId} title={c.title} />}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/50 pt-2">
         <Button type="button" variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`Edit ${c.title}`} title="Edit"><Pencil className="h-4 w-4" aria-hidden /></Button>

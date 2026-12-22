@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Library, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, AtSign, Library, Mic, Paperclip, Square, X } from "lucide-react";
 import { Sheet } from "@/components/shared/Sheet";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
@@ -9,16 +9,20 @@ import { acceptAttr, limitsProblem, upgradeFor, uploadVideo, useUploadLimits } f
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
 import type { LibraryFile, LibraryView } from "@/lib/media/library-core";
 import { RUN_LABEL } from "@/lib/agent/state-core";
-import type { AccountCapsView, RunView, SendResult } from "@/lib/agent/views";
+import type { AccountCapsView, RunView, SendResult, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
-import { agentApi, errText, SMALL_BTN } from "./bits";
+import { agentApi, errText, SMALL_BTN, StatusText } from "./bits";
 import { accountChip, enterAction, sendKey, unwrap, type SendKey } from "./agent-core";
 import { AccountPicker, accountName } from "./AccountPicker";
+import { addDictation, expandMentions, finalWords, mentionAt, mentionMatches, pickMention, speechCtor, speechProblem, startMention, type ActiveWork, type Mention, type MentionRange, type SpeechCtor, type SpeechLike, type Suggestion } from "./workspace-core";
 
 const MAX_TEXT = 2000;
 const MAX_FILES = 10;
 const MAX_HEIGHT = 224;
 const ICON_BTN = "grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+
+const NO_MENTIONS: Mention[] = [];
+const NO_SUGGESTIONS: Suggestion[] = [];
 
 type Attached = { key: string; id: string | null; name: string; kind: "video" | "image"; progress: number; thumb: string | null; problem: string | null };
 
@@ -27,8 +31,12 @@ type Attached = { key: string; id: string | null; name: string; kind: "video" | 
  * picked from the library) and the accounts it is about. Sending creates the run on the server with one clientKey per
  * send, so a double tap or a retry after a lost answer makes one run. Stop cancels this chat's running task through
  * the run's own cancel; the page shows only what the server answered.
+ *
+ * R1566: the line on top says what this chat is in the middle of, with Stop beside it. Suggested actions come from
+ * the workspace's real state and only fill the box. "@" names posts, a platform or a batch and is sent as the plain
+ * words the agent reads; it is never needed. The microphone is drawn only where the browser can listen.
  */
-export function Composer({ accounts, conversationId, disabled, disabledWhy, onSent, onSending, fill, stopRun, onStop }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void }) {
+export function Composer({ accounts, conversationId, disabled, disabledWhy, onSent, onSending, fill, stopRun, onStop, suggested = NO_SUGGESTIONS, onSuggest, mentions = NO_MENTIONS, active = null, onShowActive, stopTask = null, onStopTask, stoppingTask = false }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void; suggested?: Suggestion[]; onSuggest?: (prompt: string) => void; mentions?: Mention[]; active?: ActiveWork | null; onShowActive?: () => void; stopTask?: Pick<TaskView, "statusLabel"> | null; onStopTask?: () => void; stoppingTask?: boolean }) {
   const toast = useToast();
   const lim = useUploadLimits();
   const [text, setText] = useState("");
@@ -39,6 +47,17 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   const key = useRef<SendKey | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const [at, setAt] = useState<MentionRange | null>(null);
+  const [hi, setHi] = useState(0);
+  const [Speech, setSpeech] = useState<SpeechCtor | null>(null);
+  const [listening, setListening] = useState(false);
+  const rec = useRef<SpeechLike | null>(null);
+
+  // The mention list is open while the caret sits in an "@word" that is still in the box and something matches it.
+  const range = at && !disabled && text.charAt(at.from) === "@" ? at : null;
+  const hits = range ? mentionMatches(mentions, range.query) : [];
+  const picking = hits.length > 0;
+  const shown = Math.min(hi, Math.max(0, hits.length - 1));
 
   const uploading = files.some((f) => !f.id && !f.problem);
   const ready = text.trim().length > 0 && !uploading && !busy && !disabled;
@@ -67,6 +86,75 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   useEffect(() => {
     setPicked((xs) => xs.filter((x) => accounts.some((a) => a.accountId === x && !accountChip(a).disabled)));
   }, [accounts]);
+
+  // Voice input exists only where the browser has speech recognition; anywhere else there is no button at all.
+  useEffect(() => {
+    setSpeech(() => speechCtor(window));
+    return () => rec.current?.abort();
+  }, []);
+  useEffect(() => {
+    if (disabled) rec.current?.abort();
+  }, [disabled]);
+
+  const dictate = () => {
+    if (rec.current) return rec.current.stop();
+    if (!Speech) return;
+    const r = new Speech();
+    r.lang = navigator.language || "en-US";
+    r.continuous = false;
+    r.interimResults = false;
+    r.onresult = (e) => {
+      const said = finalWords(e);
+      if (said) setText((t) => addDictation(t, said, MAX_TEXT));
+    };
+    r.onerror = (e) => {
+      const why = speechProblem(e.error);
+      if (why) toast(why, "error");
+    };
+    r.onend = () => {
+      rec.current = null;
+      setListening(false);
+    };
+    try {
+      r.start();
+      rec.current = r;
+      setListening(true);
+    } catch {
+      toast("Voice input could not start. Try again, or type instead.", "error");
+    }
+  };
+
+  const caretTo = (pos: number) =>
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
+  // Every edit and caret move reads the "@word" under the caret again.
+  const track = (el: HTMLTextAreaElement) => {
+    const next = mentionAt(el.value, el.selectionStart ?? el.value.length);
+    if (next?.query !== at?.query || next?.from !== at?.from) setHi(0);
+    setAt(next);
+  };
+  const pick = (m: Mention) => {
+    if (!range) return;
+    const r = pickMention(text, range, m);
+    setText(r.text.slice(0, MAX_TEXT));
+    setAt(null);
+    if (!r.library) return void caretTo(Math.min(r.caret, MAX_TEXT));
+    if (files.length >= MAX_FILES) toast(`Up to ${MAX_FILES} files per instruction.`, "info");
+    else setLibrary(true);
+  };
+  const openMentions = () => {
+    const el = area.current;
+    if (!el) return;
+    const r = startMention(text, el.selectionStart ?? text.length, MAX_TEXT);
+    setText(r.text);
+    setAt(mentionAt(r.text, r.caret));
+    setHi(0);
+    caretTo(r.caret);
+  };
 
   const patch = (k: string, p: Partial<Attached>) => setFiles((xs) => xs.map((x) => (x.key === k ? { ...x, ...p } : x)));
   const addFile = async (file: File) => {
@@ -118,7 +206,9 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     e?.preventDefault();
     if (!ready) return;
     setBusy(true);
-    const said = text.trim();
+    setAt(null);
+    // A mention goes out as the plain words the agent already reads, so it is the same filter as typing it out.
+    const said = expandMentions(text.trim(), mentions).slice(0, MAX_TEXT);
     const k = (key.current = sendKey(key.current, said, conversationId));
     const from = conversationId;
     const created = !conversationId;
@@ -153,11 +243,44 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   };
 
   const chosen = accounts.filter((a) => picked.includes(a.accountId));
+  const chips = !disabled && onSuggest && !active && !text.trim() && files.length === 0 ? suggested : [];
 
   return (
     <section aria-labelledby="agent-ask" className="glass hairline rounded-[28px] p-2 shadow-[0_18px_40px_-24px_rgb(0_0_0/.45)]">
       <form onSubmit={send}>
         <label id="agent-ask" htmlFor="agent-text" className="sr-only">Message the agent</label>
+
+        {(active || stopRun || stopTask) && (
+          <div role="group" aria-label="Active task" className="flex min-w-0 items-center gap-2 px-2 pb-1 pt-1 text-[13px]">
+            {active && <StatusText tone={active.tone} label={active.label} className="shrink-0" />}
+            {active?.line && <span className="min-w-0 flex-1 truncate text-muted-foreground">{active.line}</span>}
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              {active && onShowActive && (
+                <button type="button" className={cn(SMALL_BTN, "min-h-11")} onClick={onShowActive} aria-label={`Show the task in the chat. Now: ${active.label}`}>View</button>
+              )}
+              {stopRun && onStop && (
+                <button type="button" className={cn(SMALL_BTN, "min-h-11")} onClick={onStop} aria-label={`Stop the task. Now: ${RUN_LABEL[stopRun.status]}`}>
+                  <Square className="h-3.5 w-3.5 fill-current" aria-hidden /> Stop
+                </button>
+              )}
+              {!stopRun && stopTask && onStopTask && (
+                <button type="button" className={cn(SMALL_BTN, "min-h-11")} disabled={stoppingTask} onClick={onStopTask} aria-label={`Stop the change. Now: ${stopTask.statusLabel}`}>
+                  <Square className="h-3.5 w-3.5 fill-current" aria-hidden /> {stoppingTask ? "Stopping…" : "Stop"}
+                </button>
+              )}
+            </span>
+          </div>
+        )}
+
+        {chips.length > 0 && (
+          <ul aria-label="Suggested actions" className="flex gap-2 overflow-x-auto overscroll-x-contain px-2 pb-1 pt-1 [scrollbar-width:none] sm:flex-wrap sm:overflow-visible">
+            {chips.map((c) => (
+              <li key={c.id} className="shrink-0">
+                <button type="button" className={cn(SMALL_BTN, "whitespace-nowrap")} onClick={() => onSuggest?.(c.prompt)}>{c.label}</button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {(files.length > 0 || chosen.length > 0) && (
           <div className="flex flex-wrap gap-2 px-2 pt-1">
@@ -198,28 +321,62 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
           </div>
         )}
 
-        <textarea
-          ref={area}
-          id="agent-text"
-          rows={1}
-          maxLength={MAX_TEXT}
-          value={text}
-          disabled={disabled}
-          placeholder="Tell the agent what you need"
-          aria-describedby={disabled && disabledWhy ? "agent-why" : undefined}
-          className="block max-h-56 min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
-          data-lenis-prevent
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            const act = enterAction({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing }, window.matchMedia("(pointer: coarse)").matches);
-            if (act === "send") {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
+        <div className="relative">
+          {picking && (
+            <ul id="agent-mentions" role="listbox" aria-label="Mentions" data-lenis-prevent className="absolute inset-x-1 bottom-full z-30 mb-2 max-h-[min(18rem,40dvh)] overflow-y-auto overscroll-contain rounded-[20px] bg-card p-1 shadow-[0_18px_40px_-20px_rgb(0_0_0/.5)] hairline motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 sm:right-auto sm:w-[22rem]">
+              {hits.map((m, i) => (
+                <li key={m.token} id={`agent-mention-${i}`} role="option" aria-selected={i === shown} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setHi(i)} onClick={() => pick(m)} className={cn("flex min-h-11 cursor-pointer items-center gap-3 rounded-2xl px-3 text-[13px]", i === shown ? "bg-foreground text-background" : "text-foreground")}>
+                  <span className="min-w-0 flex-1 truncate font-medium">{m.label}</span>
+                  <span className={cn("shrink-0 text-[12px]", i === shown ? "opacity-80" : "text-muted-foreground")}>{m.hint}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="sr-only" role="status">{picking ? `${hits.length === 1 ? "1 mention" : `${hits.length} mentions`}. Up and down arrows to move, Enter to pick, Escape to close.` : listening ? "Listening" : ""}</p>
+          <textarea
+            ref={area}
+            id="agent-text"
+            rows={1}
+            maxLength={MAX_TEXT}
+            value={text}
+            disabled={disabled}
+            placeholder="Tell the agent what you need"
+            aria-describedby={disabled && disabledWhy ? "agent-why" : undefined}
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-controls={picking ? "agent-mentions" : undefined}
+            aria-activedescendant={picking ? `agent-mention-${shown}` : undefined}
+            className="block max-h-56 min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+            data-lenis-prevent
+            onChange={(e) => (setText(e.target.value), track(e.target))}
+            onSelect={(e) => track(e.currentTarget)}
+            onBlur={() => setAt(null)}
+            onKeyDown={(e) => {
+              if (picking) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  return setHi((shown + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
+                }
+                if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  return pick(hits[shown]!);
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  return setAt(null);
+                }
+              }
+              const act = enterAction({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing }, window.matchMedia("(pointer: coarse)").matches);
+              if (act === "send") {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+        </div>
 
-        <div className="flex flex-wrap items-center gap-1 px-1">
+        <div className="flex min-w-0 items-center gap-1 px-1">
           <input ref={input} type="file" multiple hidden accept={`${acceptAttr(lim)},${PHOTO_ACCEPT}`} onChange={(e) => (pickFiles(e.target.files), (e.target.value = ""))} />
           <button type="button" className={ICON_BTN} aria-label="Attach a photo or video" title="Attach" disabled={disabled || files.length >= MAX_FILES} onClick={() => input.current?.click()}>
             <Paperclip className="h-5 w-5" aria-hidden />
@@ -227,13 +384,16 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
           <button type="button" className={ICON_BTN} aria-label="Pick from your Media Library" title="Media Library" disabled={disabled || files.length >= MAX_FILES} onClick={() => setLibrary(true)}>
             <Library className="h-5 w-5" aria-hidden />
           </button>
+          <button type="button" className={ICON_BTN} aria-label="Mention posts, a platform or a batch" title="Mention" disabled={disabled} onClick={openMentions}>
+            <AtSign className="h-5 w-5" aria-hidden />
+          </button>
+          {Speech && (
+            <button type="button" className={cn(ICON_BTN, listening && "bg-foreground text-background [@media(hover:hover)]:hover:bg-foreground [@media(hover:hover)]:hover:text-background")} aria-pressed={listening} aria-label={listening ? "Stop dictating" : "Dictate your message"} title={listening ? "Stop dictating" : "Dictate"} disabled={disabled} onClick={dictate}>
+              <Mic className="h-5 w-5" aria-hidden />
+            </button>
+          )}
           <AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />
-          <div className="ml-auto flex items-center gap-2">
-            {stopRun && onStop && (
-              <button type="button" className={cn(SMALL_BTN, "min-h-11")} onClick={onStop} aria-label={`Stop the task. Now: ${RUN_LABEL[stopRun.status]}`}>
-                <Square className="h-3.5 w-3.5 fill-current" aria-hidden /> Stop
-              </button>
-            )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <button type="submit" disabled={!ready} aria-label={busy ? "Sending" : uploading ? "Uploading" : "Send"} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
               {busy ? <span aria-hidden className="h-4 w-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" /> : <ArrowUp className="h-5 w-5" aria-hidden />}
             </button>

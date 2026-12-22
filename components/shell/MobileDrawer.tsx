@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, ArrowUpRight, AtSign, Bot, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Radio, Search, Settings, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUpRight, AtSign, Bot, Clapperboard, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Radio, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -26,6 +26,8 @@ export function drawerItems(teammate: boolean, tabsHidden = false, gates: NavGat
   return [
     ...tabs,
     { href: "/content", label: "Content", icon: LayoutGrid },
+    // R1562: the Editor while its switch is on.
+    ...(gates.editor ? [{ href: "/editor", label: "Editor", icon: Clapperboard }] : []),
     { href: "/intelligence", label: "Intelligence", icon: Sparkles },
     { href: "/profile-review", label: "Profile Review", icon: Activity },
     { href: "/approvals", label: "Approvals", icon: ClipboardCheck },

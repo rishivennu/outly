@@ -1,0 +1,197 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play, SkipBack, StepBack, StepForward } from "lucide-react";
+import { IDENTITY, PREVIEW_P, docDurationUs } from "@/lib/editor/doc-core";
+import { keyedAt } from "@/lib/editor/frame-core";
+import { findClip, frameOf, frameUs, setKey, updateClip } from "@/lib/editor/timeline-core";
+import { cn } from "@/lib/utils";
+import { useClockState, usePlayhead } from "./clock";
+import { useDeviceTier } from "./device";
+import { Player } from "./player";
+import { useEd } from "./store";
+import { frameWords, ratio, safeAreasFor, shortTime, type SafeArea } from "./view-core";
+
+/**
+ * R1563: the picture. A canvas the size the device can keep smooth (360, 540 or 720 on its short side), fitted to
+ * the room it has. Click a clip in the picture to select it, drag it to move it, drag a corner to resize it; it
+ * sticks to the centre lines when it comes close. Under it: play, frame steps, the time, and the safe-area guides.
+ */
+
+const ICON_BTN = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 touch:h-11 touch:w-11";
+
+type Drag = { id: string; mode: "move" | "scale"; x0: number; y0: number; x: number; y: number; scale: number; cx: number; cy: number; keyed: boolean; moved: boolean };
+
+function Time() {
+  const ed = useEd();
+  const t = usePlayhead(ed.clock, 12);
+  const fps = ed.doc.canvas.fps;
+  return (
+    <span className="tabular-nums text-[13px] text-muted-foreground" data-testid="editor-timecode" title={`Exact: ${frameWords(t, fps)} (${fps} frames a second)`}>
+      <span className="font-semibold text-foreground">{shortTime(t)}</span> / {shortTime(docDurationUs(ed.doc), true)}
+      <span className="sr-only">. Exact: {frameWords(t, fps)}.</span>
+    </span>
+  );
+}
+
+function Guides({ area }: { area: SafeArea }) {
+  const pct = (n: number) => `${n * 100}%`;
+  const band = "absolute bg-black/40";
+  return (
+    <div className="pointer-events-none absolute inset-0" aria-hidden>
+      <div className={band} style={{ left: 0, right: 0, top: 0, height: pct(area.top) }} />
+      <div className={band} style={{ left: 0, right: 0, bottom: 0, height: pct(area.bottom) }} />
+      <div className={band} style={{ left: 0, top: pct(area.top), bottom: pct(area.bottom), width: pct(area.left) }} />
+      <div className={band} style={{ right: 0, top: pct(area.top), bottom: pct(area.bottom), width: pct(area.right) }} />
+      <div className="absolute border border-dashed border-white/80" style={{ left: pct(area.left), right: pct(area.right), top: pct(area.top), bottom: pct(area.bottom) }} />
+      <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white">{area.label} safe area</span>
+    </div>
+  );
+}
+
+export function Preview({ className }: { className?: string }) {
+  const ed = useEd();
+  const tier = useDeviceTier();
+  const { playing, rate } = useClockState(ed.clock);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [guide, setGuide] = useState("");
+  const player = useMemo(() => new Player(ed.clock), [ed.clock]);
+  useEffect(() => {
+    player.follow();
+    return () => player.dispose();
+  }, [player]);
+  useEffect(() => player.set({ doc: ed.doc, files: ed.files, info: ed.info, sel: ed.sel }), [player, ed.doc, ed.files, ed.info, ed.sel]);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const read = () => setBox((old) => (old.w === el.clientWidth && old.h === el.clientHeight ? old : { w: el.clientWidth, h: el.clientHeight }));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const { width: W, height: H, aspect, fps } = ed.doc.canvas;
+  const shown = Math.max(0, Math.min(box.w, (box.h * W) / H));
+  const size = { w: Math.floor(shown), h: Math.floor((shown * H) / W) };
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv || !size.w) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const short = Math.max(120, Math.min(PREVIEW_P[tier ?? "balanced"], Math.round(Math.min(size.w, size.h) * dpr)));
+    const k = short / Math.min(W, H);
+    player.attach(cv, Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)));
+  }, [player, tier, size.w, size.h, W, H]);
+
+  const areas = safeAreasFor(aspect);
+  const area = areas.find((a) => a.id === guide) ?? null;
+  const empty = ed.doc.tracks.every((t) => t.clips.length === 0);
+
+  /** A pointer's place on the canvas, in canvas pixels. */
+  const at = (e: React.PointerEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H, px: W / Math.max(1, r.width) };
+  };
+
+  function down(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (e.button !== 0) return;
+    const p = at(e);
+    const corner = player.cornerHit(p.x, p.y, (e.pointerType === "touch" ? 22 : 12) * p.px);
+    const l = corner ?? player.hit(p.x, p.y);
+    if (!l) return ed.select([]);
+    if (e.shiftKey) return ed.select([l.clipId], { toggle: true });
+    if (!ed.sel.includes(l.clipId)) ed.select([l.clipId]);
+    const f = findClip(ed.peek(), l.clipId);
+    if (!f || f.track.locked) return;
+    ed.clock.pause();
+    const v = keyedAt(f.clip, ed.clock.t - f.clip.start);
+    drag.current = { id: l.clipId, mode: corner ? "scale" : "move", x0: p.x, y0: p.y, x: v.x, y: v.y, scale: v.scale, cx: l.cx, cy: l.cy, keyed: !!f.clip.keys?.length, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function move(e: React.PointerEvent<HTMLCanvasElement>) {
+    const d = drag.current;
+    if (!d) return;
+    const p = at(e);
+    if (!d.moved && Math.hypot(p.x - d.x0, p.y - d.y0) < 4 * p.px) return;
+    d.moved = true;
+    const doc = ed.peek();
+    const f = findClip(doc, d.id);
+    if (!f) return;
+    const tl = Math.min(f.clip.dur, Math.max(0, ed.clock.t - f.clip.start));
+    if (d.mode === "move") {
+      let x = Math.round(d.x + p.x - d.x0);
+      let y = Math.round(d.y + p.y - d.y0);
+      // Close to the middle it lands on the middle (hold Alt to place it freely).
+      const tol = e.altKey ? 0 : 8 * p.px;
+      if (Math.abs(x) <= tol) x = 0;
+      if (Math.abs(y) <= tol) y = 0;
+      player.guide = { x: x === 0 && tol > 0, y: y === 0 && tol > 0 };
+      const next = d.keyed ? setKey(doc, d.id, tl, { x, y }) : updateClip(doc, d.id, { transform: { ...(f.clip.transform ?? IDENTITY), x, y } });
+      ed.apply(next, "Move", { merge: `move:${d.id}`, hold: true, quiet: true });
+    } else {
+      const from = Math.hypot(d.x0 - d.cx, d.y0 - d.cy);
+      const to = Math.hypot(p.x - d.cx, p.y - d.cy);
+      const scale = Math.min(10, Math.max(0.05, Math.round(((d.scale * to) / Math.max(1, from)) * 1000) / 1000));
+      const next = d.keyed ? setKey(doc, d.id, tl, { scale }) : updateClip(doc, d.id, { transform: { ...(f.clip.transform ?? IDENTITY), scale } });
+      ed.apply(next, "Resize", { merge: `size:${d.id}`, hold: true, quiet: true });
+    }
+  }
+
+  function up() {
+    if (!drag.current) return;
+    drag.current = null;
+    player.guide = { x: false, y: false };
+    player.invalidate();
+    ed.seal();
+  }
+
+  const step = (frames: number) => {
+    ed.clock.pause();
+    ed.clock.seek(frameUs(frameOf(ed.clock.t, fps) + frames, fps));
+  };
+
+  return (
+    <section aria-label="Preview" className={cn("flex min-h-0 flex-col gap-2", className)}>
+      <div ref={boxRef} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-2xl bg-[hsl(var(--foreground)/0.06)]">
+        <div className="relative overflow-hidden rounded-lg shadow-sm" style={{ width: size.w || undefined, height: size.h || undefined, aspectRatio: size.w ? undefined : ratio(aspect), background: ed.doc.canvas.background }}>
+          <canvas ref={canvasRef} data-testid="editor-canvas" role="img" aria-label="The picture at the playhead. Click a clip to select it, drag to move it." className="block h-full w-full touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
+          {area && <Guides area={area} />}
+          {empty && (
+            <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[13px] text-white/70">Nothing on the timeline yet. Add a video or photo from Media.</p>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+        <button type="button" className={ICON_BTN} aria-label="Go to the start" data-testid="editor-to-start" onClick={() => ed.clock.seek(0)}>
+          <SkipBack className="h-4 w-4" aria-hidden />
+        </button>
+        <button type="button" className={ICON_BTN} aria-label="Back one frame" data-testid="editor-frame-back" onClick={() => step(-1)}>
+          <StepBack className="h-4 w-4" aria-hidden />
+        </button>
+        <button type="button" className={cn(ICON_BTN, "h-11 w-11 bg-lime text-[hsl(var(--lime-foreground))] hover:bg-lime hover:text-[hsl(var(--lime-foreground))] hover:brightness-105")} aria-label={playing ? "Pause" : "Play"} aria-pressed={playing} data-testid="editor-play" disabled={empty} onClick={() => ed.clock.toggle()}>
+          {playing ? <Pause className="h-5 w-5" aria-hidden /> : <Play className="h-5 w-5" aria-hidden />}
+        </button>
+        <button type="button" className={ICON_BTN} aria-label="Forward one frame" data-testid="editor-frame-forward" onClick={() => step(1)}>
+          <StepForward className="h-4 w-4" aria-hidden />
+        </button>
+        <Time />
+        {playing && rate !== 1 && <span className="rounded-full bg-secondary px-2 py-0.5 text-[12px] font-semibold tabular-nums">{rate < 0 ? `Back ${-rate}x` : `${rate}x`}</span>}
+        <label className="ml-1 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
+          <span className="sr-only">Safe-area guides</span>
+          <select value={area ? guide : ""} onChange={(e) => setGuide(e.target.value)} data-testid="editor-guides" className="h-9 rounded-full bg-secondary px-3 text-[12px] font-medium text-foreground hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11">
+            <option value="">No guides</option>
+            {areas.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </section>
+  );
+}

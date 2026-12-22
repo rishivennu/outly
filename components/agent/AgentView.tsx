@@ -8,10 +8,11 @@ import { Skeleton } from "@/components/shared/Skeleton";
 import { useToast } from "@/components/shared/Toast";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { isRunFinal } from "@/lib/agent/state-core";
-import type { AgentHomeView, ConversationListItem, ConversationView, RunView, SendResult, SettingsView } from "@/lib/agent/views";
+import type { AgentHomeView, ConversationListItem, ConversationView, RunView, SendResult, SettingsView, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
-import { agentApi, CARD, errText } from "./bits";
-import { agentStatus, isLocked, panelCols, POLL_MS, quickActions, runOf, shouldPoll, shownRun, stoppable, unwrap } from "./agent-core";
+import { agentApi, CARD, errText, SMALL_BTN, StatusText } from "./bits";
+import { agentStatus, isLocked, newClientKey, panelCols, POLL_MS, quickActions, runOf, shouldPoll, shownRun, stoppable, unwrap } from "./agent-core";
+import { isTaskLive, mergeTask, stopText } from "./task-card-core";
 import { AgentHeader } from "./AgentHeader";
 import { AgentLocked } from "./AgentLocked";
 import { ChatThread, Welcome } from "./ChatThread";
@@ -21,10 +22,14 @@ import { ReviewAccounts } from "./ReviewAccounts";
 import { RunCard } from "./RunCard";
 import { SidePanel, type SideTab } from "./SidePanel";
 import { SettingsSheet } from "./SettingsSheet";
+import { activeWork, layoutOf, mentionOptions, PHONE, readPanels, sideOpen, stoppableTask, suggestions, toggleSide, welcomeActions, workActive, type Hand, type PanelPrefs, type WorkspaceContext } from "./workspace-core";
 
 const MAX_MISSES = 5;
 const PANELS_KEY = "outlly-agent-panels";
 const RAIL_BTN = "relative grid h-11 w-11 place-items-center rounded-full text-muted-foreground transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const PANEL_IN = "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200";
+/** The conversation keeps a readable width and sits in the middle of its column, however wide the screen is. */
+const CHAT_COL = "mx-auto flex w-full min-w-0 max-w-[76rem] flex-1 flex-col";
 const ASIDE = "hidden min-w-0 xl:sticky xl:top-4 xl:block xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto xl:overscroll-contain";
 const STICK = cn("sticky bottom-[var(--sa-float)] z-20 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] lg:bottom-4", DOCK_BAR_LIFT);
 
@@ -61,10 +66,27 @@ function useWide(): boolean | null {
   return useSyncExternalStore(onWide, () => window.matchMedia(WIDE).matches, () => null);
 }
 
+const onPhone = (cb: () => void) => {
+  const m = window.matchMedia(PHONE);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+
+/** A phone folds the execution cards and opens approvals in a bottom sheet. null on the server (cards in full). */
+function usePhone(): boolean | null {
+  return useSyncExternalStore(onPhone, () => window.matchMedia(PHONE).matches, () => null);
+}
+
 /**
  * R1554: the Agent as a chat. History on the left, the conversation in the middle with each task's plan under the
  * turn that started it, approvals, activity, inbox and usage on the right. A refresh comes back to the running task
  * and its chat; every state shown is one the server answered.
+ *
+ * R1566: a workspace, not a centred column. The page uses the full width; the right panel is for work in progress
+ * and folds itself to a rail when nothing is active (and comes back when something is), unless the creator opened
+ * or closed it by hand. On a phone the chat is the page: history is a drawer, cards fold to a line, approvals open
+ * in a bottom sheet and the composer stays in reach. Suggested actions and "@" mentions come from
+ * /api/agent/workspace, so only real tools, accounts, counts and batches are ever offered.
  */
 export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeView | null; linkedRun?: string | null }) {
   const toast = useToast();
@@ -80,7 +102,10 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const [tab, setTab] = useState<SideTab>("approvals");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [homeTick, setHomeTick] = useState(0);
-  const [panels, setPanels] = useState({ history: true, side: true });
+  const [prefs, setPrefs] = useState<PanelPrefs>({ history: true, side: true });
+  const [hand, setHand] = useState<Hand>(null);
+  const [ctx, setCtx] = useState<WorkspaceContext | null>(null);
+  const [stoppingTask, setStoppingTask] = useState(false);
   const [drawer, setDrawer] = useState<"history" | "side" | null>(null);
   const [fill, setFill] = useState<{ text: string; n: number } | null>(null);
   const [sending, setSending] = useState<string | null>(null);
@@ -93,13 +118,14 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const visible = useVisible();
   const now = useNow();
   const wide = useWide();
+  const phone = usePhone();
+  const layout = layoutOf(wide, phone);
 
   useEffect(() => {
     try {
-      const p = JSON.parse(localStorage.getItem(PANELS_KEY) ?? "null") as { history?: unknown; side?: unknown } | null;
-      if (p) setPanels({ history: p.history !== false, side: p.side !== false });
+      setPrefs(readPanels(localStorage.getItem(PANELS_KEY)));
     } catch {
-      /* a bad saved value keeps both panels open */
+      /* storage is blocked: both panels stay available */
     }
   }, []);
 
@@ -107,9 +133,9 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
     if (wide) setDrawer(null);
   }, [wide]);
 
-  const toggle = (k: "history" | "side") =>
-    setPanels((p) => {
-      const next = { ...p, [k]: !p[k] };
+  const keep = (change: Partial<PanelPrefs>) =>
+    setPrefs((p) => {
+      const next = { ...p, ...change };
       try {
         localStorage.setItem(PANELS_KEY, JSON.stringify(next));
       } catch {
@@ -117,6 +143,12 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       }
       return next;
     });
+  // The right panel's own button: what the creator sets by hand wins over the fold-when-idle rule for this visit.
+  const toggleSidePanel = (open: boolean) => {
+    const t = toggleSide(open);
+    setHand(t.hand);
+    keep({ side: t.saved });
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -142,6 +174,23 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
     if (!initial) void refresh();
     void loadList();
   }, [initial, refresh, loadList]);
+
+  // What may be offered (tools, real counts, batches). Read again whenever the home state was read again.
+  const canAsk = !!home && !isLocked(home.access);
+  useEffect(() => {
+    if (!canAsk) return;
+    let off = false;
+    agentApi<WorkspaceContext>("/api/agent/workspace")
+      .then((c) => {
+        if (!off && c && Array.isArray(c.tools) && c.counts) setCtx(c);
+      })
+      .catch(() => {
+        /* nothing is suggested until a read works; typing is never blocked by this */
+      });
+    return () => {
+      off = true;
+    };
+  }, [canAsk, homeTick]);
 
   const [misses, setMisses] = useState(0);
   const openConvRef = useRef<(id: string) => void>(() => {});
@@ -245,7 +294,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
 
   if (!home) {
     return (
-      <div className="page-frame pb-20">
+      <div className="page-frame frame-wide pb-20">
         <AgentHeader status={{ state: "active", label: problem ? "Can't load right now" : "Loading", tone: "idle", line: problem ?? "Reading the agent's state." }} stoppedAt={null} canDecide={false} onChanged={() => void refresh()} onSettings={null} />
         {problem ? (
           <div className={cn(CARD, "mt-6")}>
@@ -277,9 +326,15 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
         : conv?.archived
           ? "This chat is archived. Bring it back from Archived to continue it, or start a new chat."
           : null;
-  const actions = quickActions(home.accounts);
+  const actions = welcomeActions(quickActions(home.accounts), ctx?.tools);
   const loose = run && looseId === run.id && !(conv?.runs ?? []).some((r) => r.id === run.id) ? run : null;
   const stopRun = stoppable(run, conversationId) ? run : null;
+  const work = activeWork({ run, conversationId, tasks: conv?.tasks });
+  const taskToStop = stopRun ? null : stoppableTask(conv?.tasks);
+  // The right panel is open while there is work to watch or decide, or when the creator opened it by hand.
+  const panels = { history: prefs.history, side: sideOpen(prefs.side, workActive({ run: live ?? home.activeRun, tasks: conv?.tasks, pending: home.approvals.pending }), hand) };
+  const offered = suggestions(ctx, home.accounts, access);
+  const mentions = mentionOptions({ accounts: home.accounts, batches: ctx?.batches, counts: ctx?.counts });
 
   const onSent = (r: SendResult, cid: string, created: boolean) => {
     // An answer that lands after the creator opened another chat only refreshes the lists; that chat stays on screen.
@@ -297,7 +352,9 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       const have = new Set(base.messages.map((m) => m.id));
       const messages = [...base.messages, ...[r.message, r.reply].filter((m): m is NonNullable<typeof m> => !!m && !have.has(m.id))];
       const runs = r.run && !(base.runs ?? []).some((x) => x.id === r.run!.id) ? [...(base.runs ?? []), r.run] : base.runs;
-      return { ...base, messages, runs };
+      // R1565: a turn about existing posts answers with its task; the card under it reads from here.
+      const tasks = r.task ? mergeTask(base.tasks, r.task) : base.tasks;
+      return { ...base, messages, runs, tasks };
     });
     if (r.run) {
       pinned.current = null;
@@ -312,6 +369,50 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const onRun = (next: RunView) => {
     setRun(next);
     void refresh();
+  };
+
+  // R1565: the task card's own buttons and its progress reads. The lists beside it read again once it stops moving.
+  const onTask = (t: TaskView) => {
+    setConv((c) => (c && c.id === t.conversationId ? { ...c, tasks: mergeTask(c.tasks, t) } : c));
+    if (!isTaskLive(t.status)) void refresh();
+  };
+
+  // A quick answer on a task card is a chat message like any other, sent in the chat on screen.
+  const say = async (text: string) => {
+    const cid = convRef.current;
+    if (!cid || sending) return;
+    setSending(text);
+    try {
+      const r = await agentApi<SendResult>(`/api/agent/conversations/${encodeURIComponent(cid)}/messages`, { method: "POST", json: { text, clientKey: newClientKey() } });
+      onSent(r, cid, false);
+    } catch (e) {
+      toast(errText(e), "error");
+      if (convRef.current === cid) setSending(null);
+    }
+  };
+
+  // The composer's Stop for a change that is running: the task's own cancel, the same one its card uses.
+  const stopChange = async () => {
+    if (!taskToStop || stoppingTask) return;
+    setStoppingTask(true);
+    try {
+      const r = await agentApi<{ task: TaskView }>(`/api/agent/tasks/${encodeURIComponent(taskToStop.id)}/cancel`, { method: "POST", json: {} });
+      onTask(r.task);
+      toast(stopText(taskToStop.operation?.undoable), "ok");
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setStoppingTask(false);
+    }
+  };
+
+  // "View" on the active line: bring the card of the work in progress into sight.
+  const showWork = () => {
+    if (!work) return;
+    setDrawer(null);
+    const el = document.querySelector(`[data-agent-${work.kind}="${CSS.escape(work.id)}"]`);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
   };
 
   const onSaved = (s: SettingsView) => setHome((h) => (h ? { ...h, settings: s } : h));
@@ -342,10 +443,23 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const history = (
     <HistoryPanel conversations={convs} runs={home.runs} activeId={conversationId} runId={run?.id ?? null} now={now} onOpen={openConv} onNew={newChat} onOpenRun={(id) => (setDrawer(null), void open(id, false))} onChanged={onListChanged} />
   );
-  const side = <SidePanel home={home} tab={tab} onTab={setTab} homeTick={homeTick} now={now} onRefresh={() => void refresh()} />;
+  const side = (
+    <>
+      {work && (
+        <div role="group" aria-label="Working on now" className="mb-3 rounded-2xl bg-secondary/40 p-3 hairline">
+          <div className="flex min-w-0 items-center gap-2">
+            <StatusText tone={work.tone} label={work.label} className="min-w-0 flex-1" />
+            <button type="button" className={cn(SMALL_BTN, "shrink-0")} onClick={showWork}>Show in chat</button>
+          </div>
+          {work.line && <p className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{work.line}</p>}
+        </div>
+      )}
+      <SidePanel home={home} tab={tab} onTab={setTab} homeTick={homeTick} now={now} onRefresh={() => void refresh()} />
+    </>
+  );
 
   return (
-    <div className="page-frame pb-20">
+    <div className="page-frame frame-wide pb-20">
       <AgentHeader status={agent} stoppedAt={settings.stoppedAt} canDecide={access.canDecide} onChanged={() => void refresh()} onSettings={locked ? null : () => setSettingsOpen(true)} onHistory={locked ? null : () => setDrawer("history")} onPanel={locked ? null : () => setDrawer("side")} pending={home.approvals.pending} />
       {locked ? (
         <AgentLocked reason={access.reason} aiOff={!access.aiOn} />
@@ -354,10 +468,10 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
           {wide !== false && (
             <aside className={ASIDE} aria-label="Chats and tasks" data-lenis-prevent>
               {panels.history ? (
-                <div className={cn(CARD, "p-3 sm:p-3")}>
+                <div className={cn(CARD, PANEL_IN, "p-3 motion-safe:slide-in-from-left-2 sm:p-3")}>
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <h2 className="px-1 text-[15px] font-semibold tracking-tight">Chats</h2>
-                    <button type="button" className={RAIL_BTN} aria-label="Hide chats" aria-expanded="true" onClick={() => toggle("history")}>
+                    <button type="button" className={RAIL_BTN} aria-label="Hide chats" aria-expanded="true" onClick={() => keep({ history: false })}>
                       <PanelLeftClose className="h-5 w-5" aria-hidden />
                     </button>
                   </div>
@@ -365,7 +479,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1 rounded-[24px] bg-card py-2 hairline">
-                  <button type="button" className={RAIL_BTN} aria-label="Show chats" aria-expanded="false" onClick={() => toggle("history")}>
+                  <button type="button" className={RAIL_BTN} aria-label="Show chats" aria-expanded="false" onClick={() => keep({ history: true })}>
                     <PanelLeftOpen className="h-5 w-5" aria-hidden />
                   </button>
                   <button type="button" className={RAIL_BTN} aria-label="New chat" onClick={newChat}>
@@ -377,28 +491,31 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
           )}
 
           <div className="flex min-h-[calc(100dvh-14rem)] min-w-0 flex-col">
-            <ReviewAccounts accounts={home.accounts} owner={access.role === "owner"} />
-            {loose && (
-              <div className="mt-4">
-                <RunCard run={loose} canDecide={access.canDecide} onRun={onRun} now={now} accounts={home.accounts} />
+            <div className={CHAT_COL}>
+              <ReviewAccounts accounts={home.accounts} owner={access.role === "owner"} />
+              {loose && (
+                <div className="mt-4 scroll-mt-24" data-agent-run={loose.id}>
+                  <RunCard run={loose} canDecide={access.canDecide} onRun={onRun} now={now} accounts={home.accounts} />
+                </div>
+              )}
+              {conversationId || sending ? (
+                <ChatThread conv={conv} loading={convLoading} problem={convProblem} onRetry={() => conversationId && void loadConv(conversationId)} run={run} sending={sending} canDecide={access.canDecide} accounts={home.accounts} now={now} onRun={onRun} onOpenRun={(id) => void open(id, false)} onTask={onTask} onSay={(text) => void say(text)} onScope={() => setFill((f) => ({ text: "Only ", n: (f?.n ?? 0) + 1 }))} sayDisabled={!!composerWhy} layout={layout} />
+              ) : (
+                <Welcome actions={actions} disabled={!!composerWhy} onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))} />
+              )}
+              <div className={cn(STICK, "mt-auto pt-3")}>
+                <Composer accounts={home.accounts} conversationId={conversationId} disabled={!!composerWhy} disabledWhy={composerWhy} onSent={onSent} onSending={setSending} fill={fill} stopRun={stopRun} onStop={() => setAskStop(true)} suggested={offered} onSuggest={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))} mentions={mentions} active={work} onShowActive={showWork} stopTask={taskToStop} onStopTask={() => void stopChange()} stoppingTask={stoppingTask} />
               </div>
-            )}
-            {conversationId || sending ? (
-              <ChatThread conv={conv} loading={convLoading} problem={convProblem} onRetry={() => conversationId && void loadConv(conversationId)} run={run} sending={sending} canDecide={access.canDecide} accounts={home.accounts} now={now} onRun={onRun} onOpenRun={(id) => void open(id, false)} />
-            ) : (
-              <Welcome actions={actions} disabled={!!composerWhy} onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))} />
-            )}
-            <div className={cn(STICK, "mt-auto pt-3")}>
-              <Composer accounts={home.accounts} conversationId={conversationId} disabled={!!composerWhy} disabledWhy={composerWhy} onSent={onSent} onSending={setSending} fill={fill} stopRun={stopRun} onStop={() => setAskStop(true)} />
             </div>
           </div>
 
           {wide !== false && (
             <aside className={ASIDE} aria-label="Approvals, activity, inbox and usage" data-lenis-prevent>
               {panels.side ? (
-                <div className={cn(CARD, "p-3 sm:p-4")}>
-                  <div className="mb-2 flex justify-end">
-                    <button type="button" className={RAIL_BTN} aria-label="Hide the side panel" aria-expanded="true" onClick={() => toggle("side")}>
+                <div className={cn(CARD, PANEL_IN, "p-3 motion-safe:slide-in-from-right-2 sm:p-4")}>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <h2 className="px-1 text-[15px] font-semibold tracking-tight">Activity</h2>
+                    <button type="button" className={RAIL_BTN} aria-label="Hide the side panel" aria-expanded="true" onClick={() => toggleSidePanel(true)}>
                       <PanelRightClose className="h-5 w-5" aria-hidden />
                     </button>
                   </div>
@@ -406,7 +523,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1 rounded-[24px] bg-card py-2 hairline">
-                  <button type="button" className={RAIL_BTN} aria-label={home.approvals.pending > 0 ? `Show the side panel, ${home.approvals.pending} approvals waiting` : "Show the side panel"} aria-expanded="false" onClick={() => toggle("side")}>
+                  <button type="button" className={RAIL_BTN} aria-label={home.approvals.pending > 0 ? `Show the side panel, ${home.approvals.pending} approvals waiting` : "Show the side panel"} aria-expanded="false" onClick={() => toggleSidePanel(false)}>
                     <PanelRightOpen className="h-5 w-5" aria-hidden />
                     {home.approvals.pending > 0 && <span aria-hidden className="absolute -right-0.5 -top-0.5 rounded-full bg-warning px-1.5 text-[11px] font-semibold tabular-nums text-background">{home.approvals.pending}</span>}
                   </button>

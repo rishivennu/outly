@@ -68,6 +68,7 @@ describe("R1283 sweep: pinned top edges", () => {
     "components/shell/PulseRail.tsx#hidden h-dvh": "desktop rail, `hidden ... lg:block`",
     "components/shell/Nav.tsx#mtop": ".mtop pads padding-top: var(--sa-t) in globals.css",
     "components/shell/MobileDrawer.tsx#mdrawer": ".mdrawer pads padding-top: var(--sa-t) in globals.css",
+    "components/editor/Timeline.tsx#z-20 flex bg-card": "R1563: the ruler sticks inside the timeline's own overflow-auto box, never at the page top",
   };
   test("every sticky/fixed top-0 element in app and components pads --sa-t or is allowlisted", () => {
     const bad: string[] = [];

@@ -143,6 +143,8 @@ model User {
   agentApprovals     AgentApproval[]
   agentInbox         AgentInboxItem[]
   agentEvents        AgentEvent[]
+  agentTasks         AgentTask[] // R1565
+  agentOperations    AgentOperation[] // R1565
   customerNotes      CustomerNote[] // R1539 staff-only notes (Admin, Users)
 }
 
@@ -629,6 +631,8 @@ model Plan {
   clipMinutes Int     @default(0) // R1366: minutes of source video the Clipper server clips per month; 0 = server clips are not part of this plan
   agentRuns   Int     @default(0) // R1410: Outlly Agent workflows per calendar month (UTC); 0 = the agent is not part of this plan
   agentReplies Int    @default(0) // R1410: automatic (autopilot) agent replies per calendar month; 0 = no automatic replies
+  editorExportP Int   @default(0) // R1562: the Editor's tallest export (the short side in pixels: 720, 1080, 1440, 2160); 0 = the plan's default (lib/editor/doc-core.ts EXPORT_DEFAULT_P)
+  editorMinutes Int   @default(0) // R1564: Editor export minutes a month (output length, rounded up per export); 0 = the plan's default (lib/editor/export-core.ts EDITOR_MINUTES_DEFAULT)
   aiDaily    Int      @default(0) // 1112: AI requests per UTC day, 0 = the server default (AI_DAILY_LIMIT)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -3436,6 +3440,11 @@ model AgentSettings {
   hours         String?
   maxActionsDay Int       @default(20)
   maxRepliesDay Int       @default(20)
+  /// R1568: ask (default) = every change waits for a yes; auto_reversible = small caption, hashtag, title and time edits run on their own
+  autonomy      String    @default("ask")
+  autoMaxPosts  Int       @default(10)
+  /// R1568 JSON AgentPrefs (lib/agent/settings-core.ts): cta, hashtags, times, accounts. Only what the creator asked to be remembered.
+  preferences   String?
   stoppedAt     DateTime?
   stoppedById   String?
   stopReason    String?
@@ -3493,6 +3502,7 @@ model AgentMessage {
   role           String // user | agent | system
   text           String
   runId          String?
+  taskId         String? // R1565: the task this turn belongs to (AgentTask)
   mediaIds       String? // JSON string[]
   clientKey      String?
   createdAt      DateTime @default(now())
@@ -4016,4 +4026,274 @@ model OutreachMessage {
   lead      OutreachLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
 
   @@index([leadId, at])
+}
+
+/// R1562: a video project in the Editor (Phase 1 of docs/studio-plan.md). The timeline lives in `doc` as JSON
+/// (lib/editor/doc-core.ts: schema version 1, times in whole microseconds). `revision` goes up by one on every saved
+/// change of `doc`, and a save names the revision it started from, so two tabs never overwrite each other (409). The
+/// source files stay in Media and are referenced by id, never copied. No relation to User on purpose, as ClipJob.
+model EditorProject {
+  id          String    @id @default(cuid())
+  ownerId     String
+  /// Who made it: the person signed in, which in a team is not always the owner.
+  createdById String?
+  /// Idempotent create: the same (ownerId, clientKey) returns the same project.
+  clientKey   String?
+  name        String
+  aspect      String    @default("9:16") // 9:16 | 16:9 | 1:1 | 4:5 | 21:9, copied from doc.canvas for the list
+  width       Int       @default(1080)
+  height      Int       @default(1920)
+  fps         Int       @default(30)
+  doc         String    // JSON ProjectDoc (lib/editor/doc-core.ts)
+  revision    Int       @default(1)
+  durationMs  Int       @default(0) // the timeline's length, for the list
+  clipCount   Int       @default(0)
+  /// The file whose frame the project's card shows (the first video or photo on the timeline). Null = none.
+  coverMediaId String?
+  /// When `doc` last changed. A rename or an archive does not count.
+  editedAt    DateTime  @default(now())
+  archivedAt  DateTime?
+  /// Deleted from the Editor. Null = shown. The files it uses are never touched.
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  versions EditorProjectVersion[]
+
+  @@unique([ownerId, clientKey])
+  @@index([ownerId, deletedAt, editedAt])
+  @@index([ownerId, deletedAt, archivedAt])
+}
+
+/// R1562: an earlier state of a project's timeline, kept at most every few minutes while someone edits, and before a
+/// restore. The newest EDITOR_VERSIONS_MAX are kept.
+model EditorProjectVersion {
+  id          String        @id @default(cuid())
+  projectId   String
+  revision    Int
+  doc         String
+  reason      String        @default("auto") // auto | restore
+  durationMs  Int           @default(0)
+  clipCount   Int           @default(0)
+  createdById String?
+  createdAt   DateTime      @default(now())
+  project     EditorProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, revision])
+  @@index([projectId, createdAt])
+}
+
+/// R1565 Agent 2.0: one objective in an agent chat (what the creator asked for, what is still missing, what was
+/// found, approved, done and what failed), kept apart from the chat's messages. A short follow-up ("this week",
+/// "Instagram only", "undo that") is merged into the open task instead of starting a new one.
+model AgentTask {
+  id             String    @id @default(cuid())
+  ownerId        String
+  actorId        String?
+  conversationId String?
+  objective      String // the creator's own words that started it
+  intent         String    @default("")
+  status         String    @default("understanding") // understanding | resolving | retrieving | planning | awaiting_clarification | awaiting_approval | queued | executing | verifying | completed | partial | failed | paused | cancelled | unsupported
+  entities       String    @default("{}") // JSON: resolved entities (never ids from a model)
+  missing        String    @default("[]") // JSON string[]: what the agent still needs
+  question       String?
+  replies        String? // JSON string[]: quick replies offered with the question
+  plan           String? // JSON string[]: the tools used, in order
+  result         String? // JSON: what the report card shows
+  error          String?
+  operationId    String?
+  source         String    @default("rules") // rules | model: who understood the request
+  turns          Int       @default(1)
+  clarifications Int       @default(0)
+  aiCalls        Int       @default(0)
+  /// R1568: tokens and estimated cost (paise) of this task's model calls, read from the cost ledger (lib/agent/usage.ts)
+  tokensIn       Int       @default(0)
+  tokensOut      Int       @default(0)
+  costInrMinor   Float     @default(0)
+  meterFrom      DateTime? // a turn's model calls that are not read from the ledger yet
+  meterTo        DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  finishedAt     DateTime?
+
+  user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, conversationId, updatedAt])
+  @@index([ownerId, createdAt])
+  @@index([createdAt]) // admin window counts
+}
+
+/// R1565 Agent 2.0: one change to existing posts (a caption edit, new times, back to drafts, a retry), from its
+/// preview to its result. The rows in AgentOperationChange are what was previewed, what was written and what Undo
+/// puts back.
+model AgentOperation {
+  id              String    @id @default(cuid())
+  ownerId         String
+  actorId         String?
+  taskId          String?
+  conversationId  String?
+  kind            String // caption | hashtags | title | reschedule | unschedule | retry
+  params          String // JSON: the exact change
+  scope           String // JSON: the filter it was found with and its label
+  summary         String
+  risk            String    @default("reversible") // reversible | high
+  status          String    @default("preview") // preview | approved | executing | verifying | completed | partial | failed | cancelled | superseded
+  idemKey         String?
+  matched         Int       @default(0)
+  total           Int       @default(0)
+  done            Int       @default(0)
+  changed         Int       @default(0)
+  already         Int       @default(0)
+  skipped         Int       @default(0)
+  failed          Int       @default(0)
+  flagged         Int       @default(0)
+  cancelRequested Boolean   @default(false)
+  leaseUntil      DateTime?
+  approvedAt      DateTime?
+  approvedById    String?
+  autoApproved    Boolean   @default(false) // R1568: ran without a yes because the creator's autonomy setting allows it
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  undoneAt        DateTime?
+  undo            String? // JSON: the latest undo's counts
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user    User                   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  changes AgentOperationChange[]
+
+  @@unique([ownerId, idemKey])
+  @@index([ownerId, createdAt])
+  @@index([taskId])
+  @@index([status, leaseUntil])
+}
+
+/// R1565 Agent 2.0: one field of one post (or one destination) inside an operation: its value before and after,
+/// the post's revision when it was previewed (an edit made since is a conflict, never overwritten), and what happened.
+model AgentOperationChange {
+  id          String    @id @default(cuid())
+  operationId String
+  ownerId     String
+  postId      String
+  targetId    String?
+  platform    String?
+  accountId   String?
+  idx         Int       @default(0)
+  field       String // caption | description | hashtags | title | scheduledAt | status | publish
+  before      String?
+  after       String?
+  baseRev     String    @default("")
+  status      String    @default("pending") // pending | applied | already | flagged | skipped | conflict | failed | undone | undo_conflict | undo_skipped
+  reason      String?
+  attempts    Int       @default(0)
+  appliedAt   DateTime?
+  verifiedAt  DateTime?
+  undoneAt    DateTime?
+  createdAt   DateTime  @default(now())
+
+  operation AgentOperation @relation(fields: [operationId], references: [id], onDelete: Cascade)
+
+  @@index([operationId, idx])
+  @@index([operationId, status])
+  @@index([ownerId, postId])
+}
+
+/// R1564: the Editor's working copies of one library file (lib/editor/media.ts): a light 720p copy for a smooth
+/// preview, a sheet of small frames for the timeline and the sound's peaks for the waveform. One row per Media file,
+/// made the first time a project uses it. The files live under editor/ in storage and are not Media rows. No relation
+/// to User or Media on purpose, as EditorProject.
+model EditorProxy {
+  id          String    @id @default(cuid())
+  mediaId     String    @unique
+  ownerId     String
+  status      String    @default("queued") // queued | running | ready | failed
+  proxyKey    String? // 720p H.264 with a keyframe every second, AAC sound (videos only)
+  stripKey    String? // one JPEG sheet of frames, left to right then top to bottom (videos only)
+  waveKey     String? // JSON { rate, peaks: [0-255] }, mono (files with sound)
+  /// JSON facts read from the file: kind, width, height, duration, fps, rotation, hasAudio, strip { cols, rows, frames, every, w, h }.
+  info        String    @default("{}")
+  attempts    Int       @default(0)
+  heartbeatAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([ownerId])
+}
+
+/// R1564: one export of a project (lib/editor/render.ts). `doc` is the timeline frozen when the export was asked for,
+/// so later edits never change a render that is waiting or running. Minutes are held from the plan's allowance before
+/// it is queued (`minutesReserved`, in `minutesPeriod`) and settled when it ends: `minutesUsed` on success, given back
+/// on failure or cancel; a retry reuses the same hold. The finished file is a Media row (`outputMediaId`).
+model EditorRender {
+  id              String    @id @default(cuid())
+  projectId       String
+  ownerId         String
+  createdById     String?
+  name            String    @default("")
+  revision        Int
+  doc             String
+  settings        String // JSON { p, codec, quality }
+  width           Int
+  height          Int
+  fps             Int
+  durationMs      Int
+  status          String    @default("queued") // queued | running | done | failed | canceled
+  stage           String    @default("queued") // queued | preparing | rendering | checking | saving | done
+  progress        Float     @default(0)
+  attempts        Int       @default(0)
+  heartbeatAt     DateTime?
+  cancelRequested Boolean   @default(false)
+  error           String?
+  outputMediaId   String?
+  /// The Idempotency-Key the export was asked with: the same key from the same owner returns the same export.
+  idemKey         String?
+  minutesReserved Int       @default(0)
+  minutesUsed     Int       @default(0)
+  minutesPeriod   String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([ownerId, idemKey])
+  @@index([ownerId, createdAt])
+  @@index([projectId, createdAt])
+  @@index([status, heartbeatAt])
+}
+
+/// R1567: a studio's brand kit for the Editor (lib/editor/brand.ts): up to six colours, a font for titles and one for
+/// body text (from the Editor's own fonts) and a logo photo in the library. One row per owner. The colours and fonts
+/// are offered where text is styled; nothing on a timeline changes until the creator applies them.
+model EditorBrandKit {
+  id          String   @id @default(cuid())
+  ownerId     String   @unique
+  colors      String   @default("[]") // JSON string[] of #rrggbb
+  headingFont String   @default("Poppins")
+  bodyFont    String   @default("Poppins")
+  /// A photo in the owner's library. Null = no logo. The file itself is never touched.
+  logoMediaId String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// R1567: a saved look for new projects (lib/editor/brand.ts). `data` is JSON TemplateData (lib/editor/ai-core.ts): the
+/// canvas, every title and colour clip where it was, and a slot (place and framing, no file) for each video or photo.
+/// The counts are copied out of it for the list.
+model EditorTemplate {
+  id          String   @id @default(cuid())
+  ownerId     String
+  createdById String?
+  name        String
+  aspect      String   @default("9:16")
+  data        String
+  texts       Int      @default(0)
+  slots       Int      @default(0)
+  durationMs  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([ownerId, updatedAt])
 }

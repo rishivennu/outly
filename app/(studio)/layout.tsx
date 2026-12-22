@@ -21,6 +21,7 @@ import { touchAll } from "@/lib/activity";
 import { studioSettings } from "@/lib/startup-config";
 import { autoRepliesOn, loadKeys, ownerIsSuperAdmin } from "@/lib/social/keys";
 import { communityOn } from "@/lib/community/stats";
+import { editorOpenFor } from "@/lib/editor/switch";
 import { timingContent } from "@/lib/server-timing";
 import { LivePlatformsProvider } from "@/components/shell/LivePlatforms";
 import { FeaturesProvider } from "@/components/shell/Features";
@@ -74,6 +75,8 @@ export default async function StudioLayout({ children }: { children: React.React
   const spacesP = studioWorkspaces(user).catch(() => ({ list: [], canSwitch: false }));
   // R1479: whether the Live tab shows (its switch, 30 s cached; or a super admin owner trying it, memoised).
   const liveTabP = communityOn().then((on) => on || ownerIsSuperAdmin(user.id)).catch(() => false);
+  // R1562: whether the Editor tab shows (its switch, 30 s cached; or a super admin owner trying it).
+  const editorTabP = editorOpenFor(user.id).catch(() => false);
   const [{ live, site, notice, install, welcome }, h, jar, sid, nav, autoReplies, r3, ui] = await Promise.all([
     studioSettings(),
     headers(),
@@ -97,6 +100,7 @@ export default async function StudioLayout({ children }: { children: React.React
   ]);
   const spaces = await spacesP;
   const liveTab = await liveTabP;
+  const editorTab = await editorTabP;
   const tCfg = performance.now();
   const welcomeCfg = normalizeWelcome(welcome);
   // Maintenance: members who joined before it started carry on; anyone newer waits on the maintenance page.
@@ -112,7 +116,7 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* Perf: how long this layout waited on the account and on the settings, read by the perf collector. No personal data. */}
       <meta name="x-timing" content={timingContent({ user: tUser - t0, cfg: tCfg - tUser })} />
       <LivePlatformsProvider value={live}>
-      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies, live: liveTab }}>
+      <FeaturesProvider value={{ threadChains: !!r3?.threadChains, linkedinPdf: !!r3?.linkedinPdf, recycling: !!r3?.recycling, autoReplies, editor: editorTab, live: liveTab }}>
       {/* R1461: Drive and Dropbox import buttons, when their keys are set. Public keys only. */}
       <CloudKeysProvider value={cloudKeys()}>
       <ToastProvider>

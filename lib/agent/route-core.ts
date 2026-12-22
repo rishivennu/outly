@@ -1,5 +1,6 @@
 /** R1410: request bodies of the /api/agent routes (pure, shared by the routes and the tests). */
 import { z } from "zod";
+import { PLATFORMS } from "../domain";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "That id isn't valid.");
 const idList = z.array(id).max(20).optional();
@@ -42,3 +43,14 @@ export function pickFrames(frames: string[], budget = FRAME_BUDGET): string[] {
 }
 
 export const APPROVAL_FILTER = ["pending", "approved", "rejected", "changes_requested", "expired", "superseded", "executed"] as const;
+
+/* R1565: the task card's buttons. */
+const platform = z.enum(PLATFORMS);
+export const TaskApproveBody = z.object({ confirmed: z.boolean().optional() });
+export const TaskUndoBody = z.object({ platforms: z.array(platform).max(PLATFORMS.length).optional() });
+export const CHANGE_FILTERS = ["all", "changed", "problems", "pending"] as const;
+export const ChangesQuery = z.object({
+  filter: z.enum(CHANGE_FILTERS).optional(),
+  cursor: z.coerce.number().int().min(0).max(10_000_000).optional(),
+  take: z.coerce.number().int().min(1).max(100).optional(),
+});

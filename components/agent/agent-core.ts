@@ -4,7 +4,8 @@
  */
 import { isRunActive, isRunFinal, RUN_LABEL } from "@/lib/agent/state-core";
 import type { Platform } from "@/lib/domain";
-import type { ApprovalKind, InboxStatus, KnowledgeKind, Outcome, ReplyMode, Risk, RunStatus, StepStatus } from "@/lib/agent/types";
+import { fmtHandle } from "@/lib/handle";
+import type { AgentPrefs, ApprovalKind, InboxStatus, KnowledgeKind, Outcome, ReplyMode, Risk, RunStatus, StepStatus } from "@/lib/agent/types";
 import type { AccessView, AccountCapsView, ApprovalView, Capability, CapabilityState, RunView, SettingsView } from "@/lib/agent/views";
 
 export const POLL_MS = 3_000;
@@ -343,9 +344,9 @@ export const isUnconfirmedAnswer = (e: unknown) => !!e && typeof e === "object" 
 export const usagePct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
 /** The settings fields that changed, so a PATCH never resets what the creator did not touch. */
-export function settingsPatch(before: SettingsView, after: SettingsView): Partial<Pick<SettingsView, "replyMode" | "permissions" | "hours" | "maxActionsDay" | "maxRepliesDay" | "enabled">> {
+export function settingsPatch(before: SettingsView, after: SettingsView): Partial<Pick<SettingsView, "replyMode" | "permissions" | "hours" | "maxActionsDay" | "maxRepliesDay" | "enabled" | "autonomy" | "autoMaxPosts">> {
   const out: Record<string, unknown> = {};
-  for (const k of ["enabled", "replyMode", "permissions", "hours", "maxActionsDay", "maxRepliesDay"] as const) {
+  for (const k of ["enabled", "replyMode", "permissions", "hours", "maxActionsDay", "maxRepliesDay", "autonomy", "autoMaxPosts"] as const) {
     if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k];
   }
   return out;
@@ -489,7 +490,7 @@ export const asksForAccounts = (q: string | null | undefined) => !!q && /\b(acco
 
 /** The answer text for picked accounts, appended to what the creator typed, so the agent reads exact handles. */
 export function accountAnswer(typed: string, picked: Pick<AccountCapsView, "platform" | "handle" | "displayName">[]): string {
-  const names = picked.map((a) => `${platformName(a.platform)} ${a.handle ? (a.handle.startsWith("@") ? a.handle : `@${a.handle}`) : a.displayName ?? ""}`.trim());
+  const names = picked.map((a) => `${platformName(a.platform)} ${fmtHandle(a.handle) || a.displayName || ""}`.trim());
   const t = typed.trim();
   if (!names.length) return t;
   const line = `Use ${names.join(", ")}.`;
@@ -509,3 +510,45 @@ export function panelCols(history: boolean, side: boolean): string {
   if (side) return "xl:grid-cols-[56px_minmax(0,1fr)_minmax(300px,380px)]";
   return "xl:grid-cols-[56px_minmax(0,1fr)_56px]";
 }
+
+/* ------------------------------------------------------------------ R1569: what the agent remembers */
+
+export type MemoryKey = keyof AgentPrefs;
+export type MemoryRow = { key: MemoryKey; label: string; value: string };
+
+/** "18:30" as "6:30 PM" and "09:00" as "9 AM": a remembered time the way the chat says it. */
+export function clockLabel(hhmm: string): string {
+  if (!validClock(hhmm)) return hhmm;
+  const [h, m] = hhmm.split(":").map(Number) as [number, number];
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * The preferences the creator told the agent to remember, as the rows the settings sheet lists. Only what is saved
+ * is listed, in the words the chat uses for the same thing ("what do you remember").
+ */
+export function memoryRows(prefs: Partial<AgentPrefs> | null | undefined, accounts: Pick<AccountCapsView, "accountId" | "platform" | "handle" | "displayName">[]): MemoryRow[] {
+  const rows: MemoryRow[] = [];
+  const cta = prefs?.cta?.trim();
+  if (cta) rows.push({ key: "cta", label: "CTA", value: cta });
+  if (prefs?.hashtags?.length) rows.push({ key: "hashtags", label: "Hashtags", value: prefs.hashtags.join(" ") });
+  if (prefs?.times?.length) rows.push({ key: "times", label: "Posting times", value: prefs.times.map(clockLabel).join(", ") });
+  if (prefs?.accounts?.length) {
+    const byId = new Map(accounts.map((a) => [a.accountId, a]));
+    const name = (id: string) => {
+      const a = byId.get(id);
+      if (!a) return "an account that is no longer connected";
+      const own = fmtHandle(a.handle) || a.displayName?.trim() || "";
+      return own ? `${own} (${platformName(a.platform)})` : platformName(a.platform);
+    };
+    rows.push({ key: "accounts", label: "Preferred accounts", value: prefs.accounts.map(name).join(", ") });
+  }
+  return rows;
+}
+
+/** The PATCH that forgets one remembered preference and leaves every other setting and preference alone. */
+export function forgetPatch(key: MemoryKey): { preferences: Partial<AgentPrefs> } {
+  return { preferences: key === "cta" ? { cta: null } : key === "hashtags" ? { hashtags: [] } : key === "times" ? { times: [] } : { accounts: [] } };
+}
+
+export const MEMORY_EMPTY = "Nothing yet. The agent only saves a preference when you tell it to in the chat, for example: remember this CTA: Link in bio.";

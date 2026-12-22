@@ -315,11 +315,11 @@ describe("R1511 wiring", () => {
   test("the worker fetches beside its renders and stays idle only when neither had work; both sweeps look after fetches", () => {
     const w = read("app/api/internal/clipper/worker/route.ts");
     expect(w).toContain("drainFetches(deadline)");
-    expect(w).toContain("idle: r.idle && fetched === 0");
+    expect(w).toContain("idle: r.idle && fetched === 0 && editor === 0 && !ed.held"); // R1564: Editor exports count as work, a held one is not idle
     expect(read("lib/queue/sweeper.ts")).toContain("sweepFetches()");
     const c = read("app/api/cron/sweep/route.ts");
     expect(c).toContain("sweepFetches(now)");
-    expect(c).toContain("clipRenders, clipFetches,");
+    expect(c).toContain("clipRenders, editorExports, clipFetches,"); // R1564 editorExports
   });
   test("the web process never runs yt-dlp in job mode; the worker never hands fetches to itself", () => {
     const y = read("lib/clipper/youtube.ts");

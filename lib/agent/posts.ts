@@ -1,0 +1,225 @@
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { db } from "../db";
+import { fmtHandle } from "../handle";
+import { PLATFORMS, type Platform } from "../domain";
+import { HAS_CAPTION } from "../calendar/where";
+import { ACTIVE_WHERE, searchWhere } from "../posts/library";
+import { postAccountWhere } from "../profiles-core";
+import type { Entities, StatusFilter } from "./intent-core";
+import { agentMayUse } from "./policy-core";
+import { statusesFor } from "./task-core";
+import type { AgentSettingsView } from "./types";
+import type { PostLine } from "./views";
+
+/**
+ * R1565 Outlly Agent 2.0: how the agent finds existing posts. One query builder for every "which posts" question
+ * (scheduled, drafts, published, failed, a batch, a search), always inside the workspace, the member's accounts and
+ * the creator's agent settings. Posts come from here and nowhere else: a model never names one.
+ * The date range is on the SCHEDULED time (a published post is found by when it went out, a failed one by when it
+ * was due). Archived and deleted posts, and posts that are going out right now, are never returned.
+ */
+
+/** Who the agent is working for on this turn. */
+/** `reachesAll`: the owner or a manager with every account (lib/agent/task.ts reachOf). Left out, only the person's own tasks. */
+export type Who = { ownerId: string; actorId: string; scope: string[] | null; settings: AgentSettingsView; tz: string; now: Date; reachesAll?: boolean };
+
+export type PostQuery = {
+  statuses: StatusFilter[];
+  from?: Date | null;
+  to?: Date | null;
+  platforms?: Platform[] | null;
+  accountIds?: string[] | null;
+  batch?: string | null;
+  format?: string | null;
+  query?: string | null;
+  missingCaption?: boolean;
+  /** Only these posts (the posts of an earlier operation). */
+  postIds?: string[] | null;
+  /** Destinations and whole posts an earlier operation already covered. */
+  excludeTargetIds?: string[] | null;
+  excludePostIds?: string[] | null;
+  limit?: number | null;
+};
+
+const TARGET = { id: true, platform: true, socialAccountId: true, title: true, caption: true, description: true, hashtags: true, firstComment: true, thread: true, platformStatus: true } as const;
+const POST = {
+  id: true,
+  status: true,
+  format: true,
+  title: true,
+  hook: true,
+  scheduledAt: true,
+  publishedAt: true,
+  updatedAt: true,
+  batchId: true,
+  batchName: true,
+  media: { select: { originalFilename: true } },
+  targets: { select: TARGET, orderBy: { createdAt: "asc" as const } },
+} as const;
+export type FoundPost = Prisma.PostGetPayload<{ select: typeof POST }>;
+export type FoundTarget = FoundPost["targets"][number];
+
+/** One operation takes at most this many posts; more than that is said, never silently dropped. */
+export const MAX_POSTS = 2000;
+const PAGE = 200;
+const ci = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? { mode: "insensitive" as const } : {};
+
+function statusClause(s: StatusFilter, from: Date | null, to: Date | null): Prisma.PostWhereInput {
+  const span = from && to ? { gte: from, lt: to } : from ? { gte: from } : to ? { lt: to } : null;
+  switch (s) {
+    case "scheduled":
+      return { status: "scheduled", ...(span ? { scheduledAt: span } : {}) };
+    case "draft":
+      return { status: "draft", ...(span ? { scheduledAt: span } : {}) };
+    case "published":
+      return { status: "published", ...(span ? { OR: [{ publishedAt: span }, { publishedAt: null, scheduledAt: span }] } : {}) };
+    case "failed":
+      return { status: { in: ["failed", "partial"] }, ...(span ? { OR: [{ scheduledAt: span }, { scheduledAt: null, updatedAt: span }] } : {}) };
+  }
+}
+
+export function whereOf(who: Pick<Who, "ownerId" | "scope">, q: PostQuery): Prisma.PostWhereInput {
+  const AND: Prisma.PostWhereInput[] = [ACTIVE_WHERE as Prisma.PostWhereInput, postAccountWhere(null, who.scope) as Prisma.PostWhereInput, { OR: q.statuses.map((s) => statusClause(s, q.from ?? null, q.to ?? null)) }, ...(searchWhere(q.query) as Prisma.PostWhereInput[])];
+  if (q.platforms?.length) AND.push({ targets: { some: { platform: { in: q.platforms } } } });
+  if (q.accountIds?.length) AND.push({ targets: { some: { socialAccountId: { in: q.accountIds } } } });
+  if (q.batch) AND.push({ OR: [{ batchId: q.batch }, { batchName: { contains: q.batch.slice(0, 100), ...ci } }] });
+  if (q.format) AND.push({ format: q.format });
+  if (q.missingCaption) AND.push({ targets: { none: HAS_CAPTION } });
+  if (q.postIds) AND.push({ id: { in: q.postIds } });
+  if (q.excludePostIds?.length) AND.push({ id: { notIn: q.excludePostIds } });
+  return { userId: who.ownerId, AND };
+}
+
+/** The destinations of a post this turn may touch: the asked platforms and accounts, and only accounts the agent may use. */
+export function targetsInScope(who: Pick<Who, "scope" | "settings">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
+  const skip = q.excludeTargetIds?.length ? new Set(q.excludeTargetIds) : null;
+  return post.targets.filter((t) => {
+    if (q.platforms?.length && !(q.platforms as string[]).includes(t.platform)) return false;
+    if (q.accountIds?.length && !(t.socialAccountId && q.accountIds.includes(t.socialAccountId))) return false;
+    if (skip?.has(t.id)) return false;
+    return agentMayUse(who.scope, who.settings.permissions, { id: t.socialAccountId, platform: t.platform });
+  });
+}
+
+export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number };
+
+/**
+ * Every post the query matches, read page by page (never just the first page), soonest first. `limit` keeps the
+ * first N. Posts whose every destination is outside what the agent may use are counted in `notAllowed` and left out.
+ */
+export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
+  const where = whereOf(who, q);
+  const want = Math.min(q.limit && q.limit > 0 ? q.limit : MAX_POSTS, MAX_POSTS);
+  const posts: FoundPost[] = [];
+  let notAllowed = 0;
+  let more = false;
+  for (let skip = 0; ; skip += PAGE) {
+    const page = await db.post.findMany({ where, select: POST, orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { id: "asc" }], skip, take: PAGE });
+    for (const p of page) {
+      // A post with no destinations yet (a bare draft) has nothing the agent could be kept away from.
+      if (p.targets.length && !targetsInScope(who, p, q).length) {
+        // Left out because an earlier operation already covered it is not the same as not allowed.
+        if (!targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds }).length) notAllowed++;
+        continue;
+      }
+      if (posts.length >= want) {
+        more = true;
+        break;
+      }
+      posts.push(p);
+    }
+    if (more || page.length < PAGE) break;
+  }
+  return { posts, total: posts.length, truncated: more && !q.limit, notAllowed };
+}
+
+export async function countPosts(who: Who, q: PostQuery): Promise<number> {
+  return db.post.count({ where: whereOf(who, q) });
+}
+
+export async function getPost(who: Who, id: string): Promise<FoundPost | null> {
+  // Archived and deleted posts are never returned, by id either (the same rule whereOf applies to every search).
+  const p = await db.post.findFirst({ where: { id, userId: who.ownerId, AND: [ACTIVE_WHERE as Prisma.PostWhereInput, postAccountWhere(null, who.scope) as Prisma.PostWhereInput] }, select: POST });
+  return p ?? null;
+}
+
+/** Connected accounts by the names the creator typed (a handle or a display name). Unknown names come back as they were. */
+export async function resolveAccounts(who: Pick<Who, "ownerId" | "scope" | "settings">, names: string[]): Promise<{ ids: string[]; unknown: string[]; all: { id: string; platform: string; name: string }[] }> {
+  const rows = await db.socialAccount.findMany({ where: { userId: who.ownerId, status: { not: "disconnected" } }, select: { id: true, platform: true, username: true, displayName: true }, orderBy: { createdAt: "asc" } });
+  const usable = rows.filter((a) => agentMayUse(who.scope, who.settings.permissions, a));
+  const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "").toLowerCase();
+  const ids: string[] = [];
+  const unknown: string[] = [];
+  for (const n of names) {
+    const k = norm(n);
+    const hit = usable.filter((a) => norm(a.username) === k || norm(a.displayName) === k);
+    const near = hit.length ? hit : usable.filter((a) => k.length >= 3 && (norm(a.username).includes(k) || norm(a.displayName).includes(k)));
+    if (near.length) for (const a of near) ids.push(a.id);
+    else unknown.push(n);
+  }
+  return { ids: [...new Set(ids)], unknown, all: usable.map((a) => ({ id: a.id, platform: a.platform, name: a.username || a.displayName || a.platform })) };
+}
+
+export async function accountNames(ownerId: string, ids: (string | null)[]): Promise<Map<string, string>> {
+  const want = [...new Set(ids.filter((x): x is string => !!x))];
+  const out = new Map<string, string>();
+  if (!want.length) return out;
+  for (const a of await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: want } }, select: { id: true, username: true, displayName: true } })) out.set(a.id, fmtHandle(a.username) || (a.displayName ?? ""));
+  return out;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+const firstWords = (t: FoundTarget | undefined) => (t?.caption || t?.description || t?.title || "").trim().split(/\n/)[0] ?? "";
+
+/** What a post is called in a list: its working title, its hook, the start of its caption, else its file. */
+export function titleOf(p: FoundPost): string {
+  return clip((p.title || p.hook || p.targets.map(firstWords).find(Boolean) || p.media?.originalFilename || "Untitled post").trim().replace(/\s+/g, " "), 80);
+}
+
+export const whenOf = (p: Pick<FoundPost, "status" | "scheduledAt" | "publishedAt">): Date | null => (p.status === "published" ? (p.publishedAt ?? p.scheduledAt) : p.scheduledAt);
+
+export function lineOf(p: FoundPost): PostLine {
+  const platforms = PLATFORMS.filter((x) => p.targets.some((t) => t.platform === x));
+  return { id: p.id, title: titleOf(p), status: p.status === "partial" ? "failed" : p.status, at: whenOf(p)?.toISOString() ?? null, platforms, hasCaption: p.targets.some((t) => !!(t.caption?.trim() || t.description?.trim())) };
+}
+
+/**
+ * Entities (words and rule output) as a query. References to an earlier operation are read from its stored rows:
+ * "those posts" = the posts it covered, "the remaining ones" = everything it did not.
+ */
+export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[] }> {
+  const statuses = statusesFor(e);
+  const q: PostQuery = {
+    statuses,
+    from: e.range ? new Date(e.range.from) : null,
+    to: e.range ? new Date(e.range.to) : null,
+    platforms: e.platforms?.length ? e.platforms : null,
+    batch: e.batch,
+    format: e.format,
+    query: e.query,
+    missingCaption: e.missingCaption,
+    limit: e.limit,
+  };
+  // "The next five scheduled posts": from now on, soonest first.
+  if (e.limit && !e.range && statuses.length === 1 && statuses[0] === "scheduled") q.from = who.now;
+  let unknownAccounts: string[] = [];
+  let accounts: { id: string; platform: string; name: string }[] = [];
+  if (e.accountNames?.length) {
+    const r = await resolveAccounts(who, e.accountNames);
+    unknownAccounts = r.unknown;
+    accounts = r.all;
+    // Nothing matched: an id no account has, so the query finds nothing instead of everything.
+    q.accountIds = r.ids.length ? r.ids : ["none"];
+  }
+  if (e.fromOperationId) {
+    const rows = await db.agentOperationChange.findMany({ where: { operationId: e.fromOperationId, ownerId: who.ownerId }, select: { postId: true }, distinct: ["postId"] });
+    q.postIds = rows.map((r) => r.postId);
+  }
+  if (e.excludeOperationId) {
+    const rows = await db.agentOperationChange.findMany({ where: { operationId: e.excludeOperationId, ownerId: who.ownerId, status: { in: ["applied", "already"] } }, select: { postId: true, targetId: true } });
+    q.excludeTargetIds = rows.flatMap((r) => (r.targetId ? [r.targetId] : []));
+    q.excludePostIds = [...new Set(rows.filter((r) => !r.targetId).map((r) => r.postId))];
+  }
+  return { query: q, unknownAccounts, accounts };
+}
