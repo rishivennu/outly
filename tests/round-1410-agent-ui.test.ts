@@ -78,7 +78,8 @@ describe("R1410 /agent page follows the studio design rules", () => {
     expect(read("app/(studio)/agent/loading.tsx")).toContain('frame="page-frame pb-20 pt-8 lg:pt-12"');
   });
   test("st-title, hairline cards, 44px targets", () => {
-    expect(read(`${DIR}/AgentHeader.tsx`)).toContain('className="display st-title"');
+    // R1572: one slim header row; the page title no longer takes a display line.
+    expect(read(`${DIR}/AgentHeader.tsx`)).toContain('<h1 className="shrink-0 text-[17px] font-semibold tracking-tight">Agent</h1>');
     expect(read(`${DIR}/bits.tsx`)).toContain('rounded-[24px] bg-card hairline');
     expect(read(`${DIR}/bits.tsx`)).toContain("touch:min-h-11");
   });
@@ -96,7 +97,9 @@ describe("R1410 /agent page follows the studio design rules", () => {
   });
   test("the Stop button is rendered in every state, and confirms first", () => {
     const view = read(`${DIR}/AgentView.tsx`);
-    expect(view.match(/<AgentHeader /g)?.length).toBe(2); // loading/error state and the loaded page, locked included
+    // R1572: the loading/error state, and one header element shared by the locked page and the workspace.
+    expect(view.match(/<AgentHeader\s/g)?.length).toBe(2);
+    expect(view.match(/\{header\}/g)?.length).toBe(2);
     const header = read(`${DIR}/AgentHeader.tsx`);
     expect(header).toContain('variant="danger"');
     expect(header).toContain("data-agent-stop");
@@ -305,22 +308,21 @@ describe("R1410 QA a notification link opens its run, Recent runs always reachab
     expect(v).toContain("if (linkedRun) void open(linkedRun, true);");
     expect(v).toContain("shownRun(r, h.activeRun, pinned.current)");
     expect(v).not.toContain("!run && home.runs.length > 0");
-    // R1554: Recent runs moved into the history panel as "Recent tasks", passed every run the home view has.
-    expect(v).toContain("runs={home.runs}");
+    // R1572: one history of chats; a run is reached through its chat (or its ?run= link), never a second list.
+    expect(v).not.toContain("runs={home.runs}");
     const h = read(`${DIR}/HistoryPanel.tsx`);
-    expect(h).toContain("{runs.length > 0 && (");
-    expect(h).toContain('aria-current={shown ? "true" : undefined}');
-    expect(h).toContain("label={RUN_LABEL[r.status]}");
-    expect(h).toMatch(/min-h-11 w-full[^"]*"[\s\S]*?<span className="min-w-0 flex-1 truncate">\{r\.instruction\}/);
+    expect(h).not.toContain("Recent tasks");
+    expect(v).toContain("if (v.conversationId && v.conversationId !== convRef.current) openConvRef.current(v.conversationId);");
   });
 });
 
 describe("R1410 QA columns never grow past their track", () => {
   test("both AgentView columns and the page grid carry an explicit minmax(0,...) track", () => {
     const v = read(`${DIR}/AgentView.tsx`);
-    // R1554: one three-panel grid; the middle track is always minmax(0,1fr) whichever panels are open.
-    expect(v).toContain('cn("mt-6 grid grid-cols-1 items-start gap-4", panelCols(panels.history, panels.side))');
-    expect(v).toContain('<div className="flex min-h-[calc(100dvh-14rem)] min-w-0 flex-col">');
+    // R1572: a flex row of fixed-width side panels; the conversation is the min-w-0 flex-1 column between them.
+    expect(v).toContain('<section aria-label="Conversation" className="relative flex min-h-0 min-w-0 flex-1 flex-col');
+    expect(v).toContain('className={cn("flex w-[264px] shrink-0 flex-col');
+    expect(v).toContain('className={cn("flex w-[320px] shrink-0 flex-col');
     const core = read(`${DIR}/agent-core.ts`);
     const cols = [...core.matchAll(/return "(xl:grid-cols-\[[^"]+\])"/g)].map((m) => m[1]!);
     expect(cols.length).toBe(4);

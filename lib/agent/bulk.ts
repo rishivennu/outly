@@ -497,6 +497,8 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
       tz: who.tz,
       platforms: PLATFORMS.filter((p) => rows.some((r) => r.platform === p) || (!rows.some((r) => r.platform) && found.posts.some((x) => x.targets.some((t) => t.platform === p)))),
       accounts: [...new Set([...names.values()].filter(Boolean))].slice(0, 30),
+      // R1572: the ids too, so the chat can tell a change that reaches past the accounts picked in the composer.
+      accountIds: [...new Set(rows.flatMap((r) => (r.accountId ? [r.accountId] : [])))].slice(0, 60),
       truncated: found.truncated,
       notAllowed: found.notAllowed,
       reapprove,
@@ -607,7 +609,7 @@ async function linesOf(ownerId: string, rows: AgentOperationChange[]): Promise<C
   }));
 }
 
-type ScopeJson = { label?: string; tz?: string; platforms?: string[]; accounts?: string[]; truncated?: boolean; notAllowed?: number; reapprove?: number; hash?: string };
+type ScopeJson = { label?: string; tz?: string; platforms?: string[]; accounts?: string[]; accountIds?: string[]; truncated?: boolean; notAllowed?: number; reapprove?: number; hash?: string };
 type UndoJson = { undone: number; conflicts: number; skipped: number; platforms: string[] | null; at: string };
 
 export async function operationView(ownerId: string, id: string): Promise<OperationView | null> {
@@ -632,6 +634,7 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
     counts,
     platforms: scope.platforms ?? [],
     accounts: scope.accounts ?? [],
+    accountIds: Array.isArray(scope.accountIds) ? scope.accountIds.filter((x): x is string => typeof x === "string") : [],
     unchanged: UNCHANGED[isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
     examples: await linesOf(ownerId, examples),
     canUndo: finished && UNDOABLE.has(op.kind) && t.appliedRows > 0,

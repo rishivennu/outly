@@ -1,39 +1,47 @@
 "use client";
-import { useEffect, useRef } from "react";
-import { Bot, ChevronRight } from "lucide-react";
+import { memo } from "react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import { Pip } from "@/components/brand/Pip";
 import { Button } from "@/components/ui/button";
+import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { Skeleton } from "@/components/shared/Skeleton";
 import { RUN_LABEL } from "@/lib/agent/state-core";
 import type { AccountCapsView, ConversationView, RunListItem, RunView, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
-import { StatusText, When } from "./bits";
-import { runAnchors, RUN_TONE, type QuickAction } from "./agent-core";
+import { SMALL_BTN, StatusText, When } from "./bits";
+import { accountAnswer, accountChip, asksForAccounts, runAnchors, RUN_TONE } from "./agent-core";
 import { RunCard } from "./RunCard";
 import { TaskCard } from "./TaskCard";
 import { cardKind, taskAnchors } from "./task-card-core";
 import { ExecCard } from "./ExecCard";
-import { hasPlan, runShape, runSummary, taskShape, taskSummary, type Layout } from "./workspace-core";
+import { runShape, runSummary, taskShape, taskSummary, type Layout } from "./workspace-core";
+import { groupMessages, isClarification, quickReplies, scopeName, showRunCard } from "./chat-core";
+import { accountName } from "./AccountPicker";
+import { Markdown } from "./Markdown";
 
-/** R1554: the first screen of a new chat. Pip's own loops stop under reduced motion; a card only fills the composer. */
-export function Welcome({ actions, disabled, onPick }: { actions: QuickAction[]; disabled: boolean; onPick: (prompt: string) => void }) {
+export type WelcomeCard = { id: string; label: string; line: string; prompt: string };
+
+/**
+ * R1554: the first screen of a new chat. Pip's own loops stop under reduced motion; a card only fills the composer.
+ * R1572: one question and up to six things this workspace can really do now, in two columns. Gone once the chat starts.
+ */
+export function Welcome({ cards, disabled, onPick }: { cards: WelcomeCard[]; disabled: boolean; onPick: (prompt: string) => void }) {
   return (
-    <div className="flex flex-col items-center px-1 pb-6 pt-6 text-center sm:pt-10">
-      <Pip size={72} mood="wave" title="Outlly Agent" />
-      <h2 className="mt-4 text-balance text-[clamp(1.4rem,1.1rem+1.2vw,2rem)] font-semibold tracking-tight">What are we working on today?</h2>
-      <p className="mt-2 max-w-[36rem] text-pretty text-sm text-muted-foreground">Create, publish, engage and grow. Just tell me what you need.</p>
-      {actions.length > 0 && (
-        <ul className="mt-6 grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2 2xl:grid-cols-4" aria-label="Quick actions">
-          {actions.map((a) => (
+    <div className="flex min-h-full flex-1 flex-col items-center justify-center px-1 py-8 text-center" data-agent-welcome>
+      <Pip size={56} mood="wave" title="Outlly Agent" />
+      <h2 className="mt-4 text-balance text-[clamp(1.35rem,1.1rem+1vw,1.85rem)] font-semibold tracking-tight">What would you like to get done?</h2>
+      {cards.length > 0 && (
+        <ul className="mt-6 grid w-full max-w-[44rem] grid-cols-1 gap-2 text-left sm:grid-cols-2" aria-label="Suggested actions">
+          {cards.map((a) => (
             <li key={a.id} className="min-w-0">
               <button
                 type="button"
                 disabled={disabled}
                 onClick={() => onPick(a.prompt)}
-                className="flex min-h-[64px] w-full items-center gap-3 rounded-[20px] bg-card px-4 py-3 text-left hairline transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex min-h-[56px] w-full items-center gap-3 rounded-2xl bg-secondary/40 px-4 py-2.5 text-left transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{a.label}</span>
+                  <span className="block text-sm font-medium">{a.label}</span>
                   <span className="block text-[12px] text-muted-foreground">{a.line}</span>
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -46,23 +54,36 @@ export function Welcome({ actions, disabled, onPick }: { actions: QuickAction[];
   );
 }
 
+type ThreadProps = {
+  conv: ConversationView | null;
+  loading: boolean;
+  problem: string | null;
+  onRetry: () => void;
+  run: RunView | null;
+  sending: string | null;
+  canDecide: boolean;
+  accounts: AccountCapsView[];
+  now: number;
+  onRun: (r: RunView) => void;
+  onOpenRun: (id: string) => void;
+  onTask?: (t: TaskView) => void;
+  onSay?: (text: string) => void;
+  onScope?: () => void;
+  sayDisabled?: boolean;
+  layout?: Layout;
+  /** The accounts picked in the composer: a change that reaches past them asks for one more yes on its card. */
+  picked?: AccountCapsView[];
+  older?: { hasMore: boolean; loading: boolean; onLoad: () => void } | null;
+};
+
 /**
- * R1554: one chat, turn by turn. A run's card sits under the turn that started it: the live run with its steps and
- * controls, any other as one line with its status (its errors show once it is opened). R1565: work on posts that
- * already exist is a task, and its card (question, preview, progress, result) sits under the task's latest answer.
- * R1566: a run with no plan to show (a plain answer) has no card, so the words read as a conversation. On a phone a
- * card is one line that opens, and work waiting for a yes opens in a bottom sheet (ExecCard).
+ * R1554: one chat, turn by turn. R1565: a task's card sits under its latest answer. R1566: on a phone a card folds.
+ * R1572: a conversation, not a log. Your messages on the right, the agent's on the left with a small avatar, in
+ * markdown (links, lists, tables), grouped when they follow each other, with a time on hover and a divider when
+ * turns are far apart. A run that only asks something is a question with quick answers, never an empty plan; its
+ * answer goes in the same chat and the same task. Earlier messages load on request without moving what you read.
  */
-export function ChatThread({ conv, loading, problem, onRetry, run, sending, canDecide, accounts, now, onRun, onOpenRun, onTask, onSay, onScope, sayDisabled = false, layout = "desktop" }: { conv: ConversationView | null; loading: boolean; problem: string | null; onRetry: () => void; run: RunView | null; sending: string | null; canDecide: boolean; accounts: AccountCapsView[]; now: number; onRun: (r: RunView) => void; onOpenRun: (id: string) => void; onTask?: (t: TaskView) => void; onSay?: (text: string) => void; onScope?: () => void; sayDisabled?: boolean; layout?: Layout }) {
-  const end = useRef<HTMLLIElement>(null);
-  const count = (conv?.messages.length ?? 0) + (sending ? 1 : 0);
-
-  useEffect(() => {
-    if (!count) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    end.current?.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
-  }, [count]);
-
+export function ChatThread({ conv, loading, problem, onRetry, run, sending, canDecide, accounts, now, onRun, onOpenRun, onTask, onSay, onScope, sayDisabled = false, layout = "desktop", picked = [], older = null }: ThreadProps) {
   if (loading && !conv) {
     return (
       <div className="grid grid-cols-1 gap-3 py-6" aria-busy="true" aria-label="Loading the chat">
@@ -86,76 +107,135 @@ export function ChatThread({ conv, loading, problem, onRetry, run, sending, canD
   const runs = new Map<string, RunListItem>((conv?.runs ?? []).map((r) => [r.id, r]));
   const taskAt = taskAnchors(messages);
   const tasks = new Map<string, TaskView>((conv?.tasks ?? []).map((t) => [t.id, t]));
+  const rows = groupMessages(messages, now);
+  const lastId = messages[messages.length - 1]?.id;
 
   return (
-    <ol className="grid grid-cols-1 gap-4 py-4" aria-label={conv?.title ?? "New chat"}>
-      {messages.map((m) => {
-        const rid = anchors.get(m.id);
-        const item = rid ? runs.get(rid) : undefined;
-        const tid = taskAt.get(m.id);
-        const task = tid ? tasks.get(tid) : undefined;
-        const shape = task ? taskShape(layout, cardKind(task)) : null;
-        return (
-          <li key={m.id} className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3" data-agent-run={rid} data-agent-task={shape ? tid : undefined}>
-            <Bubble role={m.role} text={m.text} at={m.createdAt} />
-            {rid && run?.id === rid && hasPlan(run) ? (
-              <ExecCard shape={runShape(layout, run.status)} summary={runSummary(run)} title="Plan">
-                <RunCard run={run} canDecide={canDecide} onRun={onRun} now={now} accounts={accounts} />
-              </ExecCard>
-            ) : rid && item && run?.id !== rid && hasPlan(item) ? (
-              <RunLine r={item} onOpen={() => onOpenRun(rid)} />
-            ) : null}
-            {task && onTask && shape && (
-              <ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">
-                <TaskCard task={task} disabled={sayDisabled || !!sending} canDecide={canDecide} onTask={onTask} onSay={(text) => onSay?.(text)} onScope={() => onScope?.()} />
-              </ExecCard>
-            )}
-          </li>
-        );
-      })}
-      {sending && (
-        <li className="grid min-w-0 grid-cols-1 gap-3" aria-live="polite">
-          <Bubble role="user" text={sending} at={null} />
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" /> Working out the steps…
-          </p>
-        </li>
+    <div className="py-4">
+      {older?.hasMore && (
+        <div className="mb-4 flex justify-center">
+          <button type="button" className={SMALL_BTN} disabled={older.loading} onClick={older.onLoad} data-agent-older>
+            {older.loading ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : null}
+            {older.loading ? "Loading earlier messages…" : "Load earlier messages"}
+          </button>
+        </div>
       )}
-      <li ref={end} aria-hidden className="h-0" />
-    </ol>
+      <div role="log" aria-live="polite" aria-relevant="additions" aria-label={conv?.title ?? "New chat"}>
+        <ol className="grid grid-cols-1">
+          {rows.map(({ m, first, divider }) => {
+            const rid = anchors.get(m.id);
+            const item = rid ? runs.get(rid) : undefined;
+            const tid = taskAt.get(m.id);
+            const task = tid ? tasks.get(tid) : undefined;
+            const shape = task ? taskShape(layout, cardKind(task)) : null;
+            const current = rid && run?.id === rid ? run : null;
+            const asking = current && isClarification(current) && m.id === lastId ? current : null;
+            return (
+              <li key={m.id} className={cn("grid min-w-0 scroll-mt-24 grid-cols-1 gap-3", first ? "mt-5 first:mt-0" : "mt-1.5")} data-agent-run={rid} data-agent-task={shape ? tid : undefined}>
+                {divider && <p className="text-center text-[11px] font-medium text-muted-foreground" aria-hidden>{divider}</p>}
+                {m.role === "user" ? <UserMessage text={m.text} at={m.createdAt} /> : <AgentMessage text={m.text} at={m.createdAt} role={m.role} avatar={first} />}
+                {asking && <Clarification run={asking} accounts={accounts} disabled={sayDisabled || !!sending} onSay={(t) => onSay?.(t)} />}
+                {current && showRunCard(current) ? (
+                  <ExecCard shape={runShape(layout, current.status)} summary={runSummary(current)} title="Plan">
+                    <RunCard run={current} canDecide={canDecide} onRun={onRun} now={now} accounts={accounts} />
+                  </ExecCard>
+                ) : rid && item && run?.id !== rid && showRunCard(item) ? (
+                  <RunLine r={item} onOpen={() => onOpenRun(rid)} />
+                ) : null}
+                {task && onTask && shape && (
+                  <ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">
+                    <TaskCard task={task} disabled={sayDisabled || !!sending} canDecide={canDecide} onTask={onTask} onSay={(text) => onSay?.(text)} onScope={() => onScope?.()} picked={picked} accounts={accounts} />
+                  </ExecCard>
+                )}
+              </li>
+            );
+          })}
+          {sending && (
+            <li className="mt-5 grid min-w-0 grid-cols-1 gap-3 first:mt-0">
+              <UserMessage text={sending} at={null} />
+              <div className="flex items-center gap-3 text-[13px] text-muted-foreground" role="status">
+                <AgentAvatar />
+                <span className="inline-flex items-center gap-1" aria-hidden>
+                  {[0, 1, 2].map((i) => (
+                    <span key={i} className="h-1.5 w-1.5 rounded-full bg-muted-foreground/70 motion-safe:animate-pulse" style={{ animationDelay: `${i * 160}ms` }} />
+                  ))}
+                </span>
+                <span className="sr-only">The agent is working on it</span>
+              </div>
+            </li>
+          )}
+        </ol>
+      </div>
+    </div>
   );
 }
 
-function Bubble({ role, text, at }: { role: "user" | "agent" | "system"; text: string; at: string | null }) {
-  if (role === "user") {
-    return (
-      <div className="ml-auto min-w-0 max-w-[min(88%,44rem)] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-6">
+function AgentAvatar() {
+  return (
+    <span aria-hidden className="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-secondary">
+      <Pip size={22} mood="idle" />
+    </span>
+  );
+}
+
+const UserMessage = memo(function UserMessage({ text, at }: { text: string; at: string | null }) {
+  return (
+    <div className="group ml-auto flex min-w-0 max-w-[min(85%,40rem)] flex-col items-end">
+      <div className="min-w-0 rounded-[20px] rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-6">
         <span className="sr-only">You: </span>
         <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
-        {at && <When at={at} className="mt-0.5 block text-right text-[11px] text-muted-foreground" />}
       </div>
-    );
-  }
+      {at && <When at={at} className="mt-0.5 h-4 text-[11px] text-muted-foreground opacity-0 transition-opacity duration-menu group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100" />}
+    </div>
+  );
+});
+
+const AgentMessage = memo(function AgentMessage({ text, at, role, avatar }: { text: string; at: string | null; role: "user" | "agent" | "system"; avatar: boolean }) {
   return (
-    <div className="flex min-w-0 max-w-[min(100%,52rem)] items-start gap-3">
-      <span aria-hidden className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full lime-bg">
-        <Bot className="h-4 w-4" />
-      </span>
-      <div className="min-w-0 flex-1 text-[15px] leading-6">
+    <div className="group flex min-w-0 items-start gap-3">
+      {avatar ? <AgentAvatar /> : <span aria-hidden className="w-7 shrink-0" />}
+      <div className="min-w-0 flex-1 pt-0.5 text-[15px] leading-6">
         <span className="sr-only">{role === "agent" ? "Agent: " : "Outlly: "}</span>
-        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
-        {at && <When at={at} className="mt-0.5 block text-[11px] text-muted-foreground" />}
+        <Markdown text={text} />
+        {at && <When at={at} className="mt-0.5 block h-4 text-[11px] text-muted-foreground opacity-0 transition-opacity duration-menu group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100" />}
       </div>
+    </div>
+  );
+});
+
+const QUICK = "inline-flex min-h-9 touch:min-h-11 items-center gap-2 rounded-full bg-secondary/60 px-3.5 text-[13px] font-medium hairline transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60";
+
+/**
+ * A run that is only asking: quick answers under the agent's question (date ranges for a "which posts" question, the
+ * usable accounts for an "which account" one). Each is sent as a chat message, which answers the same task.
+ */
+function Clarification({ run, accounts, disabled, onSay }: { run: RunView; accounts: AccountCapsView[]; disabled: boolean; onSay: (text: string) => void }) {
+  const usable = accounts.filter((a) => !accountChip(a).disabled);
+  const forAccounts = usable.length > 1 && asksForAccounts(run.question);
+  const replies = quickReplies(run.question);
+  if (!forAccounts && !replies.length) return null;
+  return (
+    <div role="group" aria-label="Quick answers" className="flex flex-wrap gap-2 pl-10" data-agent-clarify={run.id}>
+      {forAccounts
+        ? usable.slice(0, 8).map((a) => (
+            <button key={a.accountId} type="button" className={QUICK} disabled={disabled} onClick={() => onSay(accountAnswer("", [a]))} aria-label={`Use ${accountName(a)}`}>
+              <PlatformGlyph platform={a.platform} className="h-4 w-4 shrink-0" />
+              <span className="max-w-[12rem] truncate">{scopeName(a)}</span>
+            </button>
+          ))
+        : replies.map((r) => (
+            <button key={r} type="button" className={QUICK} disabled={disabled} onClick={() => onSay(r)}>{r}</button>
+          ))}
     </div>
   );
 }
 
 function RunLine({ r, onOpen }: { r: RunListItem; onOpen: () => void }) {
   return (
-    <button type="button" onClick={onOpen} className={cn("flex min-h-11 w-full min-w-0 items-center gap-3 rounded-[20px] bg-card px-4 py-2 text-left text-[13px] hairline transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring")}>
+    <button type="button" onClick={onOpen} className="ml-10 flex min-h-11 min-w-0 items-center gap-3 rounded-2xl bg-secondary/40 px-3.5 py-2 text-left text-[13px] transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
       <StatusText tone={RUN_TONE[r.status]} label={RUN_LABEL[r.status]} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">{r.stepsTotal > 0 ? `${r.stepsDone} of ${r.stepsTotal} steps` : "No steps"}</span>
-      <span className="shrink-0 font-medium">Show steps</span>
+      <span className="min-w-0 flex-1 truncate text-muted-foreground">{r.stepsTotal > 0 ? `${r.stepsDone} of ${r.stepsTotal} steps done` : r.instruction}</span>
+      <span className="shrink-0 font-medium">Details</span>
     </button>
   );
 }

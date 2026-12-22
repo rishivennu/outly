@@ -10,8 +10,8 @@ import { canDecide } from "./approval-core";
 import { agentEvent } from "./audit";
 import { approveOperation, cancelOperation, listChanges, operationEntities, operationView, retryFailed, runOperation, undoOperation, whatOf, type ChangeFilter, type PreviewResult } from "./bulk";
 import { parseTags } from "./caption-edit-core";
-import { isEditorIntent } from "./editor-intent-core";
-import { approveEditorTask, editorTurn, type EditorOpts } from "./editor-task";
+import { EDITOR_TOOL, isEditorIntent, parseEditorTurn } from "./editor-intent-core";
+import { approveEditorTask, editorState, editorTurn, type EditorOpts } from "./editor-task";
 import { insightIntent, isInsightIntent, parseInsightTurn } from "./insight-core";
 import { approveInsightTask, insightTurn } from "./insight-task";
 import { makeRoom } from "./task-waiting";
@@ -21,6 +21,7 @@ import { accountNames, resolveAccounts, type Who } from "./posts";
 import { getAgentSettings, ownerTimezone, savePreferences } from "./settings";
 import { mayAutoRun } from "./settings-core";
 import { CAPTION_ACTIONS, OPEN_STATUSES, TASK_STATUS_LABEL, decide, doneText, isTaskStatus, isWrite, materiallyChanged, missingOf, previewText, readEntities, riskOf, scopeLabel, type Decision, type TaskCtx, type TaskStatus } from "./task-core";
+import { editorTools } from "./tools/editor";
 import { opsToolFor, runOpsTool } from "./tools/posts";
 import type { AgentPrefs } from "./types";
 import { meterTask } from "./usage";
@@ -213,7 +214,8 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     const plan = [tool.name, "approve", "apply", "verify"];
     // R1568 autonomy: a small reversible edit runs without the yes when the creator chose that level. The preview is
     // stored first all the same, so the card shows every post before and after, and Undo puts it back.
-    if (e.action && mayAutoRun(who.settings, { action: e.action, risk: riskOf(e.action, p.toChange), posts: p.toChange, reapprove: p.reapprove })) {
+    // R1572: a turn can reach here while the agent is paused or off (it may still prepare); nothing runs then.
+    if (e.action && mayAutoRun(who.settings, { action: e.action, risk: riskOf(e.action, p.toChange), posts: p.toChange, reapprove: p.reapprove }) && (await agentGate(who.ownerId, who.settings)).ok) {
       const opId = p.operationId;
       const ran = await (async () => {
         try {
@@ -358,6 +360,28 @@ async function remember(who: Who, pref: PrefKey, value: string): Promise<string>
 
 export type TurnOpts = { budgetMs?: number } & EditorOpts;
 
+/*
+ * R1572: while the agent is paused or switched off it still talks: a turn that reads, asks, or stores a change for
+ * a later yes passes (assertAgentAccess `talk`). A yes, and anything that changes posts, publishes, exports or runs
+ * a tool that acts without asking first, stays held.
+ */
+const isYes = (who: Who, text: string) => {
+  const t = parseTurn(text, { tz: who.tz, now: who.now });
+  return t.kind === "control" && t.control === "approve";
+};
+/** An Editor turn talks only when every tool it could reach reads, or asks before it acts (new project and post-from-export act at once). */
+function editorTalks(who: Who, open: AgentTask | null, text: string, opts: EditorOpts): boolean {
+  if (isYes(who, text)) return false;
+  const tools = opts.editorTools ?? editorTools;
+  const actions = [parseEditorTurn(text)?.action, open && isEditorIntent(open.intent) ? editorState(open)?.ask.action : undefined].filter((a): a is NonNullable<typeof a> => !!a);
+  return actions.every((a) => {
+    const tool = tools.find((t) => t.name === EDITOR_TOOL[a]);
+    return !!tool && (tool.confirmation === "ask" || tool.risk === "read");
+  });
+}
+/** What a posts turn does, by Decision: these act on posts (or publish), so they wait while the agent is paused. */
+const ACTS = new Set<Decision["do"]>(["approve", "continue", "retry", "undo"]);
+
 /**
  * One chat message. Returns null when the message is not about a task on existing posts (the content planner takes
  * it). `conversation` is called only when a task is about to be stored, so a passed message creates nothing.
@@ -375,7 +399,8 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
   const { ctx, open, lastOp } = await loadCtx(user, conversationId);
   ctx.prefs = who.settings.preferences;
   // R1568: Editor requests ("export project X in 1080p") and the answers to them have their own rules and tools.
-  const edited = await editorTurn(who, open, text, conversation, () => assertAgentAccess(who.ownerId, user.role, { newRun: false }), opts);
+  const editorTalk = editorTalks(who, open, text, opts);
+  const edited = await editorTurn(who, open, text, conversation, () => assertAgentAccess(who.ownerId, user.role, { newRun: false, talk: editorTalk }), opts);
   if (edited) return edited;
   // R1569: lookups ("show my top posts this month", "show my auto-replies") and the answers to them. A posts task
   // that is waiting for words keeps the message (the answer to "what should the caption say?" can be a question),
@@ -383,13 +408,14 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
   const offered = open && isInsightIntent(open.intent) && open.status === "awaiting_clarification" ? parse<string[]>(open.replies, []) : [];
   const answered = offered.some((r) => r.trim().toLowerCase() === text.trim().toLowerCase());
   const lookup = ctx.open?.status === "awaiting_clarification" || answered ? null : parseInsightTurn(text, { tz: who.tz, now: who.now });
-  const looked = await insightTurn(who, open, text, lookup, conversation, () => assertAgentAccess(who.ownerId, user.role, { newRun: false }));
+  const lookupTalk = !isYes(who, text);
+  const looked = await insightTurn(who, open, text, lookup, conversation, () => assertAgentAccess(who.ownerId, user.role, { newRun: false, talk: lookupTalk }));
   if (looked) return looked;
   const { turn, source, aiCalls } = await understand(who, text, ctx);
   const d: Decision = decide(turn, ctx, text);
   if (d.do === "pass") return null;
   // A task turn is free. The monthly agent task is counted when a change is approved (approveOperation).
-  await assertAgentAccess(who.ownerId, user.role, { newRun: false });
+  await assertAgentAccess(who.ownerId, user.role, { newRun: false, talk: !ACTS.has(d.do) });
   const budgetMs = opts.budgetMs ?? 6_000;
   const lastTaskId = lastOp?.taskId ?? null;
 

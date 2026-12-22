@@ -62,8 +62,8 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
   };
 
   return (
-    <section className={CARD} aria-labelledby="agent-run-title">
-      <SectionTitle id="agent-run-title" aside={<StatusText tone={RUN_TONE[run.status]} label={RUN_LABEL[run.status]} />}>
+    <section className={CARD} aria-labelledby={`agent-run-title-${run.id}`}>
+      <SectionTitle id={`agent-run-title-${run.id}`} aside={<StatusText tone={RUN_TONE[run.status]} label={RUN_LABEL[run.status]} />}>
         Plan
       </SectionTitle>
       <div className="flex flex-wrap items-center gap-2">
@@ -88,7 +88,7 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
             }
           }}
         >
-          <label htmlFor="agent-answer" className="text-sm font-medium">{run.question}</label>
+          <label htmlFor={`agent-answer-${run.id}`} className="text-sm font-medium">{run.question}</label>
           {offerAccounts && (
             <fieldset>
               <legend className="text-[12px] text-muted-foreground">Pick the accounts you mean</legend>
@@ -106,7 +106,7 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
               </div>
             </fieldset>
           )}
-          <Textarea id="agent-answer" rows={2} maxLength={2000} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+          <Textarea id={`agent-answer-${run.id}`} rows={2} maxLength={2000} value={answer} onChange={(e) => setAnswer(e.target.value)} />
           <div>
             <Button type="submit" variant="primary" size="sm" disabled={!reply || busy === "answer"}>{busy === "answer" ? "Working…" : "Send answer"}</Button>
           </div>
@@ -117,7 +117,7 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
         {run.steps.map((s) => (
           <StepRow key={s.id} step={s} runId={run.id} busy={busy === `retry:${s.id}`} onRetry={() => act(`retry:${s.id}`, "/retry-step", { stepId: s.id }, "Trying that step again.")} onClientDone={refresh} />
         ))}
-        {run.steps.length === 0 && <li className="text-[13px] text-muted-foreground">{run.status === "planning" ? "Working out the steps…" : "No steps yet."}</li>}
+        {run.steps.length === 0 && run.status === "planning" && <li className="text-[13px] text-muted-foreground">Working out the steps…</li>}
       </ol>
 
       {pending.length > 0 && (

@@ -266,7 +266,7 @@ describe("R1565 review H1: an editor never starts a retry", () => {
     expect(card).toContain("stopText(op.undoable)");
     expect(card).not.toContain("you can undo them");
     expect(read("components/agent/AgentView.tsx")).toContain("stopText(taskToStop.operation?.undoable)");
-    expect(read("app/api/agent/conversations/[id]/route.ts")).toContain("conversationView(user.id, params.id, reachOf(user))");
+    expect(read("app/api/agent/conversations/[id]/route.ts")).toContain("conversationView(user.id, params.id, reachOf(user),");
   });
 });
 

@@ -167,7 +167,8 @@ export type RunView = RunListItem & {
 /** `taskId` (R1565): the Agent 2.0 task this turn belongs to; its card sits under the task's last agent message. */
 export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; taskId?: string | null; createdAt: string };
 /** `archived` and `runs` (R1554): the runs started in this chat, oldest first, so their cards sit under their turn. */
-export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; runs?: RunListItem[]; tasks?: TaskView[] };
+/** R1572 `hasMore`: older messages than these exist (GET ?before=<oldest message id> pages back). */
+export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; hasMore?: boolean; runs?: RunListItem[]; tasks?: TaskView[] };
 /**
  * `createdAt`, `archived` and `status` (R1554): `status` is the newest run's in this chat, null before the first.
  * `mine`: the viewer may rename, archive or delete it (they started it, or they are the owner or a manager).
@@ -312,6 +313,8 @@ export type OperationView = {
   counts: OperationCounts;
   platforms: string[];
   accounts: string[];
+  /** R1572: the account ids behind `accounts` (empty for a change stored before this was recorded). */
+  accountIds?: string[];
   /** What this operation never touches, said on the preview. */
   unchanged: string[];
   examples: ChangeLine[];

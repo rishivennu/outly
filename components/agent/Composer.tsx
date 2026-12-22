@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 import { agentApi, errText, SMALL_BTN, StatusText } from "./bits";
 import { accountChip, enterAction, sendKey, unwrap, type SendKey } from "./agent-core";
 import { AccountPicker, accountName } from "./AccountPicker";
+import { chatTitle } from "@/lib/agent/title-core";
+import { draftKey, readDraft } from "./chat-core";
 import { addDictation, expandMentions, finalWords, mentionAt, mentionMatches, pickMention, speechCtor, speechProblem, startMention, type ActiveWork, type Mention, type MentionRange, type SpeechCtor, type SpeechLike, type Suggestion } from "./workspace-core";
 
 const MAX_TEXT = 2000;
@@ -35,14 +37,19 @@ type Attached = { key: string; id: string | null; name: string; kind: "video" | 
  * R1566: the line on top says what this chat is in the middle of, with Stop beside it. Suggested actions come from
  * the workspace's real state and only fill the box. "@" names posts, a platform or a batch and is sent as the plain
  * words the agent reads; it is never needed. The microphone is drawn only where the browser can listen.
+ *
+ * R1572: one calm box. What you type is kept per chat until it is sent (a reload or another chat does not lose it),
+ * files can be pasted, Stop ends the wait for an answer, the account scope sits beside the tools and stays for the
+ * chat's follow-ups, and a paused agent still takes messages: the one short line on top says changes will wait.
  */
-export function Composer({ accounts, conversationId, disabled, disabledWhy, onSent, onSending, fill, stopRun, onStop, suggested = NO_SUGGESTIONS, onSuggest, mentions = NO_MENTIONS, active = null, onShowActive, stopTask = null, onStopTask, stoppingTask = false }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void; suggested?: Suggestion[]; onSuggest?: (prompt: string) => void; mentions?: Mention[]; active?: ActiveWork | null; onShowActive?: () => void; stopTask?: Pick<TaskView, "statusLabel"> | null; onStopTask?: () => void; stoppingTask?: boolean }) {
+export function Composer({ accounts, conversationId, disabled, disabledWhy, note = null, onSent, onSending, fill, stopRun, onStop, suggested = NO_SUGGESTIONS, onSuggest, mentions = NO_MENTIONS, active = null, onShowActive, stopTask = null, onStopTask, stoppingTask = false, picked, onPicked, onStopped, held = false }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; note?: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void; suggested?: Suggestion[]; onSuggest?: (prompt: string) => void; mentions?: Mention[]; active?: ActiveWork | null; onShowActive?: () => void; stopTask?: Pick<TaskView, "statusLabel"> | null; onStopTask?: () => void; stoppingTask?: boolean; picked: string[]; onPicked: (ids: string[] | ((ids: string[]) => string[])) => void; onStopped?: (conversationId: string | null, created: boolean) => void; held?: boolean }) {
   const toast = useToast();
   const lim = useUploadLimits();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attached[]>([]);
-  const [picked, setPicked] = useState<string[]>([]);
+  const setPicked = onPicked;
   const [busy, setBusy] = useState(false);
+  const waiting = useRef<AbortController | null>(null);
   const [library, setLibrary] = useState(false);
   const key = useRef<SendKey | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -60,7 +67,8 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   const shown = Math.min(hi, Math.max(0, hits.length - 1));
 
   const uploading = files.some((f) => !f.id && !f.problem);
-  const ready = text.trim().length > 0 && !uploading && !busy && !disabled;
+  // held: a quick answer from a card is on its way; one message at a time keeps the replies in order.
+  const ready = text.trim().length > 0 && !uploading && !busy && !held && !disabled;
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -73,6 +81,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
   useEffect(() => {
     if (!fill) return;
     setText(fill.text.slice(0, MAX_TEXT));
+    keepDraft(fill.text.slice(0, MAX_TEXT));
     key.current = null;
     requestAnimationFrame(() => {
       const el = area.current;
@@ -82,9 +91,50 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     });
   }, [fill]);
 
+  // Each chat keeps its own unsent words: opening a chat brings its draft back, typing saves it.
+  const draftFor = useRef(conversationId);
+  // The chat this composer just made for its first message: opening it is the same conversation, not a switch.
+  const adopt = useRef<string | null>(null);
+  useEffect(() => {
+    const was = draftFor.current;
+    draftFor.current = conversationId;
+    if (conversationId && was === null && adopt.current === conversationId) {
+      // Words typed while it was sending, or kept after Stop, stay in the box and move to the new chat's draft.
+      adopt.current = null;
+      try {
+        const left = localStorage.getItem(draftKey(null));
+        localStorage.removeItem(draftKey(null));
+        if (left && left.trim()) localStorage.setItem(draftKey(conversationId), left);
+      } catch {
+        /* storage is blocked: the box still holds the words */
+      }
+      return;
+    }
+    adopt.current = null;
+    try {
+      setText(readDraft(localStorage.getItem(draftKey(conversationId)), MAX_TEXT));
+    } catch {
+      setText("");
+    }
+    // Attachments belong to the chat they were added in; switching chats starts with none.
+    setFiles([]);
+  }, [conversationId]);
+  const keepDraft = (value: string) => {
+    try {
+      const k = draftKey(draftFor.current);
+      if (value.trim()) localStorage.setItem(k, value);
+      else localStorage.removeItem(k);
+    } catch {
+      /* private mode: the draft lasts while the page is open */
+    }
+  };
+
   // Picked accounts that stop being usable (a reconnect, a permission taken away) drop out before the next send.
   useEffect(() => {
-    setPicked((xs) => xs.filter((x) => accounts.some((a) => a.accountId === x && !accountChip(a).disabled)));
+    setPicked((xs) => {
+      const kept = xs.filter((x) => accounts.some((a) => a.accountId === x && !accountChip(a).disabled));
+      return kept.length === xs.length ? xs : kept;
+    });
   }, [accounts]);
 
   // Voice input exists only where the browser has speech recognition; anywhere else there is no button at all.
@@ -105,7 +155,11 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     r.interimResults = false;
     r.onresult = (e) => {
       const said = finalWords(e);
-      if (said) setText((t) => addDictation(t, said, MAX_TEXT));
+      if (said) setText((t) => {
+        const next = addDictation(t, said, MAX_TEXT);
+        keepDraft(next);
+        return next;
+      });
     };
     r.onerror = (e) => {
       const why = speechProblem(e.error);
@@ -141,6 +195,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     if (!range) return;
     const r = pickMention(text, range, m);
     setText(r.text.slice(0, MAX_TEXT));
+    keepDraft(r.text.slice(0, MAX_TEXT));
     setAt(null);
     if (!r.library) return void caretTo(Math.min(r.caret, MAX_TEXT));
     if (files.length >= MAX_FILES) toast(`Up to ${MAX_FILES} files per instruction.`, "info");
@@ -208,39 +263,60 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     setBusy(true);
     setAt(null);
     // A mention goes out as the plain words the agent already reads, so it is the same filter as typing it out.
+    const sent = text;
+    const sentFiles = new Set(files.map((f) => f.key));
     const said = expandMentions(text.trim(), mentions).slice(0, MAX_TEXT);
     const k = (key.current = sendKey(key.current, said, conversationId));
     const from = conversationId;
     const created = !conversationId;
+    const ctl = (waiting.current = new AbortController());
     onSending?.(said);
     try {
       let cid = conversationId;
       if (!cid) {
         if (!k.cid) {
-          const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: said.slice(0, 80) } });
+          const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: chatTitle(said) }, signal: ctl.signal });
           k.cid = unwrap<{ id: string }>(r, "conversation").id;
         }
+        if (shownConv.current === null) adopt.current = k.cid;
         cid = k.cid;
       }
       const r = await agentApi<SendResult>(`/api/agent/conversations/${encodeURIComponent(cid)}/messages`, {
         method: "POST",
         json: { text: said, mediaIds: files.filter((f) => f.id).map((f) => f.id), accountIds: picked, clientKey: k.key },
+        signal: ctl.signal,
       });
       key.current = null;
+      try {
+        // Only the draft that went out is removed; words typed while it was sending stay saved.
+        const kept = localStorage.getItem(draftKey(from));
+        if (kept === null || kept.trim() === sent.trim()) localStorage.removeItem(draftKey(from));
+      } catch {
+        /* nothing was saved */
+      }
       // R1554 review N7: one composer serves every chat. Clear it only if it still shows the chat this was sent from,
       // so a late answer never wipes what was typed since in another chat.
       if (shownConv.current === from) {
-        setText("");
-        setFiles([]);
+        setText((t) => (t === sent ? "" : t));
+        // Only what went out leaves; a file added while it was sending stays for the next message.
+        setFiles((xs) => xs.filter((f) => !sentFiles.has(f.key)));
       }
       onSent(r, cid, created);
     } catch (err) {
-      toast(errText(err), "error");
+      // Stop: the words stay in the box; whatever the server already took shows when the chat is read again.
+      if (ctl.signal.aborted) {
+        // The chat made for it opens next: the same words sent again there reuse this key, so the server keeps one copy.
+        if (k.cid && created) key.current = { ...k, chat: k.cid };
+        onStopped?.(k.cid ?? from, created);
+      }
+      else toast(errText(err), "error");
       onSending?.(null);
     } finally {
+      if (waiting.current === ctl) waiting.current = null;
       setBusy(false);
     }
   };
+  const stopWaiting = () => waiting.current?.abort();
 
   const chosen = accounts.filter((a) => picked.includes(a.accountId));
   const chips = !disabled && onSuggest && !active && !text.trim() && files.length === 0 ? suggested : [];
@@ -249,6 +325,13 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
     <section aria-labelledby="agent-ask" className="glass hairline rounded-[28px] p-2 shadow-[0_18px_40px_-24px_rgb(0_0_0/.45)]">
       <form onSubmit={send}>
         <label id="agent-ask" htmlFor="agent-text" className="sr-only">Message the agent</label>
+
+        {!active && !stopRun && !stopTask && (disabled ? disabledWhy : note) && (
+          <p id="agent-why" className="flex min-w-0 items-center gap-2 px-3 pb-0.5 pt-1.5 text-[12px] text-muted-foreground" data-agent-note>
+            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{disabled ? disabledWhy : note}</span>
+          </p>
+        )}
 
         {(active || stopRun || stopTask) && (
           <div role="group" aria-label="Active task" className="flex min-w-0 items-center gap-2 px-2 pb-1 pt-1 text-[13px]">
@@ -340,15 +423,23 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
             maxLength={MAX_TEXT}
             value={text}
             disabled={disabled}
-            placeholder="Tell the agent what you need"
-            aria-describedby={disabled && disabledWhy ? "agent-why" : undefined}
+            placeholder="Ask Outlly to do something..."
+            aria-describedby={(disabled ? disabledWhy : note) && !active && !stopRun && !stopTask ? "agent-why" : undefined}
             aria-autocomplete="list"
             aria-haspopup="listbox"
             aria-controls={picking ? "agent-mentions" : undefined}
             aria-activedescendant={picking ? `agent-mention-${shown}` : undefined}
             className="block max-h-56 min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
             data-lenis-prevent
-            onChange={(e) => (setText(e.target.value), track(e.target))}
+            onChange={(e) => (setText(e.target.value), keepDraft(e.target.value), track(e.target))}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.files;
+              // Copied text that also carries an image (a web page, a document) pastes as text.
+              if (e.clipboardData?.getData("text/plain")) return;
+              if (!pasted || pasted.length === 0 || disabled || files.length >= MAX_FILES) return;
+              e.preventDefault();
+              pickFiles(pasted);
+            }}
             onSelect={(e) => track(e.currentTarget)}
             onBlur={() => setAt(null)}
             onKeyDown={(e) => {
@@ -394,12 +485,17 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, onSe
           )}
           <AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <button type="submit" disabled={!ready} aria-label={busy ? "Sending" : uploading ? "Uploading" : "Send"} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
-              {busy ? <span aria-hidden className="h-4 w-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" /> : <ArrowUp className="h-5 w-5" aria-hidden />}
-            </button>
+            {busy ? (
+              <button type="button" onClick={stopWaiting} aria-label="Stop waiting for the answer" title="Stop" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-foreground text-background transition-opacity duration-menu [@media(hover:hover)]:hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" data-agent-stop-send>
+                <Square className="h-4 w-4 fill-current" aria-hidden />
+              </button>
+            ) : (
+              <button type="submit" disabled={!ready} aria-label={uploading ? "Uploading" : "Send"} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
+                <ArrowUp className="h-5 w-5" aria-hidden />
+              </button>
+            )}
           </div>
         </div>
-        {disabled && disabledWhy && <p id="agent-why" className="px-3 pb-1 pt-1 text-[12px] text-muted-foreground">{disabledWhy}</p>}
       </form>
       <LibraryPicker open={library} onOpenChange={setLibrary} onPick={fromLibrary} chosen={files.map((f) => f.id).filter(Boolean) as string[]} />
     </section>

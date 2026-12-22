@@ -461,7 +461,7 @@ describe("R1562 the switch, the plan field and the wiring", () => {
     const { APP_ROOTS } = await import("../lib/client/routes");
     expect(APP_ROOTS).toContain("editor");
     expect(src("public/sw.js")).toContain("clipper|editor|profile-review");
-    for (const f of ["components/shell/FeedbackPrompt.tsx", "components/glass/GlassIntro.tsx"]) expect(src(f)).toContain("const BUSY_PATHS = /^\\/(create|clipper|editor)(\\/|$)/;");
+    for (const f of ["components/shell/FeedbackPrompt.tsx", "components/glass/GlassIntro.tsx"]) expect(src(f)).toContain("const BUSY_PATHS = /^\\/(create|clipper|editor|agent)(\\/|$)/;");
     for (const f of ["app/(studio)/editor/page.tsx", "app/(studio)/editor/[id]/page.tsx"]) {
       expect(src(f)).toContain("await editorOpenFor(user.id))) notFound();");
       expect(src(f)).toContain("exportMaxP(e.planSlug, e.editorExportP)");

@@ -571,17 +571,20 @@ describe("R1566 the page, in the source", () => {
   const count = (s: string, needle: string) => s.split(needle).length - 1;
 
   test("the workspace uses the wide frame; the conversation keeps a readable width in the middle of it", () => {
-    expect(count(view, 'className="page-frame frame-wide pb-20"')).toBe(2);
-    expect(view).not.toContain('"page-frame pb-20"');
+    // R1572: the wide frame, at the height of the screen; messages and composer share one reading width.
+    expect(count(view, 'className="page-frame frame-wide pb-6"')).toBe(2);
+    expect(view).toContain('className="page-frame frame-wide flex h-[calc(100dvh-9rem)] min-h-[360px] flex-col overflow-hidden');
     expect(read("app/globals.css")).toContain(".page-frame.frame-wide {");
-    expect(view).toContain('const CHAT_COL = "mx-auto flex w-full min-w-0 max-w-[76rem] flex-1 flex-col";');
-    expect(view).toContain("<div className={CHAT_COL}>");
+    expect(view).toContain('const READ_COL = "mx-auto w-full min-w-0 max-w-[50rem] px-3 sm:px-5";');
+    expect(view).toContain('<div ref={content} className={cn(READ_COL, "flex min-h-full flex-col")}>');
   });
 
   test("the right panel follows the work, a tap on its button wins, and the choice is saved", () => {
-    expect(view).toContain("side: sideOpen(prefs.side, workActive({ run: live ?? home.activeRun, tasks: conv?.tasks, pending: home.approvals.pending }), hand)");
-    expect(view).toContain('aria-label="Hide the side panel" aria-expanded="true" onClick={() => toggleSidePanel(true)}');
-    expect(view).toContain('aria-expanded="false" onClick={() => toggleSidePanel(false)}');
+    // R1572: the same rule plus a pin; the header's toggle and the panel's close are the hand that wins.
+    expect(view).toContain("const busyNow = workActive({ run: live ?? home.activeRun, tasks: conv?.tasks, pending: home.approvals.pending });");
+    expect(view).toContain("const sideShown = activityOpen(prefs, busyNow, hand);");
+    expect(view).toContain("const t = toggleSide(sideShown);");
+    expect(view).toContain('aria-label="Close activity" onClick={() => (toggleActivity(), ');
     expect(view).toContain("localStorage.setItem(PANELS_KEY");
     expect(view).toContain("const layout = layoutOf(wide, phone);");
     expect(view).toContain('role="group" aria-label="Working on now"');
@@ -592,7 +595,8 @@ describe("R1566 the page, in the source", () => {
     expect(view).toContain("const offered = suggestions(ctx, home.accounts, access);");
     expect(view).toContain("welcomeActions(quickActions(home.accounts), ctx?.tools)");
     expect(view).toContain("mentionOptions({ accounts: home.accounts, batches: ctx?.batches, counts: ctx?.counts })");
-    expect(view).toContain("suggested={offered} onSuggest={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}");
+    expect(view).toContain("suggested={inChat ? offered : []}");
+    expect(view).toContain("onSuggest={fillWith}");
     expect(composer).toContain("onClick={() => onSuggest?.(c.prompt)}");
     expect(composer).toContain('<ul aria-label="Suggested actions"');
   });
@@ -617,9 +621,10 @@ describe("R1566 the page, in the source", () => {
   });
 
   test("cards in the chat: no card for a plain answer, folded on a phone, an approval in a sheet", () => {
-    expect(thread).toContain("{rid && run?.id === rid && hasPlan(run) ? (");
-    expect(thread).toContain(") : rid && item && run?.id !== rid && hasPlan(item) ? (");
-    expect(thread).toContain('<ExecCard shape={runShape(layout, run.status)} summary={runSummary(run)} title="Plan">');
+    // R1572: a card only for a real plan; a question with no steps is a message with quick answers.
+    expect(thread).toContain("{current && showRunCard(current) ? (");
+    expect(thread).toContain(") : rid && item && run?.id !== rid && showRunCard(item) ? (");
+    expect(thread).toContain('<ExecCard shape={runShape(layout, current.status)} summary={runSummary(current)} title="Plan">');
     expect(thread).toContain('<ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">');
     expect(thread).toContain("const shape = task ? taskShape(layout, cardKind(task)) : null;");
     expect(view).toContain("layout={layout}");

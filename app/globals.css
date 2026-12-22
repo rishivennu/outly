@@ -2167,6 +2167,8 @@ html:not(.dark) body:has(.sky-host)::before {
     radial-gradient(40% 40% at 100% 0%, hsl(228 100% 70% / .05), transparent 70%);
 }
 @media (prefers-contrast: more), (forced-colors: active), print { body::before { display: none; } }
+/* R1572: the Agent workspace is a working surface: the ambient light is kept faint behind it. */
+body:has([data-agent-workspace])::before { opacity: .35; }
 /* 1107: on phones the page's top edge meets the status bar, which is one flat colour (meta theme-color, the exact
    --background). The top corner glows fade in below it, so the bar, the safe area and the top bar read as one
    surface edge to edge. 1108: public pages too (their sky glow reached the top edge, so the strip met a tinted band). */

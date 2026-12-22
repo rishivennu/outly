@@ -31,7 +31,7 @@ describe("R1475 FeedbackPrompt", () => {
   });
   test("waits for the page, skips Create and Clipper, onboarding and other dialogs", () => {
     expect(card).toMatch(/FIRST_WAIT = 1[5-9]_000/);
-    expect(card).toContain("/^\\/(create|clipper|editor)(\\/|$)/"); // R1562: the Editor is focused work too
+    expect(card).toContain("/^\\/(create|clipper|editor|agent)(\\/|$)/"); // R1562: the Editor is focused work too
     expect(card).toContain("dataset.onboarding");
     expect(card).toContain('[role="dialog"]');
     expect(card).toContain("outly:tour");

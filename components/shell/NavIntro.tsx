@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePathname } from "next/navigation";
 import { Sparkles, X } from "lucide-react";
 import { track } from "@/lib/analytics/track";
 import { raise, useClearSpot } from "@/lib/client/clear-spot";
@@ -43,7 +44,9 @@ function markSeen() {
 export function NavIntro() {
   const { intro, style, canSwitch, set, introDone, busy } = useNavStyle();
   const toast = useToast();
-  const eligible = intro && canSwitch && style === "sidebar";
+  // R1572: the Agent workspace keeps its composer clear; the card waits for any other page.
+  const onAgent = /^\/agent(\/|$)/.test(usePathname() ?? "");
+  const eligible = intro && canSwitch && style === "sidebar" && !onAgent;
   const [open, setOpen] = useState(false);
   const decided = useRef(false);
   const card = useRef<HTMLDivElement>(null);

@@ -258,19 +258,21 @@ describe("R1554 the page keeps its promises", () => {
   const run = src(`${DIR}/RunCard.tsx`);
 
   test("three panels from 1280px, sheets below, collapse remembered", () => {
-    expect(view).toContain("panelCols(panels.history, panels.side)");
+    // R1572: columns only from 1280px, toggled from the header; nothing is left behind when one is hidden.
+    expect(view).toContain("{wide && prefs.history && (");
+    expect(view).toContain("{wide && sideShown && (");
     expect(view).toContain('const WIDE = "(min-width: 1280px)"');
     expect(view).toContain('<Sheet open={drawer === "history"}');
     expect(view).toContain('<Sheet open={drawer === "side"}');
     expect(view).toContain("localStorage.setItem(PANELS_KEY");
-    expect(view.match(/<aside className=\{ASIDE\}/g)?.length).toBe(2);
-    expect(header).toContain('className="xl:hidden" onClick={onHistory}');
+    expect(view.match(/<aside id="agent-(history|activity)"/g)?.length).toBe(2);
+    expect(header).toContain("onClick={history.onToggle} data-agent-history-toggle");
   });
   test("the welcome: Pip, the two lines, cards that only fill the composer", () => {
     expect(thread).toContain('import { Pip } from "@/components/brand/Pip"');
-    expect(thread).toContain("What are we working on today?");
-    expect(thread).toContain("Create, publish, engage and grow. Just tell me what you need.");
-    expect(view).toContain("onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}");
+    expect(thread).toContain("What would you like to get done?");
+    expect(view).toContain("<Welcome cards={cards} disabled={!!block} onPick={fillWith} />");
+    expect(view).toContain("const fillWith = (text: string) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }));");
     expect(view).toContain("quickActions(home.accounts)");
     // Filling never sends: the fill effect sets the text and the caret, nothing else.
     const fillFx = composer.slice(composer.indexOf("if (!fill) return;"), composer.indexOf("}, [fill]);"));
@@ -278,13 +280,16 @@ describe("R1554 the page keeps its promises", () => {
     expect(fillFx).not.toContain("send(");
   });
   test("the composer: sticky over the tab bar and the safe area, Enter rule, one clientKey per send", () => {
-    expect(view).toContain('sticky bottom-[var(--sa-float)] z-20 [html[data-app]_&]:bottom-[calc(var(--sa-b)+12px)] lg:bottom-4');
+    // R1572: the composer sits in the workspace's flow under the messages, which fit the screen above the tab bar.
+    expect(view).toContain('<div className={cn(READ_COL, "shrink-0 pb-3 pt-2")} data-agent-composer-slot>');
+    expect(view).toContain('getComputedStyle(main).paddingBottom');
     expect(composer).toContain("window.matchMedia(\"(pointer: coarse)\").matches");
     expect(composer).toContain("const k = (key.current = sendKey(key.current, said, conversationId));");
     expect(composer).toContain("clientKey: k.key");
     expect(composer).toContain("aria-label={`Remove ${f.name}`}");
     expect(composer).toContain('aria-label="Pick from your Media Library"');
     expect(composer).toContain("<AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />");
+    expect(composer).toContain("const setPicked = onPicked;");
     expect(composer).toContain("accountChip(a).disabled");
   });
   test("Stop cancels through the run's own endpoint and confirms first", () => {
@@ -318,7 +323,7 @@ describe("R1554 the page keeps its promises", () => {
   });
   test("run cards sit under their turn; other runs are one status line", () => {
     expect(thread).toContain("const anchors = runAnchors(messages);");
-    expect(thread).toContain("<RunCard run={run} canDecide={canDecide} onRun={onRun} now={now} accounts={accounts} />");
+    expect(thread).toContain("<RunCard run={current} canDecide={canDecide} onRun={onRun} now={now} accounts={accounts} />");
     expect(thread).toContain("<RunLine r={item} onOpen={() => onOpenRun(rid)} />");
     expect(run).toContain("asksForAccounts(run.question)");
     expect(run).toContain('json: { kind: "frames", frames, duration }');
@@ -331,7 +336,9 @@ describe("R1554 the page keeps its promises", () => {
   });
   test("one notice and a Review accounts sheet; the accounts page link only for the owner", () => {
     const ra = src(`${DIR}/ReviewAccounts.tsx`);
-    expect(ra).toContain("Some accounts require permission.");
+    // R1572: no banner over the chat; a compact indicator in the header opens the same sheet.
+    expect(ra).not.toContain("Some accounts require permission.");
+    expect(ra).toContain("export function PermissionIndicator(");
     expect(ra).toContain("Review accounts");
     expect(view).toContain('owner={access.role === "owner"}');
   });

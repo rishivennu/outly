@@ -138,7 +138,7 @@ describe("R1501 wiring", () => {
     expect(c).toContain("const dockFirst = useRef(nav.intro && nav.canSwitch && nav.style === \"sidebar\");");
     for (const s of ['[role="dialog"]', '[aria-labelledby="cc-title"]', '[aria-label="Meet your new Outlly dock"]', '[aria-label="Install Outlly"]', '[aria-labelledby="fb-title"]']) expect(c).toContain(s);
     expect(c).toContain('window.addEventListener("outly:tour", onTour);');
-    expect(c).toContain("const BUSY_PATHS = /^\\/(create|clipper|editor)(\\/|$)/;"); // R1562 added the Editor
+    expect(c).toContain("const BUSY_PATHS = /^\\/(create|clipper|editor|agent)(\\/|$)/;"); // R1562 added the Editor
     expect(c).toContain('Try Liquid Glass');
     expect(c).toContain('Maybe Later');
     expect(c).toContain('await set("glass", "intro");');

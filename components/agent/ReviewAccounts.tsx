@@ -8,22 +8,26 @@ import type { AccountCapsView } from "@/lib/agent/views";
 import { SMALL_BTN, PracticeTag } from "./bits";
 import { accountGaps, CAP_LABEL, needsPermission, platformName } from "./agent-core";
 import { accountName } from "./AccountPicker";
+import { HEAD_BTN } from "./AgentHeader";
 
 /**
- * R1554: one quiet notice instead of a hint per chip, and a panel that lists every account with what the agent can
- * do there and what each one still lacks, with the reason the capability check gave.
+ * R1554: a panel that lists every account with what the agent can do there and what each one still lacks, with the
+ * reason the capability check gave.
+ * R1572: no banner over the chat. A small shield in the header says how many accounts lack something and opens the
+ * same panel; a change that really needs a missing permission says so on its own card.
  */
-export function ReviewAccounts({ accounts, owner }: { accounts: AccountCapsView[]; owner: boolean }) {
+export function PermissionIndicator({ accounts, owner }: { accounts: AccountCapsView[]; owner: boolean }) {
   const [open, setOpen] = useState(false);
   if (!needsPermission(accounts)) return null;
   const gaps = new Map(accountGaps(accounts).map((g) => [g.accountId, g.missing]));
+  const n = gaps.size;
+  const label = n === 1 ? "1 account needs permission. Review accounts" : `${n} accounts need permission. Review accounts`;
   return (
     <>
-      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[20px] bg-warning/10 px-3 py-2 text-[13px] hairline">
-        <ShieldAlert className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden />
-        <span className="min-w-0 flex-1 font-medium">Some accounts require permission.</span>
-        <button type="button" className={SMALL_BTN} onClick={() => setOpen(true)}>Review accounts</button>
-      </div>
+      <button type="button" className={HEAD_BTN} aria-label={label} title={n === 1 ? "1 account needs permission" : `${n} accounts need permission`} onClick={() => setOpen(true)} data-agent-permission>
+        <ShieldAlert className="h-5 w-5 text-warning-ink" aria-hidden />
+        <span aria-hidden className="absolute -right-0.5 -top-0.5 grid min-w-[18px] place-items-center rounded-full bg-secondary px-1 text-[11px] font-semibold tabular-nums text-foreground hairline">{n}</span>
+      </button>
       <Sheet open={open} onOpenChange={setOpen} title="Review accounts" description="What the agent can do on each account, and what it still needs.">
         <ul className="grid grid-cols-1 gap-3 pt-2">
           {accounts.map((a) => {

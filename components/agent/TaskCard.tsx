@@ -10,10 +10,11 @@ import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { announcePostsChanged } from "@/lib/client/posts-changed";
 import { PLATFORMS, type Platform } from "@/lib/domain";
-import type { ChangeLine, OperationView, PostLine, TaskView } from "@/lib/agent/views";
+import type { AccountCapsView, ChangeLine, OperationView, PostLine, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT } from "./agent-core";
+import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
 import { approveMiss, approveView, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, countRows, excerpt, fieldLabel, isTaskLive, isTimeField, missFor, missMoved, noteParts, numbersLabel, isLocked, LOCKED_TEXT, PREVIEW_TABS, progressOf, reapproveText, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, taskTone, undoLabel, type ApproveMiss, type ChangeTab } from "./task-card-core";
 
 type Answer = { task: TaskView };
@@ -39,7 +40,7 @@ function usePageVisible() {
  * R1569: a change with no stored operation (an Editor change, an auto-reply switched off) waits here for the same
  * Approve or Cancel, and the card then says what happened in the task's own words.
  */
-export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: { task: TaskView; disabled: boolean; canDecide: boolean; onTask: (t: TaskView) => void; onSay: (text: string) => void; onScope: () => void }) {
+export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, picked = [], accounts = [] }: { task: TaskView; disabled: boolean; canDecide: boolean; onTask: (t: TaskView) => void; onSay: (text: string) => void; onScope: () => void; picked?: AccountCapsView[]; accounts?: AccountCapsView[] }) {
   const toast = useToast();
   const visible = usePageVisible();
   const [busy, setBusy] = useState<string | null>(null);
@@ -216,6 +217,10 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
   const bar = progressOf(op.counts);
   const postsWord = op.counts.pending === 1 ? "1 post" : `${op.counts.pending} posts`;
   const changesId = `agent-task-changes-${task.id}`;
+  // R1572: a change that reaches accounts outside the ones picked in the composer says so before the yes.
+  const outside = preview ? outsideScope(op, picked, accounts) : [];
+  const phases = kind === "progress" ? phasesOf(task) : [];
+  const done = kind === "result" ? resultLine(op) : null;
 
   return (
     <section className={CARD} aria-labelledby={titleId}>
@@ -224,6 +229,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
       </SectionTitle>
       <p className="text-sm font-medium [overflow-wrap:anywhere]">{op.what}</p>
       <p className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{op.scope}</p>
+      {done && <p className="mt-2 text-[15px] font-semibold" data-agent-result-line>{done}</p>}
 
       {(kind === "progress" || kind === "paused") && (
         <div className="mt-4" aria-live="polite">
@@ -234,9 +240,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
               </div>
               <p className="mt-2 text-[13px] tabular-nums text-muted-foreground">{bar.done} of {bar.total} changes done{task.status === "verifying" ? ", checking each one" : ""}</p>
             </>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">Getting started…</p>
-          )}
+          ) : null}
+          {phases.length > 0 && <Phases phases={phases} />}
           {kind === "paused" && <p className="mt-2 text-[13px]">This change is waiting because the agent is paused or off. Turn the agent back on, then continue. Posts already changed stay changed.</p>}
           {live && misses >= TASK_MAX_MISSES && (
             <p className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-destructive" role="alert">
@@ -278,6 +283,12 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
             </p>
           )}
         </div>
+      )}
+
+      {outside.length > 0 && (
+        <p role="note" className="mt-3 rounded-2xl bg-warning/10 px-3 py-2 text-[13px] text-warning-ink [overflow-wrap:anywhere]" data-agent-outside-scope>
+          This also changes {outside.join(", ")}, outside the {picked.length === 1 ? "account" : "accounts"} you picked ({picked.map(scopeName).join(", ")}). Change the scope if that is not what you meant.
+        </p>
       )}
 
       {op.truncated && <p className="mt-3 text-[13px] text-warning-ink">More posts matched than one change can take. The rest are left out; run it again for them once this one is done.</p>}
@@ -432,6 +443,23 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
 }
 
 /** Why the last Approve didn't go through, or that the preview moved on since, right under the button. */
+const PHASE_DOT: Record<Phase["state"], string> = { done: "bg-success", active: "bg-accent motion-safe:animate-pulse", waiting: "bg-muted-foreground/40", failed: "bg-destructive" };
+
+/** The steps of a change as the server reports them: found, checked, written (its own done count), verified. */
+function Phases({ phases }: { phases: Phase[] }) {
+  return (
+    <ol className="mt-3 grid grid-cols-1 gap-1.5 text-[13px]" aria-label="Progress" data-agent-phases>
+      {phases.map((s) => (
+        <li key={s.key} className={cn("flex min-w-0 items-center gap-2", s.state === "waiting" && "text-muted-foreground")} aria-current={s.state === "active" ? "step" : undefined}>
+          <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", PHASE_DOT[s.state])} />
+          <span className="min-w-0 tabular-nums [overflow-wrap:anywhere]">{s.label}</span>
+          <span className="sr-only">{s.state === "done" ? ", done" : s.state === "active" ? ", in progress" : s.state === "failed" ? ", failed" : ", next"}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function MissLine({ id, miss, moved }: { id: string; miss: ApproveMiss | null; moved: boolean }) {
   if (moved) return <p id={id} role="status" className="mt-3 text-[13px] font-medium text-warning-ink">{CHANGED_TEXT}</p>;
   if (!miss || miss.kind === "confirm") return null;

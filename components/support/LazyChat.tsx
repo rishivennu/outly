@@ -1,6 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { whenSettled } from "@/lib/client/when-idle";
 import { afterWelcome } from "@/lib/pwa-welcome";
 
@@ -12,12 +13,16 @@ const ChatWidget = dynamic(() => import("./ChatWidget").then((m) => m.ChatWidget
  *
  * R1556: its chunk takes about a second to run on a slow phone, so it now waits until the welcome has gone, the
  * page has fully loaded, PIP_SETTLE_MS more and an idle moment. Asking for Pip (outly:chat-open) still loads it at once.
+ *
+ * R1572: not on the Agent workspace (/agent), whose own chat and composer sit where the bubble would.
  */
+export const PIP_HIDDEN_ON = (path: string | null) => path === "/agent";
 export const PIP_SETTLE_MS = 3_000;
 
 export function LazyChat() {
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState<{ q?: string } | null>(null);
+  const hidden = PIP_HIDDEN_ON(usePathname());
   useEffect(() => {
     const go = () => setReady(true);
     const open = (e: Event) => {
@@ -34,5 +39,5 @@ export function LazyChat() {
       stop();
     };
   }, []);
-  return ready ? <ChatWidget pending={pending} /> : null;
+  return ready && !hidden ? <ChatWidget pending={pending} /> : null;
 }

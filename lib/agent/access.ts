@@ -71,10 +71,13 @@ export async function agentAccess(ownerId: string, role: WorkspaceRole): Promise
 /**
  * Throws the HttpError for the first gate that is shut. `newRun` (default) also checks this month's task count;
  * decisions on runs that already exist pass that one.
+ * R1572 `talk`: a turn that only reads, asks or stores a preview for a later yes. Pausing the agent (the emergency
+ * stop) or switching it off holds what it DOES, not the conversation, so those two pass; every other gate holds.
  */
-export async function assertAgentAccess(ownerId: string, _role: WorkspaceRole, opts: { newRun?: boolean } = {}): Promise<void> {
+export async function assertAgentAccess(ownerId: string, _role: WorkspaceRole, opts: { newRun?: boolean; talk?: boolean } = {}): Promise<void> {
   const g = await gate(ownerId);
   let code: AccessCode = g.code;
+  if (opts.talk && (code === "stopped" || code === "disabled")) return;
   if (code === "ok" && opts.newRun !== false && (await countRuns(ownerId)) >= g.limits.runsLimit) code = "runs_used_up";
   if (code === "ok") return;
   const [status, err] = STATUS[code];

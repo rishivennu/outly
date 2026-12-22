@@ -11,7 +11,7 @@ const TABS: { id: SideTab; label: string }[] = [
   { id: "inbox", label: "Inbox" },
   { id: "usage", label: "Usage" },
 ];
-const TAB = "relative inline-flex min-h-[36px] touch:min-h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2 text-[13px] font-medium transition-colors duration-menu focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+const TAB = "relative inline-flex min-h-[36px] touch:min-h-11 min-w-0 flex-auto items-center justify-center gap-1 rounded-full px-2 text-[13px] font-medium transition-colors duration-menu focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /** R1554: the right panel. Each tab reads the real lists and says plainly when one is empty. */
 export function SidePanel({ home, tab, onTab, homeTick, now, onRefresh }: { home: AgentHomeView; tab: SideTab; onTab: (t: SideTab) => void; homeTick: number; now: number; onRefresh: () => void }) {
