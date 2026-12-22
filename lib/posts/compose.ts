@@ -16,6 +16,7 @@ import { DRAFT_CONFLICT_MESSAGE, draftConflict, serverDraft, StaleDraftError } f
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { attachClipToPost } from "../clipper/publish";
 import { assertPostSchedulable, assertPostSendable } from "./guard-server";
+import { assertReady, assertRevision } from "./readiness-server";
 import { releaseXPost } from "../billing/entitlements";
 import { releasePostSlot } from "./delete";
 import { noticeScheduleChange } from "../notify-events";
@@ -208,6 +209,12 @@ export async function setTargetOptions(user: SessionUser, postId: string, sent: 
 /** Send now or book a time. The plan's post slot is taken inside launchPost, before the atomic claim (see holdPostSlot). */
 export async function schedulePost(user: SessionUser, postId: string, raw: unknown, simulate: SimulationMode) {
   const body = launchSchema.parse(raw);
+  // R1571: a launch from the app's fix flow names the version it checked. It goes only on that version, and only when
+  // the full readiness check (accounts, tokens, permissions, words, media, time) still finds nothing in the way. When
+  // the app couldn't reach that check first it asks for it here instead (check), so Publish never skips it.
+  // Every launch, named or not, still gets launchPost's own approval, platform and connection checks.
+  if (body.revision) await assertRevision(user.id, postId, body.revision);
+  if (body.revision || body.check) await assertReady(user.id, postId, body.mode, body.mode === "schedule" && body.scheduledAt && !body.queue ? new Date(body.scheduledAt) : null);
   // R1431: a queued booking picks (or re-picks) its slot on the server, so two at once never share one.
   if (body.mode === "schedule" && body.queue) {
     const queue = await bookNextSlot(user, postId, { prefer: body.scheduledAt ? new Date(body.scheduledAt) : null, simulate });

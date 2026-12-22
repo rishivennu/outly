@@ -31,7 +31,7 @@ import { UploadCard, UploadFileCard, UploadTips, uniqueFiles } from "./UploadCar
 import { cardLayout, zoneMode } from "./step1/upload-view";
 import { SavedDrafts } from "./SavedDrafts";
 import { createFont } from "./font";
-import { LaunchPanel, ScheduledView, scheduleCheckLine, type ScheduleCheck } from "./LaunchPanel";
+import { LaunchPanel, SCHEDULE_CHECKING, ScheduledView, scheduleCheckLine, type ScheduleCheck } from "./LaunchPanel";
 import { pickedFromQueue, queueMovedLine } from "@/components/shared/NextSlotButton";
 import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformDeck } from "./PlatformDeck";
@@ -46,7 +46,7 @@ import { PendingBurnNotice } from "./captions/PendingBurnNotice";
 import { DraftForecast } from "./DraftForecast";
 import { readFrames, readVideo } from "./frame";
 import { primeGroove } from "./Groove";
-import { ActionBar, barState, BURN_SEND, PreviewSheet, type BarId } from "./ActionBar";
+import { ActionBar, barState, BURN_SEND, OFFLINE_SEND, PreviewSheet, type BarId, type SmartBar } from "./ActionBar";
 import { legacyDraftCount, newDeviceId, openDrafts, type DeviceTarget } from "@/lib/client/device-drafts";
 import { compactOptions, hasOptions } from "@/lib/target-options";
 import { useDraftSync, type ServerDraft } from "@/lib/client/draft-sync";
@@ -67,6 +67,13 @@ import { acceptsOnOpen, editorEmpty, prefillToDraft, type PrefillDraft } from "@
 import type { ClipPrefill } from "@/lib/clipper/publish-core";
 import { ADAPT_MAX, copyKey, firstSentence, isLongForm, LONG_FORM_SEC, timedTranscript, type AdaptTone } from "@/lib/ai/adapt-core";
 import { T } from "@/lib/motion/tokens";
+import { CreateResolver, type DraftEdits } from "./CreateResolver";
+import { barView, createIssues, freshServerIssues, issuesFor, serverIssues, serverStamp, stepCounts, withServerIssues, type ServerIssue, type ServerStamp } from "./create-validation";
+import { mergeIssues, type Issue } from "@/lib/client/validation-core";
+import { ValidationStateProvider } from "@/components/shared/validation/ValidationState";
+import { ReturnToApprovalAction } from "@/components/shared/validation/SmartErrorResolutionModal";
+import type { CaptionFixAsk } from "@/components/shared/validation/InlineCaptionEditor";
+import { connectOutcome, stashResolve, takeResolve } from "@/lib/client/resolve-stash";
 
 interface Props {
   accounts: AccountView[];
@@ -1288,6 +1295,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     }
   };
 
+  /** What Pip writes from: one source for the page's asks and the fix popup's (R1571), so both read the same words. */
+  const pipSource = () => captionSource({ edited: editedOriginal, submittedStory, story });
+
   /** R1198: one of Pip's asks for one place. The answer is always a suggestion to accept or skip, never written in. */
   const askPip = async (pl: Platform, ask: PipAsk) => {
     if (askingRef.current) return;
@@ -1295,7 +1305,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     if (adaptAbort.current || rewriting === pl) return toast(`Pip is still writing ${PLATFORM_META[pl].name}. Try again in a moment.`, "info");
     const d = draftsRef.current[pl];
     // On Your Story the box is the source as it stands now, typed-but-not-regenerated words included.
-    const source = ((step === "story" ? story.trim() : "") || captionSource({ edited: editedOriginal, submittedStory, story }) || "").trim();
+    const source = ((step === "story" ? story.trim() : "") || pipSource() || "").trim();
     const base = source.length >= 3 ? source : (d.caption || d.description || d.title).trim();
     if (base.length < 3) return toast("Write a sentence or two first, then Pip can help.", "info");
     const h = hook && hook.trim().length >= 3 ? hook.trim() : firstSentence(base, 160);
@@ -1494,11 +1504,13 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media, save, upload.kind]);
 
-  const connect = async (p: Platform) => {
+  /** R1571: `before` runs once the draft is saved, just before leaving (the fix popup keeps its note for the way back). */
+  const connect = async (p: Platform, before?: (id: string | null) => void) => {
     if (!navigator.onLine) return toast("You're offline. Connect it when you're back online.", "info");
     // Leaving the page kills an upload in flight, so let it land and save first.
     if (!media && upload.kind === "uploading") toast("Finishing your upload first, then we'll connect.", "info");
     const id = await save({ force: !!(media || mediaReady.current) });
+    before?.(id);
     // R1408: no "connected" in the way back. The callback adds it once the account is saved; sent twice it was
     // read as a list and the place just connected came back switched off.
     window.location.href = `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}` : "/create")}`;
@@ -1571,8 +1583,158 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     </>
   );
 
+  /* ================= R1571: one set of checks, fixed in place ================= */
+  /* Every check the page knows, in one list: each place's words and approval, each account picked, the time, and the
+     server's last answer wherever nothing it was about has changed since. The step row, the bar, the counts and the
+     fix popup all read this list (ValidationStateProvider), so no two parts of the page can disagree. */
+  const mediaKey = media?.id ?? "";
+  const [server, setServer] = useState<{ issues: Issue[]; stamp: ServerStamp; revision: string; at: number } | null>(null);
+  const [serverChecking, setServerChecking] = useState(false);
+  const checkSeq = useRef(0);
+  const [launchLocked, setLaunchLocked] = useState<{ message: string; feature?: string } | null>(null);
+  const writing = [...adaptWriting, ...(rewriting ? [rewriting] : [])];
+  const scheduleChecking = scheduleIssue === SCHEDULE_CHECKING;
+  const checkWith = (d: Record<Platform, Draft>): Issue[] =>
+    createIssues({
+      drafts: d,
+      dests: d === drafts ? dests : destinations(d, picks, meta, proposed, live),
+      media: meta,
+      proposed,
+      writing,
+      mode,
+      scheduleIssue: scheduleChecking ? null : scheduleIssue,
+      scheduleChecking,
+      server: server ? freshServerIssues(server.issues, server.stamp, serverStamp(d, mode, when, mediaKey)) : [],
+      postId,
+    });
+  const issues = checkWith(drafts);
+  const toFix = (list: readonly Issue[]) => list.filter((i) => i.severity === "blocking" || i.severity === "approval");
+
+  type FixOutcome = { platform: string; result: "connected" | "failed" | "unknown" };
+  const [fix, setFix] = useState<{ open: boolean; opened: Issue[]; focusId: string | null; restore: DraftEdits | null; outcome: FixOutcome | null }>({ open: false, opened: [], focusId: null, restore: null, outcome: null });
+  /** Opens the fix popup on what stands in the way (or on one issue). False when there is nothing to fix. */
+  const openFix = (list: readonly Issue[] = issues, focusId?: string | null, extra?: { restore?: DraftEdits | null; outcome?: FixOutcome | null; force?: boolean }) => {
+    const open = toFix(list);
+    if (!open.length && !extra?.force) return false;
+    setFix({ open: true, opened: open, focusId: focusId ?? open[0]?.id ?? null, restore: extra?.restore ?? null, outcome: extra?.outcome ?? null });
+    return true;
+  };
+  const closeFix = () => setFix((f) => ({ ...f, open: false, restore: null }));
+
+  /** The authoritative check (GET /api/posts/[id]/validate) of the post as saved. Null when it can't be reached. */
+  type Readiness = { ok: boolean; issues: ServerIssue[]; warnings: ServerIssue[]; revision: string };
+  const serverCheck = async (how: "now" | "schedule" = mode, id: string | null = postIdRef.current ?? postId): Promise<Readiness | null> => {
+    if (!id || !navigator.onLine) return null;
+    const seq = ++checkSeq.current;
+    setServerChecking(true);
+    const stamp = serverStamp(draftsRef.current, how, when, mediaKey);
+    try {
+      const at = how === "schedule" ? `&at=${encodeURIComponent(when.toISOString())}` : "";
+      const r = await api<Readiness>(`/api/posts/${encodeURIComponent(id)}/validate?mode=${how}${at}`);
+      // An older answer that lands after a newer question never overwrites it.
+      if (seq === checkSeq.current) setServer({ issues: serverIssues([...r.issues, ...r.warnings], id), stamp, revision: r.revision, at: Date.now() });
+      return r;
+    } catch {
+      return null; // the launch then asks the server to run the same check in that request (check: true)
+    } finally {
+      if (seq === checkSeq.current) setServerChecking(false);
+    }
+  };
+  /** "Check again" in the popup: save what the page holds, then ask the server about exactly that. */
+  const recheck = async () => {
+    const id = await save({ force: true });
+    await serverCheck(mode, id);
+  };
+  /** Opens the fixes and, behind them, asks the server too: anything only it can see joins the list as it answers. */
+  const resolve = (list: readonly Issue[] = issues, focusId?: string | null) => {
+    if (openFix(list, focusId) && postId && online) void serverCheck(mode);
+  };
+
+  /** Pip's help inside the popup: the words come back as an offer the creator takes or leaves, never written in. */
+  const askFix = async (pl: Platform, ask: CaptionFixAsk, d: Draft): Promise<Partial<Draft> | null> => {
+    if (!navigator.onLine) throw new Error("You're offline. Pip can help as soon as you reconnect.");
+    const source = (pipSource() || "").trim();
+    const base = source.length >= 3 ? source : (d.caption || d.description || d.title).trim();
+    if (base.length < 3) throw new Error("Write a sentence or two first, then Pip can help.");
+    const h = hook && hook.trim().length >= 3 ? hook.trim() : firstSentence(base, 160);
+    const pipAsk: PipAsk = ask === "write" ? "adapt" : ask === "rewrite" ? "rephrase" : ask;
+    const r = await api<{ items: PlatformCopy[] }>("/api/ai/platform", {
+      method: "POST",
+      json: { story: base.slice(0, 4000), hook: (h.length >= 3 ? h : base).slice(0, 500), platforms: [pl], ask: pipAsk, current: { title: d.title.slice(0, 400), caption: d.caption.slice(0, 6000), description: d.description.slice(0, 6000), hashtags: d.hashtags.slice(0, 1200) } },
+    });
+    const item = r.items?.[0];
+    return item ? (askProposal(d, item, ASK_KEYS[pipAsk], "")?.patch ?? null) : null;
+  };
+
+  /** Save fixes: each place's words as fixed (approved where they check out), through the page's own draft edits. */
+  const commitFixes = (patches: DraftEdits) => {
+    for (const pl of Object.keys(patches) as Platform[]) if (patches[pl] && Object.keys(patches[pl]!).length) onDraft(pl, patches[pl]!);
+  };
+
+  /** A fix that needs its own step: go there (open, scrolled to, said what to do), with a way back to the approval. */
+  const [fixReturn, setFixReturn] = useState(false);
+  const [reopenFix, setReopenFix] = useState(false);
+  const fixElsewhere = (i: Issue) => {
+    closeFix();
+    setFixReturn(true);
+    if (i.area === "media") return goTo("video", () => toast("Use Replace under your video to upload another one. Your words stay.", "info"));
+    if (i.area === "destinations" && !i.platform) return goTo("everywhere", () => window.setTimeout(pickOthers, 350));
+    if (i.platform && i.platform in PLATFORM_META) return fixOnDeck(i.platform as Platform);
+    goTo("everywhere");
+  };
+  const backToApproval = () => {
+    setFixReturn(false);
+    setReopenFix(true);
+    goTo("launch");
+  };
+  useEffect(() => {
+    if (step !== "launch") return;
+    setFixReturn(false);
+    if (!reopenFix) return;
+    setReopenFix(false);
+    // Back on the approval: anything still open opens again; with nothing left the button is simply lime.
+    openFix();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, reopenFix]);
+
+  /** Reconnecting from the popup leaves for the platform's sign-in: a small note brings the popup back as it was. */
+  const reconnectFromFix = (p: Platform, edits: DraftEdits) =>
+    void connect(p, (id) => {
+      if (id) stashResolve({ scope: `create:${id}`, at: step, platform: p, data: { edits: JSON.stringify(edits), opened: JSON.stringify(fix.opened), mode, when: when.toISOString() } });
+    });
+  // Back from that sign-in (or from closing its window): the popup opens again with its edits, the account is checked
+  // on the server as it is now, and only a real connection counts. Closing the window never does.
+  useEffect(() => {
+    if (!initialPost) return;
+    const note = takeResolve(`create:${initialPost.id}`);
+    if (!note) return;
+    const d = note.data ?? {};
+    const parse = <T,>(v: unknown, or: T): T => {
+      try {
+        return typeof v === "string" ? (JSON.parse(v) as T) : or;
+      } catch {
+        return or;
+      }
+    };
+    const restore = parse<DraftEdits>(d.edits, {});
+    const opened = parse<Issue[]>(d.opened, []);
+    const how = d.mode === "schedule" ? "schedule" : "now";
+    setMode(how);
+    if (how === "schedule" && typeof d.when === "string" && Number.isFinite(new Date(d.when).getTime())) setWhen(new Date(d.when));
+    if (note.at === "launch" || note.at === "everywhere") setStep(note.at);
+    const outcome: FixOutcome | null = note.platform ? { platform: note.platform, result: connectOutcome(note, { connected, connectError }) } : null;
+    void serverCheck(how, initialPost.id).then((r) => {
+      const now = withServerIssues(issues.filter((i) => i.source !== "server"), r ? serverIssues(r.issues, initialPost.id) : []);
+      const list = mergeIssues(opened, toFix(now));
+      openFix(list, list.find((i) => i.platform === note.platform && i.area === "account")?.id, { restore, outcome, force: Object.keys(restore).length > 0 || opened.length > 0 });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const launch = async (how: "now" | "schedule" = mode) => {
     if (!navigator.onLine) return setLaunchError("You're offline. Publishing and scheduling come back when you reconnect.");
+    // R1571: what the checks here already know opens the fixes, never a refusal line.
+    if (toFix(issues).length) return void resolve(issues);
     if (plan.hold.length || !plan.send.length) return setLaunchError(plan.send.length || plan.hold.length ? "Some accounts aren't ready yet. Fix them or take them off the list." : "Pick at least one account to publish to.");
     if (capStore.getState().busy?.kind === "burn") return setLaunchError(BURN_SEND);
     if (how === "schedule") {
@@ -1588,7 +1750,14 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     try {
       const id = await save({ force: true, strict: true });
       if (!id) throw new ApiError(400, "Add a video first.");
-      if (how === "schedule") {
+      // R1571: Final approval. The authoritative check of exactly what was just saved: every account, token and
+      // permission, each place's words and video, a teammate's approval, the time. Anything in the way opens the fixes.
+      const ready = await serverCheck(how, id);
+      if (ready && !ready.ok) {
+        openFix(withServerIssues(issues.filter((i) => i.source !== "server"), serverIssues(ready.issues, id)));
+        return;
+      }
+      if (how === "schedule" && !ready) {
         // A dry run of the booking rules, so a clash or a platform limit shows before anything is booked.
         // If the check itself can't be reached, carry on: the launch route enforces the same rules.
         const check = await api<ScheduleCheck>(`/api/posts/${id}/check?at=${encodeURIComponent(when.toISOString())}`).catch(() => null);
@@ -1596,7 +1765,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         if (stop) return setLaunchError(stop);
       }
       const queue = how === "schedule" && pickedFromQueue(queuePick, when);
-      const body = { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) };
+      // The revision checked rides along: the post is sent only if it is still that version and still checks out.
+      const body = { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}), ...(ready ? { revision: ready.revision } : { check: true }) };
       const idem = (launchKey.current = keyForPayload(launchKey.current, JSON.stringify([id, body, story, hook, drafts]), newIdempotencyKey));
       const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: body, headers: { "idempotency-key": idem.key } });
       launchKey.current = null;
@@ -1615,6 +1785,22 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         window.scrollTo({ top: 0 });
       });
     } catch (e) {
+      // R1571: refused by the check right before sending (it changed, or something turned up): the fixes open on it.
+      const id = postIdRef.current;
+      if (e instanceof ApiError && e.code === "STALE_REVISION" && id) {
+        const again = await serverCheck(how, id);
+        const list = again ? serverIssues(again.issues, id) : serverIssues([{ code: "stale_revision", message: e.message }], id);
+        if (!again) setServer({ issues: list, stamp: serverStamp(draftsRef.current, how, when, mediaKey), revision: server?.revision ?? "", at: Date.now() });
+        if (!openFix(withServerIssues(issues.filter((i) => i.source !== "server"), list))) setLaunchError("It changed since it was checked, and it checks out now. Press it again to send this version.");
+        return;
+      }
+      if (e instanceof ApiError && (e.code === "NOT_READY" || e.code === "STALE_REVISION")) {
+        const list = e.code === "NOT_READY" && Array.isArray(e.data?.issues) ? serverIssues(e.data.issues as ServerIssue[], id) : serverIssues([{ code: "stale_revision", message: e.message }], id);
+        setServer({ issues: list, stamp: serverStamp(draftsRef.current, how, when, mediaKey), revision: typeof e.data?.revision === "string" ? e.data.revision : (server?.revision ?? ""), at: Date.now() });
+        openFix(withServerIssues(issues.filter((i) => i.source !== "server"), list));
+        return;
+      }
+      if (e instanceof ApiError && e.status === 402) setLaunchLocked({ message: e.message, feature: typeof e.data?.feature === "string" ? e.data.feature : undefined });
       setLaunchError(e instanceof ApiError ? e.message : "Something got in the way. Let's try again.");
     } finally {
       setLaunching(false);
@@ -1695,6 +1881,32 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     toast(kind === "cut" ? "Clip cut. Uploading it as your video…" : "Captions added. Uploading the captioned video…", "info");
   };
   const bar = barState({ online, hasMedia, uploadFailed: upload.kind === "failed", hasCaption: !!caption, ready: step === "launch" ? plan.ready : allReviewed, enabledCount: enabled.length, launching, saving: saved === "saving", step, mode, targets: dests.filter((d) => d.account).map((d) => d.platform), pending: step === "launch" ? plan.hold.map((d) => destinationName(d, dests)) : pending.map((p) => PLATFORM_META[p].name), scheduleIssue, hasDraft: !!(postId || savedAt), activity: capLine, burning: capBurning, upload: upload.kind, progress: upload.kind === "uploading" || upload.kind === "paused" ? upload.progress : undefined, storySeen });
+  /* R1571: the bar's lead button from the same issues. Publish (Final approval) on Launch, Continue on Everywhere. */
+  const stepIssues = issuesFor(issues, step === "launch" ? "launch" : "everywhere").concat(step === "everywhere" ? issues.filter((i) => i.area === "account" && i.platform && pending.includes(i.platform as Platform)) : []);
+  const moveHard = !hasMedia ? "Add a video first." : upload.kind === "failed" ? "Your video didn't upload. Try it again first." : upload.kind === "paused" ? "Your upload is paused. Resume it on Your Video first." : !caption ? "Write your caption on Your Story first." : null;
+  const sendHard = !online ? OFFLINE_SEND : (moveHard ?? (capBurning ? BURN_SEND : null));
+  const publishBtn = bar.buttons.find((b) => b.id === "publish");
+  const continueBtn = bar.buttons.find((b) => b.id === "continue");
+  const smart: Partial<Record<BarId, SmartBar>> | undefined =
+    step === "launch" && publishBtn
+      ? {
+          publish: {
+            view: barView(bar.publish, stepIssues, { busy: launching, failed: launching ? null : launchError, locked: launchLocked?.message ?? null, hard: sendHard }),
+            labels: { ready: publishBtn.label, processing: mode === "schedule" ? "Scheduling" : "Publishing", done: mode === "schedule" ? "Scheduled" : "Sent", locked: "See plans" },
+            onResolve: () => resolve(stepIssues),
+            onLocked: () => {
+              if (launchLocked) offerUpgrade(launchLocked.message, launchLocked.feature);
+              setLaunchLocked(null);
+            },
+          },
+        }
+      : step === "everywhere" && continueBtn
+        ? { continue: { view: barView({ disabled: !!continueBtn.disabled, hint: continueBtn.hint ?? null }, stepIssues, { hard: moveHard }), labels: { ready: continueBtn.label, processing: "Opening Launch", done: continueBtn.label }, onResolve: () => resolve(stepIssues) } }
+        : undefined;
+  const counts = stepCounts(issues, ["video", "story", "everywhere", "launch"] as const);
+  const openResolver = (focusId?: string) => resolve(issues, focusId);
+  const onStepIssues = (s: Step) => resolve(issues.filter((i) => i.step === s));
+
   const onGo = (s: Step) => setStep(s);
   const goTo = (s: Step, before?: () => void) => {
     before?.();
@@ -1875,6 +2087,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
 
   return (
     <CaptionRunProvider value={capStore}>
+    <ValidationStateProvider issues={issues} checkedAt={server?.at ?? null} openResolver={openResolver}>
     <div className="relative flex gap-0 lg:min-h-dvh">
       <Glow />
       <div className="relative min-w-0 flex-1" inert={sheet || undefined}>
@@ -1885,7 +2098,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             R1484: Step 1 keeps that column; Your Story, Everywhere and Launch are bento grids and take the room there is. */}
         <div className={cn("mx-auto flex w-full flex-col px-[var(--frame-gutter)] pb-4 pt-2 transition-[max-width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:pt-3 lg:pb-16 lg:pt-5", stepOne ? (pipShown ? "max-w-[1100px]" : "max-w-[1240px]") : pipShown ? "max-w-[1480px]" : "max-w-[1640px]")}>
           {/* R1523: on a phone, Step 1's Start over sits at the end of the step row instead of a row of its own. */}
-          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} phoneTrailing={stepOne ? startOverBtn(true) : undefined} className="mb-3 md:mb-4 lg:mb-5" />
+          <StepProgress step={step} furthest={furthest} reachable={reachable} blocked={blocked} onGo={onGo} trailing={stepOne ? undefined : railStatus} phoneTrailing={stepOne ? startOverBtn(true) : undefined} counts={counts} onIssues={onStepIssues} className="mb-3 md:mb-4 lg:mb-5" />
+          {/* R1571: sent here by a fix in the approval popup: one way back to it, with everything kept. */}
+          {fixReturn && step !== "launch" && <ReturnToApprovalAction className="mb-4" onReturn={backToApproval} note="Your fixes are kept. Nothing is sent until you approve it." />}
           {recOffer && (
             <section aria-label="Recommendation" className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-card/70 px-4 py-2 text-sm hairline">
               <p className="min-w-0 flex-1 py-2">
@@ -2187,7 +2402,40 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             )}
           {hasMedia && !stage && !stepOne && <SaveDraft className="mt-6 xl:hidden" state={saved} at={savedAt} onSave={saveDraftNow} busy={saved === "saving"} hideButton sync={syncLine} />}
           {/* R1523: with no video yet, Step 1's bar follows the upload card on phones and tablets instead of floating over it. */}
-          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} onAction={onBar} fill={stepOne} flow={stepOne && !hasMedia} pip={pipFabButton} />
+          <ActionBar state={bar} saveLabel={saved === "saving" ? "Saving" : "Save draft"} onAction={onBar} fill={stepOne} flow={stepOne && !hasMedia} pip={pipFabButton} smart={smart} />
+          {fix.open && (
+            <CreateResolver
+              open
+              onClose={closeFix}
+              opened={fix.opened}
+              drafts={drafts}
+              check={checkWith}
+              dests={dests}
+              pool={pool}
+              picks={picks}
+              poster={poster}
+              mode={mode}
+              when={when}
+              tz={tz}
+              online={online}
+              restore={fix.restore}
+              outcome={fix.outcome}
+              checking={serverChecking}
+              focusId={fix.focusId}
+              onCommit={commitFixes}
+              onAccept={(p) => onSuggest({ t: "accept", p, draft: drafts[p] })}
+              onReject={(p) => onSuggest({ t: "reject", p })}
+              onReconnect={reconnectFromFix}
+              onAccounts={onAccounts}
+              onLeaveOut={(p) => onDraft(p, { enabled: false })}
+              onWhen={setWhen}
+              onSendNow={() => setMode("now")}
+              onGo={fixElsewhere}
+              onServerCheck={() => void recheck()}
+              askFix={askFix}
+              proposals={sugg.proposals}
+            />
+          )}
           {stepOne && !hasMedia && !initialPost && !restoreLocal && deviceReady && <SavedDrafts key={adopted} className={`${createFont.variable} font-create mt-8 border-t pt-8`} />}
         </div>
         <ConflictDialog
@@ -2296,6 +2544,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         </div>
       </div>
     </div>
+    </ValidationStateProvider>
     </CaptionRunProvider>
   );
 }

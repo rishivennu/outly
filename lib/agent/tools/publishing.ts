@@ -5,6 +5,7 @@ import { HttpError } from "../../http";
 import { ownedMedia, ownedPost } from "../../services";
 import { savePost, schedulePost, unschedulePost } from "../../posts/compose";
 import { checkPostSchedule } from "../../posts/guard-server";
+import { launchReadiness } from "../../posts/readiness-server";
 import { copyLimitIssues } from "../../posts/limits";
 import { FORMAT_LABEL, formatIssues, isImageMime, supportsFormat, type PostFormat } from "../../formats";
 import { checkPostLimit, periodKey, postUsage } from "../../billing/entitlements";
@@ -345,6 +346,19 @@ function launchTool(mode: "now" | "schedule"): AgentTool<LaunchInput> {
    * The plan's post limit, read-only, the way launchPost takes the slot (lib/services.ts holdPostSlot): a booked post
    * moving time, or a post already counted this period, costs nothing. Run before asking, so no pointless approval.
    */
+  /**
+   * R1571: the same authoritative account check Create's Final approval runs (lib/posts/readiness-server), for what
+   * launchPost doesn't check on its own: a token that ran out with nothing to refresh it, and posting not allowed by
+   * the grants the platform gave. Asked before the approval is requested and again right before it goes, so an agent
+   * never asks to approve, or sends, a post one of its accounts can't take. The step waits for a reconnect, then retries.
+   */
+  const accountBlock = (ctx: ToolCtx, postId: string): Promise<ToolResult | null> =>
+    asCreator(ctx, async (u) => {
+      const r = await launchReadiness(u.id, postId, "now", null);
+      const held = r.issues.filter((i) => i.area === "account" && (i.code === "token_expired" || i.code === "missing_permission"));
+      if (!held.length) return null;
+      return { outcome: "permission_required", output: { postId, issues: held, reconnect: "/accounts" }, message: held.map((i) => i.message).join(" ") } satisfies ToolResult;
+    });
   const planBlock = (ctx: ToolCtx, postId: string): Promise<ToolResult | null> =>
     asCreator(ctx, async (u) => {
       const post = await db.post.findFirst({ where: { id: postId, userId: u.id }, select: { status: true, launchedAt: true } });
@@ -415,13 +429,16 @@ function launchTool(mode: "now" | "schedule"): AgentTool<LaunchInput> {
             const r = await asCreator(ctx, (u) => checkPostSchedule(u.id, snap.id, new Date(payload.when!)));
             if (r.issues.length) return { outcome: "failed", output: { postId: snap.id, issues: r.issues }, message: `It can't be booked yet: ${r.issues.map((i) => i.message).join(" ")}` };
           }
-          const blocked = await planBlock(ctx, snap.id);
+          const blocked = (await accountBlock(ctx, snap.id)) ?? (await planBlock(ctx, snap.id));
           if (blocked) return blocked;
           return approvalFor(ctx, payload);
         }
 
         // Only the payload the creator approved, never anything newer.
         if (!samePayload(approved, payload)) return { outcome: "failed", output: { postId: snap.id }, message: "The post changed after you approved it, so nothing was sent. Approve the new version." };
+        // Already sent as approved (a retry): the claim below answers with that send, whatever the token says now.
+        const held = inApprovedState(snap, approved, mode) ? null : await accountBlock(ctx, snap.id);
+        if (held) return held;
         const claim = await claimLaunch(key);
         if (claim === "busy") return { outcome: "waiting", output: { postId: snap.id }, retryAfterMs: 30_000, message: "This post is already being sent. Checking again shortly." };
         if (claim === "finished") return inApprovedState(snap, approved, mode) ? sent(ctx, snap.id, mode, approved, true) : alreadyUsed(snap.id);

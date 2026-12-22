@@ -1,5 +1,6 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
 import type { ChangeLine, OperationCounts, TaskView } from "@/lib/agent/views";
+import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
 import type { Tone } from "./agent-core";
 
 /** A change that is running is read again this often; the bar moves on what the server counted, never on a timer. */
@@ -181,6 +182,78 @@ export const reapproveText = (n?: number): string => (!n || n < 1 ? "" : `${n} o
 /** A change only the owner or a manager can start (a retry publishes), looked at by someone who can't. */
 export const isLocked = (t: Pick<TaskView, "decideOnly">, canDecide: boolean): boolean => !!t.decideOnly && !canDecide;
 export const LOCKED_TEXT = "Only the owner or a manager can start this change.";
+
+/**
+ * R1571: why an Approve (or another decision) didn't go through, sorted by what the button can do about it, from the
+ * server's own code. "confirm": one more yes is needed, so the confirm dialog opens. "stale": what was pressed on is
+ * no longer the newest (a newer preview, a newer version, already decided), so pressing again can't help and the card
+ * reads the server again. "plan": the plan has no agent tasks left. "role": not this person's to decide. "retry":
+ * anything else, a dropped connection included; the button offers Try again and nothing picked is lost.
+ */
+export type MissKind = "confirm" | "stale" | "plan" | "role" | "retry";
+export interface ApproveMiss {
+  kind: MissKind;
+  text: string;
+  /** What it was pressed on (an operation id, an approval id and version), so a newer preview clears it. */
+  on: string | null;
+}
+const MISS: Record<string, MissKind> = {
+  CONFIRM_NEEDED: "confirm",
+  STALE_PREVIEW: "stale",
+  APPROVAL_CHANGED: "stale",
+  APPROVAL_EXPIRED: "stale",
+  NOT_PENDING: "stale",
+  NOT_ACTIVE: "stale",
+  NO_OPERATION: "stale",
+  NOTHING_TO_DO: "stale",
+  NOT_FOUND: "stale",
+  AGENT_RUNS_USED_UP: "plan",
+  AGENT_NOT_ON_PLAN: "plan",
+  ROLE: "role",
+  SCOPE: "role",
+  FORBIDDEN: "role",
+};
+export const MISS_OFFLINE = "That didn't go through. Check your connection and try again.";
+/** Said once a newer preview replaced the one that was pressed: the new one needs its own yes. */
+export const CHANGED_TEXT = "This change was updated since you pressed Approve. Look it over, then approve it again.";
+export const NOTHING_TEXT = "There is nothing to change in this preview.";
+
+/** Reads an error from the API (status, code, message) without needing the client class, so it is tested on its own. */
+export function approveMiss(e: unknown, on: string | null): ApproveMiss {
+  const x = (e && typeof e === "object" ? e : {}) as { status?: unknown; code?: unknown; message?: unknown };
+  const status = typeof x.status === "number" ? x.status : 0;
+  const code = typeof x.code === "string" ? x.code : "";
+  const text = status && typeof x.message === "string" && x.message.trim() ? x.message : MISS_OFFLINE;
+  return { kind: MISS[code] ?? (status === 402 ? "plan" : status === 403 ? "role" : "retry"), text, on };
+}
+
+/** The miss that still belongs to what is on screen; one from an older preview or version is dropped. */
+export const missFor = (m: ApproveMiss | null, on: string | null): ApproveMiss | null => (m && m.on === on ? m : null);
+/** True when the thing on screen moved on since a refusal (a newer preview): the card asks for a fresh look. */
+export const missMoved = (m: ApproveMiss | null, on: string | null): boolean => !!m && m.on !== on && m.kind !== "confirm" && m.kind !== "retry";
+
+/**
+ * An agent Approve button's state, through the same engine as Create's Publish (lib/client/validation-core):
+ * running: processing. Plan or role: locked with the reason. Pressed on something that moved on, or nothing left to
+ * change: neutral with why. A change that can't be undone: amber "Review & approve", which opens the one more yes.
+ * Fields the person must fill (an edited reply left empty): "Fix 1 issue", which takes them to the field.
+ */
+export function approveView(o: { busy: boolean; pending: number | null; risk?: string | null; miss: ApproveMiss | null; issues?: readonly Issue[] }): ActionView {
+  const m = o.miss;
+  const review = o.risk === "high" ? [makeIssue({ area: "review", kind: "confirm_needed", severity: "approval", message: "This one can't be undone from here. Look it over, then start it." })] : [];
+  return actionState({
+    issues: [...(o.issues ?? []), ...review],
+    busy: o.busy,
+    locked: m && (m.kind === "plan" || m.kind === "role") ? m.text : null,
+    failed: m?.kind === "retry" ? m.text : null,
+    incomplete: m?.kind === "stale" ? m.text : o.pending === 0 ? NOTHING_TEXT : null,
+  });
+}
+
+/** Edited fields of an agent request that must not go out empty, one blocking issue each, keyed by the field's path. */
+export function emptyFieldIssues(fields: readonly { path: readonly (string | number)[]; label: string }[], values: readonly string[]): Issue[] {
+  return fields.flatMap((f, i) => ((values[i] ?? "").trim() ? [] : [makeIssue({ area: "caption", kind: `empty:${f.path.join(".")}`, field: f.path.join("."), severity: "blocking", message: `${f.label} is empty. Write it, or press Cancel to keep the original.` })]));
+}
 
 export function undoLabel(picked: string[], all: string[]): string {
   if (!picked.length || picked.length >= all.length) return "Undo all";

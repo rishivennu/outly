@@ -10,6 +10,8 @@ import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { PreviewFor } from "./Previews";
 import { publishLabel } from "./publish";
 import type { AccountView, Draft, Step } from "./types";
+import { SmartActionButton } from "@/components/shared/validation/SmartActionButton";
+import type { ActionLabels, ActionView } from "@/lib/client/validation-core";
 
 export interface BarInput {
   online: boolean;
@@ -195,6 +197,18 @@ interface Props {
   /** R1523: Step 1 before a video is in: the bar stays in the page flow at every width, so it never covers the drop zone
    *  (Continue cannot be used yet anyway). Pip still floats, from its own sticky holder. */
   flow?: boolean;
+  /**
+   * R1571: buttons whose look comes from the workflow's checks (SmartActionButton) instead of on or off: "Fix 2
+   * issues" and "Review & approve" stay pressable and open the fixes, ready is lime, a send in flight spins.
+   */
+  smart?: Partial<Record<BarId, SmartBar>>;
+}
+
+export interface SmartBar {
+  view: ActionView;
+  labels: ActionLabels;
+  onResolve: () => void;
+  onLocked?: () => void;
 }
 
 const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: CalendarClock, publish: Send, continue: ArrowRight, back: ArrowLeft };
@@ -206,7 +220,10 @@ const ICON: Record<BarId, typeof Save> = { save: Save, preview: Eye, schedule: C
  * two never stack and never leave a gap. The assistant drawer opens over both. R1484: from 640px it spans the content
  * column on every step, the note on the left and the buttons on the right, all one height.
  */
-export function ActionBar({ state, saveLabel, onAction, className, fill, pip, flow }: Props) {
+export function ActionBar({ state, saveLabel, onAction, className, fill, pip, flow, smart }: Props) {
+  // R1571: the lead smart button's reason fills the note when the gate has nothing to say (a failed send, a lock).
+  const lead = state.buttons.map((b) => smart?.[b.id]).find(Boolean);
+  const note = lead?.view.state === "failed" || lead?.view.state === "locked" ? lead.view.reason : (state.note ?? (lead && lead.view.state !== "ready" ? lead.view.reason : null));
   // R1364: Step 1's bar (fill) keeps one row on phones too, icon and label side by side, every button the same height.
   const btn = fill ? "h-auto min-h-12 min-w-0 gap-2 px-3 text-sm font-semibold sm:min-h-11 sm:px-5" : "h-auto min-h-[52px] min-w-0 flex-col gap-0.5 px-1 text-xs font-semibold sm:min-h-11 sm:flex-row sm:gap-2 sm:px-5 sm:text-sm";
   // 1182: in the app Create has no tab bar, so the bar sits 12px off the bottom; focus scrolls fields clear of it.
@@ -223,9 +240,9 @@ export function ActionBar({ state, saveLabel, onAction, className, fill, pip, fl
       {pip && !flow && <div className="absolute bottom-full right-1 mb-2.5 xl:hidden">{pip}</div>}
       {/* Step 1's two buttons fit beside the note from 640px; three need 768px before the note moves beside them. */}
       <div className={cn("glass-strong w-full rounded-[22px] p-1.5 shadow-[0_18px_40px_-24px_hsl(var(--foreground)/0.45)] hairline", fill ? "sm:flex sm:items-center sm:gap-3 sm:rounded-[26px] sm:pl-5" : "md:flex md:items-center md:gap-3 md:rounded-[26px] md:pl-5")}>
-        {state.note && (
+        {note && (
           <p id="bar-note" className={cn("px-2.5 pb-1.5 pt-1 text-xs leading-snug text-muted-foreground", fill ? "sm:min-w-0 sm:flex-1 sm:p-0 sm:text-[13px]" : "md:min-w-0 md:flex-1 md:p-0 md:text-[13px]")} aria-live="polite">
-            {state.note}
+            {note}
           </p>
         )}
         <div className={cn("grid gap-1.5", fill && state.buttons.length === 2 ? "grid-cols-[auto_minmax(0,1fr)]" : (GRID[state.buttons.length] ?? GRID[3]), fill ? "sm:ml-auto sm:flex sm:shrink-0 sm:gap-2" : "md:ml-auto md:flex md:shrink-0 md:gap-2")}>
@@ -233,6 +250,23 @@ export function ActionBar({ state, saveLabel, onAction, className, fill, pip, fl
             const on = b.primary;
             const Icon = b.loading ? Loader2 : b.id === "save" && saveLabel === "Saving" ? Loader2 : ICON[b.id];
             const text = b.id === "save" ? saveLabel : b.label;
+            const sm = smart?.[b.id];
+            if (sm)
+              return (
+                <SmartActionButton
+                  key={b.id}
+                  view={sm.view}
+                  labels={sm.labels}
+                  onRun={() => onAction(b.id)}
+                  onResolve={sm.onResolve}
+                  onLocked={sm.onLocked}
+                  icon={ICON[b.id]}
+                  iconAfter={b.id === "continue"}
+                  describedBy={note ? "bar-note" : undefined}
+                  className={cn(btn, "sm:min-w-44")}
+                  labelClassName="max-w-full whitespace-normal text-balance leading-tight sm:truncate sm:whitespace-nowrap"
+                />
+              );
             return (
               <Button key={b.id} variant={on ? "lime" : "subtle"} className={cn(btn, on && "sm:min-w-44", !on && "shadow-[0_1px_2px_hsl(var(--foreground)/0.06)]")} onClick={() => onAction(b.id)} disabled={b.disabled} aria-busy={b.loading || undefined} aria-haspopup={b.id === "preview" ? "dialog" : undefined} title={b.about} aria-describedby={b.hint && on ? "bar-note" : b.about ? `bar-${b.id}-about` : undefined}>
                 {/* The forward arrow reads after its words; every other icon leads. */}

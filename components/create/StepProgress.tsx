@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useId, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, ChevronLeft, Lock } from "lucide-react";
+import { AlertCircle, Check, ChevronLeft, ClipboardCheck, Loader2, Lock } from "lucide-react";
+import { ErrorCountIndicator } from "@/components/shared/validation/SmartActionButton";
+import type { StepCount } from "@/lib/client/validation-core";
 import { cn } from "@/lib/utils";
 import { STEPS, type Step } from "./types";
 import { createFont } from "./font";
@@ -31,6 +33,10 @@ export interface StepProgressProps {
   trailing?: React.ReactNode;
   /** R1523: one small control at the end of the phone row (Step 1's Start over), after the segments. */
   phoneTrailing?: React.ReactNode;
+  /** R1571: what is still open on each step (lib/client/validation-core stepCounts), shown beside the steps reached. */
+  counts?: Partial<Record<Step, StepCount>>;
+  /** Opens the fixes for a step's open issues. */
+  onIssues?: (s: Step) => void;
   className?: string;
 }
 
@@ -38,8 +44,12 @@ export interface StepProgressProps {
 import { donePercent, stepIndex, stepStates } from "./step-states";
 export { donePercent, stepIndex, stepStates };
 
-export function StepProgress({ step, furthest, reachable, blocked, onGo, complete, trailing, phoneTrailing, className }: StepProgressProps) {
-  const items = stepStates(step, furthest, reachable, complete);
+/** R1571: the words a flagged step adds for screen readers. */
+const FLAG_SR = { error: (n: number) => `, ${n} ${n === 1 ? "issue" : "issues"} to fix`, approval: (n: number) => `, ${n} to approve`, pending: () => ", still being written" } as const;
+
+export function StepProgress({ step, furthest, reachable, blocked, onGo, complete, trailing, phoneTrailing, counts, onIssues, className }: StepProgressProps) {
+  const items = stepStates(step, furthest, reachable, complete, counts);
+  const flagged = items.filter((s) => s.flag === "error" || s.flag === "approval");
   const at = stepIndex(step);
   const [why, setWhy] = useState<string | null>(null);
   const whyId = useId();
@@ -71,10 +81,14 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
             <span className="sr-only">. {complete ? "Every step is done." : current.hint}</span>
           </p>
           <span className="flex shrink-0 items-center gap-1" role="progressbar" aria-label="Creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`${pct}% done`}>
-            {items.map((s) => (
-              <span key={s.id} className={cn("h-1.5 rounded-full transition-colors duration-200 motion-reduce:transition-none", phoneTrailing ? "w-4" : "w-5", s.state === "current" ? "bg-lime" : s.state === "done" ? "bg-success/70" : "bg-secondary hairline")} />
-            ))}
+            {items.map((it) => {
+              // R1571: a step left with something open is not shown as done.
+              const s = { ...it, state: it.flag && it.state === "done" ? ("open" as const) : it.state };
+              return <span key={s.id} className={cn("h-1.5 rounded-full transition-colors duration-200 motion-reduce:transition-none", phoneTrailing ? "w-4" : "w-5", s.flag === "error" && s.state !== "current" ? "bg-destructive/70" : s.flag === "approval" && s.state !== "current" ? "bg-warning/80" : s.state === "current" ? "bg-lime" : s.state === "done" ? "bg-success/70" : "bg-secondary hairline")} />;
+            })}
           </span>
+          {/* R1571: on a phone the one count that matters most, beside the segments; it opens the fixes. */}
+          {flagged[0] && <ErrorCountIndicator blocking={items.reduce((n, s) => n + (s.flag === "error" ? s.issues : 0), 0)} approvals={items.reduce((n, s) => n + (s.flag === "approval" ? s.issues : 0), 0)} onClick={onIssues ? () => onIssues(flagged[0].id) : undefined} />}
           {phoneTrailing && (
             <>
               <span className="ml-1 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
@@ -90,7 +104,8 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
         <ol className="flex min-w-0 flex-[1_0_auto] items-center">
           {items.map((s, i) => {
             const on = s.state === "current";
-            const done = s.state === "done";
+            // R1571: a step with something open is never shown as done, however it was left.
+            const done = s.state === "done" && !s.flag;
             return (
               <li key={s.id} className={cn("flex items-center", i < items.length - 1 && "flex-1")}>
                 <button
@@ -110,11 +125,11 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
                     className={cn(
                       "grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors duration-200 motion-reduce:transition-none",
                       // 1212: lime for the step you are on, deep green with a check once it is done, a quiet lock until it opens.
-                      on ? "lime-bg ring-2 ring-[hsl(var(--lime)/0.35)]" : done ? "bg-[#173A24] text-white" : "bg-secondary text-muted-foreground hairline",
+                      on ? "lime-bg ring-2 ring-[hsl(var(--lime)/0.35)]" : done ? "bg-[#173A24] text-white" : s.flag === "error" ? "bg-destructive/10 text-[hsl(0_72%_38%)] ring-1 ring-inset ring-destructive/40 dark:text-destructive" : s.flag === "approval" ? "bg-warning/20 text-warning-ink ring-1 ring-inset ring-warning/45" : "bg-secondary text-muted-foreground hairline",
                     )}
                     aria-hidden="true"
                   >
-                    {done ? <Check className="h-3 w-3" strokeWidth={3} /> : s.state === "blocked" ? <Lock className="h-2.5 w-2.5" /> : s.n}
+                    {s.flag === "error" && !on ? <AlertCircle className="h-3.5 w-3.5" strokeWidth={2.5} /> : s.flag === "approval" && !on ? <ClipboardCheck className="h-3 w-3" strokeWidth={2.5} /> : s.flag === "pending" && !on ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" /> : done ? <Check className="h-3 w-3" strokeWidth={3} /> : s.state === "blocked" ? <Lock className="h-2.5 w-2.5" /> : s.n}
                   </span>
                   <span className="min-w-0">
                     <span className={cn("block whitespace-nowrap text-[13px] font-semibold leading-tight tracking-[-0.01em]", on ? "text-foreground" : "text-muted-foreground")}>
@@ -126,9 +141,10 @@ export function StepProgress({ step, furthest, reachable, blocked, onGo, complet
                         {s.hint}
                       </span>
                     )}
-                    <span className="sr-only">{done ? ", done" : on ? ", current step" : s.state === "blocked" ? ", not available yet" : ""}</span>
+                    <span className="sr-only">{done ? ", done" : s.flag && !on ? FLAG_SR[s.flag](s.issues) : on ? ", current step" : s.state === "blocked" ? ", not available yet" : ""}</span>
                   </span>
                 </button>
+                {(s.flag === "error" || s.flag === "approval") && <ErrorCountIndicator className="ml-1" blocking={s.flag === "error" ? s.issues : 0} approvals={s.flag === "approval" ? s.issues : 0} onClick={onIssues ? () => onIssues(s.id) : undefined} />}
                 {i < items.length - 1 && (
                   <span className="relative mx-1.5 h-px min-w-3 flex-1 bg-border lg:mx-2.5" aria-hidden="true">
                     <motion.span className="absolute inset-0 origin-left bg-[#173A24]/70" initial={false} animate={{ scaleX: done || complete ? 1 : 0 }} transition={T.fill} />

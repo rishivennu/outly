@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ArrowRight, CalendarDays, ListChecks, RotateCcw, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { SmartActionButton } from "@/components/shared/validation/SmartActionButton";
+import { offerUpgrade } from "@/lib/client/api";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { announcePostsChanged } from "@/lib/client/posts-changed";
@@ -12,7 +14,7 @@ import type { ChangeLine, OperationView, PostLine, TaskView } from "@/lib/agent/
 import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT } from "./agent-core";
-import { cardKind, CHANGE_TABS, changeStatus, clip, countRows, excerpt, fieldLabel, isTaskLive, isTimeField, noteParts, numbersLabel, isLocked, LOCKED_TEXT, PREVIEW_TABS, progressOf, reapproveText, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, taskTone, undoLabel, type ChangeTab } from "./task-card-core";
+import { approveMiss, approveView, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, countRows, excerpt, fieldLabel, isTaskLive, isTimeField, missFor, missMoved, noteParts, numbersLabel, isLocked, LOCKED_TEXT, PREVIEW_TABS, progressOf, reapproveText, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, taskTone, undoLabel, type ApproveMiss, type ChangeTab } from "./task-card-core";
 
 type Answer = { task: TaskView };
 const isPlatform = (p: string | null): p is Platform => !!p && (PLATFORMS as readonly string[]).includes(p);
@@ -46,8 +48,13 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
   const [askApprove, setAskApprove] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
   const [only, setOnly] = useState<string[]>([]);
+  // R1571: a refused Approve is answered on the card, by what it means, never by a toast that disappears.
+  const [miss, setMiss] = useState<ApproveMiss | null>(null);
   const kind = cardKind(task);
   const op = task.operation;
+  const on = op?.id ?? task.id;
+  const shown = missFor(miss, on);
+  const moved = missMoved(miss, on);
   const live = isTaskLive(task.status);
   // A retry publishes, so it is the owner's or a manager's to start: anyone else sees the card without the button.
   const locked = isLocked(task, canDecide);
@@ -78,13 +85,19 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
 
   const act = async (name: string, tail: string, body: unknown = {}, done?: string): Promise<TaskView | null> => {
     setBusy(name);
+    if (name === "approve") setMiss(null);
     try {
       const r = await agentApi<Answer>(taskUrl(task.id, tail), { method: "POST", json: body });
       onTask(r.task);
       if (done) toast(done, "ok");
       return r.task;
     } catch (e) {
-      toast(errText(e), "error");
+      if (name === "approve") {
+        // One more yes needed: the dialog opens. Anything else stays on the card next to the button (see approveView).
+        const m = approveMiss(e, on);
+        setMiss(m);
+        if (m.kind === "confirm") setAskApprove(true);
+      } else toast(errText(e), "error");
       // The card may be out of date (a newer preview, a change that already finished): show what the server has now.
       try {
         onTask((await agentApi<Answer>(taskUrl(task.id))).task);
@@ -99,6 +112,13 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
 
   if (!kind) return null;
   const titleId = `agent-task-${task.id}`;
+  const missId = `agent-task-miss-${task.id}`;
+  const lockedLabel = shown?.kind === "plan" ? "See plans" : "Can't start";
+  const unlock = () => {
+    if (shown?.kind === "plan") offerUpgrade(shown.text, "agent");
+    // R1571: a role lock has nothing to buy; pressing it takes you to the reason, read out where the button is.
+    else document.getElementById(missId)?.focus();
+  };
   const status = <StatusText tone={taskTone(task.status)} label={task.statusLabel} />;
 
   if (kind === "ask") {
@@ -139,14 +159,21 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
         {locked && <p className="mt-3 text-[13px] text-muted-foreground">{LOCKED_TEXT}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {!locked && (
-            <Button variant="lime" size="sm" disabled={busy !== null} onClick={() => void act("approve", "/approve", {})}>
-              {busy === "approve" ? "Working…" : "Approve"}
-            </Button>
+            <SmartActionButton
+              size="sm"
+              view={approveView({ busy: busy === "approve", pending: null, miss: shown })}
+              labels={{ ready: "Approve", processing: "Working…", done: "Approved", locked: lockedLabel }}
+              disabled={busy !== null && busy !== "approve"}
+              describedBy={shown || moved ? missId : undefined}
+              onRun={() => void act("approve", "/approve", {})}
+              onLocked={unlock}
+            />
           )}
           <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => void act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.")}>
             {busy === "cancel" ? "Cancelling…" : "Cancel"}
           </button>
         </div>
+        <MissLine id={missId} miss={shown} moved={moved} />
       </section>
     );
   }
@@ -187,6 +214,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
 
   const preview = kind === "preview";
   const bar = progressOf(op.counts);
+  const postsWord = op.counts.pending === 1 ? "1 post" : `${op.counts.pending} posts`;
   const changesId = `agent-task-changes-${task.id}`;
 
   return (
@@ -284,9 +312,18 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
         {preview && (
           <>
             {!locked && (
-              <Button variant="lime" size="sm" disabled={busy !== null || op.counts.pending === 0} onClick={() => (op.risk === "high" ? setAskApprove(true) : void act("approve", "/approve", {}))}>
-                {busy === "approve" ? "Starting…" : `Approve ${op.counts.pending === 1 ? "1 post" : `${op.counts.pending} posts`}`}
-              </Button>
+              // R1571: a change that can't be undone is amber "Review & approve" and opens the one more yes; a refusal
+              // from the server (a newer preview, the plan, a dropped connection) sets the state and the line below.
+              <SmartActionButton
+                size="sm"
+                view={approveView({ busy: busy === "approve", pending: op.counts.pending, risk: op.risk, miss: shown })}
+                labels={{ ready: `Approve ${postsWord}`, approval: `Review & approve ${postsWord}`, processing: "Starting…", done: "Started", locked: lockedLabel }}
+                disabled={busy !== null && busy !== "approve"}
+                describedBy={shown || moved ? missId : undefined}
+                onRun={() => void act("approve", "/approve", {})}
+                onResolve={() => setAskApprove(true)}
+                onLocked={unlock}
+              />
             )}
             <button type="button" className={SMALL_BTN} aria-expanded={showChanges} aria-controls={changesId} onClick={() => setShowChanges((v) => !v)}>
               <ListChecks className="h-4 w-4" aria-hidden /> {showChanges ? "Hide posts" : "Review posts"}
@@ -329,6 +366,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
           </>
         )}
       </div>
+
+      {preview && <MissLine id={missId} miss={shown} moved={moved} />}
 
       {showChanges && (kind === "preview" || kind === "result") && (
         <div id={changesId} className="mt-4">
@@ -389,6 +428,17 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope }: 
         }}
       />
     </section>
+  );
+}
+
+/** Why the last Approve didn't go through, or that the preview moved on since, right under the button. */
+function MissLine({ id, miss, moved }: { id: string; miss: ApproveMiss | null; moved: boolean }) {
+  if (moved) return <p id={id} role="status" className="mt-3 text-[13px] font-medium text-warning-ink">{CHANGED_TEXT}</p>;
+  if (!miss || miss.kind === "confirm") return null;
+  return (
+    <p id={id} role="alert" tabIndex={-1} className={cn("mt-3 text-[13px] outline-none", miss.kind === "retry" ? "text-destructive" : "text-warning-ink")}>
+      {miss.text}
+    </p>
   );
 }
 

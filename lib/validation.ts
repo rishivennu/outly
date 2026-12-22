@@ -140,6 +140,10 @@ export const launchSchema = z.object({
   confirmed: z.literal(true, { error: "Please review the content before sending." }),
   /** R1431: the time came from the queue. The server books it, or the next open slot if it was taken meanwhile. */
   queue: z.boolean().optional(),
+  /** R1571: the post's updatedAt the readiness check ran on. Named, the launch re-runs the check and refuses a changed post. */
+  revision: z.string().datetime().optional(),
+  /** R1571: run the full readiness check in this request too (the app sends it when its own check could not be reached). */
+  check: z.boolean().optional(),
 });
 
 export const updatePostSchema = z.object({

@@ -27,6 +27,11 @@ import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { readFrames, readVideo } from "./frame";
 import { createLimiter, withBackoff } from "@/lib/media/thumb-retry";
 import type { AccountView, PostView } from "./types";
+import { SmartActionButton } from "@/components/shared/validation/SmartActionButton";
+import { BatchErrorResolver, type BatchAction } from "@/components/shared/validation/BatchErrorResolver";
+import { InlineScheduleEditor } from "@/components/shared/validation/InlineScheduleEditor";
+import { barView, type Issue, type IssueGroup } from "@/lib/client/validation-core";
+import { bulkChecking, bulkIssues, type BulkRowView } from "./bulk-validation";
 
 /** R1558: videos read in the browser (length, size, poster) three at a time. Thirty dropped together used to start
  * thirty decoders at once, and the browser gave up on some, leaving those rows without a poster. */
@@ -148,6 +153,14 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [missing, setMissing] = useState<CsvRow[]>([]);
   const [tplHref, setTplHref] = useState<string>();
+  // R1571: the batch's fix popup, and the clock its "time has passed" check reads (moved on every 30 s).
+  const [fixOpen, setFixOpen] = useState(false);
+  const [fixOpened, setFixOpened] = useState<Issue[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const patch = useCallback((key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r))), []);
 
@@ -468,6 +481,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const writing = rows.filter((r) => r.gen === "queued" || r.gen === "working").length;
   const wordless = rows.findIndex((r) => !hasWords(r, destOf(r)));
   const canBook = rows.length > 0 && !nowhere && !gap && !sheet && !missing.length && !uploading && !failedUploads && !writing && wordless < 0 && !missingTime && !overPlan && !busy;
+  const gapLine = gap ? `The video from line ${gap.r.line} goes to ${joinAnd(gap.off.map((p) => PLATFORM_META[p].name))}. Pick an account there.` : null;
+  const overLine = overPlan ? `${plan!.planName} has ${plan!.left} post${plan!.left === 1 ? "" : "s"} left ${plan!.period === "week" ? "this week" : "this month"} and this batch is ${total}. Remove some or upgrade in Billing.` : null;
   const why = !rows.length
     ? "Add some videos first."
     : sheet
@@ -477,7 +492,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
     : nowhere
       ? "Pick at least one place to send them."
     : gap
-      ? `The video from line ${gap.r.line} goes to ${joinAnd(gap.off.map((p) => PLATFORM_META[p].name))}. Pick an account there.`
+      ? gapLine
       : uploading
         ? "Waiting for uploads to finish."
         : failedUploads
@@ -487,10 +502,58 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
           : wordless >= 0
             ? `Video ${wordless + 1} has no caption yet. Try again, or write one.`
           : overPlan
-            ? `${plan!.planName} has ${plan!.left} post${plan!.left === 1 ? "" : "s"} left ${plan!.period === "week" ? "this week" : "this month"} and this batch is ${total}. Remove some or upgrade in Billing.`
+            ? overLine
             : missingTime
               ? "Finding times…"
               : null;
+
+  /* R1571: the batch's checks as issues, one per video and problem, so Schedule says "Fix 3 issues" and opens them
+     grouped ("2 posts missing captions"). What no popup can fix (an import still open, files still to add) keeps the
+     button neutral with its reason; a plan limit is a lock that opens the plans. */
+  const rowViews: BulkRowView[] = rows.map((r, n) => ({ key: r.key, label: r.title.trim() ? `Video ${n + 1} (${r.title.trim().slice(0, 40)})` : `Video ${n + 1}`, state: r.state, gen: r.gen, words: hasWords(r, destOf(r)), genError: r.genError, at: r.at }));
+  const issuesAt = (t: number) => bulkIssues({ rows: rowViews, now: t, nowhere, gap: gapLine });
+  const batchIssues = issuesAt(now);
+  const hardBook = !rows.length || sheet || missing.length ? why : null;
+  const bookView = barView({ disabled: !canBook, hint: why }, batchIssues, { busy, locked: overLine, hard: hardBook });
+  const openBatchFix = (list: readonly Issue[] = batchIssues) => {
+    const open = list.filter((i) => i.severity === "blocking");
+    if (!open.length) return false;
+    setFixOpened(open);
+    setFixOpen(true);
+    return true;
+  };
+  const toWhere = () => {
+    setFixOpen(false);
+    const el = document.getElementById("bulk-where");
+    el?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    (el?.parentElement?.querySelector<HTMLElement>("button[aria-pressed]") ?? null)?.focus({ preventScroll: true });
+  };
+  /** One press per group, and only for the videos still in it: a caption that checks out is never written again. */
+  const batchActions = (g: IssueGroup, open: Issue[]): BatchAction[] => {
+    const keys = open.map((i) => i.postId!).filter(Boolean);
+    if (g.kind === "caption_missing") return [{ label: keys.length === 1 ? "Write the missing caption" : `Write the ${keys.length} missing captions`, primary: true, icon: Sparkles, onRun: () => retryGen(keys) }];
+    if (g.kind === "upload_failed") return [{ label: keys.length === 1 ? "Retry the upload" : `Retry ${keys.length} uploads`, primary: true, icon: RotateCcw, onRun: () => keys.forEach((k) => patch(k, { state: "waiting" })) }];
+    if (g.kind === "no_destinations" || g.kind === "account_missing") return [{ label: "Pick where they go", primary: true, onRun: toWhere }];
+    return [];
+  };
+  /** A fix for one video in its line: a new time it is checked against, or its own caption to write. */
+  const batchItemFix = (i: Issue) => {
+    const r = rows.find((x) => x.key === i.postId);
+    if (!r) return null;
+    if (i.kind === "schedule_past" && r.at)
+      return (
+        <div className="mt-2">
+          <InlineScheduleEditor value={new Date(r.at)} tz={tz} problem={null} onSave={(d) => patch(r.key, { at: d.toISOString(), pinned: true })} destination={joinAnd(destOf(r).map((p) => PLATFORM_META[p].name))} check={(d) => (d.getTime() < Date.now() + 60_000 ? "Pick a time in the future." : null)} />
+        </div>
+      );
+    if (i.kind === "caption_missing")
+      return (
+        <Button variant="ghost" size="sm" className="mt-1 min-h-11" onClick={() => (setFixOpen(false), setEditing(r.key), requestAnimationFrame(() => document.getElementById(`bulk-row-${r.key}`)?.scrollIntoView({ block: "center" })))} disabled={!r.at}>
+          Write it myself
+        </Button>
+      );
+    return null;
+  };
 
   /** One video as booked: each place's reviewed words (the batch's hashtags added), the title, and what was seen. */
   const bookItem = (x: Row, places: Platform[]) => {
@@ -502,7 +565,12 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
 
   const book = async () => {
     const late = firstTooSoon(rows.map((r) => r.at), Date.now());
-    if (late >= 0) return toast(`The time for video ${late + 1} has passed or is under a minute away. Pick a new time for it, then book.`, "error");
+    // R1571: a time that ran out since the list was checked opens its fix, with every other one still open.
+    if (late >= 0) {
+      setNow(Date.now());
+      if (openBatchFix(issuesAt(Date.now()))) return;
+      return toast(`The time for video ${late + 1} has passed or is under a minute away. Pick a new time for it, then book.`, "error");
+    }
     // R1503: a batch booked in full turns to its summary behind the Sweep (Liquid Glass only).
     const turn = beginTurn();
     setBusy(true);
@@ -726,7 +794,7 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
               {rows.map((r, i) => {
                 const long = tooLongFor(r.duration, destOf(r));
                 return (
-                  <motion.li key={r.key} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-[24px] p-3 hairline sm:p-4">
+                  <motion.li key={r.key} id={`bulk-row-${r.key}`} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-[24px] p-3 hairline sm:p-4">
                     <div className="flex gap-3 sm:gap-4">
                       <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-2xl bg-secondary hairline">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -823,12 +891,27 @@ Spaced over the days ahead, one a day where they fit. {plan.reason}
               <p className="text-sm text-muted-foreground" aria-live="polite">
                 {why ?? (multi ? `${total} post${total === 1 ? "" : "s"} across ${acctIds.length} account${acctIds.length === 1 ? "" : "s"}.` : bookingSummary(bookingGroups(rows, destOf), (p) => PLATFORM_META[p].name))}
               </p>
-              <Button variant="lime" onClick={book} disabled={!canBook}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CalendarCheck2 className="h-4 w-4" aria-hidden />}
-                {busy ? "Booking…" : `Schedule all ${rows.length}`}
-              </Button>
+              <SmartActionButton
+                view={bookView}
+                labels={{ ready: `Schedule all ${rows.length}`, processing: "Booking…", done: "Booked", locked: "See plans" }}
+                onRun={() => void book()}
+                onResolve={() => openBatchFix()}
+                onLocked={() => overLine && offerUpgrade(overLine, "posts")}
+                icon={CalendarCheck2}
+                className="min-h-11 sm:min-w-44"
+              />
             </div>
           )}
+          <BatchErrorResolver
+            open={fixOpen}
+            onClose={() => setFixOpen(false)}
+            opened={fixOpened}
+            live={batchIssues}
+            checking={bulkChecking(rowViews)}
+            scope={`${rows.length} video${rows.length === 1 ? "" : "s"} in this batch. Nothing is booked until you press Schedule.`}
+            actionsFor={batchActions}
+            itemFix={batchItemFix}
+          />
         </>
       )}
     </div>
