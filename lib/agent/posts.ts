@@ -41,6 +41,8 @@ export type PostQuery = {
   excludeTargetIds?: string[] | null;
   excludePostIds?: string[] | null;
   limit?: number | null;
+  /** R1575: "desc" reads the latest first, so a capped read (diagnose) keeps the newest posts, not the oldest. */
+  order?: "asc" | "desc";
 };
 
 const TARGET = { id: true, platform: true, socialAccountId: true, title: true, caption: true, description: true, hashtags: true, firstComment: true, thread: true, platformStatus: true } as const;
@@ -125,9 +127,13 @@ const MAX_BLOCKED = 500;
 export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number; blocked: FoundPost[] };
 
 /**
- * Every post the query matches, read page by page (never just the first page), soonest first. `limit` keeps the
+ * Every post the query matches, read page by page (never just the first page), soonest first (latest first with `order: "desc"`). `limit` keeps the
  * first N. Posts whose every destination is outside what the agent may use are counted in `notAllowed` and left out.
  */
+const SOONEST_FIRST: Prisma.PostOrderByWithRelationInput[] = [{ scheduledAt: { sort: "asc", nulls: "last" } }, { id: "asc" }];
+// R1575: a post published right away has no scheduledAt, so the latest-first read goes by publishedAt first.
+const NEWEST_FIRST: Prisma.PostOrderByWithRelationInput[] = [{ publishedAt: { sort: "desc", nulls: "last" } }, { scheduledAt: { sort: "desc", nulls: "last" } }, { id: "desc" }];
+
 export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   const where = whereOf(who, q);
   const want = Math.min(q.limit && q.limit > 0 ? q.limit : MAX_POSTS, MAX_POSTS);
@@ -136,7 +142,7 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   let notAllowed = 0;
   let more = false;
   for (let skip = 0; ; skip += PAGE) {
-    const page = await db.post.findMany({ where, select: POST, orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { id: "asc" }], skip, take: PAGE });
+    const page = await db.post.findMany({ where, select: POST, orderBy: q.order === "desc" ? NEWEST_FIRST : SOONEST_FIRST, skip, take: PAGE });
     for (const p of page) {
       // A post with no destinations yet (a bare draft) has nothing the agent could be kept away from.
       if (p.targets.length && !targetsInScope(who, p, q).length) {

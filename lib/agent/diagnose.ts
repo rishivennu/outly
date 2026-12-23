@@ -51,7 +51,7 @@ export async function diagnoseFor(who: Who, ask: DiagnoseAsk): Promise<DiagnoseO
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.out;
 
-  const q: PostQuery = { statuses: ["published"], from: new Date(who.now.getTime() - DIAGNOSE_DAYS * DAY), platforms: (ask.platforms as Platform[] | null) ?? null, format: ask.format, accountIds: who.pick?.length ? who.pick : null };
+  const q: PostQuery = { statuses: ["published"], from: new Date(who.now.getTime() - DIAGNOSE_DAYS * DAY), platforms: (ask.platforms as Platform[] | null) ?? null, format: ask.format, accountIds: who.pick?.length ? who.pick : null, order: "desc" };
   const [found, personal, platforms] = await Promise.all([findPosts(who, q), hasIntelligence(who.ownerId, "personalized_recommendations_enabled").catch(() => false), measuredPlatforms(who)]);
   const when = (p: FoundPost) => (p.publishedAt ?? p.scheduledAt)?.getTime() ?? 0;
   const posts = [...found.posts].sort((a, b) => when(b) - when(a));

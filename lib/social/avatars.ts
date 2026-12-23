@@ -46,6 +46,9 @@ const tried: Map<string, number> = (g.__avatarTried ??= new Map());
 /** Tests only: forget when each account was last tried. */
 export const __forgetAvatarTries = () => tried.clear();
 
+/** Linked avatars are read this many at a time, by id, so a sweep never holds the whole table. */
+const SCAN_PAGE = 1000;
+
 export type AvatarSweep = { due: number; updated: number; cleared: number; failed: number };
 type Outcome = "updated" | "cleared" | "failed";
 
@@ -53,12 +56,20 @@ export async function refreshAvatars(now = new Date(), opts: { limit?: number; b
   const started = Date.now();
   const t = now.getTime();
   for (const [id, at] of tried) if (t - at >= AVATAR_RETRY_MS) tried.delete(id);
-  const links = await db.socialAccount.findMany({
-    where: { platform: { in: [...AVATAR_PLATFORMS] }, status: "connected", avatar: { contains: "oe=" } },
-    select: { id: true, avatar: true },
-  });
+  // R1575: read in pages by id (every account is still looked at, never all of them at once); only due ones are kept.
+  const links: { id: string; avatar: string | null }[] = [];
+  for (let after: string | null = null; ; ) {
+    const page: { id: string; avatar: string | null }[] = await db.socialAccount.findMany({
+      where: { platform: { in: [...AVATAR_PLATFORMS] }, status: "connected", avatar: { contains: "oe=" }, ...(after ? { id: { gt: after } } : {}) },
+      select: { id: true, avatar: true },
+      orderBy: { id: "asc" },
+      take: SCAN_PAGE,
+    });
+    for (const a of page) if (avatarDue(a.avatar, now) && !tried.has(a.id)) links.push(a);
+    if (page.length < SCAN_PAGE) break;
+    after = page[page.length - 1]!.id;
+  }
   const due = links
-    .filter((a) => avatarDue(a.avatar, now) && !tried.has(a.id))
     .sort((a, b) => metaUrlExpiry(a.avatar)!.getTime() - metaUrlExpiry(b.avatar)!.getTime());
   const out: AvatarSweep = { due: due.length, updated: 0, cleared: 0, failed: 0 };
   const pick = due.slice(0, opts.limit ?? LIMIT).map((a) => a.id);

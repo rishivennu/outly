@@ -83,11 +83,48 @@ export function grantLabel(list: readonly Pick<RestrictedAccount, "id" | "source
   return "Allow access";
 }
 export const GRANT_LOCKED_TEXT = "Only the owner or a manager can change what the agent may manage. Ask them to review permissions.";
+/** R1575: shown instead of the grant button when every blocked account is outside the ones this person manages. */
+export const GRANT_OUTSIDE_TEXT = "These accounts are outside the ones you manage, so you can't allow them here. Ask the owner to review permissions.";
+
+/** R1575: whether the grant button can allow anything for this person: a switch (captions, schedules) or an account they reach. */
+export function canGrant(list: readonly Pick<RestrictedAccount, "id">[], reach: readonly { accountId: string }[]): boolean {
+  // No list (not loaded, or a caller that does not pass one) never hides the button: the server still decides.
+  if (!reach.length) return true;
+  return list.some((a) => !a.id || reach.some((r) => r.accountId === a.id));
+}
 
 /** A row still waiting for a decision about its time: the card offers keep, next day, or a picked time. */
 export const isPastRow = (l: Pick<ChangeLine, "code" | "status">): boolean => l.code === "past_time" && l.status === "flagged";
 /** The short label of a row's code ("Agent permission needed"), or null. */
 export const codeLabel = (code: string | null | undefined): string | null => (isOutcomeCode(code) ? OUTCOME_LABEL[code] : null);
+/** The time zone this device reads clocks in, "" when the browser does not say. */
+export const deviceZone = (): string => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * R1575: a time picked on the device read back in the time zone the schedule uses, when the two differ (a phone
+ * abroad), so the creator sees when the post really goes out. null when both read the same clock, or tz is unknown.
+ */
+export function zoneLine(at: Date | string | null, tz: string | null | undefined, device: string = deviceZone()): string | null {
+  if (!at || !tz) return null;
+  const d = typeof at === "string" ? new Date(at) : at;
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const opts: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" };
+    const there = new Intl.DateTimeFormat(undefined, { ...opts, timeZone: tz }).format(d);
+    // Compared as clock readings, not names: Asia/Calcutta on the device and Asia/Kolkata on the schedule are one clock.
+    if (there === new Intl.DateTimeFormat(undefined, { ...opts, timeZone: device || undefined }).format(d)) return null;
+    return `That is ${there} in ${tz.replace(/_/g, " ")}, the time zone your schedule uses.`;
+  } catch {
+    return null;
+  }
+}
+
 /** A picked wall-clock time (the browser's own clock, from <input type="datetime-local">) as an instant, null when unreadable or not ahead. */
 export function pickedTime(value: string, now = Date.now()): string | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;

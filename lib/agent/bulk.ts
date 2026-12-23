@@ -864,14 +864,16 @@ export async function approveOperation(who: Who, id: string, opts: { confirmed?:
   if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
   if (op.status === "superseded") throw new HttpError(409, "This preview was replaced by a newer one. Approve the newest preview instead.", "STALE_PREVIEW");
   if (op.status !== "preview") return op;
-  if (op.total <= 0) throw new HttpError(409, "There is nothing to change in this preview.", "NOTHING_TO_DO");
+  // R1575: the yes applies the rows pending now, not the stored total (a past-time decision may have just moved some).
+  const total = await db.agentOperationChange.count({ where: { operationId: op.id, status: "pending" } });
+  if (total <= 0) throw new HttpError(409, "There is nothing to change in this preview.", "NOTHING_TO_DO");
   if (op.risk === "high" && !opts.confirmed) throw new HttpError(409, "This change can't be undone from here, so it needs one more yes. Press Approve on the preview card.", "CONFIRM_NEEDED");
   const held = await reserveAgentRun(who.ownerId, `op:${op.id}`, who.now);
   if (!held.ok) throw new HttpError(402, held.reason ?? "You've used all your agent tasks this month.", "AGENT_RUNS_USED_UP", { feature: "agent", upgrade: "/billing" });
-  const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preview" }, data: { status: "approved", approvedAt: new Date(), approvedById: who.actorId } });
+  const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preview" }, data: { status: "approved", approvedAt: new Date(), approvedById: who.actorId, total } });
   if (n.count) {
     await syncTask(op, "approved");
-    await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "operation.approved", summary: `Approved: ${op.kind}, ${op.total} changes.`, data: { operationId: op.id, taskId: op.taskId, kind: op.kind } });
+    await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "operation.approved", summary: `Approved: ${op.kind}, ${total} changes.`, data: { operationId: op.id, taskId: op.taskId, kind: op.kind } });
   }
   return (await db.agentOperation.findFirst({ where: { id: op.id, ownerId: who.ownerId } })) ?? op;
 }

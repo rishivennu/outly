@@ -704,12 +704,15 @@ export const GRANT_ROLE = "Only the owner or a manager can change what the agent
  * and only within the person's own reach, then makes the preview again from the stored request: the creator never
  * types it twice, and the new preview still waits for its yes.
  */
+/** R1575: what a task says when access was granted but the fresh preview could not be made. */
+export const GRANTED_NO_PREVIEW = "Access was granted, but the preview couldn't be made again. Ask again in the chat.";
+
 export async function grantAndResume(user: SessionUser, id: string, opts: { budgetMs?: number } = {}): Promise<TaskView> {
   const t = await owned(user, id);
   if (!canDecide(user.role)) throw new HttpError(403, GRANT_ROLE, "ROLE");
   await assertAgentAccess(user.id, user.role, { newRun: false });
   if (!t.operationId || !isPreviewStatus(t.status)) throw new HttpError(409, "This task has no blocked change waiting.", "NO_OPERATION");
-  const op = await db.agentOperation.findFirst({ where: { id: t.operationId, ownerId: user.id }, select: { status: true, scope: true } });
+  const op = await db.agentOperation.findFirst({ where: { id: t.operationId, ownerId: user.id }, select: { status: true, scope: true, idemKey: true } });
   if (op?.status !== "preview") throw new HttpError(409, "This preview was replaced by a newer one.", "STALE_PREVIEW");
   const scope = parse<{ restricted?: { id?: unknown }[]; flag?: unknown }>(op.scope, {});
   const ids = (Array.isArray(scope.restricted) ? scope.restricted : []).map((r) => r?.id).filter((x): x is string => typeof x === "string");
@@ -730,14 +733,27 @@ export async function grantAndResume(user: SessionUser, id: string, opts: { budg
   }
   if (scope.flag === "editCaptions" || scope.flag === "manageSchedules") patch[scope.flag] = true;
   if (!Object.keys(patch).length) throw new HttpError(409, "There is nothing left to allow for this change.", "NOTHING_TO_DO");
-  await saveAgentSettings(user.id, realUserId(user), { permissions: patch });
+  // R1575: only the press that retires this preview grants and remakes it; a double press or a second tab gets a 409.
+  const claimed = await db.agentOperation.updateMany({ where: { id: t.operationId, ownerId: user.id, status: "preview" }, data: { status: "superseded", idemKey: null } });
+  if (!claimed.count) throw new HttpError(409, "This preview was replaced by a newer one.", "STALE_PREVIEW");
+  try {
+    await saveAgentSettings(user.id, realUserId(user), { permissions: patch });
+  } catch (err) {
+    // Nothing was granted, so the blocked preview comes back as it was.
+    const back = { where: { id: t.operationId, ownerId: user.id, status: "superseded" } };
+    await db.agentOperation.updateMany({ ...back, data: { status: "preview", idemKey: op.idemKey } }).catch(() => db.agentOperation.updateMany({ ...back, data: { status: "preview" } })).catch(() => null);
+    throw err;
+  }
   await agentEvent(user.id, { actorId: realUserId(user), actor: "creator", type: "operation.permissions_granted", summary: `Access granted from a blocked change: ${Object.keys(patch).join(", ")}.`, data: { operationId: t.operationId, taskId: t.id, keys: Object.keys(patch), accounts: patch.accounts ? grantable.length : 0 } });
   // Spec section 28: fresh permissions, the same request, a fresh preview that still waits for its yes.
   const who = await whoOf(user);
   if (t.conversationId) who.pick = await conversationScope(user.id, t.conversationId, user.scope ?? null);
   const e = readEntities(parse(t.entities, {}));
-  await dropPreview(who, t.operationId);
-  const step = await proceed(who, t, e, opts.budgetMs ?? 6_000);
+  const step = await proceed(who, t, e, opts.budgetMs ?? 6_000).catch(async (err) => {
+    // R1575: access is granted but the fresh preview failed: the task says so instead of pointing at the old preview.
+    await db.agentTask.updateMany({ where: { id: t.id, ownerId: user.id }, data: { status: "failed", error: GRANTED_NO_PREVIEW, finishedAt: new Date() } }).catch(() => null);
+    throw err;
+  });
   await save(who.ownerId, t.id, e, step);
   if (t.conversationId) await db.agentMessage.create({ data: { conversationId: t.conversationId, ownerId: user.id, role: "agent", text: `Access granted. ${step.text}`.slice(0, 4000), taskId: t.id } }).catch(() => null);
   return view(user.id, id);

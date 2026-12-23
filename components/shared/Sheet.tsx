@@ -12,8 +12,9 @@ import { T, FX } from "@/lib/motion/tokens";
  * the focus where it moved it on close, instead of back on the trigger.
  * R1574: kb-sheet (app/keyboard.css) sits it on an open phone keyboard and fits it to what is visible; the body
  * scrolls, and the keyboard watcher brings a covered field into view inside it.
+ * R1575: `footer` (optional) is a bar under the scrolling body, outside it, so it never sits on top of the last rows.
  */
-export function Sheet({ open, onOpenChange, title, description, children, side = "right", className, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; side?: "right" | "center"; className?: string; onCloseAutoFocus?: (e: Event) => void }) {
+export function Sheet({ open, onOpenChange, title, description, children, footer, side = "right", className, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; footer?: React.ReactNode; side?: "right" | "center"; className?: string; onCloseAutoFocus?: (e: Event) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -54,6 +55,7 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
                 <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6">
                   <PresenceBoundary>{children}</PresenceBoundary>
                 </div>
+                {footer && <div className="shrink-0">{footer}</div>}
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>

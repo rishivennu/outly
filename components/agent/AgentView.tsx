@@ -6,7 +6,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Sheet } from "@/components/shared/Sheet";
 import { Skeleton } from "@/components/shared/Skeleton";
 import { useToast } from "@/components/shared/Toast";
-import { isRunFinal } from "@/lib/agent/state-core";
+import { isRunActive, isRunFinal } from "@/lib/agent/state-core";
 import { modeOf, scopeLine } from "@/lib/agent/scope-core";
 import { chatTitle } from "@/lib/agent/title-core";
 import type { AgentHomeView, ConversationListItem, ConversationView, RunView, SendResult, SettingsView, TaskView } from "@/lib/agent/views";
@@ -460,7 +460,8 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const live = run && !isRunFinal(run.status) ? run : null;
   const agent = agentStatus({ settings, access, run: live, pendingApprovals: home.approvals.pending });
   const locked = isLocked(access);
-  const working = !!live && !["awaiting_info", "awaiting_approval"].includes(live.status);
+  // R1575: only a run that is planning, queued or running is "Working"; a paused or waiting one is not.
+  const working = !!live && isRunActive(live.status);
   const avail = availability(access, working);
   const auto = automation(settings, access);
   const block = composerBlock(access, !!conv?.archived);

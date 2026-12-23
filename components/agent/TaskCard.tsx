@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT } from "./agent-core";
 import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
-import { approveMiss, approveView, blockedLine, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, type ApproveMiss, type ChangeTab } from "./task-card-core";
+import { approveMiss, approveView, blockedLine, canGrant, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
 
 type Answer = { task: TaskView };
 /** R1574: a decision about posts whose requested time has passed. No postId = every such post in the change. */
@@ -231,6 +231,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const blocked = preview || kind === "result" ? blockedLine(op) : null;
   const deciding = preview ? needsLine(op.counts.needsInput) : null;
   const restricted = op.result?.restrictedAccounts ?? [];
+  const grantable = canGrant(restricted, accounts);
   const decide: Decide | undefined = preview
     ? async (d) => !!(await act("decide", "/decide", d, d.choice === "keep" ? "Kept the original time." : "New time set. Approve to apply it."))
     : undefined;
@@ -333,7 +334,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
           <h3 className="text-[13px] font-semibold">Examples</h3>
           <ul className="mt-2 grid grid-cols-1 gap-2">
             {op.examples.slice(0, 3).map((l) => (
-              <ChangeRow key={l.id} l={l} decide={decide} busy={busy !== null} />
+              <ChangeRow key={l.id} l={l} decide={decide} busy={busy !== null} tz={op.result?.timezone} />
             ))}
           </ul>
         </div>
@@ -417,7 +418,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
 
       {showChanges && (kind === "preview" || kind === "result") && (
         <div id={changesId} className="mt-4">
-          <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.counts.pending}:${op.counts.needsInput ?? 0}:${op.undo?.at ?? ""}`} preview={preview} decide={decide} busy={busy !== null} />
+          <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.counts.pending}:${op.counts.needsInput ?? 0}:${op.undo?.at ?? ""}`} preview={preview} decide={decide} busy={busy !== null} tz={op.result?.timezone} />
         </div>
       )}
 
@@ -450,8 +451,9 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
             <Link href="/accounts" className={cn(SMALL_BTN, "mt-3")}>Reconnect account</Link>
           )}
           {!canDecide && <p className="mt-4 text-[13px] text-muted-foreground">{GRANT_LOCKED_TEXT}</p>}
+          {canDecide && !grantable && <p className="mt-4 text-[13px] text-muted-foreground" data-agent-grant-outside>{GRANT_OUTSIDE_TEXT}</p>}
           <div className="mt-4 grid grid-cols-1 gap-2">
-            {canDecide && (
+            {canDecide && grantable && (
               <Button
                 variant="primary"
                 disabled={busy !== null}
@@ -620,7 +622,7 @@ function PostRow({ p }: { p: PostLine }) {
  * back (blocked, a time that has passed) shows what it holds now and what was asked for, never "No time set" for a
  * post that keeps its time; a time that has passed offers keep, next day, or a picked time.
  */
-function ChangeRow({ l, decide, busy = false }: { l: ChangeLine; decide?: Decide; busy?: boolean }) {
+function ChangeRow({ l, decide, busy = false, tz }: { l: ChangeLine; decide?: Decide; busy?: boolean; tz?: string | null }) {
   const held = codeLabel(l.code);
   const s = held && l.status !== "applied" ? { label: held, tone: l.code === "kept_original" ? ("idle" as const) : ("warn" as const) } : changeStatus(l.status);
   const requested = l.requested ?? null;
@@ -690,6 +692,7 @@ function ChangeRow({ l, decide, busy = false }: { l: ChangeLine; decide?: Decide
                 Use this time
               </button>
               {value && !picked && <p className="basis-full text-[12px] text-warning-ink">Pick a time that is still ahead.</p>}
+              {picked && zoneLine(picked, tz) && <p className="basis-full text-[12px] text-muted-foreground" data-agent-pick-zone>{zoneLine(picked, tz)}</p>}
             </div>
           )}
         </div>
@@ -699,7 +702,7 @@ function ChangeRow({ l, decide, busy = false }: { l: ChangeLine; decide?: Decide
 }
 
 /** The posts one task touches, a page at a time, read from the server every time the card's numbers move. */
-function Changes({ taskId, stamp, preview, decide, busy = false }: { taskId: string; stamp: string; preview: boolean; decide?: Decide; busy?: boolean }) {
+function Changes({ taskId, stamp, preview, decide, busy = false, tz }: { taskId: string; stamp: string; preview: boolean; decide?: Decide; busy?: boolean; tz?: string | null }) {
   const [tab, setTab] = useState<ChangeTab>("all");
   const [lines, setLines] = useState<ChangeLine[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
@@ -764,7 +767,7 @@ function Changes({ taskId, stamp, preview, decide, busy = false }: { taskId: str
       {lines && lines.length > 0 && (
         <ul className="mt-3 grid grid-cols-1 gap-2">
           {lines.map((l) => (
-            <ChangeRow key={l.id} l={l} decide={decide} busy={busy} />
+            <ChangeRow key={l.id} l={l} decide={decide} busy={busy} tz={tz} />
           ))}
         </ul>
       )}

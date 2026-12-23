@@ -138,7 +138,8 @@ export function activeWork(o: { run: Pick<RunView, "id" | "status" | "conversati
     const kind = cardKind(t);
     const base = { kind: "task" as const, id: t.id, tone: taskTone(t.status) };
     if (kind === "ask") return { ...base, label: "Waiting for your answer", line: t.question, needsYou: true };
-    if (kind === "preview") return { ...base, label: "Waiting for your approval", line: t.operation?.what ?? null, needsYou: true };
+    // R1575: a preview held for access or a decision says so, the same words as its card ("Needs permission").
+    if (kind === "preview") return { ...base, label: t.status === "needs_permission" || t.status === "needs_attention" ? t.statusLabel : "Waiting for your approval", line: t.operation?.what ?? null, needsYou: true };
     if (kind === "confirm") return { ...base, label: "Waiting for your approval", line: t.note ?? null, needsYou: true };
     if (kind === "paused") return { ...base, label: t.statusLabel, line: "Turn the agent back on, then continue.", needsYou: true };
     if (kind === "progress") {

@@ -116,8 +116,35 @@ export function SettingsSheet({ open, onOpenChange, settings, accounts, canDecid
   };
 
   const form = { draft, setDraft, accounts, off, autopilot };
+  // R1575: the Save bar sits under the Sheet's scrolling body (Sheet footer), so it never covers the last rows.
+  const footer = canDecide && (tab !== "knowledge" || dirty) ? (
+    <div className="border-t border-border/60 bg-background/90 px-6 py-3" data-agent-settings-footer>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <p aria-live="polite" className="min-w-0 flex-1 text-[13px]">
+          {problem && dirty ? (
+            <span className="text-destructive">
+              {SETTINGS_TABS.find((t) => t.id === problem.tab)!.label}: {problem.text}
+            </span>
+          ) : dirty ? (
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <span aria-hidden className="h-2 w-2 rounded-full bg-warning" />
+              Unsaved changes
+            </span>
+          ) : (
+            <span className="text-muted-foreground">No changes</span>
+          )}
+        </p>
+        <Button variant="ghost" size="sm" onClick={discard} disabled={busy || !dirty}>
+          Discard
+        </Button>
+        <Button variant="lime" size="sm" onClick={save} disabled={busy || !dirty || !!problem}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  ) : null;
   return (
-    <Sheet open={open} onOpenChange={close} title="Agent settings">
+    <Sheet open={open} onOpenChange={close} title="Agent settings" footer={footer}>
       <div className="sticky top-0 z-10 -mx-6 bg-background/80 px-6 pb-2 pt-1 backdrop-blur">
         <div role="tablist" aria-label="Settings sections" onKeyDown={onKey} data-lenis-prevent className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-full bg-secondary/60 p-1 hairline [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {SETTINGS_TABS.map((t, i) => (
@@ -151,32 +178,6 @@ export function SettingsSheet({ open, onOpenChange, settings, accounts, canDecid
           </div>
         )}
       </div>
-      {canDecide && (tab !== "knowledge" || dirty) && (
-        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-6 border-t border-border/60 bg-background/90 px-6 py-3 backdrop-blur" data-agent-settings-footer>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <p aria-live="polite" className="min-w-0 flex-1 text-[13px]">
-              {problem && dirty ? (
-                <span className="text-destructive">
-                  {SETTINGS_TABS.find((t) => t.id === problem.tab)!.label}: {problem.text}
-                </span>
-              ) : dirty ? (
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <span aria-hidden className="h-2 w-2 rounded-full bg-warning" />
-                  Unsaved changes
-                </span>
-              ) : (
-                <span className="text-muted-foreground">No changes</span>
-              )}
-            </p>
-            <Button variant="ghost" size="sm" onClick={discard} disabled={busy || !dirty}>
-              Discard
-            </Button>
-            <Button variant="lime" size="sm" onClick={save} disabled={busy || !dirty || !!problem}>
-              {busy ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
-      )}
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
