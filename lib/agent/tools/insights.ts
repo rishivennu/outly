@@ -10,6 +10,7 @@ import { mediaLibrary } from "../../media/library";
 import { getBestTimes } from "../../schedule/best-time-server";
 import { agentEvent } from "../audit";
 import { listInbox } from "../community";
+import { diagnoseFor, type DiagnoseOut } from "../diagnose";
 import { rankPosts, totalsFor } from "../performance";
 import { agentMayUse } from "../policy-core";
 import { accountNames, findPosts, getPost, lineOf, queryOf, resolveAccounts, targetsInScope, type Who } from "../posts";
@@ -311,4 +312,25 @@ const listClips: OpsTool<{ jobId?: string | null }, { jobId: string | null; clip
     }),
 };
 
-export const insightTools: OpsTool<any, any>[] = [topPosts, postAnalytics, bestTimes, listMedia, searchMedia, listComments, listAutoReplies, pauseAutoReply, jobStatus, listClips];
+/* ---------- R1574: why posts do well or badly ---------- */
+
+const DiagnoseIn = z.object({
+  platforms: z.array(z.enum(PLATFORMS)).nullish(),
+  format: z.enum(["video"]).nullish(),
+  focus: z.enum(["why", "worst", "more"]).nullish(),
+  limit: z.number().int().min(1).max(10).nullish(),
+});
+
+const diagnosePerformance: OpsTool<z.infer<typeof DiagnoseIn>, DiagnoseOut> = {
+  name: "diagnose_content_performance",
+  description:
+    "Why the creator's published posts do well or badly: each post's numbers at 24 hours, 72 hours and 7 days against the creator's own median on the same platform at the same age, the best and weakest posts, patterns in recorded hooks, captions and timing (with the Intelligence perk), what is missing, and measurable experiments. Only numbers Outlly holds.",
+  input: DiagnoseIn,
+  output: z.object({ text: z.string(), suggestions: z.array(z.object({ label: z.string(), prompt: z.string() })), lines: z.array(Line), compared: z.number().int(), looked: z.number().int() }),
+  permission: "analytics:read",
+  ...read,
+  errors: [],
+  run: (who, input) => diagnoseFor(who, { platforms: input.platforms ?? null, format: input.format ?? null, focus: input.focus ?? "why", limit: input.limit ?? null }),
+};
+
+export const insightTools: OpsTool<any, any>[] = [topPosts, postAnalytics, bestTimes, listMedia, searchMedia, listComments, listAutoReplies, pauseAutoReply, jobStatus, listClips, diagnosePerformance];

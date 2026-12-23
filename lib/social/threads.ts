@@ -55,6 +55,14 @@ export class ThreadsPublisher implements SocialPublisher {
     return { accessToken: j.access_token, expiresAt: new Date(Date.now() + j.expires_in * 1000) };
   }
 
+  /** R1573: the account's current picture. Its link is signed to expire after a few days (lib/social/avatars.ts). */
+  async profile(account: AccountContext) {
+    const r = await fetch(`${GRAPH}/me?fields=id,threads_profile_picture_url&access_token=${encodeURIComponent(account.accessToken)}`, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "threads profile picture");
+    const p = (await r.json()) as { threads_profile_picture_url?: string };
+    return { avatar: p.threads_profile_picture_url || null };
+  }
+
   validateMedia(m: Parameters<SocialPublisher["validateMedia"]>[0]) {
     return commonMediaChecks(m, { name: "Threads", maxDuration: 300, maxBytes: 1e9 });
   }

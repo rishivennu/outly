@@ -7,7 +7,7 @@ import { parseTurn } from "@/lib/agent/intent-core";
 import { isRunFinal, RUN_LABEL } from "@/lib/agent/state-core";
 import { PLATFORMS } from "@/lib/domain";
 import type { RunStatus } from "@/lib/agent/types";
-import type { AccessView, AccountCapsView, Capability, RunListItem, RunView, TaskView } from "@/lib/agent/views";
+import type { AccessView, AccountCapsView, Capability, MessageView, RunListItem, RunView, TaskView } from "@/lib/agent/views";
 import { platformName, RUN_TONE, type QuickAction, type Tone } from "./agent-core";
 import { cardKind, progressOf, taskTone, type CardKind } from "./task-card-core";
 
@@ -217,6 +217,14 @@ export function suggestions(ctx: WorkspaceContext | null, accounts: Pick<Account
     out.push({ id: r.id, label: r.label(n), prompt: r.prompt });
   }
   return out;
+}
+
+/** R1574: the follow ups the newest agent answer offers, which replace the general chips while it is the latest. */
+export function messageSuggestions(messages: Pick<MessageView, "role" | "data">[] | null | undefined, max = 4): Suggestion[] | null {
+  const last = messages?.length ? messages[messages.length - 1] : null;
+  if (!last || last.role !== "agent") return null;
+  const list = (last.data?.suggestions ?? []).filter((s) => s && s.label && s.prompt).slice(0, max);
+  return list.length ? list.map((s, i) => ({ id: `follow-${i}`, label: s.label, prompt: s.prompt })) : null;
 }
 
 /** The tool each welcome card stands on. A card whose tool the agent does not have is left out. */

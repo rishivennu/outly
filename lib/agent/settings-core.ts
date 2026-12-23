@@ -19,6 +19,8 @@ export const PermissionsInput = z.object({
   dmReplies: z.boolean(),
   dmAutopilot: z.boolean(),
   replyCategories: z.array(z.enum(MESSAGE_CATEGORIES)).max(MESSAGE_CATEGORIES.length),
+  editCaptions: z.boolean(),
+  manageSchedules: z.boolean(),
 });
 
 export const HoursInput = z

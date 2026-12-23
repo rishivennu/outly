@@ -12,6 +12,7 @@ import { LazyChat } from "@/components/support/LazyChat";
 import { LAUNCH_EVENT } from "@/lib/client/launch-event";
 import { whenSettled } from "@/lib/client/when-idle";
 import { isAppPath, isBioPage } from "@/lib/client/routes";
+import { startKeyboardWatch } from "@/lib/use-mobile-keyboard";
 
 // Nothing on the first paint needs these: they load once the page has loaded and the browser is idle.
 const PostHogProvider = dynamic(() => import("@/components/analytics/PostHogProvider").then((m) => m.PostHogProvider), { ssr: false });
@@ -38,6 +39,8 @@ export function RootClient({ children }: { children: React.ReactNode }) {
   // (its own view and tap counts are first-party and set no cookie).
   const bio = isBioPage(path);
   useEffect(() => whenSettled(() => setSettled(true)), []);
+  // R1574: the one phone keyboard watcher for every page (--vvh, --vv-top, --kb and data-kb on <html>).
+  useEffect(() => startKeyboardWatch(), []);
   useEffect(() => {
     if (settled) return;
     const on = (e: Event) => {

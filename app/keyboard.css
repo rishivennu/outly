@@ -1,0 +1,53 @@
+/* ==========================================================================
+   R1574: the phone keyboard. lib/use-mobile-keyboard.ts (mounted once in RootClient) writes on <html>:
+   --vvh (visible height), --vv-top (the visible area's top inside the layout viewport, iOS pans it), --kb (how much of
+   the layout the keyboard covers from the bottom: 0 where the browser resized the layout, so nothing is offset twice)
+   and data-kb="open" while a phone keyboard is up. Desktop never gets data-kb.
+   ========================================================================== */
+
+/* The keyboard covers the home indicator, so nothing keeps room for it (sheets, the composer, Pip's line). */
+html[data-kb="open"] { --sa-b: 0px; }
+
+@media (max-width: 1023.98px) {
+  /* The tab bar (web .mtab, the Android app's .app-tabbar-wrap) steps out while typing and its room goes with it,
+     so the page never keeps both the keyboard and the bar's padding. It comes back the moment the keyboard closes. */
+  html[data-kb="open"] .mtab {
+    opacity: 0; translate: 0 24px; visibility: hidden; pointer-events: none;
+    transition-property: transform, height, translate, opacity, visibility;
+  }
+  html:not([data-kb="open"]) .mtab { transition-property: transform, height, translate, opacity; }
+  html[data-kb="open"] .app-tabbar-wrap { opacity: 0; visibility: hidden; transition: opacity .18s linear, visibility 0s linear .18s; }
+  html:not([data-kb="open"]) .app-tabbar-wrap { transition: opacity .25s linear; }
+  html[data-kb="open"] .app-tabbar-wrap > * { pointer-events: none; }
+  html[data-kb="open"] #main { padding-bottom: 0; }
+
+  /* Pip's closed bubble would sit on the field; an open chat stays. */
+  html[data-kb="open"] .pc-dock:not([data-open]) { opacity: 0; visibility: hidden; pointer-events: none; }
+
+  /* The Agent workspace becomes exactly the visible area: header on top, the messages shrink, the composer sits
+     directly over the keyboard. Fixed to the visual viewport, so an iOS pan never pushes it off screen. */
+  html[data-kb="open"] [data-agent-workspace] {
+    position: fixed; z-index: 50; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto;
+    height: var(--vvh, 100dvh); min-height: 0; padding-top: var(--sa-t);
+    background: hsl(var(--background));
+  }
+
+  /* Bottom sheets (components/shared/Sheet.tsx .kb-sheet, the Android app's .app-sheet) sit on the keyboard and fit
+     what is visible; their own body scrolls and the focused field is brought into view inside it. */
+  html[data-kb="open"] :is(.kb-sheet, .app-sheet) {
+    bottom: var(--kb, 0px); max-height: calc(var(--vvh, 100dvh) - var(--sa-t) - 12px);
+  }
+}
+
+/* A full-screen layer (dialogs, the post window, the command palette: .kb-fit) shrinks to the visible area. */
+html[data-kb="open"] .kb-fit { top: var(--vv-top, 0px); bottom: auto; height: var(--vvh, 100dvh); }
+
+/* Pip's chat is the whole screen on a phone; with the keyboard up it is the visible part of it. */
+@media (max-width: 639.98px) {
+  html[data-kb="open"] .pc-sheet { top: var(--vv-top, 0px); bottom: auto; height: var(--vvh, 100dvh); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-kb="open"] .mtab, html:not([data-kb="open"]) .mtab { translate: none; transition: none; }
+  html[data-kb="open"] .app-tabbar-wrap, html:not([data-kb="open"]) .app-tabbar-wrap { transition: none; }
+}

@@ -48,6 +48,12 @@ export const APPROVAL_FILTER = ["pending", "approved", "rejected", "changes_requ
 const platform = z.enum(PLATFORMS);
 export const TaskApproveBody = z.object({ confirmed: z.boolean().optional() });
 export const TaskUndoBody = z.object({ platforms: z.array(platform).max(PLATFORMS.length).optional() });
+/** R1574: a decision about posts whose requested time has passed. `at` only with "at"; no postId = every such post. */
+export const TaskDecideBody = z
+  .object({ choice: z.enum(["keep", "next_day", "at"]), postId: z.string().min(1).max(64).optional(), at: z.string().datetime({ offset: true }).optional() })
+  .refine((b) => b.choice !== "at" || !!b.at, { message: "Pick a time." })
+  // One picked time is for one post: two posts on one account at the same instant would clash.
+  .refine((b) => b.choice !== "at" || !!b.postId, { message: "Pick the post this time is for." });
 export const CHANGE_FILTERS = ["all", "changed", "problems", "pending"] as const;
 export const ChangesQuery = z.object({
   filter: z.enum(CHANGE_FILTERS).optional(),

@@ -146,6 +146,14 @@ export class FacebookPublisher implements SocialPublisher {
     return { accessToken: account.accessToken };
   }
 
+  /** R1573: the Page's current picture, read with the Page's own token. Its link is signed to expire after a few days. */
+  async profile(account: AccountContext) {
+    const r = await fetch(`${GRAPH}/${encodeURIComponent(account.platformUserId)}?fields=id,picture{url}&access_token=${encodeURIComponent(account.accessToken)}`, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "facebook page picture");
+    const p = (await r.json()) as Partial<FbPage>;
+    return { avatar: p.picture?.data?.url || null };
+  }
+
   validateMedia(m: Parameters<SocialPublisher["validateMedia"]>[0]) {
     return commonMediaChecks(m, { name: "Facebook Reels", maxDuration: 90, maxBytes: 1e9, preferVertical: true });
   }

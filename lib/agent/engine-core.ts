@@ -5,6 +5,7 @@
  */
 import { isStepFinal } from "./state-core";
 import type { AgentPlan, AgentSettingsView, AgentTool, AgentToolName, Outcome, RunStatus, StepStatus } from "./types";
+import type { MessageData } from "./views";
 
 export const stepIdemKey = (runId: string, key: string) => `${runId}:${key}`;
 
@@ -178,6 +179,14 @@ export function dependantsOf(steps: { key: string; dependsOn: string[] }[], key:
 export type SummaryStep = { title: string; status: StepStatus; outcome: string | null; message: string | null };
 
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** A step message that says only that it finished adds nothing to its title. */
+const EMPTY_MESSAGE = /^(?:done|ok|okay|finished|completed|success)\.?$/i;
+const SAID_MAX = 600;
+const said = (m: string) => {
+  const t = m.trim().replace(/\s+$/, "");
+  const c = t.length > SAID_MAX ? `${t.slice(0, SAID_MAX - 3).trimEnd()}...` : t;
+  return /[.!?:]$/.test(c) ? c : `${c}.`;
+};
 
 /**
  * What the agent says in the chat after a turn. It only reports what the steps say: done is done, a request is a
@@ -193,8 +202,11 @@ export function runSummary(run: { status: RunStatus; question: string | null; er
   const failed = steps.filter((s) => s.status === "failed");
   const waiting = steps.filter((s) => s.status === "waiting");
   const open = steps.filter((s) => !isStepFinal(s.status) && s.status !== "waiting_approval" && s.status !== "waiting");
-  lines.push(`Plan: ${steps.length} step${steps.length === 1 ? "" : "s"}.`);
-  if (done.length) lines.push(`Done: ${list(done.map((s) => s.title))}.`);
+  // R1574: what the steps found leads, in their own words; the step list itself stays on the card under Details.
+  const found = done.filter((s) => s.message?.trim() && !EMPTY_MESSAGE.test(s.message.trim()));
+  for (const s of found) lines.push(`${s.title}: ${said(s.message!)}`);
+  const quiet = done.filter((s) => !found.includes(s));
+  if (quiet.length) lines.push(`${found.length ? "Also done" : "Done"}: ${list(quiet.map((s) => s.title))}.`);
   if (approvals.length) lines.push(`Waiting for your approval: ${list(approvals.map((s) => s.title))}. Nothing goes out until you approve it.`);
   const question = steps.find((s) => s.status === "waiting" && s.outcome === "needs_info");
   if (question || run.question) lines.push(`I need an answer: ${run.question ?? question?.message ?? ""}`.trim());
@@ -209,4 +221,46 @@ export function runSummary(run: { status: RunStatus; question: string | null; er
   if (run.status === "cancelled") lines.push("The task was cancelled.");
   if (run.practice) lines.push("This uses practice accounts only, so nothing is posted for real.");
   return lines.join("\n");
+}
+
+/* ------------------------------------------------------------------ R1574: repeats and follow-ups */
+
+export const REPEAT_WINDOW_MS = 10 * 60_000;
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * The same request failed in this chat minutes ago: what failed is said again, and nothing is run, so a loop of
+ * identical failures never starts. Null when this is a different request, too long ago, or the last task didn't fail.
+ */
+export function repeatedFailure(text: string, last: { instruction: string; status: string; error: string | null; failedStep: { title: string; message: string | null } | null; at: Date } | null, now: Date): string | null {
+  if (!last || last.status !== "failed" || !words(text) || words(text) !== words(last.instruction)) return null;
+  if (now.getTime() - last.at.getTime() > REPEAT_WINDOW_MS) return null;
+  const why = (last.failedStep ? `"${last.failedStep.title}" failed: ${last.failedStep.message ?? "no details"}` : (last.error ?? "it didn't finish")).trim().replace(/[.\s]+$/, "");
+  return `This is the same request that failed here a few minutes ago (${why}). Running it again unchanged would most likely fail the same way, so I haven't started it. Fix what that says, or tell me what to change, for example the account, the date or the wording. To try it exactly as it is anyway, send it once more.`;
+}
+
+const MAX_SUGGESTIONS = 4;
+const SUGGESTION_MAX = 200;
+
+/** AgentMessage.data, read defensively: anything unreadable is no data. */
+export function readMessageData(raw: string | null | undefined): MessageData | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { suggestions?: unknown };
+    const list = Array.isArray(v?.suggestions) ? v.suggestions : [];
+    const suggestions = list
+      .filter((s): s is { label: string; prompt: string } => !!s && typeof s === "object" && typeof (s as { label?: unknown }).label === "string" && typeof (s as { prompt?: unknown }).prompt === "string")
+      .map((s) => ({ label: s.label.slice(0, SUGGESTION_MAX), prompt: s.prompt.slice(0, SUGGESTION_MAX) }))
+      .filter((s) => s.label.trim() && s.prompt.trim())
+      .slice(0, MAX_SUGGESTIONS);
+    return suggestions.length ? { suggestions } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What is stored in AgentMessage.data: null when there is nothing to keep. */
+export function storeMessageData(d: MessageData | null | undefined): string | null {
+  const v = readMessageData(d ? JSON.stringify(d) : null);
+  return v ? JSON.stringify(v) : null;
 }

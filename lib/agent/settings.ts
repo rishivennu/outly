@@ -2,6 +2,8 @@ import "server-only";
 import { db } from "../db";
 import { agentEvent } from "./audit";
 import { DEFAULT_SETTINGS, clampAutoMax, mergeSettings, parseAutonomy, parseHours, parsePermissions, parsePrefs, parseReplyMode, type SettingsPatch } from "./settings-core";
+import { NO_ACCOUNT } from "./policy-core";
+import { liveScope, parseScope } from "./scope-core";
 import type { AgentPrefs, AgentSettingsView } from "./types";
 import type { SettingsView } from "./views";
 
@@ -66,7 +68,9 @@ export async function saveAgentSettings(ownerId: string, actorId: string, patch:
   if (patch.permissions?.accounts) {
     const owned = await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: next.permissions.accounts } }, select: { id: true } });
     const ok = new Set(owned.map((a) => a.id));
-    next.permissions = { ...next.permissions, accounts: next.permissions.accounts.filter((id) => ok.has(id)) };
+    const kept = next.permissions.accounts.filter((id) => ok.has(id));
+    // R1574: a list of only unknown ids would read as "every account" once emptied: it keeps the id no account has.
+    next.permissions = { ...next.permissions, accounts: kept.length || !patch.permissions.accounts.length ? kept : [NO_ACCOUNT] };
   }
   if (patch.preferences?.accounts) {
     // R1568: a preferred account has to be one of the owner's own, like the permissions list above.
@@ -112,4 +116,17 @@ export async function ownerTimezone(ownerId: string): Promise<string> {
   } catch {
     return "UTC";
   }
+}
+
+/**
+ * R1574: the accounts one chat works on (AgentConversation.accountIds), or null for every account the agent may use.
+ * Kept to the owner's accounts that still exist (and the teammate's scope when given); a chat whose picked accounts
+ * are all gone gets [NO_ACCOUNT], never null. Use it with narrowToPick: it narrows the settings, never grants.
+ */
+export async function conversationScope(ownerId: string, conversationId: string, scope: readonly string[] | null = null): Promise<string[] | null> {
+  const c = await db.agentConversation.findFirst({ where: { id: conversationId, ownerId }, select: { accountIds: true } });
+  const stored = parseScope(c?.accountIds);
+  if (!stored) return null;
+  const owned = await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: stored } }, select: { id: true } });
+  return liveScope(stored, new Set(owned.map((a) => a.id).filter((id) => !scope || scope.includes(id))));
 }

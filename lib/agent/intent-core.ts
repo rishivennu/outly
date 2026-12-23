@@ -299,11 +299,16 @@ function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[
   // only words that say "no date limit" on purpose switch the question off.
   if (/\ball (?:accounts|platforms|profiles)\b|\bevery (?:account|platform)\b/.test(s)) out.platforms = out.platforms ?? [];
   if (!r && /\b(?:all of them|all dates|all time|all upcoming|everything|any date|no date (?:range|limit)|regardless of (?:the )?date|whenever)\b/.test(s)) out.allDates = true;
+  // R1574: "on their existing dates", "across all weeks", "keep the same dates" say every date on purpose.
+  if (!r && KEEP_DATES.test(s)) out.allDates = true;
   if (/\b(?:missing|no|without|empty|blank) (?:a |an |any )?captions?\b|\bcaptions? (?:is|are) (?:missing|empty|blank)\b/.test(s)) out.missingCaption = true;
   const acct = [...raw.matchAll(/(?<![\p{L}\p{N}._])@([A-Za-z0-9._]{2,40})/gu)].map((m) => m[1]!);
   if (acct.length && /\b(?:account|profile|handle|on @|for @|from @)\b/i.test(raw)) out.accountNames = acct;
   return out;
 }
+
+/** R1574: words that keep each post on its own date, or say every week on purpose. */
+export const KEEP_DATES = /\b(?:all (?:the )?weeks|every week|each week|across (?:all |the |every )?(?:weeks|dates|days)|(?:their|the|its|each post'?s|on their) (?:existing|original|current|same|own|scheduled|planned)(?: scheduled| publishing| posting)? (?:dates?|days?)|(?:existing|original|same) (?:scheduled |publishing )?(?:dates?|days?)|keep(?:ing)? (?:their|the|its|all) (?:dates?|days?)|whatever (?:dates?|days?) they(?: are|'re) on)\b/;
 
 /**
  * Reads one message with rules only. "none" means the rules don't recognise it as work on existing posts or as a
@@ -376,14 +381,19 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   }
   const moveVerb = /\b(?:move|reschedule|re-schedule|shift|push|postpone|bring forward|delay)\b/.test(rs);
   const changeTime = /\b(?:change|set|update|make)\b.*\b(?:to|at)\b/.test(rs) && !!(parseTime(rs) || /\bto (?:tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next )/.test(rs)) && !/\b(?:caption|title|hashtag|description|text)\b/.test(rs);
-  if (moveVerb || changeTime) {
+  // R1574 (spec 20): "change the publishing time of all scheduled posts", "keep their dates but publish everything at 8 AM".
+  const retime = (/\b(?:change|update|set|adjust|fix|edit)\b.*\b(?:publishing|posting|publish|post|scheduled|schedule|upload)(?:ed)? times?\b/.test(rs) && (mentionsPosts || /\b(?:all|every|everything)\b/.test(rs)))
+    || (KEEP_DATES.test(rs) && !!parseTime(rs) && /\b(?:publish|post|go out|goes out|run|send|schedule|set)\b/.test(rs) && !/\b(?:caption|title|hashtag|description|text)\b/.test(rs));
+  if (moveVerb || changeTime || retime) {
     const tgt = changeTarget(rs, rest, o);
     const sc = scopeOf(tgt.source, o, tgt.source);
     const to: Partial<Entities> = { ...(tgt.toDay ? { toDay: tgt.toDay } : {}), ...(tgt.toTime ? { toTime: tgt.toTime } : {}) };
     const ents: Partial<Entities> = { ...sc, ...to };
     // R1568: "move them to my usual time": the time comes from what the creator asked the agent to remember.
     if (!tgt.toTime && MY_TIME.test(rs)) refs.myTime = true;
-    if (!mentionsPosts && !moveVerb) return { kind: "patch", patch: { ...to, ...(sc.platforms ? { platforms: sc.platforms } : {}) }, refs: { ...refs, previousPosts: true }, negated };
+    if (!mentionsPosts && !moveVerb && !(retime && /\b(?:all|every|everything)\b/.test(rs))) return { kind: "patch", patch: { ...to, ...(sc.platforms ? { platforms: sc.platforms } : {}) }, refs: { ...refs, previousPosts: true }, negated };
+    // R1574 (spec 20): "move ALL scheduled posts to 8 AM" names every date. Only a new time keeps each post on its day.
+    if (!ents.range && !ents.toDay && ents.toTime && (KEEP_DATES.test(rs) || /\b(?:all|every|each)\b(?! accounts?\b| platforms?\b| profiles?\b)/.test(rs) || /\beverything\b/.test(rs))) ents.allDates = true;
     return { kind: "request", action: "reschedule", entities: ents, refs };
   }
 
@@ -452,7 +462,8 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   const words = rs.split(" ").length;
   const patch: Partial<Entities> = { ...sc, ...(time && !sc.range ? { toTime: time } : {}) };
   // "All scheduled posts" as a short answer to "which dates?" means all of them.
-  if (words <= 4 && /^(?:all|every|everything)\b/.test(rs) && !sc.range && !/\b(?:accounts|platforms|profiles)\b/.test(rs)) patch.allDates = true;
+  if (words <= 8 && /^(?:all|every|everything)\b/.test(rs) && !sc.range && !/\b(?:accounts|platforms|profiles)\b/.test(rs)) patch.allDates = true;
+  if (!sc.range && KEEP_DATES.test(rs)) patch.allDates = true;
   if (quoted.length === 1 && words <= 12 && !Object.keys(sc).length) return { kind: "patch", patch: { text: quoted[0]! }, refs, negated };
   // A question ("How did my posts do this week?") is not an answer, whatever date words it carries.
   if (!negated && /^(?:how|why|what|who|when|where|is|are|can|could|do|does|did|should|will|would)\b/.test(rs)) return { kind: "none" };

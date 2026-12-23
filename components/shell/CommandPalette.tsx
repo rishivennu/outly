@@ -184,7 +184,7 @@ export function CommandPalette() {
               <motion.div className="fixed inset-0 z-[90] bg-foreground/35 backdrop-blur-[3px]" {...(reduce ? FX.fade : FX.scrim)} />
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount aria-describedby={undefined}>
-              <div className="fixed inset-0 z-[91] flex items-start justify-center p-4 pt-[min(14vh,120px)]" data-lenis-prevent onPointerDown={(e) => e.target === e.currentTarget && setOpen(false)}>
+              <div className="kb-fit fixed inset-0 z-[91] flex items-start justify-center p-4 pt-[min(14vh,120px)]" data-lenis-prevent onPointerDown={(e) => e.target === e.currentTarget && setOpen(false)}>
                 <motion.div
                   initial={reduce ? false : { opacity: 0, ...PANEL.instant.from }}
                   animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: reduce ? 0 : PANEL.instant.enter, ease: ease("out") } }}

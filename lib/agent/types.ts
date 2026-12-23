@@ -204,6 +204,10 @@ export type AgentPermissions = {
   dmAutopilot: boolean;
   /** Categories autopilot may answer on its own (still only low risk with a verified answer). */
   replyCategories: MessageCategory[];
+  /** R1574: may change captions, titles and hashtags of posts that have not gone out (bulk edits). */
+  editCaptions: boolean;
+  /** R1574: may move posts to another time or take them off the schedule. Separate from publishing. */
+  manageSchedules: boolean;
 };
 
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
@@ -215,6 +219,8 @@ export const DEFAULT_PERMISSIONS: AgentPermissions = {
   dmReplies: false,
   dmAutopilot: false,
   replyCategories: ["greeting", "thanks", "faq"],
+  editCaptions: true,
+  manageSchedules: true,
 };
 
 /** Operating hours for external actions, in the creator's timezone. null = any time. */

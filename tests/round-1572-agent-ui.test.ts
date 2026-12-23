@@ -124,10 +124,10 @@ describe("scrolling", () => {
     expect(keepOffset({ scrollTop: 40, scrollHeight: 1000 }, 1600)).toBe(640);
     expect(mergeOlder([{ id: "1" }, { id: "2" }], [{ id: "2" }, { id: "3" }]).map((m) => m.id)).toEqual(["1", "2", "3"]);
   });
-  test("the workspace fits the screen, and an open keyboard takes the bottom room's place", () => {
-    expect(workspaceHeight({ viewport: 900, layoutViewport: 900, top: 120, bottomRoom: 96 })).toBe(684);
-    expect(workspaceHeight({ viewport: 500, layoutViewport: 900, top: 60, bottomRoom: 96 })).toBe(432);
-    expect(workspaceHeight({ viewport: 300, layoutViewport: 300, top: 200, bottomRoom: 96 })).toBe(360);
+  // R1574: an open keyboard is no longer in this math (lib/keyboard-core.ts, tests/round-1574-keyboard.test.ts).
+  test("the workspace fits the screen", () => {
+    expect(workspaceHeight({ viewport: 900, top: 120, bottomRoom: 96 })).toBe(684);
+    expect(workspaceHeight({ viewport: 300, top: 200, bottomRoom: 96 })).toBe(360);
   });
 });
 
@@ -221,7 +221,9 @@ describe("the page, in the source", () => {
     expect(view).toContain("data-agent-workspace");
     expect(view).toContain('className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]" data-lenis-prevent data-agent-scroller');
     expect(view).toContain("const height = useFitHeight(shell, !!home && !isLocked(home.access));");
-    expect(view).toContain('window.visualViewport?.addEventListener("resize", measure);');
+    // R1574: the keyboard is the shared watcher's (lib/use-mobile-keyboard.ts); this only measures with it closed.
+    expect(view).toContain("if (!on || typing) return;");
+    expect(view).not.toContain("window.visualViewport");
     expect(view).not.toContain("sticky bottom-");
     expect(read("app/globals.css")).toContain("body:has([data-agent-workspace])::before { opacity: .35; }");
   });
@@ -259,7 +261,8 @@ describe("the page, in the source", () => {
     expect(composer).toContain("onPaste={(e) => {");
     expect(composer).toContain('aria-label="Stop waiting for the answer"');
     expect(composer).toContain("signal: ctl.signal");
-    expect(composer).toContain("json: { title: chatTitle(said) }");
+    // R1574: the new chat also takes the accounts picked in the control bar.
+    expect(composer).toContain("json: { title: chatTitle(said), accountIds: picked }");
     expect(view).toContain("const block = composerBlock(access, !!conv?.archived);");
     expect(view).toContain("disabled={!!block}");
     expect(view).not.toContain("The agent is paused. Activate it to send new instructions.");

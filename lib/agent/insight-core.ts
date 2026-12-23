@@ -14,9 +14,10 @@
  */
 import type { Platform } from "../domain";
 import { resolveRange, type DateOpts } from "./dates-core";
+import type { DiagnoseFocus } from "./diagnose-core";
 import { memoryTurn, platformsIn, quotedIn } from "./intent-core";
 
-export const INSIGHT_ACTIONS = ["top_posts", "post_numbers", "best_times", "media", "comments", "auto_replies", "pause_auto_reply", "clipper_status", "clips"] as const;
+export const INSIGHT_ACTIONS = ["top_posts", "post_numbers", "best_times", "media", "comments", "auto_replies", "pause_auto_reply", "clipper_status", "clips", "diagnose"] as const;
 export type InsightAction = (typeof INSIGHT_ACTIONS)[number];
 
 export type InsightAsk = {
@@ -35,6 +36,8 @@ export type InsightAsk = {
   kind: "video" | "image" | "document" | null;
   /** comments: only items in this state (lib/agent/types.ts INBOX_STATUSES). */
   status: "new" | "drafted" | "awaiting_approval" | "replied" | "escalated" | "ignored" | "resolved" | "failed" | null;
+  /** R1574 diagnose: why posts do badly, the weakest ones, or how to get more. */
+  focus?: DiagnoseFocus | null;
 };
 
 /** The tool each lookup ends in. */
@@ -48,6 +51,7 @@ export const INSIGHT_TOOL: Record<InsightAction, string> = {
   pause_auto_reply: "pause_auto_reply_rule",
   clipper_status: "get_clipper_job_status",
   clips: "list_generated_clips",
+  diagnose: "diagnose_content_performance",
 };
 
 export const isInsightIntent = (intent: string | null | undefined): boolean => !!intent && intent.startsWith("insight_");
@@ -80,6 +84,34 @@ const BEST =
 
 const NUM: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const N = "(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)";
+
+/* R1574: questions about how content performs. "perform" with its usual typos ("preforming", "performaming"). */
+const PERF = /\bp(?:er|re)f(?:or|ro|o)?m\w*|\bunder-?perform\w*|\bflop\w*|\b(?:views|reach|engagement|likes|impressions|watch time)\b/;
+const WHYISH = /\bwhy\b|\bwhat'?s wrong\b|\bwhat is wrong\b|\bwhat am i doing wrong\b|\bdiagnos\w*|\bwhat can i do\b/;
+const LOWISH = /\b(?:low|lower|few|fewer|less|bad|badly|poor|poorly|weak|dropp?\w*|down|declin\w*|stuck|flat|dead|tank\w*|struggl\w*|wrong)\b|(?:\bnot|n't|\bnever) (?:doing|going|performing|getting|working|growing)\b/;
+const MORE = /\b(?:how (?:can|do|could|should) (?:i|we)|how to|help me|what (?:can|should) (?:i|we) do to|ways? to|tips? to)\b[^.?!]{0,40}\b(?:get|gain|grow|increase|boost|improve|raise)\b[^.?!]{0,20}\b(?:views|reach|engagement|likes|watch time|impressions)\b/;
+const WEAKEST = /\b(?:weakest|fewest|worst(?:[- ]performing)?|lowest[- ](?:performing|viewed)|least[- ](?:viewed|watched|liked|popular))\b/;
+const CONTENT = /\b(?:content|posts?|videos?|reels?|shorts|uploads?)\b/;
+const DOING = /\bdoing (?:well|badly|good|bad|great|poorly)\b/;
+const WRONG_WITH = /\bwhat'?s (?:wrong|not working) with (?:my|our) (?:content|posts?|videos?|reels?|shorts|account|channel|page|instagram|youtube|tiktok|facebook|linkedin)\b/;
+/** About the agent's own work (a failed change, an error, what it may do): the task layer explains those. */
+const ABOUT_AGENT = /\bfail\w*|\berrors?\b|\bpermissions?\b|\bunable\b|\bblocked\b|\bnot allowed\b|\b(?:you|agent|it)\b[^.?!]{0,20}\b(?:can'?t|cannot|couldn'?t|didn'?t|won'?t|wouldn'?t)\b|\b(?:can'?t|cannot|couldn'?t|didn'?t|won'?t|wouldn'?t) (?:you|the agent|it)\b|\bchang(?:e|ed|ing) (?:it|them|that|those|these|this)\b|\bsync\w*|\bconnect\w*/;
+const DO_FIRST = new RegExp(`^${POLITE}(?:draft|write|create|make|schedule|reschedule|post|publish|add|edit|delete|remove|move|reply|send|generate|caption|repurpose|repost|plan)\\b`);
+
+/** R1574: "why aren't my videos performing well", "how can I get more views", "show my 3 weakest reels". Null otherwise. */
+export function diagnoseAsk(raw: string, lowered: string): { focus: DiagnoseFocus; limit: number | null; platforms: Platform[] | null; format: "video" | null } | null {
+  const s = lowered.replace(/[\u2018\u2019]/g, "'");
+  if (ABOUT_AGENT.test(s) || DO_FIRST.test(s) || AND_ACT.test(s)) return null;
+  let focus: DiagnoseFocus | null = null;
+  if (WEAKEST.test(s) && CONTENT.test(s) && !/\b(?:times?|hours?|days?) to\b/.test(s)) focus = "worst";
+  else if (MORE.test(s)) focus = "more";
+  else if (WRONG_WITH.test(s) || (PERF.test(s) && (WHYISH.test(s) || LOWISH.test(s))) || (DOING.test(s) && CONTENT.test(s) && WHYISH.test(s))) focus = "why";
+  if (!focus) return null;
+  const m = s.match(new RegExp(`\\b${N} (?:weakest|worst|lowest|least)\\b`)) ?? s.match(new RegExp(`\\b(?:weakest|worst|lowest) ${N}\\b`));
+  const n = m ? (/^\d+$/.test(m[1]!) ? Number(m[1]) : (NUM[m[1]!] ?? NaN)) : NaN;
+  const p = platformsIn(raw);
+  return { focus, limit: focus === "worst" && Number.isFinite(n) && n >= 1 ? Math.min(n, 10) : null, platforms: p.length ? p : null, format: /\b(?:videos?|reels?|shorts)\b/.test(s) && !/\bposts?\b/.test(s) ? "video" : null };
+}
 const tidy = (s: string) => s.trim().replace(/^["“'‘`]+|["”'’`.!?,]+$/g, "").trim();
 /** Words that point at something without naming it. */
 const POINTER = /^(?:it|this|that|them|those|these|one|this one|that one|all|every|everything|any|some|the|my|our|mine)?$/i;
@@ -125,6 +157,10 @@ export function parseInsightTurn(text: string, o: DateOpts): InsightAsk | null {
     const before = raw.match(new RegExp(`\\b(?:the|my|our)\\s+((?:(?!\\b(?:the|my|our)\\b)[^.,!?])+?)\\s+${AUTO_WORDS}\\b`, "i"))?.[1];
     return ask("pause_auto_reply", { name: named(quoted[0]) ?? named(after?.replace(/^(?:rule|rules|on|off|for now|please)\b\s*/i, "")) ?? named(before?.replace(/^(?:comment|instagram|ig)$/i, "")) });
   }
+
+  // R1574: a question about how content performs is diagnosed here, before advice is left to the planner.
+  const diag = diagnoseAsk(raw, outside);
+  if (diag) return ask("diagnose", { focus: diag.focus, limit: diag.limit, platforms: diag.platforms, format: diag.format });
 
   if (!LOOK.test(s) || ADVICE.test(outside) || AND_ACT.test(outside)) return null;
 

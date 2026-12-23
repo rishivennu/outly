@@ -288,9 +288,11 @@ describe("R1554 the page keeps its promises", () => {
     expect(composer).toContain("clientKey: k.key");
     expect(composer).toContain("aria-label={`Remove ${f.name}`}");
     expect(composer).toContain('aria-label="Pick from your Media Library"');
-    expect(composer).toContain("<AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />");
+    // R1574: the account picker moved to the control bar under the header; the composer keeps the pick and a summary.
+    expect(view).toContain("<AgentControlBar");
+    expect(src(`${DIR}/AgentControlBar.tsx`)).toContain("<AccountPicker accounts={accounts} picked={picked} onChange={pick}");
     expect(composer).toContain("const setPicked = onPicked;");
-    expect(composer).toContain("accountChip(a).disabled");
+    expect(composer).toContain("accounts.some((a) => a.accountId === x)");
   });
   test("Stop cancels through the run's own endpoint and confirms first", () => {
     expect(view).toContain("const stopRun = stoppable(run, conversationId) ? run : null;");

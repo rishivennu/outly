@@ -13,11 +13,11 @@ export const GET = route<{ params: { id: string } }>(
   { limit: [60, 60_000] },
 );
 
-/** R1554: rename a chat or archive it (archived: false brings it back). */
+/** R1554: rename a chat or archive it (archived: false brings it back). R1574: or set its accounts (accountIds, null = all). */
 export const PATCH = route<{ params: { id: string } }>(
   async (req, { user, params }) => {
     const patch = ConversationPatch.parse(await req.json().catch(() => ({})));
-    return json({ conversation: await updateConversation(user.id, params.id, patch, { actorId: realUserId(user), role: user.role }) }, { headers: NO_STORE });
+    return json({ conversation: await updateConversation(user.id, params.id, patch, { actorId: realUserId(user), role: user.role, scope: user.scope }) }, { headers: NO_STORE });
   },
   { limit: [30, 60_000] },
 );

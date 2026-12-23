@@ -22,7 +22,8 @@ import type { PostLine } from "./views";
 
 /** Who the agent is working for on this turn. */
 /** `reachesAll`: the owner or a manager with every account (lib/agent/task.ts reachOf). Left out, only the person's own tasks. */
-export type Who = { ownerId: string; actorId: string; scope: string[] | null; settings: AgentSettingsView; tz: string; now: Date; reachesAll?: boolean };
+/** `pick` (R1574): the accounts this chat is scoped to (lib/agent/settings.ts conversationScope). It narrows which posts are looked at and never grants anything. */
+export type Who = { ownerId: string; actorId: string; scope: string[] | null; settings: AgentSettingsView; tz: string; now: Date; reachesAll?: boolean; pick?: string[] | null };
 
 export type PostQuery = {
   statuses: StatusFilter[];
@@ -102,7 +103,26 @@ export function targetsInScope(who: Pick<Who, "scope" | "settings">, post: Found
   });
 }
 
-export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number };
+/**
+ * R1574: the destinations of a post the creator may work on but the agent settings keep the agent away from. They are
+ * shown as blocked (with Review permissions), never silently left out.
+ */
+export function blockedTargets(who: Pick<Who, "scope" | "settings">, post: FoundPost, q: Pick<PostQuery, "platforms" | "accountIds" | "excludeTargetIds">): FoundTarget[] {
+  const skip = q.excludeTargetIds?.length ? new Set(q.excludeTargetIds) : null;
+  return post.targets.filter((t) => {
+    if (q.platforms?.length && !(q.platforms as string[]).includes(t.platform)) return false;
+    if (q.accountIds?.length && !(t.socialAccountId && q.accountIds.includes(t.socialAccountId))) return false;
+    if (skip?.has(t.id)) return false;
+    const a = { id: t.socialAccountId, platform: t.platform };
+    return agentMayUse(who.scope, null, a) && !agentMayUse(who.scope, who.settings.permissions, a);
+  });
+}
+
+/** Most posts kept aside as blocked in one change; more than that are only counted. */
+const MAX_BLOCKED = 500;
+
+/** `blocked` (R1574): posts the query matched whose every asked destination is outside what the agent may use. */
+export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number; blocked: FoundPost[] };
 
 /**
  * Every post the query matches, read page by page (never just the first page), soonest first. `limit` keeps the
@@ -112,6 +132,7 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   const where = whereOf(who, q);
   const want = Math.min(q.limit && q.limit > 0 ? q.limit : MAX_POSTS, MAX_POSTS);
   const posts: FoundPost[] = [];
+  const blocked: FoundPost[] = [];
   let notAllowed = 0;
   let more = false;
   for (let skip = 0; ; skip += PAGE) {
@@ -120,7 +141,10 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
       // A post with no destinations yet (a bare draft) has nothing the agent could be kept away from.
       if (p.targets.length && !targetsInScope(who, p, q).length) {
         // Left out because an earlier operation already covered it is not the same as not allowed.
-        if (!targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds }).length) notAllowed++;
+        if (!targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds }).length) {
+          notAllowed++;
+          if (blocked.length < MAX_BLOCKED && blockedTargets(who, p, q).length) blocked.push(p);
+        }
         continue;
       }
       if (posts.length >= want) {
@@ -131,7 +155,7 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
     }
     if (more || page.length < PAGE) break;
   }
-  return { posts, total: posts.length, truncated: more && !q.limit, notAllowed };
+  return { posts, total: posts.length, truncated: more && !q.limit, notAllowed, blocked };
 }
 
 export async function countPosts(who: Who, q: PostQuery): Promise<number> {
@@ -148,13 +172,15 @@ export async function getPost(who: Who, id: string): Promise<FoundPost | null> {
 export async function resolveAccounts(who: Pick<Who, "ownerId" | "scope" | "settings">, names: string[]): Promise<{ ids: string[]; unknown: string[]; all: { id: string; platform: string; name: string }[] }> {
   const rows = await db.socialAccount.findMany({ where: { userId: who.ownerId, status: { not: "disconnected" } }, select: { id: true, platform: true, username: true, displayName: true }, orderBy: { createdAt: "asc" } });
   const usable = rows.filter((a) => agentMayUse(who.scope, who.settings.permissions, a));
+  // R1574: a named account the agent settings leave out is still found, so the change can show it as blocked.
+  const reachable = rows.filter((a) => agentMayUse(who.scope, null, a));
   const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/^@/, "").toLowerCase();
   const ids: string[] = [];
   const unknown: string[] = [];
   for (const n of names) {
     const k = norm(n);
-    const hit = usable.filter((a) => norm(a.username) === k || norm(a.displayName) === k);
-    const near = hit.length ? hit : usable.filter((a) => k.length >= 3 && (norm(a.username).includes(k) || norm(a.displayName).includes(k)));
+    const hit = reachable.filter((a) => norm(a.username) === k || norm(a.displayName) === k);
+    const near = hit.length ? hit : reachable.filter((a) => k.length >= 3 && (norm(a.username).includes(k) || norm(a.displayName).includes(k)));
     if (near.length) for (const a of near) ids.push(a.id);
     else unknown.push(n);
   }
@@ -211,6 +237,9 @@ export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery
     accounts = r.all;
     // Nothing matched: an id no account has, so the query finds nothing instead of everything.
     q.accountIds = r.ids.length ? r.ids : ["none"];
+  } else if (who.pick?.length) {
+    // R1574: the accounts this chat is scoped to. Accounts named in the message win over the chat's scope.
+    q.accountIds = who.pick;
   }
   if (e.fromOperationId) {
     const rows = await db.agentOperationChange.findMany({ where: { operationId: e.fromOperationId, ownerId: who.ownerId }, select: { postId: true }, distinct: ["postId"] });

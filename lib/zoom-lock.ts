@@ -6,10 +6,11 @@
  * pinch via touch-action) and rewrites the viewport meta so iOS Home Screen apps and Android honour it too.
  * Double tap was already off everywhere (html { touch-action: manipulation }).
  */
-export const ZOOM_LOCK_CONTENT = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover";
+// R1574: keeps interactive-widget from the root viewport, or the rewrite would drop Android's keyboard resize.
+export const ZOOM_LOCK_CONTENT = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content";
 
 /** Admin pages lock zoom from the server too (their own viewport export), so the first paint never allows it. */
-export const ADMIN_VIEWPORT = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover" } as const;
+export const ADMIN_VIEWPORT = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover", interactiveWidget: "resizes-content" } as const;
 
 export function zoomLocked(o: { installed: boolean; admin: boolean }): boolean {
   return o.installed || o.admin;

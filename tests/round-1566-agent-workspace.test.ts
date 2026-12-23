@@ -573,7 +573,7 @@ describe("R1566 the page, in the source", () => {
   test("the workspace uses the wide frame; the conversation keeps a readable width in the middle of it", () => {
     // R1572: the wide frame, at the height of the screen; messages and composer share one reading width.
     expect(count(view, 'className="page-frame frame-wide pb-6"')).toBe(2);
-    expect(view).toContain('className="page-frame frame-wide flex h-[calc(100dvh-9rem)] min-h-[360px] flex-col overflow-hidden');
+    expect(view).toContain('className="page-frame frame-wide flex h-[var(--agent-h,calc(100dvh-9rem))] min-h-[360px] flex-col overflow-hidden');
     expect(read("app/globals.css")).toContain(".page-frame.frame-wide {");
     expect(view).toContain('const READ_COL = "mx-auto w-full min-w-0 max-w-[50rem] px-3 sm:px-5";');
     expect(view).toContain('<div ref={content} className={cn(READ_COL, "flex min-h-full flex-col")}>');
@@ -595,7 +595,7 @@ describe("R1566 the page, in the source", () => {
     expect(view).toContain("const offered = suggestions(ctx, home.accounts, access);");
     expect(view).toContain("welcomeActions(quickActions(home.accounts), ctx?.tools)");
     expect(view).toContain("mentionOptions({ accounts: home.accounts, batches: ctx?.batches, counts: ctx?.counts })");
-    expect(view).toContain("suggested={inChat ? offered : []}");
+    expect(view).toContain("suggested={inChat ? (messageSuggestions(conv?.messages) ?? offered) : []}");
     expect(view).toContain("onSuggest={fillWith}");
     expect(composer).toContain("onClick={() => onSuggest?.(c.prompt)}");
     expect(composer).toContain('<ul aria-label="Suggested actions"');

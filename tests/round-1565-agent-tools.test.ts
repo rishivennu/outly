@@ -100,10 +100,10 @@ async function apply(c: Creator, name: string, input: unknown, want: { posts: nu
 }
 
 describe("R1565 tools: the registry", () => {
-  test("34 tools (R1568: 24 for posts, 10 that read numbers, media, comments, rules and clips), each with a whole contract, and no two with one name", () => {
+  test("35 tools (R1568: 24 for posts, 10 that read numbers, media, comments, rules and clips; R1574: one that explains how posts perform), each with a whole contract, and no two with one name", () => {
     const all = registry.listOpsTools();
-    expect(all.length).toBe(34);
-    expect(new Set(all.map((t) => t.name)).size).toBe(34);
+    expect(all.length).toBe(35);
+    expect(new Set(all.map((t) => t.name)).size).toBe(35);
     for (const t of all) {
       expect(t.name).toMatch(/^[a-z][a-z_]+$/);
       expect(t.description.length, t.name).toBeGreaterThan(4);

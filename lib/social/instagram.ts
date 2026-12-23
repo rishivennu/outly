@@ -138,6 +138,14 @@ export class InstagramPublisher implements SocialPublisher {
     return { accessToken: j.access_token, expiresAt: new Date(Date.now() + j.expires_in * 1000) };
   }
 
+  /** R1573: the account's current picture. Its link is signed to expire after a few days (lib/social/avatars.ts). */
+  async profile(account: AccountContext) {
+    const r = await fetch(`${GRAPH}/me?fields=user_id,profile_picture_url&access_token=${encodeURIComponent(account.accessToken)}`, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!r.ok) throw await httpFailure(r, "instagram profile picture");
+    const p = (await r.json()) as { profile_picture_url?: string };
+    return { avatar: p.profile_picture_url || null };
+  }
+
   validateMedia(m: Parameters<SocialPublisher["validateMedia"]>[0]) {
     return commonMediaChecks(m, { name: "Instagram", maxDuration: 900, maxBytes: 300e6, preferVertical: true });
   }

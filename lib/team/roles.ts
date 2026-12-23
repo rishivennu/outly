@@ -53,6 +53,8 @@ export function memberBlock(role: WorkspaceRole, method: string, raw: string): s
     // R1410 Outlly Agent: editors prepare, the owner and managers decide. The emergency stop stays open to everyone.
     if (/^\/api\/agent\/approvals\/[^/]+\/(approve|reject|edit|request-changes)$/.test(path)) return "Editors can't decide agent requests. Ask the owner or a manager.";
     if (path === "/api/agent/settings" || path === "/api/agent/reactivate") return "Editors can't change the agent's settings. Ask the owner or a manager.";
+    // R1574: Review permissions on a blocked change grants access, the same as the settings do.
+    if (/^\/api\/agent\/tasks\/[^/]+\/permissions$/.test(path)) return "Editors can't change what the agent may manage. Ask the owner or a manager.";
     if (/^\/api\/agent\/inbox\/[^/]+\/send$/.test(path)) return "Editors can't send replies. Ask the owner or a manager to answer.";
     if (path === "/api/agent/knowledge" || path.startsWith("/api/agent/knowledge/")) return "Editors can't change brand knowledge. Ask the owner or a manager.";
     // R1455: an auto-reply answers comments and sends messages for the brand, so it is the owner's or a manager's to set.

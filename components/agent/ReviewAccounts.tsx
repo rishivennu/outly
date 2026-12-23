@@ -1,34 +1,67 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ShieldAlert } from "lucide-react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { Sheet } from "@/components/shared/Sheet";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
+import type { AccountLimits } from "@/lib/agent/policy-core";
+import { scopeIssues } from "@/lib/agent/scope-core";
 import type { AccountCapsView } from "@/lib/agent/views";
+import { cn } from "@/lib/utils";
 import { SMALL_BTN, PracticeTag } from "./bits";
-import { accountGaps, CAP_LABEL, needsPermission, platformName } from "./agent-core";
-import { accountName } from "./AccountPicker";
-import { HEAD_BTN } from "./AgentHeader";
+import { accountGaps, CAP_LABEL, platformName } from "./agent-core";
+import { accountName, Avatar, BAR_PILL, STATE_TONE } from "./AccountPicker";
 
 /**
  * R1554: a panel that lists every account with what the agent can do there and what each one still lacks, with the
  * reason the capability check gave.
  * R1572: no banner over the chat. A small shield in the header says how many accounts lack something and opens the
  * same panel; a change that really needs a missing permission says so on its own card.
+ * R1574: it sits in the control bar and speaks for the chat's accounts: "All set", or how many need attention, each
+ * with its fix (reconnect, a platform permission, or allowing it in Settings, Permissions).
  */
-export function PermissionIndicator({ accounts, owner }: { accounts: AccountCapsView[]; owner: boolean }) {
+export function PermissionIndicator({ accounts, owner, picked = [], limits = null, onPermissions }: { accounts: AccountCapsView[]; owner: boolean; picked?: readonly string[]; limits?: AccountLimits | null; onPermissions?: () => void }) {
   const [open, setOpen] = useState(false);
-  if (!needsPermission(accounts)) return null;
+  if (!accounts.length) return null;
   const gaps = new Map(accountGaps(accounts).map((g) => [g.accountId, g.missing]));
-  const n = gaps.size;
-  const label = n === 1 ? "1 account needs permission. Review accounts" : `${n} accounts need permission. Review accounts`;
+  const issues = scopeIssues(accounts, picked, limits);
+  const n = issues.length;
+  const label = n === 0 ? "All set" : n === 1 ? "1 account needs attention" : `${n} accounts need attention`;
   return (
     <>
-      <button type="button" className={HEAD_BTN} aria-label={label} title={n === 1 ? "1 account needs permission" : `${n} accounts need permission`} onClick={() => setOpen(true)} data-agent-permission>
-        <ShieldAlert className="h-5 w-5 text-warning-ink" aria-hidden />
-        <span aria-hidden className="absolute -right-0.5 -top-0.5 grid min-w-[18px] place-items-center rounded-full bg-secondary px-1 text-[11px] font-semibold tabular-nums text-foreground hairline">{n}</span>
+      <button type="button" className={BAR_PILL} aria-label={`${label}. Review accounts`} onClick={() => setOpen(true)} data-agent-permission>
+        {n ? <ShieldAlert className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden /> : <ShieldCheck className="h-4 w-4 shrink-0 text-success-ink" aria-hidden />}
+        <span className="max-sm:hidden">{label}</span>
+        <span className="sm:hidden">{n ? `${n} to fix` : "All set"}</span>
       </button>
       <Sheet open={open} onOpenChange={setOpen} title="Review accounts" description="What the agent can do on each account, and what it still needs.">
+        {n > 0 && (
+          <section aria-labelledby="agent-attention" className="pt-2">
+            <h3 id="agent-attention" className="text-[13px] font-semibold">Needs attention in this chat</h3>
+            <ul className="mt-2 grid grid-cols-1 gap-2">
+              {issues.map(({ a, state }) => (
+                <li key={a.accountId} className="flex min-w-0 items-start gap-3 rounded-[20px] bg-secondary/40 p-3 hairline">
+                  <Avatar a={a} size="h-8 w-8" />
+                  <div className="min-w-0 flex-1 text-[13px]">
+                    <p className="truncate text-sm font-semibold">{accountName(a)}</p>
+                    <p className={cn("font-medium", STATE_TONE[state.key])}>{state.label}</p>
+                    {state.fix && <p className="text-muted-foreground [overflow-wrap:anywhere]">{state.fix}</p>}
+                  </div>
+                  {state.key === "not_allowed" && onPermissions ? (
+                    <button type="button" className={cn(SMALL_BTN, "shrink-0")} onClick={() => (setOpen(false), onPermissions())}>
+                      Open Permissions
+                    </button>
+                  ) : state.key !== "not_allowed" && owner ? (
+                    <Link href="/accounts" className={cn(SMALL_BTN, "shrink-0")}>
+                      {state.key === "reconnect" ? "Reconnect" : "Fix"}
+                    </Link>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <h3 className={cn("text-[13px] font-semibold", n > 0 ? "mt-5" : "mt-2")}>Every account</h3>
         <ul className="grid grid-cols-1 gap-3 pt-2">
           {accounts.map((a) => {
             const missing = gaps.get(a.accountId) ?? [];

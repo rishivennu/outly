@@ -10,6 +10,8 @@ import { T, FX } from "@/lib/motion/tokens";
  * One floating surface: bottom sheet on mobile, floating side panel on desktop.
  * Radix handles focus trap, Escape, and aria-modal. `onCloseAutoFocus` (optional, R1380) lets a caller keep
  * the focus where it moved it on close, instead of back on the trigger.
+ * R1574: kb-sheet (app/keyboard.css) sits it on an open phone keyboard and fits it to what is visible; the body
+ * scrolls, and the keyboard watcher brings a covered field into view inside it.
  */
 export function Sheet({ open, onOpenChange, title, description, children, side = "right", className, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; side?: "right" | "center"; className?: string; onCloseAutoFocus?: (e: Event) => void }) {
   return (
@@ -33,7 +35,7 @@ export function Sheet({ open, onOpenChange, title, description, children, side =
                   if (i.offset.y > 120 && window.innerWidth < 1024) onOpenChange(false);
                 }}
                 className={cn(
-                  "lg-glass fixed z-[61] flex max-h-[88dvh] flex-col overflow-hidden",
+                  "lg-glass kb-sheet fixed z-[61] flex max-h-[88dvh] flex-col overflow-hidden",
                   "inset-x-0 bottom-0 rounded-t-[32px] pb-[var(--sa-b)] pl-[var(--sa-l)] pr-[var(--sa-r)]",
                   side === "right" ? "lg:inset-x-auto lg:bottom-4 lg:right-4 lg:top-4 lg:max-h-none lg:w-[440px] lg:rounded-[32px]" : "lg:inset-x-0 lg:bottom-auto lg:top-[8dvh] lg:mx-auto lg:w-[560px] lg:rounded-[32px]",
                   className,

@@ -8,6 +8,7 @@ import { recordEdit } from "../collab";
 import { db } from "../db";
 import { isPlatform, PLATFORM_META, PLATFORMS, type Platform } from "../domain";
 import { supportsFormat, type PostFormat } from "../formats";
+import { fmtHandle } from "../handle";
 import { HttpError } from "../http";
 import { noticeScheduleChange } from "../notify-events";
 import { releasePostSlot } from "../posts/delete";
@@ -23,14 +24,15 @@ import { agentGate } from "./access";
 import { agentEvent } from "./audit";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { captionSources, writeCaptions } from "./captions";
-import { atLocal, civilAt, timeAt } from "./dates-core";
+import { addDays, atLocal, civilAt, timeAt } from "./dates-core";
 import type { Entities } from "./intent-core";
 import { rankPosts, scoreWords } from "./performance";
-import { accountNames, findPosts, queryOf, resolveAccounts, targetsInScope, type FoundPost, type Who } from "./posts";
+import { BLOCKING, codeOf, isBlocking, OUTCOME_LABEL, outcomeOf, OUTCOME_TITLE, recoveryOf, type OutcomeCode, type Reason } from "./outcome-core";
+import { accountNames, blockedTargets, findPosts, queryOf, resolveAccounts, targetsInScope, type FoundPost, type FoundTarget, type Who } from "./posts";
 import { CAPTION_ACTIONS, moveLabel, opOf, readEntities, riskOf, scopeLabel } from "./task-core";
 import { actingUser } from "./tools/common";
 import { holdsAgentRun, releaseAgentRun, reserveAgentRun } from "./usage";
-import type { ChangeLine, OperationCounts, OperationView } from "./views";
+import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount } from "./views";
 
 /**
  * R1565 Outlly Agent 2.0: the ONE service behind every bulk change to existing posts (words, hashtags, titles,
@@ -71,8 +73,28 @@ const MSG = {
   save: "Couldn't save this one. Try again.",
   undoPublished: "This post has already been published. Undo in Outlly can't change the post on the platform.",
   undoEdited: "It was edited after the agent's change, so it was left as it is.",
-  offLimits: "This post also goes to an account the agent isn't allowed to use, so it was left as it is.",
+  offLimits: "This post goes to an account the agent isn't allowed to manage, so it was left as it is.",
+  // R1574: said per destination, and per kind of change the settings keep the agent away from.
+  targetOffLimits: "The agent isn't allowed to manage this account, so this destination was left as it is.",
+  noSchedules: "The agent isn't allowed to change schedules. Allow it in Review permissions.",
+  noCaptions: "The agent isn't allowed to edit captions. Allow it in Review permissions.",
+  pastTime: "That time has already passed on this post's date. Keep the original time, move it to the next day, or pick another time.",
 };
+
+/** R1574: the agent settings switch a kind of change needs, or null when none does. */
+const FLAG_OF = (action: string | null): "editCaptions" | "manageSchedules" | null =>
+  !action ? null : isWordKind(action) ? "editCaptions" : action === "reschedule" || action === "unschedule" ? "manageSchedules" : null;
+/** Where a block comes from, so Review permissions can say it and fix exactly that. */
+type Source = RestrictedAccount["source"];
+type Restricted = Map<string, { platform: string; source: Source }>;
+function noteRestricted(who: Who, out: Restricted, targets: FoundTarget[]): void {
+  const lim = who.settings.permissions;
+  for (const t of targets) {
+    if (!t.socialAccountId || out.has(t.socialAccountId)) continue;
+    const byPlatform = lim.platforms.length > 0 && !(lim.platforms as string[]).includes(t.platform);
+    out.set(t.socialAccountId, { platform: t.platform, source: byPlatform ? "platform" : "account" });
+  }
+}
 
 const rev = (status: string, at: Date | null, value: string | null) => createHash("sha1").update(JSON.stringify([status, at?.getTime() ?? null, value ?? ""])).digest("hex").slice(0, 16);
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
@@ -110,11 +132,20 @@ const UNCHANGED: Record<string, string[]> = {
 type Row = Omit<Prisma.AgentOperationChangeCreateManyInput, "operationId" | "ownerId" | "idx">;
 type TargetScope = Parameters<typeof targetsInScope>[2];
 
-function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope): Row[] {
+function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope, restricted: Restricted): Row[] {
   const op = opOf(e)!;
   const rows: Row[] = [];
   for (const p of posts) {
     const targets = targetsInScope(who, p, q);
+    // R1574: a destination the agent may not manage is a blocked row with what it would have become, never left out.
+    const off = blockedTargets(who, p, q);
+    noteRestricted(who, restricted, off);
+    for (const t of off) {
+      const plan = planTargetEdit({ platform: t.platform as Platform, title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags, firstComment: t.firstComment, thread: t.thread }, op, p.format as PostFormat);
+      const raw = t[plan.field];
+      rows.push({ postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field: plan.field, before: raw, after: plan.status === "change" || plan.status === "flagged" ? plan.after : raw, baseRev: rev(p.status, p.scheduledAt, raw), status: "skipped", code: "blocked_agent_permission", reason: MSG.targetOffLimits });
+    }
+    if (!targets.length && off.length) continue;
     if (!targets.length) {
       rows.push({ postId: p.id, field: "caption", status: "skipped", reason: "This post has no destinations yet, so there is no caption to change." });
       continue;
@@ -123,12 +154,12 @@ function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope):
       const plan = planTargetEdit({ platform: t.platform as Platform, title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags, firstComment: t.firstComment, thread: t.thread }, op, p.format as PostFormat);
       const raw = t[plan.field];
       const row = { postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field: plan.field, before: raw, after: plan.after, baseRev: rev(p.status, p.scheduledAt, raw) };
-      if (GONE_OUT.has(p.status) || !EDITABLE_TARGET.has(t.platformStatus)) rows.push({ ...row, after: raw, status: "skipped", reason: GONE_OUT.has(p.status) ? MSG.goneOut : MSG.targetOut });
+      if (GONE_OUT.has(p.status) || !EDITABLE_TARGET.has(t.platformStatus)) rows.push({ ...row, after: raw, status: "skipped", code: "already_publishing", reason: GONE_OUT.has(p.status) ? MSG.goneOut : MSG.targetOut });
       else if (plan.status === "already") rows.push({ ...row, after: raw, status: "already" });
-      else if (plan.status === "not_found") rows.push({ ...row, after: raw, status: "skipped", reason: "It doesn't contain that text." });
-      else if (plan.status === "unsupported") rows.push({ ...row, after: raw, status: "skipped", reason: plan.message });
-      else if (plan.status === "flagged") rows.push({ ...row, status: "flagged", reason: plan.message });
-      else if (p.format === "text" && (plan.field === "caption" || plan.field === "description") && !plan.after.trim()) rows.push({ ...row, status: "flagged", reason: "A text post can't be left with no words. Edit this one by hand." });
+      else if (plan.status === "not_found") rows.push({ ...row, after: raw, status: "skipped", code: "validation_failed", reason: "It doesn't contain that text." });
+      else if (plan.status === "unsupported") rows.push({ ...row, after: raw, status: "skipped", code: "validation_failed", reason: plan.message });
+      else if (plan.status === "flagged") rows.push({ ...row, status: "flagged", code: "validation_failed", reason: plan.message });
+      else if (p.format === "text" && (plan.field === "caption" || plan.field === "description") && !plan.after.trim()) rows.push({ ...row, status: "flagged", code: "validation_failed", reason: "A text post can't be left with no words. Edit this one by hand." });
       else rows.push({ ...row, status: "pending" });
     }
   }
@@ -138,46 +169,85 @@ function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope):
 /** May the agent act on every destination of this post? Moving it or taking it off the schedule touches them all. */
 const wholePost = (who: Who, p: FoundPost) => targetsInScope(who, p, {}).length === p.targets.length;
 
-async function moveRows(who: Who, posts: FoundPost[], e: Entities): Promise<Row[]> {
+/**
+ * The time a post is asked to move to, worked out on its OWN local date in the scheduling timezone (spec section 21):
+ * "8 AM" keeps each post's day and replaces only its time, through the timezone's own rules, never a fixed offset.
+ */
+export function requestedAt(cur: Date | null, e: Pick<Entities, "toDay" | "toTime">, tz: string): Date | null {
+  if (!cur && !(e.toDay && e.toTime)) return null;
+  return atLocal(e.toDay ?? civilAt(cur!, tz), e.toTime ?? timeAt(cur!, tz), tz);
+}
+
+async function moveRows(who: Who, posts: FoundPost[], e: Entities, restricted: Restricted, blocked = false): Promise<Row[]> {
   const rows: Row[] = [];
   for (const p of posts) {
     const cur = p.scheduledAt;
+    const want = requestedAt(cur, e, who.tz);
     const base = { postId: p.id, field: "scheduledAt", before: cur?.toISOString() ?? null, baseRev: rev(p.status, cur, null) };
     // A move is for the whole post: one destination the creator kept the agent away from keeps the post where it is.
-    if (!wholePost(who, p)) {
-      rows.push({ ...base, status: "skipped", reason: MSG.offLimits });
+    // R1574: the row still says what was asked for, and the account goes on the Review permissions list.
+    if (blocked || !wholePost(who, p)) {
+      noteRestricted(who, restricted, blockedTargets(who, p, {}));
+      rows.push({ ...base, after: want?.toISOString() ?? base.before, status: "skipped", code: "blocked_agent_permission", reason: MSG.offLimits });
       continue;
     }
     if (p.status !== "scheduled" && p.status !== "draft") {
-      rows.push({ ...base, status: "skipped", reason: "Only scheduled posts and drafts can be moved." });
+      rows.push({ ...base, after: base.before, status: "skipped", code: GONE_OUT.has(p.status) ? "already_publishing" : "validation_failed", reason: "Only scheduled posts and drafts can be moved." });
       continue;
     }
-    if (!cur && !(e.toDay && e.toTime)) {
-      rows.push({ ...base, status: "skipped", reason: "This post has no time yet. Say a day and a time to give it one." });
+    if (!want) {
+      rows.push({ ...base, after: null, status: "skipped", code: "validation_failed", reason: "This post has no time yet. Say a day and a time to give it one." });
       continue;
     }
-    const at = atLocal(e.toDay ?? civilAt(cur!, who.tz), e.toTime ?? timeAt(cur!, who.tz), who.tz);
+    const at = want;
     const row = { ...base, after: at.toISOString() };
     if (cur && at.getTime() === cur.getTime()) rows.push({ ...row, status: "already" });
-    else if (at.getTime() < who.now.getTime() + 60_000) rows.push({ ...row, status: "flagged", reason: "That time has already passed. Pick a later one." });
+    // R1574 (spec 22): never a silent past schedule. Only this post waits for a decision; the others go on.
+    else if (at.getTime() < who.now.getTime() + 60_000) rows.push({ ...row, status: "flagged", code: "past_time", reason: MSG.pastTime });
     else {
       // The same checks the Calendar runs before a move: a clash on the same account, a platform rule.
       const problem = await assertPostSchedulable(who.ownerId, p.id, at).then(
         () => null,
         (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
       );
-      rows.push(problem ? { ...row, status: "flagged", reason: problem } : { ...row, status: "pending" });
+      rows.push(problem ? { ...row, status: "flagged", code: "validation_failed", reason: problem } : { ...row, status: "pending" });
     }
   }
   return rows;
 }
 
-function unscheduleRows(who: Who, posts: FoundPost[]): Row[] {
+function unscheduleRows(who: Who, posts: FoundPost[], restricted: Restricted, blocked = false): Row[] {
   return posts.map((p) => {
     const base = { postId: p.id, field: "status", before: p.status, after: "draft", baseRev: rev(p.status, p.scheduledAt, null) };
-    if (!wholePost(who, p)) return { ...base, after: p.status, status: "skipped", reason: MSG.offLimits };
-    return p.status === "scheduled" ? { ...base, status: "pending" } : { ...base, after: p.status, status: "skipped", reason: "It isn't on the schedule." };
+    if (blocked || !wholePost(who, p)) {
+      noteRestricted(who, restricted, blockedTargets(who, p, {}));
+      return { ...base, after: p.status, status: "skipped", code: "blocked_agent_permission", reason: MSG.offLimits };
+    }
+    return p.status === "scheduled" ? { ...base, status: "pending" } : { ...base, after: p.status, status: "skipped", code: "validation_failed", reason: "It isn't on the schedule." };
   });
+}
+
+/** R1574: the agent settings switch this kind of change off: every post is a blocked row that says so, and nothing else is worked out. */
+function switchedOff(who: Who, posts: FoundPost[], e: Entities, flag: "editCaptions" | "manageSchedules"): Row[] {
+  const reason = flag === "editCaptions" ? MSG.noCaptions : MSG.noSchedules;
+  return posts.map((p) => {
+    const base = { postId: p.id, baseRev: rev(p.status, p.scheduledAt, null), status: "skipped", code: "blocked_agent_permission", reason };
+    if (e.action === "reschedule") return { ...base, field: "scheduledAt", before: p.scheduledAt?.toISOString() ?? null, after: requestedAt(p.scheduledAt, e, who.tz)?.toISOString() ?? p.scheduledAt?.toISOString() ?? null };
+    if (e.action === "unschedule") return { ...base, field: "status", before: p.status, after: p.status };
+    const t = p.targets[0];
+    return { ...base, field: "caption", targetId: t?.id ?? null, platform: t?.platform ?? null, before: t?.caption ?? null, after: t?.caption ?? null };
+  });
+}
+
+/** Failed destinations on accounts the agent may not manage: blocked, with the account on the Review permissions list. */
+function blockedRetryRows(who: Who, posts: FoundPost[], q: TargetScope, restricted: Restricted): Row[] {
+  const rows: Row[] = [];
+  for (const p of posts) {
+    const off = blockedTargets(who, p, q).filter((t) => t.platformStatus === "failed");
+    noteRestricted(who, restricted, off);
+    for (const t of off) rows.push({ postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field: "publish", before: "failed", after: "failed", baseRev: rev(p.status, p.scheduledAt, "failed"), status: "skipped", code: "blocked_agent_permission", reason: MSG.targetOffLimits });
+  }
+  return rows;
 }
 
 function retryRows(who: Who, posts: FoundPost[], q: TargetScope): Row[] {
@@ -334,7 +404,8 @@ async function bestDraftRows(who: Who, posts: FoundPost[], e: Entities): Promise
 }
 
 /** `reapprove`: posts in this change that were already approved and will need approval again once their words change. */
-export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[] };
+/** `blocked` and `needsInput` (R1574): posts the agent may not change yet, and posts waiting for a decision (a time that has passed). */
+export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number };
 
 /**
  * New words on a post that was approved send it back for approval (lib/review.ts: an approval only clears the
@@ -446,13 +517,22 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const q0 = await queryOf(who, e.action === "repurpose_best" ? { ...e, platforms: null, accountNames: null } : e);
   const query = q0.query;
   const found = await findPosts(who, query);
-  let none: PreviewResult = { operationId: null, posts: found.posts.length, toChange: 0, reapprove: 0, truncated: found.truncated, notAllowed: found.notAllowed, unknownAccounts: q0.unknownAccounts, accounts: q0.accounts };
-  if (!found.posts.length || !e.action) return none;
-  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()])])).digest("hex").slice(0, 24);
+  // R1574: posts on accounts the agent may not manage are shown as blocked for the changes that can be unblocked from
+  // the card. Written captions and a new draft keep leaving them out (they are only counted).
+  const showBlocked = !!e.action && e.action !== "generate_captions" && e.action !== "repurpose_best" && e.action !== "list";
+  const blockedPosts = showBlocked ? found.blocked : [];
+  const flag = FLAG_OF(e.action);
+  const flagOff = !!flag && who.settings.permissions[flag] === false;
+  const matched = found.posts.length + blockedPosts.length;
+  let none: PreviewResult = { operationId: null, posts: matched, toChange: 0, reapprove: 0, truncated: found.truncated, notAllowed: Math.max(0, found.notAllowed - blockedPosts.length), unknownAccounts: q0.unknownAccounts, accounts: q0.accounts };
+  if (!matched || !e.action) return none;
+  // The agent settings are part of what the preview was made with: access granted since makes a fresh one.
+  const perms = who.settings.permissions;
+  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules]])).digest("hex").slice(0, 24);
   // Written captions cost AI requests, so their key has no task in it: the same ask from two tabs is one writing.
   const idemKey = e.action === "generate_captions" ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
   let claim: AgentOperation | null = null;
-  if (e.action === "generate_captions") {
+  if (e.action === "generate_captions" && !flagOff) {
     const taken = await claimWriting(who, input, idemKey, hash, found.posts.length);
     if ("say" in taken) return { ...none, say: taken.say };
     // The same request again is the same preview: the captions are not written (or charged) twice.
@@ -460,8 +540,10 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     claim = taken.op;
   }
   const claimed = claim?.id ?? null;
-  const built: Built =
-    e.action === "generate_captions"
+  const restricted: Restricted = new Map();
+  const built: Built = flagOff
+    ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
+    : e.action === "generate_captions"
       ? await writtenRows(who, found.posts, query).catch(async (err: unknown) => {
           if (claimed) await dropClaim(claimed);
           throw err;
@@ -470,13 +552,13 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
         ? await bestDraftRows(who, found.posts, e)
         : {
             rows: isCaptionKind(e.action)
-              ? captionRows(who, found.posts, e, query)
+              ? captionRows(who, [...found.posts, ...blockedPosts], e, query, restricted)
               : e.action === "reschedule"
-                ? await moveRows(who, found.posts, e)
+                ? [...(await moveRows(who, found.posts, e, restricted)), ...(await moveRows(who, blockedPosts, e, restricted, true))]
                 : e.action === "unschedule"
-                  ? unscheduleRows(who, found.posts)
+                  ? [...unscheduleRows(who, found.posts, restricted), ...unscheduleRows(who, blockedPosts, restricted, true)]
                   : e.action === "retry_failed"
-                    ? retryRows(who, found.posts, query)
+                    ? [...retryRows(who, found.posts, query), ...blockedRetryRows(who, blockedPosts, query, restricted)]
                     : [],
           };
   const rows = built.rows;
@@ -487,6 +569,13 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   }
   const pending = rows.filter((r) => r.status === "pending");
   const toChange = new Set(pending.map((r) => r.postId)).size;
+  const pendingPosts = new Set(pending.map((r) => r.postId));
+  const blockedCount = new Set(rows.filter((r) => isBlocking(r.code) && !pendingPosts.has(r.postId)).map((r) => r.postId)).size;
+  const needsInput = new Set(rows.filter((r) => r.code === "past_time").map((r) => r.postId)).size;
+  none = { ...none, blocked: blockedCount, needsInput };
+  const allPosts = [...found.posts, ...blockedPosts];
+  const destinations = allPosts.reduce((s, x) => s + x.targets.length, 0);
+  const restrictedDestinations = flagOff ? destinations : allPosts.reduce((s, x) => s + blockedTargets(who, x, {}).length, 0);
   const reapprove = isWordKind(e.action) ? await approvedCount(who.ownerId, [...new Set(pending.map((r) => r.postId))]) : 0;
   if (reapprove) none = { ...none, reapprove, note: [none.note, againText(reapprove)].filter(Boolean).join(" ") };
   const names = await accountNames(who.ownerId, rows.map((r) => r.accountId ?? null));
@@ -498,9 +587,14 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
       platforms: PLATFORMS.filter((p) => rows.some((r) => r.platform === p) || (!rows.some((r) => r.platform) && found.posts.some((x) => x.targets.some((t) => t.platform === p)))),
       accounts: [...new Set([...names.values()].filter(Boolean))].slice(0, 30),
       // R1572: the ids too, so the chat can tell a change that reaches past the accounts picked in the composer.
-      accountIds: [...new Set(rows.flatMap((r) => (r.accountId ? [r.accountId] : [])))].slice(0, 60),
+      accountIds: [...new Set(rows.flatMap((r) => (r.accountId && !isBlocking(r.code) ? [r.accountId] : [])))].slice(0, 60),
       truncated: found.truncated,
-      notAllowed: found.notAllowed,
+      notAllowed: none.notAllowed,
+      // R1574: what Review permissions lists and grants, and the numbers of the result contract (spec section 35).
+      restricted: [...restricted].slice(0, 30).map(([id, r]) => ({ id, platform: r.platform, source: r.source })),
+      flag: flagOff ? flag : null,
+      destinations,
+      restrictedDestinations,
       reapprove,
       // Written captions carry what they were written for, so the same ask a little later can show them again.
       ...(claimed ? { hash } : {}),
@@ -508,7 +602,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     summary: (built.what ?? whatOf(e)).slice(0, 400),
     risk: riskOf(e.action, toChange) === "high" ? "high" : "reversible",
     status: "preview",
-    matched: found.posts.length,
+    matched,
     total: pending.length,
   };
   let op: AgentOperation;
@@ -538,16 +632,21 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
 
 /* ------------------------------------------------------------------ counts and views */
 
-type Tally = { pending: number; changed: number; already: number; flagged: number; skipped: number; conflicts: number; failed: number; pendingRows: number; appliedRows: number; failedRows: number };
+/**
+ * R1574: `blocked` posts the agent may not change yet (access, an account to reconnect), `needsInput` posts waiting for
+ * a decision (a time that has passed), `blockedRows` destinations held back by access, `reasons` posts per code.
+ */
+type Tally = { pending: number; changed: number; already: number; flagged: number; skipped: number; conflicts: number; failed: number; pendingRows: number; appliedRows: number; failedRows: number; blocked: number; needsInput: number; blockedRows: number; reasons: Reason[] };
 
 /**
  * Counts by post, read from the rows (never from a running total). Each post is counted once, by the row that
  * matters most: one that failed, then one still to do, then one that changed, then flagged, skipped, already there.
  */
 export async function postCounts(operationId: string): Promise<Tally> {
-  const groups = await db.agentOperationChange.groupBy({ by: ["postId", "status"], where: { operationId }, _count: { _all: true } });
+  const groups = await db.agentOperationChange.groupBy({ by: ["postId", "status", "code", "reason"], where: { operationId }, _count: { _all: true } });
   const byPost = new Map<string, Set<string>>();
-  const t: Tally = { pending: 0, changed: 0, already: 0, flagged: 0, skipped: 0, conflicts: 0, failed: 0, pendingRows: 0, appliedRows: 0, failedRows: 0 };
+  const codes = new Map<string, Set<OutcomeCode>>();
+  const t: Tally = { pending: 0, changed: 0, already: 0, flagged: 0, skipped: 0, conflicts: 0, failed: 0, pendingRows: 0, appliedRows: 0, failedRows: 0, blocked: 0, needsInput: 0, blockedRows: 0, reasons: [] };
   for (const g of groups) {
     const set = byPost.get(g.postId) ?? new Set<string>();
     set.add(g.status);
@@ -555,23 +654,39 @@ export async function postCounts(operationId: string): Promise<Tally> {
     if (g.status === "pending") t.pendingRows += g._count._all;
     if (g.status === "applied") t.appliedRows += g._count._all;
     if (g.status === "failed") t.failedRows += g._count._all;
+    // Rows from before R1574 have no code: their reason is read back into one.
+    const c = ["skipped", "flagged", "conflict", "failed"].includes(g.status) ? codeOf(g.status, g.reason, g.code) : null;
+    if (c) {
+      const cs = codes.get(g.postId) ?? new Set<OutcomeCode>();
+      cs.add(c);
+      codes.set(g.postId, cs);
+      if (BLOCKING.has(c)) t.blockedRows += g._count._all;
+    }
   }
-  for (const s of byPost.values()) {
+  const byCode = new Map<OutcomeCode, number>();
+  for (const [postId, s] of byPost) {
+    const cs = codes.get(postId) ?? new Set<OutcomeCode>();
     if (s.has("conflict")) t.conflicts++;
     if (s.has("failed")) t.failed++;
     else if (s.has("pending")) t.pending++;
     else if (WAS_APPLIED.some((x) => s.has(x))) t.changed++;
-    else if (s.has("flagged")) t.flagged++;
-    else if (s.has("skipped") || s.has("conflict")) t.skipped++;
+    else if (cs.has("past_time") && s.has("flagged")) t.needsInput++;
+    else if (s.has("flagged") && ![...cs].some((c) => BLOCKING.has(c))) t.flagged++;
+    else if ([...cs].some((c) => BLOCKING.has(c))) t.blocked++;
+    else if (s.has("skipped") || s.has("conflict") || s.has("flagged")) t.skipped++;
     else t.already++;
+    // Each post counted once per reason it carries, for the "why" answer and the card's reasons.
+    for (const c of cs) byCode.set(c, (byCode.get(c) ?? 0) + 1);
   }
+  t.reasons = [...byCode].map(([code, posts]) => ({ code, posts })).sort((a, b) => b.posts - a.posts);
   return t;
 }
 
 async function recount(operationId: string): Promise<Tally> {
   const t = await postCounts(operationId);
   const op = await db.agentOperation.findUnique({ where: { id: operationId }, select: { total: true } });
-  await db.agentOperation.updateMany({ where: { id: operationId }, data: { changed: t.changed, already: t.already, skipped: t.skipped, failed: t.failed, flagged: t.flagged, done: Math.max(0, (op?.total ?? 0) - t.pendingRows) } });
+  // The stored columns keep their meaning from before R1574: blocked posts are skipped ones, posts waiting for a decision flagged ones.
+  await db.agentOperation.updateMany({ where: { id: operationId }, data: { changed: t.changed, already: t.already, skipped: t.skipped + t.blocked, failed: t.failed, flagged: t.flagged + t.needsInput, done: Math.max(0, (op?.total ?? 0) - t.pendingRows) } });
   return t;
 }
 
@@ -606,10 +721,41 @@ async function linesOf(ownerId: string, rows: AgentOperationChange[]): Promise<C
     status: r.status,
     reason: r.reason,
     at: (r.undoneAt ?? r.appliedAt)?.toISOString() ?? null,
+    // R1574: why it was left alone, and what was asked for when it differs from what the post still holds.
+    code: codeOf(r.status, r.reason, r.code),
+    requested: ["skipped", "flagged", "conflict", "failed"].includes(r.status) && r.after != null && r.after !== r.before ? r.after : null,
   }));
 }
 
-type ScopeJson = { label?: string; tz?: string; platforms?: string[]; accounts?: string[]; accountIds?: string[]; truncated?: boolean; notAllowed?: number; reapprove?: number; hash?: string };
+type ScopeJson = {
+  label?: string;
+  tz?: string;
+  platforms?: string[];
+  accounts?: string[];
+  accountIds?: string[];
+  truncated?: boolean;
+  notAllowed?: number;
+  reapprove?: number;
+  hash?: string;
+  restricted?: { id: string; platform: string; source: RestrictedAccount["source"] }[];
+  flag?: "editCaptions" | "manageSchedules" | null;
+  destinations?: number;
+  restrictedDestinations?: number;
+};
+
+/** R1574: the accounts Review permissions lists, with their names and pictures as they are now. */
+async function restrictedAccounts(ownerId: string, scope: ScopeJson): Promise<RestrictedAccount[]> {
+  const list = Array.isArray(scope.restricted) ? scope.restricted.filter((r) => r && typeof r.id === "string") : [];
+  const rows = list.length ? await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: list.map((r) => r.id) } }, select: { id: true, platform: true, username: true, displayName: true, avatar: true, status: true } }) : [];
+  const byId = new Map(rows.map((a) => [a.id, a]));
+  const out: RestrictedAccount[] = list.flatMap((r) => {
+    const a = byId.get(r.id);
+    if (!a) return [];
+    return [{ id: a.id, name: fmtHandle(a.username) || a.displayName || a.platform, platform: a.platform, avatarUrl: a.avatar ?? null, source: r.source, needsReconnect: a.status === "needs_reconnect" }];
+  });
+  if (scope.flag) out.unshift({ id: null, name: scope.flag === "editCaptions" ? "Edit captions" : "Manage schedules", platform: "", avatarUrl: null, source: scope.flag === "editCaptions" ? "captions" : "schedules" });
+  return out;
+}
 type UndoJson = { undone: number; conflicts: number; skipped: number; platforms: string[] | null; at: string };
 
 export async function operationView(ownerId: string, id: string): Promise<OperationView | null> {
@@ -623,7 +769,18 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
   let examples = await pick(["pending"], 3);
   if (!examples.length) examples = await pick(WAS_APPLIED, 3);
   if (finished && examples.length < 3) examples = [...examples, ...(await pick(["failed", "conflict", "flagged"], 3 - examples.length))];
-  const counts: OperationCounts = { posts: op.matched, total: op.total, done: Math.max(0, op.total - t.pendingRows), pending: t.pending, changed: t.changed, already: t.already, flagged: t.flagged, skipped: t.skipped, failed: t.failed };
+  // R1574: a preview shows what needs a decision or access too, so nothing held back is a surprise after the yes.
+  if (op.status === "preview" && examples.length < 3) examples = [...examples, ...(await pick(["flagged", "skipped"], 3 - examples.length))];
+  const counts: OperationCounts = { posts: op.matched, total: op.total, done: Math.max(0, op.total - t.pendingRows), pending: t.pending, changed: t.changed, already: t.already, flagged: t.flagged, skipped: t.skipped, failed: t.failed, blocked: t.blocked, needsInput: t.needsInput };
+  // A post the creator chose to keep as it was is not something left undone.
+  const kept = t.reasons.find((r) => r.code === "kept_original")?.posts ?? 0;
+  const outcome = outcomeOf(op.status, { ...t, skipped: Math.max(0, t.skipped - kept) });
+  const canUndo = finished && UNDOABLE.has(op.kind) && t.appliedRows > 0;
+  const canRetry = finished && t.failedRows > 0;
+  const restricted = t.blocked || t.blockedRows ? await restrictedAccounts(ownerId, scope) : [];
+  const unverified = finished ? await db.agentOperationChange.count({ where: { operationId: op.id, status: "applied", verifiedAt: null } }) : 0;
+  const destinations = scope.destinations ?? 0;
+  const restrictedDestinations = scope.restrictedDestinations ?? t.blockedRows;
   return {
     id: op.id,
     kind: op.kind,
@@ -637,8 +794,23 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
     accountIds: Array.isArray(scope.accountIds) ? scope.accountIds.filter((x): x is string => typeof x === "string") : [],
     unchanged: UNCHANGED[isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
     examples: await linesOf(ownerId, examples),
-    canUndo: finished && UNDOABLE.has(op.kind) && t.appliedRows > 0,
-    canRetry: finished && t.failedRows > 0,
+    canUndo,
+    canRetry,
+    outcome,
+    outcomeLabel: OUTCOME_TITLE[outcome],
+    result: {
+      destinations,
+      authorized: Math.max(0, destinations - restrictedDestinations),
+      restricted: restrictedDestinations,
+      blocked: t.blocked,
+      conflicts: t.conflicts,
+      needsInput: t.needsInput,
+      pendingVerification: unverified,
+      timezone: scope.tz ?? null,
+      reasons: t.reasons.map((r) => ({ code: r.code, label: OUTCOME_LABEL[r.code], posts: r.posts })),
+      restrictedAccounts: restricted,
+      recovery: recoveryOf(t.reasons, { canUndo, canRetry }),
+    },
     undo: parse<UndoJson | null>(op.undo, null),
     truncated: !!scope.truncated,
     auto: op.autoApproved,
@@ -721,12 +893,12 @@ async function withRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
 
 const holds = (now: string | null | undefined, value: string | null | undefined) => (now ?? "") === (value ?? "");
 
-type Mark = { status: string; reason?: string | null; applied?: boolean };
+type Mark = { status: string; reason?: string | null; applied?: boolean; code?: OutcomeCode | null };
 /** A row gets its result once: only while it is still pending, so a second runner (a lease that ran out) never writes over one. */
 async function mark(rows: { id: string }[], m: Mark): Promise<void> {
   if (!rows.length) return;
   const at = new Date();
-  await db.agentOperationChange.updateMany({ where: { id: { in: rows.map((r) => r.id) }, status: "pending" }, data: { status: m.status, reason: m.reason ?? null, attempts: { increment: 1 }, ...(m.applied ? { appliedAt: at, verifiedAt: at } : {}) } });
+  await db.agentOperationChange.updateMany({ where: { id: { in: rows.map((r) => r.id) }, status: "pending" }, data: { status: m.status, reason: m.reason ?? null, code: m.applied ? null : (m.code ?? codeOf(m.status, m.reason)), attempts: { increment: 1 }, ...(m.applied ? { appliedAt: at, verifiedAt: at } : {}) } });
 }
 
 /** One post's words. Every row leaves "pending" here, whatever happens. */
@@ -899,10 +1071,11 @@ async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): P
 
 /** Closes the operation with counts read from its rows, and tells the truth about them. */
 async function finish(op: AgentOperation, cancelled: boolean): Promise<AgentOperation> {
-  if (cancelled) await db.agentOperationChange.updateMany({ where: { operationId: op.id, status: "pending" }, data: { status: "skipped", reason: MSG.cancelled } });
+  if (cancelled) await db.agentOperationChange.updateMany({ where: { operationId: op.id, status: "pending" }, data: { status: "skipped", reason: MSG.cancelled, code: "cancelled" } });
   await db.agentOperation.updateMany({ where: { id: op.id }, data: { status: "verifying" } });
   const t = await recount(op.id);
-  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 ? "partial" : "completed";
+  // R1574: posts held back by access or waiting for a decision make the result partial, never "completed".
+  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 || t.blockedRows > 0 || t.needsInput > 0 ? "partial" : "completed";
   await db.agentOperation.updateMany({ where: { id: op.id }, data: { status, finishedAt: new Date(), leaseUntil: null } });
   // Nothing was ever changed: the monthly task this held goes back. A change that was applied and then undone, or a
   // retry that failed again after other posts were changed, did real work and keeps it.
@@ -997,6 +1170,55 @@ export async function cancelOperation(who: Pick<Who, "ownerId" | "actorId">, id:
     await runOperation(who.ownerId, id, { budgetMs: 1_000 });
   }
   return (await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } })) ?? op;
+}
+
+export type PastChoice = "keep" | "next_day" | "at";
+const KEPT = "You kept its original time.";
+
+/**
+ * R1574 (spec 22): the creator's decision about posts whose requested time has already passed on their date, on a
+ * preview only. keep: the post stays where it is. next_day: the requested time one day later on the post's own clock
+ * (8 AM today, already gone, becomes 8 AM tomorrow, through the timezone's rules). at: a time the creator picked,
+ * which must be ahead. A new time goes through the same checks as any move; the other posts are not touched, and the
+ * preview still waits for its yes. Returns how many posts now have a change to make.
+ */
+export async function decidePastTime(who: Who, id: string, d: { choice: PastChoice; postId?: string | null; at?: Date | null }): Promise<number> {
+  const op = await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } });
+  if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
+  if (op.status !== "preview") throw new HttpError(409, "This change is no longer waiting for a decision.", "NOT_PENDING");
+  if (d.choice === "at" && (!d.at || Number.isNaN(d.at.getTime()) || d.at.getTime() < who.now.getTime() + 60_000)) throw new HttpError(422, "Pick a time that is still ahead.", "PAST_TIME");
+  const rows = await db.agentOperationChange.findMany({ where: { operationId: id, ownerId: who.ownerId, code: "past_time", status: "flagged", ...(d.postId ? { postId: d.postId } : {}) }, orderBy: { idx: "asc" }, take: 500 });
+  if (!rows.length) throw new HttpError(409, "No post in this change is waiting for a time.", "NOTHING_TO_DO");
+  const posts = new Set<string>();
+  for (const r of rows) {
+    if (d.choice === "keep") {
+      await db.agentOperationChange.updateMany({ where: { id: r.id, status: "flagged" }, data: { status: "skipped", code: "kept_original", reason: KEPT, after: r.before } });
+      continue;
+    }
+    let at: Date | null = d.choice === "at" ? d.at! : null;
+    if (d.choice === "next_day" && r.after) {
+      const asked = new Date(r.after);
+      const time = timeAt(asked, who.tz);
+      let day = addDays(civilAt(asked, who.tz), 1);
+      at = atLocal(day, time, who.tz);
+      // A date further back than yesterday still lands on the first day ahead, at the same wall-clock time.
+      for (let i = 0; i < 7 && at.getTime() < who.now.getTime() + 60_000; i++) at = atLocal((day = addDays(day, 1)), time, who.tz);
+    }
+    if (!at) continue;
+    const when = at;
+    const problem = await assertPostSchedulable(who.ownerId, r.postId, when).then(
+      () => null,
+      (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
+    );
+    await db.agentOperationChange.updateMany({ where: { id: r.id, status: "flagged" }, data: problem ? { status: "flagged", code: "validation_failed", reason: problem, after: when.toISOString() } : { status: "pending", code: null, reason: null, after: when.toISOString() } });
+    if (!problem) posts.add(r.postId);
+  }
+  // What the yes applies is the pending rows as they are now.
+  const total = await db.agentOperationChange.count({ where: { operationId: id, status: "pending" } });
+  await db.agentOperation.updateMany({ where: { id, status: "preview" }, data: { total } });
+  await recount(id);
+  await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "operation.time_decided", summary: `Decided ${rows.length} past ${rows.length === 1 ? "time" : "times"}: ${d.choice}.`, data: { operationId: id, taskId: op.taskId, choice: d.choice, rows: rows.length } });
+  return posts.size;
 }
 
 /** "Retry failed": only the rows that failed go again; everything that worked stays as it is. */

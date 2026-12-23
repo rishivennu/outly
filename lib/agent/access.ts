@@ -42,7 +42,7 @@ async function gate(ownerId: string, settings?: AgentSettingsView) {
   else if (!limits.perk || limits.runsLimit <= 0) code = "not_on_plan";
   else if (s.stoppedAt) code = "stopped";
   else if (!s.enabled) code = "disabled";
-  return { code, limits, settings: s };
+  return { code, limits, settings: s, cfg };
 }
 
 const reasonFor = (code: AccessCode, planName: string) =>
@@ -65,6 +65,7 @@ export async function agentAccess(ownerId: string, role: WorkspaceRole): Promise
     aiOn: g.limits.aiOn,
     role,
     canDecide: canDecide(role),
+    autopilot: g.cfg.autopilot,
   };
 }
 

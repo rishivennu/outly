@@ -2,13 +2,13 @@ import "server-only";
 import type { AgentOperation, AgentTask } from "@prisma/client";
 import { realUserId, type SessionUser } from "../auth";
 import { db } from "../db";
-import type { Platform } from "../domain";
+import { isPlatform, type Platform } from "../domain";
 import { HttpError } from "../http";
 import { agentGate, assertAgentAccess } from "./access";
 import { agentModel } from "./ai";
 import { canDecide } from "./approval-core";
 import { agentEvent } from "./audit";
-import { approveOperation, cancelOperation, listChanges, operationEntities, operationView, retryFailed, runOperation, undoOperation, whatOf, type ChangeFilter, type PreviewResult } from "./bulk";
+import { approveOperation, cancelOperation, decidePastTime, listChanges, operationEntities, operationView, postCounts, retryFailed, runOperation, undoOperation, whatOf, type ChangeFilter, type PastChoice, type PreviewResult } from "./bulk";
 import { parseTags } from "./caption-edit-core";
 import { EDITOR_TOOL, isEditorIntent, parseEditorTurn } from "./editor-intent-core";
 import { approveEditorTask, editorState, editorTurn, type EditorOpts } from "./editor-task";
@@ -16,16 +16,17 @@ import { insightIntent, isInsightIntent, parseInsightTurn } from "./insight-core
 import { approveInsightTask, insightTurn } from "./insight-task";
 import { makeRoom } from "./task-waiting";
 import { INTENT_SYSTEM, IntentModel, looksOperational, parseTurn, timesIn, turnFromModel, type Entities, type PrefKey, type Turn } from "./intent-core";
-import { hasSecretDetails } from "./policy-core";
+import { blockerText, isWhyFailed } from "./outcome-core";
+import { hasSecretDetails, NO_ACCOUNT } from "./policy-core";
 import { accountNames, resolveAccounts, type Who } from "./posts";
-import { getAgentSettings, ownerTimezone, savePreferences } from "./settings";
+import { conversationScope, getAgentSettings, ownerTimezone, saveAgentSettings, savePreferences } from "./settings";
 import { mayAutoRun } from "./settings-core";
-import { CAPTION_ACTIONS, OPEN_STATUSES, TASK_STATUS_LABEL, decide, doneText, isTaskStatus, isWrite, materiallyChanged, missingOf, previewText, readEntities, riskOf, scopeLabel, type Decision, type TaskCtx, type TaskStatus } from "./task-core";
+import { CAPTION_ACTIONS, OPEN_STATUSES, PREVIEW_STATUSES, TASK_STATUS_LABEL, decide, doneText, isPreviewStatus, isTaskStatus, isWrite, materiallyChanged, missingOf, previewText, readEntities, riskOf, scopeLabel, type Decision, type TaskCtx, type TaskStatus } from "./task-core";
 import { editorTools } from "./tools/editor";
 import { opsToolFor, runOpsTool } from "./tools/posts";
-import type { AgentPrefs } from "./types";
+import type { AgentPermissions, AgentPrefs } from "./types";
 import { meterTask } from "./usage";
-import type { ChangeLine, PostLine, TaskView } from "./views";
+import type { ChangeLine, MessageData, PostLine, TaskView } from "./views";
 
 /**
  * R1565 Outlly Agent 2.0: a chat turn about EXISTING posts. A task lives across messages: what is known about it
@@ -118,7 +119,7 @@ async function loadCtx(user: SessionUser, conversationId: string | null): Promis
   const ownerId = user.id;
   const reach = reachOf(user);
   const [own, newest, latestOp, list] = await Promise.all([
-    reach.actorId ? null : db.agentTask.findFirst({ where: { ownerId, conversationId, actorId: realUserId(user), status: { in: ["awaiting_clarification", "awaiting_approval"] } }, orderBy: { updatedAt: "desc" } }),
+    reach.actorId ? null : db.agentTask.findFirst({ where: { ownerId, conversationId, actorId: realUserId(user), status: { in: ["awaiting_clarification", ...PREVIEW_STATUSES] } }, orderBy: { updatedAt: "desc" } }),
     db.agentTask.findFirst({ where: { ownerId, conversationId, ...reach, status: { in: [...OPEN_STATUSES] } }, orderBy: { updatedAt: "desc" } }),
     // The latest change that was approved: previews that were never approved are not something to undo or continue.
     db.agentOperation.findFirst({ where: { ownerId, conversationId, ...reach, approvedAt: { not: null }, status: { notIn: ["preview", "superseded", "preparing"] } }, orderBy: { approvedAt: "desc" } }),
@@ -169,7 +170,8 @@ async function understand(who: Who, text: string, ctx: TaskCtx): Promise<{ turn:
 
 /* ------------------------------------------------------------------ acting */
 
-export type TurnResult = { taskId: string | null; text: string };
+/** `data` (R1574): follow-up suggestions stored on the agent's reply. */
+export type TurnResult = { taskId: string | null; text: string; data?: MessageData | null };
 /** `auto`: the change was applied without a yes (the creator's autonomy level); the operation already set the task's status. */
 type Step = { status: TaskStatus; text: string; auto?: boolean; data: { question?: string | null; replies?: string[]; result?: Stored | null; operationId?: string | null; plan?: string[]; error?: string | null; clarified?: boolean } };
 
@@ -205,7 +207,14 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     // The tool needs one more answer (which platform the draft is for): a question, never a guess.
     if (p.ask) return { status: "awaiting_clarification", text: p.ask.question, data: { question: p.ask.question, replies: p.ask.chips, operationId: null, result: null, clarified: true } };
     const what = whatOf(e);
-    const text = (p.say ?? previewText(what, scopeLabel(e), p.posts, p.toChange)) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts);
+    // R1574: posts held back by access, or waiting for a decision about a time that has passed, are said as such.
+    const held = { blocked: p.blocked ?? 0, needsInput: p.needsInput ?? 0, moves: e.action === "reschedule" || e.action === "unschedule" };
+    const text = (p.say ?? previewText(what, scopeLabel(e), p.posts, p.toChange, held)) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts);
+    if (p.operationId && !p.toChange && (held.blocked || held.needsInput)) {
+      // Nothing to approve yet, but it isn't finished: the preview stays, so Review permissions or a decision on the
+      // card resumes this very request (spec section 28), and it never reads as "nothing needed changing".
+      return { status: held.blocked ? "needs_permission" : "needs_attention", text, data: { operationId: p.operationId, result: null, plan: [tool.name, held.blocked ? "review_permissions" : "decide", "approve", "apply", "verify"] } };
+    }
     if (!p.operationId || !p.toChange) {
       // Nothing to approve: the preview (when there is one) is kept as a record of why, never as a plan to run.
       if (p.operationId) await db.agentOperation.updateMany({ where: { id: p.operationId, ownerId: who.ownerId, status: "preview" }, data: { status: "completed", finishedAt: new Date(), idemKey: null } });
@@ -215,7 +224,8 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     // R1568 autonomy: a small reversible edit runs without the yes when the creator chose that level. The preview is
     // stored first all the same, so the card shows every post before and after, and Undo puts it back.
     // R1572: a turn can reach here while the agent is paused or off (it may still prepare); nothing runs then.
-    if (e.action && mayAutoRun(who.settings, { action: e.action, risk: riskOf(e.action, p.toChange), posts: p.toChange, reapprove: p.reapprove }) && (await agentGate(who.ownerId, who.settings)).ok) {
+    // R1574: never on its own while some posts are held back: the creator sees them on the card first.
+    if (e.action && !held.blocked && !held.needsInput && mayAutoRun(who.settings, { action: e.action, risk: riskOf(e.action, p.toChange), posts: p.toChange, reapprove: p.reapprove }) && (await agentGate(who.ownerId, who.settings)).ok) {
       const opId = p.operationId;
       const ran = await (async () => {
         try {
@@ -272,7 +282,10 @@ const countsOf = (op: AgentOperation) => ({ matched: op.matched, total: op.total
 /** What to say about an operation right now, from its own counts. */
 async function progressText(ownerId: string, op: AgentOperation | null): Promise<string> {
   if (!op) return "That change isn't there any more.";
-  if (FINISHED_OP.includes(op.status)) return doneText(op.summary, countsOf(op), op.status === "cancelled") + (op.status !== "cancelled" && UNDOABLE.has(op.kind) && op.changed ? " You can undo this." : "");
+  if (FINISHED_OP.includes(op.status)) {
+    const t = await postCounts(op.id);
+    return doneText(op.summary, { ...countsOf(op), blocked: t.blocked, needsInput: t.needsInput }, op.status === "cancelled") + (op.status !== "cancelled" && UNDOABLE.has(op.kind) && op.changed ? " You can undo this." : "");
+  }
   const task = op.taskId ? await db.agentTask.findFirst({ where: { id: op.taskId, ownerId }, select: { status: true, error: true } }) : null;
   if (task?.status === "paused") return `Paused: ${task.error ?? "the agent is stopped."} Say continue when it is back on.`;
   return `Working on it: ${op.done} of ${op.total} changes made so far. It carries on if you close this tab.`;
@@ -294,6 +307,30 @@ async function spoken(fn: () => Promise<string>): Promise<string> {
     if (e instanceof HttpError && [402, 403, 409, 422].includes(e.status)) return e.message;
     throw e;
   }
+}
+
+/**
+ * R1574: the real blocker of the newest change in this chat, a preview included, from its stored rows. Null when the
+ * chat has none this person may reach, so the message goes on to the usual rules.
+ */
+async function whyText(user: SessionUser, who: Who, conversationId: string | null): Promise<TurnResult | null> {
+  if (!conversationId) return null;
+  const op = await db.agentOperation.findFirst({ where: { ownerId: who.ownerId, conversationId, ...reachOf(user), status: { notIn: ["superseded", "preparing"] } }, orderBy: { createdAt: "desc" } });
+  if (!op || (await offLimits(user, op.id))) return null;
+  // A plan run or another task asked after this change is what the question is about: the usual rules answer it.
+  const [run, other] = await Promise.all([
+    db.agentRun.count({ where: { ownerId: who.ownerId, conversationId, createdAt: { gt: op.createdAt } } }),
+    db.agentTask.count({ where: { ownerId: who.ownerId, conversationId, createdAt: { gt: op.createdAt }, ...(op.taskId ? { id: { not: op.taskId } } : {}) } }),
+  ]);
+  if (run || other) return null;
+  await assertAgentAccess(who.ownerId, user.role, { newRun: false, talk: true });
+  const t = await postCounts(op.id);
+  const finished = FINISHED_OP.includes(op.status);
+  if (!t.reasons.length && op.status === "preview" && t.pending) return { taskId: op.taskId, text: `Nothing has failed: the change is ready for ${t.pending === 1 ? "1 post" : `${t.pending} posts`} and waits for your approval on the card.` };
+  if (!t.reasons.length && !finished && op.status !== "preview") return { taskId: op.taskId, text: await progressText(who.ownerId, op) };
+  const v = t.reasons.some((r) => r.code === "blocked_agent_permission") ? await operationView(who.ownerId, op.id) : null;
+  const names = (v?.result?.restrictedAccounts ?? []).filter((a) => a.id).map((a) => a.name);
+  return { taskId: op.taskId, text: blockerText({ kind: op.kind, finished, changed: t.changed, reasons: t.reasons, canGrant: canDecide(user.role), restrictedNames: names }) };
 }
 
 /* ------------------------------------------------------------------ R1568: what the agent remembers */
@@ -396,8 +433,15 @@ export async function taskTurn(user: SessionUser, conversationId: string | null,
 
 async function turnOf(user: SessionUser, conversationId: string | null, text: string, conversation: () => Promise<string>, opts: TurnOpts): Promise<TurnResult | null> {
   const who = await whoOf(user);
+  // R1574: the accounts this chat works on narrow every search it makes (never past what the settings allow).
+  if (conversationId) who.pick = await conversationScope(user.id, conversationId, user.scope ?? null);
   const { ctx, open, lastOp } = await loadCtx(user, conversationId);
   ctx.prefs = who.settings.preferences;
+  // R1574 (spec 90): "why did it fail?" is answered from the last change in this chat, never with a question back.
+  if (isWhyFailed(text)) {
+    const why = await whyText(user, who, conversationId);
+    if (why) return why;
+  }
   // R1568: Editor requests ("export project X in 1080p") and the answers to them have their own rules and tools.
   const editorTalk = editorTalks(who, open, text, opts);
   const edited = await editorTurn(who, open, text, conversation, () => assertAgentAccess(who.ownerId, user.role, { newRun: false, talk: editorTalk }), opts);
@@ -633,7 +677,79 @@ export async function cancelTask(user: SessionUser, id: string): Promise<TaskVie
   const t = await owned(user, id);
   if (t.operationId) await cancelOperation({ ownerId: user.id, actorId: realUserId(user) }, t.operationId);
   // A task that never got as far as a change (a question still open) is closed here.
-  await db.agentTask.updateMany({ where: { id, ownerId: user.id, status: { in: ["understanding", "awaiting_clarification", "awaiting_approval"] } }, data: { status: "cancelled", finishedAt: new Date(), question: null, replies: null } });
+  await db.agentTask.updateMany({ where: { id, ownerId: user.id, status: { in: ["understanding", "awaiting_clarification", ...PREVIEW_STATUSES] } }, data: { status: "cancelled", finishedAt: new Date(), question: null, replies: null } });
+  return view(user.id, id);
+}
+
+/** After a decision on a preview: the task waits on what is left (a yes, access, a decision), or ends when nothing is. */
+async function settlePreview(ownerId: string, taskId: string, operationId: string): Promise<void> {
+  const t = await postCounts(operationId);
+  const status: TaskStatus | null = t.pending ? "awaiting_approval" : t.blocked ? "needs_permission" : t.needsInput ? "needs_attention" : null;
+  if (status) {
+    await db.agentTask.updateMany({ where: { id: taskId, ownerId, operationId }, data: { status, finishedAt: null } });
+    return;
+  }
+  // Every post kept as it was: a record of why, never a plan to run.
+  const invalid = await db.agentOperationChange.count({ where: { operationId, code: "validation_failed" } });
+  const note = invalid ? "Nothing was changed. Open the card to see why each post was left as it is." : "Nothing was changed: every post keeps its original time.";
+  await db.agentOperation.updateMany({ where: { id: operationId, ownerId, status: "preview" }, data: { status: "completed", finishedAt: new Date(), idemKey: null } });
+  await db.agentTask.updateMany({ where: { id: taskId, ownerId, operationId }, data: { status: "completed", finishedAt: new Date(), result: JSON.stringify({ note, onCard: true }) } });
+}
+
+export const GRANT_ROLE = "Only the owner or a manager can change what the agent may manage. Ask them to review permissions.";
+
+/**
+ * R1574 (spec 27-28): "Allow agent to manage these accounts" on a blocked preview. Grants exactly what that preview
+ * was blocked on (its accounts, their platform, the switch for this kind of change), only on the owner's own accounts
+ * and only within the person's own reach, then makes the preview again from the stored request: the creator never
+ * types it twice, and the new preview still waits for its yes.
+ */
+export async function grantAndResume(user: SessionUser, id: string, opts: { budgetMs?: number } = {}): Promise<TaskView> {
+  const t = await owned(user, id);
+  if (!canDecide(user.role)) throw new HttpError(403, GRANT_ROLE, "ROLE");
+  await assertAgentAccess(user.id, user.role, { newRun: false });
+  if (!t.operationId || !isPreviewStatus(t.status)) throw new HttpError(409, "This task has no blocked change waiting.", "NO_OPERATION");
+  const op = await db.agentOperation.findFirst({ where: { id: t.operationId, ownerId: user.id }, select: { status: true, scope: true } });
+  if (op?.status !== "preview") throw new HttpError(409, "This preview was replaced by a newer one.", "STALE_PREVIEW");
+  const scope = parse<{ restricted?: { id?: unknown }[]; flag?: unknown }>(op.scope, {});
+  const ids = (Array.isArray(scope.restricted) ? scope.restricted : []).map((r) => r?.id).filter((x): x is string => typeof x === "string");
+  const limit = limitOf(user);
+  const mine = ids.length ? await db.socialAccount.findMany({ where: { userId: user.id, id: { in: ids } }, select: { id: true, platform: true } }) : [];
+  const grantable = mine.filter((a) => !limit || limit.includes(a.id));
+  const cur = (await getAgentSettings(user.id)).permissions;
+  const patch: Partial<AgentPermissions> = {};
+  if (cur.accounts.length) {
+    const add = grantable.map((a) => a.id).filter((x) => !cur.accounts.includes(x));
+    if (add.length) patch.accounts = [...cur.accounts.filter((x) => x !== NO_ACCOUNT), ...add];
+  }
+  if (cur.platforms.length) {
+    const add = [...new Set(grantable.map((a) => a.platform))].filter((p): p is Platform => isPlatform(p) && !cur.platforms.includes(p));
+    // A platform is every account on it, so it is granted only by someone who reaches every account.
+    if (add.length && limit) throw new HttpError(403, "Allowing this turns a whole platform on for the agent, which reaches accounts outside yours. Ask the owner to review permissions.", "ROLE");
+    if (add.length) patch.platforms = [...cur.platforms, ...add];
+  }
+  if (scope.flag === "editCaptions" || scope.flag === "manageSchedules") patch[scope.flag] = true;
+  if (!Object.keys(patch).length) throw new HttpError(409, "There is nothing left to allow for this change.", "NOTHING_TO_DO");
+  await saveAgentSettings(user.id, realUserId(user), { permissions: patch });
+  await agentEvent(user.id, { actorId: realUserId(user), actor: "creator", type: "operation.permissions_granted", summary: `Access granted from a blocked change: ${Object.keys(patch).join(", ")}.`, data: { operationId: t.operationId, taskId: t.id, keys: Object.keys(patch), accounts: patch.accounts ? grantable.length : 0 } });
+  // Spec section 28: fresh permissions, the same request, a fresh preview that still waits for its yes.
+  const who = await whoOf(user);
+  if (t.conversationId) who.pick = await conversationScope(user.id, t.conversationId, user.scope ?? null);
+  const e = readEntities(parse(t.entities, {}));
+  await dropPreview(who, t.operationId);
+  const step = await proceed(who, t, e, opts.budgetMs ?? 6_000);
+  await save(who.ownerId, t.id, e, step);
+  if (t.conversationId) await db.agentMessage.create({ data: { conversationId: t.conversationId, ownerId: user.id, role: "agent", text: `Access granted. ${step.text}`.slice(0, 4000), taskId: t.id } }).catch(() => null);
+  return view(user.id, id);
+}
+
+/** R1574 (spec 22): keep, move to the next day, or a picked time, for posts whose requested time has passed. */
+export async function decideTask(user: SessionUser, id: string, d: { choice: PastChoice; postId?: string | null; at?: Date | null }): Promise<TaskView> {
+  const t = await owned(user, id);
+  await assertAgentAccess(user.id, user.role, { newRun: false });
+  if (!t.operationId || !isPreviewStatus(t.status)) throw new HttpError(409, "This change is no longer waiting for a decision.", "NOT_PENDING");
+  await decidePastTime(await whoOf(user), t.operationId, d);
+  await settlePreview(user.id, t.id, t.operationId);
   return view(user.id, id);
 }
 

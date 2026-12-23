@@ -3484,6 +3484,8 @@ model AgentConversation {
   ownerId    String
   actorId    String?
   title      String    @default("")
+  /// R1574: the accounts this chat works on (JSON string[]). null = every account the agent may use. Narrows, never grants.
+  accountIds String?
   archivedAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
@@ -3505,6 +3507,8 @@ model AgentMessage {
   taskId         String? // R1565: the task this turn belongs to (AgentTask)
   mediaIds       String? // JSON string[]
   clientKey      String?
+  /// R1574: what an agent answer carries beyond its text (JSON): follow-up suggestions, the details folded away.
+  data           String?
   createdAt      DateTime @default(now())
 
   conversation AgentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -4185,6 +4189,8 @@ model AgentOperationChange {
   baseRev     String    @default("")
   status      String    @default("pending") // pending | applied | already | flagged | skipped | conflict | failed | undone | undo_conflict | undo_skipped
   reason      String?
+  /// R1574: why a row was left alone, for machines (lib/agent/outcome-core.ts): blocked_agent_permission, past_time, ...
+  code        String?
   attempts    Int       @default(0)
   appliedAt   DateTime?
   verifiedAt  DateTime?

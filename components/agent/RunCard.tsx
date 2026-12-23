@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Pause, Play, RotateCcw, X } from "lucide-react";
+import { ChevronDown, Pause, Play, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -34,6 +34,11 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
   const reply = accountAnswer(answer, usable.filter((a) => chosen.includes(a.accountId)));
   const [askCancel, setAskCancel] = useState(false);
   const pending = run.approvals.filter((a) => a.status === "pending");
+  // R1574: the steps are technical detail, folded until asked for; a step that failed opens them so its retry is in reach.
+  // Folded rows stay mounted, so a step that runs in this browser keeps running.
+  const [details, setDetails] = useState<boolean | null>(null);
+  const stepsOpen = details ?? run.steps.some((s) => canRetryStep(s.status));
+  const stepsId = `agent-run-steps-${run.id}`;
 
   const act = async (key: string, tail: string, json?: unknown, done?: string) => {
     setBusy(key);
@@ -113,7 +118,13 @@ export function RunCard({ run, canDecide, onRun, now, accounts = [] }: { run: Ru
         </form>
       )}
 
-      <ol className="mt-4 grid grid-cols-1" aria-label="Steps">
+      {run.steps.length > 0 && (
+        <button type="button" aria-expanded={stepsOpen} aria-controls={stepsId} onClick={() => setDetails(!stepsOpen)} className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-[13px] font-medium text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:text-foreground">
+          Details
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-menu motion-reduce:transition-none", stepsOpen && "rotate-180")} aria-hidden />
+        </button>
+      )}
+      <ol id={stepsId} className={cn("mt-2 grid grid-cols-1", run.steps.length > 0 && !stepsOpen && "hidden")} aria-label="Steps">
         {run.steps.map((s) => (
           <StepRow key={s.id} step={s} runId={run.id} busy={busy === `retry:${s.id}`} onRetry={() => act(`retry:${s.id}`, "/retry-step", { stepId: s.id }, "Trying that step again.")} onClientDone={refresh} />
         ))}

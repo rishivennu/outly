@@ -21,12 +21,16 @@ import {
   parseJson,
   payloadWhen,
   pickStep,
+  readMessageData,
+  repeatedFailure,
   runNextAt,
   runSummary,
   runTypeOf,
+  storeMessageData,
 } from "./engine-core";
 import { getTool } from "./registry";
 import { planRun } from "./planner";
+import { chatHistory, HISTORY_MESSAGES, type PlanHistory } from "./planner-core";
 import { getAgentSettings, nextOpening, ownerTimezone, settingsUpdatedAt, settingsView, withinHours } from "./settings";
 import { agentAccess, agentGate, assertAgentAccess } from "./access";
 import { actionsToday, agentUsage, localDayStart, reserveAgentRun } from "./usage";
@@ -36,8 +40,10 @@ import { agentConfig } from "./config";
 import { accountCapabilities } from "./capabilities";
 import { sweepOperations } from "./bulk";
 import { reachOf, taskTurn, taskView, taskViews, type Reach } from "./task";
+import { PREVIEW_STATUSES } from "./task-core";
 import { chatTitle, isFollowUp } from "./title-core";
 import { narrowToPick } from "./policy-core";
+import { MAX_SCOPE, parseScope, scopeReply, scopeSwitch, scopeVerb, storeScope } from "./scope-core";
 import type {
   AgentPlan,
   AgentSettingsView,
@@ -59,6 +65,7 @@ import type {
   ConversationListItem,
   ConversationView,
   LinkView,
+  MessageData,
   MessageView,
   RunListItem,
   RunView,
@@ -179,6 +186,31 @@ export async function createRun(input: CreateRunInput): Promise<{ runId: string;
   return { runId: run.id, created: true };
 }
 
+/** R1574: the chat's last messages and the task before this one, for the planner (context, never instructions). */
+async function chatContext(run: RunRow, instruction: string): Promise<PlanHistory | null> {
+  if (!run.conversationId) return null;
+  const where = { ownerId: run.ownerId, conversationId: run.conversationId };
+  const [rows, prior] = await Promise.all([
+    db.agentMessage.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: HISTORY_MESSAGES + 1, select: { role: true, text: true } }),
+    db.agentRun.findFirst({ where: { ...where, id: { not: run.id }, createdAt: { lte: run.createdAt } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, instruction: true, status: true } }),
+  ]);
+  const tools = prior ? (await db.agentStep.findMany({ where: { runId: prior.id }, orderBy: { idx: "asc" }, take: 12, select: { tool: true } })).map((s) => s.tool) : [];
+  return chatHistory(rows.reverse(), instruction, prior ? { instruction: prior.instruction, status: prior.status, tools } : null);
+}
+
+/** R1574: the same request failed in this chat minutes ago and that failure is the last thing said here. */
+async function repeatTurn(ownerId: string, conversationId: string | null, text: string): Promise<string | null> {
+  if (!conversationId) return null;
+  const [last, said] = await Promise.all([
+    db.agentRun.findFirst({ where: { ownerId, conversationId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, instruction: true, status: true, error: true, updatedAt: true } }),
+    db.agentMessage.findFirst({ where: { ownerId, conversationId, role: "agent" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { runId: true } }),
+  ]);
+  // Once this has been said, sending the same words again runs them: the creator chose to try anyway.
+  if (!last || last.status !== "failed" || said?.runId !== last.id) return null;
+  const failedStep = await db.agentStep.findFirst({ where: { runId: last.id, status: "failed" }, orderBy: { idx: "asc" }, select: { title: true, message: true } });
+  return repeatedFailure(text, { instruction: last.instruction, status: last.status, error: last.error, failedStep, at: last.updatedAt }, new Date());
+}
+
 /** Plans (or re-plans after an answer) and stores the steps. Never trusts the plan beyond what the planner validated. */
 async function planAndStore(run: RunRow, scope: string[] | null, instruction: string, lookup?: ToolLookup) {
   const [settings, tz, cfg] = await Promise.all([getAgentSettings(run.ownerId), ownerTimezone(run.ownerId), agentConfig()]);
@@ -194,6 +226,7 @@ async function planAndStore(run: RunRow, scope: string[] | null, instruction: st
     accountIds: ids(run.accountIds),
     settings,
     runId: run.id,
+    history: await chatContext(run, instruction).catch(() => null),
   }).catch((e: unknown) => {
     console.error("[agent] planner", e instanceof Error ? e.message : e);
     return null;
@@ -1108,14 +1141,17 @@ const convItem = (c: ConvRow, status: RunStatus | null = null, who?: ConvActor):
   ...(who ? { mine: mayChange(c, who) } : {}),
 });
 const CONV_SELECT = { id: true, title: true, createdAt: true, updatedAt: true, archivedAt: true, actorId: true } as const;
-const messageView = (m: { id: string; role: string; text: string; runId: string | null; taskId?: string | null; createdAt: Date }): MessageView => ({
+const messageView = (m: { id: string; role: string; text: string; runId: string | null; taskId?: string | null; createdAt: Date; data?: string | null }): MessageView => ({
   id: m.id,
   role: m.role as MessageView["role"],
   text: m.text,
   runId: m.runId,
   taskId: m.taskId ?? null,
   createdAt: m.createdAt.toISOString(),
+  data: readMessageData(m.data),
 });
+/** R1574: the follow-ups a task turn's answer offers (lib/agent/insight-task.ts), when it has any. */
+const turnData = (t: { text: string; data?: MessageData | null }) => storeMessageData(t.data);
 
 /** R1554: the newest run of each chat, so the history list can say what each one is doing. */
 async function latestRunStatus(ownerId: string, convIds: string[]): Promise<Map<string, RunStatus>> {
@@ -1136,9 +1172,25 @@ export async function listConversations(ownerId: string, opts: { archived?: bool
   return rows.map((r) => convItem(r, status.get(r.id) ?? null, opts.who));
 }
 
-export async function createConversation(ownerId: string, actorId: string, title?: string | null): Promise<ConversationListItem> {
-  const c = await db.agentConversation.create({ data: { ownerId, actorId, title: clip((title ?? "").trim(), 120) } });
-  return convItem(c);
+/**
+ * R1574: a chat's account pick kept to the owner's own accounts (and a teammate's scope). Foreign ids are dropped; a
+ * pick that keeps none of its ids is refused, so it never turns into "every account". No pick = null (all).
+ */
+async function ownPick(ownerId: string, scope: readonly string[] | null, ids: readonly string[] | null | undefined): Promise<string[] | null> {
+  const want = [...new Set((ids ?? []).filter((x) => typeof x === "string" && x.length > 0))].slice(0, MAX_SCOPE);
+  if (!want.length) return null;
+  const owned = await db.socialAccount.findMany({ where: { userId: ownerId, id: { in: want } }, select: { id: true } });
+  const ok = new Set(owned.map((a) => a.id));
+  const kept = want.filter((id) => ok.has(id) && (!scope || scope.includes(id)));
+  if (!kept.length) throw new HttpError(400, "None of those accounts are connected to this workspace.", "BAD_ACCOUNT");
+  return kept;
+}
+
+/** R1574 `pick`: the accounts the new chat starts on (its first message's pick); none = every account the agent may use. */
+export async function createConversation(ownerId: string, actorId: string, title?: string | null, pick: { accountIds?: string[] | null; scope?: string[] | null } = {}): Promise<ConversationListItem & { accountIds: string[] | null }> {
+  const accountIds = await ownPick(ownerId, pick.scope ?? null, pick.accountIds);
+  const c = await db.agentConversation.create({ data: { ownerId, actorId, title: clip((title ?? "").trim(), 120), accountIds: storeScope(accountIds) } });
+  return { ...convItem(c), accountIds };
 }
 
 const MESSAGE_PAGE = 50;
@@ -1166,6 +1218,7 @@ export async function conversationView(ownerId: string, id: string, reach: Reach
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
     archived: !!c.archivedAt,
+    accountIds: parseScope(c.accountIds),
     messages: msgs.map(messageView),
     hasMore: page.length > MESSAGE_PAGE,
     runs: runs.reverse().map((r) => listItem(r, steps.filter((s) => s.runId === r.id))),
@@ -1184,12 +1237,16 @@ async function pageTasks(ownerId: string, conversationId: string, msgs: { taskId
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-/** R1554: rename or archive (and bring back) a chat. Only the title and the archive mark change; runs are untouched. */
+/**
+ * R1554: rename or archive (and bring back) a chat. Only the title and the archive mark change; runs are untouched.
+ * R1574 `accountIds`: the chat's account scope (null or [] = every account the agent may use). Tasks and changes it
+ * already started keep the accounts they were given.
+ */
 export const ConversationPatch = z
-  .object({ title: z.string().trim().min(1, "Give the chat a name.").max(120), archived: z.boolean() })
+  .object({ title: z.string().trim().min(1, "Give the chat a name.").max(120), archived: z.boolean(), accountIds: z.array(z.string().min(1).max(64)).max(MAX_SCOPE).nullable() })
   .partial()
   .strict()
-  .refine((p) => p.title !== undefined || p.archived !== undefined, "Nothing to change.");
+  .refine((p) => p.title !== undefined || p.archived !== undefined || p.accountIds !== undefined, "Nothing to change.");
 
 async function ownConversation(ownerId: string, id: string, who: ConvActor) {
   const c = await db.agentConversation.findFirst({ where: { id, ownerId }, select: CONV_SELECT });
@@ -1198,16 +1255,51 @@ async function ownConversation(ownerId: string, id: string, who: ConvActor) {
   return c;
 }
 
-export async function updateConversation(ownerId: string, id: string, patch: { title?: string; archived?: boolean }, who: ConvActor): Promise<ConversationListItem> {
+export async function updateConversation(ownerId: string, id: string, patch: { title?: string; archived?: boolean; accountIds?: string[] | null }, who: ConvActor & { scope?: string[] | null }): Promise<ConversationListItem & { accountIds: string[] | null }> {
   const before = await ownConversation(ownerId, id, who);
   // updatedAt is kept: the history orders chats by their last message, and a rename is not one.
-  const data: { title?: string; archivedAt?: Date | null; updatedAt: Date } = { updatedAt: before.updatedAt };
+  const data: { title?: string; archivedAt?: Date | null; accountIds?: string | null; updatedAt: Date } = { updatedAt: before.updatedAt };
   if (patch.title !== undefined) data.title = clip(patch.title.trim(), 120);
   if (patch.archived !== undefined) data.archivedAt = patch.archived ? new Date() : null;
+  if (patch.accountIds !== undefined) data.accountIds = storeScope(await ownPick(ownerId, who.scope ?? null, patch.accountIds));
   await db.agentConversation.updateMany({ where: { id, ownerId }, data });
-  const c = await db.agentConversation.findFirst({ where: { id, ownerId }, select: CONV_SELECT });
+  const c = await db.agentConversation.findFirst({ where: { id, ownerId }, select: { ...CONV_SELECT, accountIds: true } });
   if (!c) throw new HttpError(404, "That chat wasn't found.", "NOT_FOUND");
-  return convItem(c, (await latestRunStatus(ownerId, [id])).get(id) ?? null, who);
+  return { ...convItem(c, (await latestRunStatus(ownerId, [id])).get(id) ?? null, who), accountIds: parseScope(c.accountIds) };
+}
+
+/**
+ * R1574: a message that only changes this chat's accounts ("switch to my YouTube account", "only @handle", "use all
+ * accounts"): the answer line and the new scope (undefined: unchanged, when it asks which one or names no account).
+ * A chat waiting for an answer keeps the message as that answer, so it is null there.
+ */
+async function scopeTurn(user: SessionUser, conversationId: string | null, text: string): Promise<{ text: string; accountIds?: string[] | null } | null> {
+  if (!scopeVerb(text)) return null;
+  const ownerId = user.id;
+  let current: string[] | null = null;
+  let locked = false;
+  if (conversationId) {
+    const [c, run, asking] = await Promise.all([
+      db.agentConversation.findFirst({ where: { id: conversationId, ownerId }, select: { accountIds: true, actorId: true } }),
+      db.agentRun.findFirst({ where: { ownerId, conversationId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { status: true } }),
+      db.agentTask.count({ where: { ownerId, conversationId, status: "awaiting_clarification" } }),
+    ]);
+    if (!c || run?.status === "awaiting_info" || asking > 0) return null;
+    current = parseScope(c.accountIds);
+    // The same rule as changing the chat's accounts from the bar: the person who started it, the owner or a manager.
+    locked = !mayChange(c, { actorId: realUserId(user), role: user.role });
+  }
+  const rows = await db.socialAccount.findMany({ where: { userId: ownerId, ...(user.scope ? { id: { in: user.scope } } : {}) }, orderBy: { createdAt: "asc" }, select: { id: true, platform: true, username: true, displayName: true } });
+  const accounts = rows.map((a) => ({ id: a.id, platform: a.platform, handle: a.username, displayName: a.displayName }));
+  const sw = scopeSwitch(text, accounts, current);
+  if (!sw) return null;
+  await assertAgentAccess(ownerId, user.role, { newRun: false, talk: true });
+  if (locked && (sw.kind === "all" || sw.kind === "set")) return { text: "Only the person who started this chat, the owner or a manager can change its accounts. Start a new chat to work on other accounts." };
+  const settings = await getAgentSettings(ownerId);
+  const reply = scopeReply(sw, accounts, settings.permissions, user.scope);
+  if (sw.kind === "all") return { text: reply, accountIds: null };
+  if (sw.kind === "set") return { text: reply, accountIds: sw.ids };
+  return { text: reply };
 }
 
 /**
@@ -1226,10 +1318,12 @@ export async function deleteConversation(ownerId: string, id: string, who: ConvA
     await tx.agentRun.updateMany({ where: { ownerId, conversationId: id }, data: { conversationId: null } });
     // A question or a preview that waits in this chat can never be answered once the chat is gone: it is closed
     // with it. Left waiting, written captions would hold their posts ("already written in another chat") for good.
-    const waiting = await tx.agentTask.findMany({ where: { ownerId, conversationId: id, status: { in: ["awaiting_clarification", "awaiting_approval"] } }, select: { id: true, operationId: true } });
+    // R1574: a change blocked on access or waiting for a time decision is a preview too.
+    const open = ["awaiting_clarification", ...PREVIEW_STATUSES];
+    const waiting = await tx.agentTask.findMany({ where: { ownerId, conversationId: id, status: { in: open } }, select: { id: true, operationId: true } });
     const previews = waiting.map((t) => t.operationId).filter((x): x is string => !!x);
     await tx.agentOperation.updateMany({ where: { ownerId, status: { in: ["preview", "preparing"] }, OR: [{ conversationId: id }, { id: { in: previews } }] }, data: { status: "superseded", idemKey: null } });
-    if (waiting.length) await tx.agentTask.updateMany({ where: { ownerId, id: { in: waiting.map((t) => t.id) }, status: { in: ["awaiting_clarification", "awaiting_approval"] } }, data: { status: "cancelled", finishedAt: new Date(), question: null, replies: null } });
+    if (waiting.length) await tx.agentTask.updateMany({ where: { ownerId, id: { in: waiting.map((t) => t.id) }, status: { in: open } }, data: { status: "cancelled", finishedAt: new Date(), question: null, replies: null } });
     await tx.agentMessage.deleteMany({ where: { ownerId, conversationId: id } });
     await tx.agentConversation.deleteMany({ where: { id, ownerId } });
   });
@@ -1327,7 +1421,13 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
   // R1565: a message about existing posts, or an answer to a task in progress, is a task turn (lib/agent/task.ts):
   // it never starts a new plan. Anything else falls through to the content planner below, unchanged.
   let chatId = convId;
-  let turn = await taskTurn(user, convId, text, async () => (chatId ??= (await createConversation(ownerId, actorId, title)).id), { budgetMs: opts.budgetMs }).catch(async (e) => {
+  const newChat = async () => (await createConversation(ownerId, actorId, title, { accountIds: input.accountIds, scope: user.scope })).id;
+  // R1574: a message that only switches this chat's accounts is answered in one line and starts no task.
+  const switched = await scopeTurn(user, convId, text).catch(async (e) => {
+    await unclaim();
+    throw e;
+  });
+  let turn = switched ? { taskId: null, text: switched.text } : await taskTurn(user, convId, text, async () => (chatId ??= await newChat()), { budgetMs: opts.budgetMs }).catch(async (e) => {
     await unclaim();
     throw e;
   });
@@ -1340,8 +1440,14 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
     });
     if (held.code === "stopped" || held.code === "disabled") turn = { taskId: null, text: HELD_REPLY[held.code] };
   }
+  if (!turn) {
+    // R1574: the same request that just failed here is not run into the same failure again.
+    const again = await repeatTurn(ownerId, convId, text).catch(() => null);
+    if (again) turn = { taskId: null, text: again };
+  }
   if (turn) {
-    const cid = chatId ?? (await createConversation(ownerId, actorId, title)).id;
+    const cid = chatId ?? (await newChat());
+    if (switched && switched.accountIds !== undefined) await db.agentConversation.updateMany({ where: { id: cid, ownerId }, data: { accountIds: storeScope(switched.accountIds) } });
     let message: MessageView;
     if (claim) {
       if (turn.taskId) await db.agentMessage.updateMany({ where: { id: claim.id, ownerId }, data: { taskId: turn.taskId } });
@@ -1360,7 +1466,7 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
     }
     let reply: MessageView;
     try {
-      reply = messageView(await db.agentMessage.create({ data: { conversationId: cid, ownerId, role: "agent", text: turn.text, taskId: turn.taskId } }));
+      reply = messageView(await db.agentMessage.create({ data: { conversationId: cid, ownerId, role: "agent", text: turn.text, taskId: turn.taskId, data: turnData(turn) } }));
     } catch (e) {
       // No answer could be stored: the message goes too, so the same send again is a fresh turn with an answer.
       await unclaim();
@@ -1368,7 +1474,7 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
       throw e;
     }
     await touch(cid);
-    return { message, reply, run: null, task: turn.taskId ? await taskView(ownerId, turn.taskId, reach) : null };
+    return { message, reply, run: null, task: turn.taskId ? await taskView(ownerId, turn.taskId, reach) : null, scope: switched && switched.accountIds !== undefined ? { accountIds: switched.accountIds } : null };
   }
   // R1572: the chat's newest run asked a question, and its question is the last thing the agent said here: this
   // message is the answer ("This week"), so the same run carries on instead of a second task starting.
@@ -1392,7 +1498,7 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
   });
   if (!convId) {
     const run = await db.agentRun.findFirst({ where: { id: runId, ownerId }, select: { conversationId: true } });
-    convId = run?.conversationId ?? (await createConversation(ownerId, actorId, title)).id;
+    convId = run?.conversationId ?? (await newChat());
     await db.agentRun.updateMany({ where: { id: runId, ownerId, conversationId: null }, data: { conversationId: convId } });
   }
   let message: MessageView;

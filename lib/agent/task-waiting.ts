@@ -17,7 +17,7 @@ import { db } from "../db";
 type Waiting = { id: string; conversationId: string | null; actorId: string | null; status: string; operationId: string | null };
 
 const CANCELLED = { status: "cancelled", question: null, replies: null } as const;
-const WAITING = ["awaiting_clarification", "awaiting_approval"];
+const WAITING = ["awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention"];
 
 /**
  * `open` is the newest open task the asker can reach in the chat (it can be someone else's, and it can be running).

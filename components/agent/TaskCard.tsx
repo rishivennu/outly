@@ -1,9 +1,11 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, ListChecks, RotateCcw, Undo2 } from "lucide-react";
+import { ArrowRight, CalendarDays, ListChecks, RotateCcw, ShieldCheck, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { Sheet } from "@/components/shared/Sheet";
+import { AccountAvatar } from "@/components/settings/AccountAvatar";
 import { SmartActionButton } from "@/components/shared/validation/SmartActionButton";
 import { offerUpgrade } from "@/lib/client/api";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
@@ -15,9 +17,11 @@ import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT } from "./agent-core";
 import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
-import { approveMiss, approveView, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, countRows, excerpt, fieldLabel, isTaskLive, isTimeField, missFor, missMoved, noteParts, numbersLabel, isLocked, LOCKED_TEXT, PREVIEW_TABS, progressOf, reapproveText, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, taskTone, undoLabel, type ApproveMiss, type ChangeTab } from "./task-card-core";
+import { approveMiss, approveView, blockedLine, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, type ApproveMiss, type ChangeTab } from "./task-card-core";
 
 type Answer = { task: TaskView };
+/** R1574: a decision about posts whose requested time has passed. No postId = every such post in the change. */
+type Decide = (d: { choice: "keep" | "next_day" | "at"; postId?: string; at?: string }) => Promise<boolean>;
 const isPlatform = (p: string | null): p is Platform => !!p && (PLATFORMS as readonly string[]).includes(p);
 const taskUrl = (id: string, tail = "") => `/api/agent/tasks/${encodeURIComponent(id)}${tail}`;
 const CHIP = "inline-flex min-h-11 items-center rounded-full bg-secondary/60 px-4 text-sm font-medium hairline transition-colors duration-menu [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60";
@@ -48,6 +52,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const [showChanges, setShowChanges] = useState(false);
   const [askApprove, setAskApprove] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
+  const [perms, setPerms] = useState(false);
   const [only, setOnly] = useState<string[]>([]);
   // R1571: a refused Approve is answered on the card, by what it means, never by a toast that disappears.
   const [miss, setMiss] = useState<ApproveMiss | null>(null);
@@ -120,7 +125,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
     // R1571: a role lock has nothing to buy; pressing it takes you to the reason, read out where the button is.
     else document.getElementById(missId)?.focus();
   };
-  const status = <StatusText tone={taskTone(task.status)} label={task.statusLabel} />;
+  const head = headerStatus(task, op, kind);
+  const status = <StatusText tone={head.tone} label={head.label} />;
 
   if (kind === "ask") {
     return (
@@ -221,6 +227,14 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const outside = preview ? outsideScope(op, picked, accounts) : [];
   const phases = kind === "progress" ? phasesOf(task) : [];
   const done = kind === "result" ? resultLine(op) : null;
+  // R1574: posts held back by access, and posts waiting for a decision about a time that has passed.
+  const blocked = preview || kind === "result" ? blockedLine(op) : null;
+  const deciding = preview ? needsLine(op.counts.needsInput) : null;
+  const restricted = op.result?.restrictedAccounts ?? [];
+  const decide: Decide | undefined = preview
+    ? async (d) => !!(await act("decide", "/decide", d, d.choice === "keep" ? "Kept the original time." : "New time set. Approve to apply it."))
+    : undefined;
+  const approveAllowed = () => (op.risk === "high" ? setAskApprove(true) : void act("approve", "/approve", {}));
 
   return (
     <section className={CARD} aria-labelledby={titleId}>
@@ -285,6 +299,27 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         </div>
       )}
 
+      {blocked && (
+        <div role="note" className="mt-3 rounded-2xl bg-warning/10 px-3 py-2 text-[13px] text-warning-ink [overflow-wrap:anywhere]" data-agent-blocked>
+          <p>{blocked}</p>
+          {preview && restricted.length > 0 && (
+            <button type="button" className={cn(SMALL_BTN, "mt-2")} disabled={busy !== null} onClick={() => setPerms(true)}>
+              <ShieldCheck className="h-4 w-4" aria-hidden /> Review permissions
+            </button>
+          )}
+        </div>
+      )}
+      {deciding && (
+        <div role="note" className="mt-3 rounded-2xl bg-warning/10 px-3 py-2 text-[13px] text-warning-ink [overflow-wrap:anywhere]" data-agent-needs-decision>
+          <p>{deciding}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => void decide?.({ choice: "keep" })}>Keep original time</button>
+            <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => void decide?.({ choice: "next_day" })}>Move to the next day</button>
+            <button type="button" className={SMALL_BTN} aria-expanded={showChanges} aria-controls={changesId} onClick={() => setShowChanges(true)}>Choose a time</button>
+          </div>
+        </div>
+      )}
+
       {outside.length > 0 && (
         <p role="note" className="mt-3 rounded-2xl bg-warning/10 px-3 py-2 text-[13px] text-warning-ink [overflow-wrap:anywhere]" data-agent-outside-scope>
           This also changes {outside.join(", ")}, outside the {picked.length === 1 ? "account" : "accounts"} you picked ({picked.map(scopeName).join(", ")}). Change the scope if that is not what you meant.
@@ -298,7 +333,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
           <h3 className="text-[13px] font-semibold">Examples</h3>
           <ul className="mt-2 grid grid-cols-1 gap-2">
             {op.examples.slice(0, 3).map((l) => (
-              <ChangeRow key={l.id} l={l} />
+              <ChangeRow key={l.id} l={l} decide={decide} busy={busy !== null} />
             ))}
           </ul>
         </div>
@@ -322,7 +357,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {preview && (
           <>
-            {!locked && (
+            {!locked && (op.counts.pending > 0 || !(blocked || deciding)) && (
               // R1571: a change that can't be undone is amber "Review & approve" and opens the one more yes; a refusal
               // from the server (a newer preview, the plan, a dropped connection) sets the state and the line below.
               <SmartActionButton
@@ -382,8 +417,78 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
 
       {showChanges && (kind === "preview" || kind === "result") && (
         <div id={changesId} className="mt-4">
-          <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.undo?.at ?? ""}`} preview={preview} />
+          <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.counts.pending}:${op.counts.needsInput ?? 0}:${op.undo?.at ?? ""}`} preview={preview} decide={decide} busy={busy !== null} />
         </div>
+      )}
+
+      {preview && restricted.length > 0 && (
+        <Sheet open={perms} onOpenChange={(o) => busy === null && setPerms(o)} title="Review permissions" description={blocked ?? undefined}>
+          <ul className="grid grid-cols-1 gap-2" aria-label="What the agent can't manage yet" data-agent-restricted>
+            {restricted.map((a) => (
+              <li key={a.id ?? a.source} className="flex min-w-0 items-center gap-3 rounded-2xl bg-secondary/40 p-3 hairline">
+                {a.id ? (
+                  <AccountAvatar src={a.avatarUrl} name={a.name} />
+                ) : (
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-secondary" aria-hidden>
+                    <ShieldCheck className="h-4 w-4" />
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{a.name}</p>
+                  <p className="text-[12px] text-muted-foreground">{restrictionReason(a, platformName)}</p>
+                </div>
+                {isPlatform(a.platform) && (
+                  <span title={platformName(a.platform)} className="shrink-0">
+                    <PlatformGlyph platform={a.platform} className="h-5 w-5" />
+                    <span className="sr-only">{platformName(a.platform)}</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {restricted.some((a) => a.needsReconnect) && (
+            <Link href="/accounts" className={cn(SMALL_BTN, "mt-3")}>Reconnect account</Link>
+          )}
+          {!canDecide && <p className="mt-4 text-[13px] text-muted-foreground">{GRANT_LOCKED_TEXT}</p>}
+          <div className="mt-4 grid grid-cols-1 gap-2">
+            {canDecide && (
+              <Button
+                variant="primary"
+                disabled={busy !== null}
+                onClick={async () => {
+                  const next = await act("grant", "/permissions", {}, "Access granted. The preview is up to date.");
+                  if (next) setPerms(false);
+                }}
+              >
+                {busy === "grant" ? "Allowing…" : grantLabel(restricted)}
+              </Button>
+            )}
+            {op.counts.pending > 0 && !locked && (
+              <button
+                type="button"
+                className={cn(SMALL_BTN, "justify-center")}
+                disabled={busy !== null}
+                onClick={() => {
+                  setPerms(false);
+                  approveAllowed();
+                }}
+              >
+                Continue with allowed posts ({postsWord})
+              </button>
+            )}
+            <button
+              type="button"
+              className={cn(SMALL_BTN, "justify-center bg-transparent text-muted-foreground")}
+              disabled={busy !== null}
+              onClick={async () => {
+                await act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.");
+                setPerms(false);
+              }}
+            >
+              {busy === "cancel" ? "Cancelling…" : "Cancel this change"}
+            </button>
+          </div>
+        </Sheet>
       )}
 
       <ConfirmDialog
@@ -510,10 +615,20 @@ function PostRow({ p }: { p: PostLine }) {
   );
 }
 
-/** One change: which post and where, what it was and what it becomes (or why it was left alone). */
-function ChangeRow({ l }: { l: ChangeLine }) {
-  const s = changeStatus(l.status);
-  const moved = l.before !== l.after;
+/**
+ * One change: which post and where, what it was and what it becomes (or why it was left alone). R1574: a row held
+ * back (blocked, a time that has passed) shows what it holds now and what was asked for, never "No time set" for a
+ * post that keeps its time; a time that has passed offers keep, next day, or a picked time.
+ */
+function ChangeRow({ l, decide, busy = false }: { l: ChangeLine; decide?: Decide; busy?: boolean }) {
+  const held = codeLabel(l.code);
+  const s = held && l.status !== "applied" ? { label: held, tone: l.code === "kept_original" ? ("idle" as const) : ("warn" as const) } : changeStatus(l.status);
+  const requested = l.requested ?? null;
+  const moved = !requested && l.before !== l.after;
+  const [picking, setPicking] = useState(false);
+  const [value, setValue] = useState("");
+  const pickId = `agent-pick-${l.id}`;
+  const picked = pickedTime(value);
   const cut = isTimeField(l) ? null : excerpt(l.before, l.after);
   const side = (label: string, text: string, strong: boolean) => (
     <div className="min-w-0">
@@ -544,13 +659,47 @@ function ChangeRow({ l }: { l: ChangeLine }) {
           {side("After", cut ? cut.after : l.after, true)}
         </div>
       ) : null}
+      {requested ? (
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2" data-agent-requested>
+          {side(`Current ${fieldLabel(l.field).toLowerCase()}`, l.before, true)}
+          {side("Requested", isTimeField(l) ? requested : excerpt(l.before, requested).after, false)}
+        </div>
+      ) : null}
       {l.reason && <p className="mt-2 text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{l.reason}</p>}
+      {decide && isPastRow(l) && (
+        <div className="mt-2">
+          <div role="group" aria-label="What to do with this post's time" className="flex flex-wrap gap-2">
+            <button type="button" className={SMALL_BTN} disabled={busy} onClick={() => void decide({ choice: "keep", postId: l.postId })}>Keep original time</button>
+            <button type="button" className={SMALL_BTN} disabled={busy} onClick={() => void decide({ choice: "next_day", postId: l.postId })}>Move to the next day</button>
+            <button type="button" className={SMALL_BTN} aria-expanded={picking} aria-controls={pickId} onClick={() => setPicking((v) => !v)}>Choose a time</button>
+          </div>
+          {picking && (
+            <div id={pickId} className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="grid gap-1 text-[12px] text-muted-foreground">
+                New time (your device's clock)
+                <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} className="min-h-11 rounded-xl bg-background px-3 text-[16px] text-foreground hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+              </label>
+              <button
+                type="button"
+                className={SMALL_BTN}
+                disabled={busy || !picked}
+                onClick={async () => {
+                  if (picked && (await decide({ choice: "at", postId: l.postId, at: picked }))) setPicking(false);
+                }}
+              >
+                Use this time
+              </button>
+              {value && !picked && <p className="basis-full text-[12px] text-warning-ink">Pick a time that is still ahead.</p>}
+            </div>
+          )}
+        </div>
+      )}
     </li>
   );
 }
 
 /** The posts one task touches, a page at a time, read from the server every time the card's numbers move. */
-function Changes({ taskId, stamp, preview }: { taskId: string; stamp: string; preview: boolean }) {
+function Changes({ taskId, stamp, preview, decide, busy = false }: { taskId: string; stamp: string; preview: boolean; decide?: Decide; busy?: boolean }) {
   const [tab, setTab] = useState<ChangeTab>("all");
   const [lines, setLines] = useState<ChangeLine[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
@@ -615,7 +764,7 @@ function Changes({ taskId, stamp, preview }: { taskId: string; stamp: string; pr
       {lines && lines.length > 0 && (
         <ul className="mt-3 grid grid-cols-1 gap-2">
           {lines.map((l) => (
-            <ChangeRow key={l.id} l={l} />
+            <ChangeRow key={l.id} l={l} decide={decide} busy={busy} />
           ))}
         </ul>
       )}

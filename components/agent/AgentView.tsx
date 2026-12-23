@@ -7,12 +7,15 @@ import { Sheet } from "@/components/shared/Sheet";
 import { Skeleton } from "@/components/shared/Skeleton";
 import { useToast } from "@/components/shared/Toast";
 import { isRunFinal } from "@/lib/agent/state-core";
+import { modeOf, scopeLine } from "@/lib/agent/scope-core";
 import { chatTitle } from "@/lib/agent/title-core";
 import type { AgentHomeView, ConversationListItem, ConversationView, RunView, SendResult, SettingsView, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
+import { keyboardNow, useKeyboardOpen } from "@/lib/use-mobile-keyboard";
 import { agentApi, CARD, errText, SMALL_BTN, StatusText } from "./bits";
 import { agentStatus, isLocked, newClientKey, POLL_MS, quickActions, runOf, shouldPoll, shownRun, stoppable, unwrap } from "./agent-core";
 import { isTaskLive, mergeTask, stopText } from "./task-card-core";
+import { AgentControlBar } from "./AgentControlBar";
 import { AgentHeader, HEAD_BTN } from "./AgentHeader";
 import { AgentLocked } from "./AgentLocked";
 import { ChatThread, Welcome } from "./ChatThread";
@@ -21,8 +24,8 @@ import { HistoryPanel } from "./HistoryPanel";
 import { PermissionIndicator } from "./ReviewAccounts";
 import { RunCard } from "./RunCard";
 import { SidePanel, type SideTab } from "./SidePanel";
-import { SettingsSheet } from "./SettingsSheet";
-import { activeWork, layoutOf, mentionOptions, PHONE, stoppableTask, suggestions, toggleSide, welcomeActions, workActive, type Hand, type WorkspaceContext } from "./workspace-core";
+import { SettingsSheet, type SettingsTab } from "./SettingsSheet";
+import { activeWork, layoutOf, mentionOptions, messageSuggestions, PHONE, stoppableTask, suggestions, toggleSide, welcomeActions, workActive, type Hand, type WorkspaceContext } from "./workspace-core";
 import { activityOpen, automation, availability, composerBlock, composerNote, keepOffset, mergeOlder, nearBottom, readPanels2, welcomeCards, workspaceHeight, type Panels } from "./chat-core";
 
 const MAX_MISSES = 5;
@@ -77,37 +80,39 @@ function usePhone(): boolean | null {
 
 /**
  * The workspace is exactly the room between the page's top bars and its bottom room (a phone's tab bar, the dock),
- * so the page never scrolls; only the messages do. The visual viewport is read so an open phone keyboard shrinks it.
+ * so the page never scrolls; only the messages do.
+ * R1574: measured only while no phone keyboard is open. An open one pins the workspace to the visible viewport in CSS
+ * (html[data-kb="open"], app/keyboard.css): the messages shrink, the composer sits on the keyboard, and closing it
+ * hands back this same height, so nothing jumps and no keyboard math mixes page and screen coordinates.
  */
 function useFitHeight(ref: React.RefObject<HTMLElement | null>, on: boolean): number | null {
   const [h, setH] = useState<number | null>(null);
+  const typing = useKeyboardOpen();
   useLayoutEffect(() => {
-    if (!on) return;
+    if (!on || typing) return;
     const el = ref.current;
     if (!el) return;
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const vv = window.visualViewport;
+        if (keyboardNow().open) return;
         const main = document.getElementById("main");
         const bottomRoom = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
         const top = el.getBoundingClientRect().top + window.scrollY;
-        setH(workspaceHeight({ viewport: vv?.height ?? window.innerHeight, layoutViewport: window.innerHeight, top, bottomRoom, scale: vv?.scale ?? 1 }));
+        setH(workspaceHeight({ viewport: window.innerHeight, top, bottomRoom }));
       });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(document.body);
     window.addEventListener("resize", measure);
-    window.visualViewport?.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
       window.removeEventListener("resize", measure);
-      window.visualViewport?.removeEventListener("resize", measure);
     };
-  }, [ref, on]);
+  }, [ref, on, typing]);
   return h;
 }
 
@@ -133,6 +138,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
   const [looseId, setLooseId] = useState<string | null>(initial?.activeRun && !initial.activeRun.conversationId ? initial.activeRun.id : null);
   const [tab, setTab] = useState<SideTab>("approvals");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("automation");
   const [homeTick, setHomeTick] = useState(0);
   const [prefs, setPrefs] = useState<Panels>({ history: true, side: true, pin: false });
   const [hand, setHand] = useState<Hand>(null);
@@ -259,6 +265,8 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       if (convRef.current !== id) return;
       setConv(v);
       setConvProblem(null);
+      // R1574: the chat's own accounts come back with it (none saved = all accounts).
+      setPicked(v.accountIds ?? []);
       // Coming back to a chat brings back its task that is still going, with its live steps.
       const live = [...(v.runs ?? [])].reverse().find((r) => !isRunFinal(r.status));
       if (live && live.id !== runRef.current) void open(live.id, true);
@@ -496,6 +504,8 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       setLooseId(null);
       setRun(r.run);
     }
+    // R1574: "switch to my YouTube account" changed the chat's accounts; the bar shows what the server saved.
+    if (r.scope) setPicked(r.scope.accountIds ?? []);
     void refresh();
     void loadList();
   };
@@ -616,10 +626,26 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       stoppedAt={settings.stoppedAt}
       canDecide={access.canDecide}
       onChanged={() => void refresh()}
-      onSettings={locked ? null : () => setSettingsOpen(true)}
+      onSettings={null}
       history={locked ? null : { open: wide ? prefs.history : drawer === "history", onToggle: toggleHistory, controls: wide ? "agent-history" : undefined }}
       activity={locked ? null : { open: wide ? sideShown : drawer === "side", onToggle: toggleActivity, controls: wide ? "agent-activity" : undefined, count: home.approvals.pending }}
-      permission={locked ? null : <PermissionIndicator accounts={home.accounts} owner={access.role === "owner"} />}
+    />
+  );
+  const openSettings = (t: SettingsTab = "automation") => (setSettingsTab(t), setSettingsOpen(true));
+  // R1574: under the header, the chat's platforms, accounts, mode, what needs attention, and Settings.
+  const bar = (
+    <AgentControlBar
+      accounts={home.accounts}
+      picked={picked}
+      onPicked={setPicked}
+      conversationId={conversationId}
+      settings={settings}
+      canDecide={access.canDecide}
+      autopilot={access.autopilot}
+      disabled={!!conv?.archived}
+      onSettings={openSettings}
+      onSaved={onSaved}
+      permission={locked ? null : <PermissionIndicator accounts={home.accounts} owner={access.role === "owner"} picked={picked} limits={settings.permissions} onPermissions={() => openSettings("permissions")} />}
     />
   );
 
@@ -628,7 +654,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       <div className="page-frame frame-wide pb-6">
         {header}
         <AgentLocked reason={access.reason} aiOff={!access.aiOn} />
-        <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} accounts={home.accounts} canDecide={access.canDecide} onSaved={onSaved} />
+        <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} accounts={home.accounts} canDecide={access.canDecide} onSaved={onSaved} autopilot={access.autopilot} start={settingsTab} />
       </div>
     );
   }
@@ -637,10 +663,11 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
     <div
       ref={shell}
       data-agent-workspace
-      style={height ? { height } : undefined}
-      className="page-frame frame-wide flex h-[calc(100dvh-9rem)] min-h-[360px] flex-col overflow-hidden lg:h-[calc(100dvh-5rem)]"
+      style={height ? { ["--agent-h" as string]: `${height}px` } : undefined}
+      className="page-frame frame-wide flex h-[var(--agent-h,calc(100dvh-9rem))] min-h-[360px] flex-col overflow-hidden lg:h-[var(--agent-h,calc(100dvh-5rem))]"
     >
       {header}
+      {bar}
       <div className="flex min-h-0 flex-1 gap-3 pb-2">
         {wide && prefs.history && (
           <aside id="agent-history" aria-label="Chats" className={cn("flex w-[264px] shrink-0 flex-col overflow-hidden rounded-[20px] bg-card p-2 hairline", PANEL_IN, "motion-safe:slide-in-from-left-2")}>
@@ -710,7 +737,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
               fill={fill}
               stopRun={stopRun}
               onStop={() => setAskStop(true)}
-              suggested={inChat ? offered : []}
+              suggested={inChat ? (messageSuggestions(conv?.messages) ?? offered) : []}
               onSuggest={fillWith}
               mentions={mentions}
               active={work}
@@ -720,6 +747,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
               stoppingTask={stoppingTask}
               picked={picked}
               onPicked={setPicked}
+              scopeLine={scopeLine(picked, modeOf(settings))}
               onStopped={(cid, created) => {
                 // Stopped after the chat was made: open it, so whatever the server already took is in sight.
                 if (cid && created && convRef.current === null) openConv(cid);
@@ -755,7 +783,7 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
       <Sheet open={drawer === "side"} onOpenChange={(o) => setDrawer(o ? "side" : null)} title="Activity">
         <div className="pt-2">{side}</div>
       </Sheet>
-      <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} accounts={home.accounts} canDecide={access.canDecide} onSaved={onSaved} />
+      <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} accounts={home.accounts} canDecide={access.canDecide} onSaved={onSaved} autopilot={access.autopilot} start={settingsTab} />
       <ConfirmDialog
         open={askStop}
         onOpenChange={(o) => !stopping && setAskStop(o)}

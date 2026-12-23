@@ -235,6 +235,11 @@ export interface SocialPublisher {
   findReply?(account: AccountContext, replyToId: string, text: string): Promise<string | null>;
   /** 1083: set the creator's cover image on a post that is already up (YouTube thumbnails.set, Facebook thumbnails). */
   setCover?(account: AccountContext, platformPostId: string, jpeg: Buffer): Promise<void>;
+  /**
+   * R1573: the account's picture as the platform has it now (null = none set). Meta's picture links (Instagram,
+   * Facebook, Threads) are signed to stop working after a few days, so lib/social/avatars.ts reads a new one in time.
+   */
+  profile?(account: AccountContext): Promise<{ avatar: string | null }>;
 }
 
 /** R1425: the post's one file, for a step that needs it. A text post has none, and these places can't take one. */

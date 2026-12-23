@@ -3,6 +3,8 @@ import type { AgentTask } from "@prisma/client";
 import { db } from "../db";
 import { HttpError } from "../http";
 import { agentEvent } from "./audit";
+import type { DiagnoseOut } from "./diagnose";
+import type { FollowUp } from "./diagnose-core";
 import {
   INSIGHT_TOOL,
   alreadyOffText,
@@ -37,7 +39,7 @@ import { makeRoom } from "./task-waiting";
 import { getOpsTool, runOpsTool } from "./tools/posts";
 import { insightTools } from "./tools/insights";
 import { assertToolPermission, toolRefusal } from "./tools/permission";
-import type { PostLine } from "./views";
+import type { MessageData, PostLine } from "./views";
 
 /**
  * R1569: lookups in the agent chat ("show my top posts this month", "when should I post on Instagram", "show my
@@ -67,7 +69,7 @@ export type InsightState = {
   ruleName?: string;
 };
 type CardList = { lines: PostLine[]; total: number; title?: string };
-type Step = { status: TaskStatus; text: string; state: InsightState; replies?: string[]; list?: CardList | null; plan?: string[]; error?: string | null };
+type Step = { status: TaskStatus; text: string; state: InsightState; replies?: string[]; list?: CardList | null; plan?: string[]; error?: string | null; suggestions?: FollowUp[] };
 type Ctx = { taskId: string; conversationId: string | null };
 type Task = Pick<AgentTask, "id" | "conversationId">;
 
@@ -186,6 +188,13 @@ async function advance(who: Who, task: Task, st: InsightState): Promise<Step> {
       return done(st, jobsText((await call<{ jobs: JobLine[] }>(tool, who, { limit: 5 }, ctx)).jobs), [tool]);
     case "clips":
       return done(st, clipsText(await call<{ jobId: string | null; clips: ClipLine[] }>(tool, who, {}, ctx)), [tool]);
+    case "diagnose": {
+      // R1574: answered here in one turn from the creator's own numbers; the planner and its steps are not involved.
+      const out = await call<DiagnoseOut>(tool, who, { platforms: a.platforms, format: a.format, focus: a.focus ?? "why", limit: a.limit }, ctx);
+      const noun = a.format === "video" ? "videos" : "posts";
+      const list = out.lines.length ? { lines: out.lines, total: out.lines.length, title: a.focus === "worst" ? `Weakest ${noun}` : `Best and weakest ${noun}` } : null;
+      return { ...done(st, out.text, [tool], list), suggestions: out.suggestions };
+    }
     case "pause_auto_reply": {
       // A new ask is refused before its task exists (insightTurn). This is for the answer to "which one?", which
       // comes back here: someone who may not switch one off by then is told so before anything is looked up.
@@ -267,7 +276,7 @@ export async function approveInsightTask(who: Who, task: AgentTask): Promise<str
   return step.text;
 }
 
-export type InsightTurnResult = { taskId: string | null; text: string };
+export type InsightTurnResult = { taskId: string | null; text: string; data?: MessageData | null };
 
 /**
  * One chat message, when it is a lookup (`ask`, read by parseInsightTurn) or a yes, a no or an answer to an open
@@ -291,7 +300,7 @@ export async function insightTurn(who: Who, open: AgentTask | null, text: string
     await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "task.started", summary: `Task started: ${intent}.`, data: { taskId: task.id, action: intent, source: "rules" } });
     const step = await guarded(who.ownerId, task.id, st, () => advance(who, task, st));
     await save(who.ownerId, task.id, step, false);
-    return { taskId: task.id, text: step.text };
+    return { taskId: task.id, text: step.text, ...(step.suggestions?.length ? { data: { suggestions: step.suggestions } } : {}) };
   }
 
   const mine = open && isInsightIntent(open.intent) ? open : null;

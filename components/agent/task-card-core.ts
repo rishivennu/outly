@@ -1,5 +1,6 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
-import type { ChangeLine, OperationCounts, TaskView } from "@/lib/agent/views";
+import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, TaskView } from "@/lib/agent/views";
+import { OUTCOME_LABEL, isOutcomeCode } from "@/lib/agent/outcome-core";
 import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
 import type { Tone } from "./agent-core";
 
@@ -19,6 +20,8 @@ const TONE: Record<string, Tone> = {
   planning: "busy",
   awaiting_clarification: "warn",
   awaiting_approval: "warn",
+  needs_permission: "warn",
+  needs_attention: "warn",
   queued: "busy",
   executing: "busy",
   verifying: "busy",
@@ -30,6 +33,68 @@ const TONE: Record<string, Tone> = {
   unsupported: "idle",
 };
 export const taskTone = (status: string): Tone => TONE[status] ?? "idle";
+
+/* ---------- R1574: blocked posts, a time that has passed, and how a change ended ---------- */
+
+const OUTCOME_TONE: Record<string, Tone> = { pending: "warn", completed: "ok", partial: "warn", blocked: "warn", needs_input: "warn", no_changes: "ok", not_changed: "warn", failed: "bad", cancelled: "idle" };
+/** The header of a finished card says how it ended (Blocked, No changes required...), from the server's own outcome. */
+export function headerStatus(t: Pick<TaskView, "status" | "statusLabel">, op: Pick<OperationView, "status" | "outcome" | "outcomeLabel"> | null, kind: CardKind | null): { tone: Tone; label: string } {
+  if (kind === "result" && op?.outcome && op.outcomeLabel) return { tone: OUTCOME_TONE[op.outcome] ?? "idle", label: op.outcomeLabel };
+  return { tone: taskTone(t.status), label: t.statusLabel };
+}
+
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+/** "6 posts are blocked: the agent doesn't have permission to manage 6 of their destinations." */
+export function blockedLine(op: Pick<OperationView, "counts" | "result" | "kind">): string | null {
+  const b = op.counts.blocked ?? 0;
+  const dest = op.result?.restricted ?? 0;
+  // Only some destinations of a post are kept from the agent: those stay as they are, the rest change.
+  if (!b && dest) return `${many(dest, "destination")} ${dest === 1 ? "is" : "are"} blocked: the agent doesn't have permission to manage ${dest === 1 ? "it" : "them"}, so ${dest === 1 ? "it stays" : "they stay"} as ${dest === 1 ? "it is" : "they are"}.`;
+  if (!b) return null;
+  const where = dest ? `${many(dest, "destination")} on ${b === 1 ? "it" : "them"}` : b === 1 ? "it" : "them";
+  const stays = op.kind === "reschedule" || op.kind === "unschedule" ? `${b === 1 ? "It keeps its" : "They keep their"} original publishing time.` : `${b === 1 ? "It stays" : "They stay"} as ${b === 1 ? "it is" : "they are"}.`;
+  return `${many(b, "post")} ${b === 1 ? "is" : "are"} blocked: the agent doesn't have permission to manage ${where}. ${stays}`;
+}
+
+/** "2 posts need your decision: the time you asked for has already passed on their date." */
+export function needsLine(n: number | undefined): string | null {
+  if (!n) return null;
+  return `${many(n, "post")} ${n === 1 ? "needs" : "need"} your decision: the time you asked for has already passed on ${n === 1 ? "its" : "their"} date.`;
+}
+
+/** Why the agent can't manage this account, in a few words, for the Review permissions list. */
+export function restrictionReason(a: Pick<RestrictedAccount, "source" | "platform" | "needsReconnect">, platformLabel: (p: string) => string): string {
+  if (a.needsReconnect) return "Needs to be connected again";
+  if (a.source === "captions") return "Caption editing is off for the agent";
+  if (a.source === "schedules") return "Changing schedules is off for the agent";
+  if (a.source === "platform") return `${platformLabel(a.platform)} is off for the agent`;
+  return "Not on the agent's list of accounts";
+}
+
+/** The grant button says exactly what it allows. */
+export function grantLabel(list: readonly Pick<RestrictedAccount, "id" | "source">[]): string {
+  const accounts = list.some((a) => a.id);
+  const captions = list.some((a) => a.source === "captions");
+  const schedules = list.some((a) => a.source === "schedules");
+  if (accounts) return list.filter((a) => a.id).length === 1 ? "Allow agent to manage this account" : "Allow agent to manage these accounts";
+  if (captions) return "Allow caption editing";
+  if (schedules) return "Allow agent to manage schedules";
+  return "Allow access";
+}
+export const GRANT_LOCKED_TEXT = "Only the owner or a manager can change what the agent may manage. Ask them to review permissions.";
+
+/** A row still waiting for a decision about its time: the card offers keep, next day, or a picked time. */
+export const isPastRow = (l: Pick<ChangeLine, "code" | "status">): boolean => l.code === "past_time" && l.status === "flagged";
+/** The short label of a row's code ("Agent permission needed"), or null. */
+export const codeLabel = (code: string | null | undefined): string | null => (isOutcomeCode(code) ? OUTCOME_LABEL[code] : null);
+/** A picked wall-clock time (the browser's own clock, from <input type="datetime-local">) as an instant, null when unreadable or not ahead. */
+export function pickedTime(value: string, now = Date.now()): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime()) || d.getTime() < now + 60_000) return null;
+  return d.toISOString();
+}
 
 /**
  * Which message carries a task's card: the task's latest agent message, so the card follows the conversation down
@@ -59,7 +124,8 @@ export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "re
   if (t.status === "awaiting_clarification") return t.replies.length ? "ask" : null;
   const op = t.operation;
   if (op) {
-    if (t.status === "awaiting_approval" && op.status === "preview") return "preview";
+    // R1574: a preview waiting for access or a decision about some posts is still the preview, with its banner.
+    if ((t.status === "awaiting_approval" || t.status === "needs_permission" || t.status === "needs_attention") && op.status === "preview") return "preview";
     if (isTaskLive(t.status)) return "progress";
     if (t.status === "paused") return "paused";
     // A change that was cancelled or replaced before anyone approved it wrote nothing: there is nothing to report.
@@ -126,6 +192,9 @@ export function countRows(c: OperationCounts, phase: "preview" | "result"): Coun
   if (phase === "preview") add("pending", "Will change", c.pending, "busy");
   else add("changed", "Updated", c.changed, "ok");
   add("already", "Already had it", c.already, "idle");
+  // R1574: never counted as "already had it": blocked and waiting posts have their own rows.
+  add("blocked", "Blocked", c.blocked ?? 0, "warn");
+  add("needsInput", "Needs your decision", c.needsInput ?? 0, "warn");
   add("flagged", "Over a platform limit", c.flagged, "warn");
   add("skipped", "Skipped", c.skipped, "idle");
   add("failed", "Failed", c.failed, "bad");

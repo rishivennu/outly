@@ -2,7 +2,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, AtSign, Library, Mic, Paperclip, Square, X } from "lucide-react";
 import { Sheet } from "@/components/shared/Sheet";
-import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { api, offerUpgrade } from "@/lib/client/api";
 import { acceptAttr, limitsProblem, upgradeFor, uploadVideo, useUploadLimits } from "@/lib/client/upload";
@@ -12,8 +11,7 @@ import { RUN_LABEL } from "@/lib/agent/state-core";
 import type { AccountCapsView, RunView, SendResult, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
 import { agentApi, errText, SMALL_BTN, StatusText } from "./bits";
-import { accountChip, enterAction, sendKey, unwrap, type SendKey } from "./agent-core";
-import { AccountPicker, accountName } from "./AccountPicker";
+import { enterAction, sendKey, unwrap, type SendKey } from "./agent-core";
 import { chatTitle } from "@/lib/agent/title-core";
 import { draftKey, readDraft } from "./chat-core";
 import { addDictation, expandMentions, finalWords, mentionAt, mentionMatches, pickMention, speechCtor, speechProblem, startMention, type ActiveWork, type Mention, type MentionRange, type SpeechCtor, type SpeechLike, type Suggestion } from "./workspace-core";
@@ -42,7 +40,7 @@ type Attached = { key: string; id: string | null; name: string; kind: "video" | 
  * files can be pasted, Stop ends the wait for an answer, the account scope sits beside the tools and stays for the
  * chat's follow-ups, and a paused agent still takes messages: the one short line on top says changes will wait.
  */
-export function Composer({ accounts, conversationId, disabled, disabledWhy, note = null, onSent, onSending, fill, stopRun, onStop, suggested = NO_SUGGESTIONS, onSuggest, mentions = NO_MENTIONS, active = null, onShowActive, stopTask = null, onStopTask, stoppingTask = false, picked, onPicked, onStopped, held = false }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; note?: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void; suggested?: Suggestion[]; onSuggest?: (prompt: string) => void; mentions?: Mention[]; active?: ActiveWork | null; onShowActive?: () => void; stopTask?: Pick<TaskView, "statusLabel"> | null; onStopTask?: () => void; stoppingTask?: boolean; picked: string[]; onPicked: (ids: string[] | ((ids: string[]) => string[])) => void; onStopped?: (conversationId: string | null, created: boolean) => void; held?: boolean }) {
+export function Composer({ accounts, conversationId, disabled, disabledWhy, note = null, onSent, onSending, fill, stopRun, onStop, suggested = NO_SUGGESTIONS, onSuggest, mentions = NO_MENTIONS, active = null, onShowActive, stopTask = null, onStopTask, stoppingTask = false, picked, onPicked, onStopped, held = false, scopeLine = null }: { accounts: AccountCapsView[]; conversationId: string | null; disabled: boolean; disabledWhy: string | null; note?: string | null; onSent: (r: SendResult, conversationId: string, created: boolean) => void; onSending?: (text: string | null) => void; fill?: { text: string; n: number } | null; stopRun?: RunView | null; onStop?: () => void; suggested?: Suggestion[]; onSuggest?: (prompt: string) => void; mentions?: Mention[]; active?: ActiveWork | null; onShowActive?: () => void; stopTask?: Pick<TaskView, "statusLabel"> | null; onStopTask?: () => void; stoppingTask?: boolean; picked: string[]; onPicked: (ids: string[] | ((ids: string[]) => string[])) => void; onStopped?: (conversationId: string | null, created: boolean) => void; held?: boolean; scopeLine?: string | null }) {
   const toast = useToast();
   const lim = useUploadLimits();
   const [text, setText] = useState("");
@@ -86,7 +84,8 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
     requestAnimationFrame(() => {
       const el = area.current;
       if (!el) return;
-      el.focus();
+      // R1574: the composer is always on screen in the workspace; scrolling the page to it only moves the app.
+      el.focus({ preventScroll: true });
       el.setSelectionRange(el.value.length, el.value.length);
     });
   }, [fill]);
@@ -129,10 +128,11 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
     }
   };
 
-  // Picked accounts that stop being usable (a reconnect, a permission taken away) drop out before the next send.
+  // R1574: picked accounts that are gone (disconnected and removed) drop out before the next send. One the agent may
+  // not act on stays: the pick only narrows the chat, and the bar says the agent isn't allowed there.
   useEffect(() => {
     setPicked((xs) => {
-      const kept = xs.filter((x) => accounts.some((a) => a.accountId === x && !accountChip(a).disabled));
+      const kept = xs.filter((x) => accounts.some((a) => a.accountId === x));
       return kept.length === xs.length ? xs : kept;
     });
   }, [accounts]);
@@ -182,7 +182,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
     requestAnimationFrame(() => {
       const el = area.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(pos, pos);
     });
   // Every edit and caret move reads the "@word" under the caret again.
@@ -275,7 +275,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
       let cid = conversationId;
       if (!cid) {
         if (!k.cid) {
-          const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: chatTitle(said) }, signal: ctl.signal });
+          const r = await agentApi<unknown>("/api/agent/conversations", { method: "POST", json: { title: chatTitle(said), accountIds: picked }, signal: ctl.signal });
           k.cid = unwrap<{ id: string }>(r, "conversation").id;
         }
         if (shownConv.current === null) adopt.current = k.cid;
@@ -318,7 +318,6 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
   };
   const stopWaiting = () => waiting.current?.abort();
 
-  const chosen = accounts.filter((a) => picked.includes(a.accountId));
   const chips = !disabled && onSuggest && !active && !text.trim() && files.length === 0 ? suggested : [];
 
   return (
@@ -365,7 +364,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
           </ul>
         )}
 
-        {(files.length > 0 || chosen.length > 0) && (
+        {files.length > 0 && (
           <div className="flex flex-wrap gap-2 px-2 pt-1">
             {files.length > 0 && (
               <ul className="flex min-w-0 max-w-full flex-wrap gap-2" aria-label="Attached files">
@@ -383,19 +382,6 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
                     </span>
                     <button type="button" aria-label={`Remove ${f.name}`} className={ICON_BTN} onClick={() => setFiles((xs) => xs.filter((x) => x.key !== f.key))}>
                       <X className="h-4 w-4" aria-hidden />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {chosen.length > 0 && (
-              <ul className="flex min-w-0 max-w-full flex-wrap gap-1.5" aria-label="Accounts for this instruction">
-                {chosen.map((a) => (
-                  <li key={a.accountId} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-secondary/60 pl-2.5 text-[12px] font-medium hairline">
-                    <PlatformGlyph platform={a.platform} className="h-3.5 w-3.5 shrink-0" />
-                    <span className="min-w-0 truncate">{accountName(a)}</span>
-                    <button type="button" aria-label={`Remove ${accountName(a)}`} className="grid h-9 w-9 touch:h-11 touch:w-11 shrink-0 place-items-center rounded-full text-muted-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-secondary" onClick={() => setPicked((xs) => xs.filter((x) => x !== a.accountId))}>
-                      <X className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </li>
                 ))}
@@ -429,7 +415,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
             aria-haspopup="listbox"
             aria-controls={picking ? "agent-mentions" : undefined}
             aria-activedescendant={picking ? `agent-mention-${shown}` : undefined}
-            className="block max-h-56 min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+            className="block max-h-[min(14rem,calc(var(--vvh,100dvh)*0.32))] min-h-[52px] w-full resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
             data-lenis-prevent
             onChange={(e) => (setText(e.target.value), keepDraft(e.target.value), track(e.target))}
             onPaste={(e) => {
@@ -448,7 +434,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
                   e.preventDefault();
                   return setHi((shown + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
                 }
-                if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && !e.nativeEvent.isComposing) {
+                if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   return pick(hits[shown]!);
                 }
@@ -458,7 +444,8 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
                   return setAt(null);
                 }
               }
-              const act = enterAction({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing }, window.matchMedia("(pointer: coarse)").matches);
+              // R1574: Safari reports the Enter that ends an IME composition as keyCode 229 with isComposing already false.
+              const act = enterAction({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing || e.keyCode === 229 }, window.matchMedia("(pointer: coarse)").matches);
               if (act === "send") {
                 e.preventDefault();
                 void send();
@@ -483,14 +470,20 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
               <Mic className="h-5 w-5" aria-hidden />
             </button>
           )}
-          <AccountPicker accounts={accounts} picked={picked} onChange={setPicked} disabled={disabled} />
+          {/* R1574: the accounts are chosen in the control bar; here only the compact summary. */}
+          {scopeLine && (
+            <span className="min-w-0 truncate px-1.5 text-[12px] text-muted-foreground" data-agent-scope-line>
+              {scopeLine}
+            </span>
+          )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {busy ? (
               <button type="button" onClick={stopWaiting} aria-label="Stop waiting for the answer" title="Stop" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-foreground text-background transition-opacity duration-menu [@media(hover:hover)]:hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" data-agent-stop-send>
                 <Square className="h-4 w-4 fill-current" aria-hidden />
               </button>
             ) : (
-              <button type="submit" disabled={!ready} aria-label={uploading ? "Uploading" : "Send"} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
+              // R1574: a tap on Send leaves the focus in the box, so an open phone keyboard stays up for the next message.
+              <button type="submit" disabled={!ready} aria-label={uploading ? "Uploading" : "Send"} onMouseDown={(e) => e.preventDefault()} className="lime-bg grid h-11 w-11 shrink-0 place-items-center rounded-full font-semibold transition-[filter] duration-menu hover:brightness-[1.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:[background:hsl(var(--secondary))] disabled:text-muted-foreground">
                 <ArrowUp className="h-5 w-5" aria-hidden />
               </button>
             )}

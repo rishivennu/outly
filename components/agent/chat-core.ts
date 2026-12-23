@@ -122,14 +122,11 @@ export function mergeOlder<T extends { id: string }>(older: T[], current: T[]): 
 
 /**
  * The height that fills the screen under the page's own top bars and above its bottom room (the phone's tab bar,
- * the dock), so the page itself never scrolls. While a phone keyboard is open the bottom room is under it.
+ * the dock), so the page itself never scrolls.
  */
-export function workspaceHeight(o: { viewport: number; layoutViewport: number; top: number; bottomRoom: number; scale?: number; min?: number }): number {
-  // A pinch zoom also shrinks the visual viewport; only an unzoomed one that shrank means a keyboard.
-  const zoomed = Math.abs((o.scale ?? 1) - 1) > 0.01;
-  const viewport = zoomed ? o.layoutViewport : o.viewport;
-  const keyboard = !zoomed && o.layoutViewport - o.viewport > 150;
-  return Math.max(o.min ?? 360, Math.round(viewport - o.top - (keyboard ? 8 : o.bottomRoom)));
+export function workspaceHeight(o: { viewport: number; top: number; bottomRoom: number; min?: number }): number {
+  // R1574: the layout viewport with no keyboard open; an open one is lib/use-mobile-keyboard.ts and app/keyboard.css.
+  return Math.max(o.min ?? 360, Math.round(o.viewport - o.top - o.bottomRoom));
 }
 
 /* ------------------------------------------------------------------ cards in the chat */
@@ -266,11 +263,23 @@ export function shortWhen(at: string, now: number): string {
 export const listStatusShown = (s: string | null | undefined) => !!s && !["completed", "cancelled", "done", "draft"].includes(s);
 
 /** The one line a finished change opens with, from its own counts: "5 captions updated", "3 of 5 posts updated, 2 failed". */
-export function resultLine(op: { status: string; kind: string; counts: { done: number; total: number; failed: number; skipped: number } }): string | null {
+/**
+ * R1574: `outcome` is the server's own word for how it ended (lib/agent/outcome-core.ts); blocked posts and posts
+ * waiting for a decision are said as such, and "No changes required" only when nothing is held back.
+ */
+export function resultLine(op: { status: string; kind: string; outcome?: string | null; counts: { done: number; total: number; failed: number; skipped: number; blocked?: number; needsInput?: number } }): string | null {
   const c = op.counts;
   const what = (n: number) => (op.kind.includes("caption") ? (n === 1 ? "caption" : "captions") : n === 1 ? "post" : "posts");
-  if (op.status === "completed") return c.done > 0 ? `${c.done} ${what(c.done)} updated` : "Nothing needed changing";
-  if (op.status === "partial") return `${c.done} of ${c.total} ${what(c.total)} updated${c.failed > 0 ? `, ${c.failed} failed` : ""}${c.skipped > 0 ? `, ${c.skipped} skipped` : ""}`;
+  const blocked = c.blocked ?? 0;
+  const deciding = c.needsInput ?? 0;
+  const posts = (n: number) => `${n} ${n === 1 ? "post" : "posts"}`;
+  const held = `${blocked > 0 ? `, ${blocked} blocked` : ""}${deciding > 0 ? `, ${deciding} waiting for your decision` : ""}`;
+  if (op.outcome === "blocked") return `${posts(blocked)} blocked: permission needed`;
+  if (op.outcome === "needs_input") return `${posts(deciding)} ${deciding === 1 ? "needs" : "need"} your decision`;
+  if (op.outcome === "no_changes") return "No changes required";
+  if (op.outcome === "not_changed") return `Nothing was changed${c.skipped > 0 ? `, ${c.skipped} skipped` : ""}${held}`;
+  if (op.status === "completed") return c.done > 0 ? `${c.done} ${what(c.done)} updated${held}` : blocked || deciding ? `Nothing was changed${held}` : "No changes required";
+  if (op.status === "partial") return `${c.done} of ${c.total} ${what(c.total)} updated${c.failed > 0 ? `, ${c.failed} failed` : ""}${c.skipped > 0 ? `, ${c.skipped} skipped` : ""}${held}`;
   if (op.status === "failed") return c.done > 0 ? `${c.done} of ${c.total} ${what(c.total)} updated before it stopped` : "Nothing was changed";
   if (op.status === "cancelled") return c.done > 0 ? `Stopped after ${c.done} ${what(c.done)}` : "Cancelled before anything changed";
   return null;

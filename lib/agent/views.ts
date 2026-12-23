@@ -75,6 +75,8 @@ export type AccessView = {
   role: WorkspaceRole;
   /** Owner or manager: may approve, send and change settings. */
   canDecide: boolean;
+  /** R1574: the admin's global autopilot switch (agentConfig().autopilot). Off: Autopilot can't be picked. */
+  autopilot?: boolean;
 };
 
 export type SettingsView = {
@@ -165,10 +167,13 @@ export type RunView = RunListItem & {
 };
 
 /** `taskId` (R1565): the Agent 2.0 task this turn belongs to; its card sits under the task's last agent message. */
-export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; taskId?: string | null; createdAt: string };
+/** R1574: what an agent answer carries beyond its words (AgentMessage.data): the follow-ups it offers. */
+export type MessageData = { suggestions?: { label: string; prompt: string }[] };
+export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; taskId?: string | null; createdAt: string; data?: MessageData | null };
 /** `archived` and `runs` (R1554): the runs started in this chat, oldest first, so their cards sit under their turn. */
 /** R1572 `hasMore`: older messages than these exist (GET ?before=<oldest message id> pages back). */
-export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; hasMore?: boolean; runs?: RunListItem[]; tasks?: TaskView[] };
+/** R1574 `accountIds`: the chat's account scope; null = every account the agent may use. It narrows, never grants. */
+export type ConversationView = { id: string; title: string; createdAt: string; updatedAt: string; archived?: boolean; messages: MessageView[]; hasMore?: boolean; runs?: RunListItem[]; tasks?: TaskView[]; accountIds?: string[] | null };
 /**
  * `createdAt`, `archived` and `status` (R1554): `status` is the newest run's in this chat, null before the first.
  * `mine`: the viewer may rename, archive or delete it (they started it, or they are the owner or a manager).
@@ -253,7 +258,8 @@ export type AgentHomeView = {
 
 /** POST /api/agent/conversations/:id/messages (and POST /api/agent/runs) answer with this. */
 /** `task` (R1565): set when the turn was work on existing posts; `run` is null then. */
-export type SendResult = { message: MessageView; reply: MessageView | null; run: RunView | null; task?: TaskView | null };
+/** R1574 `scope`: set when the message switched the chat's account scope ("only my YouTube"), with no run. */
+export type SendResult = { message: MessageView; reply: MessageView | null; run: RunView | null; task?: TaskView | null; scope?: { accountIds: string[] | null } | null };
 
 /* ---------- R1565 Agent 2.0: tasks on existing posts ---------- */
 
@@ -283,6 +289,42 @@ export type ChangeLine = {
   status: string;
   reason: string | null;
   at: string | null;
+  /** R1574: why it was left alone (lib/agent/outcome-core.ts OUTCOME_CODES), null when it changed or had nothing to do. */
+  code?: string | null;
+  /** R1574: what was asked for, when the post still holds `before` (blocked, waiting for a decision, failed). */
+  requested?: string | null;
+};
+
+/** R1574: an account (or a kind of change) the agent settings keep the agent away from, as Review permissions lists it. */
+export type RestrictedAccount = {
+  /** null for a switch that covers every account (Edit captions, Manage schedules). */
+  id: string | null;
+  name: string;
+  platform: string;
+  avatarUrl: string | null;
+  /** What keeps the agent away: the account list, the platform list, or the switch for this kind of change. */
+  source: "account" | "platform" | "schedules" | "captions";
+  needsReconnect?: boolean;
+};
+
+/** R1574 (spec section 35): the full result of a bulk change, beyond the post counts. */
+export type OperationResult = {
+  /** Destinations on the matched posts, those the agent may manage, and those it may not. */
+  destinations: number;
+  authorized: number;
+  restricted: number;
+  /** Posts held back by access, edited since the preview, and waiting for a decision. */
+  blocked: number;
+  conflicts: number;
+  needsInput: number;
+  /** Saved, not yet read back. */
+  pendingVerification: number;
+  timezone: string | null;
+  /** Posts per reason, most first. */
+  reasons: { code: string; label: string; posts: number }[];
+  restrictedAccounts: RestrictedAccount[];
+  /** What the creator can do next: review_permissions, reconnect, pick_time, retry, undo. */
+  recovery: { id: string; label: string }[];
 };
 
 export type OperationCounts = {
@@ -298,6 +340,9 @@ export type OperationCounts = {
   flagged: number;
   skipped: number;
   failed: number;
+  /** R1574: posts the agent may not change yet (access), and posts waiting for a decision (a time that has passed). */
+  blocked?: number;
+  needsInput?: number;
 };
 
 export type OperationView = {
@@ -331,6 +376,10 @@ export type OperationView = {
   reapprove?: number;
   createdAt: string;
   finishedAt: string | null;
+  /** R1574: how it ended (lib/agent/outcome-core.ts OperationOutcome) and its title: Completed, Blocked, No changes required... */
+  outcome?: string;
+  outcomeLabel?: string;
+  result?: OperationResult;
 };
 
 export type TaskView = {

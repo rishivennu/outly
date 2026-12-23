@@ -68,7 +68,8 @@ const ADD = `Add "${CTA}" to the captions of all scheduled posts tomorrow.`;
 const OFF = "Unschedule all scheduled posts tomorrow";
 const WRITE = "Write captions for all my posts with missing captions";
 const WENT_AHEAD = "Your agent settings let me make small reversible edits without asking, so I went ahead.";
-const OFF_LIMITS = "This post also goes to an account the agent isn't allowed to use, so it was left as it is.";
+// R1574: the blocked post is its own count (never "skipped" or "already had it"), with a code the card and the "why" answer read.
+const OFF_LIMITS = "This post goes to an account the agent isn't allowed to manage, so it was left as it is.";
 const count = (s: string | null | undefined, needle: string) => (s ?? "").split(needle).length - 1;
 
 async function creator() {
@@ -111,13 +112,15 @@ describe("R1565 review M2: a move or an unschedule is for the whole post", () =>
     const r = await send(c, null, OFF);
     expect(r.task!.action).toBe("unschedule");
     expect(r.task!.status).toBe("awaiting_approval");
-    expect(r.task!.operation!.counts).toMatchObject({ posts: 2, pending: 1, skipped: 1 });
+    expect(r.task!.operation!.counts).toMatchObject({ posts: 2, pending: 1, skipped: 0, blocked: 1 });
     const rows = await rowsOf(r.task!.operation!.id);
-    expect(rows.find((x) => x.postId === both.id)).toMatchObject({ status: "skipped", reason: OFF_LIMITS });
+    expect(rows.find((x) => x.postId === both.id)).toMatchObject({ status: "skipped", code: "blocked_agent_permission", reason: OFF_LIMITS });
     expect(rows.find((x) => x.postId === solo.id)).toMatchObject({ status: "pending" });
 
     const done = await tasks.approveTask(c.session, r.task!.id, { budgetMs: 20_000 });
-    expect(done.status).toBe("completed");
+    // R1574: one post changed and one blocked is a partial result, never "completed".
+    expect(done.status).toBe("partial");
+    expect(done.operation!.outcome).toBe("partial");
     expect(await postRow(solo.id)).toMatchObject({ status: "draft", scheduledAt: null });
     expect(await postRow(both.id)).toMatchObject({ status: "scheduled", scheduledAt: tomorrow(9) });
   }, 60_000);
@@ -131,7 +134,7 @@ describe("R1565 review M2: a move or an unschedule is for the whole post", () =>
     expect(r.task!.action).toBe("reschedule");
     expect(r.task!.status).toBe("awaiting_approval");
     const rows = await rowsOf(r.task!.operation!.id);
-    expect(rows.find((x) => x.postId === both.id)).toMatchObject({ status: "skipped", reason: OFF_LIMITS });
+    expect(rows.find((x) => x.postId === both.id)).toMatchObject({ status: "skipped", code: "blocked_agent_permission", reason: OFF_LIMITS });
     expect(rows.find((x) => x.postId === solo.id)).toMatchObject({ status: "pending" });
     await tasks.approveTask(c.session, r.task!.id, { budgetMs: 20_000 });
     expect((await postRow(solo.id)).scheduledAt).toEqual(tomorrow(19));

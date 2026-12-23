@@ -6,7 +6,7 @@ import { agentConfig } from "./config";
 import { accountCapabilities } from "./capabilities";
 import { plannerTools, toolsDoc } from "./registry";
 import { allowedAccount } from "./tools/common";
-import { buildPlanPrompt, keywordPlan, replyAsk, usablePlan, validatePlan, type PlanAccount, type PlanCtx, type PlanMedia, type PlanTool } from "./planner-core";
+import { buildPlanPrompt, keywordPlan, replyAsk, usablePlan, validatePlan, type PlanAccount, type PlanCtx, type PlanHistory, type PlanMedia, type PlanTool } from "./planner-core";
 import type { AgentPlan, AgentSettingsView } from "./types";
 
 /**
@@ -24,6 +24,8 @@ export async function planRun(p: {
   accountIds: string[];
   settings: AgentSettingsView;
   runId: string;
+  /** R1574: the chat so far (planner-core.ts chatHistory). */
+  history?: PlanHistory | null;
 }): Promise<AgentPlan> {
   const [caps, mediaRows, cfg, knowledge] = await Promise.all([
     accountCapabilities(p.ownerId, p.scope, p.settings, p.now).catch(() => []),
@@ -69,6 +71,7 @@ export async function planRun(p: {
     maxSteps: ctx.maxSteps,
     knowledge: { total: knowledge[0], prohibited: knowledge[1] },
     replyMode: p.settings.replyMode,
+    history: p.history,
   });
   const raw = await agentModel<unknown>(p.ownerId, system, prompt, { temperature: 0, timeoutMs: 12_000, runId: p.runId, maxTokens: 2_000 }).catch(() => null);
   if (raw && typeof raw === "object") {

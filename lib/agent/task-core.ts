@@ -20,6 +20,10 @@ export const TASK_STATUSES = [
   "planning",
   "awaiting_clarification",
   "awaiting_approval",
+  /** R1574: some posts wait for access the creator (or a manager) can grant from the card; nothing else to approve yet. */
+  "needs_permission",
+  /** R1574: some posts wait for a decision (the requested time has passed on their date). */
+  "needs_attention",
   "queued",
   "executing",
   "verifying",
@@ -40,6 +44,8 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   planning: "Preparing plan",
   awaiting_clarification: "Waiting for your answer",
   awaiting_approval: "Waiting for approval",
+  needs_permission: "Needs permission",
+  needs_attention: "Needs attention",
   queued: "Queued",
   executing: "Working",
   verifying: "Verifying",
@@ -52,7 +58,12 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 };
 
 /** Still in play: a short follow-up belongs to a task in one of these. */
-export const OPEN_STATUSES: readonly TaskStatus[] = ["awaiting_clarification", "awaiting_approval", "queued", "executing", "verifying", "paused"];
+export const OPEN_STATUSES: readonly TaskStatus[] = ["awaiting_clarification", "awaiting_approval", "needs_permission", "needs_attention", "queued", "executing", "verifying", "paused"];
+/** R1574: a stored preview waits on the creator in these: a yes, access to grant, or a decision about some posts. */
+export const PREVIEW_STATUSES: readonly TaskStatus[] = ["awaiting_approval", "needs_permission", "needs_attention"];
+export const isPreviewStatus = (s: string): boolean => (PREVIEW_STATUSES as readonly string[]).includes(s);
+export const NEEDS_PERMISSION_TEXT = "Some of these posts are on accounts the agent doesn't have permission to manage, so there is nothing to approve yet. Press Review permissions on the card to allow it, or say cancel.";
+export const NEEDS_DECISION_TEXT = "The time you asked for has already passed on some posts' dates. Choose on the card: keep the original time, move to the next day, or pick another time.";
 export const isOpenStatus = (s: string): boolean => (OPEN_STATUSES as readonly string[]).includes(s);
 export const isTaskStatus = (s: string): s is TaskStatus => (TASK_STATUSES as readonly string[]).includes(s);
 
@@ -303,11 +314,13 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
     switch (turn.control) {
       case "approve":
         if (open?.status === "awaiting_approval") return { do: "approve" };
+        if (open?.status === "needs_permission") return { do: "say", text: NEEDS_PERMISSION_TEXT };
+        if (open?.status === "needs_attention") return { do: "say", text: NEEDS_DECISION_TEXT };
         if (ask) return { do: "reask", lead: "I still need one thing before I can start." };
         if (open) return { do: "say", text: "That is already under way. I will tell you when it is done." };
         return { do: "pass" };
       case "reject":
-        if (open?.status === "awaiting_approval") return { do: "reject" };
+        if (open && isPreviewStatus(open.status)) return { do: "reject" };
         // "No" to something else while a question is open: back to the open objective.
         if (ask) return { do: "reask", lead: "No problem." };
         return { do: "pass" };
@@ -317,6 +330,8 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
         return { do: "say", text: "Nothing is running right now, so there is nothing to cancel." };
       case "continue":
         if (open?.status === "awaiting_approval") return { do: "say", text: "The change is ready and waiting for you. Say yes to apply it, or cancel." };
+        if (open?.status === "needs_permission") return { do: "say", text: NEEDS_PERMISSION_TEXT };
+        if (open?.status === "needs_attention") return { do: "say", text: NEEDS_DECISION_TEXT };
         if (ask) return { do: "reask", lead: "Happy to. I still need one thing." };
         if (open || ctx.lastOp?.unfinished) return { do: "continue" };
         return { do: "say", text: "There is no unfinished task to continue. Tell me what you'd like to do." };
@@ -338,7 +353,7 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
   if (turn.kind === "patch") {
     const p = turn.patch;
     const moves = p.toDay !== undefined || p.toTime !== undefined;
-    if (open && (open.status === "awaiting_clarification" || open.status === "awaiting_approval")) {
+    if (open && (open.status === "awaiting_clarification" || isPreviewStatus(open.status))) {
       // A long unquoted answer to "what text?" is the text, even if it happens to contain a date word.
       if (ask && (ask.key === "text" || ask.key === "find" || ask.key === "title") && p.text === undefined && words > 3 && !turn.negated) {
         return { do: "update", entities: mergeEntities(open.entities, ask.key === "title" ? { title: unquote(raw) } : ask.key === "find" ? { find: unquote(raw) } : { text: unquote(raw) }) };
@@ -404,25 +419,46 @@ export function readEntities(v: unknown): Entities {
 
 /* ---------- what the agent says ---------- */
 
-export type Counts = { matched: number; total: number; changed: number; already: number; skipped: number; failed: number; flagged: number };
+/** `blocked` and `needsInput` (R1574) are counted inside `skipped` and `flagged` on the stored row; they are told apart here. */
+export type Counts = { matched: number; total: number; changed: number; already: number; skipped: number; failed: number; flagged: number; blocked?: number; needsInput?: number };
 const n = (c: number, one: string, many = `${one}s`) => `${c} ${c === 1 ? one : many}`;
 
 /** The chat line under a finished operation. Counts only: never caption text. */
 export function doneText(what: string, c: Counts, cancelled = false): string {
   const bits: string[] = [];
+  const blocked = c.blocked ?? 0;
+  const deciding = c.needsInput ?? 0;
+  const flagged = Math.max(0, c.flagged - deciding);
+  const skipped = Math.max(0, c.skipped - blocked);
   if (c.changed) bits.push(`${n(c.changed, "post")} updated`);
   if (c.already) bits.push(`${c.already} already had it`);
-  if (c.flagged) bits.push(`${c.flagged} left alone because of a platform limit`);
-  if (c.skipped) bits.push(`${c.skipped} skipped`);
+  if (blocked) bits.push(`${blocked} blocked because the agent needs permission`);
+  if (deciding) bits.push(`${deciding} waiting for your decision`);
+  if (flagged) bits.push(`${flagged} left alone because of a platform limit`);
+  if (skipped) bits.push(`${skipped} skipped`);
   if (c.failed) bits.push(`${c.failed} failed`);
+  // Spec section 32: "Nothing needed changing" only when every post really holds the value and nothing is blocked.
   const tail = bits.length ? `${bits.join(", ")}.` : "Nothing needed changing.";
   if (cancelled) return `Stopped. ${tail}`;
   if (c.failed && !c.changed) return `That didn't work. ${tail} You can try the failed ones again.`;
+  if (blocked && !c.changed) return `Nothing was changed. ${tail} Review permissions on the card to let the agent manage them.`;
   return `Done: ${what.charAt(0).toLowerCase()}${what.slice(1)}. ${tail}`;
 }
 
-export function previewText(what: string, scope: string, posts: number, toChange: number): string {
+/**
+ * `blocked`: posts the agent may not change yet (access). `needsInput`: posts waiting for a decision (a time that has
+ * passed). Neither is ever "none of them needs this change" (spec section 32).
+ */
+export function previewText(what: string, scope: string, posts: number, toChange: number, x: { blocked?: number; needsInput?: number; moves?: boolean } = {}): string {
   if (!posts) return `I looked for ${scope.charAt(0).toLowerCase()}${scope.slice(1)} and found none, so there is nothing to change.`;
+  const blocked = x.blocked ?? 0;
+  const deciding = x.needsInput ?? 0;
+  const stays = x.moves ? "keep their original times" : "stay as they are";
+  const held: string[] = [];
+  if (blocked) held.push(`${n(blocked, "post")} ${blocked === 1 ? "is" : "are"} blocked: ${blocked === 1 ? "it goes" : "they go"} to accounts the agent doesn't have permission to manage, so ${blocked === 1 ? "it keeps its" : "they keep their"} ${x.moves ? "original time" : "current values"}.`);
+  if (deciding) held.push(`${n(deciding, "post")} ${deciding === 1 ? "needs" : "need"} your decision: the time you asked for has already passed on ${deciding === 1 ? "its" : "their"} date.`);
+  if (!toChange && held.length) return `I found ${n(posts, "post")} (${scope}), but I can't change any of them yet. ${held.join(" ")} Review them on the card; nothing changes until you decide.`;
   if (!toChange) return `I found ${n(posts, "post")} (${scope}), and none of them needs this change.`;
-  return `I found ${n(posts, "post")} (${scope}). ${what} on ${toChange === posts ? "all of them" : `${toChange} of them`}? Nothing changes until you approve.`;
+  const lead = `I found ${n(posts, "post")} (${scope}). ${what} on ${toChange === posts ? "all of them" : `${toChange} of them`}? Nothing changes until you approve.`;
+  return held.length ? `${lead} ${held.join(" ")} The others ${stays} if you approve.` : lead;
 }

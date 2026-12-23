@@ -10,6 +10,7 @@ import { RootClient } from "@/components/shared/RootClient";
 import { swScript } from "@/lib/sw-script";
 import "./globals.css";
 import "./mobile-app.css";
+import "./keyboard.css";
 import { appScript } from "@/lib/app-mode";
 import { zoomLockScript } from "@/lib/zoom-lock";
 import { railScript } from "@/lib/rail";
@@ -101,8 +102,10 @@ export async function generateMetadata(): Promise<Metadata> {
 // 1107/1108: the theme-color in the first HTML follows the theme saved in the cookie, because an iPhone Home Screen
 // app reads it as the page arrives. Root layout reads headers() for the nonce, so every page renders per request
 // anyway and reading the cookie costs nothing. Public pages override it for their own light background.
+// R1574: interactiveWidget lets Android Chrome shrink the layout itself for the keyboard (iOS ignores it and uses the
+// --vvh vars from lib/use-mobile-keyboard.ts).
 export async function generateViewport(): Promise<Viewport> {
-  return { width: "device-width", initialScale: 1, maximumScale: 5, userScalable: true, themeColor: themeColorFor((await cookies()).get(THEME_COOKIE)?.value), viewportFit: "cover", colorScheme: colorSchemeFor((await cookies()).get(THEME_COOKIE)?.value) };
+  return { width: "device-width", initialScale: 1, maximumScale: 5, userScalable: true, interactiveWidget: "resizes-content", themeColor: themeColorFor((await cookies()).get(THEME_COOKIE)?.value), viewportFit: "cover", colorScheme: colorSchemeFor((await cookies()).get(THEME_COOKIE)?.value) };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

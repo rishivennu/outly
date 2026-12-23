@@ -3977,7 +3977,8 @@ html[data-zoom="lock"], html[data-zoom="lock"] body { touch-action: pan-x pan-y;
 }
 @keyframes nav-dock-in { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes nav-rail-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
-@media (max-width: 767px) {
+/* R1574: also a touch screen up to 1023px (a phone on its side, a small tablet), where iOS zoomed into any field under 16px. */
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023.98px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]),
   textarea, select, [contenteditable=""], [contenteditable="true"] { font-size: max(16px, 1em) !important; }
 }

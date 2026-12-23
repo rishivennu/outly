@@ -77,7 +77,7 @@ export function PostModal({
             >
               <div
                 data-lenis-prevent
-                className={cn("fixed inset-0 flex items-center justify-center data-[state=closed]:pointer-events-none px-2 pb-[max(0.5rem,var(--sa-b))] pt-[max(0.5rem,var(--sa-t))] sm:p-6", l.wrap)}
+                className={cn("kb-fit fixed inset-0 flex items-center justify-center data-[state=closed]:pointer-events-none px-2 pb-[max(0.5rem,var(--sa-b))] pt-[max(0.5rem,var(--sa-t))] sm:p-6", l.wrap)}
                 onPointerDown={(e) => e.target === e.currentTarget && onClose()}
               >
                 <motion.div

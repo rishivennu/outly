@@ -13,12 +13,13 @@ export const GET = route(
   { limit: [60, 60_000] },
 );
 
-const Body = z.object({ title: z.string().max(120).nullish() });
+/** R1574 `accountIds`: the accounts the new chat starts on (only the workspace's own are kept); none = all. */
+const Body = z.object({ title: z.string().max(120).nullish(), accountIds: z.array(z.string().min(1).max(64)).max(50).nullish() });
 
 export const POST = route(
   async (req, { user }) => {
     const body = Body.parse(await req.json().catch(() => ({})));
-    return json({ conversation: await createConversation(user.id, realUserId(user), body.title ?? null) }, { status: 201, headers: NO_STORE });
+    return json({ conversation: await createConversation(user.id, realUserId(user), body.title ?? null, { accountIds: body.accountIds ?? null, scope: user.scope }) }, { status: 201, headers: NO_STORE });
   },
   { limit: [20, 60_000] },
 );
