@@ -395,7 +395,8 @@ describe("R1457 the public page, views and taps", () => {
     expect(rc).toContain("{!bio && <LazyChat />}");
     expect(rc).toContain("{!bio && <CookieBanner />}");
     const { themeScript } = await import("../lib/theme/script");
-    expect(themeScript).toContain("var own=function(){return location.pathname.indexOf('/@')===0}");
+    // R1576: charAt(1), not indexOf('/@'): Google read the quoted "/@" in this inline script as a link (GSC 404 /@).
+    expect(themeScript).toContain("var own=function(){return location.pathname.charAt(1)==='@'}");
     expect(themeScript).toContain("var tc=function(){if(own())return;");
     // After hydration the status bar sync reads the page's own colour too.
     expect(src("lib/theme/statusbar.ts")).toContain("welcomeColor() ?? pageColor() ?? statusBarColor(");

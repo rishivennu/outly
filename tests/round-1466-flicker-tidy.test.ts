@@ -56,8 +56,13 @@ describe("R1466 the landing page settles on phones", () => {
     const ss = code(src("components/marketing/ScrollScenes.tsx"));
     const at = ss.indexOf("const ro = new ResizeObserver(");
     const ro = ss.slice(at, ss.indexOf("ro.observe(main);", at));
-    expect(ss).toContain("let seenW = -1;");
-    expect(ss).toContain("let seenH = -1;"); // so the first observation still re-measures
+    // R1576: the build ends with a full sort + refresh, and the observer starts from the size measured right after it,
+    // so its first call (on observe) skips a second identical refresh; any real change since still gets one.
+    expect(ss).toContain("let seenW = main.offsetWidth;");
+    expect(ss).toContain("let seenH = main.offsetHeight;");
+    const full = ss.indexOf("ScrollTrigger.sort();\n      ScrollTrigger.refresh();");
+    expect(full).toBeGreaterThan(ss.indexOf("if (stack) undo.push(stackPanels(panels, holds));"));
+    expect(full).toBeLessThan(ss.indexOf("let seenW = main.offsetWidth;"));
     expect(ro).toContain("if (w === seenW && Math.abs(h - seenH) <= 2) return;");
     expect(ro.indexOf("seenH = h;")).toBeGreaterThan(ro.indexOf("<= 2) return;"));
     expect(ro.indexOf("seenH = h;")).toBeLessThan(ro.indexOf("ScrollTrigger.refresh()"));

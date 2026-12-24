@@ -22,7 +22,7 @@ export const AGENT_PAGE = {
   app: "/agent",
   title: "Outlly Agent: Your AI Social Media Workflow Agent",
   description:
-    "Meet Outlly Agent, your AI-powered social media workflow companion. Prepare content, adapt posts, manage engagement and coordinate your publishing workflow from one place.",
+    "Meet Outlly Agent, your AI social media workflow companion. Prepare content, adapt posts, manage engagement and run your publishing workflow from one place.",
   name: "Outlly Agent",
   card: "One instruction. Your whole workflow, handled.",
   note: "What Outlly Agent does from one instruction, what always waits for your approval, and a guided demo with sample data",

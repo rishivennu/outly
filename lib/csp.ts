@@ -7,10 +7,16 @@
  */
 export const CSP_REPORT_PATH = "/api/csp-report";
 
+/**
+ * R1576: hex, not base64. The nonce is also written into the inline RSC payload as a quoted string, and Google reads
+ * quoted strings that start with "/" in inline scripts as links: one base64 nonce in 64 starts with "/", so Search
+ * Console filled up with 23-character junk URLs (/0AY0uaVrzxVjg9aOfU+YQ==, /1O1DHYs6LSj99IkXIWsqA== ...). Hex has no
+ * "/" (or "+" or "="), still 128 bits, and is a valid CSP nonce.
+ */
 export function newNonce() {
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
-  return btoa(String.fromCharCode(...b));
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
 export function buildCsp(nonce: string, dev = process.env.NODE_ENV !== "production") {

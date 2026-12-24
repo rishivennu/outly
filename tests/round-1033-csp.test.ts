@@ -7,10 +7,10 @@ import { POST as report } from "../app/api/csp-report/route";
 const dir = (csp: string, name: string) => csp.split("; ").find((d) => d.startsWith(name + " ")) ?? "";
 
 describe("CSP", () => {
-  test("nonces are random, base64 and 128-bit", () => {
+  test("nonces are random, hex and 128-bit (R1576: no \"/\" for Google to read as a link)", () => {
     const a = newNonce(), b = newNonce();
     expect(a).not.toBe(b);
-    expect(a).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
   });
   test("production: scripts need the nonce; no eval; the rest is locked down", () => {
     const csp = buildCsp("abc", false);
