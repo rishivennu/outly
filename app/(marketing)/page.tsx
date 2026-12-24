@@ -16,6 +16,7 @@ import { Pricing } from "@/components/marketing/Pricing";
 import { TimeSaved } from "@/components/marketing/TimeSaved";
 import { FactsLive } from "@/components/marketing/FactsLive";
 import { Trust } from "@/components/marketing/Trust";
+import { Founder } from "@/components/marketing/Founder";
 import { Faq } from "@/components/marketing/Faq";
 import { FinalCta } from "@/components/marketing/FinalCta";
 import { RouteRule } from "@/components/marketing/bits";
@@ -36,6 +37,7 @@ import { liveNow } from "@/lib/social/registry";
 import { publicLive } from "@/lib/marketing/product";
 import { JsonLd } from "@/components/blog/JsonLd";
 import { softwareAppJsonLd } from "@/lib/marketing/site-jsonld";
+import { founderJsonLd } from "@/lib/marketing/founder";
 import { siteUrl } from "@/lib/site-url";
 
 // Rendered per request: prices follow the visitor's country, and the platform list follows the admin's keys.
@@ -145,6 +147,8 @@ export default async function LandingPage() {
           when the plans cannot be read). The brand nodes (Organization + WebSite, R1357) moved to the marketing layout,
           so every public page carries them, whatever sections the admin shows here. */}
       <JsonLd data={softwareAppJsonLd(siteUrl(), plans)} />
+      {/* R1577: the founder as a Person node, only while his section is shown. */}
+      {on("founder") && <JsonLd data={founderJsonLd(siteUrl())} />}
       {on("faq") && <script type="application/ld+json" nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd).replace(/</g, "\\u003c") }} />}
       {/* Only members and admins reach the landing page during maintenance; they get the countdown here. */}
       {site.maintenance && site.endsAt && (
@@ -189,6 +193,8 @@ export default async function LandingPage() {
       {on("platforms") && <Panel><Platforms showCompare={on("compare")} live={live} /></Panel>}
       {on("compare") && <Panel flow><Comparison competitors={cfg.competitors} groups={cfg.groups} beta={beta} /></Panel>}
       {on("trust") && <Panel><Trust /></Panel>}
+      {/* R1577: the founder's card and note, between the receipt and the prices. Its own switch. */}
+      {on("founder") && <Panel><Founder /></Panel>}
       {on("pricing") && <Panel><Pricing access={signedIn ? "member" : joinOpen ? "waitlist" : "open"} /></Panel>}
       {on("faq") && <Panel><Faq items={faqs} /></Panel>}
       {(on("cta") || joinOpen) && (

@@ -15,6 +15,7 @@ export const LANDING_SECTIONS = [
   { id: "platforms", anchor: "platforms", label: "Platforms", shows: "Supported destinations and what is coming" },
   { id: "compare", anchor: "compare", label: "Comparison table", shows: "Outlly next to Buffer, Metricool, Later and Hootsuite" },
   { id: "trust", anchor: "trust", label: "Trust", shows: "Real usage numbers (hidden until they are big enough) and how accounts are kept safe" },
+  { id: "founder", anchor: "founder", label: "Founder", shows: "Rishi's photo and note: why he built Outlly, the one rule, and his LinkedIn, Instagram and email" },
   { id: "pricing", anchor: "pricing", label: "Pricing", shows: "Plans, priced for the visitor's country" },
   { id: "faq", anchor: "faq", label: "FAQ", shows: "Straight answers, from the admin FAQ" },
   { id: "cta", anchor: "", label: "Final call to action", shows: "The closing sign-up card above the footer" },

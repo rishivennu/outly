@@ -35,7 +35,9 @@ export const SOCIAL_PROFILES: readonly string[] = [
 /**
  * R1373: the company facts search engines and directories ask for. Both are on a public record already: the year is
  * on Outlly's company page, and the city is in the postal address printed on every email Outlly sends. The street
- * address, the exact day and the founder's name stay off the site until the owner says how they should read.
+ * address and the exact day stay off the site until the owner says how they should read.
+ * R1577 (12-24): the owner asked for a founder section with his name and photo. He is a Person node of his own on
+ * the landing page (lib/marketing/founder.ts); the Organization below still carries nothing personal.
  */
 export const COMPANY = { founded: "2026", city: "Vizianagaram", region: "Andhra Pradesh", country: "India", countryCode: "IN" } as const;
 
