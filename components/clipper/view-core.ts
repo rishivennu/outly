@@ -1,6 +1,6 @@
 import { CLIP_MAX_SEC, CLIP_MIN_SEC, aspectOf, outSize, type Aspect } from "../../lib/clipper/settings-core";
 import { clampRange, cuesWithin, mmss, screenOf, type Screen } from "../../lib/clipper/executor-core";
-import { SPLIT_ZOOM, SPLIT_Y, splitStacked } from "../../lib/clipper/reframe-core";
+import { SPLIT_ZOOM, SPLIT_Y, splitWindow } from "../../lib/clipper/reframe-core";
 import { liveRenderHost, liveServerClips, type RenderHostView, type ServerClipsView } from "./plan-core";
 
 /**
@@ -164,12 +164,14 @@ export function cardState(c: Pick<LiveClip, "renderStatus" | "renderPhase" | "re
   return c.renderPhase ? queued({ kind: "queued" }) : { kind: "not_rendered" };
 }
 
-export function stateWords(s: CardState, renderer: "server" | "none"): string {
+/** R1582: `device` = this browser can make the clip itself, so a clip the server will not render points to Edit. */
+export function stateWords(s: CardState, renderer: "server" | "none", device = false): string {
+  const here = renderer === "none" && device;
   switch (s.kind) {
     case "ready":
       return "Ready";
     case "queued":
-      return renderer === "none" ? "Waiting to render. Rendering is unavailable on this server right now." : "Queued to render";
+      return here ? "Not made yet. Open Edit to make it on this device." : renderer === "none" ? "Waiting to render. Rendering is unavailable on this server right now." : "Queued to render";
     case "starting":
       return "Starting the clip server, about a minute";
     case "waiting":
@@ -183,9 +185,9 @@ export function stateWords(s: CardState, renderer: "server" | "none"): string {
     case "failed":
       return `Render failed: ${s.error}`;
     case "missing":
-      return renderer === "none" ? "The exported file is missing. Export it again from Edit." : "The rendered file is missing. Render it again.";
+      return here ? "The clip file is missing. Make it again from Edit." : renderer === "none" ? "The exported file is missing. Export it again from Edit." : "The rendered file is missing. Render it again.";
     case "not_rendered":
-      return renderer === "none" ? "Not exported yet. Open Edit to export it in this tab." : "Not rendered yet";
+      return here ? "Not made yet. Open Edit to make it on this device." : renderer === "none" ? "Not exported yet. Open Edit to export it in this tab." : "Not rendered yet";
   }
 }
 
@@ -308,7 +310,7 @@ export function moveLines(lines: readonly ClipCue[], startDelta: number, clipLen
 /** The upload box's line about rendering: what this server will really do once the moments are found. */
 export function renderNote(renderer: "server" | "none" | null): string {
   if (renderer === "server") return "The server then renders the best moments as clips you can play here.";
-  if (renderer === "none") return "Rendering is unavailable on this server right now; you can export each clip in this tab instead.";
+  if (renderer === "none") return "Rendering is unavailable on this server right now; you can make each clip in this browser instead.";
   return "";
 }
 
@@ -342,35 +344,16 @@ export function fitsAlready(w: number, h: number, aspect: Aspect): boolean {
  * sits a little above the middle, and is centred on `centre` (0..1 across), clamped inside the picture.
  */
 export { SPLIT_ZOOM, SPLIT_Y };
-export function splitDraw(w: number, h: number, aspect: Aspect, centre: number) {
-  const o = outSize(aspect);
-  const W = Math.max(1, Math.floor(w));
-  const H = Math.max(1, Math.floor(h));
-  const stacked = splitStacked(o.w, o.h);
-  const pw = stacked ? o.w : Math.round(o.w / 2);
-  const ph = stacked ? Math.round(o.h / 2) : o.h;
-  const target = pw / ph;
-  let sw: number;
-  let sh: number;
-  if (W / H > target) {
-    sh = Math.round(H * SPLIT_ZOOM);
-    sw = Math.round(Math.min(W, sh * target));
-  } else {
-    sw = Math.round(W * SPLIT_ZOOM);
-    sh = Math.round(Math.min(H, sw / target));
-  }
-  const c = Math.min(1, Math.max(0, Number.isFinite(centre) ? centre : 0.5));
-  const sx = Math.round(Math.min(W - sw, Math.max(0, W * c - sw / 2)));
-  const sy = Math.round(Math.min(H - sh, Math.max(0, (H - sh) * SPLIT_Y)));
-  return { sx, sy, sw, sh, dx: 0, dy: 0, dw: pw, dh: ph, half: { w: pw, h: ph }, stacked };
-}
+export const splitDraw = splitWindow;
 
 /**
  * Which way the in-tab export cannot go: it draws one 9:16 crop or blur plan, nothing else.
  * R1366: Auto is allowed. Every new clip starts on Auto, and the tab draws Auto as the centre crop the preview already
  * shows (drawFor), so the one export a Free account has is never switched off before the first click. Only Split is refused.
  */
-export function tabExportProblem(c: { aspect: Aspect; reframe: { mode: string } }): string | null {
+export function tabExportProblem(c: { aspect: Aspect; reframe: { mode: string } }, device = false): string | null {
+  // R1582: the device render (any aspect, split screen) goes first; the recorder's limits only matter without it.
+  if (device) return null;
   if (c.aspect !== "9:16") return "Exporting in this tab makes 9:16 only. Pick 9:16 to export here.";
   if (c.reframe.mode === "split") return "Exporting in this tab cannot make a split screen. Pick Auto, Crop or Whole picture.";
   return null;

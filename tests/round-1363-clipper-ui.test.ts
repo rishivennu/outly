@@ -366,7 +366,8 @@ describe("R1363 render off (JobView.renderer none)", () => {
     expect(editor).toContain('{renderer === "none" && (');
     expect(editor).toContain("await exportClip(src, fresh.clip, sourceName");
     expect(studio).toContain("needsPoll({ job: detail.job, clips: detail.clips.map((c) => liveClip(c)) }, liveJob(detail.job).renderer)");
-    expect(client).toContain("const up = await uploadVideo<");
-    expect(client).toContain('report({ status: "rendered", mediaId: up.media.id, executor: "browser" })');
+    // R1582: the upload sits in a try/finally that frees the device file, and the executor is spread.
+    expect(client).toContain("up = await uploadVideo<");
+    expect(client).toContain('report({ status: "rendered", mediaId: up.media.id, ...executor })');
   });
 });

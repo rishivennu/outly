@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { ApiError, offerUpgrade, api } from "@/lib/client/api";
-import { clipActions, exportClip, pauseOthers } from "@/lib/client/clipper";
+import { clipActions, exportClip, pauseOthers, type MadeWhere } from "@/lib/client/clipper";
+import { mightRenderOnDevice } from "@/lib/client/clipper-device";
 import { clampRange, mmss, previewStyle } from "@/lib/clipper/executor-core";
 import { drawFor, keptShare, type ReframePlan } from "@/lib/clipper/reframe-core";
 import { ASPECTS, outSize, type Aspect } from "@/lib/clipper/settings-core";
@@ -38,7 +39,7 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
   const [cuesTouched, setCuesTouched] = useState(false);
   /** The range boxes hold text while they are typed in ("12." stays "12."); the numbers land on blur (R1322 review #19). */
   const [rangeText, setRangeText] = useState<{ start: string; end: string }>({ start: String(clip.start), end: String(clip.end) });
-  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "exporting"; p: number; phase: "render" | "upload" } | { kind: "error"; message: string; upgrade?: Upgrade | null }>({ kind: "idle" });
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "exporting"; p: number; phase: "render" | "upload"; where: MadeWhere } | { kind: "error"; message: string; upgrade?: Upgrade | null }>({ kind: "idle" });
   const [view, setView] = useState<"rendered" | "live">("rendered");
   const abort = useRef<AbortController | null>(null);
   /** The export reads the source URL at the moment it starts, never one captured by an older render (R1322 review #1). */
@@ -61,6 +62,9 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
 
   // Leaving the editor stops a render that is still running, and a tab close asks first (R1322 review #5, #6).
   useEffect(() => () => abort.current?.abort(), []);
+  // R1582: whether to offer the device render (the full check, and the fallback, happen on the click).
+  const [device, setDevice] = useState(false);
+  useEffect(() => setDevice(mightRenderOnDevice()), []);
   const exporting = state.kind === "exporting";
   useEffect(() => {
     if (!exporting) return;
@@ -129,7 +133,7 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
     const src = srcRef.current;
     const ctrl = new AbortController();
     abort.current = ctrl;
-    setState({ kind: "exporting", p: 0, phase: "render" });
+    setState({ kind: "exporting", p: 0, phase: "render", where: device ? "device" : "tab" });
     try {
       const fresh = await api<{ clip: ClipView }>(`/api/clipper/clips/${clip.id}`);
       const lines = draft.cues.map((c) => ({ start: c.start + fresh.clip.start, end: c.end + fresh.clip.start, text: c.text }));
@@ -138,7 +142,14 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
         style: fresh.clip.subtitle.style,
         pos: fresh.clip.subtitle.pos,
         signal: ctrl.signal,
-        onPhase: (phase) => setState((s) => (s.kind === "exporting" ? { ...s, phase, p: 0 } : s)),
+        prefer: device ? "device" : "tab",
+        // A server-rendered job keeps its server as the executor; the device only made this one clip.
+        executor: renderer === "none",
+        relink: async () => {
+          await onSourceError().catch(() => null);
+          return srcRef.current;
+        },
+        onPhase: (phase, where) => setState((s) => (s.kind === "exporting" ? { ...s, phase, where: where ?? s.where, p: 0 } : s)),
         onProgress: (p) => setState((s) => (s.kind === "exporting" ? { ...s, p } : s)),
       });
       await onSaved();
@@ -207,10 +218,10 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
   const busy = state.kind === "saving" || state.kind === "exporting";
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const axis = size ? axisFor(size.w, size.h, draft.aspect) : "x";
-  const tabProblem = tabExportProblem(draft);
+  const tabProblem = tabExportProblem(draft, device);
   const modes: ReframePlan["mode"][] = ["auto", "crop", "pillarbox", "split"];
   const wide = draft.aspect === "16:9";
-  const statusLine = renderDirty ? (clip.media?.url ? "Out of date: these changes are not rendered yet." : "These changes are not rendered yet.") : stateWords(live, renderer);
+  const statusLine = renderDirty ? (clip.media?.url ? "Out of date: these changes are not rendered yet." : "These changes are not rendered yet.") : stateWords(live, renderer, device);
 
   return (
     <Card id="clipper-editor" className="relative" title={clip.title} desc={`${mmss(draft.start)} to ${mmss(draft.end)} in the video, ${len} s.`}>
@@ -350,8 +361,12 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
           </label>
           <p className="text-[12px] text-muted-foreground">The words were drafted from what is said in the clip. Redraft puts them back.</p>
 
-          {state.kind === "exporting" && <ProgressBar value={state.p} label={state.phase === "render" ? "Rendering in this tab" : "Uploading"} />}
-          {state.kind === "exporting" && <p className="text-[12px] text-muted-foreground">{state.phase === "render" ? "Rendering plays the clip once in this tab. Keep this tab in front until it finishes; browsers slow a hidden tab down." : "Uploading the rendered clip to your library."}</p>}
+          {state.kind === "exporting" && <ProgressBar value={state.p} label={state.phase === "upload" ? "Uploading" : state.where === "device" ? "Making on this device" : "Rendering in this tab"} />}
+          {state.kind === "exporting" && (
+            <p className="text-[12px] text-muted-foreground" data-testid="clip-export-note">
+              {state.phase === "upload" ? "Uploading the clip to your library." : state.where === "device" ? "Made in this browser, faster than playing it. Keep this page open until it finishes." : "Rendering plays the clip once in this tab. Keep this tab in front until it finishes; browsers slow a hidden tab down."}
+            </p>
+          )}
           {state.kind === "error" && <ActionNote note={{ message: state.message, upgrade: state.upgrade ?? null, tone: "error" }} className="text-[13px]" />}
           {renderDirty && clip.media?.url && <p className="text-[12px] text-muted-foreground">Saving these changes takes the old render away; render again to get the new clip.</p>}
 
@@ -363,13 +378,21 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
             )}
             <Button type="button" variant={renderer === "server" ? "outline" : "lime"} disabled={busy || !dirty || !!problems.length} onClick={() => save(false)}>Save</Button>
             {renderer === "none" && (
-              <Button type="button" variant="primary" disabled={busy || clip.status === "published" || !!tabProblem} onClick={doExport} title={tabProblem ?? undefined}>Export in this tab</Button>
+              <Button type="button" variant="primary" disabled={busy || clip.status === "published" || !!tabProblem} onClick={doExport} title={tabProblem ?? undefined} data-testid={device ? "clip-device-export" : "clip-tab-export"}>
+                {device ? "Make on this device" : "Export in this tab"}
+              </Button>
+            )}
+            {renderer === "server" && device && (
+              <Button type="button" variant="outline" disabled={busy || clip.status === "published" || !!problems.length || ["queued", "starting", "waiting", "analysing", "rendering", "uploading"].includes(live.kind)} onClick={doExport} data-testid="clip-device-export">
+                Make on this device
+              </Button>
             )}
             {state.kind === "exporting" && <Button type="button" variant="outline" onClick={() => abort.current?.abort()}>Stop</Button>}
             {clip.renderStatus === "rendered" && !renderDirty && <DownloadButton clip={clip} />}
             <Button type="button" variant="ghost" disabled={busy} onClick={redraft}>Redraft words</Button>
           </div>
           {renderer === "none" && tabProblem && <p className="text-[12px] text-muted-foreground">{tabProblem}</p>}
+          {device && state.kind !== "exporting" && <p className="text-[12px] text-muted-foreground">Make on this device uses no server time. The clip is made in this browser, then saved to your library.</p>}
         </div>
       </div>
     </Card>

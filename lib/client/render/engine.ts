@@ -35,6 +35,15 @@ export type DeviceJob = {
   settings: ExportSettings;
   files: ReadonlyMap<string, EditorFile>;
   caps: Caps;
+  /**
+   * R1582: files that are not in the Media Library list (the Clipper's source) by media id, with `relink` to fetch a
+   * fresh link when one runs out; and ready pictures for image files (caption lines), which are never fetched.
+   */
+  refs?: Record<string, MediaRef>;
+  relink?: (id: string) => Promise<string>;
+  stills?: TextPics;
+  /** The finished file's name (the editor's export name when missing). */
+  fileName?: string;
 };
 
 export type DeviceResult = {
@@ -107,9 +116,14 @@ async function textPictures(doc: ProjectDoc, k: number): Promise<TextPics> {
 
 const linkFor = (files: ReadonlyMap<string, EditorFile>, id: string, signal?: AbortSignal) => directSrc(files.get(id)?.url ?? mediaPreviewBase(id), signal);
 
-async function mediaRefs(doc: ProjectDoc, files: ReadonlyMap<string, EditorFile>, signal?: AbortSignal): Promise<Record<string, MediaRef>> {
+async function mediaRefs(doc: ProjectDoc, files: ReadonlyMap<string, EditorFile>, signal?: AbortSignal, refs: Record<string, MediaRef> = {}): Promise<Record<string, MediaRef>> {
   const out: Record<string, MediaRef> = {};
   for (const id of usedMedia(doc)) {
+    const given = refs[id];
+    if (given) {
+      out[id] = given;
+      continue;
+    }
     const f = files.get(id);
     if (!f) throw new DeviceProblem("A file this project uses is no longer in your Media Library.");
     out[id] = { id, kind: f.kind, url: await linkFor(files, id, signal), name: f.name, width: f.width, height: f.height, hasAudio: f.kind !== "image" };
@@ -143,9 +157,18 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
     if (frames <= 0) throw new DeviceProblem("Add a clip to export.");
     const k = size.width / doc.canvas.width;
     onProgress?.({ stage: "preparing", done: 0, frames });
-    const [media, texts] = await Promise.all([mediaRefs(doc, files, signal), textPictures(doc, k)]);
+    const stills = job.stills ?? {};
+    let media: Record<string, MediaRef>;
+    let texts: TextPics;
+    try {
+      [media, texts] = await Promise.all([mediaRefs(doc, files, signal, job.refs), textPictures(doc, k)]);
+    } catch (e) {
+      for (const b of Object.values(stills)) b.close();
+      throw e;
+    }
     if (signal?.aborted) {
       for (const b of Object.values(texts)) b.close();
+      for (const b of Object.values(stills)) b.close();
       throw new DOMException("Stopped", "AbortError");
     }
     const spec: RenderSpec = {
@@ -163,19 +186,23 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
       media,
       file: renderFileName(job.projectName, settings.p, Date.now()),
     };
-    const name = exportFilename(job.projectName, settings.p);
+    const name = job.fileName ?? exportFilename(job.projectName, settings.p);
+    const fresh = (id: string) => (job.refs?.[id] && job.relink ? job.relink(id) : linkFor(files, id));
     return new Promise<DeviceResult>((resolve, reject) => {
       const stop = () => send({ type: "cancel" });
       const off = listen((m) => {
         if (m.type === "progress") onProgress?.(m);
         else if (m.type === "relink")
-          void linkFor(files, m.id)
+          void fresh(m.id)
             .catch(() => "")
             .then((url) => send({ type: "link", id: m.id, url }));
         else if (m.type === "done" || m.type === "error" || m.type === "canceled") {
           off();
           signal?.removeEventListener("abort", stop);
-          if (m.type === "error") reject(new DeviceProblem(m.message));
+          if (m.type === "error") {
+            if (m.detail) console.warn("[render] device render stopped:", m.detail);
+            reject(new DeviceProblem(m.message));
+          }
           else if (m.type === "canceled") reject(new DOMException("Stopped", "AbortError"));
           else
             finished(name, m.file, m.buffer).then(
@@ -185,8 +212,9 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
         }
       });
       signal?.addEventListener("abort", stop, { once: true });
-      if (!send({ type: "render", spec, texts }, Object.values(texts))) {
+      if (!send({ type: "render", spec, texts, stills }, [...Object.values(texts), ...Object.values(stills)])) {
         off();
+        for (const b of Object.values(stills)) b.close();
         reject(new DeviceProblem("This browser can't make videos on the device."));
       }
     });

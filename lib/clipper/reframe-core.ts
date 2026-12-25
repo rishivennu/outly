@@ -134,6 +134,35 @@ export function drawFor(w: number, h: number, plan: ReframePlan, aspect: Aspect 
   return { sx: 0, sy, sw: W, sh, dx: 0, dy: 0, dw: OW, dh: OH, backdrop: false };
 }
 
+/**
+ * R1582: one split-screen window, the same one the server render cuts (render-core layoutGraph): a speaker crop,
+ * stacked for tall and square frames, side by side for wide ones; it keeps 85% of the source's short side, sits a
+ * little above the middle, and is centred on `centre` (0..1 across), clamped inside the picture. The editor preview
+ * (view-core splitDraw) and the device render both read it.
+ */
+export function splitWindow(w: number, h: number, aspect: Aspect, centre: number) {
+  const o = outSize(aspect);
+  const W = Math.max(1, Math.floor(w));
+  const H = Math.max(1, Math.floor(h));
+  const stacked = splitStacked(o.w, o.h);
+  const pw = stacked ? o.w : Math.round(o.w / 2);
+  const ph = stacked ? Math.round(o.h / 2) : o.h;
+  const target = pw / ph;
+  let sw: number;
+  let sh: number;
+  if (W / H > target) {
+    sh = Math.round(H * SPLIT_ZOOM);
+    sw = Math.round(Math.min(W, sh * target));
+  } else {
+    sw = Math.round(W * SPLIT_ZOOM);
+    sh = Math.round(Math.min(H, sw / target));
+  }
+  const c = Math.min(1, Math.max(0, Number.isFinite(centre) ? centre : 0.5));
+  const sx = Math.round(Math.min(W - sw, Math.max(0, W * c - sw / 2)));
+  const sy = Math.round(Math.min(H - sh, Math.max(0, (H - sh) * SPLIT_Y)));
+  return { sx, sy, sw, sh, dx: 0, dy: 0, dw: pw, dh: ph, half: { w: pw, h: ph }, stacked };
+}
+
 /** How much of the source the crop keeps (1 = all), for the editor's note. */
 export const keptShare = (w: number, h: number, plan: ReframePlan, aspect: Aspect = DEFAULT_ASPECT): number => {
   const d = drawFor(w, h, plan, aspect);

@@ -131,7 +131,9 @@ describe("R1322 wiring", () => {
     expect(ex).toContain("beatNow(Math.min(0.99, done / talking.length))"); // a fraction, as the route requires
     expect(ex).toContain('event: "transcribed", words: clean');
     expect(ex).toContain("/detect");
-    expect(ex).toContain('status: "rendering", executor: "browser"');
+    // R1582: the device path may leave the executor unset, so the body spreads it.
+    expect(ex).toContain('const executor = o.executor === false ? {} : { executor: "browser" };');
+    expect(ex).toContain('status: "rendering", ...executor');
     expect(ex).toContain('status: "rendered", mediaId: up.media.id');
     expect(ex).toContain('status: "failed", error:');
     expect(ex).toContain("canvas.width = OUT_W");

@@ -43,7 +43,8 @@ export type TextPics = Record<string, ImageBitmap>;
 export type ToWorker =
   | { type: "probe" }
   | { type: "bench" }
-  | { type: "render"; spec: RenderSpec; texts: TextPics }
+  /** R1582: `stills` are ready pictures for image files by media id (the Clipper's caption lines), used instead of fetching them. */
+  | { type: "render"; spec: RenderSpec; texts: TextPics; stills?: TextPics }
   | { type: "cancel" }
   | { type: "sweep"; keep?: string }
   /** The person is done with a finished file: it leaves private storage now, not a day later. */
@@ -69,7 +70,8 @@ export type FromWorker =
   | { type: "bench"; fps: number | null }
   | { type: "progress"; stage: Stage; done: number; frames: number }
   | { type: "done"; file: string; bytes: number; ms: number; frames: number; buffer?: ArrayBuffer }
-  | { type: "error"; message: string }
+  /** `detail` is the raw reason behind a generic message, for the console only (R1582 QA: a split render stopped once with none). */
+  | { type: "error"; message: string; detail?: string }
   | { type: "canceled" }
   /** The file's signed link ran out mid-render: the page answers with "link". */
   | { type: "relink"; id: string };

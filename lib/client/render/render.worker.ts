@@ -424,20 +424,21 @@ async function loadImage(url: string): Promise<ImageBitmap | null> {
 }
 
 /** One render; the files it opened are let go however it ends. */
-async function render(spec: RenderSpec, texts: TextPics) {
+async function render(spec: RenderSpec, texts: TextPics, stills: TextPics) {
   const inputs: Input[] = [];
   try {
-    await make(spec, texts, inputs);
+    await make(spec, texts, inputs, stills);
   } finally {
     for (const input of inputs)
       try {
         input.dispose();
       } catch {}
     for (const b of Object.values(texts)) b.close();
+    for (const b of Object.values(stills)) b.close();
   }
 }
 
-async function make(spec: RenderSpec, texts: TextPics, inputs: Input[]) {
+async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: TextPics) {
   const t0 = performance.now();
   const { doc, width: W, height: H, fps, frames } = spec;
   const k = W / doc.canvas.width;
@@ -463,7 +464,7 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[]) {
     links.set(m.id, m.url);
     if (canceled) throw new Canceled();
     if (m.kind === "image") {
-      const b = await loadImage(m.url);
+      const b = stills[m.id] ?? (await loadImage(m.url));
       if (b) {
         images.set(m.id, b);
         sizes.set(m.id, { width: b.width, height: b.height });
@@ -628,7 +629,7 @@ scope.addEventListener("message", (e) => {
     busy = true;
     canceled = false;
     const name = m.spec.file;
-    render(m.spec, m.texts)
+    render(m.spec, m.texts, m.stills ?? {})
       .catch(async (err: unknown) => {
         const c = current;
         current = null;
@@ -641,7 +642,8 @@ scope.addEventListener("message", (e) => {
         else if (err instanceof Problem) post({ type: "error", message: err.message });
         else {
           console.error("device render", err);
-          post({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers." });
+          const detail = `${(err as Error)?.name ?? "Error"}: ${(err as Error)?.message ?? String(err)}`.slice(0, 300);
+          post({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers.", detail });
         }
       })
       .finally(() => {

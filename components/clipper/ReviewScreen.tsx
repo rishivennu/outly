@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { clipActions } from "@/lib/client/clipper";
+import { mightRenderOnDevice } from "@/lib/client/clipper-device";
 import { mmss } from "@/lib/clipper/executor-core";
 import { performanceLine, type ClipPlatformPerformance } from "@/lib/clipper/publish-core";
 import type { CandidateView, ClipView, JobDetail } from "@/lib/clipper/jobs";
@@ -227,7 +228,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
 }
 
 const clipsDesc = (renderer: "server" | "none") =>
-  renderer === "server" ? "Play each one, keep the ones you want, edit or reject the rest. Rendered files land in your Content library." : "Edit the words and the framing, then export each clip in this tab.";
+  renderer === "server" ? "Play each one, keep the ones you want, edit or reject the rest. Rendered files land in your Content library." : "Edit the words and the framing, then make each clip in this browser.";
 
 export function ActionNote({ note, className }: { note: Pick<Note, "message" | "upgrade" | "tone"> | null; className?: string }) {
   if (!note) return null;
@@ -272,8 +273,10 @@ function CandidateRow({ c, busy, note, canRender, onMake, onReject }: { c: Candi
 
 function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onDelete: () => void; onExpired: () => Promise<unknown> }) {
   const [more, setMore] = useState(false);
+  const [device, setDevice] = useState(false);
+  useEffect(() => setDevice(mightRenderOnDevice()), []);
   const state = cardState(c, renderer, host);
-  const words = stateWords(state, renderer);
+  const words = stateWords(state, renderer, device);
   const playable = !!c.media?.url;
   const moment = !playable && renderer === "none";
   const box = frameBox(c.aspect, c.media);

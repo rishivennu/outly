@@ -10,6 +10,7 @@ import { drawFor } from "../clipper/reframe-core";
 import { OUT_H, OUT_W } from "../clipper/settings-core";
 import { HEARTBEAT_MS, clipFileName, cuesWithin } from "../clipper/executor-core";
 import type { ClipView, JobDetail, JobView } from "../clipper/jobs";
+import { release, renderClipOnDevice } from "./clipper-device";
 
 /**
  * R1322: the browser executor. The creator's tab transcribes the source (lib/client/captions.ts chunks, the same
@@ -261,18 +262,62 @@ export async function renderClip(src: string, clip: ClipView, name: string, o: R
   return new File(parts, clipFileName(name, clip, type.ext), { type: type.mime.split(";")[0] });
 }
 
+/** Where a clip is made in the browser: on the device (R1582, the render worker) or by the tab recorder. */
+export type MadeWhere = "device" | "tab";
+export type ExportClipOpts = RenderOpts & {
+  onPhase?: (p: "render" | "upload", where?: MadeWhere) => void;
+  /** "tab" skips the device and records in the tab, as before R1582. */
+  prefer?: MadeWhere;
+  /** Name the browser as the job's executor (the tab executor does; a server-rendered job keeps its own). */
+  executor?: boolean;
+  /** A fresh source link when the signed one runs out mid-render. */
+  relink?: () => Promise<string>;
+};
+
+/** The tab recorder makes 9:16 only and no split screen. */
+const tabCan = (c: Pick<ClipView, "aspect" | "reframe">) => c.aspect === "9:16" && c.reframe.mode !== "split";
+
+/**
+ * R1582: the clip made in this browser. On the device first (any aspect, split screen, faster than real time on most
+ * computers); when the device can't, by the tab recorder if it can make this clip; otherwise the device's reason.
+ */
+async function renderInBrowser(src: string, clip: ClipView, sourceName: string, o: ExportClipOpts): Promise<{ file: File; where: MadeWhere; width: number; height: number; done: () => void }> {
+  if (o.prefer !== "tab") {
+    try {
+      o.onPhase?.("render", "device");
+      const source = await probeVideo(src);
+      const r = await renderClipOnDevice(src, clip, sourceName, { source, cues: o.cues, style: o.style, pos: o.pos, font: o.font, onProgress: o.onProgress, signal: o.signal, relink: o.relink });
+      return { file: r.file, where: "device", width: r.width, height: r.height, done: () => release(r) };
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError" || o.signal?.aborted) throw e;
+      if (!tabCan(clip)) throw e;
+      // The tab recorder takes over; the reason stays visible for support (R1582 QA hid a missing file this way).
+      console.warn("[clipper] made in this tab instead of on the device:", (e as Error)?.message ?? e);
+    }
+  }
+  o.onPhase?.("render", "tab");
+  const file = await renderClip(src, clip, sourceName, o);
+  return { file, where: "tab", width: OUT_W, height: OUT_H, done: () => {} };
+}
+
 /** Render, upload as Media, report. Returns the clip as the server now has it. */
-export async function exportClip(src: string, clip: ClipView, sourceName: string, o: RenderOpts & { onPhase?: (p: "render" | "upload") => void }): Promise<ClipView> {
-  await api(`/api/clipper/clips/${clip.id}/render`, { method: "POST", json: { status: "rendering", executor: "browser" } });
+export async function exportClip(src: string, clip: ClipView, sourceName: string, o: ExportClipOpts): Promise<ClipView> {
+  const executor = o.executor === false ? {} : { executor: "browser" };
+  await api(`/api/clipper/clips/${clip.id}/render`, { method: "POST", json: { status: "rendering", ...executor } });
   const report = (body: unknown) => api<{ clip: ClipView }>(`/api/clipper/clips/${clip.id}/render`, { method: "POST", json: body });
   try {
     o.onPhase?.("render");
-    const file = await renderClip(src, clip, sourceName, o);
-    o.onPhase?.("upload");
-    const up = await uploadVideo<{ id: string }>(file, (p) => o.onProgress?.(p), o.signal, { resumeKey: `clip:${clip.id}:${clip.updatedAt}` });
-    await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round((clip.end - clip.start) * 100) / 100, width: OUT_W, height: OUT_H } }).catch(() => null);
+    const made = await renderInBrowser(src, clip, sourceName, o);
+    let up: Awaited<ReturnType<typeof uploadVideo<{ id: string }>>>;
     try {
-      return (await report({ status: "rendered", mediaId: up.media.id, executor: "browser" })).clip;
+      o.onPhase?.("upload", made.where);
+      up = await uploadVideo<{ id: string }>(made.file, (p) => o.onProgress?.(p), o.signal, { resumeKey: `clip:${clip.id}:${clip.updatedAt}` });
+    } finally {
+      made.done();
+    }
+    await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round((clip.end - clip.start) * 100) / 100, width: made.width, height: made.height } }).catch(() => null);
+    try {
+      return (await report({ status: "rendered", mediaId: up.media.id, ...executor })).clip;
     } catch (e) {
       // The clip was edited while it rendered: the file is for an older cut, so it goes to the bin (R1322 review #21).
       if (e instanceof ApiError && e.status === 409) await api(`/api/media/${up.media.id}`, { method: "DELETE" }).catch(() => null);
@@ -282,7 +327,7 @@ export async function exportClip(src: string, clip: ClipView, sourceName: string
     // Stop is reported too, so the clip never stays "Exporting" (R1322 review #4).
     const stoppedByUser = (e as Error)?.name === "AbortError";
     const error = stoppedByUser ? "Stopped." : (e instanceof ApiError ? e.message : (e as Error)?.message) || "The render stopped.";
-    await report({ status: "failed", error: error.slice(0, 500), executor: "browser" }).catch(() => null);
+    await report({ status: "failed", error: error.slice(0, 500), ...executor }).catch(() => null);
     throw e;
   }
 }

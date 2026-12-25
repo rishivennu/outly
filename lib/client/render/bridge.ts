@@ -24,7 +24,7 @@ export function renderWorker(): Worker | null {
   w.onmessage = (e: MessageEvent<FromWorker>) => tell(e.data);
   w.onerror = (e) => {
     e.preventDefault();
-    tell({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers." });
+    tell({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers.", detail: String(e.message || "the render worker stopped").slice(0, 300) });
   };
   return w;
 }
