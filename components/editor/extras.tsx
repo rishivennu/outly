@@ -1,6 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import type { ProjectDoc } from "@/lib/editor/doc-core";
+import type { EditorFile } from "@/lib/editor/projects";
 import type { Result } from "@/lib/editor/timeline-core";
 import { CaptionsPanel } from "./CaptionsPanel";
 import { ExportWindow } from "./ExportWindow";
@@ -29,6 +30,8 @@ export type ExportUiProps = {
   ensureSaved: () => Promise<boolean>;
   /** Each file's own size, to tell when footage is smaller than the export. */
   sizes: Record<string, { width: number | null; height: number | null } | undefined>;
+  /** The project's files, for an export made on this device. */
+  files: ReadonlyMap<string, EditorFile>;
   /** True while the timeline has changes the server does not have yet. */
   unsaved: boolean;
   /** The list of this project's exports, with their progress. */

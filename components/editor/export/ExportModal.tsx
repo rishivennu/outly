@@ -1,13 +1,20 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Lock } from "lucide-react";
+import Link from "next/link";
+import { Check, Download, Lock, Send, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { api, ApiError } from "@/lib/client/api";
+import { deviceCaps, learnFrom } from "@/lib/client/render/caps";
+import { DeviceProblem, deviceCheck, deviceRenderer, release, serverRenderer, type DeviceProgress, type DeviceResult } from "@/lib/client/render/engine";
+import { uploadVideo } from "@/lib/client/upload";
 import { EXPORT_P, docDurationUs, exportSize, pLabel, type ProjectDoc } from "@/lib/editor/doc-core";
 import { CODECS, CODEC_LABEL, CODEC_NOTE, QUALITIES, QUALITY_LABEL, QUALITY_NOTE, estimateBytes, sourcesSmaller, type Codec, type ExportAllowance, type ExportSettings, type ExportView, type Quality } from "@/lib/editor/export-core";
 import { exportMinutes } from "@/lib/editor/export-minutes";
 import type { ExportP } from "@/lib/editor/doc-core";
+import type { EditorFile } from "@/lib/editor/projects";
+import { runningSlow, type Alt, type Caps } from "@/lib/render/caps-core";
+import { STAGE_TEXT } from "@/lib/render/job-core";
 import { cn } from "@/lib/utils";
 
 /**
@@ -16,12 +23,19 @@ import { cn } from "@/lib/utils";
  * smaller than the export. Export asks the server (POST /api/editor/projects/[id]/exports) and hands the new export
  * to `onStarted`; ExportManager shows its progress.
  *
+ * R1581: "Where" picks Outlly's servers (the default, and the way for anything this device can't make) or this
+ * device (lib/client/render). The device answer is measured here, never on editor open. A device export shows its
+ * progress here, can be stopped, uses no export minutes, and ends with the file to download, share or save to the
+ * Media Library; nothing is uploaded unless the person asks.
+ *
  * Mount it with the saved timeline: the server exports what is saved, so save first.
  */
 export type ExportModalProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string;
+  /** The project's name, for the device file's name. */
+  projectName?: string;
   /** The timeline as saved. */
   doc: ProjectDoc;
   /** The largest size the plan exports (exportMaxP). */
@@ -29,14 +43,21 @@ export type ExportModalProps = {
   planName: string;
   /** Each file's own size, to tell when footage is smaller than the export. */
   sizes: Record<string, { width: number | null; height: number | null } | undefined>;
+  /** The project's files: with them the window offers making the video on this device. */
+  files?: ReadonlyMap<string, EditorFile>;
   /** True while the timeline has changes not saved yet. */
   unsaved?: boolean;
   onStarted?: (e: ExportView) => void;
 };
 
+type Where = "server" | "device";
+type Run = { at: number; p: DeviceProgress; ctrl: AbortController; expected: number | null; s: ExportSettings };
+type Save = { state: "idle" } | { state: "saving"; fraction: number } | { state: "saved"; mediaId: string };
+
 const SEG = "min-h-11 rounded-2xl px-3 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed";
 const on = "bg-lime/25 text-foreground ring-2 ring-lime";
 const off = "hairline text-foreground hover:bg-secondary";
+const DEVICE_FAILED = "The video couldn't be made on this device. Try again, or make it on Outlly's servers.";
 
 export function fileSize(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -44,27 +65,84 @@ export function fileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export function ExportModal({ open, onOpenChange, projectId, doc, maxP, planName, sizes, unsaved, onStarted }: ExportModalProps) {
+/** 45 s, 2 min 05 s. */
+export function seconds(s: number): string {
+  const n = Math.max(0, Math.round(s));
+  return n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${String(n % 60).padStart(2, "0")} s`;
+}
+
+/** The share of a device export done, as the bar shows it (finishing the file is the last bit). */
+export function devicePercent(p: DeviceProgress): number {
+  if (p.stage === "preparing" || p.frames <= 0) return 0;
+  if (p.stage === "finishing") return 99;
+  return Math.min(98, Math.floor((p.done / p.frames) * 98));
+}
+
+export const altLabel = (a: Alt) => (a.kind === "size" ? `Use ${pLabel(a.p)}` : a.kind === "codec" ? `Use ${CODEC_LABEL[a.codec]}` : "Make it on Outlly's servers");
+
+export function ExportModal({ open, onOpenChange, projectId, projectName, doc, maxP, planName, sizes, files, unsaved, onStarted }: ExportModalProps) {
   const [p, setP] = useState<ExportP>(() => (EXPORT_P.filter((x) => x <= Math.min(1080, maxP)).at(-1) ?? 720) as ExportP);
   const [codec, setCodec] = useState<Codec>("h264");
   const [quality, setQuality] = useState<Quality>("standard");
   const [allowance, setAllowance] = useState<ExportAllowance | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [where, setWhere] = useState<Where>("server");
+  const [caps, setCaps] = useState<Caps | null>(null);
+  const [capsDone, setCapsDone] = useState(false);
+  const [run, setRun] = useState<Run | null>(null);
+  const [tick, setTick] = useState(0);
+  const [result, setResult] = useState<{ r: DeviceResult; s: ExportSettings } | null>(null);
+  const [save, setSave] = useState<Save>({ state: "idle" });
   const key = useRef<string | null>(null);
+  const runRef = useRef<Run | null>(null);
+  runRef.current = run;
+  const resultRef = useRef<DeviceResult | null>(null);
+  resultRef.current = result?.r ?? null;
+  const savingRef = useRef(false);
+  savingRef.current = save.state === "saving";
 
   useEffect(() => {
     if (!open) return;
-    setError(null);
+    if (!runRef.current && !resultRef.current) setError(null);
     key.current = null;
     let live = true;
-    api<{ allowance: ExportAllowance }>(`/api/editor/projects/${projectId}/exports`)
-      .then((r) => live && setAllowance(r.allowance))
+    serverAllowance(projectId)
+      .then((a) => live && setAllowance(a))
       .catch(() => {});
+    if (files)
+      deviceCaps()
+        .then((c) => live && setCaps(c))
+        .catch(() => live && setCaps(null))
+        .finally(() => live && setCapsDone(true));
     return () => {
       live = false;
     };
-  }, [open, projectId]);
+  }, [open, projectId, files]);
+
+  // Leaving the editor stops a device export and lets its file go (unless it is still being saved).
+  useEffect(
+    () => () => {
+      runRef.current?.ctrl.abort();
+      if (!savingRef.current) release(resultRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!run) return;
+    setTick(performance.now());
+    const t = setInterval(() => setTick(performance.now()), 1000);
+    const stay = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", stay);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("beforeunload", stay);
+    };
+  }, [run]);
 
   const durationUs = docDurationUs(doc);
   const settings: ExportSettings = { p, codec, quality };
@@ -74,18 +152,22 @@ export function ExportModal({ open, onOpenChange, projectId, doc, maxP, planName
   const smaller = useMemo(() => sourcesSmaller(doc, sizes, p), [doc, sizes, p]);
   const short = allowance ? minutes > allowance.left : false;
   const empty = durationUs <= 0;
+  const device = where === "device";
+  const avail = files ? deviceRenderer.available(capsDone ? caps : null) : null;
+  const unavailable = avail && !avail.ok ? (capsDone && !caps ? "This browser can't make videos on the device." : avail.reason) : null;
+  const check = caps && avail?.ok ? deviceCheck(caps, doc, settings, bytes) : null;
 
   // A change of choice is a new request; the same choice sent again (a double click, a retry after a network blip) is not.
   useEffect(() => {
     key.current = null;
   }, [p, codec, quality]);
 
-  async function start() {
+  async function startServer() {
     setBusy(true);
     setError(null);
     key.current ??= typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
     try {
-      const r = await api<{ export: ExportView; allowance: ExportAllowance }>(`/api/editor/projects/${projectId}/exports`, { method: "POST", json: settings, headers: { "idempotency-key": key.current } });
+      const r = await serverRenderer.render({ projectId, settings, key: key.current });
       setAllowance(r.allowance);
       onStarted?.(r.export);
       onOpenChange(false);
@@ -96,9 +178,216 @@ export function ExportModal({ open, onOpenChange, projectId, doc, maxP, planName
     }
   }
 
+  async function startDevice() {
+    if (!caps || !files || !check?.ok) return;
+    setError(null);
+    const ctrl = new AbortController();
+    const s = settings;
+    setRun({ at: performance.now(), p: { stage: "preparing", done: 0, frames: 0 }, ctrl, expected: check.seconds, s });
+    let lock: { release(): Promise<void> } | null = null;
+    try {
+      lock = (await (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock?.request("screen")) ?? null;
+    } catch {}
+    try {
+      const r = await deviceRenderer.render({ projectName: projectName || "video", doc, settings: s, files, caps }, { signal: ctrl.signal, onProgress: (pr) => setRun((x) => (x && x.ctrl === ctrl ? { ...x, p: pr } : x)) });
+      setCaps(learnFrom(caps, { frames: r.frames, ms: r.ms, width: r.width, height: r.height }));
+      setResult({ r, s });
+      setSave({ state: "idle" });
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") setError(e instanceof DeviceProblem ? e.message : DEVICE_FAILED);
+    } finally {
+      setRun(null);
+      void lock?.release().catch(() => {});
+    }
+  }
+
+  async function saveToLibrary() {
+    if (!result) return;
+    setError(null);
+    setSave({ state: "saving", fraction: 0 });
+    try {
+      const r = await uploadVideo<{ id: string }>(result.r.file, (f) => setSave({ state: "saving", fraction: f }));
+      setSave({ state: "saved", mediaId: r.media.id });
+    } catch (e) {
+      setSave({ state: "idle" });
+      setError(e instanceof ApiError || e instanceof Error ? e.message : "It couldn't be saved. Try again.");
+    }
+  }
+
+  async function share() {
+    if (!result) return;
+    try {
+      await navigator.share({ files: [result.r.file], title: result.r.file.name });
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") setError("It couldn't be shared from here. Download it instead.");
+    }
+  }
+
+  function another() {
+    release(result?.r ?? null);
+    setResult(null);
+    setSave({ state: "idle" });
+    setError(null);
+  }
+
+  function pick(a: Alt) {
+    if (a.kind === "size") setP(a.p);
+    else if (a.kind === "codec") setCodec(a.codec);
+    else setWhere("server");
+  }
+
+  const errorLine = error && (
+    <p role="alert" className="text-[13px] font-semibold text-destructive">
+      {error}
+    </p>
+  );
+
+  if (run) {
+    const pct = devicePercent(run.p);
+    const elapsed = Math.max(0, tick - run.at);
+    const slow = runningSlow(run.expected, elapsed, run.p.frames ? run.p.done / run.p.frames : 0);
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange} title="Export video" description="Made on this device. Keep this tab open until it is done.">
+        <div className="space-y-4" data-testid="device-export-run">
+          <p className="text-[14px] font-semibold">
+            Making {pLabel(run.s.p)} {CODEC_LABEL[run.s.codec]} on this device
+          </p>
+          <div>
+            <div className="flex justify-between text-[12px] text-muted-foreground" aria-live="polite">
+              <span>{STAGE_TEXT[run.p.stage]}</span>
+              <span>{pct}%</span>
+            </div>
+            <div role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="mt-1 h-2 overflow-hidden rounded-full bg-secondary">
+              <div className="h-full rounded-full bg-lime transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="mt-2 text-[12px] text-muted-foreground">
+              {seconds(elapsed / 1000)} so far
+              {run.expected ? `, about ${seconds(run.expected)} in all` : ""}
+            </p>
+          </div>
+          {slow && (
+            <div className="space-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]">
+              <p>This is taking much longer than expected. The device may be busy or warm.</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  run.ctrl.abort();
+                  setWhere("server");
+                }}
+              >
+                Stop and switch to Outlly&apos;s servers
+              </Button>
+            </div>
+          )}
+          {errorLine}
+          <div className="flex justify-end">
+            <Button variant="outline" data-testid="device-export-stop" onClick={() => run.ctrl.abort()}>
+              Stop
+            </Button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
+  if (result) {
+    const { r, s } = result;
+    const canShare = typeof navigator !== "undefined" && typeof navigator.canShare === "function" && navigator.canShare({ files: [r.file] });
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange} title="Your video is ready" description="Made on this device. Download it, or save it to your Media Library to post it.">
+        <div className="space-y-4" data-testid="device-export-done">
+          <video src={r.url} controls playsInline preload="metadata" aria-label="The finished video" className="max-h-72 w-full rounded-2xl bg-black object-contain" />
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]">
+            <dt className="text-muted-foreground">Frame</dt>
+            <dd className="text-right font-semibold">
+              {r.width} x {r.height}, {r.fps} fps
+            </dd>
+            <dt className="text-muted-foreground">Length</dt>
+            <dd className="text-right font-semibold">{seconds(r.durationUs / 1e6)}</dd>
+            <dt className="text-muted-foreground">File size</dt>
+            <dd className="text-right font-semibold" data-testid="device-export-bytes">
+              {fileSize(r.bytes)}
+            </dd>
+            <dt className="text-muted-foreground">Format</dt>
+            <dd className="text-right font-semibold">
+              MP4, {CODEC_LABEL[s.codec]}
+              {r.sound ? ", AAC sound" : ""}
+            </dd>
+            <dt className="text-muted-foreground">Made in</dt>
+            <dd className="text-right font-semibold">{seconds(r.ms / 1000)}</dd>
+          </dl>
+          {save.state === "saved" && (
+            <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground" data-testid="device-export-saved">
+              <Check className="h-4 w-4" aria-hidden />
+              Saved to your{" "}
+              <Link href="/content/library" className="font-semibold text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Media Library
+              </Link>
+            </p>
+          )}
+          {errorLine}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={another} disabled={save.state === "saving"}>
+              Export another version
+            </Button>
+            {canShare && (
+              <Button variant="outline" onClick={() => void share()}>
+                <Share2 className="h-4 w-4" aria-hidden />
+                Share
+              </Button>
+            )}
+            <Button variant="outline" asChild>
+              <a href={r.url} download={r.file.name}>
+                <Download className="h-4 w-4" aria-hidden />
+                Download
+              </a>
+            </Button>
+            {save.state === "saved" ? (
+              <Button variant="lime" asChild>
+                <Link href={`/create?media=${encodeURIComponent(save.mediaId)}`}>
+                  <Send className="h-4 w-4" aria-hidden />
+                  Open in Create
+                </Link>
+              </Button>
+            ) : (
+              <Button variant="lime" data-testid="device-export-save" onClick={() => void saveToLibrary()} disabled={save.state === "saving"}>
+                {save.state === "saving" ? `Saving... ${Math.round(save.fraction * 100)}%` : "Save to Media Library"}
+              </Button>
+            )}
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Export video" description="Rendered on Outlly's servers and saved to your Media Library.">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Export video" description={device ? "Made on this device. Download it or save it to your Media Library after." : "Rendered on Outlly's servers and saved to your Media Library."}>
       <div className="space-y-5">
+        {files && (
+          <fieldset>
+            <legend className="text-[14px] font-semibold">Where</legend>
+            <div role="radiogroup" aria-label="Where" className="mt-2 grid gap-2 sm:grid-cols-2">
+              <button type="button" role="radio" aria-checked={!device} disabled={busy} onClick={() => setWhere("server")} className={cn(SEG, !device ? on : off)} data-testid="export-where-server">
+                <span className="font-semibold">On Outlly&apos;s servers</span>
+                <span className="block text-[12px] text-muted-foreground">Saved to your Media Library. Uses export minutes.</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={device}
+                aria-disabled={!!unavailable}
+                disabled={busy || !!unavailable}
+                onClick={() => setWhere("device")}
+                className={cn(SEG, device ? on : off, unavailable && "opacity-60")}
+                data-testid="export-where-device"
+              >
+                <span className="font-semibold">On this device</span>
+                <span className="block text-[12px] text-muted-foreground">{unavailable ?? "Made in this browser. Uses no export minutes."}</span>
+              </button>
+            </div>
+          </fieldset>
+        )}
+
         <fieldset>
           <legend className="text-[14px] font-semibold">Size</legend>
           <div role="radiogroup" aria-label="Size" className="mt-2 grid grid-cols-2 gap-2">
@@ -173,34 +462,61 @@ export function ExportModal({ open, onOpenChange, projectId, doc, maxP, planName
           <dt className="text-muted-foreground">File size</dt>
           <dd className="text-right font-semibold">about {fileSize(bytes)}</dd>
           <dt className="text-muted-foreground">Uses</dt>
-          <dd className="text-right font-semibold">
-            {minutes} export minute{minutes === 1 ? "" : "s"}
-            {allowance && <span className="block text-[12px] font-normal text-muted-foreground">{allowance.left} of {allowance.limit} left this month</span>}
-          </dd>
+          {device ? (
+            <dd className="text-right font-semibold">No export minutes</dd>
+          ) : (
+            <dd className="text-right font-semibold">
+              {minutes} export minute{minutes === 1 ? "" : "s"}
+              {allowance && <span className="block text-[12px] font-normal text-muted-foreground">{allowance.left} of {allowance.limit} left this month</span>}
+            </dd>
+          )}
+          {device && check?.ok && check.seconds !== null && (
+            <>
+              <dt className="text-muted-foreground">Time</dt>
+              <dd className="text-right font-semibold">about {seconds(check.seconds)}</dd>
+            </>
+          )}
         </dl>
 
+        {device && check && !check.ok && (
+          <div className="space-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]" data-testid="device-export-why">
+            <p className="text-foreground">{check.reason}</p>
+            <div className="flex flex-wrap gap-2">
+              {check.alts.map((a) => (
+                <Button key={`${a.kind}-${a.kind === "size" ? a.p : a.kind === "codec" ? a.codec : ""}`} size="sm" variant="outline" disabled={a.kind === "size" && a.p > maxP} onClick={() => pick(a)}>
+                  {altLabel(a)}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
         {smaller && <p className="text-[13px] text-muted-foreground">Some footage is smaller than {pLabel(p)}, so it will be stretched and look softer than the rest. A smaller size keeps the file lighter with no loss.</p>}
-        {unsaved && <p className="text-[13px] text-muted-foreground">Your latest changes are still saving. The export uses the timeline as it was last saved.</p>}
-        {short && allowance && (
+        {unsaved && !device && <p className="text-[13px] text-muted-foreground">Your latest changes are still saving. The export uses the timeline as it was last saved.</p>}
+        {short && allowance && !device && (
           <p className="text-[13px] text-foreground">
             This export needs {minutes} minute{minutes === 1 ? "" : "s"} and {allowance.left === 0 ? "none are" : `only ${allowance.left} ${allowance.left === 1 ? "is" : "are"}`} left this month. They come back on {new Date(allowance.resetsOn).toLocaleDateString(undefined, { day: "numeric", month: "long" })}.
           </p>
         )}
-        {error && (
-          <p role="alert" className="text-[13px] font-semibold text-destructive">
-            {error}
-          </p>
-        )}
+        {errorLine}
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="lime" onClick={() => void start()} disabled={busy || empty || short || p > maxP}>
-            {busy ? "Starting..." : empty ? "Add a clip to export" : `Export ${pLabel(p)}`}
-          </Button>
+          {device ? (
+            <Button variant="lime" data-testid="device-export-start" onClick={() => void startDevice()} disabled={empty || p > maxP || !check?.ok}>
+              {empty ? "Add a clip to export" : `Make ${pLabel(p)} here`}
+            </Button>
+          ) : (
+            <Button variant="lime" onClick={() => void startServer()} disabled={busy || empty || short || p > maxP}>
+              {busy ? "Starting..." : empty ? "Add a clip to export" : `Export ${pLabel(p)}`}
+            </Button>
+          )}
         </div>
       </div>
     </Sheet>
   );
 }
+
+/** This month's export minutes for the project's owner. */
+const serverAllowance = async (projectId: string) => (await api<{ allowance: ExportAllowance }>(`/api/editor/projects/${projectId}/exports`)).allowance;

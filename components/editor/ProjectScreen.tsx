@@ -495,6 +495,7 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
         planName,
         ensureSaved: ed.ensureSaved,
         sizes,
+        files: ed.files,
         unsaved: ed.save !== "saved",
         listOpen: exportList,
         onListOpenChange: setExportList,

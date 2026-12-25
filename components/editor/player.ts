@@ -1,7 +1,8 @@
 "use client";
 import { directSrc, shouldReload } from "@/lib/client/media-src";
 import { US, type Clip, type ProjectDoc } from "@/lib/editor/doc-core";
-import { VIGNETTE_INNER, VIGNETTE_MAX, clamp01, cssFilter, frameAt, layerCorners, layerHit, soundAt, turnHandle, warmthRgb, type Layer, type MediaSize } from "@/lib/editor/frame-core";
+import { frameAt, layerCorners, layerHit, soundAt, turnHandle, type Layer, type MediaSize } from "@/lib/editor/frame-core";
+import { imagePixels, paintLayer, type Pixels } from "@/lib/client/render/compose";
 import type { EditorFile } from "@/lib/editor/projects";
 import { layoutText, textSvg } from "@/lib/editor/text-core";
 import type { Clock } from "./clock";
@@ -52,7 +53,6 @@ type Want = { mediaId: string; srcUs: number; gain: number; enhance: boolean; li
 const IDLE_SLOTS = 4;
 const WARM_US = 1.5 * US;
 const TEXTS_MAX = 80;
-const BLANK = "#16181c";
 /** R1579: how far (CSS px) the turn handle sits from the top edge of what is selected. */
 export const TURN_GAP = 26;
 
@@ -505,106 +505,29 @@ export class Player {
     this.marks(ctx, layers, k, cv);
   }
 
-  private source(l: Layer, k: number): { src: CanvasImageSource; sw: number; sh: number } | null {
+  private source(l: Layer, k: number): Pixels | null {
     if (l.kind === "video" && l.mediaId) {
       const el = this.slots.get(l.clipId)?.el;
-      if (el && el.readyState >= 2 && el.videoWidth) return { src: el, sw: el.videoWidth, sh: el.videoHeight };
+      if (el && el.readyState >= 2 && el.videoWidth) return imagePixels(el, el.videoWidth, el.videoHeight);
       const f = this.files.get(l.mediaId);
       const p = this.pic(`thumb:${l.mediaId}`, f?.thumbnailUrl);
-      return p?.ok ? { src: p.img, sw: p.img.naturalWidth, sh: p.img.naturalHeight } : null;
+      return p?.ok ? imagePixels(p.img, p.img.naturalWidth, p.img.naturalHeight) : null;
     }
     if (l.kind === "image" && l.mediaId) {
       const f = this.files.get(l.mediaId);
       const p = this.pic(`file:${l.mediaId}`, f?.url ?? f?.thumbnailUrl, f?.thumbnailUrl, l.mediaId);
-      return p?.ok ? { src: p.img, sw: p.img.naturalWidth, sh: p.img.naturalHeight } : null;
+      return p?.ok ? imagePixels(p.img, p.img.naturalWidth, p.img.naturalHeight) : null;
     }
     if (l.kind === "text") {
       const p = this.textPic(l, k);
-      return p ? { src: p.img, sw: p.img.naturalWidth || 1, sh: p.img.naturalHeight || 1 } : null;
+      return p ? imagePixels(p.img, p.img.naturalWidth || 1, p.img.naturalHeight || 1) : null;
     }
     return null;
   }
 
-  private blit(c: CanvasRenderingContext2D, l: Layer, s: { src: CanvasImageSource; sw: number; sh: number } | null, x: number, y: number, w: number, h: number) {
-    if (l.kind === "color") {
-      c.fillStyle = l.color ?? "#000000";
-      c.fillRect(x, y, w, h);
-      return;
-    }
-    if (!s || !s.sw || !s.sh) {
-      if (l.kind === "text") return;
-      c.fillStyle = BLANK;
-      c.fillRect(x, y, w, h);
-      return;
-    }
-    if (l.kind === "text") return void c.drawImage(s.src, x, y, w, h);
-    const cr = l.crop;
-    c.drawImage(s.src, cr.l * s.sw, cr.t * s.sh, Math.max(1, (1 - cr.l - cr.r) * s.sw), Math.max(1, (1 - cr.t - cr.b) * s.sh), x, y, w, h);
-  }
-
+  /** R1581: the painting itself is shared with the device export (lib/client/render/compose.ts). */
   private paint(ctx: CanvasRenderingContext2D, l: Layer, k: number) {
-    const w = l.w * k;
-    const h = l.h * k;
-    if (w < 0.5 || h < 0.5 || l.opacity <= 0) return;
-    const s = this.source(l, k);
-    const f = this.filters ? l.filter : null;
-    ctx.save();
-    ctx.translate(l.cx * k, l.cy * k);
-    if (l.rotation) ctx.rotate((l.rotation * Math.PI) / 180);
-    if (l.flipH || l.flipV) ctx.scale(l.flipH ? -1 : 1, l.flipV ? -1 : 1);
-    ctx.globalAlpha = clamp01(l.opacity);
-    if (f && (f.warmth !== 0 || f.vignette > 0)) {
-      // Warmth and the vignette touch only the clip's own pixels, so the clip is made on a side canvas first.
-      const off = (this.scratch ??= document.createElement("canvas"));
-      const ow = Math.min(2048, Math.max(1, Math.ceil(w)));
-      const oh = Math.min(2048, Math.max(1, Math.ceil(h)));
-      if (off.width !== ow) off.width = ow;
-      if (off.height !== oh) off.height = oh;
-      const o = off.getContext("2d");
-      if (o) {
-        o.setTransform(1, 0, 0, 1, 0, 0);
-        o.globalCompositeOperation = "source-over";
-        o.globalAlpha = 1;
-        o.filter = "none";
-        o.clearRect(0, 0, ow, oh);
-        o.filter = cssFilter(f, 1, k);
-        this.blit(o, l, s, 0, 0, ow, oh);
-        o.filter = "none";
-        if (f.warmth !== 0) {
-          const [r, g, b] = warmthRgb(f.warmth);
-          o.globalCompositeOperation = "multiply";
-          o.fillStyle = `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
-          o.fillRect(0, 0, ow, oh);
-          if (l.kind === "image" || l.kind === "text") {
-            // The fill also coloured what was see-through: cut the clip's own shape back out.
-            o.globalCompositeOperation = "destination-in";
-            this.blit(o, l, s, 0, 0, ow, oh);
-          }
-        }
-        if (f.vignette > 0) {
-          o.globalCompositeOperation = "source-atop";
-          o.save();
-          o.translate(ow / 2, oh / 2);
-          o.scale(ow / 2, oh / 2);
-          const g = o.createRadialGradient(0, 0, 0, 0, 0, Math.SQRT2);
-          g.addColorStop(0, "rgba(0,0,0,0)");
-          g.addColorStop(VIGNETTE_INNER, "rgba(0,0,0,0)");
-          g.addColorStop(1, `rgba(0,0,0,${VIGNETTE_MAX * clamp01(f.vignette)})`);
-          o.fillStyle = g;
-          o.fillRect(-1, -1, 2, 2);
-          o.restore();
-        }
-        if (l.dim < 1) ctx.filter = cssFilter(null, l.dim, k);
-        ctx.drawImage(off, 0, 0, ow, oh, -w / 2, -h / 2, w, h);
-      }
-    } else {
-      if (this.filters) {
-        const css = cssFilter(f, l.dim, k);
-        if (css !== "none") ctx.filter = css;
-      } else if (l.dim < 1) ctx.globalAlpha *= clamp01(l.dim);
-      this.blit(ctx, l, s, -w / 2, -h / 2, w, h);
-    }
-    ctx.restore();
+    paintLayer(ctx, l, k, () => this.source(l, k), this.filters, () => (this.scratch ??= document.createElement("canvas")));
   }
 
   /** The editing marks over the picture: an outline with corner handles on what is selected, centre lines while dragging. */

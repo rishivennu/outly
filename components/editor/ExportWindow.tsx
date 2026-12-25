@@ -18,10 +18,12 @@ export function ExportWindow(p: ExportUiProps) {
         open={p.open}
         onOpenChange={p.onOpenChange}
         projectId={p.projectId}
+        projectName={p.projectName}
         doc={p.doc}
         maxP={p.maxP}
         planName={p.planName}
         sizes={p.sizes}
+        files={p.files}
         unsaved={p.unsaved}
         onStarted={(e) => {
           setAdded(e);
