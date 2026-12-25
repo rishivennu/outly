@@ -1,6 +1,7 @@
 import { US, type Clip, type ExportP, type ProjectDoc } from "@/lib/editor/doc-core";
 import { AUDIO_KBPS, estimateBytes, type Codec, type Quality } from "@/lib/editor/export-core";
 import { RATE } from "./mix-core";
+import type { Lag, RenderMode } from "./modes-core";
 
 /**
  * R1581: one export made on the device, as the page hands it to the render worker, and the messages between them.
@@ -35,7 +36,12 @@ export type RenderSpec = {
   media: Record<string, MediaRef>;
   /** The file's name in the device's private storage. */
   file: string;
+  /** R1584: how hard the device works (lib/render/modes-core); Balanced when missing. */
+  mode?: RenderMode;
 };
+
+/** R1584: one exact frame to ask the encoder about before offering it. */
+export type CheckItem = { key: string; codec: Codec; width: number; height: number; fps: number; bitrate: number };
 
 /** Text clips drawn on the page (an SVG needs the page), handed over as pictures by clip id. */
 export type TextPics = Record<string, ImageBitmap>;
@@ -46,6 +52,10 @@ export type ToWorker =
   /** R1582: `stills` are ready pictures for image files by media id (the Clipper's caption lines), used instead of fetching them. */
   | { type: "render"; spec: RenderSpec; texts: TextPics; stills?: TextPics }
   | { type: "cancel" }
+  /** R1584: the encoder's own answer for exact frames (a project's shape and frames a second), by key. */
+  | { type: "check"; id: number; items: CheckItem[] }
+  /** R1584: how busy the page is, so the render rests more or less between frames. */
+  | { type: "lag"; level: Lag }
   | { type: "sweep"; keep?: string }
   /** The person is done with a finished file: it leaves private storage now, not a day later. */
   | { type: "remove"; file: string }
@@ -68,13 +78,27 @@ export type Probe = {
 export type FromWorker =
   | { type: "probe"; probe: Probe }
   | { type: "bench"; fps: number | null }
-  | { type: "progress"; stage: Stage; done: number; frames: number }
-  | { type: "done"; file: string; bytes: number; ms: number; frames: number; buffer?: ArrayBuffer }
-  /** `detail` is the raw reason behind a generic message, for the console only (R1582 QA: a split render stopped once with none). */
-  | { type: "error"; message: string; detail?: string }
+  /** `rate` (R1584): frames a second over the last few seconds, once there is enough to tell. */
+  /** `again` (R1584): the encoder stopped part-way and the render started over, a steadier way. */
+  | { type: "progress"; stage: Stage; done: number; frames: number; rate?: number | null; again?: boolean }
+  /** `workMs` (R1584): `ms` without the rests a mode took, so a gentle mode doesn't teach the device it is slow. */
+  | { type: "done"; file: string; bytes: number; ms: number; frames: number; buffer?: ArrayBuffer; workMs?: number }
+  | { type: "check"; id: number; answers: Record<string, { ok: boolean; hw: boolean }> }
+  /**
+   * `detail` is the raw reason behind a generic message, for the console only (R1582 QA: a split render stopped once with none).
+   * `code` (R1584): "encoder" when the encoder refused this exact frame, "unexpected" when it stopped for no known reason.
+   */
+  | { type: "error"; message: string; detail?: string; code?: "encoder" | "unexpected" }
   | { type: "canceled" }
   /** The file's signed link ran out mid-render: the page answers with "link". */
   | { type: "relink"; id: string };
+
+/**
+ * R1584: the browser's own encoder or decoder gave up part-way. It names the error OperationError ("Encoding error.")
+ * or EncodingError; seen once in about 50 exports on a busy desktop, at frame 288 of 300, with nothing wrong in the
+ * project. The worker starts that render over, once, asking for the software encoder. Anything else is not retried.
+ */
+export const encoderTripped = (name: unknown): boolean => name === "OperationError" || name === "EncodingError";
 
 /** The server's frame count: the first frame at or after the end (export-core planExport). */
 export const frameCount = (durationUs: number, fps: number) => Math.ceil((durationUs * fps) / US - 1e-9);

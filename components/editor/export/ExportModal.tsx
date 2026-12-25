@@ -5,16 +5,18 @@ import { Check, Download, Lock, Send, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { api, ApiError } from "@/lib/client/api";
-import { deviceCaps, learnFrom } from "@/lib/client/render/caps";
-import { DeviceProblem, deviceCheck, deviceRenderer, release, serverRenderer, type DeviceProgress, type DeviceResult } from "@/lib/client/render/engine";
+import { deviceCaps, exactCaps, learnFrom } from "@/lib/client/render/caps";
+import { DeviceProblem, deviceCheck, deviceRenderer, release, serverRenderer, settingsKey, type DeviceProgress, type DeviceResult } from "@/lib/client/render/engine";
+import { watchPower } from "@/lib/client/render/power";
 import { uploadVideo } from "@/lib/client/upload";
 import { EXPORT_P, docDurationUs, exportSize, pLabel, type ProjectDoc } from "@/lib/editor/doc-core";
 import { CODECS, CODEC_LABEL, CODEC_NOTE, QUALITIES, QUALITY_LABEL, QUALITY_NOTE, estimateBytes, sourcesSmaller, type Codec, type ExportAllowance, type ExportSettings, type ExportView, type Quality } from "@/lib/editor/export-core";
 import { exportMinutes } from "@/lib/editor/export-minutes";
 import type { ExportP } from "@/lib/editor/doc-core";
 import type { EditorFile } from "@/lib/editor/projects";
-import { runningSlow, type Alt, type Caps } from "@/lib/render/caps-core";
+import { PROFILE_LABEL, bestP, runningSlow, sizeProblem, sizeReason, type Alt, type Caps, type SizeProblem } from "@/lib/render/caps-core";
 import { STAGE_TEXT } from "@/lib/render/job-core";
+import { MODE_LABEL, MODE_NOTE, NO_POWER, RENDER_MODES, modeSeconds, powerNote, powerWarning, remainingSeconds, suggestedMode, type Power, type RenderMode } from "@/lib/render/modes-core";
 import { cn } from "@/lib/utils";
 
 /**
@@ -27,6 +29,12 @@ import { cn } from "@/lib/utils";
  * device (lib/client/render). The device answer is measured here, never on editor open. A device export shows its
  * progress here, can be stopped, uses no export minutes, and ends with the file to download, share or save to the
  * Media Library; nothing is uploaded unless the person asks.
+ *
+ * R1584: on this device, a size the device can't make for this project is shown switched off with why (the
+ * encoder's own answer for the project's exact frame, the device's measured profile, or a render that already
+ * stopped there), never tried and never swapped for a smaller one. "Mode" sets how hard the device works (Battery
+ * saver, Balanced, Maximum performance); the battery is read where the browser shows one and never guessed. The
+ * progress shows the time left once the render's own speed can tell.
  *
  * Mount it with the saved timeline: the server exports what is saved, so save first.
  */
@@ -51,7 +59,7 @@ export type ExportModalProps = {
 };
 
 type Where = "server" | "device";
-type Run = { at: number; p: DeviceProgress; ctrl: AbortController; expected: number | null; s: ExportSettings };
+type Run = { at: number; p: DeviceProgress; ctrl: AbortController; expected: number | null; s: ExportSettings; mode: RenderMode };
 type Save = { state: "idle" } | { state: "saving"; fraction: number } | { state: "saved"; mediaId: string };
 
 const SEG = "min-h-11 rounded-2xl px-3 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed";
@@ -78,9 +86,13 @@ export function devicePercent(p: DeviceProgress): number {
   return Math.min(98, Math.floor((p.done / p.frames) * 98));
 }
 
+/** Why a size is switched off on this device, in a few words under its name. */
+export const SIZE_OFF: Record<SizeProblem, string> = { encoder: "Not supported on this device", profile: "More than this device makes safely", refused: "Didn't finish on this device before" };
+
 export const altLabel = (a: Alt) => (a.kind === "size" ? `Use ${pLabel(a.p)}` : a.kind === "codec" ? `Use ${CODEC_LABEL[a.codec]}` : "Make it on Outlly's servers");
 
 export function ExportModal({ open, onOpenChange, projectId, projectName, doc, maxP, planName, sizes, files, unsaved, onStarted }: ExportModalProps) {
+  const { width: canvasW, height: canvasH, fps: canvasFps } = doc.canvas;
   const [p, setP] = useState<ExportP>(() => (EXPORT_P.filter((x) => x <= Math.min(1080, maxP)).at(-1) ?? 720) as ExportP);
   const [codec, setCodec] = useState<Codec>("h264");
   const [quality, setQuality] = useState<Quality>("standard");
@@ -94,6 +106,8 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<{ r: DeviceResult; s: ExportSettings } | null>(null);
   const [save, setSave] = useState<Save>({ state: "idle" });
+  const [picked, setPicked] = useState<RenderMode | null>(null);
+  const [power, setPower] = useState<Power>(NO_POWER);
   const key = useRef<string | null>(null);
   const runRef = useRef<Run | null>(null);
   runRef.current = run;
@@ -112,13 +126,25 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
       .catch(() => {});
     if (files)
       deviceCaps()
+        .then((c) => {
+          if (live) setCaps(c);
+          // The encoder's answer for this project's own frames; the sizes show as they were until it comes.
+          return exactCaps(c, { width: canvasW, height: canvasH }, canvasFps);
+        })
         .then((c) => live && setCaps(c))
         .catch(() => live && setCaps(null))
         .finally(() => live && setCapsDone(true));
     return () => {
       live = false;
     };
-  }, [open, projectId, files]);
+  }, [open, projectId, files, canvasW, canvasH, canvasFps]);
+
+  // The battery, where the browser shows one, while the window is open or a device export runs.
+  const watching = open || !!run;
+  useEffect(() => {
+    if (!watching || !files) return;
+    return watchPower(setPower);
+  }, [watching, files]);
 
   // Leaving the editor stops a device export and lets its file go (unless it is still being saved).
   useEffect(
@@ -156,6 +182,11 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
   const avail = files ? deviceRenderer.available(capsDone ? caps : null) : null;
   const unavailable = avail && !avail.ok ? (capsDone && !caps ? "This browser can't make videos on the device." : avail.reason) : null;
   const check = caps && avail?.ok ? deviceCheck(caps, doc, settings, bytes) : null;
+  const mode = picked ?? suggestedMode(power);
+  const note = device ? powerNote(power, mode) : null;
+  /** Why this device doesn't make a size for this project (only when making it here). */
+  const sizeOff = (x: ExportP): SizeProblem | null => (device && caps && avail?.ok ? sizeProblem(caps, { p: x, codec, fps: canvasFps, canvas: doc.canvas }) : null);
+  const best = device && caps && avail?.ok ? bestP(caps, { codec, fps: canvasFps, canvas: doc.canvas }) : null;
 
   // A change of choice is a new request; the same choice sent again (a double click, a retry after a network blip) is not.
   useEffect(() => {
@@ -183,18 +214,21 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
     setError(null);
     const ctrl = new AbortController();
     const s = settings;
-    setRun({ at: performance.now(), p: { stage: "preparing", done: 0, frames: 0 }, ctrl, expected: check.seconds, s });
+    const m = mode;
+    setRun({ at: performance.now(), p: { stage: "preparing", done: 0, frames: 0 }, ctrl, expected: modeSeconds(check.seconds, m), s, mode: m });
     let lock: { release(): Promise<void> } | null = null;
     try {
       lock = (await (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock?.request("screen")) ?? null;
     } catch {}
     try {
-      const r = await deviceRenderer.render({ projectName: projectName || "video", doc, settings: s, files, caps }, { signal: ctrl.signal, onProgress: (pr) => setRun((x) => (x && x.ctrl === ctrl ? { ...x, p: pr } : x)) });
-      setCaps(learnFrom(caps, { frames: r.frames, ms: r.ms, width: r.width, height: r.height }));
+      const r = await deviceRenderer.render({ projectName: projectName || "video", doc, settings: s, files, caps, mode: m }, { signal: ctrl.signal, onProgress: (pr) => setRun((x) => (x && x.ctrl === ctrl ? { ...x, p: pr } : x)) });
+      setCaps(learnFrom(caps, { frames: r.frames, ms: r.workMs, width: r.width, height: r.height }, settingsKey(doc, s)));
       setResult({ r, s });
       setSave({ state: "idle" });
     } catch (e) {
       if ((e as Error)?.name !== "AbortError") setError(e instanceof DeviceProblem ? e.message : DEVICE_FAILED);
+      // A frame the device couldn't make is remembered, so it shows switched off instead of being tried again.
+      if (e instanceof DeviceProblem && e.caps) setCaps(e.caps);
     } finally {
       setRun(null);
       void lock?.release().catch(() => {});
@@ -246,11 +280,16 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
     const pct = devicePercent(run.p);
     const elapsed = Math.max(0, tick - run.at);
     const slow = runningSlow(run.expected, elapsed, run.p.frames ? run.p.done / run.p.frames : 0);
+    const left = run.p.stage === "rendering" ? remainingSeconds(run.p, elapsed) : null;
+    const low = powerWarning(power);
     return (
       <Sheet open={open} onOpenChange={onOpenChange} title="Export video" description="Made on this device. Keep this tab open until it is done.">
         <div className="space-y-4" data-testid="device-export-run">
-          <p className="text-[14px] font-semibold">
-            Making {pLabel(run.s.p)} {CODEC_LABEL[run.s.codec]} on this device
+          <p className="text-[14px] font-semibold" data-testid="device-export-title">
+            Making {pLabel(run.s.p)} {CODEC_LABEL[run.s.codec]} on this device · {pct}%
+          </p>
+          <p className="text-[12px] text-muted-foreground" data-testid="device-export-mode-run">
+            {MODE_LABEL[run.mode]} mode
           </p>
           <div>
             <div className="flex justify-between text-[12px] text-muted-foreground" aria-live="polite">
@@ -262,9 +301,19 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
             </div>
             <p className="mt-2 text-[12px] text-muted-foreground">
               {seconds(elapsed / 1000)} so far
-              {run.expected ? `, about ${seconds(run.expected)} in all` : ""}
+              {left !== null ? <span data-testid="device-export-left">, about {seconds(left)} left</span> : run.expected && !run.p.again ? `, about ${seconds(run.expected)} in all` : ""}
             </p>
           </div>
+          {run.p.again && (
+            <p role="status" className="rounded-2xl bg-secondary/50 p-3 text-[13px]" data-testid="device-export-again">
+              This device&apos;s video encoder stopped part-way, so the video is being made again from the start in a steadier way. It takes longer. You don&apos;t need to do anything.
+            </p>
+          )}
+          {low && (
+            <p role="status" className="rounded-2xl bg-secondary/50 p-3 text-[13px]" data-testid="device-export-low">
+              {low}
+            </p>
+          )}
           {slow && (
             <div className="space-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]">
               <p>This is taking much longer than expected. The device may be busy or warm.</p>
@@ -393,6 +442,7 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
           <div role="radiogroup" aria-label="Size" className="mt-2 grid grid-cols-2 gap-2">
             {EXPORT_P.map((x) => {
               const locked = x > maxP;
+              const cant = locked ? null : sizeOff(x);
               const s = exportSize(doc.canvas, x);
               return (
                 <button
@@ -400,11 +450,13 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
                   type="button"
                   role="radio"
                   aria-checked={p === x}
-                  aria-disabled={locked}
-                  aria-describedby={locked ? "ex-locked" : undefined}
-                  disabled={locked || busy}
+                  aria-disabled={locked || !!cant}
+                  aria-describedby={locked ? "ex-locked" : cant ? "ex-device" : undefined}
+                  disabled={locked || busy || (!!cant && p !== x)}
                   onClick={() => setP(x)}
-                  className={cn(SEG, p === x ? on : off, locked && "opacity-60")}
+                  className={cn(SEG, p === x ? on : off, (locked || cant) && "opacity-60")}
+                  data-testid={`export-size-${x}`}
+                  data-device={cant ?? "ok"}
                 >
                   <span className="flex items-center gap-1.5 font-semibold">
                     {pLabel(x)}
@@ -413,10 +465,16 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
                   <span className="block text-[12px] text-muted-foreground">
                     {s.width} x {s.height}
                   </span>
+                  {cant && <span className="block text-[12px] text-muted-foreground">{SIZE_OFF[cant]}</span>}
                 </button>
               );
             })}
           </div>
+          {device && caps && avail?.ok && EXPORT_P.some((x) => x <= maxP && sizeOff(x)) && (
+            <p id="ex-device" className="mt-2 text-[12px] text-muted-foreground" data-testid="export-device-sizes">
+              {best !== null ? `This device makes up to ${pLabel(best)} for this project.` : "This device can't make this project in this codec."} Larger sizes can be made on Outlly&apos;s servers.
+            </p>
+          )}
           {maxP < 2160 && (
             <p id="ex-locked" className="mt-2 text-[12px] text-muted-foreground">
               {planName} exports up to {pLabel(maxP)}. Larger sizes come with a bigger plan.{" "}
@@ -454,10 +512,35 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
           <p className="mt-2 text-[12px] text-muted-foreground">{QUALITY_NOTE[quality]}</p>
         </fieldset>
 
+        {device && (
+          <fieldset data-testid="export-mode">
+            <legend className="text-[14px] font-semibold">Mode</legend>
+            <div role="radiogroup" aria-label="Mode" className="mt-2 grid gap-2 sm:grid-cols-3">
+              {RENDER_MODES.map((m) => (
+                <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setPicked(m)} className={cn(SEG, "font-semibold", mode === m ? on : off)} data-testid={`export-mode-${m}`}>
+                  {MODE_LABEL[m]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[12px] text-muted-foreground">{MODE_NOTE[mode]}</p>
+            {note && (
+              <p role="status" className="mt-2 text-[13px] text-foreground" data-testid="export-power-note">
+                {note}
+              </p>
+            )}
+          </fieldset>
+        )}
+
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]">
+          <dt className="text-muted-foreground">Made</dt>
+          <dd className="text-right font-semibold">{device ? "On this device" : "On Outlly's servers"}</dd>
           <dt className="text-muted-foreground">Frame</dt>
           <dd className="text-right font-semibold">
             {out.width} x {out.height}, {doc.canvas.fps} fps
+          </dd>
+          <dt className="text-muted-foreground">Format</dt>
+          <dd className="text-right font-semibold">
+            MP4, {CODEC_LABEL[codec]}, {QUALITY_LABEL[quality]}
           </dd>
           <dt className="text-muted-foreground">File size</dt>
           <dd className="text-right font-semibold">about {fileSize(bytes)}</dd>
@@ -470,13 +553,26 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
               {allowance && <span className="block text-[12px] font-normal text-muted-foreground">{allowance.left} of {allowance.limit} left this month</span>}
             </dd>
           )}
+          {device && check?.ok && (
+            <>
+              <dt className="text-muted-foreground">This device</dt>
+              <dd className="text-right font-semibold" data-testid="export-device-profile">
+                {PROFILE_LABEL[check.profile]}
+              </dd>
+            </>
+          )}
           {device && check?.ok && check.seconds !== null && (
             <>
               <dt className="text-muted-foreground">Time</dt>
-              <dd className="text-right font-semibold">about {seconds(check.seconds)}</dd>
+              <dd className="text-right font-semibold">about {seconds(modeSeconds(check.seconds, mode) ?? check.seconds)}</dd>
             </>
           )}
         </dl>
+        {device && (
+          <p className="text-[12.5px] text-muted-foreground" data-testid="export-device-note">
+            Powered by your device. Outlly uses this phone, tablet or computer to make the video, so how long it takes depends on the device, its free memory, the video and the size you pick. No graphics card is needed. Keep Outlly open until it is done: closing it or switching away may pause or stop the export.
+          </p>
+        )}
 
         {device && check && !check.ok && (
           <div className="space-y-2 rounded-2xl bg-secondary/50 p-3 text-[13px]" data-testid="device-export-why">

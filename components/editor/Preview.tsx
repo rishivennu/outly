@@ -2,12 +2,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Maximize, Minimize, Pause, Play, Scan, SkipBack, StepBack, StepForward } from "lucide-react";
 import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
-import { IDENTITY, PREVIEW_P, docDurationUs } from "@/lib/editor/doc-core";
+import { IDENTITY, docDurationUs } from "@/lib/editor/doc-core";
 import { keyedAt } from "@/lib/editor/frame-core";
+import { DropMeter, previewShort } from "@/lib/editor/preview-core";
 import { findClip, frameOf, frameUs, setKey, updateClip } from "@/lib/editor/timeline-core";
 import { cn } from "@/lib/utils";
 import { useClockState, usePlayhead } from "./clock";
-import { useDeviceTier } from "./device";
+import { lowerPreview, useDeviceTier, usePreviewQuality } from "./device";
 import { Player, TURN_GAP } from "./player";
 import { useEd } from "./store";
 import { frameWords, ratio, safeAreasFor, shortTime, type SafeArea } from "./view-core";
@@ -69,6 +70,8 @@ function Guides({ area }: { area: SafeArea }) {
 export function Preview({ className }: { className?: string }) {
   const ed = useEd();
   const tier = useDeviceTier();
+  const quality = usePreviewQuality();
+  const [loweredTo, setLoweredTo] = useState<number | null>(null);
   const { playing, rate } = useClockState(ed.clock);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -137,14 +140,36 @@ export function Preview({ className }: { className?: string }) {
   const { width: W, height: H, aspect, fps } = ed.doc.canvas;
   const shown = Math.max(0, Math.min(box.w, (box.h * W) / H));
   const size = { w: Math.floor(shown), h: Math.floor((shown * H) / W) };
+  /** The canvas's short side in pixels, as last set: a step down has to go under it to change anything. */
+  const drawn = useRef(0);
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv || !size.w) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const short = Math.max(120, Math.min(PREVIEW_P[tier ?? "balanced"], Math.round(Math.min(size.w, size.h) * dpr)));
+    const short = Math.max(120, Math.min(previewShort(quality.choice, tier ?? "balanced", quality.lowered), Math.round(Math.min(size.w, size.h) * dpr)));
+    drawn.current = short;
     const k = short / Math.min(W, H);
     player.attach(cv, Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)), size.w);
-  }, [player, tier, size.w, size.h, W, H]);
+  }, [player, tier, quality.choice, quality.lowered, size.w, size.h, W, H]);
+
+  // R1584: on Auto, playback that keeps missing frames steps the preview down a size (never the export).
+  const live = useRef({ tier, fps });
+  live.current = { tier, fps };
+  useEffect(() => {
+    const meter = new DropMeter();
+    player.onFrame = (cost, gap) => {
+      const t = live.current.tier ?? "balanced";
+      if (meter.push(cost, gap, live.current.fps, performance.now()) && lowerPreview(t, drawn.current)) setLoweredTo(Date.now());
+    };
+    return () => {
+      player.onFrame = null;
+    };
+  }, [player]);
+  useEffect(() => {
+    if (loweredTo === null) return;
+    const t = setTimeout(() => setLoweredTo(null), 5000);
+    return () => clearTimeout(t);
+  }, [loweredTo]);
 
   const areas = safeAreasFor(aspect);
   const area = areas.find((a) => a.id === guide) ?? null;
@@ -299,6 +324,11 @@ export function Preview({ className }: { className?: string }) {
         <div className="relative overflow-hidden rounded-lg shadow-sm" style={{ width: size.w || undefined, height: size.h || undefined, aspectRatio: size.w ? undefined : ratio(aspect), background: ed.doc.canvas.background }}>
           <canvas ref={canvasRef} data-testid="editor-canvas" role="img" aria-label="The picture at the playhead. Click a clip to select it, drag to move it, drag the round knob to turn it." className="block h-full w-full touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} />
           {area && <Guides area={area} />}
+          {loweredTo !== null && (
+            <span role="status" data-testid="editor-preview-lowered" className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white">
+              Preview lowered to {previewShort(quality.choice, tier ?? "balanced", quality.lowered)}p to keep playback smooth
+            </span>
+          )}
           {empty && (
             <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[13px] text-white/70">Nothing on the timeline yet. Add a video or photo from Media.</p>
           )}

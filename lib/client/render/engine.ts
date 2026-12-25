@@ -6,11 +6,13 @@ import { exportFilename, type ExportAllowance, type ExportSettings, type ExportV
 import type { EditorFile } from "@/lib/editor/projects";
 import { layoutText, textSvg } from "@/lib/editor/text-core";
 import { mediaPreviewBase } from "@/lib/media/preview-core";
-import { checkDevice, usesFilters, type Caps, type DeviceCheck } from "@/lib/render/caps-core";
+import { checkDevice, jobKey, usesFilters, type Caps, type DeviceCheck } from "@/lib/render/caps-core";
 import { AUDIO_BPS, frameCount, renderFileName, textScale, usedMedia, videoBitrate, type MediaRef, type RenderSpec, type Stage, type TextPics } from "@/lib/render/job-core";
 import { soundParts } from "@/lib/render/mix-core";
-import { nativeBridge } from "./caps";
+import type { RenderMode } from "@/lib/render/modes-core";
+import { failedAt, nativeBridge } from "./caps";
 import { listen, send } from "./bridge";
+import { watchLag } from "./lag";
 
 /**
  * R1581: the ways an export is made, behind one shape. `device` renders in this browser (render.worker.ts);
@@ -27,7 +29,8 @@ export interface Renderer<Job, Result> {
   render(job: Job, o?: { onProgress?: (p: DeviceProgress) => void; signal?: AbortSignal }): Promise<Result>;
 }
 
-export type DeviceProgress = { stage: Stage; done: number; frames: number };
+/** `rate` (R1584): frames a second over the last few seconds, once the render can tell. */
+export type DeviceProgress = { stage: Stage; done: number; frames: number; rate?: number | null; again?: boolean };
 
 export type DeviceJob = {
   projectName: string;
@@ -44,6 +47,8 @@ export type DeviceJob = {
   stills?: TextPics;
   /** The finished file's name (the editor's export name when missing). */
   fileName?: string;
+  /** R1584: how hard the device works (Battery saver, Balanced, Maximum performance); Balanced when missing. */
+  mode?: RenderMode;
 };
 
 export type DeviceResult = {
@@ -52,6 +57,8 @@ export type DeviceResult = {
   url: string;
   bytes: number;
   ms: number;
+  /** R1584: `ms` without the rests the mode took: the device's own speed, for the next estimate. */
+  workMs: number;
   frames: number;
   width: number;
   height: number;
@@ -62,8 +69,16 @@ export type DeviceResult = {
   stored: string | null;
 };
 
-/** A reason in plain words, meant for the person. */
-export class DeviceProblem extends Error {}
+/**
+ * A reason in plain words, meant for the person. R1584: when the render stopped at the encoder or for no known
+ * reason, `caps` is the device's answer with that noted (kept on the device), so the same frame isn't offered again.
+ */
+export class DeviceProblem extends Error {
+  caps?: Caps;
+}
+
+/** The exact frame an export makes, as the device's answer keys it. */
+export const settingsKey = (doc: ProjectDoc, s: ExportSettings) => jobKey({ p: s.p, codec: s.codec, fps: doc.canvas.fps, canvas: doc.canvas });
 
 const DIR = "outlly-renders";
 
@@ -185,11 +200,14 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
       audio: caps.audio.aac,
       media,
       file: renderFileName(job.projectName, settings.p, Date.now()),
+      mode: job.mode,
     };
     const name = job.fileName ?? exportFilename(job.projectName, settings.p);
     const fresh = (id: string) => (job.refs?.[id] && job.relink ? job.relink(id) : linkFor(files, id));
     return new Promise<DeviceResult>((resolve, reject) => {
       const stop = () => send({ type: "cancel" });
+      // The page tells the worker how busy it is, so the render gives way when the screen starts to stutter.
+      const calm = watchLag((level) => send({ type: "lag", level }));
       const off = listen((m) => {
         if (m.type === "progress") onProgress?.(m);
         else if (m.type === "relink")
@@ -198,15 +216,18 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
             .then((url) => send({ type: "link", id: m.id, url }));
         else if (m.type === "done" || m.type === "error" || m.type === "canceled") {
           off();
+          calm();
           signal?.removeEventListener("abort", stop);
           if (m.type === "error") {
             if (m.detail) console.warn("[render] device render stopped:", m.detail);
-            reject(new DeviceProblem(m.message));
+            const problem = new DeviceProblem(m.message);
+            if (m.code) problem.caps = failedAt(caps, settingsKey(doc, settings), m.code);
+            reject(problem);
           }
           else if (m.type === "canceled") reject(new DOMException("Stopped", "AbortError"));
           else
             finished(name, m.file, m.buffer).then(
-              (file) => resolve({ file, url: URL.createObjectURL(file), bytes: m.bytes, ms: m.ms, frames: m.frames, width: size.width, height: size.height, fps, durationUs, sound: spec.audio, stored: m.buffer ? null : m.file }),
+              (file) => resolve({ file, url: URL.createObjectURL(file), bytes: m.bytes, ms: m.ms, workMs: m.workMs ?? m.ms, frames: m.frames, width: size.width, height: size.height, fps, durationUs, sound: spec.audio, stored: m.buffer ? null : m.file }),
               () => reject(new DeviceProblem("The video was made but couldn't be read back from this device's storage. Try again.")),
             );
         }
@@ -214,6 +235,7 @@ export const deviceRenderer: Renderer<DeviceJob, DeviceResult> = {
       signal?.addEventListener("abort", stop, { once: true });
       if (!send({ type: "render", spec, texts, stills }, [...Object.values(texts), ...Object.values(stills)])) {
         off();
+        calm();
         for (const b of Object.values(stills)) b.close();
         reject(new DeviceProblem("This browser can't make videos on the device."));
       }

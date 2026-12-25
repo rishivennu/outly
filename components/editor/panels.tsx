@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Textarea } from "@/components/ui/field";
-import { ASPECTS, ASPECT_INFO, DEFAULT_TEXT, FONTS, FPS, MIN_CLIP_US, PREVIEW_P, TEXT_ANIMS, TEXT_MAX, TIER_LABEL, TRANSITIONS, TRANSITION_LABEL, US, exportSize, pLabel, type Adjust, type Aspect, type Clip, type FontName, type Fps, type TextAnim, type TextStyle, type TransitionKind } from "@/lib/editor/doc-core";
+import { ASPECTS, ASPECT_INFO, DEFAULT_TEXT, FONTS, FPS, MIN_CLIP_US, TEXT_ANIMS, TEXT_MAX, TIER_LABEL, TRANSITIONS, TRANSITION_LABEL, US, exportSize, pLabel, type Adjust, type Aspect, type Clip, type FontName, type Fps, type TextAnim, type TextStyle, type TransitionKind } from "@/lib/editor/doc-core";
 import { fontFile, fontWeights } from "@/lib/editor/text-core";
 import { setCanvas, setTransition, transitionRoom, updateClip, type ClipPatch } from "@/lib/editor/timeline-core";
 import { cn } from "@/lib/utils";
 import { Color, Mini, Pick, Section, Seg, Slider, Toggle } from "./controls";
-import { useDeviceTier } from "./device";
+import { previewChoices, previewLabel, previewShort, type PreviewChoice } from "@/lib/editor/preview-core";
+import { pickPreview, useDeviceTier, usePreviewQuality } from "./device";
 import { useEd, type Ed } from "./store";
 import { secs } from "./view-core";
 
@@ -253,6 +254,7 @@ export function TextPanel({ clip, only }: { clip: Clip; only?: TextOnly }) {
 export function CanvasPanel({ maxP, planName }: { maxP: number; planName: string }) {
   const ed = useEd();
   const tier = useDeviceTier();
+  const quality = usePreviewQuality();
   const canvas = ed.doc.canvas;
   const out = exportSize(canvas, maxP);
   return (
@@ -271,9 +273,15 @@ export function CanvasPanel({ maxP, planName }: { maxP: number; planName: string
           {planName} exports up to {pLabel(maxP)}: {out.width} x {out.height} for this shape.
         </p>
         {tier && (
-          <p className="text-[12.5px] text-muted-foreground">
-            Preview on this device: {TIER_LABEL[tier]} ({PREVIEW_P[tier]}p). The export is not affected.
-          </p>
+          <>
+            <Seg label="Preview quality" value={quality.choice} wrap testid="editor-preview-quality" options={previewChoices(tier).map((c: PreviewChoice) => ({ value: c, label: previewLabel(c) }))} onChange={pickPreview} />
+            <p className="text-[12.5px] text-muted-foreground" data-testid="editor-preview-note">
+              {quality.choice === "auto"
+                ? `Auto draws the preview at up to ${previewShort("auto", tier, quality.lowered)}p on this device (${TIER_LABEL[tier]}).${quality.lowered > 0 ? " It was lowered to keep playback smooth." : " It steps down when playback misses frames."}`
+                : `The preview is drawn at up to ${previewShort(quality.choice, tier, 0)}p.`}{" "}
+              The export is not affected.
+            </p>
+          </>
         )}
       </Section>
     </>

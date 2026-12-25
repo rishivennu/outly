@@ -12,7 +12,7 @@ import { filterOf } from "@/lib/editor/frame-core";
  * asks, and only when there is no fresh answer).
  */
 
-export const CAPS_VERSION = 1;
+export const CAPS_VERSION = 2;
 export const CAPS_TTL_MS = 14 * 24 * 3600_000;
 /** The measured run: frames drawn and encoded at 1280 x 720, stopped at whichever comes first. */
 export const BENCH_FRAMES = 60;
@@ -58,8 +58,19 @@ export type Caps = {
   /** Decoders for what phones and cameras record. */
   decode: { h264: boolean; h265: boolean; vp9: boolean; av1: boolean };
   audio: { aac: boolean; opus: boolean };
-  /** Frames a second drawn and encoded at 720p: measured once, then learnt from real renders. */
-  bench: { fps: number; from: "bench" | "render" } | null;
+  /** Frames a second drawn and encoded at 720p, measured once. The profile is read from this and nothing else. */
+  bench: { fps: number; from: "bench" } | null;
+  /**
+   * R1584: frames a second real renders made, as 720p. Used for the time estimate only: a real render also reads
+   * the footage, so it is always slower than the benchmark and the two are never mixed.
+   */
+  speed?: number;
+  /** R1584: the encoder's answer for a project's own frame and frames a second, by `exactKey`. */
+  exact?: Record<string, Enc>;
+  /** R1584: exact frames a real render stopped at (when, ms since 1970): not tried again while this answer is kept. */
+  refused?: Record<string, number>;
+  /** R1584: renders that stopped without a reason, counted by exact frame; FAILS_TO_REFUSE of them refuse it. */
+  fails?: Record<string, number>;
 };
 
 export type Profile = "essential" | "balanced" | "performance";
@@ -130,6 +141,59 @@ export function deviceMaxP(c: Caps, codec: VCodec): ExportP | null {
   return best;
 }
 
+/** One exact export: the codec, the frame as it is made, and the frames a second. */
+export const exactKey = (codec: VCodec, size: { width: number; height: number }, fps: number) => `${codec}:${size.width}x${size.height}@${fps}`;
+export const jobKey = (j: Pick<DeviceJob, "p" | "codec" | "fps" | "canvas">) => exactKey(j.codec, exportSize(j.canvas, j.p), j.fps);
+
+/**
+ * R1584: why this device doesn't make this size for this project, or null when it does. "encoder": the device's
+ * encoder said no (to the size in general, or to this exact frame). "profile": larger than its measured profile
+ * allows. "refused": a real render already stopped at it.
+ */
+export type SizeProblem = "encoder" | "profile" | "refused";
+export function sizeProblem(c: Caps, j: Pick<DeviceJob, "p" | "codec" | "fps" | "canvas">): SizeProblem | null {
+  const key = jobKey(j);
+  if (c.refused?.[key]) return "refused";
+  if (!c.encode[j.codec]?.[j.p]?.ok || c.exact?.[key]?.ok === false) return "encoder";
+  const max = deviceMaxP(c, j.codec);
+  if (max === null || j.p > max) return "profile";
+  return null;
+}
+
+/** The largest size this device makes for this project and codec, or null. */
+export function bestP(c: Caps, j: Pick<DeviceJob, "codec" | "fps" | "canvas">): ExportP | null {
+  let best: ExportP | null = null;
+  for (const p of EXPORT_P) if (sizeProblem(c, { ...j, p }) === null) best = p;
+  return best;
+}
+
+/** The size problem in plain words, with the size that does work when there is one. */
+export function sizeReason(problem: SizeProblem, p: ExportP, best: ExportP | null): string {
+  const can = best === null ? "" : problem === "profile" ? ` ${pLabel(best)} works here.` : ` You can export at ${pLabel(best)}.`;
+  if (problem === "encoder") return `${pLabel(p)} export is not supported by this device's current rendering engine.${can}`;
+  if (problem === "refused") return `${pLabel(p)} didn't finish on this device before, so it isn't tried here again.${can}`;
+  return `${pLabel(p)} is more than this device makes safely.${can}`;
+}
+
+/** A render that stopped without a reason this many times at one exact frame is not tried again. */
+export const FAILS_TO_REFUSE = 2;
+
+/** A device render stopped: at once for an encoder that refused the frame, after FAILS_TO_REFUSE for no known reason. */
+export function noteFailure(c: Caps, key: string, kind: "encoder" | "unexpected", now: number): Caps {
+  if (kind === "encoder") return { ...c, refused: { ...c.refused, [key]: now } };
+  const n = (c.fails?.[key] ?? 0) + 1;
+  const fails = { ...c.fails, [key]: n };
+  return n >= FAILS_TO_REFUSE ? { ...c, fails, refused: { ...c.refused, [key]: now } } : { ...c, fails };
+}
+
+/** A device render finished: earlier stops at that frame are forgotten. */
+export function noteSuccess(c: Caps, key: string): Caps {
+  if (!c.fails?.[key]) return c;
+  const fails = { ...c.fails };
+  delete fails[key];
+  return { ...c, fails };
+}
+
 /** Colour changes (brightness, contrast, blur, warmth, vignette) on any clip that shows. */
 export function usesFilters(doc: ProjectDoc): boolean {
   return doc.tracks.some((t) => !t.hidden && t.clips.some((c) => filterOf(c.adjust) !== null));
@@ -169,19 +233,25 @@ export function checkDevice(c: Caps, j: DeviceJob): DeviceCheck {
     const other = VCODECS.find((k) => k !== j.codec && deviceMaxP(c, k) !== null);
     return { ok: false, reason: `This browser can't make ${j.codec === "h265" ? "H.265" : "H.264"} video.`, alts: other ? [{ kind: "codec", codec: other }, server] : [server] };
   }
-  if (j.p > max) return { ok: false, reason: `${pLabel(j.p)} is more than this device makes safely. ${pLabel(max)} works here.`, alts: [{ kind: "size", p: max }, server] };
+  const problem = sizeProblem(c, j);
+  if (problem) {
+    const best = bestP(c, j);
+    const other = best === null ? VCODECS.find((k) => k !== j.codec && bestP(c, { ...j, codec: k }) !== null) : undefined;
+    const alts: Alt[] = best !== null ? [{ kind: "size", p: best }, server] : other ? [{ kind: "codec", codec: other }, server] : [server];
+    return { ok: false, reason: sizeReason(problem, j.p, best), alts };
+  }
   if (j.sound && !c.audio.aac) return { ok: false, reason: "This browser can't make AAC sound, the kind every app plays.", alts: [server] };
   if (j.filters && !c.canvasFilter) return { ok: false, reason: "This browser can't draw the colour changes in this project.", alts: [server] };
   if (c.storageFree !== null && c.storageFree < j.bytes * 1.5 + STORAGE_SPARE) {
-    const smaller = EXPORT_P.filter((p) => p < j.p && c.encode[j.codec]?.[p]?.ok).at(-1);
+    const smaller = EXPORT_P.filter((p) => p < j.p && sizeProblem(c, { ...j, p }) === null).at(-1);
     return { ok: false, reason: "There isn't enough free space on this device for a file this size.", alts: smaller ? [{ kind: "size", p: smaller }, server] : [server] };
   }
-  return { ok: true, profile, hw: Boolean(c.encode[j.codec]?.[j.p]?.hw), seconds: estimateSeconds(c, j) };
+  return { ok: true, profile, hw: Boolean((c.exact?.[jobKey(j)] ?? c.encode[j.codec]?.[j.p])?.hw), seconds: estimateSeconds(c, j) };
 }
 
 /** About how long the device takes, from what it measured; null before anything was measured. */
 export function estimateSeconds(c: Caps, j: Pick<DeviceJob, "p" | "fps" | "durationUs" | "canvas">): number | null {
-  const fps = c.bench?.fps;
+  const fps = c.speed ?? c.bench?.fps;
   if (!fps || fps <= 0) return null;
   const s = exportSize(j.canvas, j.p);
   const rate = fps / Math.max(1, (s.width * s.height) / (BENCH_W * BENCH_H));
@@ -189,12 +259,15 @@ export function estimateSeconds(c: Caps, j: Pick<DeviceJob, "p" | "fps" | "durat
   return Math.max(1, Math.ceil(frames / rate + 2));
 }
 
-/** A real render teaches the device's speed: half the old measure, half the new, both at 720p. */
+/**
+ * A real render teaches the device's speed for the next estimate: half what earlier renders made, half the new one,
+ * both as 720p. The benchmark, and so the profile and the sizes offered, is left as measured.
+ */
 export function learn(c: Caps, run: { frames: number; ms: number; width: number; height: number }): Caps {
   if (!(run.frames > 0) || !(run.ms > 0)) return c;
   const seen = (run.frames / (run.ms / 1000)) * Math.max(1, (run.width * run.height) / (BENCH_W * BENCH_H));
-  const fps = c.bench ? (c.bench.fps + seen) / 2 : seen;
-  return { ...c, bench: { fps: Math.round(fps * 10) / 10, from: "render" } };
+  const speed = c.speed ? (c.speed + seen) / 2 : seen;
+  return { ...c, speed: Math.round(speed * 10) / 10 };
 }
 
 /** A kept answer still holds: same layout, same build, same browser, not too old. */

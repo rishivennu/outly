@@ -21,8 +21,9 @@ import {
 import { EXPORT_P, US } from "@/lib/editor/doc-core";
 import { VCODECS, BENCH_FRAMES, BENCH_H, BENCH_MAX_MS, BENCH_W } from "@/lib/render/caps-core";
 import { frameAt, type Layer } from "@/lib/editor/frame-core";
-import { AUDIO_BPS, KEEP_MS, MB_CODEC, frameUs, packetCounts, videoBitrate, type FromWorker, type Probe, type RenderSpec, type TextPics, type ToWorker } from "@/lib/render/job-core";
+import { AUDIO_BPS, KEEP_MS, MB_CODEC, encoderTripped, frameUs, packetCounts, videoBitrate, type CheckItem, type FromWorker, type Probe, type RenderSpec, type TextPics, type ToWorker } from "@/lib/render/job-core";
 import { Biquad, CHANNELS, ENHANCE_HIGHPASS_HZ, Floor, Gate, Limiter, Loudness, RATE, Resampler, Stretch, addPart, levelGain, sampleAt, silence, soundParts, sourceSpan, toStereo, type Part, type Planes } from "@/lib/render/mix-core";
+import { DEFAULT_MODE, Pacer, Rate, fullSpeedMs, type Lag } from "@/lib/render/modes-core";
 import { hasFilter, imagePixels, paintFrame, type Pixels } from "./compose";
 
 /**
@@ -38,6 +39,8 @@ const post = (m: FromWorker, transfer?: Transferable[]) => scope.postMessage(m, 
 
 /** A problem with words for the person. Anything else is reported in general terms. */
 class Problem extends Error {}
+/** R1584: the encoder refused this exact frame; the page remembers it and doesn't offer it again. */
+class EncoderProblem extends Problem {}
 class Canceled extends Error {}
 
 const DIR = "outlly-renders";
@@ -119,6 +122,17 @@ async function probe(): Promise<Probe> {
     audio.opus = await yes(canEncodeAudio("opus", { numberOfChannels: CHANNELS, sampleRate: RATE, bitrate: 128_000 }));
   }
   return { webcodecs, offscreen, canvasFilter: offscreen && filterWorks(), opfs: opfsOk(), encode, decode, audio };
+}
+
+/** R1584: the encoder's own answer for exact frames (a project's shape and frames a second), by key. */
+async function check(items: CheckItem[]): Promise<Record<string, { ok: boolean; hw: boolean }>> {
+  const out: Record<string, { ok: boolean; hw: boolean }> = {};
+  for (const it of items) {
+    const can = (o: object) => canEncodeVideo(MB_CODEC[it.codec], { width: it.width, height: it.height, bitrate: it.bitrate, frameRate: it.fps, ...o }).catch(() => false);
+    const ok = typeof VideoEncoder !== "undefined" && (await can({}));
+    out[it.key] = { ok, hw: ok ? await can({ hardwareAcceleration: "prefer-hardware" }) : false };
+  }
+  return out;
 }
 
 /** Frames a second drawn and encoded at 720p, over at most BENCH_FRAMES frames or BENCH_MAX_MS. */
@@ -410,6 +424,9 @@ class Mixer {
 
 let canceled = false;
 let busy = false;
+/** R1584: how busy the page says it is; the render rests between frames by it and by its mode. */
+let lag: Lag = 0;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** The render in progress: its output, and its file in private storage while it is open. */
 let current: { output: Output; handle: SyncHandle | null } | null = null;
 
@@ -423,35 +440,68 @@ async function loadImage(url: string): Promise<ImageBitmap | null> {
   }
 }
 
-/** One render; the files it opened are let go however it ends. */
-async function render(spec: RenderSpec, texts: TextPics, stills: TextPics) {
+/** Lets go of a render that stopped: its output, its open file, and what it had written. */
+async function letGo(name: string) {
+  const c = current;
+  current = null;
+  await c?.output.cancel().catch(() => {});
+  try {
+    c?.handle?.close();
+  } catch {}
+  await drop(name);
+}
+
+/** One go at a render; the files it opened are let go however it ends. */
+async function attempt(spec: RenderSpec, texts: TextPics, stills: TextPics, began: number, again: boolean) {
   const inputs: Input[] = [];
   try {
-    await make(spec, texts, inputs, stills);
+    await make(spec, texts, inputs, stills, began, again);
   } finally {
     for (const input of inputs)
       try {
         input.dispose();
       } catch {}
+  }
+}
+
+/**
+ * One render. When the browser's encoder gives up part-way (encoderTripped), it starts over once with the software
+ * encoder: slower, and it doesn't depend on the graphics chip that just stopped. A second stop is the error.
+ */
+async function render(spec: RenderSpec, texts: TextPics, stills: TextPics) {
+  // The time the person waited: a second go counts the first one too.
+  const began = performance.now();
+  try {
+    try {
+      await attempt(spec, texts, stills, began, false);
+    } catch (err) {
+      if (canceled || !encoderTripped((err as Error)?.name)) throw err;
+      console.warn("device render: the encoder stopped, starting again with the software encoder", err);
+      await letGo(spec.file);
+      await attempt(spec, texts, stills, began, true);
+    }
+  } finally {
     for (const b of Object.values(texts)) b.close();
     for (const b of Object.values(stills)) b.close();
   }
 }
 
-async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: TextPics) {
+type Accel = "prefer-hardware" | "prefer-software" | null;
+
+async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: TextPics, began: number, again: boolean) {
   const t0 = performance.now();
   const { doc, width: W, height: H, fps, frames } = spec;
   const k = W / doc.canvas.width;
-  post({ type: "progress", stage: "preparing", done: 0, frames });
+  post({ type: "progress", stage: "preparing", done: 0, frames, again });
   await sweep(spec.file);
 
   // The encoder is asked again for this exact size: what it said for the usual sizes is not a promise.
   const mb = MB_CODEC[spec.codec];
-  let hw = spec.hw;
-  const encOk = (h: boolean) => canEncodeVideo(mb, { width: W, height: H, bitrate: spec.videoBps, frameRate: fps, ...(h ? { hardwareAcceleration: "prefer-hardware" as const } : {}) }).catch(() => false);
-  if (!(await encOk(hw))) {
-    hw = false;
-    if (!(await encOk(false))) throw new Problem("This device's video encoder doesn't take this size. Pick a smaller size, or make it on Outlly's servers.");
+  let accel: Accel = again ? "prefer-software" : spec.hw ? "prefer-hardware" : null;
+  const encOk = (a: Accel) => canEncodeVideo(mb, { width: W, height: H, bitrate: spec.videoBps, frameRate: fps, ...(a ? { hardwareAcceleration: a } : {}) }).catch(() => false);
+  if (!(await encOk(accel))) {
+    accel = null;
+    if (!(await encOk(null))) throw new EncoderProblem("This device's video encoder doesn't take this size. Pick a smaller size, or make it on Outlly's servers.");
   }
 
   const pictures = new Map<string, InputVideoTrack>();
@@ -518,7 +568,17 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: 
   const ctx = cv.getContext("2d", { alpha: false });
   if (!ctx) throw new Problem("This browser couldn't draw the video. Make it on Outlly's servers instead.");
   const filters = filterWorks();
-  const video = new CanvasSource(cv, { codec: mb, bitrate: spec.videoBps, keyFrameInterval: 2, latencyMode: "quality", ...(hw ? { hardwareAcceleration: "prefer-hardware" as const } : {}) });
+  const mode = spec.mode ?? DEFAULT_MODE;
+  // The pacer hears every frame the encoder finishes: that, not the frames going in, is the device's real speed.
+  const pacer = new Pacer(mode);
+  const video = new CanvasSource(cv, {
+    codec: mb,
+    bitrate: spec.videoBps,
+    keyFrameInterval: 2,
+    latencyMode: "quality",
+    ...(accel ? { hardwareAcceleration: accel } : {}),
+    onEncodedPacket: () => pacer.out(performance.now()),
+  });
   output.addVideoTrack(video, { frameRate: fps, maximumPacketCount: counts.video });
   if (!spec.audio && sounds.size && soundParts(doc, (id) => sounds.has(id)).length) throw new Problem("This browser can't make AAC sound, the kind every app plays. Make the export on Outlly's servers instead.");
   const sound = spec.audio ? new AudioSampleSource({ codec: "aac", bitrate: spec.audioBps }) : null;
@@ -536,9 +596,13 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: 
   for (const [id, b] of images) imagePix.set(id, imagePixels(b, b.width, b.height));
 
   let lastPost = 0;
+  const rate = new Rate();
+  /** The frames that took a rest: the rests, those frames' whole slots, and how many. */
+  const rested = { ms: 0, slotMs: 0, frames: 0 };
   try {
     for (let i = 0; i < frames; i++) {
       if (canceled) throw new Canceled();
+      const f0 = performance.now();
       const t = frameUs(i, fps);
       const layers = frameAt(doc, t, lookup);
       const frameOf = new Map<string, Pixels | null>();
@@ -577,7 +641,16 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: 
       const now = performance.now();
       if (now - lastPost > 250 || i === frames - 1) {
         lastPost = now;
-        post({ type: "progress", stage: "rendering", done: i + 1, frames });
+        post({ type: "progress", stage: "rendering", done: i + 1, frames, rate: rate.push(now, i + 1), again });
+      }
+      // The rest this mode takes after the frame (none at full speed), cut short by nothing: it is at most 300 ms.
+      const rest = i === frames - 1 ? 0 : pacer.after(now - f0, lag, now);
+      if (rest > 0) {
+        await sleep(rest);
+        const end = performance.now();
+        rested.ms += end - now;
+        rested.slotMs += end - f0;
+        rested.frames++;
       }
     }
     if (mixer) await mixer.to(total);
@@ -586,22 +659,25 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: 
     for (const ch of channels.values()) ch.close();
     channels.clear();
   }
-  post({ type: "progress", stage: "finishing", done: frames, frames });
+  post({ type: "progress", stage: "finishing", done: frames, frames, again });
   video.close();
   sound?.close();
   await output.finalize();
   for (const b of images.values()) b.close();
   const ms = Math.round(performance.now() - t0);
+  const workMs = fullSpeedMs(ms, rested, pacer.full);
+  // `whole` is what "Made in" shows; `workMs` is this go alone, which is what the device's speed is learned from.
+  const whole = Math.round(performance.now() - began);
   if (handle) {
     handle.flush();
     const bytes = handle.getSize();
     handle.close();
     current = null;
-    post({ type: "done", file: spec.file, bytes, ms, frames });
+    post({ type: "done", file: spec.file, bytes, ms: whole, frames, workMs });
   } else {
     const buffer = (target as BufferTarget).buffer!;
     current = null;
-    post({ type: "done", file: spec.file, bytes: buffer.byteLength, ms, frames, buffer }, [buffer]);
+    post({ type: "done", file: spec.file, bytes: buffer.byteLength, ms: whole, frames, buffer, workMs }, [buffer]);
   }
 }
 
@@ -618,6 +694,8 @@ scope.addEventListener("message", (e) => {
   else if (m.type === "bench") void bench().then((fps) => post({ type: "bench", fps }));
   else if (m.type === "sweep") void sweep(m.keep);
   else if (m.type === "remove") void drop(m.file);
+  else if (m.type === "check") void check(m.items).then((answers) => post({ type: "check", id: m.id, answers }));
+  else if (m.type === "lag") lag = m.level;
   else if (m.type === "cancel") canceled = true;
   else if (m.type === "link") {
     links.set(m.id, m.url);
@@ -628,22 +706,17 @@ scope.addEventListener("message", (e) => {
     if (busy) return post({ type: "error", message: "A video is already being made here. Wait for it to finish." });
     busy = true;
     canceled = false;
+    lag = 0;
     const name = m.spec.file;
     render(m.spec, m.texts, m.stills ?? {})
       .catch(async (err: unknown) => {
-        const c = current;
-        current = null;
-        await c?.output.cancel().catch(() => {});
-        try {
-          c?.handle?.close();
-        } catch {}
-        await drop(name);
+        await letGo(name);
         if (err instanceof Canceled || canceled) post({ type: "canceled" });
-        else if (err instanceof Problem) post({ type: "error", message: err.message });
+        else if (err instanceof Problem) post({ type: "error", message: err.message, ...(err instanceof EncoderProblem ? { code: "encoder" as const } : {}) });
         else {
           console.error("device render", err);
           const detail = `${(err as Error)?.name ?? "Error"}: ${(err as Error)?.message ?? String(err)}`.slice(0, 300);
-          post({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers.", detail });
+          post({ type: "error", message: "The video couldn't be made on this device. Try again, or make it on Outlly's servers.", detail, code: "unexpected" });
         }
       })
       .finally(() => {

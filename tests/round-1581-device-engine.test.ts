@@ -138,10 +138,13 @@ describe("R1581 caps-core: can this device make this export", () => {
     expect(caps.estimateSeconds(device({ bench: null }), { p: 720, fps: 30, durationUs: US, canvas: { width: 1080, height: 1920 } })).toBeNull();
   });
   test("a real render teaches the speed, scaled to 720p", () => {
+    // R1584: kept beside the benchmark, which stays as measured (the profile is read from it).
     const c = caps.learn(device({ bench: { fps: 100, from: "bench" } }), { frames: 300, ms: 10_000, width: 1280, height: 720 });
-    expect(c.bench).toEqual({ fps: 65, from: "render" });
-    expect(caps.learn(device({ bench: null }), { frames: 60, ms: 1000, width: 1920, height: 1080 }).bench?.fps).toBe(135);
-    expect(caps.learn(device(), { frames: 0, ms: 0, width: 1, height: 1 }).bench?.from).toBe("bench");
+    expect(c.bench).toEqual({ fps: 100, from: "bench" });
+    expect(c.speed).toBe(30);
+    expect(caps.learn(c, { frames: 300, ms: 5000, width: 1280, height: 720 }).speed).toBe(45);
+    expect(caps.learn(device({ bench: null }), { frames: 60, ms: 1000, width: 1920, height: 1080 }).speed).toBe(135);
+    expect(caps.learn(device(), { frames: 0, ms: 0, width: 1, height: 1 }).speed).toBeUndefined();
   });
   test("a kept answer holds for the same build and browser, for two weeks", () => {
     const c = device();

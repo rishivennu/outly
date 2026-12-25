@@ -10,13 +10,14 @@ import { PopMenu } from "@/components/shared/PopMenu";
 import { useToast } from "@/components/shared/Toast";
 import { useUndoDelete } from "@/components/shared/useUndoDelete";
 import { api } from "@/lib/client/api";
-import { ASPECTS, ASPECT_INFO, NAME_MAX, PREVIEW_P, TIER_LABEL, pLabel, type Aspect } from "@/lib/editor/doc-core";
+import { ASPECTS, ASPECT_INFO, NAME_MAX, TIER_LABEL, pLabel, type Aspect } from "@/lib/editor/doc-core";
+import { previewShort } from "@/lib/editor/preview-core";
 import type { ProjectView, Sort } from "@/lib/editor/projects";
 import type { LibraryFile } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 import { FilePicker } from "./FilePicker";
 import { TemplatesShelf } from "./TemplatesShelf";
-import { useDeviceTier, useNow } from "./device";
+import { useDeviceTier, useNow, usePreviewQuality } from "./device";
 import { SORT_LABEL, cardLine, newKey, ratio, shapeBox } from "./view-core";
 
 type List = { projects: ProjectView[]; nextCursor: string | null; total: number };
@@ -33,6 +34,7 @@ export function EditorDashboard({ initial, header, maxP, planName }: { initial: 
   const toast = useToast();
   const later = useUndoDelete();
   const tier = useDeviceTier();
+  const quality = usePreviewQuality();
   const now = useNow();
   const [list, setList] = useState<List>(initial);
   const [tab, setTab] = useState<Tab>("projects");
@@ -166,7 +168,7 @@ export function EditorDashboard({ initial, header, maxP, planName }: { initial: 
           {header}
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
             <span>Exports up to {pLabel(maxP)} on {planName}</span>
-            {tier && <span aria-live="polite">Preview on this device: {TIER_LABEL[tier]} ({PREVIEW_P[tier]}p)</span>}
+            {tier && <span aria-live="polite">Preview on this device: {TIER_LABEL[tier]} (up to {previewShort(quality.choice, tier, quality.lowered)}p)</span>}
           </p>
         </div>
         <div className="flex gap-2">

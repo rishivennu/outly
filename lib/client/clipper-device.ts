@@ -6,10 +6,12 @@ import { clipFileName } from "../clipper/executor-core";
 import type { ReframePlan } from "../clipper/reframe-core";
 import type { Aspect } from "../clipper/settings-core";
 import type { TextPics } from "../render/job-core";
+import { suggestedMode } from "../render/modes-core";
 import { drawCue, readyFont, sampleText } from "./captions";
 import { directSrc } from "./media-src";
 import { deviceCaps } from "./render/caps";
 import { DeviceProblem, deviceCheck, deviceRenderer, release, type DeviceResult } from "./render/engine";
+import { readPower } from "./render/power";
 
 /**
  * R1582 (Phase 4): a Clipper clip made on the creator's device with the R1581 render worker. The clip becomes
@@ -121,9 +123,11 @@ export async function renderClipOnDevice(src: string, clip: DeviceClip, sourceNa
     throw new DeviceProblem(check.reason);
   }
   const url = await directSrc(src, o.signal);
+  // R1584: no mode picker here, so the battery decides: Battery saver when it is low and not charging, else Balanced.
+  const mode = suggestedMode(await readPower());
   const refs = { [SOURCE_ID]: { id: SOURCE_ID, kind: "video" as const, url, name: sourceName || "the video", width: o.source.width, height: o.source.height, hasAudio: true }, ...stillRefs(stills) };
   return deviceRenderer.render(
-    { projectName: sourceName, doc, settings, files: new Map(), caps, refs, stills, relink: async () => directSrc(o.relink ? await o.relink() : src), fileName: clipFileName(sourceName, clip) },
+    { projectName: sourceName, doc, settings, files: new Map(), caps, mode, refs, stills, relink: async () => directSrc(o.relink ? await o.relink() : src), fileName: clipFileName(sourceName, clip) },
     { signal: o.signal, onProgress: (p) => o.onProgress?.(p.stage === "rendering" && p.frames ? Math.min(0.99, p.done / p.frames) : p.stage === "finishing" ? 0.99 : 0) },
   );
 }

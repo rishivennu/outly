@@ -1,5 +1,7 @@
-import { CAPS_VERSION, canRender, capsFresh, learn, platformOf, type Caps, type Host } from "@/lib/render/caps-core";
-import { ask } from "./bridge";
+import { EXPORT_P, exportSize } from "@/lib/editor/doc-core";
+import { CAPS_VERSION, VCODECS, canRender, capsFresh, exactKey, learn, noteFailure, noteSuccess, platformOf, type Caps, type Host } from "@/lib/render/caps-core";
+import { videoBitrate, type CheckItem } from "@/lib/render/job-core";
+import { ask, listen, send } from "./bridge";
 
 /**
  * R1581: what this device can make, measured in the browser (feature checks, the encoder's own answers in the
@@ -119,9 +121,63 @@ export async function deviceCaps(force = false): Promise<Caps> {
   return pending;
 }
 
-/** A finished render teaches the device's real speed for the next estimate. */
-export function learnFrom(c: Caps, run: { frames: number; ms: number; width: number; height: number }): Caps {
-  const next = learn(c, run);
+/** A finished render teaches the device's real speed for the next estimate (R1584: and clears earlier stops at `key`). */
+export function learnFrom(c: Caps, run: { frames: number; ms: number; width: number; height: number }, key?: string): Caps {
+  const next = learn(key ? noteSuccess(c, key) : c, run);
+  keep(next);
+  return next;
+}
+
+/** R1584: a device render stopped at this exact frame: kept, so a frame the device can't make is not offered again. */
+export function failedAt(c: Caps, key: string, kind: "encoder" | "unexpected"): Caps {
+  const next = noteFailure(c, key, kind, Date.now());
+  keep(next);
+  return next;
+}
+
+const CHECK_MS = 8000;
+/** The exact answers kept at most (a person's projects share a few shapes). */
+const EXACT_MAX = 80;
+let checks = 0;
+
+/**
+ * R1584: the encoder's own answer for this project's frames (its shape at every size, at its frames a second), for
+ * the sizes the general check passed. Asked once per frame and kept with the rest; an answer that doesn't come
+ * changes nothing, and the render asks again for its one frame before it starts.
+ */
+export async function exactCaps(c: Caps, canvas: { width: number; height: number }, fps: number): Promise<Caps> {
+  if (!canRender(c)) return c;
+  const items: CheckItem[] = [];
+  for (const codec of VCODECS)
+    for (const p of EXPORT_P) {
+      if (!c.encode[codec]?.[p]?.ok) continue;
+      const size = exportSize(canvas, p);
+      const key = exactKey(codec, size, fps);
+      if (!c.exact?.[key]) items.push({ key, codec, width: size.width, height: size.height, fps, bitrate: videoBitrate({ p, codec, quality: "standard" }, fps) });
+    }
+  if (!items.length) return c;
+  const id = ++checks;
+  const answers = await new Promise<Record<string, { ok: boolean; hw: boolean }> | null>((done) => {
+    let off = () => {};
+    const t = setTimeout(() => {
+      off();
+      done(null);
+    }, CHECK_MS);
+    off = listen((m) => {
+      if (m.type !== "check" || m.id !== id) return;
+      clearTimeout(t);
+      off();
+      done(m.answers);
+    });
+    if (!send({ type: "check", id, items })) {
+      clearTimeout(t);
+      off();
+      done(null);
+    }
+  });
+  if (!answers) return c;
+  const exact = Object.fromEntries(Object.entries({ ...c.exact, ...answers }).slice(-EXACT_MAX));
+  const next = { ...c, exact };
   keep(next);
   return next;
 }

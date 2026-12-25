@@ -67,6 +67,9 @@ export class Player {
   layers: Layer[] = [];
   /** False when this browser can't filter a canvas: colour changes then show only in the export. */
   filters = true;
+  /** R1584: told, while playing, how long each frame took to draw and how long after the one before it came (ms; 0 for the first). */
+  onFrame: ((costMs: number, gapMs: number) => void) | null = null;
+  private lastFrameAt = 0;
 
   private canvas: HTMLCanvasElement | null = null;
   // R1578: the canvas's width on screen (CSS px), told by the preview. Reading clientWidth on every frame forced a
@@ -491,6 +494,7 @@ export class Player {
     if (!cv || !doc) return;
     const ctx = cv.getContext("2d");
     if (!ctx) return;
+    const t0 = this.onFrame && this.clock.playing ? performance.now() : 0;
     const k = cv.width / doc.canvas.width;
     const layers = frameAt(doc, this.clock.t, this.lookup);
     this.layers = layers;
@@ -503,6 +507,10 @@ export class Player {
     ctx.fillRect(0, 0, cv.width, cv.height);
     for (const l of layers) this.paint(ctx, l, k);
     this.marks(ctx, layers, k, cv);
+    if (t0) {
+      this.onFrame?.(performance.now() - t0, this.lastFrameAt ? t0 - this.lastFrameAt : 0);
+      this.lastFrameAt = t0;
+    } else this.lastFrameAt = 0;
   }
 
   private source(l: Layer, k: number): Pixels | null {
