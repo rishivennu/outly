@@ -4771,6 +4771,22 @@ html[data-contrast="more"] .lnav-pill::before, html[data-contrast="more"] .lnav-
 }
 /* end R1484c launch bento */
 
+/* ---------- R1578: the Editor is its own full-screen workspace ----------
+   An open project (/editor/<id>; its page wrapper carries data-editor-workspace) hides the studio's navigation: the
+   top bar, the tab bar, the rail, the dock, the Android app's bars, the sending status and the install card. The page
+   column is then exactly the visible part of the screen (--vvh and --vv-top from lib/use-mobile-keyboard.ts), so with
+   a phone keyboard up it is the part above the keyboard and nothing is pushed off screen. The page itself never
+   scrolls or pulls to refresh; the Editor's panels scroll inside. Leaving the project brings everything back, because
+   the rules hang on the wrapper being on the page. The workspace and maintenance bars (.mtop-pre) stay: they say whose
+   studio this is and when it goes down. Pip is not rendered there at all (PIP_HIDDEN_ON in LazyChat.tsx). */
+html:has([data-editor-workspace]) :is(.mtop, .app-nav, .dtop-slot, .mtab, .app-tabbar-wrap, .rail-wrap, .studio-dock, .sp-wrap, .install-card) { display: none !important; }
+html:has([data-editor-workspace]) { overscroll-behavior: none; }
+html:has([data-editor-workspace]) .studio-root > :has(> #main) { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; }
+html:has([data-editor-workspace]) #main { display: flex; flex-direction: column; min-height: 0; padding-bottom: 0 !important; }
+/* The one block the studio template wraps every page in (PageTransition: RouteStage's div, or the Android app's push). */
+html:has([data-editor-workspace]) #main > :has(> [data-editor-workspace]) { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }
+html:has([data-editor-workspace]) .mtop-pre ~ #main [data-editor-workspace] { padding-top: .5rem; }
+
 /* ---------- 1120: creator profile card (components/profile) ----------
    Light: white surface, grey hairlines, lime accents. Dark: deep teal surface, off-white ink, muted teal lines.
    Hover 200ms, edit actions 180ms, all on the token ease. Transforms and opacity only. */

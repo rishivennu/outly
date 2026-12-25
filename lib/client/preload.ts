@@ -12,6 +12,8 @@
  *    place when it is out of date. Nothing is thrown away: the numbers animate from what is shown to the new value.
  */
 
+import { isEditorWorkspace } from "./editor-workspace";
+
 /** The tabs preloaded in the background, most used first. Create is a composer with nothing to load; Approvals and the
  *  rest load on intent (hover, focus, touch) only. */
 export const PRELOAD_TABS = ["/home", "/analytics", "/calendar", "/inbox", "/content"] as const;
@@ -20,9 +22,10 @@ export const PRELOAD_TABS = ["/home", "/analytics", "/calendar", "/inbox", "/con
 export const inSection = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
 
 /** What to warm from `path`, in order: every primary tab but the open one. Nothing while composing a post, which
- *  needs the connection for its uploads. */
+ *  needs the connection for its uploads. R1578: nor from the Clipper or an Editor project, which upload and play large
+ *  videos; the tabs' server renders would compete with them for the connection, the device and the server. */
 export function preloadOrder(path: string): string[] {
-  if (inSection(path, "/create")) return [];
+  if (inSection(path, "/create") || inSection(path, "/clipper") || isEditorWorkspace(path)) return [];
   return PRELOAD_TABS.filter((h) => !inSection(path, h));
 }
 

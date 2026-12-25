@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { whenSettled } from "@/lib/client/when-idle";
 import { afterWelcome } from "@/lib/pwa-welcome";
+import { isEditorWorkspace } from "@/lib/client/editor-workspace";
 
 const ChatWidget = dynamic(() => import("./ChatWidget").then((m) => m.ChatWidget), { ssr: false });
 
@@ -15,8 +16,9 @@ const ChatWidget = dynamic(() => import("./ChatWidget").then((m) => m.ChatWidget
  * page has fully loaded, PIP_SETTLE_MS more and an idle moment. Asking for Pip (outly:chat-open) still loads it at once.
  *
  * R1572: not on the Agent workspace (/agent), whose own chat and composer sit where the bubble would.
+ * R1578: nor in an Editor project, a full-screen workspace of its own; its code then never loads there either.
  */
-export const PIP_HIDDEN_ON = (path: string | null) => path === "/agent";
+export const PIP_HIDDEN_ON = (path: string | null) => path === "/agent" || isEditorWorkspace(path);
 export const PIP_SETTLE_MS = 3_000;
 
 export function LazyChat() {

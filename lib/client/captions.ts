@@ -9,6 +9,7 @@ import { cueAt, wrapLines, type CaptionPos, type CaptionStyle, type Cue } from "
 import { captionFont, captionTracking, clampSize } from "@/lib/captions/size";
 import { CHUNK_STEP, planChunks, type ChunkPlan } from "@/lib/captions/timing";
 import { ChunkFailure } from "@/lib/captions/run";
+import { throttledProgress } from "./progress";
 import type { Word } from "@/lib/captions/subtitle-engine";
 import type { LineRules } from "@/lib/ai/transcribe";
 import { directSrc } from "@/lib/client/media-src";
@@ -182,6 +183,8 @@ export async function burnCaptions(
 ): Promise<File> {
   const type = recorderType();
   if (!type) throw new Error("This browser can't record MP4 video. Use the latest Chrome, Edge or Safari, or download the .srt file instead.");
+  // R1578: draw() runs on every frame; the screen hears about it four times a second.
+  const progress = throttledProgress(opts.onProgress);
   await readyFont(opts.font, sampleText(cues));
   const video = document.createElement("video");
   video.src = await directSrc(src, opts.signal);
@@ -220,7 +223,7 @@ export async function burnCaptions(
     ctx.drawImage(video, 0, 0, w, h);
     const c = cueAt(cues, video.currentTime);
     if (c) drawCue(ctx, c.text, w, h, opts.style, opts.pos, opts);
-    opts.onProgress?.(Math.min(0.99, video.currentTime / (video.duration || 1)));
+    progress(Math.min(0.99, video.currentTime / (video.duration || 1)));
     if (!video.ended && !video.paused) raf = "requestVideoFrameCallback" in video ? (video as any).requestVideoFrameCallback(draw) : requestAnimationFrame(draw);
   };
 
@@ -270,6 +273,7 @@ export async function cutClips(
   const keep = [...ranges].filter((r) => r.end - r.start > 0.1).sort((a, b) => a.start - b.start);
   if (!keep.length) throw new Error("Pick at least one part of the video to keep.");
   const total = keep.reduce((t, r) => t + r.end - r.start, 0);
+  const progress = throttledProgress(opts.onProgress);
 
   const video = document.createElement("video");
   video.src = await directSrc(src, opts.signal);
@@ -335,7 +339,7 @@ export async function cutClips(
         video.onended = () => { paint(); res(); };
         const step = () => {
           paint();
-          opts.onProgress?.(Math.min(0.99, (done + Math.max(0, video.currentTime - r.start)) / total));
+          progress(Math.min(0.99, (done + Math.max(0, video.currentTime - r.start)) / total));
           if (aborted() || video.ended || video.currentTime >= r.end) return res();
           "requestVideoFrameCallback" in video ? (video as any).requestVideoFrameCallback(step) : requestAnimationFrame(step);
         };

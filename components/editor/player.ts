@@ -67,6 +67,9 @@ export class Player {
   filters = true;
 
   private canvas: HTMLCanvasElement | null = null;
+  // R1578: the canvas's width on screen (CSS px), told by the preview. Reading clientWidth on every frame forced a
+  // layout each time, right after the timeline moved its playhead (172 ms over 5 s of playback at 4x throttling).
+  private shownW = 0;
   private scratch: HTMLCanvasElement | null = null;
   private slots = new Map<string, Slot>();
   private pics = new Map<string, Pic>();
@@ -114,8 +117,9 @@ export class Player {
     this.invalidate();
   }
 
-  attach(canvas: HTMLCanvasElement | null, width: number, height: number) {
+  attach(canvas: HTMLCanvasElement | null, width: number, height: number, shownW = 0) {
     this.canvas = canvas;
+    this.shownW = shownW;
     if (!canvas) return;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
@@ -590,7 +594,7 @@ export class Player {
 
   /** The editing marks over the picture: an outline with corner handles on what is selected, centre lines while dragging. */
   private marks(ctx: CanvasRenderingContext2D, layers: Layer[], k: number, cv: HTMLCanvasElement) {
-    const px = Math.max(1, cv.width / Math.max(1, cv.clientWidth || cv.width));
+    const px = Math.max(1, cv.width / Math.max(1, this.shownW || cv.clientWidth || cv.width));
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.strokeStyle = this.lime;

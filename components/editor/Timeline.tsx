@@ -17,6 +17,9 @@ import { rulerLabel, rulerStep } from "./view-core";
  * playhead, the markers and the start while Snap is on (hold Alt to place freely). Click or drag the ruler to
  * move the playhead. On a phone a tap selects a clip, then it drags and its edges grow to finger size; a swipe
  * anywhere else scrolls.
+ *
+ * R1578: the section is its own stacking layer (isolate). The ruler, the playhead and the snap line stack inside it,
+ * so none of them can ever paint over the preview, the header or a panel, whatever scrolls.
  */
 
 const PPS_MIN = 2;
@@ -47,6 +50,11 @@ export function Timeline({ className }: { className?: string }) {
   const ppsRef = useRef(pps);
   ppsRef.current = pps;
   const [viewW, setViewW] = useState(0);
+  // The scroller's width, kept by its ResizeObserver, so the playhead never asks the layout for it on a frame.
+  const widthRef = useRef(0);
+  // Where it is scrolled to, kept by its scroll event (the layout is fresh then anyway). The playhead moves on every
+  // frame, after the picture and the time have changed the page, so reading scrollLeft there forced a layout each time.
+  const leftRef = useRef(0);
   const [view, setView] = useState({ left: -256, width: 2048 });
   const [snapAt, setSnapAt] = useState<number | null>(null);
 
@@ -77,10 +85,12 @@ export function Timeline({ className }: { className?: string }) {
     if (!el || !sc) return;
     const c = edRef.current.clock;
     const x = (c.t / US) * ppsRef.current;
-    const room = sc.clientWidth - headRef.current;
-    if (c.playing && !drag.current && (x < sc.scrollLeft || x > sc.scrollLeft + room - 24)) sc.scrollLeft = Math.max(0, x - 40);
+    const room = (widthRef.current || sc.clientWidth) - headRef.current;
+    const left = leftRef.current;
+    // The content runs well past the end, so this jump is never clamped; the scroll event that follows confirms it.
+    if (c.playing && !drag.current && (x < left || x > left + room - 24)) sc.scrollLeft = leftRef.current = Math.max(0, x - 40);
     el.style.transform = `translateX(${x}px)`;
-    el.style.visibility = x < sc.scrollLeft - 1 ? "hidden" : "visible";
+    el.style.visibility = x < leftRef.current - 1 ? "hidden" : "visible";
   }, []);
 
   useEffect(() => ed.clock.on(place), [ed.clock, place]);
@@ -89,7 +99,9 @@ export function Timeline({ className }: { className?: string }) {
     const sc = scroller.current;
     if (!sc) return;
     const read = () => {
-      setViewW(sc.clientWidth);
+      widthRef.current = sc.clientWidth;
+      leftRef.current = sc.scrollLeft;
+      setViewW(widthRef.current);
       syncView();
     };
     read();
@@ -136,6 +148,8 @@ export function Timeline({ className }: { className?: string }) {
       sc.scrollLeft = Math.max(0, anchor.current.sec * pps - anchor.current.off);
       anchor.current = null;
     }
+    // A zoom changes the content's width, which may clamp the scroll; this runs once per zoom, never on a frame.
+    if (sc) leftRef.current = sc.scrollLeft;
     place();
     syncView();
   }, [pps, headW, place, syncView]);
@@ -305,7 +319,7 @@ export function Timeline({ className }: { className?: string }) {
   };
 
   return (
-    <section aria-label="Timeline" className={cn("flex min-h-0 flex-col", className)}>
+    <section aria-label="Timeline" className={cn("isolate flex min-h-0 flex-col", className)}>
       <div className="flex items-center gap-0.5 overflow-x-auto px-1 pb-1" role="toolbar" aria-label="Timeline tools">
         <button type="button" className={BTN} data-testid="editor-split" title="Split at the playhead (S)" onClick={() => splitAtPlayhead(ed)}>
           <Scissors className="h-4 w-4" aria-hidden />
@@ -349,7 +363,8 @@ export function Timeline({ className }: { className?: string }) {
         data-lenis-prevent
         data-testid="editor-timeline"
         className="relative min-h-0 flex-1 select-none overflow-auto overscroll-contain rounded-2xl bg-card hairline"
-        onScroll={() => {
+        onScroll={(e) => {
+          leftRef.current = e.currentTarget.scrollLeft;
           syncView();
           place();
         }}

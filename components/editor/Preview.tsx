@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, SkipBack, StepBack, StepForward } from "lucide-react";
+import { Pause, Play, Scan, SkipBack, StepBack, StepForward } from "lucide-react";
+import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
 import { IDENTITY, PREVIEW_P, docDurationUs } from "@/lib/editor/doc-core";
 import { keyedAt } from "@/lib/editor/frame-core";
 import { findClip, frameOf, frameUs, setKey, updateClip } from "@/lib/editor/timeline-core";
@@ -15,6 +16,9 @@ import { frameWords, ratio, safeAreasFor, shortTime, type SafeArea } from "./vie
  * R1563: the picture. A canvas the size the device can keep smooth (360, 540 or 720 on its short side), fitted to
  * the room it has. Click a clip in the picture to select it, drag it to move it, drag a corner to resize it; it
  * sticks to the centre lines when it comes close. Under it: play, frame steps, the time, and the safe-area guides.
+ *
+ * R1578: its own stacking layer (isolate), like the timeline, and the guides are a small menu instead of a wide list,
+ * so the controls stay one row on a 360px phone.
  */
 
 const ICON_BTN = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 touch:h-11 touch:w-11";
@@ -83,11 +87,12 @@ export function Preview({ className }: { className?: string }) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const short = Math.max(120, Math.min(PREVIEW_P[tier ?? "balanced"], Math.round(Math.min(size.w, size.h) * dpr)));
     const k = short / Math.min(W, H);
-    player.attach(cv, Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)));
+    player.attach(cv, Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)), size.w);
   }, [player, tier, size.w, size.h, W, H]);
 
   const areas = safeAreasFor(aspect);
   const area = areas.find((a) => a.id === guide) ?? null;
+  const guideItems: PopMenuItem[] = [{ id: "none", label: "No guides", checked: !area, onSelect: () => setGuide("") }, ...areas.map((a) => ({ id: a.id, label: a.label, checked: area?.id === a.id, onSelect: () => setGuide(a.id) }))];
   const empty = ed.doc.tracks.every((t) => t.clips.length === 0);
 
   /** A pointer's place on the canvas, in canvas pixels. */
@@ -155,7 +160,7 @@ export function Preview({ className }: { className?: string }) {
   };
 
   return (
-    <section aria-label="Preview" className={cn("flex min-h-0 flex-col gap-2", className)}>
+    <section aria-label="Preview" className={cn("isolate flex min-h-0 flex-col gap-2", className)}>
       <div ref={boxRef} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-2xl bg-[hsl(var(--foreground)/0.06)]">
         <div className="relative overflow-hidden rounded-lg shadow-sm" style={{ width: size.w || undefined, height: size.h || undefined, aspectRatio: size.w ? undefined : ratio(aspect), background: ed.doc.canvas.background }}>
           <canvas ref={canvasRef} data-testid="editor-canvas" role="img" aria-label="The picture at the playhead. Click a clip to select it, drag to move it." className="block h-full w-full touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
@@ -165,7 +170,7 @@ export function Preview({ className }: { className?: string }) {
           )}
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+      <div className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 sm:gap-x-2">
         <button type="button" className={ICON_BTN} aria-label="Go to the start" data-testid="editor-to-start" onClick={() => ed.clock.seek(0)}>
           <SkipBack className="h-4 w-4" aria-hidden />
         </button>
@@ -180,17 +185,7 @@ export function Preview({ className }: { className?: string }) {
         </button>
         <Time />
         {playing && rate !== 1 && <span className="rounded-full bg-secondary px-2 py-0.5 text-[12px] font-semibold tabular-nums">{rate < 0 ? `Back ${-rate}x` : `${rate}x`}</span>}
-        <label className="ml-1 inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          <span className="sr-only">Safe-area guides</span>
-          <select value={area ? guide : ""} onChange={(e) => setGuide(e.target.value)} data-testid="editor-guides" className="h-9 rounded-full bg-secondary px-3 text-[12px] font-medium text-foreground hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11">
-            <option value="">No guides</option>
-            {areas.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <PopMenu label={area ? `Safe-area guides: ${area.label}` : "Safe-area guides: off"} items={guideItems} icon={Scan} side="top" testId="editor-guides" className={cn("h-9 w-9 touch:h-11 touch:w-11", area && "bg-secondary text-foreground")} />
       </div>
     </section>
   );

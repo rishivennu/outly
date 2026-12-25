@@ -2,6 +2,7 @@
 import { api, ApiError } from "./api";
 import { audioChunks, drawCue, postChunk, readyFont, recorderType, sampleText, type AudioChunk } from "./captions";
 import { uploadVideo } from "./upload";
+import { throttledProgress } from "./progress";
 import { runChunks } from "../captions/run";
 import { cueAt, type Cue } from "../captions/cues";
 import { cleanWords, type Word } from "../captions/subtitle-engine";
@@ -123,6 +124,8 @@ export interface RenderOpts {
  */
 export async function renderClip(src: string, clip: ClipView, name: string, o: RenderOpts): Promise<File> {
   const type = recorderType();
+  // R1578: the loop below runs on every frame; the screen hears about it four times a second.
+  const progress = throttledProgress(o.onProgress);
   if (!type) throw new Error("This browser can't record MP4 video. Use the latest Chrome, Edge or Safari.");
   if (o.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
   const video = document.createElement("video");
@@ -242,7 +245,7 @@ export async function renderClip(src: string, clip: ClipView, name: string, o: R
       const step = () => {
         if (aborted() || video.ended || video.currentTime >= clip.end || failure) return finish();
         paint();
-        o.onProgress?.(Math.min(0.99, Math.max(0, video.currentTime - clip.start) / total));
+        progress(Math.min(0.99, Math.max(0, video.currentTime - clip.start) / total));
         "requestVideoFrameCallback" in video ? (video as unknown as { requestVideoFrameCallback: (cb: () => void) => void }).requestVideoFrameCallback(step) : requestAnimationFrame(step);
       };
       step();

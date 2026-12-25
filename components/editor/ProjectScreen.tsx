@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, History, ListVideo, Plus, Redo2, RotateCcw, SlidersHorizontal, Undo2, Upload } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, CloudOff, History, ListVideo, LoaderCircle, Plus, Redo2, RefreshCw, RotateCcw, Rows3, SlidersHorizontal, TriangleAlert, Undo2, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
+import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
 import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
@@ -26,6 +27,7 @@ const STALE = "This project changed in another tab or on another device.";
 const ICON = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:hover:bg-transparent touch:h-11 touch:w-11";
 const SELECT = "h-9 rounded-full bg-secondary/60 px-3 text-[13px] font-semibold hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11";
 const CARD = "rounded-3xl bg-card p-3 hairline";
+const PANEL_BTN = "inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /**
  * R1563: one project in the Editor. A toolbar (name, undo and redo, shape, frame rate, the save state, history,
@@ -35,6 +37,12 @@ const CARD = "rounded-3xl bg-card p-3 hairline";
  *
  * Every change goes through the store (./store), which keeps the undo steps, saves by itself and keeps a copy on the
  * device; this file only lays the parts out, names the save state and owns the keyboard.
+ *
+ * R1578: the Editor is its own full-screen workspace. The page wrapper carries data-editor-workspace, and globals.css
+ * then hides the studio's navigation and pins the page to the visible part of the screen, so this screen only fills
+ * the room it is given. One header row: back, the name, the save state, undo and redo, Export and a menu with the
+ * rest (history, the exports). Under 1024px the picture takes what is left over one of the timeline, Add or Edit,
+ * picked in the bar at the foot: nothing needs the page to scroll, and a phone keyboard only shrinks the picture.
  */
 export function ProjectScreen({ initial, maxP, planName }: { initial: ProjectDetail; maxP: number; planName: string }) {
   const toast = useToast();
@@ -46,21 +54,21 @@ export function ProjectScreen({ initial, maxP, planName }: { initial: ProjectDet
   );
 }
 
-/** What the save state reads as, and whether it needs the eye. */
-function saveWords(ed: Ed, now: number | null): { text: string; warn: boolean } {
+/** What the save state reads as, its word on a phone (shown only when it needs the eye), and its icon. */
+function saveWords(ed: Ed, now: number | null): { text: string; short: string; warn: boolean; icon: LucideIcon } {
   switch (ed.save) {
     case "saving":
-      return { text: "Saving", warn: false };
+      return { text: "Saving", short: "Saving", warn: false, icon: LoaderCircle };
     case "offline":
-      return { text: "Offline, saved on this device", warn: true };
+      return { text: "Offline, saved on this device", short: "Offline", warn: true, icon: CloudOff };
     case "retrying":
-      return { text: "Retrying", warn: true };
+      return { text: "Retrying", short: "Retrying", warn: true, icon: RefreshCw };
     case "conflict":
-      return { text: "Changed in another tab", warn: true };
+      return { text: "Changed in another tab", short: "Changed", warn: true, icon: TriangleAlert };
     case "failed":
-      return { text: "Not saved", warn: true };
+      return { text: "Not saved", short: "Not saved", warn: true, icon: CircleAlert };
     default:
-      return { text: now === null ? "Saved" : `Saved ${ago(ed.editedAt, now)}`, warn: false };
+      return { text: now === null ? "Saved" : `Saved ${ago(ed.editedAt, now)}`, short: "Saved", warn: false, icon: Check };
   }
 }
 
@@ -102,35 +110,8 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
   const [exporting, setExporting] = useState(false);
   const [exportList, setExportList] = useState(false);
   const [mergeLater, setMergeLater] = useState(false);
-  const [side, setSide] = useState<"add" | "edit">("add");
-
-  /* On a desktop the Editor is exactly the room left in the window, so the page itself never scrolls: from its top
-     down to the window's foot, less whatever the page and the app frame keep under it (padding, the dock's room). */
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [fitH, setFitH] = useState<number | null>(null);
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const fit = () => {
-      if (window.innerWidth < 1024) return setFitH(null);
-      let below = parseFloat(getComputedStyle(el).marginBottom) || 0;
-      for (let n = el.parentElement; n && n !== document.documentElement; n = n.parentElement) {
-        const s = getComputedStyle(n);
-        below += (parseFloat(s.paddingBottom) || 0) + (parseFloat(s.borderBottomWidth) || 0) + (parseFloat(s.marginBottom) || 0);
-      }
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      setFitH(Math.max(560, Math.floor(window.innerHeight - top - below)));
-    };
-    fit();
-    window.addEventListener("resize", fit);
-    // Something above it can come and go (a status bar while a post sends), which moves its top.
-    const ro = new ResizeObserver(fit);
-    ro.observe(document.body);
-    return () => {
-      window.removeEventListener("resize", fit);
-      ro.disconnect();
-    };
-  }, []);
+  // Under 1024px: what the room under the picture shows.
+  const [side, setSide] = useState<"timeline" | "add" | "edit">("timeline");
 
   const edRef = useRef(ed);
   edRef.current = ed;
@@ -229,20 +210,56 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
   const canvas = ed.doc.canvas;
   const sizes = useMemo(() => Object.fromEntries([...ed.files].map(([id, f]) => [id, { width: f.width, height: f.height }])), [ed.files]);
   const state = saveWords(ed, now);
+  const SaveIcon = state.icon;
+  const more: PopMenuItem[] = [
+    { id: "history", label: "History", icon: History, onSelect: () => void openHistory() },
+    ...(EXTRAS.exportUi ? [{ id: "exports", label: "Exports of this project", icon: ListVideo, onSelect: () => setExportList(true) }] : []),
+    ...(EXTRAS.exportUi && (ed.save === "failed" || (ed.conflict && mergeLater)) ? [{ id: "export", label: "Export", icon: Upload, onSelect: () => void openExport() }] : []),
+  ];
 
   return (
-    <div ref={rootRef} data-testid="editor-screen" className="flex flex-col gap-3 lg:h-[calc(100dvh-6.5rem)] lg:min-h-[560px]" style={fitH ? { height: fitH } : undefined}>
-      {/* ------------------------------------------------------------ toolbar */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5" role="toolbar" aria-label="Project">
+    <div data-testid="editor-screen" className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
+      {/* ------------------------------------------------------------ header: one row */}
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5" role="group" aria-label="Project">
         <Link href="/editor" data-testid="editor-back" aria-label="Back to your projects" className={ICON}>
           <ArrowLeft className="h-4 w-4" aria-hidden />
         </Link>
-        <label className="min-w-0 flex-1 basis-40">
+        <label className="min-w-0 flex-1">
           <span className="sr-only">Project name</span>
-          <Input data-testid="editor-name" value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="display h-10 border-transparent bg-transparent px-2 text-[18px] font-semibold shadow-none hover:bg-secondary/50 focus:bg-secondary/50 touch:h-11" />
+          <Input data-testid="editor-name" value={name} maxLength={NAME_MAX} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="display h-10 min-w-0 border-transparent bg-transparent px-2 text-[16px] font-semibold shadow-none hover:bg-secondary/50 focus:bg-secondary/50 touch:h-11 sm:text-[18px]" />
         </label>
 
-        <div className="flex items-center">
+        {/* The save state: an icon and the words on a wider screen; on a phone the icon, plus a short word when it
+            needs the eye and no button says it already (Retry, Choose). Screen readers always get the full words. */}
+        <span className="flex shrink-0 items-center gap-1.5 text-[13px]">
+          {/* Screen readers hear the state when it changes (Saving, Saved, Offline), never the minute-by-minute "ago". */}
+          <span role="status" className="sr-only">
+            {state.short}
+          </span>
+          <span data-testid="editor-save-state" data-state={ed.save} title={state.text} className={cn("inline-flex min-h-9 items-center gap-1 px-1", state.warn ? "font-semibold text-foreground" : "text-muted-foreground")}>
+            <SaveIcon className={cn("h-4 w-4 shrink-0", ed.save === "saving" && "motion-safe:animate-spin")} aria-hidden />
+            <span aria-hidden className="max-sm:hidden">
+              {state.text}
+            </span>
+            {state.warn && ed.save !== "failed" && !(ed.conflict && mergeLater) && (
+              <span aria-hidden className="sm:hidden">
+                {state.short}
+              </span>
+            )}
+          </span>
+          {ed.save === "failed" && (
+            <Button variant="subtle" size="sm" data-testid="editor-save-retry" onClick={ed.retry}>
+              Retry
+            </Button>
+          )}
+          {ed.conflict && mergeLater && (
+            <Button variant="subtle" size="sm" onClick={() => setMergeLater(false)}>
+              Choose
+            </Button>
+          )}
+        </span>
+
+        <div className="flex shrink-0 items-center">
           <button type="button" className={ICON} data-testid="editor-undo" disabled={!ed.canUndo} onClick={ed.undo} aria-label={ed.undoLabel ? `Undo ${ed.undoLabel}` : "Undo"} title={ed.undoLabel ? `Undo ${ed.undoLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"}>
             <Undo2 className="h-4 w-4" aria-hidden />
           </button>
@@ -251,7 +268,7 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
           </button>
         </div>
 
-        {/* On a phone the shape and frame rate are under Edit (with nothing selected), which keeps this bar to two rows. */}
+        {/* On a phone and a tablet the shape and frame rate are under Edit (with nothing selected), which keeps this bar to one row. */}
         <div className="flex items-center gap-1.5 max-lg:hidden">
           <label>
             <span className="sr-only">Shape</span>
@@ -275,39 +292,14 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
           </label>
         </div>
 
-        <span className="flex min-h-9 items-center gap-1.5 text-[13px]">
-          <span data-testid="editor-save-state" data-state={ed.save} aria-live="polite" className={cn(state.warn ? "font-semibold text-foreground" : "text-muted-foreground")}>
-            {state.text}
-          </span>
-          {ed.save === "failed" && (
-            <Button variant="subtle" size="sm" data-testid="editor-save-retry" onClick={ed.retry}>
-              Retry
-            </Button>
-          )}
-          {ed.conflict && mergeLater && (
-            <Button variant="subtle" size="sm" onClick={() => setMergeLater(false)}>
-              Choose
-            </Button>
-          )}
-        </span>
-
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button variant="subtle" size="sm" data-testid="editor-history" aria-label="History" onClick={() => void openHistory()}>
-            <History className="h-4 w-4" aria-hidden />
-            <span className="max-sm:hidden">History</span>
+        {/* On a narrow phone with Retry or Choose showing, Export waits in the menu so the name keeps its room. */}
+        {EXTRAS.exportUi && (
+          <Button variant="lime" size="sm" data-testid="editor-export" className={cn("shrink-0 max-sm:w-11 max-sm:px-0", (ed.save === "failed" || (ed.conflict && mergeLater)) && "max-[380px]:hidden")} onClick={() => void openExport()}>
+            <Upload className="h-4 w-4" aria-hidden />
+            <span className="max-sm:sr-only">Export</span>
           </Button>
-          {EXTRAS.exportUi && (
-            <>
-              <button type="button" className={ICON} data-testid="editor-exports" aria-label="Exports of this project" title="Exports" onClick={() => setExportList(true)}>
-                <ListVideo className="h-4 w-4" aria-hidden />
-              </button>
-              <Button variant="lime" size="sm" data-testid="editor-export" onClick={() => void openExport()}>
-                <Upload className="h-4 w-4" aria-hidden />
-                Export
-              </Button>
-            </>
-          )}
-        </div>
+        )}
+        <PopMenu label="More for this project" items={more} testId="editor-more" className="h-9 w-9 text-foreground touch:h-11 touch:w-11" />
       </div>
 
       {initial.missing.length > 0 && (
@@ -332,24 +324,36 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
       )}
 
       {/* ------------------------------------------------------------ the workspace */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[300px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)_minmax(230px,36%)]">
-        <Preview className={cn(CARD, "sticky top-[calc(var(--sa-t)+4px)] z-20 h-[36dvh] min-h-[240px] lg:static lg:z-auto lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0")} />
-        <Timeline className={cn(CARD, "max-h-[46dvh] lg:col-span-3 lg:row-start-2 lg:max-h-none")} />
+      {/* Under 1024px a column: the picture takes the room that is left, one of the timeline, Add or Edit sits under it
+          (a share of the visible height, so a keyboard shrinks it too) and the bar that picks it is at the foot. On a
+          desktop a grid: the library, the picture and the inspector over the timeline; the middle box is then
+          display: contents, so its three panels are the grid's own cells. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[300px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(320px,1fr)_minmax(230px,36%)] lg:gap-3">
+        {/* While a phone keyboard is up (data-kb, lib/use-mobile-keyboard.ts) the picture may shrink further and the
+            panel bar steps out, like the tab bar does, so the field being typed in keeps its room. */}
+        <Preview className={cn(CARD, "min-h-[150px] flex-1 max-lg:p-2 lg:col-start-2 lg:row-start-1 lg:min-h-0 [html[data-kb=open]_&]:min-h-[96px]")} />
 
-        <div role="group" aria-label="Panels" className="grid grid-cols-2 gap-1 rounded-full bg-secondary/60 p-1 lg:hidden">
-          <button type="button" aria-pressed={side === "add"} data-testid="editor-open-add" onClick={() => setSide("add")} className={cn("inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", side === "add" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
-            <Plus className="h-4 w-4" aria-hidden />
-            Add
-          </button>
-          <button type="button" aria-pressed={side === "edit"} data-testid="editor-open-inspector" onClick={() => setSide("edit")} className={cn("inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", side === "edit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
-            <SlidersHorizontal className="h-4 w-4" aria-hidden />
-            Edit{ed.sel.length ? ` (${ed.sel.length})` : ""}
-          </button>
+        <div data-testid="editor-lower" className={cn("flex shrink-0 flex-col lg:contents", side === "timeline" ? "max-lg:h-[clamp(160px,calc(var(--vvh,100dvh)*0.36),340px)]" : "max-lg:h-[clamp(220px,calc(var(--vvh,100dvh)*0.5),520px)]")}>
+          <Timeline className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:col-span-3 lg:row-start-2", side !== "timeline" && "max-lg:hidden")} />
+          <LeftPanel className={cn(CARD, "min-h-0 flex-1 overflow-hidden max-lg:p-2 lg:col-start-1 lg:row-start-1", side !== "add" && "max-lg:hidden")} />
+          <div data-lenis-prevent className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain lg:col-start-3 lg:row-start-1", side !== "edit" && "max-lg:hidden")}>
+            <Inspector maxP={maxP} planName={planName} />
+          </div>
         </div>
 
-        <LeftPanel className={cn(CARD, "lg:col-start-1 lg:row-start-1 lg:flex lg:overflow-hidden", side !== "add" && "max-lg:hidden")} />
-        <div className={cn("lg:col-start-3 lg:row-start-1 lg:block lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain", side !== "edit" && "max-lg:hidden")}>
-          <Inspector maxP={maxP} planName={planName} />
+        <div role="group" aria-label="Panels" className="grid shrink-0 grid-cols-3 gap-1 rounded-full bg-secondary/60 p-1 lg:hidden [html[data-kb=open]_&]:hidden">
+          <button type="button" aria-pressed={side === "timeline"} data-testid="editor-open-timeline" onClick={() => setSide("timeline")} className={cn(PANEL_BTN, side === "timeline" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+            <Rows3 className="h-4 w-4 shrink-0" aria-hidden />
+            Timeline
+          </button>
+          <button type="button" aria-pressed={side === "add"} data-testid="editor-open-add" onClick={() => setSide("add")} className={cn(PANEL_BTN, side === "add" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+            <Plus className="h-4 w-4 shrink-0" aria-hidden />
+            Add
+          </button>
+          <button type="button" aria-pressed={side === "edit"} data-testid="editor-open-inspector" onClick={() => setSide("edit")} className={cn(PANEL_BTN, side === "edit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+            <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden />
+            Edit{ed.sel.length ? ` (${ed.sel.length})` : ""}
+          </button>
         </div>
       </div>
 

@@ -203,7 +203,12 @@ export function norm(s: string) {
 const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 type Entry = { re: RegExp; intent: Intent; langs: Lang[]; len: number };
-const ENTRIES: Entry[] = (() => {
+// R1578: built on the first message, not when the module loads. Every phrase is normalised and compiled into a Unicode
+// regular expression, which held a slow phone's main thread for over a second (a 1.8 s long task measured at 4x CPU
+// throttling) the moment Pip's code loaded on any page, long before anyone typed.
+let entries: Entry[] | null = null;
+const ENTRIES = (): Entry[] => (entries ??= buildEntries());
+function buildEntries(): Entry[] {
   const byPhrase = new Map<string, { intent: Intent; langs: Lang[] }>();
   for (const intent of Object.keys(P) as Intent[])
     for (const [lang, list] of Object.entries(P[intent]) as [Lang, string[]][])
@@ -219,7 +224,7 @@ const ENTRIES: Entry[] = (() => {
     // CJK has no spaces between words, so match it anywhere; everything else needs word edges.
     re: CJK.test(p) ? new RegExp(esc(p), "gu") : new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${esc(p)}(?![\\p{L}\\p{M}\\p{N}])`, "gu"),
   })).sort((a, b) => b.len - a.len);
-})();
+}
 
 /** Script-based language guess. Latin text returns null (too ambiguous to guess safely). */
 export function detectScript(s: string): Lang | null {
@@ -243,7 +248,7 @@ export function smallTalk(message: string, lang: Lang = "en", rand: () => number
   let text = norm(message);
   if (!text || text.length > 80) return null;
   const hits: Entry[] = [];
-  for (const e of ENTRIES) {
+  for (const e of ENTRIES()) {
     e.re.lastIndex = 0;
     if (e.re.test(text)) {
       hits.push(e);
