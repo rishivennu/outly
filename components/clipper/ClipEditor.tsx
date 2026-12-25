@@ -4,6 +4,7 @@ import { Minus, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { ApiError, offerUpgrade, api } from "@/lib/client/api";
 import { clipActions, exportClip, pauseOthers, type MadeWhere } from "@/lib/client/clipper";
 import { mightRenderOnDevice } from "@/lib/client/clipper-device";
+import { useDeviceClips } from "@/lib/client/render/offer";
 import { clampRange, mmss, previewStyle } from "@/lib/clipper/executor-core";
 import { drawFor, keptShare, type ReframePlan } from "@/lib/clipper/reframe-core";
 import { ASPECTS, outSize, type Aspect } from "@/lib/clipper/settings-core";
@@ -63,8 +64,7 @@ export function ClipEditor({ clip, src, cues, duration, sourceName, renderer, ho
   // Leaving the editor stops a render that is still running, and a tab close asks first (R1322 review #5, #6).
   useEffect(() => () => abort.current?.abort(), []);
   // R1582: whether to offer the device render (the full check, and the fallback, happen on the click).
-  const [device, setDevice] = useState(false);
-  useEffect(() => setDevice(mightRenderOnDevice()), []);
+  const device = useDeviceClips(mightRenderOnDevice);
   const exporting = state.kind === "exporting";
   useEffect(() => {
     if (!exporting) return;

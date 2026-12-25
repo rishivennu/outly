@@ -33,7 +33,7 @@ export function EditorTabCard({ initial }: { initial: boolean }) {
       </CardTitle>
       <SwitchRow
         label="Editor tab"
-        hint="Video projects with a timeline. Exports render on Outlly's servers, up to each plan's size in Pricing. Reaches every creator within a minute."
+        hint="Video projects with a timeline. Exports are made on the creator's device or on Outlly's servers, up to each plan's size in Pricing. Reaches every creator within a minute."
         on={on}
         onChange={toggle}
       />

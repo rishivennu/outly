@@ -5,6 +5,7 @@ import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, T
 import { api, ApiError } from "@/lib/client/api";
 import { clipActions } from "@/lib/client/clipper";
 import { mightRenderOnDevice } from "@/lib/client/clipper-device";
+import { useDeviceClips } from "@/lib/client/render/offer";
 import { mmss } from "@/lib/clipper/executor-core";
 import { performanceLine, type ClipPlatformPerformance } from "@/lib/clipper/publish-core";
 import type { CandidateView, ClipView, JobDetail } from "@/lib/clipper/jobs";
@@ -273,8 +274,7 @@ function CandidateRow({ c, busy, note, canRender, onMake, onReject }: { c: Candi
 
 function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onDelete: () => void; onExpired: () => Promise<unknown> }) {
   const [more, setMore] = useState(false);
-  const [device, setDevice] = useState(false);
-  useEffect(() => setDevice(mightRenderOnDevice()), []);
+  const device = useDeviceClips(mightRenderOnDevice);
   const state = cardState(c, renderer, host);
   const words = stateWords(state, renderer, device);
   const playable = !!c.media?.url;

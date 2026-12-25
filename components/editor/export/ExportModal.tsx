@@ -7,6 +7,7 @@ import { Sheet } from "@/components/shared/Sheet";
 import { api, ApiError } from "@/lib/client/api";
 import { deviceCaps, exactCaps, learnFrom } from "@/lib/client/render/caps";
 import { DeviceProblem, deviceCheck, deviceRenderer, release, serverRenderer, settingsKey, type DeviceProgress, type DeviceResult } from "@/lib/client/render/engine";
+import { refreshDeviceOffer, useDeviceOffer } from "@/lib/client/render/offer";
 import { watchPower } from "@/lib/client/render/power";
 import { uploadVideo } from "@/lib/client/upload";
 import { EXPORT_P, docDurationUs, exportSize, pLabel, type ProjectDoc } from "@/lib/editor/doc-core";
@@ -91,8 +92,11 @@ export const SIZE_OFF: Record<SizeProblem, string> = { encoder: "Not supported o
 
 export const altLabel = (a: Alt) => (a.kind === "size" ? `Use ${pLabel(a.p)}` : a.kind === "codec" ? `Use ${CODEC_LABEL[a.codec]}` : "Make it on Outlly's servers");
 
-export function ExportModal({ open, onOpenChange, projectId, projectName, doc, maxP, planName, sizes, files, unsaved, onStarted }: ExportModalProps) {
+export function ExportModal({ open, onOpenChange, projectId, projectName, doc, maxP, planName, sizes, files: projectFiles, unsaved, onStarted }: ExportModalProps) {
   const { width: canvasW, height: canvasH, fps: canvasFps } = doc.canvas;
+  // R1585: the admin's switch. Off, the window is what it was before device rendering: every export on the servers.
+  const offered = useDeviceOffer().editor;
+  const files = offered ? projectFiles : undefined;
   const [p, setP] = useState<ExportP>(() => (EXPORT_P.filter((x) => x <= Math.min(1080, maxP)).at(-1) ?? 720) as ExportP);
   const [codec, setCodec] = useState<Codec>("h264");
   const [quality, setQuality] = useState<Quality>("standard");
@@ -121,6 +125,7 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
     if (!runRef.current && !resultRef.current) setError(null);
     key.current = null;
     let live = true;
+    void refreshDeviceOffer();
     serverAllowance(projectId)
       .then((a) => live && setAllowance(a))
       .catch(() => {});
@@ -138,6 +143,16 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
       live = false;
     };
   }, [open, projectId, files, canvasW, canvasH, canvasFps]);
+
+  // Asked as the editor opens too, so the window already knows by the time it is opened.
+  useEffect(() => {
+    void refreshDeviceOffer();
+  }, []);
+
+  // The device choice was taken away while it was picked: back to the servers (a running or finished export is left alone).
+  useEffect(() => {
+    if (!offered && where === "device" && !run && !result) setWhere("server");
+  }, [offered, where, run, result]);
 
   // The battery, where the browser shows one, while the window is open or a device export runs.
   const watching = open || !!run;
