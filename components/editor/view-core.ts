@@ -8,6 +8,11 @@ import { ASPECT_INFO, US, clock, type Aspect } from "@/lib/editor/doc-core";
 
 export const SORT_LABEL = { edited: "Last edited", created: "Newest", name: "Name" } as const;
 
+/** R1580: the share of the visible height the room under a phone's picture may be dragged to, kept to a tenth of a percent. */
+export const SPLIT_MIN = 0.22;
+export const SPLIT_MAX = 0.7;
+export const clampSplit = (f: number) => (Number.isFinite(f) ? Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(f * 1000) / 1000)) : SPLIT_MIN);
+
 /** "just now", "4 min ago", "3 h ago", "yesterday", "5 days ago", then a short date in the browser's own zone. */
 export function ago(iso: string, now: number): string {
   const t = Date.parse(iso);

@@ -143,8 +143,9 @@ describe("R1579 the phone tool bar and its panels", () => {
   test("a toolbar with the arrows, a tool for each kind, the most used first", () => {
     expect(bar).toContain('role="toolbar"');
     expect(bar).toContain('if (!/^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key)) return;');
-    expect(bar).toContain('items: [split, trim, speed, volume, apart, fades, crop, place, adjust, join, dup, del]');
-    expect(bar).toContain('items: [volume, fades, speed, split, trim, dup, del]');
+    // R1580 added Freeze and Replace to a video, and Reduce noise to a sound (tests/round-1580-editor-2b.test.ts).
+    expect(bar).toContain('items: [split, trim, speed, volume, apart, freeze, fades, crop, place, adjust, swap, join, dup, del]');
+    expect(bar).toContain('items: [volume, fades, speed, noise, split, trim, dup, del]');
     expect(bar).toContain('{ id: "text-style", label: "Style", icon: PaintBucket, tool: "text-style" }');
     expect(bar).toContain('label: "Separate audio"');
     // Buttons are at least 52 by 62 px, and say what they do in words, not by colour.
@@ -164,7 +165,9 @@ describe("R1579 the phone tool bar and its panels", () => {
     expect(insp).toContain("export function ClipTool({ part }: { part: ClipPart })");
     expect(insp).toContain('const show = (p: ClipPart) => !only || only === p;');
     expect(insp).toContain('{sound && !only && (\n        <Section title="Speed and sound" testid="editor-sound">');
-    expect(read("components/editor/panels.tsx")).toContain('export function TextPanel({ clip, only }: { clip: Clip; only?: "words" | "style" | "motion" })');
+    // R1580: the font, the size and the colour are tools of their own too.
+    expect(read("components/editor/panels.tsx")).toContain('export type TextOnly = "words" | "font" | "size" | "color" | "style" | "motion";');
+    expect(read("components/editor/panels.tsx")).toContain("export function TextPanel({ clip, only }: { clip: Clip; only?: TextOnly })");
   });
 });
 

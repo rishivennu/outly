@@ -341,6 +341,129 @@ export function extractAudio(doc: ProjectDoc, id: string): Result {
   return done(quiet.doc, r.ids);
 }
 
+/** R1580: how big an overlay starts, so it reads as laid over the picture and not in its place. */
+export const OVERLAY_SCALE = 0.6;
+
+/**
+ * R1580: a video or a photo laid over the picture at `at`: on a video track above the first one that has room
+ * there, else on a new track on top (named Overlay), a little smaller than the frame. One step.
+ */
+export function addOverlay(doc: ProjectDoc, file: FileRef, at: number): Result {
+  if (file.kind === "audio") return fail("Pick a video or a photo to lay over the picture.");
+  const fps = doc.canvas.fps;
+  const videos = doc.tracks.filter((t) => t.kind === "video");
+  const len = Math.max(1, frameOf(file.kind === "image" ? PHOTO_US : fileUs({ kind: "video", duration: file.duration }), fps));
+  const sf = Math.max(0, frameOf(at, fps));
+  const free = videos.length > 1 ? videos.slice(1).reverse().find((t) => !t.locked && isFree(t, sf, Math.max(sf + len, minEnd(sf, fps)), fps)) : undefined;
+  let out = doc;
+  let trackId = free?.id;
+  if (!trackId) {
+    const r = addTrack(doc, "video", { name: "Overlay" });
+    if (!r.ok) return r;
+    out = r.doc;
+    trackId = r.ids[0]!;
+  }
+  const r = addFileClip(out, file, { at, trackId });
+  if (!r.ok) return r;
+  const id = r.ids[0]!;
+  const s = updateClip(r.doc, id, { transform: { ...IDENTITY, scale: OVERLAY_SCALE } });
+  return s.ok ? done(s.doc, [id]) : s;
+}
+
+/** R1580: how long a freeze frame holds, unless asked. */
+export const FREEZE_US = 3 * US;
+
+/**
+ * R1580: one moment of a video held still. `imageId` is that frame, already in the library as a photo. The video is cut
+ * at `atUs` (a frame inside it, or its start or its end), the clips after that moment on its track move right by
+ * the hold, and the photo fills the room, framed the way the video is there (fit, crop, place, size, turn, opacity,
+ * colour), so nothing jumps when the picture stops. Other tracks stay where they are.
+ */
+export function freezeFrame(doc: ProjectDoc, id: string, atUs: number, imageId: string, holdUs = FREEZE_US): Result {
+  const fps = doc.canvas.fps;
+  const f = findClip(doc, id);
+  if (!f) return fail(NOT_FOUND);
+  if (f.track.locked) return fail(LOCKED);
+  const c = f.clip;
+  if (c.kind !== "video") return fail("Only a video can be frozen.");
+  if (clipCount(doc) + 2 > MAX_CLIPS) return fail(`A project holds at most ${MAX_CLIPS} clips. Delete some first.`);
+  const { sf, ef } = span(c, fps);
+  let at = Math.min(Math.max(frameOf(atUs, fps), sf), ef);
+  const hold = Math.max(1, frameOf(holdUs, fps));
+  let out = doc;
+  let track = f.track;
+  if (at > sf && at < ef) {
+    const r = splitOne(doc, f, frameUs(at, fps), new Set());
+    if (r) {
+      out = r.doc;
+      track = findTrack(out, f.track.id)!;
+    } else at = at - sf < ef - at ? sf : ef;
+  }
+  const from = frameUs(at, fps);
+  const moved = track.clips.map((x) => {
+    if (x.start < from) return x;
+    const s = span(x, fps);
+    return place(x, s.sf + hold, s.ef + hold, fps);
+  });
+  if (moved.some((x) => x.start + x.dur > MAX_DURATION_US)) return fail(TOO_LONG);
+  const pose = c.keys?.length ? keyedAt(c, Math.min(c.dur, Math.max(0, from - c.start))) : null;
+  const still: Clip = place({ id: newId(out, "c"), kind: "image", mediaId: imageId, start: 0, dur: 0 } as Clip, at, Math.max(at + hold, minEnd(at, fps)), fps);
+  if (c.fit) still.fit = c.fit;
+  if (c.crop) still.crop = c.crop;
+  if (c.adjust) still.adjust = c.adjust;
+  if (pose) {
+    const t: Transform = { ...(c.transform ?? IDENTITY), x: pose.x, y: pose.y, scale: pose.scale, rotation: pose.rotation };
+    if (!isIdentity(t)) still.transform = t;
+    if (pose.opacity < 1) still.opacity = pose.opacity;
+  } else {
+    if (c.transform) still.transform = c.transform;
+    if (c.opacity !== undefined) still.opacity = c.opacity;
+  }
+  // Frozen at the very start: the photo takes the video's place, and the way in that the video had.
+  let clips = moved;
+  if (at === sf && c.transition) {
+    still.transition = c.transition;
+    clips = moved.map((x) => (x.id === c.id ? omit(x, "transition") : x));
+  }
+  return done(withTrack(out, { ...track, clips: [...clips, still] }), [still.id]);
+}
+
+/**
+ * R1580: another file in a clip's place. It keeps its start, its settings (fit, crop, place, colour, fades, the way
+ * in, speed and sound) and its length when the new file is long enough; when it is not, the clip ends with the file.
+ * A video that started past the new file's end plays it from the start. A video swapped for a photo becomes a photo
+ * (no speed, no sound), and a photo swapped for a video plays it from the start at normal speed.
+ */
+export function replaceMedia(doc: ProjectDoc, id: string, file: FileRef, src?: SourceUs): Result {
+  const fps = doc.canvas.fps;
+  const f = findClip(doc, id);
+  if (!f) return fail(NOT_FOUND);
+  if (f.track.locked) return fail(LOCKED);
+  const c = f.clip;
+  if (c.kind !== "video" && c.kind !== "image") return fail("Only a video or a photo can be replaced.");
+  if (file.kind === "audio") return fail("Pick a video or a photo.");
+  if (file.id === c.mediaId) return fail("That is the file this clip already shows.");
+  let next: Clip = { ...c, kind: file.kind, mediaId: file.id };
+  if (file.kind === "image") {
+    for (const k of ["in", "speed", "volume", "enhance"] as const) next = omit(next, k);
+    return done(swap(doc, f, next), [id]);
+  }
+  const speed = c.kind === "video" ? (c.speed ?? 1) : 1;
+  let from = c.kind === "video" ? (c.in ?? 0) : 0;
+  const len = file.duration && file.duration > 0 ? Math.round(file.duration * US) : (src?.(file.id) ?? null);
+  if (len && from >= len - MIN_CLIP_US * speed) from = 0;
+  next = { ...next, in: from, speed, volume: c.kind === "video" ? (c.volume ?? 1) : 1 };
+  if (len && len > 0) {
+    const { sf, ef } = span(c, fps);
+    const room = Math.floor(((frameUs(sf, fps) + (len - from) / speed) * fps) / US + 1e-6);
+    if (room < ef) {
+      next = place(next, sf, Math.max(room, minEnd(sf, fps)), fps);
+      next = setKeys(next, cutKeys(c, 0, next.dur));
+    }
+  }
+  return done(swap(doc, f, next), [id]);
+}
+
 /* ------------------------------------------------------------------ moving */
 
 /** One clip to a new start, on its own track or another that holds its kind. It lands in the free spot nearest to where it was dropped. */

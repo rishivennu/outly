@@ -66,6 +66,20 @@ export function redo(h: History): History {
 }
 
 /**
+ * R1580: back to a document that was on screen earlier, as if the steps since had never been made: a tool's Cancel.
+ * Those steps are dropped, not kept for Redo, since cancelling is not undoing. When that document is no longer among
+ * the steps (it fell off the oldest end, or it was undone past) it comes back as a step of its own, so Undo still
+ * reaches what was there.
+ */
+export function rewind(h: History, doc: ProjectDoc, label = "Cancel"): History {
+  if (doc === h.doc) return seal(h);
+  for (let i = h.past.length - 1; i >= 0; i--) {
+    if (h.past[i]!.doc === doc) return { doc, past: h.past.slice(0, i), future: [], open: null };
+  }
+  return commit(seal(h), doc, label);
+}
+
+/**
  * Swaps the document on screen without a step: for what is not the user's edit (another tab's copy was loaded, an
  * older project was moved onto the frame grid). With `clear` the steps go too, since they belong to the old document.
  */

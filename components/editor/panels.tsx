@@ -107,8 +107,30 @@ export function TransitionPanel({ clip }: { clip: Clip }) {
 const WEIGHT_LABEL: Record<number, string> = { 400: "Regular", 500: "Medium", 700: "Bold", 900: "Black" };
 const ANIM_LABEL: Record<TextAnim, string> = { none: "None", fade: "Fade", rise: "Rise", pop: "Pop", slide: "Slide" };
 
-/** R1579: `only` shows one part on its own (the words and the font, the box and outline, or the spacing and motion), for a tool on a phone. */
-export function TextPanel({ clip, only }: { clip: Clip; only?: "words" | "style" | "motion" }) {
+/** R1580: quick sizes and colours for a text, one tap each, next to the slider and the picker. */
+const TEXT_SIZES = [
+  { value: 48, label: "Small" },
+  { value: 72, label: "Medium" },
+  { value: 110, label: "Large" },
+  { value: 160, label: "Huge" },
+] as const;
+const TEXT_SWATCHES = [
+  { value: "#ffffff", label: "White" },
+  { value: "#000000", label: "Black" },
+  { value: "#aef50a", label: "Lime" },
+  { value: "#ffe14d", label: "Yellow" },
+  { value: "#ff4d4d", label: "Red" },
+  { value: "#4da3ff", label: "Blue" },
+] as const;
+
+/** A text's one part on its own, for a tool on a phone and a tablet. */
+export type TextOnly = "words" | "font" | "size" | "color" | "style" | "motion";
+
+/**
+ * R1579: `only` shows one part on its own (the words and the font, the box and outline, or the spacing and motion), for a tool on a phone.
+ * R1580: the words, the font, the size and the colour are tools of their own too, each with quick picks.
+ */
+export function TextPanel({ clip, only }: { clip: Clip; only?: TextOnly }) {
   const ed = useEd();
   const s: TextStyle = clip.style ?? DEFAULT_TEXT;
   const [words, setWords] = useState(clip.text ?? "");
@@ -116,9 +138,62 @@ export function TextPanel({ clip, only }: { clip: Clip; only?: "words" | "style"
   const set = (patch: Partial<TextStyle>, name?: string) => patchClip(ed, clip.id, { style: { ...s, ...patch } }, "Text style", name && `text-${name}`);
   const done = ed.seal;
   const weights = fontWeights(s.font);
-  const show = (p: "words" | "style" | "motion") => !only || only === p;
+  const show = (p: TextOnly) => !only || only === p;
+  const fontPart = (
+    <>
+      <Pick label="Font" value={s.font} options={FONTS.map((f) => ({ value: f, label: f }))} onChange={(font: FontName) => set({ font, weight: fontFile(font, s.weight).weight })} testid="editor-text-font" />
+      {weights.length > 1 && <Pick label="Weight" value={fontFile(s.font, s.weight).weight} options={weights.map((w) => ({ value: w, label: WEIGHT_LABEL[w] ?? String(w) }))} onChange={(weight) => set({ weight })} testid="editor-text-weight" />}
+    </>
+  );
+  const sizePart = <Slider label="Size" min={16} max={300} step={1} value={s.size} show={`${Math.round(s.size)} px`} reset={DEFAULT_TEXT.size} onChange={(size) => set({ size }, "size")} onDone={done} testid="editor-text-size" />;
+  const colorPart = <Color label="Colour" value={s.color} onChange={(color) => set({ color }, "color")} onDone={done} testid="editor-text-color" />;
+  const alignPart = (
+    <Seg
+      label="Alignment"
+      value={s.align}
+      onChange={(align) => set({ align })}
+      options={[
+        { value: "left", label: "Left" },
+        { value: "center", label: "Centre" },
+        { value: "right", label: "Right" },
+      ]}
+    />
+  );
+  const casePart = (
+    <>
+      <Toggle label="Capitals" on={!!s.upper} onChange={(upper) => set({ upper })} />
+      <Toggle label="Slanted" on={!!s.italic} onChange={(italic) => set({ italic })} />
+    </>
+  );
   return (
     <>
+      {only === "font" && (
+        <Section title="Font" testid="editor-text-font-part">
+          {fontPart}
+          {casePart}
+        </Section>
+      )}
+      {only === "size" && (
+        <Section title="Size" testid="editor-text-size-part">
+          <Seg label="Quick sizes" value={TEXT_SIZES.some((x) => x.value === Math.round(s.size)) ? Math.round(s.size) : null} options={TEXT_SIZES.map((x) => ({ value: x.value as number, label: x.label }))} onChange={(size) => set({ size })} testid="editor-text-sizes" />
+          {sizePart}
+        </Section>
+      )}
+      {only === "color" && (
+        <Section title="Colour" testid="editor-text-color-part">
+          <div role="radiogroup" aria-label="Quick colours" className="flex flex-wrap gap-1.5">
+            {TEXT_SWATCHES.map((c) => {
+              const on = s.color.toLowerCase() === c.value;
+              return (
+                <button key={c.value} type="button" role="radio" aria-checked={on} aria-label={c.label} title={c.label} data-testid={`editor-text-swatch-${c.label.toLowerCase()}`} onClick={() => !on && set({ color: c.value })} className={cn("grid h-10 w-10 place-items-center rounded-full ring-1 ring-border transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11 touch:w-11", on && "ring-[3px] ring-lime")}>
+                  <span aria-hidden className="h-7 w-7 rounded-full ring-1 ring-black/15" style={{ background: c.value }} />
+                </button>
+              );
+            })}
+          </div>
+          {colorPart}
+        </Section>
+      )}
       {show("words") && (
         <Section title="Text" testid="editor-text">
           <label className="block">
@@ -139,22 +214,11 @@ export function TextPanel({ clip, only }: { clip: Clip; only?: "words" | "style"
               }}
             />
           </label>
-          <Pick label="Font" value={s.font} options={FONTS.map((f) => ({ value: f, label: f }))} onChange={(font: FontName) => set({ font, weight: fontFile(font, s.weight).weight })} testid="editor-text-font" />
-          {weights.length > 1 && <Pick label="Weight" value={fontFile(s.font, s.weight).weight} options={weights.map((w) => ({ value: w, label: WEIGHT_LABEL[w] ?? String(w) }))} onChange={(weight) => set({ weight })} testid="editor-text-weight" />}
-          <Slider label="Size" min={16} max={300} step={1} value={s.size} show={`${Math.round(s.size)} px`} reset={DEFAULT_TEXT.size} onChange={(size) => set({ size }, "size")} onDone={done} testid="editor-text-size" />
-          <Color label="Colour" value={s.color} onChange={(color) => set({ color }, "color")} onDone={done} testid="editor-text-color" />
-          <Seg
-            label="Alignment"
-            value={s.align}
-            onChange={(align) => set({ align })}
-            options={[
-              { value: "left", label: "Left" },
-              { value: "center", label: "Centre" },
-              { value: "right", label: "Right" },
-            ]}
-          />
-          <Toggle label="Capitals" on={!!s.upper} onChange={(upper) => set({ upper })} />
-          <Toggle label="Slanted" on={!!s.italic} onChange={(italic) => set({ italic })} />
+          {!only && fontPart}
+          {!only && sizePart}
+          {!only && colorPart}
+          {alignPart}
+          {!only && casePart}
         </Section>
       )}
       {show("style") && (

@@ -59,6 +59,8 @@ export type Ed = {
   select: (ids: readonly string[], o?: { toggle?: boolean }) => void;
   apply: (r: Result | ProjectDoc, label: string, o?: ApplyOpts) => boolean;
   seal: () => void;
+  /** R1580: back to a timeline that was on screen earlier (from `peek()`), dropping the steps since: a tool's Cancel. */
+  rewind: (doc: ProjectDoc) => void;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -243,6 +245,7 @@ export function useProjectStore(initial: ProjectDetail, notify: Ed["notify"]): E
   const seal = useCallback(() => put(H.seal(histRef.current)), [put]);
   const peek = useCallback(() => histRef.current.doc, []);
   const rev = useCallback(() => revRef.current, []);
+  const rewind = useCallback((d: ProjectDoc) => put(H.rewind(histRef.current, d)), [put]);
   const undo = useCallback(() => put(H.undo(histRef.current)), [put]);
   const redo = useCallback(() => put(H.redo(histRef.current)), [put]);
 
@@ -425,6 +428,7 @@ export function useProjectStore(initial: ProjectDetail, notify: Ed["notify"]): E
     select,
     apply,
     seal,
+    rewind,
     undo,
     redo,
     canUndo: H.canUndo(hist),

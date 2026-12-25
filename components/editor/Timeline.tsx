@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Copy, Flag, Magnet, Maximize2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { Copy, Crosshair, Flag, Magnet, Maximize2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
 import { TRACK_HOLDS, US, docDurationUs, type Clip, type ClipKind, type Track } from "@/lib/editor/doc-core";
 import { addFileClip, addTrack, findClip, frameUs, moveClip, shiftClips, snapSpan, snapTargets, snapTime, toFrame, trackLabel, trimEnd, trimStart } from "@/lib/editor/timeline-core";
@@ -20,7 +20,14 @@ import { rulerLabel, rulerStep } from "./view-core";
  *
  * R1578: the section is its own stacking layer (isolate). The ruler, the playhead and the snap line stack inside it,
  * so none of them can ever paint over the preview, the header or a panel, whatever scrolls.
+ *
+ * R1580: "Centre" keeps the playhead in the middle and moves the timeline under it (on by default with a finger for
+ * a pointer, as phone editors do). Room as wide as half the view sits before 0 and after the end, so the first and
+ * the last frame can reach the middle too; a swipe scrolls the timeline and the playhead reads the moment under it.
+ * Clip times are unchanged by it: the room is a spacer before the ruler and each track, not an offset in the clips.
  */
+
+const CENTRE_KEY = "outlly.editor.centre";
 
 const PPS_MIN = 2;
 const PPS_MAX = 480;
@@ -57,6 +64,25 @@ export function Timeline({ className }: { className?: string }) {
   const leftRef = useRef(0);
   const [view, setView] = useState({ left: -256, width: 2048 });
   const [snapAt, setSnapAt] = useState<number | null>(null);
+  // R1580: the playhead in the middle. Null until asked: then it follows the pointer (a finger: on).
+  const [centre, setCentre] = useState<boolean | null>(null);
+  const [coarse, setCoarse] = useState(false);
+  useEffect(() => {
+    setCoarse(window.matchMedia?.("(pointer: coarse)").matches ?? false);
+    try {
+      const v = localStorage.getItem(CENTRE_KEY);
+      if (v === "1" || v === "0") setCentre(v === "1");
+    } catch {
+      // No storage (a private window): the default stands.
+    }
+  }, []);
+  const fixed = centre ?? coarse;
+  const fixedRef = useRef(fixed);
+  fixedRef.current = fixed;
+  // While a finger, the wheel or the scroll bar moves the timeline (and its fling after), not the playhead's own scrolling.
+  const userScroll = useRef(false);
+  const touching = useRef(false);
+  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const doc = ed.doc;
   const fps = doc.canvas.fps;
@@ -65,7 +91,12 @@ export function Timeline({ className }: { className?: string }) {
   const headW = compact ? 48 : 172;
   const headRef = useRef(headW);
   headRef.current = headW;
-  const contentW = Math.max(viewW - headW, (dur / US) * pps + Math.max(240, viewW * 0.5));
+  // R1580: the room before 0 and after the end that lets any moment reach the middle. In Centre the lanes end with the
+  // project, so the timeline can't be swiped past its last frame (the room after it is the pad).
+  const pad = fixed ? Math.max(0, Math.round((viewW - headW) / 2)) : 0;
+  const contentW = fixed ? Math.max(1, (dur / US) * pps) : Math.max(viewW - headW, (dur / US) * pps + Math.max(240, viewW * 0.5));
+  const padRef = useRef(pad);
+  padRef.current = pad;
 
   /** Pictures top-down as they are stacked (the last track is in front), then the sound tracks. */
   const rows = useMemo(() => [...doc.tracks.filter((t) => t.kind !== "audio").reverse(), ...doc.tracks.filter((t) => t.kind === "audio")], [doc.tracks]);
@@ -73,7 +104,7 @@ export function Timeline({ className }: { className?: string }) {
   const syncView = useCallback(() => {
     const sc = scroller.current;
     if (!sc) return;
-    const left = Math.floor(sc.scrollLeft / 256) * 256 - 256;
+    const left = Math.floor((sc.scrollLeft - padRef.current) / 256) * 256 - 256;
     const width = Math.ceil(sc.clientWidth / 256) * 256 + 768;
     setView((old) => (old.left === left && old.width === width ? old : { left, width }));
   }, []);
@@ -87,13 +118,32 @@ export function Timeline({ className }: { className?: string }) {
     const x = (c.t / US) * ppsRef.current;
     const room = (widthRef.current || sc.clientWidth) - headRef.current;
     const left = leftRef.current;
-    // The content runs well past the end, so this jump is never clamped; the scroll event that follows confirms it.
-    if (c.playing && !drag.current && (x < left || x > left + room - 24)) sc.scrollLeft = leftRef.current = Math.max(0, x - 40);
+    if (fixedRef.current) {
+      // R1580: the playhead stays in the middle and the timeline moves under it, unless a finger is moving it.
+      if (!drag.current && !userScroll.current && Math.abs(x - left) > 0.5) sc.scrollLeft = leftRef.current = x;
+    } else if (c.playing && !drag.current && (x < left || x > left + room - 24)) sc.scrollLeft = leftRef.current = Math.max(0, x - 40);
+    // The content runs well past the end, so these jumps are never clamped; the scroll event that follows confirms them.
     el.style.transform = `translateX(${x}px)`;
-    el.style.visibility = x < leftRef.current - 1 ? "hidden" : "visible";
+    el.style.visibility = x + padRef.current < leftRef.current - 1 ? "hidden" : "visible";
   }, []);
 
   useEffect(() => ed.clock.on(place), [ed.clock, place]);
+
+  /** R1580: a swipe is over. In Centre the timeline settles back under the playhead (a fling can't leave it off the end). */
+  const endScroll = () => {
+    userScroll.current = false;
+    if (fixedRef.current) place();
+  };
+
+  /** R1580: in Centre, the moment under the middle after the user scrolled is the playhead. */
+  const fromScroll = (v: number) => {
+    if (!userScroll.current) return;
+    clearTimeout(idle.current);
+    if (!touching.current) idle.current = setTimeout(endScroll, 160);
+    const E = edRef.current;
+    E.clock.pause();
+    E.clock.seek(toFrame(Math.max(0, (v / ppsRef.current) * US), E.peek().canvas.fps));
+  };
 
   useEffect(() => {
     const sc = scroller.current;
@@ -108,8 +158,22 @@ export function Timeline({ className }: { className?: string }) {
     const ro = new ResizeObserver(read);
     ro.observe(sc);
     // Ctrl or Cmd + wheel zooms the timeline instead of the page.
+    const settle = () => {
+      clearTimeout(idle.current);
+      idle.current = setTimeout(endScroll, 160);
+    };
+    const byHand = (on: boolean) => {
+      touching.current = on;
+      if (on) {
+        clearTimeout(idle.current);
+        userScroll.current = true;
+      } else settle();
+    };
     const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!e.ctrlKey && !e.metaKey) {
+        userScroll.current = true;
+        return settle();
+      }
       e.preventDefault();
       zoomTo(ppsRef.current * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
     };
@@ -121,14 +185,16 @@ export function Timeline({ className }: { className?: string }) {
     const apart = (t: TouchList) => Math.max(24, Math.abs(t[0]!.clientX - t[1]!.clientX));
     const mid = (t: TouchList) => Math.max(0, (t[0]!.clientX + t[1]!.clientX) / 2 - sc.getBoundingClientRect().left - headRef.current);
     const tStart = (e: TouchEvent) => {
+      byHand(true);
       if (e.touches.length !== 2 || drag.current) return;
-      pinch = { d0: apart(e.touches), pps0: ppsRef.current, sec: (sc.scrollLeft + mid(e.touches)) / ppsRef.current };
+      // In Centre the zoom holds the playhead in the middle; else the moment between the fingers.
+      pinch = { d0: apart(e.touches), pps0: ppsRef.current, sec: fixedRef.current ? edRef.current.clock.t / US : (sc.scrollLeft + mid(e.touches)) / ppsRef.current };
     };
     const tMove = (e: TouchEvent) => {
       if (!pinch || e.touches.length !== 2 || drag.current) return;
       if (e.cancelable) e.preventDefault();
       const to = clampPps((pinch.pps0 * apart(e.touches)) / pinch.d0);
-      const off = mid(e.touches);
+      const off = fixedRef.current ? padRef.current : mid(e.touches);
       const sec = pinch.sec;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -139,7 +205,17 @@ export function Timeline({ className }: { className?: string }) {
     };
     const tEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) pinch = null;
+      if (!e.touches.length) byHand(false);
     };
+    // The scroll bar, dragged with a mouse.
+    const pDown = (e: PointerEvent) => {
+      if (e.target === sc && e.pointerType === "mouse") byHand(true);
+    };
+    const pUp = () => {
+      if (touching.current) byHand(false);
+    };
+    sc.addEventListener("pointerdown", pDown);
+    window.addEventListener("pointerup", pUp);
     sc.addEventListener("touchstart", tStart, { passive: true });
     sc.addEventListener("touchmove", tMove, { passive: false });
     sc.addEventListener("touchend", tEnd);
@@ -152,6 +228,9 @@ export function Timeline({ className }: { className?: string }) {
       sc.removeEventListener("touchmove", tMove);
       sc.removeEventListener("touchend", tEnd);
       sc.removeEventListener("touchcancel", tEnd);
+      sc.removeEventListener("pointerdown", pDown);
+      window.removeEventListener("pointerup", pUp);
+      clearTimeout(idle.current);
     };
     // zoomTo reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,7 +244,8 @@ export function Timeline({ className }: { className?: string }) {
     const old = ppsRef.current;
     const x = (edRef.current.clock.t / US) * old;
     const seen = x >= sc.scrollLeft && x <= sc.scrollLeft + sc.clientWidth - headRef.current;
-    anchor.current = seen ? { sec: x / old, off: x - sc.scrollLeft } : { sec: sc.scrollLeft / old, off: 0 };
+    if (fixedRef.current) anchor.current = { sec: x / old, off: padRef.current };
+    else anchor.current = seen ? { sec: x / old, off: x - sc.scrollLeft } : { sec: sc.scrollLeft / old, off: 0 };
     setPps(to);
   }
 
@@ -180,14 +260,14 @@ export function Timeline({ className }: { className?: string }) {
   useLayoutEffect(() => {
     const sc = scroller.current;
     if (sc && anchor.current) {
-      sc.scrollLeft = Math.max(0, anchor.current.sec * pps - anchor.current.off);
+      sc.scrollLeft = Math.max(0, padRef.current + anchor.current.sec * pps - anchor.current.off);
       anchor.current = null;
     }
     // A zoom changes the content's width, which may clamp the scroll; this runs once per zoom, never on a frame.
     if (sc) leftRef.current = sc.scrollLeft;
     place();
     syncView();
-  }, [pps, headW, place, syncView]);
+  }, [pps, headW, pad, place, syncView]);
 
   // The first time the room is known, the whole timeline is shown (but never so tight that a clip is a sliver).
   useEffect(() => {
@@ -214,6 +294,14 @@ export function Timeline({ className }: { className?: string }) {
 
   function scrub(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
+    // R1580: in Centre the ruler moves with the timeline, so a finger scrolls it and a click only jumps there.
+    if (fixedRef.current) {
+      if (e.pointerType !== "touch") {
+        ed.clock.pause();
+        seekTo(e.clientX);
+      }
+      return;
+    }
     ed.clock.pause();
     e.currentTarget.setPointerCapture(e.pointerId);
     seekTo(e.clientX);
@@ -382,6 +470,25 @@ export function Timeline({ className }: { className?: string }) {
           <Magnet className="h-4 w-4" aria-hidden />
           <span>Snap</span>
         </button>
+        <button
+          type="button"
+          className={BTN}
+          data-testid="editor-centre"
+          aria-pressed={fixed}
+          title="Keep the playhead in the middle and move the timeline under it"
+          onClick={() => {
+            const next = !fixed;
+            setCentre(next);
+            try {
+              localStorage.setItem(CENTRE_KEY, next ? "1" : "0");
+            } catch {
+              // Kept for this visit only.
+            }
+          }}
+        >
+          <Crosshair className="h-4 w-4" aria-hidden />
+          <span>Centre</span>
+        </button>
         <span className="flex-1" />
         <button type="button" className={BTN} data-testid="editor-zoom-out" aria-label="Zoom the timeline out" disabled={pps <= PPS_MIN} onClick={() => zoomTo(pps / 1.5)}>
           <ZoomOut className="h-4 w-4" aria-hidden />
@@ -401,15 +508,17 @@ export function Timeline({ className }: { className?: string }) {
         data-testid="editor-timeline"
         className="relative min-h-0 flex-1 select-none overflow-auto overscroll-contain rounded-2xl bg-card hairline"
         onScroll={(e) => {
+          if (fixedRef.current) fromScroll(e.currentTarget.scrollLeft);
           leftRef.current = e.currentTarget.scrollLeft;
           syncView();
           place();
         }}
       >
-        <div className="relative" style={{ width: headW + contentW, minHeight: "100%" }}>
+        <div className="relative" style={{ width: headW + pad + contentW + pad, minHeight: "100%" }} data-centre={fixed || undefined}>
           <div className="sticky top-0 z-20 flex bg-card" style={{ height: RULER_H }}>
             <div className="sticky left-0 z-30 shrink-0 border-b border-r border-border/60 bg-card" style={{ width: headW }} />
-            <div ref={ruler} aria-hidden data-testid="editor-ruler" className="relative shrink-0 cursor-col-resize touch-none select-none border-b border-border/60" style={{ width: contentW, backgroundImage: minorPx >= 4 ? `repeating-linear-gradient(to right, hsl(var(--border)) 0 1px, transparent 1px ${minorPx}px)` : undefined, backgroundSize: `auto 6px`, backgroundRepeat: "repeat-x", backgroundPosition: "left bottom" }} onPointerDown={scrub} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && seekTo(e.clientX)}>
+            {pad > 0 && <div aria-hidden className="shrink-0 border-b border-border/60" style={{ width: pad }} />}
+            <div ref={ruler} aria-hidden data-testid="editor-ruler" className={cn("relative shrink-0 cursor-col-resize select-none border-b border-border/60", fixed ? "touch-pan-x" : "touch-none")} style={{ width: contentW, backgroundImage: minorPx >= 4 ? `repeating-linear-gradient(to right, hsl(var(--border)) 0 1px, transparent 1px ${minorPx}px)` : undefined, backgroundSize: `auto 6px`, backgroundRepeat: "repeat-x", backgroundPosition: "left bottom" }} onPointerDown={scrub} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && seekTo(e.clientX)}>
               {marks.map((m) => (
                 <span key={m} className="pointer-events-none absolute bottom-0 top-0 border-l border-border pl-1 text-[10.5px] leading-[18px] text-muted-foreground tabular-nums" style={{ left: (m / US) * pps }}>
                   {rulerLabel(m, step.major)}
@@ -423,6 +532,7 @@ export function Timeline({ className }: { className?: string }) {
           {rows.map((t, i) => (
             <div key={t.id} data-testid={`track-${t.id}`} data-kind={t.kind} role="group" aria-label={`${trackLabel(doc, t)}${t.locked ? ", locked" : ""}${t.muted ? ", muted" : ""}${t.hidden ? ", hidden" : ""}`} className="flex border-b border-border/40" style={{ height: ROW_H[t.kind] }}>
               <TrackHead ed={ed} doc={doc} track={t} width={headW} compact={compact} up={place2(t, i, -1)} down={place2(t, i, 1)} />
+              {pad > 0 && <div aria-hidden className="shrink-0" style={{ width: pad }} onClick={() => ed.select([])} />}
               <div
                 ref={(el) => {
                   if (el) lanes.current.set(t.id, el);
@@ -435,7 +545,8 @@ export function Timeline({ className }: { className?: string }) {
                 onClick={(e) => {
                   if (e.target !== e.currentTarget) return;
                   ed.select([]);
-                  seekTo(e.clientX);
+                  // In Centre a tap on an empty spot only lets go of the selection; the swipe moves the playhead.
+                  if (!fixed) seekTo(e.clientX);
                 }}
               >
                 {t.clips.map((c) => {
@@ -450,8 +561,8 @@ export function Timeline({ className }: { className?: string }) {
               </div>
             </div>
           ))}
-          {snapAt !== null && <div aria-hidden className="pointer-events-none absolute bottom-0 top-0 z-[24] w-px bg-[hsl(var(--foreground))]" style={{ left: headW + (snapAt / US) * pps }} />}
-          <div ref={head} aria-hidden data-testid="editor-playhead" className="pointer-events-none absolute bottom-0 top-0 z-[25] w-0" style={{ left: headW }}>
+          {snapAt !== null && <div aria-hidden className="pointer-events-none absolute bottom-0 top-0 z-[24] w-px bg-[hsl(var(--foreground))]" style={{ left: headW + pad + (snapAt / US) * pps }} />}
+          <div ref={head} aria-hidden data-testid="editor-playhead" className="pointer-events-none absolute bottom-0 top-0 z-[25] w-0" style={{ left: headW + pad }}>
             <span className="absolute -left-px top-0 h-full w-0.5 bg-lime" />
             <span className="absolute -left-[6px] top-0 h-3 w-3 rounded-b-[4px] bg-lime" />
           </div>

@@ -1,14 +1,15 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, CircleAlert, CloudOff, History, ListVideo, LoaderCircle, Plus, Redo2, RefreshCw, RotateCcw, Rows3, SlidersHorizontal, TriangleAlert, Undo2, Upload, type LucideIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Check, CircleAlert, CloudOff, Copy, History, Info, ListVideo, LoaderCircle, Plus, Redo2, RefreshCw, RotateCcw, Rows3, Settings2, SlidersHorizontal, TriangleAlert, Undo2, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
 import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
-import { ASPECTS, FPS, NAME_MAX, docDurationUs, type Aspect, type Fps } from "@/lib/editor/doc-core";
+import { ASPECTS, FPS, NAME_MAX, clipCount, docDurationUs, type Aspect, type Fps } from "@/lib/editor/doc-core";
 import type { ProjectDetail, VersionView } from "@/lib/editor/projects";
 import { setCanvas } from "@/lib/editor/timeline-core";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,7 @@ import { LeftPanel, type Picking, type TabId } from "./LeftPanel";
 import { Preview } from "./Preview";
 import { EdProvider, useProjectStore, type Ed } from "./store";
 import { Timeline } from "./Timeline";
-import { ago, clipsWords, lengthWords } from "./view-core";
+import { SPLIT_MAX, SPLIT_MIN, ago, clampSplit, clipsWords, lengthWords } from "./view-core";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
 const STALE = "This project changed in another tab or on another device.";
@@ -29,6 +30,9 @@ const ICON = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-foregro
 const SELECT = "h-9 rounded-full bg-secondary/60 px-3 text-[13px] font-semibold hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11";
 const CARD = "rounded-3xl bg-card p-3 hairline";
 const PANEL_BTN = "inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** R1580: where the dragged share of the height under the picture is kept on the device. */
+const SPLIT_KEY = "outlly.editor.split";
 
 /**
  * R1563: one project in the Editor. A toolbar (name, undo and redo, shape, frame rate, the save state, history,
@@ -44,6 +48,10 @@ const PANEL_BTN = "inline-flex min-h-11 min-w-0 items-center justify-center gap-
  * the room it is given. One header row: back, the name, the save state, undo and redo, Export and a menu with the
  * rest (history, the exports). Under 1024px the picture takes what is left over one of the timeline, Add or Edit,
  * picked in the bar at the foot: nothing needs the page to scroll, and a phone keyboard only shrinks the picture.
+ *
+ * R1580: the line between the picture and the room under it can be dragged (or moved with the arrow keys) to give
+ * either more height; the share is kept on the device and double-click puts it back. The menu also has the project's
+ * settings, a copy of the project and its facts (length, clips, size, frame rate, revision).
  */
 export function ProjectScreen({ initial, maxP, planName }: { initial: ProjectDetail; maxP: number; planName: string }) {
   const toast = useToast();
@@ -117,6 +125,27 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
   const [tool, setTool] = useState<ToolId | null>(null);
   const [tab, setTab] = useState<TabId>("media");
   const [library, setLibrary] = useState<Picking>(null);
+  const router = useRouter();
+  const [info, setInfo] = useState(false);
+  const [copying, setCopying] = useState(false);
+  // R1580: the dragged share of the height under the picture; null keeps the share each panel asks for.
+  const [split, setSplit] = useState<number | null>(null);
+  const lowerRef = useRef<HTMLDivElement>(null);
+  const dragSplit = useRef<{ y: number; h: number; vh: number; f: number | null } | null>(null);
+  useEffect(() => {
+    try {
+      const v = Number(localStorage.getItem(SPLIT_KEY));
+      if (v) setSplit(clampSplit(v));
+    } catch {}
+  }, []);
+  const keepSplit = (f: number | null) => {
+    setSplit(f);
+    try {
+      if (f === null) localStorage.removeItem(SPLIT_KEY);
+      else localStorage.setItem(SPLIT_KEY, String(f));
+    } catch {}
+  };
+  const viewH = () => window.visualViewport?.height ?? window.innerHeight;
   const pick = (s: "timeline" | "add" | "edit") => {
     setTool(null);
     setSide(s);
@@ -210,6 +239,21 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
     }
   }
 
+  async function duplicate() {
+    if (copying) return;
+    setCopying(true);
+    try {
+      await ed.ensureSaved();
+      const r = await api<{ project: { id: string; name: string } }>(`${url}/duplicate`, { method: "POST" });
+      toast(`Made “${r.project.name}”. Opening it.`, "ok");
+      router.push(`/editor/${encodeURIComponent(r.project.id)}`);
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setCopying(false);
+    }
+  }
+
   async function openExport() {
     // The server exports what is saved, so anything pending goes first. The window says so when it could not.
     await ed.ensureSaved().catch(() => false);
@@ -224,7 +268,20 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
     { id: "history", label: "History", icon: History, onSelect: () => void openHistory() },
     ...(EXTRAS.exportUi ? [{ id: "exports", label: "Exports of this project", icon: ListVideo, onSelect: () => setExportList(true) }] : []),
     ...(EXTRAS.exportUi && (ed.save === "failed" || (ed.conflict && mergeLater)) ? [{ id: "export", label: "Export", icon: Upload, onSelect: () => void openExport() }] : []),
+    {
+      id: "settings",
+      label: "Project settings",
+      icon: Settings2,
+      onSelect: () => {
+        ed.select([]);
+        pick("edit");
+      },
+    },
+    { id: "duplicate", label: copying ? "Making a copy" : "Duplicate project", icon: Copy, disabled: copying, onSelect: () => void duplicate() },
+    { id: "info", label: "Project info", icon: Info, onSelect: () => setInfo(true) },
   ];
+  const lengthUs = docDurationUs(ed.doc);
+  const splitStyle = split === null ? undefined : { height: `clamp(140px, calc(var(--vvh,100dvh)*${split}), calc(var(--vvh,100dvh)*${SPLIT_MAX}))` };
 
   return (
     <div data-testid="editor-screen" className="flex min-h-0 flex-1 flex-col gap-2 lg:gap-3">
@@ -342,7 +399,48 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
             panel bar steps out, like the tab bar does, so the field being typed in keeps its room. */}
         <Preview className={cn(CARD, "min-h-[150px] flex-1 max-lg:p-2 lg:col-start-2 lg:row-start-1 lg:min-h-0 [html[data-kb=open]_&]:min-h-[96px]")} />
 
-        <div data-testid="editor-lower" className={cn("flex shrink-0 flex-col lg:contents", tool ? "max-lg:h-[clamp(200px,calc(var(--vvh,100dvh)*0.4),440px)]" : side === "timeline" ? "max-lg:h-[clamp(160px,calc(var(--vvh,100dvh)*0.36),340px)]" : "max-lg:h-[clamp(220px,calc(var(--vvh,100dvh)*0.5),520px)]")}>
+        {/* R1580: drag the line (or use the arrow keys on it) to share the height between the picture and the room under it. */}
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Picture and timeline height"
+          aria-valuemin={Math.round(SPLIT_MIN * 100)}
+          aria-valuemax={Math.round(SPLIT_MAX * 100)}
+          aria-valuenow={split === null ? undefined : Math.round(split * 100)}
+          tabIndex={0}
+          data-testid="editor-resize"
+          title="Drag to resize. Double-click to reset."
+          className="group relative z-10 -my-2.5 flex h-5 shrink-0 cursor-row-resize touch-none items-center justify-center rounded-full before:absolute before:inset-x-0 before:-inset-y-3 focus-visible:outline-none lg:hidden [html[data-kb=open]_&]:hidden"
+          onPointerDown={(e) => {
+            const el = lowerRef.current;
+            if (!el || e.button > 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragSplit.current = { y: e.clientY, h: el.getBoundingClientRect().height, vh: viewH(), f: null };
+          }}
+          onPointerMove={(e) => {
+            const d = dragSplit.current;
+            if (!d) return;
+            d.f = clampSplit((d.h - (e.clientY - d.y)) / d.vh);
+            setSplit(d.f);
+          }}
+          onPointerUp={() => {
+            const d = dragSplit.current;
+            dragSplit.current = null;
+            if (d?.f != null) keepSplit(d.f);
+          }}
+          onPointerCancel={() => (dragSplit.current = null)}
+          onDoubleClick={() => keepSplit(null)}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "Home" && e.key !== "End") return;
+            e.preventDefault();
+            const cur = split ?? (lowerRef.current ? lowerRef.current.getBoundingClientRect().height / viewH() : 0.36);
+            keepSplit(e.key === "Home" ? SPLIT_MAX : e.key === "End" ? SPLIT_MIN : clampSplit(cur + (e.key === "ArrowUp" ? 0.04 : -0.04)));
+          }}
+        >
+          <span aria-hidden className="h-1 w-10 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-muted-foreground/70 group-focus-visible:bg-ring group-focus-visible:ring-2 group-focus-visible:ring-ring" />
+        </div>
+
+        <div ref={lowerRef} style={splitStyle} data-testid="editor-lower" className={cn("flex shrink-0 flex-col lg:contents", tool ? "max-lg:h-[clamp(200px,calc(var(--vvh,100dvh)*0.4),440px)]" : side === "timeline" ? "max-lg:h-[clamp(160px,calc(var(--vvh,100dvh)*0.36),340px)]" : "max-lg:h-[clamp(220px,calc(var(--vvh,100dvh)*0.5),520px)]")}>
           <Timeline className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:col-span-3 lg:row-start-2", (side !== "timeline" || tool) && "max-lg:hidden")} />
           {tool && <ToolPanel tool={tool} onDone={() => setTool(null)} className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:hidden")} />}
           <LeftPanel tab={tab} onTab={setTab} picking={library} onPicking={setLibrary} className={cn(CARD, "min-h-0 flex-1 overflow-hidden max-lg:p-2 lg:col-start-1 lg:row-start-1", side !== "add" && "max-lg:hidden")} />
@@ -361,6 +459,8 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
               pick("add");
             }}
             onLibrary={() => setLibrary("media")}
+            onReplace={() => setLibrary("replace")}
+            onOverlay={() => setLibrary("overlay")}
             onCanvas={() => pick("edit")}
             className="-my-1 lg:hidden [html[data-kb=open]_&]:hidden"
           />
@@ -409,6 +509,25 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
             Keep mine as a new revision
           </Button>
         </div>
+      </Sheet>
+
+      <Sheet open={info} onOpenChange={setInfo} side="center" title="Project info" description="What this project holds right now.">
+        <dl data-testid="editor-info" className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 pt-3 text-[14px]">
+          <dt className="text-muted-foreground">Length</dt>
+          <dd className="font-medium tabular-nums">{lengthUs ? lengthWords(lengthUs / 1000) : "Empty"}</dd>
+          <dt className="text-muted-foreground">Clips</dt>
+          <dd className="font-medium">{clipsWords(clipCount(ed.doc))}, on {ed.doc.tracks.length === 1 ? "1 track" : `${ed.doc.tracks.length} tracks`}</dd>
+          <dt className="text-muted-foreground">Shape</dt>
+          <dd className="font-medium tabular-nums">
+            {canvas.aspect}, {canvas.width} x {canvas.height}
+          </dd>
+          <dt className="text-muted-foreground">Frame rate</dt>
+          <dd className="font-medium tabular-nums">{canvas.fps} frames a second</dd>
+          <dt className="text-muted-foreground">Revision</dt>
+          <dd className="font-medium tabular-nums">{ed.revision}</dd>
+          <dt className="text-muted-foreground">Saved</dt>
+          <dd className="font-medium">{state.text}</dd>
+        </dl>
       </Sheet>
 
       <Sheet open={history} onOpenChange={setHistory} title="History" description="Earlier states of this timeline, kept every few minutes while you edit.">

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, Film, ImageIcon, LoaderCircle, Search, Upload, X } from "lucide-react";
+import { Camera, Check, Film, ImageIcon, LoaderCircle, Search, Upload, X } from "lucide-react";
 import { readVideo } from "@/components/create/frame";
 import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
@@ -53,6 +53,8 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
   const [sending, setSending] = useState<Sending[]>([]);
   const seq = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  // R1580: the camera, on a phone or a tablet; what it records goes up like any other upload.
+  const camera = useRef<HTMLInputElement>(null);
   const queue = useRef<{ key: string; file: File; from: number }[]>([]);
   const ctrls = useRef(new Map<string, AbortController>());
   const running = useRef(false);
@@ -232,10 +234,30 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
         {upload && (
           <div className="space-y-2">
             <input ref={input} type="file" multiple={multi} accept={`${acceptAttr(lim)},${PHOTO_ACCEPT}`} className="sr-only" tabIndex={-1} aria-hidden data-testid="editor-library-file" onChange={(e) => addFiles(e.target.files)} />
-            <Button variant="subtle" size="sm" data-testid="editor-library-upload" onClick={() => input.current?.click()}>
-              <Upload className="h-4 w-4" aria-hidden />
-              Upload from this device
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="subtle" size="sm" data-testid="editor-library-upload" onClick={() => input.current?.click()}>
+                <Upload className="h-4 w-4" aria-hidden />
+                Upload from this device
+              </Button>
+              <input
+                ref={camera}
+                type="file"
+                accept="video/*,image/*"
+                capture="environment"
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden
+                data-testid="editor-library-camera-file"
+                onChange={(e) => {
+                  addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <Button variant="subtle" size="sm" data-testid="editor-library-camera" className="[@media(pointer:fine)]:hidden" onClick={() => camera.current?.click()}>
+                <Camera className="h-4 w-4" aria-hidden />
+                Use the camera
+              </Button>
+            </div>
             {sending.length > 0 && (
               <ul className="space-y-1.5" aria-label="Uploads">
                 {sending.map((s) => (

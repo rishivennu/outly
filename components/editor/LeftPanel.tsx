@@ -4,7 +4,7 @@ import { Captions, Film, ImageIcon, Music, Palette, Plus, Shuffle, Sparkles, Squ
 import { Button } from "@/components/ui/button";
 import { DEFAULT_TEXT, clock, docMediaIds, fileUs, type Clip, type TextStyle } from "@/lib/editor/doc-core";
 import type { EditorFile } from "@/lib/editor/projects";
-import { addColorClip, addFileClip, addFileClips, addTextClip, findClip } from "@/lib/editor/timeline-core";
+import { addColorClip, addFileClip, addFileClips, addOverlay, addTextClip, findClip, replaceMedia } from "@/lib/editor/timeline-core";
 import type { LibraryFile } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 import { DRAG_MEDIA } from "./actions";
@@ -22,8 +22,9 @@ import { fileFromLibrary, useEd, type Ed, type MediaInfo } from "./store";
  */
 
 export type TabId = "media" | "text" | "audio" | "transitions" | "adjust" | "captions" | "smart";
-/** Which library window is open: files to place, or a video to take the sound of. */
-export type Picking = null | "media" | "audio";
+/** Which library window is open: files to place, a video to take the sound of, a file for the selected clip (R1580), or one to lay over the picture (R1580). */
+export type Picking = null | "media" | "audio" | "replace" | "overlay";
+const PICK_TITLE: Record<Exclude<Picking, null>, string> = { media: "Add to the timeline", audio: "Pick a video to use its sound", replace: "Replace the clip with", overlay: "Lay over the picture" };
 const TABS: readonly { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "media", label: "Media", icon: Film },
   { id: "text", label: "Text", icon: Type },
@@ -132,9 +133,22 @@ export function LeftPanel({ className, tab: tabIn, onTab, picking: pickIn, onPic
   const addFile = (f: EditorFile, as?: "audio") => ed.apply(addFileClip(ed.peek(), f, { at: ed.clock.t, as }), `Add ${f.name}`, { select: true });
   const fromLibrary = (f: LibraryFile) => {
     const file = fileFromLibrary(f);
-    const as = picking === "audio" ? "audio" : undefined;
+    const mode = picking;
+    const as = mode === "audio" ? "audio" : undefined;
     setPicking(null);
     if (!file) return ed.notify("The Editor places videos and photos. Pick one of those.", "info");
+    if (mode === "replace") {
+      const target = ed.sel.length === 1 ? ed.sel[0]! : null;
+      if (!target) return ed.notify("Select the clip to replace first.", "info");
+      ed.addFile(file);
+      if (ed.apply(replaceMedia(ed.peek(), target, file, ed.sourceUs), `Replace with ${file.name}`, { select: true })) ed.notify(`The clip shows ${file.name} now, with its place and settings kept.`, "ok");
+      return;
+    }
+    if (mode === "overlay") {
+      ed.addFile(file);
+      ed.apply(addOverlay(ed.peek(), file, ed.clock.t), `Overlay ${file.name}`, { select: true });
+      return;
+    }
     if (as && file.kind !== "video") return ed.notify("A photo has no sound. Pick a video to use its sound.", "info");
     ed.addFile(file);
     addFile(file, as);
@@ -260,7 +274,7 @@ export function LeftPanel({ className, tab: tabIn, onTab, picking: pickIn, onPic
         {tab === "captions" && EXTRAS.captions && <Extra ed={ed} render={EXTRAS.captions} />}
         {tab === "smart" && EXTRAS.smart && <Extra ed={ed} render={EXTRAS.smart} />}
       </div>
-      <FilePicker open={picking !== null} onOpenChange={(o) => !o && setPicking(null)} onPick={fromLibrary} onPickMany={picking === "media" ? fromLibraryMany : undefined} upload title={picking === "audio" ? "Pick a video to use its sound" : "Add to the timeline"} />
+      <FilePicker open={picking !== null} onOpenChange={(o) => !o && setPicking(null)} onPick={fromLibrary} onPickMany={picking === "media" ? fromLibraryMany : undefined} upload title={picking ? PICK_TITLE[picking] : PICK_TITLE.media} />
     </div>
   );
 }

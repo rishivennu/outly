@@ -27,8 +27,8 @@ const TOGGLE_BTN = "inline-flex h-9 flex-1 items-center justify-center gap-1.5 r
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 /** R1579: one part of a clip's settings, shown on its own when a tool is picked in the tool bar under the picture. */
-export type ClipPart = "text" | "text-style" | "text-motion" | "color" | "transform" | "crop" | "speed" | "volume" | "fades" | "adjust" | "keys" | "transition";
-const TEXT_PART = { text: "words", "text-style": "style", "text-motion": "motion" } as const;
+export type ClipPart = "text" | "text-font" | "text-size" | "text-color" | "text-style" | "text-motion" | "color" | "transform" | "crop" | "speed" | "volume" | "fades" | "adjust" | "keys" | "transition";
+const TEXT_PART = { text: "words", "text-font": "font", "text-size": "size", "text-color": "color", "text-style": "style", "text-motion": "motion" } as const;
 
 function ClipPanels({ ed, clip, track, only }: { ed: Ed; clip: Clip; track: Track; only?: ClipPart }) {
   const t = usePlayhead(ed.clock, 4);
