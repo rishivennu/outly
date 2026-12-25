@@ -97,7 +97,7 @@ describe("R1585 wiring", () => {
     const admin = read("app/api/admin/rendering/route.ts");
     expect(admin).toContain('export const GET = adminRoute("platforms"');
     expect(admin).toContain("export const PUT = adminRoute(");
-    expect(admin).toContain("z.number().int().min(0).max(100)");
+    expect(admin).toContain("z.number().refine(isRolloutStep");
     expect(admin).toContain(".strict()");
     expect(admin).toContain('saveConfig("rendering", b)');
     expect(admin).toContain("adminEvent(");

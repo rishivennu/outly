@@ -102,7 +102,7 @@ export function DeviceRenderCard({ initial, load }: { initial: DeviceRollout; lo
         )}
         <p className="mt-3 text-[12.5px] text-muted-foreground">
           {load?.capped ? "A week had more records than this page reads, so the real numbers are higher. " : ""}
-          Editor exports made on a device aren't counted: nothing about them is sent to Outlly.
+          Editor exports made on a device aren't counted: nothing about them is sent to Outlly. The servers' time adds up finished videos only, so one that failed or was tried again adds nothing for the part that didn't finish. Clips made on a device include those made in the tab.
         </p>
       </div>
     </Card>

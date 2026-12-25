@@ -155,11 +155,12 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
   }, [offered, where, run, result]);
 
   // The battery, where the browser shows one, while the window is open or a device export runs.
-  const watching = open || !!run;
+  // R1586: a running device export keeps its battery reading even when the admin takes the choice away meanwhile.
+  const watching = (open && !!files) || !!run;
   useEffect(() => {
-    if (!watching || !files) return;
+    if (!watching) return;
     return watchPower(setPower);
-  }, [watching, files]);
+  }, [watching]);
 
   // Leaving the editor stops a device export and lets its file go (unless it is still being saved).
   useEffect(

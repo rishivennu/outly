@@ -2,14 +2,14 @@ import { z } from "zod";
 import { json } from "@/lib/http";
 import { adminEvent, adminRoute } from "@/lib/admin/route";
 import { getConfig, saveConfig } from "@/lib/settings";
-import { normalizeRollout, rolloutLine } from "@/lib/render/rollout-core";
+import { isRolloutStep, normalizeRollout, rolloutLine } from "@/lib/render/rollout-core";
 
 export const dynamic = "force-dynamic";
 
 /** R1585: who is offered making videos on their own device (Setting "rendering"). */
 export const GET = adminRoute("platforms", async () => json({ rendering: normalizeRollout(await getConfig("rendering")) }));
 
-const Body = z.object({ editor: z.boolean().optional(), clipper: z.boolean().optional(), percent: z.number().int().min(0).max(100).optional() }).strict();
+const Body = z.object({ editor: z.boolean().optional(), clipper: z.boolean().optional(), percent: z.number().refine(isRolloutStep, "Choose 5, 10, 25, 50 or 100.").optional() }).strict();
 
 /** Saves one or more of the three choices; reaches every studio the next time it opens the export window or the Clipper. */
 export const PUT = adminRoute(

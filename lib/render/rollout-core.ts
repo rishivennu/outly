@@ -15,6 +15,8 @@ export interface DeviceRollout {
 }
 export const ROLLOUT_DEFAULT: DeviceRollout = { editor: true, clipper: true, percent: 100 };
 export const ROLLOUT_STEPS = [5, 10, 25, 50, 100] as const;
+/** R1586: the only shares the admin can save. Turning it off is the two switches, not a share of 0. */
+export const isRolloutStep = (n: unknown): n is (typeof ROLLOUT_STEPS)[number] => (ROLLOUT_STEPS as readonly unknown[]).includes(n);
 
 export function normalizeRollout(c: Partial<DeviceRollout> | null | undefined): DeviceRollout {
   const n = typeof c?.percent === "number" && Number.isFinite(c.percent) ? Math.round(c.percent) : ROLLOUT_DEFAULT.percent;
@@ -57,5 +59,7 @@ export function rolloutLine(c: DeviceRollout): string {
   if (!c.editor && !c.clipper) return "Off. Every video is made on Outlly's servers or in the tab, as before device rendering.";
   const where = c.editor && c.clipper ? "the Editor and Shorts Clipper" : c.editor ? "the Editor" : "Shorts Clipper";
   if (c.percent <= 0) return `Switched on for ${where}, but the share is 0%, so nobody is offered it.`;
-  return c.percent >= 100 ? `Offered to every studio in ${where}.` : `Offered to about ${c.percent} in 100 studios in ${where}. The rest make videos on Outlly's servers.`;
+  // R1586: without it the Editor exports on the servers, and Shorts Clipper makes the clip in the tab.
+  const rest = c.editor && c.clipper ? "on Outlly's servers or in the tab" : c.editor ? "on Outlly's servers" : "in the tab";
+  return c.percent >= 100 ? `Offered to every studio in ${where}.` : `Offered to about ${c.percent} in 100 studios in ${where}. The rest make videos ${rest}.`;
 }

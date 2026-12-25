@@ -27,15 +27,18 @@ Admin, Platforms, the "Device rendering" card. Three choices, saved as the setti
 - **Editor**: the export window offers "On this device".
 - **Shorts Clipper**: clips can be made on the device.
 - **Share of studios**: 5, 10, 25, 50 or 100 in 100. A studio's place is fixed by its id (`bucketOf`), so a studio
-  that had it at 10 still has it at 25, and nobody flips back and forth as the share grows.
+  that had it at 10 still has it at 25, and nobody flips back and forth as the share grows. The admin route takes
+  only those five numbers; any other share is refused (R1586).
 
 The default is on for both, for every studio, which is how R1580 to R1584 already run in production. Nothing changes
 on deploy.
 
 How a change reaches people: the page asks `GET /api/me/rendering` when the Editor or the Clipper opens and again
 each time the export window is opened (at most once in 30 seconds). When the answer is no, the choice of where to
-make the video is not drawn at all and the export goes to Outlly's servers. An export that is already running on a
-device is not stopped by the switch; it finishes and can be saved.
+make the video is not drawn at all. In the Editor the export then goes to Outlly's servers. In Shorts Clipper the
+clip is made in the tab ("Export in this tab"), as it was before device rendering; that still runs in the creator's
+browser, not on the servers. An export that is already running on a device is not stopped by the switch; it
+finishes and can be saved, and its battery reading keeps updating (R1586).
 
 If the question fails (offline, a server error), the page keeps what it last knew. A browser that never got an
 answer offers device rendering, the same as before R1585.
@@ -57,7 +60,11 @@ The same admin card shows "Rendering in the last 7 days" against the 7 days befo
 - **Editor exports on Outlly's servers**: finished rows in `editorRender`.
 - **Clips on Outlly's servers** and **clips made on a device**: `render_rendered` clip events; the event says who
   made the clip.
-- **Server time**: start to finish of those server exports and clips, added up.
+- **Server time**: start to finish of those server exports and clips, added up. Only finished ones are counted. A
+  render that failed, was cancelled or ran out of memory adds nothing, and for one that was tried again only the last
+  go is counted, so the real time is higher than the card shows.
+- **Clips made on a device** counts every clip the creator's browser made, which includes "Export in this tab". With
+  the Clipper switch off this number does not drop to zero.
 
 What it cannot show: Editor exports made on a device. They send nothing to Outlly (that is the point), so they are
 not counted anywhere. The saving shows up as fewer server exports and less server time for the same number of
@@ -65,6 +72,8 @@ active studios, not as a count of device exports. Read it next to the studio cou
 week also lowers the server numbers.
 
 At most 5,000 rows a week are read for each kind. Past that the card still shows numbers, but they are a floor.
+The page reads those rows each time it is opened; neither table has an index made for this question, so with a lot
+of history the card will get slow before it gets wrong. Not changed yet (it needs a database migration).
 
 ## Publishing
 
