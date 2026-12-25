@@ -14,9 +14,10 @@ import { setCanvas } from "@/lib/editor/timeline-core";
 import { cn } from "@/lib/utils";
 import { copySelected, deleteSelected, duplicateSelected, markerAtPlayhead, pasteAtPlayhead, shuttle, splitAtPlayhead, stepFrames } from "./actions";
 import { useNow } from "./device";
+import { ContextBar, ToolPanel, type ToolId } from "./ContextBar";
 import { EXTRAS } from "./extras";
 import { Inspector } from "./Inspector";
-import { LeftPanel } from "./LeftPanel";
+import { LeftPanel, type Picking, type TabId } from "./LeftPanel";
 import { Preview } from "./Preview";
 import { EdProvider, useProjectStore, type Ed } from "./store";
 import { Timeline } from "./Timeline";
@@ -112,6 +113,14 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
   const [mergeLater, setMergeLater] = useState(false);
   // Under 1024px: what the room under the picture shows.
   const [side, setSide] = useState<"timeline" | "add" | "edit">("timeline");
+  // R1579: the tool picked in the tool bar, whose settings then take the timeline's room; the Add tab; the library window.
+  const [tool, setTool] = useState<ToolId | null>(null);
+  const [tab, setTab] = useState<TabId>("media");
+  const [library, setLibrary] = useState<Picking>(null);
+  const pick = (s: "timeline" | "add" | "edit") => {
+    setTool(null);
+    setSide(s);
+  };
 
   const edRef = useRef(ed);
   edRef.current = ed;
@@ -333,24 +342,40 @@ function Screen({ ed, initial, maxP, planName }: { ed: Ed; initial: ProjectDetai
             panel bar steps out, like the tab bar does, so the field being typed in keeps its room. */}
         <Preview className={cn(CARD, "min-h-[150px] flex-1 max-lg:p-2 lg:col-start-2 lg:row-start-1 lg:min-h-0 [html[data-kb=open]_&]:min-h-[96px]")} />
 
-        <div data-testid="editor-lower" className={cn("flex shrink-0 flex-col lg:contents", side === "timeline" ? "max-lg:h-[clamp(160px,calc(var(--vvh,100dvh)*0.36),340px)]" : "max-lg:h-[clamp(220px,calc(var(--vvh,100dvh)*0.5),520px)]")}>
-          <Timeline className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:col-span-3 lg:row-start-2", side !== "timeline" && "max-lg:hidden")} />
-          <LeftPanel className={cn(CARD, "min-h-0 flex-1 overflow-hidden max-lg:p-2 lg:col-start-1 lg:row-start-1", side !== "add" && "max-lg:hidden")} />
+        <div data-testid="editor-lower" className={cn("flex shrink-0 flex-col lg:contents", tool ? "max-lg:h-[clamp(200px,calc(var(--vvh,100dvh)*0.4),440px)]" : side === "timeline" ? "max-lg:h-[clamp(160px,calc(var(--vvh,100dvh)*0.36),340px)]" : "max-lg:h-[clamp(220px,calc(var(--vvh,100dvh)*0.5),520px)]")}>
+          <Timeline className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:col-span-3 lg:row-start-2", (side !== "timeline" || tool) && "max-lg:hidden")} />
+          {tool && <ToolPanel tool={tool} onDone={() => setTool(null)} className={cn(CARD, "min-h-0 flex-1 max-lg:p-2 lg:hidden")} />}
+          <LeftPanel tab={tab} onTab={setTab} picking={library} onPicking={setLibrary} className={cn(CARD, "min-h-0 flex-1 overflow-hidden max-lg:p-2 lg:col-start-1 lg:row-start-1", side !== "add" && "max-lg:hidden")} />
           <div data-lenis-prevent className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain lg:col-start-3 lg:row-start-1", side !== "edit" && "max-lg:hidden")}>
             <Inspector maxP={maxP} planName={planName} />
           </div>
         </div>
 
+        {/* R1579: under the timeline, the tools for what is selected (or, with nothing selected, what can be added). */}
+        {side === "timeline" && (
+          <ContextBar
+            tool={tool}
+            onTool={setTool}
+            onAdd={(t) => {
+              setTab(t);
+              pick("add");
+            }}
+            onLibrary={() => setLibrary("media")}
+            onCanvas={() => pick("edit")}
+            className="-my-1 lg:hidden [html[data-kb=open]_&]:hidden"
+          />
+        )}
+
         <div role="group" aria-label="Panels" className="grid shrink-0 grid-cols-3 gap-1 rounded-full bg-secondary/60 p-1 lg:hidden [html[data-kb=open]_&]:hidden">
-          <button type="button" aria-pressed={side === "timeline"} data-testid="editor-open-timeline" onClick={() => setSide("timeline")} className={cn(PANEL_BTN, side === "timeline" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+          <button type="button" aria-pressed={side === "timeline" && !tool} data-testid="editor-open-timeline" onClick={() => pick("timeline")} className={cn(PANEL_BTN, side === "timeline" && !tool ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
             <Rows3 className="h-4 w-4 shrink-0" aria-hidden />
             Timeline
           </button>
-          <button type="button" aria-pressed={side === "add"} data-testid="editor-open-add" onClick={() => setSide("add")} className={cn(PANEL_BTN, side === "add" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+          <button type="button" aria-pressed={side === "add" && !tool} data-testid="editor-open-add" onClick={() => pick("add")} className={cn(PANEL_BTN, side === "add" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
             <Plus className="h-4 w-4 shrink-0" aria-hidden />
             Add
           </button>
-          <button type="button" aria-pressed={side === "edit"} data-testid="editor-open-inspector" onClick={() => setSide("edit")} className={cn(PANEL_BTN, side === "edit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
+          <button type="button" aria-pressed={side === "edit" && !tool} data-testid="editor-open-inspector" onClick={() => pick("edit")} className={cn(PANEL_BTN, side === "edit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground")}>
             <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden />
             Edit{ed.sel.length ? ` (${ed.sel.length})` : ""}
           </button>

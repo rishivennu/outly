@@ -294,6 +294,53 @@ export function addColorClip(doc: ProjectDoc, color: string, o: Where & { dur?: 
   return insert(doc, { kind: "color", color }, o.dur ?? PHOTO_US, o);
 }
 
+/**
+ * R1579: several files at once, in the order given. With `at` the first lands there and each next one right where the
+ * one before it ends, on the same track when it has room (so a pick from the media library plays in the order it was
+ * picked); without, each goes to the end of the first track of its kind. One result, so the whole pick is one undo step.
+ */
+export function addFileClips(doc: ProjectDoc, files: readonly FileRef[], o: { at?: number; as?: "audio" } = {}): Result {
+  if (!files.length) return fail("Pick a file first.");
+  let out = doc;
+  const made: string[] = [];
+  let at = o.at;
+  let trackId: string | undefined;
+  for (const f of files) {
+    const r = addFileClip(out, f, { at, as: o.as, trackId });
+    if (!r.ok) return r;
+    out = r.doc;
+    made.push(...r.ids);
+    // The next one tries the same track first, right after this one.
+    const got = findClip(out, r.ids[0]!);
+    if (got) trackId = got.track.id;
+    if (at !== undefined && got) at = got.clip.start + got.clip.dur;
+  }
+  return done(out, made);
+}
+
+/**
+ * R1579: a video's sound onto its own audio clip, under the video and exactly as long, playing the same part of the
+ * file at the same speed with the same level, fades and clean-up. The video itself goes quiet, so nothing is heard
+ * twice, and the sound can now be trimmed, moved or faded apart from the picture.
+ */
+export function extractAudio(doc: ProjectDoc, id: string): Result {
+  const f = findClip(doc, id);
+  if (!f) return fail(NOT_FOUND);
+  if (f.track.locked) return fail(LOCKED);
+  const c = f.clip;
+  if (c.kind !== "video" || !c.mediaId) return fail("Only a video has sound to take out.");
+  if ((c.volume ?? 1) === 0) return fail("This video is already silent. Its sound may be on an audio track already.");
+  const body: Body = { kind: "audio", mediaId: c.mediaId, in: c.in ?? 0, speed: c.speed ?? 1, volume: c.volume ?? 1 };
+  if (c.fadeIn) body.fadeIn = c.fadeIn;
+  if (c.fadeOut) body.fadeOut = c.fadeOut;
+  if (c.enhance) body.enhance = true;
+  const r = insert(doc, body, c.dur, { at: c.start });
+  if (!r.ok) return r;
+  const quiet = updateClip(r.doc, id, { volume: 0 });
+  if (!quiet.ok) return quiet;
+  return done(quiet.doc, r.ids);
+}
+
 /* ------------------------------------------------------------------ moving */
 
 /** One clip to a new start, on its own track or another that holds its kind. It lands in the free spot nearest to where it was dropped. */

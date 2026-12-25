@@ -107,7 +107,8 @@ export function TransitionPanel({ clip }: { clip: Clip }) {
 const WEIGHT_LABEL: Record<number, string> = { 400: "Regular", 500: "Medium", 700: "Bold", 900: "Black" };
 const ANIM_LABEL: Record<TextAnim, string> = { none: "None", fade: "Fade", rise: "Rise", pop: "Pop", slide: "Slide" };
 
-export function TextPanel({ clip }: { clip: Clip }) {
+/** R1579: `only` shows one part on its own (the words and the font, the box and outline, or the spacing and motion), for a tool on a phone. */
+export function TextPanel({ clip, only }: { clip: Clip; only?: "words" | "style" | "motion" }) {
   const ed = useEd();
   const s: TextStyle = clip.style ?? DEFAULT_TEXT;
   const [words, setWords] = useState(clip.text ?? "");
@@ -115,63 +116,70 @@ export function TextPanel({ clip }: { clip: Clip }) {
   const set = (patch: Partial<TextStyle>, name?: string) => patchClip(ed, clip.id, { style: { ...s, ...patch } }, "Text style", name && `text-${name}`);
   const done = ed.seal;
   const weights = fontWeights(s.font);
+  const show = (p: "words" | "style" | "motion") => !only || only === p;
   return (
     <>
-      <Section title="Text" testid="editor-text">
-        <label className="block">
-          <span className="sr-only">Words</span>
-          <Textarea
-            value={words}
-            rows={3}
-            maxLength={TEXT_MAX}
-            data-testid="editor-text-words"
-            onChange={(e) => {
-              setWords(e.target.value);
-              // A text clip can't be empty: the last words stay until there are new ones.
-              if (e.target.value.trim()) patchClip(ed, clip.id, { text: e.target.value }, "Edit text", "text-words");
-            }}
-            onBlur={() => {
-              if (!words.trim()) setWords(clip.text ?? "");
-              done();
-            }}
+      {show("words") && (
+        <Section title="Text" testid="editor-text">
+          <label className="block">
+            <span className="sr-only">Words</span>
+            <Textarea
+              value={words}
+              rows={3}
+              maxLength={TEXT_MAX}
+              data-testid="editor-text-words"
+              onChange={(e) => {
+                setWords(e.target.value);
+                // A text clip can't be empty: the last words stay until there are new ones.
+                if (e.target.value.trim()) patchClip(ed, clip.id, { text: e.target.value }, "Edit text", "text-words");
+              }}
+              onBlur={() => {
+                if (!words.trim()) setWords(clip.text ?? "");
+                done();
+              }}
+            />
+          </label>
+          <Pick label="Font" value={s.font} options={FONTS.map((f) => ({ value: f, label: f }))} onChange={(font: FontName) => set({ font, weight: fontFile(font, s.weight).weight })} testid="editor-text-font" />
+          {weights.length > 1 && <Pick label="Weight" value={fontFile(s.font, s.weight).weight} options={weights.map((w) => ({ value: w, label: WEIGHT_LABEL[w] ?? String(w) }))} onChange={(weight) => set({ weight })} testid="editor-text-weight" />}
+          <Slider label="Size" min={16} max={300} step={1} value={s.size} show={`${Math.round(s.size)} px`} reset={DEFAULT_TEXT.size} onChange={(size) => set({ size }, "size")} onDone={done} testid="editor-text-size" />
+          <Color label="Colour" value={s.color} onChange={(color) => set({ color }, "color")} onDone={done} testid="editor-text-color" />
+          <Seg
+            label="Alignment"
+            value={s.align}
+            onChange={(align) => set({ align })}
+            options={[
+              { value: "left", label: "Left" },
+              { value: "center", label: "Centre" },
+              { value: "right", label: "Right" },
+            ]}
           />
-        </label>
-        <Pick label="Font" value={s.font} options={FONTS.map((f) => ({ value: f, label: f }))} onChange={(font: FontName) => set({ font, weight: fontFile(font, s.weight).weight })} testid="editor-text-font" />
-        {weights.length > 1 && <Pick label="Weight" value={fontFile(s.font, s.weight).weight} options={weights.map((w) => ({ value: w, label: WEIGHT_LABEL[w] ?? String(w) }))} onChange={(weight) => set({ weight })} testid="editor-text-weight" />}
-        <Slider label="Size" min={16} max={300} step={1} value={s.size} show={`${Math.round(s.size)} px`} reset={DEFAULT_TEXT.size} onChange={(size) => set({ size }, "size")} onDone={done} testid="editor-text-size" />
-        <Color label="Colour" value={s.color} onChange={(color) => set({ color }, "color")} onDone={done} testid="editor-text-color" />
-        <Seg
-          label="Alignment"
-          value={s.align}
-          onChange={(align) => set({ align })}
-          options={[
-            { value: "left", label: "Left" },
-            { value: "center", label: "Centre" },
-            { value: "right", label: "Right" },
-          ]}
-        />
-        <Toggle label="Capitals" on={!!s.upper} onChange={(upper) => set({ upper })} />
-        <Toggle label="Slanted" on={!!s.italic} onChange={(italic) => set({ italic })} />
-      </Section>
-      <Section title="Box, outline and shadow">
-        <Toggle label="Box behind the words" on={!!s.bg} onChange={(on) => set({ bg: on ? "#000000" : null, bgOpacity: on ? (s.bgOpacity ?? 0.6) : undefined })} testid="editor-text-box" />
-        {s.bg && (
-          <>
-            <Color label="Box colour" value={s.bg} onChange={(bg) => set({ bg }, "bg-color")} onDone={done} />
-            <Slider label="Box strength" min={0} max={100} step={1} value={(s.bgOpacity ?? 1) * 100} show={pct(s.bgOpacity ?? 1)} onChange={(v) => set({ bgOpacity: v / 100 }, "bg-opacity")} onDone={done} />
-          </>
-        )}
-        <Slider label="Outline" min={0} max={24} step={0.5} value={s.strokeW ?? 0} show={`${s.strokeW ?? 0} px`} reset={0} onChange={(strokeW) => set({ strokeW, stroke: s.stroke ?? "#000000" }, "stroke")} onDone={done} />
-        {(s.strokeW ?? 0) > 0 && <Color label="Outline colour" value={s.stroke ?? "#000000"} onChange={(stroke) => set({ stroke }, "stroke-color")} onDone={done} />}
-        <Toggle label="Shadow" on={!!s.shadow} onChange={(shadow) => set({ shadow })} />
-      </Section>
-      <Section title="Spacing and motion">
-        <Slider label="Line height" min={0.7} max={3} step={0.05} value={s.lineHeight ?? 1.15} show={(s.lineHeight ?? 1.15).toFixed(2)} reset={1.15} onChange={(lineHeight) => set({ lineHeight }, "line")} onDone={done} />
-        <Slider label="Letter spacing" min={-0.2} max={1} step={0.01} value={s.letter ?? 0} show={(s.letter ?? 0).toFixed(2)} reset={0} onChange={(letter) => set({ letter }, "letter")} onDone={done} />
-        <Slider label="Widest line" min={10} max={100} step={1} value={(s.maxW ?? 0.86) * 100} show={pct(s.maxW ?? 0.86)} reset={86} onChange={(v) => set({ maxW: v / 100 }, "maxw")} onDone={done} />
-        <Pick label="Comes in" value={s.animIn ?? "none"} options={TEXT_ANIMS.map((a) => ({ value: a, label: ANIM_LABEL[a] }))} onChange={(animIn) => set({ animIn })} />
-        <Pick label="Goes out" value={s.animOut ?? "none"} options={TEXT_ANIMS.map((a) => ({ value: a, label: ANIM_LABEL[a] }))} onChange={(animOut) => set({ animOut })} />
-      </Section>
+          <Toggle label="Capitals" on={!!s.upper} onChange={(upper) => set({ upper })} />
+          <Toggle label="Slanted" on={!!s.italic} onChange={(italic) => set({ italic })} />
+        </Section>
+      )}
+      {show("style") && (
+        <Section title="Box, outline and shadow">
+          <Toggle label="Box behind the words" on={!!s.bg} onChange={(on) => set({ bg: on ? "#000000" : null, bgOpacity: on ? (s.bgOpacity ?? 0.6) : undefined })} testid="editor-text-box" />
+          {s.bg && (
+            <>
+              <Color label="Box colour" value={s.bg} onChange={(bg) => set({ bg }, "bg-color")} onDone={done} />
+              <Slider label="Box strength" min={0} max={100} step={1} value={(s.bgOpacity ?? 1) * 100} show={pct(s.bgOpacity ?? 1)} onChange={(v) => set({ bgOpacity: v / 100 }, "bg-opacity")} onDone={done} />
+            </>
+          )}
+          <Slider label="Outline" min={0} max={24} step={0.5} value={s.strokeW ?? 0} show={`${s.strokeW ?? 0} px`} reset={0} onChange={(strokeW) => set({ strokeW, stroke: s.stroke ?? "#000000" }, "stroke")} onDone={done} />
+          {(s.strokeW ?? 0) > 0 && <Color label="Outline colour" value={s.stroke ?? "#000000"} onChange={(stroke) => set({ stroke }, "stroke-color")} onDone={done} />}
+          <Toggle label="Shadow" on={!!s.shadow} onChange={(shadow) => set({ shadow })} />
+        </Section>
+      )}
+      {show("motion") && (
+        <Section title="Spacing and motion">
+          <Slider label="Line height" min={0.7} max={3} step={0.05} value={s.lineHeight ?? 1.15} show={(s.lineHeight ?? 1.15).toFixed(2)} reset={1.15} onChange={(lineHeight) => set({ lineHeight }, "line")} onDone={done} />
+          <Slider label="Letter spacing" min={-0.2} max={1} step={0.01} value={s.letter ?? 0} show={(s.letter ?? 0).toFixed(2)} reset={0} onChange={(letter) => set({ letter }, "letter")} onDone={done} />
+          <Slider label="Widest line" min={10} max={100} step={1} value={(s.maxW ?? 0.86) * 100} show={pct(s.maxW ?? 0.86)} reset={86} onChange={(v) => set({ maxW: v / 100 }, "maxw")} onDone={done} />
+          <Pick label="Comes in" value={s.animIn ?? "none"} options={TEXT_ANIMS.map((a) => ({ value: a, label: ANIM_LABEL[a] }))} onChange={(animIn) => set({ animIn })} />
+          <Pick label="Goes out" value={s.animOut ?? "none"} options={TEXT_ANIMS.map((a) => ({ value: a, label: ANIM_LABEL[a] }))} onChange={(animOut) => set({ animOut })} />
+        </Section>
+      )}
     </>
   );
 }

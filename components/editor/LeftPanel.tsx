@@ -4,7 +4,7 @@ import { Captions, Film, ImageIcon, Music, Palette, Plus, Shuffle, Sparkles, Squ
 import { Button } from "@/components/ui/button";
 import { DEFAULT_TEXT, clock, docMediaIds, fileUs, type Clip, type TextStyle } from "@/lib/editor/doc-core";
 import type { EditorFile } from "@/lib/editor/projects";
-import { addColorClip, addFileClip, addTextClip, findClip } from "@/lib/editor/timeline-core";
+import { addColorClip, addFileClip, addFileClips, addTextClip, findClip } from "@/lib/editor/timeline-core";
 import type { LibraryFile } from "@/lib/media/library-core";
 import { cn } from "@/lib/utils";
 import { DRAG_MEDIA } from "./actions";
@@ -21,7 +21,9 @@ import { fileFromLibrary, useEd, type Ed, type MediaInfo } from "./store";
  * (components/editor/extras.tsx), so there is never a tab that leads nowhere.
  */
 
-type TabId = "media" | "text" | "audio" | "transitions" | "adjust" | "captions" | "smart";
+export type TabId = "media" | "text" | "audio" | "transitions" | "adjust" | "captions" | "smart";
+/** Which library window is open: files to place, or a video to take the sound of. */
+export type Picking = null | "media" | "audio";
 const TABS: readonly { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "media", label: "Media", icon: Film },
   { id: "text", label: "Text", icon: Type },
@@ -86,10 +88,18 @@ function Extra({ ed, render }: { ed: Ed; render: (p: PanelProps) => React.ReactN
   return <>{render({ projectId: ed.id, revision: ed.revision, doc: ed.doc, selection: ed.sel, playheadUs, apply: (next, label) => ed.apply(next, label, { select: true }), ensureSaved: ed.ensureSaved })}</>;
 }
 
-export function LeftPanel({ className }: { className?: string }) {
+/**
+ * R1579: the tab and the library window can be held by the screen (`tab`, `picking`), so the tool bar on a phone
+ * can open Text or the library straight away; left out, the panel keeps them itself.
+ */
+export function LeftPanel({ className, tab: tabIn, onTab, picking: pickIn, onPicking }: { className?: string; tab?: TabId; onTab?: (t: TabId) => void; picking?: Picking; onPicking?: (p: Picking) => void }) {
   const ed = useEd();
-  const [tab, setTab] = useState<TabId>("media");
-  const [picking, setPicking] = useState<null | "media" | "audio">(null);
+  const [ownTab, setOwnTab] = useState<TabId>("media");
+  const [ownPick, setOwnPick] = useState<Picking>(null);
+  const tab = tabIn ?? ownTab;
+  const setTab = onTab ?? setOwnTab;
+  const picking = pickIn !== undefined ? pickIn : ownPick;
+  const setPicking = onPicking ?? setOwnPick;
   const tabs = TABS.filter((t) => (t.id === "captions" ? !!EXTRAS.captions : t.id === "smart" ? !!EXTRAS.smart : true));
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]!;
 
@@ -128,6 +138,17 @@ export function LeftPanel({ className }: { className?: string }) {
     if (as && file.kind !== "video") return ed.notify("A photo has no sound. Pick a video to use its sound.", "info");
     ed.addFile(file);
     addFile(file, as);
+  };
+  /** R1579: several from the library at once, in the order they were ticked, at the playhead or after the last clip. */
+  const fromLibraryMany = (list: LibraryFile[], where: "playhead" | "end") => {
+    setPicking(null);
+    const got = list.flatMap((f) => {
+      const x = fileFromLibrary(f);
+      return x ? [x] : [];
+    });
+    if (!got.length) return ed.notify("The Editor places videos and photos. Pick one of those.", "info");
+    for (const x of got) ed.addFile(x);
+    ed.apply(addFileClips(ed.peek(), got, { at: where === "playhead" ? ed.clock.t : undefined }), got.length === 1 ? `Add ${got[0]!.name}` : `Add ${got.length} files`, { select: true });
   };
   const addText = (p: Preset) => {
     const H = ed.peek().canvas.height;
@@ -239,7 +260,7 @@ export function LeftPanel({ className }: { className?: string }) {
         {tab === "captions" && EXTRAS.captions && <Extra ed={ed} render={EXTRAS.captions} />}
         {tab === "smart" && EXTRAS.smart && <Extra ed={ed} render={EXTRAS.smart} />}
       </div>
-      <FilePicker open={picking !== null} onOpenChange={(o) => !o && setPicking(null)} onPick={fromLibrary} title={picking === "audio" ? "Pick a video to use its sound" : "Add to the timeline"} />
+      <FilePicker open={picking !== null} onOpenChange={(o) => !o && setPicking(null)} onPick={fromLibrary} onPickMany={picking === "media" ? fromLibraryMany : undefined} upload title={picking === "audio" ? "Pick a video to use its sound" : "Add to the timeline"} />
     </div>
   );
 }

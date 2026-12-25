@@ -381,6 +381,19 @@ export function layerCorners(l: Pick<Layer, "cx" | "cy" | "w" | "h" | "rotation"
   return pts.map(([px, py]) => [l.cx + px * cos - py * sin, l.cy + px * sin + py * cos]);
 }
 
+/**
+ * R1579: where a selected layer's turn handle sits, canvas pixels: `gap` above the middle of its top edge, turned
+ * with it. When that is off the picture (a clip that fills the frame) it sits the same distance inside the edge.
+ */
+export function turnHandle(l: Pick<Layer, "cx" | "cy" | "h" | "rotation">, gap: number, W: number, H: number): { x: number; y: number; ex: number; ey: number } {
+  const r = (l.rotation * Math.PI) / 180;
+  const at = (d: number) => ({ x: l.cx + d * Math.sin(r), y: l.cy - d * Math.cos(r) });
+  const edge = at(l.h / 2);
+  let p = at(l.h / 2 + gap);
+  if (p.x < 0 || p.x > W || p.y < 0 || p.y > H) p = at(Math.max(0, l.h / 2 - gap));
+  return { x: p.x, y: p.y, ex: edge.x, ey: edge.y };
+}
+
 /** Is the canvas point (px, py) inside the layer? For picking a clip by clicking the preview. */
 export function layerHit(l: Pick<Layer, "cx" | "cy" | "w" | "h" | "rotation">, px: number, py: number): boolean {
   const r = (-l.rotation * Math.PI) / 180;

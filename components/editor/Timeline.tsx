@@ -114,9 +114,44 @@ export function Timeline({ className }: { className?: string }) {
       zoomTo(ppsRef.current * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
     };
     sc.addEventListener("wheel", wheel, { passive: false });
+    // R1579: two fingers zoom it, holding still the moment that was between them when they landed (touch events,
+    // not pointer events: the browser cancels a pointer as soon as it starts to scroll). Not while a clip is dragged.
+    let pinch: { d0: number; pps0: number; sec: number } | null = null;
+    let frame = 0;
+    const apart = (t: TouchList) => Math.max(24, Math.abs(t[0]!.clientX - t[1]!.clientX));
+    const mid = (t: TouchList) => Math.max(0, (t[0]!.clientX + t[1]!.clientX) / 2 - sc.getBoundingClientRect().left - headRef.current);
+    const tStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || drag.current) return;
+      pinch = { d0: apart(e.touches), pps0: ppsRef.current, sec: (sc.scrollLeft + mid(e.touches)) / ppsRef.current };
+    };
+    const tMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2 || drag.current) return;
+      if (e.cancelable) e.preventDefault();
+      const to = clampPps((pinch.pps0 * apart(e.touches)) / pinch.d0);
+      const off = mid(e.touches);
+      const sec = pinch.sec;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (to === ppsRef.current) return;
+        anchor.current = { sec, off };
+        setPps(to);
+      });
+    };
+    const tEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinch = null;
+    };
+    sc.addEventListener("touchstart", tStart, { passive: true });
+    sc.addEventListener("touchmove", tMove, { passive: false });
+    sc.addEventListener("touchend", tEnd);
+    sc.addEventListener("touchcancel", tEnd);
     return () => {
       ro.disconnect();
+      cancelAnimationFrame(frame);
       sc.removeEventListener("wheel", wheel);
+      sc.removeEventListener("touchstart", tStart);
+      sc.removeEventListener("touchmove", tMove);
+      sc.removeEventListener("touchend", tEnd);
+      sc.removeEventListener("touchcancel", tEnd);
     };
     // zoomTo reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -263,6 +298,8 @@ export function Timeline({ className }: { className?: string }) {
       const was = E.sel.includes(clip.id);
       const many = e.shiftKey || e.metaKey || e.ctrlKey;
       if (e.pointerType === "touch") {
+        // A second finger is the pinch's, never a drag's.
+        if (!e.isPrimary) return;
         // A tap selects (see onPick); only a clip that is already selected is dragged, so a swipe can scroll.
         if (!was) return;
       } else if (many) return E.select([clip.id], { toggle: true });

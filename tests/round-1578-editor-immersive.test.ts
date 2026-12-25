@@ -128,7 +128,8 @@ describe("R1578 the Editor page and screen", () => {
   });
   test("the timeline and the picture are their own stacking layers, so the ruler never paints over the picture", () => {
     expect(read("components/editor/Timeline.tsx")).toContain('<section aria-label="Timeline" className={cn("isolate flex min-h-0 flex-col", className)}>');
-    expect(read("components/editor/Preview.tsx")).toContain('<section aria-label="Preview" className={cn("isolate flex min-h-0 flex-col gap-2", className)}>');
+    // R1579: the section also carries the full-screen ref and classes; it stays its own layer.
+    expect(read("components/editor/Preview.tsx")).toContain('<section ref={sectionRef} aria-label="Preview" data-full={full || undefined} className={cn("isolate flex min-h-0 flex-col gap-2", className,');
   });
   test("the safe-area guides are a small menu with a tick on the one shown, not a select", () => {
     const p = read("components/editor/Preview.tsx");

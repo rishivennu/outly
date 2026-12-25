@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { deleteSelected, duplicateSelected } from "./actions";
 import { usePlayhead } from "./clock";
 import { Color, Mini, Num, Pick, Section, Seg, Slider, Toggle } from "./controls";
-import { AdjustPanel, CanvasPanel, TextPanel, TransitionPanel, patchClip } from "./panels";
+import { AdjustPanel, CanvasPanel, LookPicker, TextPanel, TransitionPanel, patchClip } from "./panels";
 import { useEd, type Ed } from "./store";
 import { clipName } from "./TimelineParts";
 import { frameWords, secs } from "./view-core";
@@ -26,7 +26,11 @@ const TOGGLE_BTN = "inline-flex h-9 flex-1 items-center justify-center gap-1.5 r
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-function ClipPanels({ ed, clip, track }: { ed: Ed; clip: Clip; track: Track }) {
+/** R1579: one part of a clip's settings, shown on its own when a tool is picked in the tool bar under the picture. */
+export type ClipPart = "text" | "text-style" | "text-motion" | "color" | "transform" | "crop" | "speed" | "volume" | "fades" | "adjust" | "keys" | "transition";
+const TEXT_PART = { text: "words", "text-style": "style", "text-motion": "motion" } as const;
+
+function ClipPanels({ ed, clip, track, only }: { ed: Ed; clip: Clip; track: Track; only?: ClipPart }) {
   const t = usePlayhead(ed.clock, 4);
   const id = clip.id;
   const visual = clip.kind !== "audio";
@@ -54,17 +58,33 @@ function ClipPanels({ ed, clip, track }: { ed: Ed; clip: Clip; track: Track }) {
   const setCrop = (side: keyof Crop, val: number) => patchClip(ed, id, { crop: { ...crop, [side]: val } }, "Crop", `crop-${side}`);
   const fadeMax = Math.max(0.1, Math.floor(secs(clip.dur / 2) * 10) / 10);
   const speed = clip.speed ?? 1;
+  const show = (p: ClipPart) => !only || only === p;
+  const textPart = only && only in TEXT_PART ? TEXT_PART[only as keyof typeof TEXT_PART] : undefined;
+
+  const speedPart = (
+    <>
+      <Slider label="Speed" min={0.25} max={4} step={0.05} value={speed} show={`${Math.round(speed * 100) / 100}x`} reset={1} onChange={(n) => ed.apply(setSpeed(ed.peek(), id, Math.min(SPEED_MAX, Math.max(SPEED_MIN, n))), "Speed", { merge: `speed:${id}`, quiet: true })} onDone={done} testid="editor-speed" />
+      <Seg label="Speed presets" value={(SPEEDS as readonly number[]).includes(speed) ? speed : null} options={SPEEDS.map((s) => ({ value: s as number, label: `${s}x` }))} onChange={(s) => ed.apply(setSpeed(ed.peek(), id, s), `Speed ${s}x`)} />
+      <p className="text-[12px] text-muted-foreground">Lasts {clock(clip.dur)} on the timeline at this speed.</p>
+    </>
+  );
+  const volumePart = (
+    <>
+      <Slider label="Volume" min={0} max={200} step={1} value={(clip.volume ?? 1) * 100} show={pct(clip.volume ?? 1)} reset={100} onChange={(n) => patchClip(ed, id, { volume: n / 100 }, "Volume", "volume")} onDone={done} testid="editor-volume" />
+      <Toggle label="Clean up the sound" hint="Lowers background noise and evens out the level." on={!!clip.enhance} onChange={(enhance) => patchClip(ed, id, { enhance }, enhance ? "Clean up the sound" : "Sound as recorded")} testid="editor-enhance" />
+    </>
+  );
 
   return (
     <>
       {track.locked && <p role="status" className="rounded-2xl bg-secondary/60 p-3 text-[12.5px] text-muted-foreground">{trackLabel(ed.doc, track)} is locked. Unlock the track to change this clip.</p>}
-      {clip.kind === "text" && <TextPanel clip={clip} />}
-      {clip.kind === "color" && (
+      {clip.kind === "text" && (!only || textPart) && <TextPanel clip={clip} only={textPart} />}
+      {clip.kind === "color" && show("color") && (
         <Section title="Colour clip">
           <Color label="Colour" value={clip.color ?? "#000000"} onChange={(color) => patchClip(ed, id, { color }, "Colour", "color")} onDone={done} />
         </Section>
       )}
-      {visual && (
+      {visual && show("transform") && (
         <Section
           title="Place and size"
           testid="editor-transform"
@@ -94,7 +114,7 @@ function ClipPanels({ ed, clip, track }: { ed: Ed; clip: Clip; track: Track }) {
           </div>
         </Section>
       )}
-      {pictures && (
+      {pictures && show("crop") && (
         <Section title="Fit and crop" testid="editor-fit" action={<Mini onClick={() => patchClip(ed, id, { crop: null }, "Reset crop")} disabled={!clip.crop}>Reset crop</Mini>}>
           <Seg label="How it fills the frame" value={clip.fit ?? "contain"} options={FITS.map((f) => ({ value: f, label: FIT_LABEL[f] }))} onChange={(fit) => patchClip(ed, id, { fit }, FIT_LABEL[fit])} testid="editor-fit-mode" />
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
@@ -111,21 +131,40 @@ function ClipPanels({ ed, clip, track }: { ed: Ed; clip: Clip; track: Track }) {
           </div>
         </Section>
       )}
-      {sound && (
+      {sound && !only && (
         <Section title="Speed and sound" testid="editor-sound">
-          <Slider label="Speed" min={0.25} max={4} step={0.05} value={speed} show={`${Math.round(speed * 100) / 100}x`} reset={1} onChange={(n) => ed.apply(setSpeed(ed.peek(), id, Math.min(SPEED_MAX, Math.max(SPEED_MIN, n))), "Speed", { merge: `speed:${id}`, quiet: true })} onDone={done} testid="editor-speed" />
-          <Seg label="Speed presets" value={(SPEEDS as readonly number[]).includes(speed) ? speed : null} options={SPEEDS.map((s) => ({ value: s as number, label: `${s}x` }))} onChange={(s) => ed.apply(setSpeed(ed.peek(), id, s), `Speed ${s}x`)} />
-          <p className="text-[12px] text-muted-foreground">Lasts {clock(clip.dur)} on the timeline at this speed.</p>
-          <Slider label="Volume" min={0} max={200} step={1} value={(clip.volume ?? 1) * 100} show={pct(clip.volume ?? 1)} reset={100} onChange={(n) => patchClip(ed, id, { volume: n / 100 }, "Volume", "volume")} onDone={done} testid="editor-volume" />
-          <Toggle label="Clean up the sound" hint="Lowers background noise and evens out the level." on={!!clip.enhance} onChange={(enhance) => patchClip(ed, id, { enhance }, enhance ? "Clean up the sound" : "Sound as recorded")} testid="editor-enhance" />
+          {speedPart}
+          {volumePart}
         </Section>
       )}
-      <Section title="Fades" testid="editor-fades">
-        <Slider label="Fade in" min={0} max={fadeMax} step={0.1} value={secs(clip.fadeIn ?? 0)} show={`${secs(clip.fadeIn ?? 0)} s`} reset={0} onChange={(n) => patchClip(ed, id, { fadeIn: Math.round(n * US) }, "Fade in", "fadein")} onDone={done} testid="editor-fade-in" />
-        <Slider label="Fade out" min={0} max={fadeMax} step={0.1} value={secs(clip.fadeOut ?? 0)} show={`${secs(clip.fadeOut ?? 0)} s`} reset={0} onChange={(n) => patchClip(ed, id, { fadeOut: Math.round(n * US) }, "Fade out", "fadeout")} onDone={done} testid="editor-fade-out" />
-      </Section>
-      {visual && <AdjustPanel clip={clip} />}
-      {visual && (
+      {sound && only === "speed" && (
+        <Section title="Speed" testid="editor-speed-part">
+          {speedPart}
+        </Section>
+      )}
+      {sound && only === "volume" && (
+        <Section title="Sound" testid="editor-volume-part">
+          {volumePart}
+        </Section>
+      )}
+      {show("fades") && (
+        <Section title="Fades" testid="editor-fades">
+          <Slider label="Fade in" min={0} max={fadeMax} step={0.1} value={secs(clip.fadeIn ?? 0)} show={`${secs(clip.fadeIn ?? 0)} s`} reset={0} onChange={(n) => patchClip(ed, id, { fadeIn: Math.round(n * US) }, "Fade in", "fadein")} onDone={done} testid="editor-fade-in" />
+          <Slider label="Fade out" min={0} max={fadeMax} step={0.1} value={secs(clip.fadeOut ?? 0)} show={`${secs(clip.fadeOut ?? 0)} s`} reset={0} onChange={(n) => patchClip(ed, id, { fadeOut: Math.round(n * US) }, "Fade out", "fadeout")} onDone={done} testid="editor-fade-out" />
+        </Section>
+      )}
+      {visual && show("adjust") &&
+        (only ? (
+          <>
+            <Section title="Looks">
+              <LookPicker clip={clip} />
+            </Section>
+            <AdjustPanel clip={clip} />
+          </>
+        ) : (
+          <AdjustPanel clip={clip} />
+        ))}
+      {visual && show("keys") && (
         <Section
           title="Keyframes"
           testid="editor-keys"
@@ -172,8 +211,20 @@ function ClipPanels({ ed, clip, track }: { ed: Ed; clip: Clip; track: Track }) {
           )}
         </Section>
       )}
-      {visual && <TransitionPanel clip={clip} />}
+      {visual && show("transition") && <TransitionPanel clip={clip} />}
     </>
+  );
+}
+
+/** R1579: one part of the selected clip's settings on its own, for a tool picked in the tool bar. */
+export function ClipTool({ part }: { part: ClipPart }) {
+  const ed = useEd();
+  const only = ed.sel.length === 1 ? findClip(ed.doc, ed.sel[0]!) : null;
+  if (!only) return <p className="rounded-2xl bg-secondary/50 p-3 text-[12.5px] text-muted-foreground">Select a clip first.</p>;
+  return (
+    <div className="space-y-2.5" data-testid={`editor-tool-${part}`}>
+      <ClipPanels key={only.clip.id} ed={ed} clip={only.clip} track={only.track} only={part} />
+    </div>
   );
 }
 

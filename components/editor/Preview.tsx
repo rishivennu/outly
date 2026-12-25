@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Scan, SkipBack, StepBack, StepForward } from "lucide-react";
+import { Maximize, Minimize, Pause, Play, Scan, SkipBack, StepBack, StepForward } from "lucide-react";
 import { PopMenu, type PopMenuItem } from "@/components/shared/PopMenu";
 import { IDENTITY, PREVIEW_P, docDurationUs } from "@/lib/editor/doc-core";
 import { keyedAt } from "@/lib/editor/frame-core";
@@ -8,7 +8,7 @@ import { findClip, frameOf, frameUs, setKey, updateClip } from "@/lib/editor/tim
 import { cn } from "@/lib/utils";
 import { useClockState, usePlayhead } from "./clock";
 import { useDeviceTier } from "./device";
-import { Player } from "./player";
+import { Player, TURN_GAP } from "./player";
 import { useEd } from "./store";
 import { frameWords, ratio, safeAreasFor, shortTime, type SafeArea } from "./view-core";
 
@@ -19,11 +19,25 @@ import { frameWords, ratio, safeAreasFor, shortTime, type SafeArea } from "./vie
  *
  * R1578: its own stacking layer (isolate), like the timeline, and the guides are a small menu instead of a wide list,
  * so the controls stay one row on a 360px phone.
+ *
+ * R1579: the round knob above what is selected turns it (it sticks to every 45 degrees; hold Alt to turn freely).
+ * On a touch screen two fingers move, resize and turn it at once. The last button shows the picture on the whole
+ * screen (the browser's full screen, or the whole page where a browser has none, as on an iPhone).
  */
 
 const ICON_BTN = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 touch:h-11 touch:w-11";
 
-type Drag = { id: string; mode: "move" | "scale"; x0: number; y0: number; x: number; y: number; scale: number; cx: number; cy: number; keyed: boolean; moved: boolean };
+type Drag = { id: string; mode: "move" | "scale" | "turn"; x0: number; y0: number; x: number; y: number; scale: number; rotation: number; cx: number; cy: number; keyed: boolean; moved: boolean };
+/** Two fingers on one clip: where they started, and the clip's place, size and turn then. */
+type Pinch = { id: string; d0: number; a0: number; mx: number; my: number; x: number; y: number; scale: number; rotation: number; keyed: boolean };
+
+/** Degrees kept between -180 and 180, as the inspector shows them. */
+const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
+/** Close to a multiple of 45 degrees it lands on it. */
+const stick45 = (d: number, tol: number) => {
+  const n = Math.round(d / 45) * 45;
+  return Math.abs(d - n) <= tol ? n : d;
+};
 
 function Time() {
   const ed = useEd();
@@ -59,6 +73,14 @@ export function Preview({ className }: { className?: string }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<Pinch | null>(null);
+  const clearOnLift = useRef(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  // Full screen: the browser's own (native), or the page-wide stand-in where the browser has none (fake).
+  const [native, setNative] = useState(false);
+  const [fake, setFake] = useState(false);
+  const full = native || fake;
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [guide, setGuide] = useState("");
   const player = useMemo(() => new Player(ed.clock), [ed.clock]);
@@ -77,6 +99,40 @@ export function Preview({ className }: { className?: string }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  useEffect(() => {
+    const on = () => setNative(!!sectionRef.current && document.fullscreenElement === sectionRef.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  // The stand-in closes with Escape, as the real one does; it takes the key before the Editor's own keys see it.
+  useEffect(() => {
+    if (!fake) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFake(false);
+    };
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
+  }, [fake]);
+
+  async function toggleFull() {
+    const el = sectionRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) return void document.exitFullscreen().catch(() => {});
+    if (fake) return setFake(false);
+    if (document.fullscreenEnabled && el.requestFullscreen) {
+      try {
+        await el.requestFullscreen();
+        return;
+      } catch {
+        /* refused (an iframe, a setting): the stand-in below */
+      }
+    }
+    setFake(true);
+  }
 
   const { width: W, height: H, aspect, fps } = ed.doc.canvas;
   const shown = Math.max(0, Math.min(box.w, (box.h * W) / H));
@@ -101,23 +157,82 @@ export function Preview({ className }: { className?: string }) {
     return { x: ((e.clientX - r.left) / Math.max(1, r.width)) * W, y: ((e.clientY - r.top) / Math.max(1, r.height)) * H, px: W / Math.max(1, r.width) };
   };
 
+  /** A second finger on the picture: the clip being dragged (or the one selected) now follows both fingers. */
+  function startPinch() {
+    const id = drag.current?.id ?? (ed.sel.length === 1 ? ed.sel[0]! : null);
+    const pts = [...fingers.current.values()];
+    if (!id || pts.length < 2) return;
+    const f = findClip(ed.peek(), id);
+    if (!f || f.track.locked || f.clip.kind === "audio") return;
+    const [a, b] = pts as [{ x: number; y: number }, { x: number; y: number }];
+    const v = keyedAt(f.clip, Math.min(f.clip.dur, Math.max(0, ed.clock.t - f.clip.start)));
+    if (drag.current?.moved) ed.seal();
+    drag.current = null;
+    clearOnLift.current = false;
+    player.guide = { x: false, y: false };
+    ed.clock.pause();
+    pinch.current = { id, d0: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)), a0: Math.atan2(b.y - a.y, b.x - a.x), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: v.x, y: v.y, scale: v.scale, rotation: v.rotation, keyed: !!f.clip.keys?.length };
+  }
+
+  function movePinch() {
+    const pz = pinch.current;
+    const pts = [...fingers.current.values()];
+    if (!pz || pts.length < 2) return;
+    const [a, b] = pts as [{ x: number; y: number }, { x: number; y: number }];
+    const doc = ed.peek();
+    const f = findClip(doc, pz.id);
+    if (!f) return;
+    const tl = Math.min(f.clip.dur, Math.max(0, ed.clock.t - f.clip.start));
+    const scale = Math.min(10, Math.max(0.05, Math.round(((pz.scale * Math.hypot(b.x - a.x, b.y - a.y)) / pz.d0) * 1000) / 1000));
+    const rotation = Math.round(stick45(wrapDeg(pz.rotation + ((Math.atan2(b.y - a.y, b.x - a.x) - pz.a0) * 180) / Math.PI), 3) * 10) / 10;
+    const x = Math.round(pz.x + (a.x + b.x) / 2 - pz.mx);
+    const y = Math.round(pz.y + (a.y + b.y) / 2 - pz.my);
+    const next = pz.keyed ? setKey(doc, pz.id, tl, { x, y, scale, rotation }) : updateClip(doc, pz.id, { transform: { ...(f.clip.transform ?? IDENTITY), x, y, scale, rotation } });
+    ed.apply(next, "Move, resize and turn", { merge: `pinch:${pz.id}`, hold: true, quiet: true });
+  }
+
   function down(e: React.PointerEvent<HTMLCanvasElement>) {
     if (e.button !== 0) return;
     const p = at(e);
-    const corner = player.cornerHit(p.x, p.y, (e.pointerType === "touch" ? 22 : 12) * p.px);
-    const l = corner ?? player.hit(p.x, p.y);
-    if (!l) return ed.select([]);
+    if (e.pointerType === "touch") {
+      // A first finger starts a new gesture: fingers left over from one whose lift never came are dropped.
+      if (e.isPrimary) {
+        fingers.current.clear();
+        clearOnLift.current = false;
+      }
+      // Every finger is held by the canvas, so its lift always arrives here, wherever it happens.
+      fingers.current.set(e.pointerId, { x: p.x, y: p.y });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      if (fingers.current.size >= 2) {
+        if (!pinch.current) startPinch();
+        return;
+      }
+    }
+    const touch = e.pointerType === "touch";
+    const turn = player.turnHit(p.x, p.y, (touch ? 22 : 12) * p.px, TURN_GAP * p.px);
+    const corner = turn ? null : player.cornerHit(p.x, p.y, (touch ? 22 : 12) * p.px);
+    const l = turn ?? corner ?? player.hit(p.x, p.y);
+    if (!l) {
+      if (e.pointerType === "touch") clearOnLift.current = true;
+      else ed.select([]);
+      return;
+    }
     if (e.shiftKey) return ed.select([l.clipId], { toggle: true });
     if (!ed.sel.includes(l.clipId)) ed.select([l.clipId]);
     const f = findClip(ed.peek(), l.clipId);
     if (!f || f.track.locked) return;
     ed.clock.pause();
     const v = keyedAt(f.clip, ed.clock.t - f.clip.start);
-    drag.current = { id: l.clipId, mode: corner ? "scale" : "move", x0: p.x, y0: p.y, x: v.x, y: v.y, scale: v.scale, cx: l.cx, cy: l.cy, keyed: !!f.clip.keys?.length, moved: false };
+    drag.current = { id: l.clipId, mode: turn ? "turn" : corner ? "scale" : "move", x0: p.x, y0: p.y, x: v.x, y: v.y, scale: v.scale, rotation: v.rotation, cx: l.cx, cy: l.cy, keyed: !!f.clip.keys?.length, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
   function move(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "touch" && fingers.current.has(e.pointerId)) {
+      const q = at(e);
+      fingers.current.set(e.pointerId, { x: q.x, y: q.y });
+      if (pinch.current) return movePinch();
+    }
     const d = drag.current;
     if (!d) return;
     const p = at(e);
@@ -137,6 +252,12 @@ export function Preview({ className }: { className?: string }) {
       player.guide = { x: x === 0 && tol > 0, y: y === 0 && tol > 0 };
       const next = d.keyed ? setKey(doc, d.id, tl, { x, y }) : updateClip(doc, d.id, { transform: { ...(f.clip.transform ?? IDENTITY), x, y } });
       ed.apply(next, "Move", { merge: `move:${d.id}`, hold: true, quiet: true });
+    } else if (d.mode === "turn") {
+      // The angle the pointer has swept round the clip's centre since it went down.
+      const swept = ((Math.atan2(p.y - d.cy, p.x - d.cx) - Math.atan2(d.y0 - d.cy, d.x0 - d.cx)) * 180) / Math.PI;
+      const rotation = Math.round(stick45(wrapDeg(d.rotation + swept), e.altKey ? 0 : 4) * 10) / 10;
+      const next = d.keyed ? setKey(doc, d.id, tl, { rotation }) : updateClip(doc, d.id, { transform: { ...(f.clip.transform ?? IDENTITY), rotation } });
+      ed.apply(next, "Turn", { merge: `turn:${d.id}`, hold: true, quiet: true });
     } else {
       const from = Math.hypot(d.x0 - d.cx, d.y0 - d.cy);
       const to = Math.hypot(p.x - d.cx, p.y - d.cy);
@@ -146,7 +267,20 @@ export function Preview({ className }: { className?: string }) {
     }
   }
 
-  function up() {
+  function up(e: React.PointerEvent<HTMLCanvasElement>) {
+    fingers.current.delete(e.pointerId);
+    if (clearOnLift.current && fingers.current.size === 0) {
+      clearOnLift.current = false;
+      ed.select([]);
+    }
+    if (pinch.current) {
+      // Lifting one of two fingers ends the gesture; the other does nothing until it is lifted too.
+      if (fingers.current.size < 2) {
+        pinch.current = null;
+        ed.seal();
+      }
+      return;
+    }
     if (!drag.current) return;
     drag.current = null;
     player.guide = { x: false, y: false };
@@ -160,15 +294,19 @@ export function Preview({ className }: { className?: string }) {
   };
 
   return (
-    <section aria-label="Preview" className={cn("isolate flex min-h-0 flex-col gap-2", className)}>
+    <section ref={sectionRef} aria-label="Preview" data-full={full || undefined} className={cn("isolate flex min-h-0 flex-col gap-2", className, full && "bg-background p-3", fake && "fixed inset-0 z-[80] rounded-none pb-[max(12px,var(--sa-b))] pl-[max(12px,var(--sa-l))] pr-[max(12px,var(--sa-r))] pt-[max(12px,var(--sa-t))]")}>
       <div ref={boxRef} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-2xl bg-[hsl(var(--foreground)/0.06)]">
         <div className="relative overflow-hidden rounded-lg shadow-sm" style={{ width: size.w || undefined, height: size.h || undefined, aspectRatio: size.w ? undefined : ratio(aspect), background: ed.doc.canvas.background }}>
-          <canvas ref={canvasRef} data-testid="editor-canvas" role="img" aria-label="The picture at the playhead. Click a clip to select it, drag to move it." className="block h-full w-full touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
+          <canvas ref={canvasRef} data-testid="editor-canvas" role="img" aria-label="The picture at the playhead. Click a clip to select it, drag to move it, drag the round knob to turn it." className="block h-full w-full touch-none select-none" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} />
           {area && <Guides area={area} />}
           {empty && (
             <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[13px] text-white/70">Nothing on the timeline yet. Add a video or photo from Media.</p>
           )}
         </div>
+        {/* On the picture's corner, so the controls under it stay one row on a 360px phone. */}
+        <button type="button" className="absolute bottom-2 right-2 grid h-9 w-9 place-items-center rounded-full bg-black/55 text-white transition-colors hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch:h-11 touch:w-11" aria-label="Full screen" title={full ? "Leave full screen (Esc)" : "Full screen"} aria-pressed={full} data-testid="editor-fullscreen" onClick={() => void toggleFull()}>
+          {full ? <Minimize className="h-4 w-4" aria-hidden /> : <Maximize className="h-4 w-4" aria-hidden />}
+        </button>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 sm:gap-x-2">
         <button type="button" className={ICON_BTN} aria-label="Go to the start" data-testid="editor-to-start" onClick={() => ed.clock.seek(0)}>
@@ -185,7 +323,7 @@ export function Preview({ className }: { className?: string }) {
         </button>
         <Time />
         {playing && rate !== 1 && <span className="rounded-full bg-secondary px-2 py-0.5 text-[12px] font-semibold tabular-nums">{rate < 0 ? `Back ${-rate}x` : `${rate}x`}</span>}
-        <PopMenu label={area ? `Safe-area guides: ${area.label}` : "Safe-area guides: off"} items={guideItems} icon={Scan} side="top" testId="editor-guides" className={cn("h-9 w-9 touch:h-11 touch:w-11", area && "bg-secondary text-foreground")} />
+        {!full && <PopMenu label={area ? `Safe-area guides: ${area.label}` : "Safe-area guides: off"} items={guideItems} icon={Scan} side="top" testId="editor-guides" className={cn("h-9 w-9 touch:h-11 touch:w-11", area && "bg-secondary text-foreground")} />}
       </div>
     </section>
   );

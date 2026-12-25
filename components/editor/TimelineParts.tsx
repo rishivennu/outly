@@ -95,12 +95,24 @@ function WaveView({ wave, clip, pps, from, width, height }: { wave: Wave; clip: 
 
 export type ClipDown = (e: React.PointerEvent, clip: Clip, track: Track, mode: "move" | "start" | "end") => void;
 
+/**
+ * R1579: each kind has its own colour, as in a phone editor: video violet, photo pink, sound cyan, text lime. The
+ * clip's fill (under a video's pictures), a band along its foot and the bar on its track's head. The icon and the
+ * name still say the kind; the colour only makes a busy timeline quicker to read.
+ */
 const TONE: Record<ClipKind, string> = {
-  video: "bg-secondary",
-  image: "bg-secondary",
-  audio: "bg-[hsl(var(--foreground)/0.09)]",
+  video: "bg-[hsl(var(--accent)/0.2)]",
+  image: "bg-[hsl(var(--pink)/0.18)]",
+  audio: "bg-[hsl(var(--cyan)/0.2)]",
   text: "bg-[hsl(var(--lime)/0.22)]",
   color: "",
+};
+export const KIND_BAND: Record<ClipKind | TrackKind, string> = {
+  video: "bg-[hsl(var(--accent))]",
+  image: "bg-[hsl(var(--pink))]",
+  audio: "bg-[hsl(var(--cyan))]",
+  text: "bg-[hsl(var(--lime))]",
+  color: "bg-[hsl(var(--foreground)/0.35)]",
 };
 
 export const ClipView = memo(function ClipView({ clip, track, pps, selected, viewFrom, viewTo, file, info, missing, onDown, onPick, onKey }: { clip: Clip; track: Track; pps: number; selected: boolean; viewFrom: number; viewTo: number; file: EditorFile | undefined; info: MediaInfo | undefined; missing: boolean; onDown: ClipDown; onPick: (e: React.MouseEvent, clip: Clip) => void; onKey: (e: React.KeyboardEvent, clip: Clip) => void }) {
@@ -148,6 +160,7 @@ export const ClipView = memo(function ClipView({ clip, track, pps, selected, vie
       {tiles.length > 0 && <span className="pointer-events-none absolute inset-0 opacity-90">{tiles}</span>}
       {thumb && <span className="pointer-events-none absolute inset-0 opacity-90" style={{ backgroundImage: `url("${thumb}")`, backgroundSize: "auto 100%", backgroundRepeat: "repeat-x" }} />}
       {wave && onScreen && <WaveView wave={wave} clip={clip} pps={pps} from={Math.floor(from)} width={Math.ceil(to - from)} height={clip.kind === "audio" ? h : Math.round(h * 0.4)} />}
+      <span aria-hidden data-band className={cn("pointer-events-none absolute inset-x-0 bottom-0 h-[3px]", KIND_BAND[clip.kind])} />
       {clip.transition && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-[hsl(var(--lime)/0.7)] to-transparent" style={{ width: Math.max(4, (clip.transition.dur / US) * pps) }} />}
       {clip.keys?.map((k) => <span key={k.t} aria-hidden className="pointer-events-none absolute bottom-0.5 h-1.5 w-1.5 -translate-x-1/2 rotate-45 bg-lime" style={{ left: (k.t / US) * pps }} />)}
       {width > 34 && (
@@ -188,6 +201,7 @@ export function TrackHead({ ed, doc, track, width, compact, up, down }: { ed: Ed
   const Kind = track.kind === "video" ? Film : track.kind === "audio" ? Music : Type;
   return (
     <div className="sticky left-0 z-10 flex shrink-0 items-center border-r border-border/60 bg-card pl-1.5" style={{ width }}>
+      <span aria-hidden className={cn("absolute inset-y-1.5 left-0 w-[3px] rounded-full", KIND_BAND[track.kind])} />
       {naming ? (
         <input
           autoFocus

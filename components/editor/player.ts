@@ -1,7 +1,7 @@
 "use client";
 import { directSrc, shouldReload } from "@/lib/client/media-src";
 import { US, type Clip, type ProjectDoc } from "@/lib/editor/doc-core";
-import { VIGNETTE_INNER, VIGNETTE_MAX, clamp01, cssFilter, frameAt, layerCorners, layerHit, soundAt, warmthRgb, type Layer, type MediaSize } from "@/lib/editor/frame-core";
+import { VIGNETTE_INNER, VIGNETTE_MAX, clamp01, cssFilter, frameAt, layerCorners, layerHit, soundAt, turnHandle, warmthRgb, type Layer, type MediaSize } from "@/lib/editor/frame-core";
 import type { EditorFile } from "@/lib/editor/projects";
 import { layoutText, textSvg } from "@/lib/editor/text-core";
 import type { Clock } from "./clock";
@@ -53,6 +53,8 @@ const IDLE_SLOTS = 4;
 const WARM_US = 1.5 * US;
 const TEXTS_MAX = 80;
 const BLANK = "#16181c";
+/** R1579: how far (CSS px) the turn handle sits from the top edge of what is selected. */
+export const TURN_GAP = 26;
 
 export class Player {
   doc: ProjectDoc | null = null;
@@ -176,6 +178,19 @@ export class Player {
       const l = this.layers[i]!;
       if (l.ghost || !this.sel.includes(l.clipId)) continue;
       if (layerCorners(l).some(([cx, cy]) => Math.hypot(cx - x, cy - y) <= tol)) return l;
+    }
+    return null;
+  }
+
+  /** R1579: a selected layer whose turn handle is within `tol` canvas pixels of the point. `gap` is TURN_GAP in canvas pixels. */
+  turnHit(x: number, y: number, tol: number, gap: number): Layer | null {
+    const doc = this.doc;
+    if (!doc || this.sel.length !== 1) return null;
+    for (let i = this.layers.length - 1; i >= 0; i--) {
+      const l = this.layers[i]!;
+      if (l.ghost || !this.sel.includes(l.clipId)) continue;
+      const h = turnHandle(l, gap, doc.canvas.width, doc.canvas.height);
+      if (Math.hypot(h.x - x, h.y - y) <= tol) return l;
     }
     return null;
   }
@@ -609,6 +624,17 @@ export class Player {
       ctx.stroke();
       const r = 5 * px;
       for (const [x, y] of pts) ctx.fillRect(x * k - r, y * k - r, 2 * r, 2 * r);
+      // R1579: the turn handle, a round knob on a short stalk from the top edge.
+      if (this.sel.length === 1 && this.doc) {
+        const h = turnHandle(l, (TURN_GAP * px) / k, this.doc.canvas.width, this.doc.canvas.height);
+        ctx.beginPath();
+        ctx.moveTo(h.ex * k, h.ey * k);
+        ctx.lineTo(h.x * k, h.y * k);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(h.x * k, h.y * k, 6 * px, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.lineWidth = px;
     if (this.guide.x) {
