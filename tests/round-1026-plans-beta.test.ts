@@ -71,10 +71,11 @@ describe("usage windows", () => {
 });
 
 describe("plan limits", () => {
-  test("uploads over the plan cap are a 402 upgrade, not a 413", async () => {
+  test("R1591: a plan's old per-file number no longer refuses a file", async () => {
     const u = await mk();
     expect(await status(ent.assertUploadSize(u.id, 49 * 1024 * 1024))).toBe(0);
-    expect(await status(ent.assertUploadSize(u.id, 51 * 1024 * 1024))).toBe(402);
+    expect(await status(ent.assertUploadSize(u.id, 51 * 1024 * 1024))).toBe(0);
+    expect(await status(ent.assertUploadSize(u.id, 20 * 1024 * 1024 * 1024))).toBe(0);
   });
   test("the 4th post in a week is refused", async () => {
     const u = await mk();

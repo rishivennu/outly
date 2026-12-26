@@ -375,7 +375,8 @@ export async function listPlans(opts: { includeHidden?: boolean } = {}): Promise
  */
 export async function copyPlans(): Promise<PublicPlan[]> {
   const plans = await listPlans().catch(() => [] as PublicPlan[]);
-  return plans.map((p) => ({ ...p, maxUploadMb: Math.min(p.maxUploadMb || env.MAX_UPLOAD_MB, env.MAX_UPLOAD_MB) }));
+  // R1591: no plan limits the size of one file; storage (or the monthly allowance) is what the copy quotes.
+  return plans.map((p) => ({ ...p, maxUploadMb: 0 }));
 }
 
 /** Every surface that shows a price. Called after any plan edit so the change is live on the next request. */

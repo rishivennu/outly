@@ -24,12 +24,13 @@ export function takeHandoff() {
   return p;
 }
 
-/** Mirrors MAX_UPLOAD_MB (Supabase Free caps one object at 50 MB). The server enforces it either way. */
-export const MAX_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB) || 50;
+/**
+ * R1591: no plan limits the size of one file, so the pick only checks the type. Storage room (or the monthly upload
+ * allowance) is checked against the server's own figures before a byte moves (lib/client/upload limitsProblem).
+ */
 export function validateVideoFile(f: File): string | null {
   const okType = ["video/mp4", "video/quicktime"].includes(f.type) || /\.(mp4|mov)$/i.test(f.name);
   if (!okType) return "That one isn't a video we can use yet. Try an MP4 or MOV.";
-  if (f.size > MAX_MB * 1024 * 1024) return `That's a big one. Keep it under ${MAX_MB} MB.`;
   return null;
 }
 

@@ -202,20 +202,24 @@ export async function spendPost(userId: string, postId: string, now = new Date()
   return reserve(userId, "post", periodKey(p, now), postId, Math.max(0, u.postLimit - legacyOnly), full);
 }
 
-/** Largest file this account may upload, in bytes. Never above the server maximum. */
+/** R1591: "no limit" for one file. Plain JSON number, so the client reads it as it reads any limit. */
+export const NO_FILE_CAP = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Largest file this account may upload, in bytes. R1591: no plan limits the size of one file any more; what binds is
+ * the plan's storage (or monthly upload allowance), checked by reserveUpload. `mb` 0 = no per-file limit.
+ * `proxyBytes` is the technical ceiling of the one path that streams a file through this server (MAX_UPLOAD_MB):
+ * uploads from the studio go straight to the bucket and never meet it. `planLimited` stays for older clients: always false.
+ */
 export async function uploadLimitBytes(userId: string) {
-  const server = env.MAX_UPLOAD_MB * 1024 * 1024;
   const e = await entitlements(userId);
-  const plan = e.maxUploadMb > 0 ? e.maxUploadMb * 1024 * 1024 : server;
-  return { bytes: Math.min(plan, server), mb: Math.min(e.maxUploadMb || env.MAX_UPLOAD_MB, env.MAX_UPLOAD_MB), planName: e.planName, planLimited: e.maxUploadMb > 0 && e.maxUploadMb < env.MAX_UPLOAD_MB };
+  return { bytes: NO_FILE_CAP, mb: 0, planName: e.planName, planLimited: false as boolean, proxyBytes: env.MAX_UPLOAD_MB * 1024 * 1024, proxyMb: env.MAX_UPLOAD_MB };
 }
 
+/** R1591: no plan caps one file; only the server-streamed path has a technical ceiling (its caller checks proxyBytes). */
 export async function assertUploadSize(userId: string, size: number) {
   const l = await uploadLimitBytes(userId);
-  if (size > l.bytes) {
-    if (l.planLimited) throw limit(`${l.planName} uploads are limited to ${l.mb} MB per file. Upgrade to upload bigger videos, or compress this one.`, "upload");
-    throw new HttpError(413, `File is larger than ${l.mb} MB.`, "TOO_LARGE");
-  }
+  if (size > l.bytes) throw new HttpError(413, "That file is too big to upload.", "TOO_LARGE");
   return l;
 }
 

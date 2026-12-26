@@ -104,7 +104,7 @@ Supabase Free caps each object at 50 MB. R2 has no practical cap, 10 GB free sto
 | `UPLOAD_PART_MB` | optional, part size 5 to 100 (default 16). Changing it never breaks an upload in flight: each one keeps the size it started with |
 | `UPLOAD_URL_TTL_SEC` | optional, how long a signed upload link lasts, 60 to 21600 (default 900) |
 | `UPLOAD_PIN_LENGTH` | optional, `false` only if R2 ever rejects signed Content-Length |
-| `MAX_UPLOAD_MB` / `NEXT_PUBLIC_MAX_UPLOAD_MB` | e.g. `500` (X caps video at 512 MB) |
+| `MAX_UPLOAD_MB` | e.g. `500`. Since R1591 no plan limits one file; this is only the ceiling of uploads streamed through the server (the API, imports). Studio uploads go straight to the bucket with no per-file limit; storage is what binds. `NEXT_PUBLIC_MAX_UPLOAD_MB` is no longer read. |
 
 ### Moving existing files from Supabase
 

@@ -10,7 +10,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { db } from "@/lib/db";
-import { env } from "@/lib/env";
 import { invalidate } from "@/lib/cache";
 import { copyPlans, revalidatePricing } from "@/lib/billing/plans";
 import { ensureFaq, invalidateFaq, listFaq, OLD_SIZE_ANSWERS } from "@/lib/support/faq";
@@ -171,12 +170,10 @@ describe("R1352 with the database", () => {
     invalidateFaq();
   });
 
-  test("copyPlans caps every file limit at the server maximum, and 0 means the server maximum", async () => {
+  test("R1591: copyPlans says no plan caps one file (0), whatever the stored column holds", async () => {
     const free = (await copyPlans()).find((p) => p.slug === "free")!;
-    expect(free.maxUploadMb).toBe(Math.min(100, env.MAX_UPLOAD_MB));
     expect(free.storageMb).toBe(GB);
-    for (const p of await copyPlans()) expect(p.maxUploadMb).toBeGreaterThan(0);
-    for (const p of await copyPlans()) expect(p.maxUploadMb).toBeLessThanOrEqual(env.MAX_UPLOAD_MB);
+    for (const p of await copyPlans()) expect(p.maxUploadMb).toBe(0);
   });
 
   test("rows still reading a shipped 50 MB answer move to the default; an admin's wording stays", async () => {
@@ -193,7 +190,7 @@ describe("R1352 with the database", () => {
   test("the help centre and Pip read the live numbers; the admin list keeps the stored default", async () => {
     invalidateFaq();
     const shown = (await listFaq()).find((f) => f.question === SIZE_FAQ_Q)!;
-    expect(shown.answer).toStartWith(`Yes. On the Free plan one file can be up to ${sizeLabel(Math.min(100, env.MAX_UPLOAD_MB))}, and everything you upload shares 1 GB of storage.`);
+    expect(shown.answer).toStartWith("Yes. The Free plan gives you 1 GB of storage, and one file can use all of it.");
     const stored = (await listFaq({ all: true })).find((f) => f.question === SIZE_FAQ_Q)!;
     expect(stored.answer).toBe(SIZE_FAQ_A);
     for (const f of await listFaq()) expect(f.answer).not.toContain("50 MB");
@@ -203,7 +200,7 @@ describe("R1352 with the database", () => {
     await listFaq();
     await db.plan.update({ where: { slug: "free" }, data: { storageMb: 2 * GB } });
     reval();
-    expect((await listFaq()).find((f) => f.question === SIZE_FAQ_Q)!.answer).toContain("shares 2 GB of storage");
+    expect((await listFaq()).find((f) => f.question === SIZE_FAQ_Q)!.answer).toContain("gives you 2 GB of storage, and one file can use all of it");
     await db.plan.update({ where: { slug: "free" }, data: { storageMb: GB } });
     reval();
   });

@@ -21,6 +21,7 @@ import { movesBytes, withSendSlot } from "./send-gate";
 import type { JobName, JobPayloads } from "./jobs";
 import { track } from "../analytics/activity";
 import { ORIGINAL_GONE } from "../storage/posted-core";
+import { mediaBytes } from "../storage/quota";
 
 /**
  * Waits between automatic retries of a transient failure (1028). It used to be 1.5 / 3 / 6 s, so a platform
@@ -266,7 +267,7 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
   const slide = (m: NonNullable<typeof t.post.media>, altText?: string | null): MediaContext => ({
     id: m.id,
     mimeType: m.mimeType,
-    size: m.size,
+    size: mediaBytes(m), // R1591: exact past 2 GiB
     duration: m.duration,
     width: m.width,
     height: m.height,

@@ -96,11 +96,14 @@ export function useUploadLimits(enabled = true): UploadLimits | null {
   return lim;
 }
 
-/** "MP4 or MOV, up to 500 MB per file" plus the storage that is left when the plan has a cap. */
+/** R1591: no per-file limit (the server sends maxMb 0, or a size no file reaches). */
+export const noFileCap = (lim: Pick<UploadLimits, "maxMb" | "maxBytes">) => lim.maxMb === 0 || lim.maxBytes >= Number.MAX_SAFE_INTEGER;
+
+/** "MP4 or MOV" (plus "up to N per file" where a limit is set) and the storage that is left when the plan has a cap. */
 export function limitsLine(lim: UploadLimits) {
   const f = acceptedFormats(lim);
   const mb = lim.maxMb ?? Math.round(lim.maxBytes / 1048576);
-  const size = `${f.label}, up to ${mb >= 1024 ? formatBytes(mb * 1048576) : `${mb} MB`} per file`;
+  const size = noFileCap(lim) ? f.label : `${f.label}, up to ${mb >= 1024 ? formatBytes(mb * 1048576) : `${mb} MB`} per file`;
   const st = lim.storage;
   if (!st || st.limitBytes <= 0) return size;
   if (st.kind === "monthly") return st.over ? `${size}. This month's uploads are used up.` : `${size}. ${formatBytes(st.remainingBytes)} of this month's uploads left.`;
@@ -139,7 +142,7 @@ export function limitsProblem(file: { name: string; type: string; size: number }
   if (st && st.limitBytes > 0 && st.over) return { kind: "storage", message: `${plan} storage is full (${st.label}), so new uploads are paused. Your files are safe. Delete some, or upgrade for more room.` };
   if (st && st.limitBytes > 0 && file.size > st.remainingBytes)
     return { kind: "storage", message: `This file needs ${formatBytes(file.size)} and ${plan} has ${formatBytes(st.remainingBytes)} of storage left. Delete some files, or upgrade for more room.` };
-  if (file.size > lim.maxBytes) {
+  if (!noFileCap(lim) && file.size > lim.maxBytes) {
     const mb = lim.maxMb ?? Math.round(lim.maxBytes / 1048576);
     return lim.planLimited
       ? { kind: "upload", message: `${plan} uploads are limited to ${mb} MB per file. Upgrade to upload bigger videos, or compress this one.` }

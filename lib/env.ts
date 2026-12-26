@@ -44,6 +44,7 @@ const schema = z.object({
   MEDIA_PREVIEW_TTL_SEC: z.coerce.number().int().min(60).max(3600).default(900),
   /** R1387: the Outlly app's players have no session cookie, so they still get direct signed links, valid this long. */
   MEDIA_NATIVE_URL_TTL_SEC: z.coerce.number().int().min(60).max(21_600).default(21_600),
+  /** R1591: not a plan limit (no plan caps one file). The ceiling of the one path that streams a file through this server (the API, imports); studio uploads go straight to the bucket. */
   MAX_UPLOAD_MB: z.coerce.number().int().positive().max(4096).default(500),
   FFMPEG_PATH: z.string().optional().default(""),
   FFPROBE_PATH: z.string().optional().default(""),

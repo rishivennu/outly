@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Clapperboard, Rocket, Sparkles, UploadCloud } from "lucide-react";
 import { Collectible } from "./Collectible";
-import { MAX_MB, validateVideoFile } from "@/lib/client/handoff";
+import { validateVideoFile } from "@/lib/client/handoff";
 import { acceptAttr, acceptedFormats, formatProblem, useUploadLimits } from "@/lib/client/upload";
 import { cn } from "@/lib/utils";
 import { T } from "@/lib/motion/tokens";
@@ -128,7 +128,7 @@ export function UploadZone({ onFile, compact, accepted, serverLimits }: Props) {
                 {over ? "Drop it. Let’s make something." : "Drop your video here"}
               </span>
               {!over && <span className="mt-3 text-[15px] text-foreground/80 underline decoration-foreground/30 underline-offset-4 group-hover:decoration-foreground">or click to browse</span>}
-              <span id={hintId} className="mt-5 text-[13px] text-muted-foreground">{serverLimits ? acceptedFormats(lim).label : `MP4 or MOV · Up to ${MAX_MB} MB`}</span>
+              <span id={hintId} className="mt-5 text-[13px] text-muted-foreground">{serverLimits ? acceptedFormats(lim).label : "MP4 or MOV"}</span>
             </motion.div>
           )}
         </AnimatePresence>

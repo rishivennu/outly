@@ -12,7 +12,7 @@ import { jpegSize } from "./jpeg";
 import { enqueue } from "../queue";
 import { mediaView, ownedMedia } from "../services";
 import { assertUploadSize, uploadLimitBytes } from "../billing/entitlements";
-import { recordUpload, reserveUpload, sizeColumns } from "../storage/quota";
+import { mediaBytes, recordUpload, reserveUpload, sizeColumns } from "../storage/quota";
 import { track } from "../analytics/activity";
 import { realUserId, type SessionUser } from "../auth";
 import { fileOrigin } from "../workspaces-core";
@@ -64,14 +64,20 @@ async function unlessAborted<T>(put: Promise<T>, signal: AbortSignal | undefined
  * refused before anything is held, and a body that ends short of its Content-Length is refused too (a proxy that cut
  * it off would otherwise leave a truncated video in the library).
  */
+/** R1591: the server-streamed path's own ceiling (not a plan limit): the browser upload has none. */
+const proxyTooBig = (mb: number) => new HttpError(413, `Files over ${mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${mb} MB`} can't come through this route. Upload them from the Outlly studio, where any size your storage has room for goes up.`, "TOO_LARGE");
+
 export async function storeVideoStream(user: SessionUser, f: { filename: string; mime: string; declared: number; body: ReadableStream<Uint8Array> | null }, cap?: UploadCap): Promise<Media> {
   const { filename, mime, declared } = f;
   const ext = extname(filename).toLowerCase();
+  // R1591: no plan caps one file, but this path holds the body on this server (R2 and Supabase take it whole), so it
+  // keeps MAX_UPLOAD_MB as a technical ceiling. The studio uploads straight to the bucket and never comes here.
   const lim = await uploadLimitBytes(user.id);
-  const max = cap ? Math.min(lim.bytes, cap.bytes) : lim.bytes;
+  const max = cap ? Math.min(lim.proxyBytes, cap.bytes) : lim.proxyBytes;
 
   if (!isVideoFile(mime, filename)) throw notVideo();
-  if (cap && declared > cap.bytes && declared <= lim.bytes) throw new HttpError(413, cap.message, cap.code);
+  if (cap && declared > cap.bytes && declared <= lim.proxyBytes) throw new HttpError(413, cap.message, cap.code);
+  if (declared > lim.proxyBytes) throw proxyTooBig(lim.proxyMb);
   // What this upload holds against the plan while it streams. With no length header, hold the most it may
   // be (the per-file limit): the sweeper treats an object bigger than its hold as abuse and removes it.
   const hold = declared > 0 ? declared : max;
@@ -139,9 +145,8 @@ export async function storeVideoStream(user: SessionUser, f: { filename: string;
       throw uploadTimeout();
     }
     if (e instanceof UploadTooLargeError || over) {
-      if (cap && max < lim.bytes) throw new HttpError(413, cap.message, cap.code);
-      await assertUploadSize(user.id, max + 1);
-      throw new HttpError(413, `That's a big one. Keep it under ${env.MAX_UPLOAD_MB} MB.`);
+      if (cap && max < lim.proxyBytes) throw new HttpError(413, cap.message, cap.code);
+      throw proxyTooBig(lim.proxyMb);
     }
     throw e;
   }
@@ -438,11 +443,13 @@ export async function signDirectParts(user: SessionUser, b: z.infer<typeof direc
       throw e;
     }
   } else if (b.done.length) await recordParts(s, b.done);
-  const partSize = s?.chunkSize ?? legacyPartSize(uploaded, m.size);
-  const total = s?.totalParts ?? Math.ceil(m.size / partSize);
+  // R1591: files over 2 GiB are possible now; `size` is an Int capped there, sizeBytes holds the exact figure.
+  const bytes = mediaBytes(m);
+  const partSize = s?.chunkSize ?? legacyPartSize(uploaded, bytes);
+  const total = s?.totalParts ?? Math.ceil(bytes / partSize);
   const wanted = [...new Set(b.parts)].filter((n) => n <= total);
   if (!b.list) uploaded = undefined;
-  const urls = await mp.sign(m.storageKey, b.uploadId, m.size, wanted, partSize);
+  const urls = await mp.sign(m.storageKey, b.uploadId, bytes, wanted, partSize);
   return { urls, uploaded, partSize, total, ttl: mp.urlTtlSec };
 }
 
@@ -502,7 +509,7 @@ export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof 
         parts = null;
       }
       if (parts) {
-        if (!covers(parts, m.size, s?.chunkSize ?? legacyPartSize(parts, m.size))) {
+        if (!covers(parts, mediaBytes(m), s?.chunkSize ?? legacyPartSize(parts, mediaBytes(m)))) {
           if (s) await recordParts(s, parts.map((p) => ({ n: p.n, etag: p.etag, size: p.size })));
           throw new HttpError(409, "Some of the video is still missing. Let's finish that upload.", "PARTS_MISSING");
         }
@@ -518,7 +525,7 @@ export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof 
     await fail("release");
     throw new HttpError(409, "We didn't receive the video yet. Let's try that upload again.", "NOT_UPLOADED");
   }
-  if (Math.abs(st.size - m.size) > 0) {
+  if (Math.abs(st.size - mediaBytes(m)) > 0) {
     await storage.remove(m.storageKey).catch(() => {});
     await db.media.update({ where: { id: m.id }, data: { status: "failed" } });
     await fail("failed");

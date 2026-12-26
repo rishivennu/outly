@@ -256,7 +256,9 @@ async function budgetFor(ownerId: string): Promise<{ bytes: number; why: "storag
   const room = roomLeft(u.monthly, u.storage);
   const options: { bytes: number; why: "storage" | "file" | "tab" }[] = [
     { bytes: YT_MAX_BYTES, why: "tab" },
-    { bytes: u.maxFileBytes, why: "file" },
+    // R1591: no plan caps one file, but a YouTube import is downloaded and stored by this server, so it keeps the
+    // server-streamed ceiling (MAX_UPLOAD_MB) it always had.
+    { bytes: Math.min(u.maxFileBytes, env.MAX_UPLOAD_MB * 1024 * 1024), why: "file" },
     { bytes: room, why: "storage" },
   ];
   return options.reduce((a, b) => (b.bytes < a.bytes ? b : a));

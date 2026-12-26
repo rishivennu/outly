@@ -240,16 +240,13 @@ describe("one-call upload", () => {
     expect(objectsOf(user.id)).toEqual([]);
   });
 
-  test("over the plan's file size: refused, nothing stored, nothing held", async () => {
+  test("R1591: a plan's old per-file number no longer refuses a file", async () => {
     const { user, key } = await person({ plan: { maxUploadMb: 1 } });
     const r = await uploadSmall(key, video(2 * MiB), "video/mp4", "clip.mp4");
-    expect(r.status).toBe(413);
-    expect(r.j.error.code).toBe("file_too_big");
+    expect(r.status).toBe(201);
     const big = await startLarge(key, { name: "big.mp4", type: "video/mp4", size: 20 * MiB });
-    expect(big.status).toBe(413);
-    expect(big.j.error.code).toBe("file_too_big");
-    expect(await mediaCount(user.id)).toBe(0);
-    expect(objectsOf(user.id)).toEqual([]);
+    expect(big.status).toBe(201);
+    expect(await mediaCount(user.id)).toBe(2);
   });
 
   test("over the storage left: refused, nothing stored, nothing held", async () => {

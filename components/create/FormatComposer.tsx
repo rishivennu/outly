@@ -23,7 +23,7 @@ import { api, ApiError, uploadWithProgress } from "@/lib/client/api";
 import { fileSize, pagesLine } from "@/lib/media/library-core";
 import { track } from "@/lib/analytics/track";
 import { uploadVideo } from "@/lib/client/upload";
-import { MAX_MB, validateVideoFile } from "@/lib/client/handoff";
+import { validateVideoFile } from "@/lib/client/handoff";
 import { looksLikePhoto, MAX_SOURCE_BYTES, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
 import { carouselMaxFor, carouselTakesVideo, DOC_MIME, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, isPdfFile, MAX_DOC_BYTES, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type PostFormat, type SlideFormat } from "@/lib/formats";
 import { FIRST_COMMENT_LIMIT, firstCommentIsReply, isPlatform, PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
@@ -796,7 +796,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
               </span>
             </button>
             {/* R1461: or from Google Drive or Dropbox (only when their keys are set); lands in add() like a file from here. */}
-            <CloudButtons className="mt-4" kinds={format === "document" ? ["pdf"] : format === "photo" || photosOnly ? ["image"] : ["image", "video"]} multiple={format === "carousel"} room={format === "carousel" ? MAX_SLIDES - slides.length : 1} caps={{ pdf: MAX_DOC_BYTES, image: MAX_SOURCE_BYTES, video: MAX_MB * 1024 * 1024 }} onFiles={add} />
+            <CloudButtons className="mt-4" kinds={format === "document" ? ["pdf"] : format === "photo" || photosOnly ? ["image"] : ["image", "video"]} multiple={format === "carousel"} room={format === "carousel" ? MAX_SLIDES - slides.length : 1} caps={{ pdf: MAX_DOC_BYTES, image: MAX_SOURCE_BYTES, video: null }} onFiles={add} />
             </>
           ) : format === "document" ? (
             <div className="flex flex-col items-center">

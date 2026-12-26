@@ -151,9 +151,10 @@ export async function reserveUpload<T>(userId: string, bytes: number, create: (t
   const e = await entitlements(userId);
   const lim = await uploadLimitBytes(userId);
   const w = await cycleFor(userId, e, now);
+  // R1591: no plan limits one file's size; lim.bytes is NO_FILE_CAP, so this only guards a nonsense size.
   if (upload && bytes > lim.bytes) {
     const u = await storageUsageFor(userId, now);
-    throw new QuotaError(413, lim.planLimited ? `${lim.planName} uploads are limited to ${lim.mb} MB per file. Upgrade to upload bigger videos, or compress this one.` : `That file is larger than ${lim.mb} MB.`, "file_too_big", u);
+    throw new QuotaError(413, "That file is too big to upload.", "file_too_big", u);
   }
   let refused: { code: Exclude<QuotaCode, "file_too_big">; message: string } | null = null;
   const out = await inLane(userId, () =>

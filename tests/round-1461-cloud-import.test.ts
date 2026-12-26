@@ -109,7 +109,7 @@ describe("R1461 wiring", () => {
     expect(comp).toContain('kinds={format === "document" ? ["pdf"] : format === "photo" || photosOnly ? ["image"] : ["image", "video"]}');
     expect(comp).toContain("onFiles={add} />");
     // Review: a carousel fetches only what still fits; photos and videos have the same caps as a file from here.
-    expect(comp).toContain('room={format === "carousel" ? MAX_SLIDES - slides.length : 1} caps={{ pdf: MAX_DOC_BYTES, image: MAX_SOURCE_BYTES, video: MAX_MB * 1024 * 1024 }}');
+    expect(comp).toContain('room={format === "carousel" ? MAX_SLIDES - slides.length : 1} caps={{ pdf: MAX_DOC_BYTES, image: MAX_SOURCE_BYTES, video: null }}');
   });
   test("the buttons: kit Button only, hidden without keys and in the Android app, a Cancel while fetching", () => {
     const b = read("components/cloud/CloudButtons.tsx");

@@ -187,9 +187,9 @@ describe("free: the monthly upload allowance", () => {
     await upload(user.id, 20 * MB);
   });
 
-  test("a file over the plan's per-file cap is file_too_big", async () => {
+  test("R1591: a plan's old per-file number no longer refuses a file; storage still does", async () => {
     const { user } = await account({ priceMinor: 0, maxUploadMb: 50 });
-    expect((await refused(upload(user.id, 60 * MB))).code).toBe("file_too_big");
+    await upload(user.id, 60 * MB);
   });
 
   test("closing a cycle writes one history row, even when run twice", async () => {

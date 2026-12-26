@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, CheckCircle2, ChevronDown, Film, HardDrive, Info, Layers, Loader2, Pause, Play, RefreshCw, RotateCcw, Trash2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { acceptAttr, acceptedFormats, formatBytes, formatProblem, formatSpeed, type UploadLimits } from "@/lib/client/upload";
+import { acceptAttr, acceptedFormats, formatBytes, formatProblem, formatSpeed, noFileCap, type UploadLimits } from "@/lib/client/upload";
 import { cn } from "@/lib/utils";
 import { fmtBytes, fmtDay, type UsageState } from "@/lib/storage/quota-core";
 import type { UploadState } from "./types";
@@ -91,7 +91,7 @@ export function limitFacts(lim: UploadLimits | null) {
   const resetAt = monthly ? lim?.quota?.monthly?.resetAt : undefined;
   return {
     formats: f.label,
-    size: mb == null ? null : `Up to ${mb >= 1024 ? formatBytes(mb * 1048576) : `${mb} MB`} per file`,
+    size: mb == null || (lim && noFileCap(lim)) ? null : `Up to ${mb >= 1024 ? formatBytes(mb * 1048576) : `${mb} MB`} per file`,
     // st.label is the server's whole sentence ("200 MB used, 300 MB remaining out of 500 MB"), so the cap is formatted here.
     storage: st
       ? monthly

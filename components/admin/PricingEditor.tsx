@@ -616,9 +616,9 @@ export function PricingEditor({ initial, display: initialDisplay }: { initial: P
                 <Seg label="Post limit resets" value={draft.postPeriod} onChange={(v) => set("postPeriod", v)} options={[{ value: "week", label: "Every Monday" }, { value: "month", label: "On the 1st" }]} />
               </div>
               <div>
-                <Label htmlFor="pl-upload">Max upload per file (MB)</Label>
-                <Input id="pl-upload" type="number" min={0} max={5000} value={draft.maxUploadMb} onChange={(e) => set("maxUploadMb", Math.max(0, Math.min(5000, Math.floor(Number(e.target.value) || 0))))} aria-describedby="pl-upload-hint" />
-                <p id="pl-upload-hint" className="mt-1 text-[12px] text-muted-foreground">0 = the server maximum. The server caps every file at MAX_UPLOAD_MB (500 MB unless raised in Vercel), so a higher number here does nothing until that is raised too.</p>
+                <Label htmlFor="pl-upload">Max upload per file</Label>
+                <p id="pl-upload" className="mt-2 text-[14px] font-medium">No limit</p>
+                <p className="mt-1 text-[12px] text-muted-foreground">No plan limits the size of one file. Total storage below (or the monthly upload allowance) is what binds.</p>
               </div>
               <div>
                 <Label htmlFor="pl-storage">Total storage (MB)</Label>
