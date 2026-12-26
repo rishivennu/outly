@@ -15,6 +15,7 @@ import { draftCopy } from "./copy-core";
 import { DEFAULT_REFRAME, parseReframe, reframeOf, type ReframePlan } from "./reframe-core";
 import { ACTIVE_JOBS_MAX, CANDIDATES_MAX, CLIP_MAX_SEC, CLIP_MIN_SEC, FETCH_STAGE, MAX_SOURCE_SEC, ASPECTS, aspectOf, isActive, nextState, parseSettings, phaseOf, settingsOf, sourceProblem, subtitleOf, type Aspect, type ClipCounts, type ClipSettings, type Executor, type JobEvent, type JobPhase, type RenderPhase, type SubtitlePlan } from "./settings-core";
 import { cuesWithin } from "./executor-core";
+import { nearestAspect, PART_MAX_SEC, PART_MIN_SEC, partName, PARTS_MAX, rangeProblem, splitProblem } from "./modes-core";
 import { renderer } from "./tools";
 import { enqueue } from "../queue";
 import { storage } from "../storage";
@@ -104,6 +105,10 @@ export interface ClipView {
   caption: string | null;
   hashtags: string | null;
   aspect: Aspect;
+  /** R1590: the place in a Sequential Split or hand-set series (1 = Part 01); null for a moment the AI found. */
+  seq: number | null;
+  /** R1590: "original" = the part keeps the source's own frame. */
+  frame: "original" | null;
   reframe: ReframePlan;
   subtitle: ClipSettings["subtitle"];
   renderStatus: "pending" | "rendering" | "rendered" | "failed";
@@ -258,6 +263,17 @@ type ClipExtra = { media?: ClipMediaView | null; candidate?: ClipCandidateBrief 
 
 export const clipSubtitle = (c: Pick<GeneratedClip, "subtitle" | "start" | "end">): SubtitlePlan => subtitleOf(parse(c.subtitle, {}), c.end - c.start);
 
+/**
+ * R1590: a clip's first draft of copy with only what the creator switched on: the post caption, the hashtags and (for
+ * AI moments) the hook. The title always comes: it names the clip. A job from before R1590 has them all on.
+ */
+export function copyFor(s: ClipSettings, text: string, title: string | null | undefined) {
+  const c = draftCopy(text, title, s.platforms);
+  return { title: c.title, hook: s.mode === "ai" && s.enhance.hookDetection ? c.hook : null, caption: s.enhance.socialCaptions ? c.caption : null, hashtags: s.enhance.hashtags ? c.hashtags : null };
+}
+/** R1590: Smart reframing off is the whole picture over a soft blur, never a guessed crop. */
+export const reframeFor = (s: ClipSettings) => json(s.enhance.reframe ? DEFAULT_REFRAME : { ...DEFAULT_REFRAME, mode: "pillarbox" });
+
 export const clipView = (c: GeneratedClip, post: ClipPostView | null = null, x: ClipExtra = {}): ClipView => {
   const plan = clipSubtitle(c);
   const spoken = cuesWithin(x.cues ?? [], c);
@@ -272,6 +288,8 @@ export const clipView = (c: GeneratedClip, post: ClipPostView | null = null, x: 
   caption: c.caption,
   hashtags: c.hashtags,
   aspect: aspectOf(c.aspect),
+  seq: c.seq ?? null,
+  frame: c.frame === "original" ? "original" : null,
   reframe: parseReframe(c.reframe),
   subtitle: { style: plan.style, pos: plan.pos, burn: plan.burn },
   renderStatus: (["pending", "rendering", "rendered", "failed"].includes(c.renderStatus) ? c.renderStatus : "pending") as ClipView["renderStatus"],
@@ -393,7 +411,7 @@ export async function createJob(ownerId: string, input: { mediaId: string; clien
   }
   const media = await ownedMedia(ownerId, input.mediaId);
   if (media.deletedAt) throw new HttpError(400, "That video is in the Trash. Restore it first.", "TRASHED");
-  const problem = sourceProblem(media);
+  const problem = sourceProblem(media, settingsOf(input.settings).mode);
   if (problem) throw new HttpError(400, problem, "BAD_SOURCE");
   const active = await db.clipJob.count({ where: { ownerId, status: { in: ["queued", "running"] } } });
   if (active >= ACTIVE_JOBS_MAX) throw new HttpError(409, `You already have ${active} clipper ${active === 1 ? "job" : "jobs"} running. Let ${active === 1 ? "it" : "one"} finish or cancel ${active === 1 ? "it" : "one"} first.`, "TOO_MANY_JOBS");
@@ -518,7 +536,8 @@ export async function jobDetail(ownerId: string, id: string, opts: { transcript?
     j.mediaId ? db.media.findFirst({ where: { id: j.mediaId, userId: ownerId } }).then(async (m) => (m && (await canReachMedia(ownerId, m)) ? mediaView(m, { signed: true }) : null)) : null,
     db.clipTranscript.findUnique({ where: { jobId: j.id }, select: { engine: true, language: true, wordCount: true, cues: true } }),
     db.clipCandidate.findMany({ where: { jobId: j.id, ownerId }, orderBy: [{ rank: "asc" }, { start: "asc" }], take: 50, include: { clip: { select: { id: true } } } }),
-    db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 50 }),
+    // R1590: a series lists in its own order (Part 01 first, hand-set clips as the creator ordered them), all of it.
+    db.generatedClip.findMany({ where: { jobId: j.id, ownerId, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ seq: { sort: "asc", nulls: "last" } }, { start: "asc" }, { id: "asc" }], take: PARTS_MAX + 30 }),
   ]);
   const cues = transcript ? parse<Cue[]>(transcript.cues, []) : [];
   const job = await viewJob(ownerId, j);
@@ -667,6 +686,7 @@ export async function detect(ownerId: string, id: string, opts: { ask: AskJson |
   const j = await ownedJob(ownerId, id);
   if (j.status !== "running" || j.stage !== "detect") throw new HttpError(409, `This job is ${j.status} at the ${j.stage} stage; it is not waiting for detection.`, "BAD_TRANSITION");
   const settings = parseSettings(j.settings);
+  if (settings.mode !== "ai") throw new HttpError(409, "This video is split by your own points, so there are no moments to detect.", "BAD_MODE");
   const { words, cues } = await transcriptOf(ownerId, j.id);
   const duration = j.durationSec ?? (cues.length ? cues[cues.length - 1].end : 0);
   const rules = { ...DEFAULT_SUBTITLE_RULES, highlights: { count: Math.min(12, settings.target + 3), minSec: settings.minSec, maxSec: settings.maxSec } };
@@ -711,9 +731,9 @@ export async function detect(ownerId: string, id: string, opts: { ask: AskJson |
     for (const c of ranked) {
       const row = await tx.clipCandidate.create({ data: { jobId: j.id, ownerId, start: c.start, end: c.end, kind: c.kind, title: c.title, reason: c.reason, scores: json(c.scores), score: c.score, rank: c.rank, source: "ai" } });
       if (!top.has(c)) continue;
-      const copy = draftCopy(textOf(words, c), c.title, settings.platforms);
+      const copy = copyFor(settings, textOf(words, c), c.title);
       const clip = await tx.generatedClip.create({
-        data: { jobId: j.id, ownerId, candidateId: row.id, start: c.start, end: c.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: json(DEFAULT_REFRAME), subtitle: json(settings.subtitle), aspect: settings.aspect, status: "draft", auto: true, renderPhase: "queued", renderHeartbeatAt: now },
+        data: { jobId: j.id, ownerId, candidateId: row.id, start: c.start, end: c.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: reframeFor(settings), subtitle: json(settings.subtitle), aspect: settings.aspect, status: "draft", auto: true, renderPhase: "queued", renderHeartbeatAt: now },
       });
       autoIds.push(clip.id);
     }
@@ -803,11 +823,11 @@ export async function approveCandidate(ownerId: string, candidateId: string, act
   if (c.job.status === "cancelled") throw new HttpError(409, "This job was cancelled.", "CANCELLED");
   const settings = parseSettings(c.job.settings);
   const { words } = await transcriptOf(ownerId, c.jobId);
-  const copy = draftCopy(textOf(words, c), c.title, settings.platforms);
+  const copy = copyFor(settings, textOf(words, c), c.title);
   try {
     const clip = await db.$transaction(async (tx) => {
       const row = await tx.generatedClip.create({
-        data: { jobId: c.jobId, ownerId, candidateId: c.id, start: c.start, end: c.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: json(DEFAULT_REFRAME), subtitle: json(settings.subtitle), aspect: settings.aspect, status: opts.keep === false ? "draft" : "approved" },
+        data: { jobId: c.jobId, ownerId, candidateId: c.id, start: c.start, end: c.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: reframeFor(settings), subtitle: json(settings.subtitle), aspect: settings.aspect, status: opts.keep === false ? "draft" : "approved" },
       });
       if (opts.keep !== false) await tx.clipCandidate.updateMany({ where: { id: c.id, ownerId }, data: { status: "approved" } });
       return row;
@@ -842,10 +862,15 @@ export async function renderCandidate(ownerId: string, candidateId: string, acto
   return approveCandidate(ownerId, candidateId, actor, { keep: false });
 }
 
-const within = (j: { durationSec: number | null }, r: { start: number; end: number }) => {
+const within = (j: { durationSec: number | null }, r: { start: number; end: number }, part = false) => {
   if (!Number.isFinite(r.start) || !Number.isFinite(r.end) || r.start < 0 || r.end <= r.start) throw new HttpError(400, "The clip needs a start before its end, both inside the video.", "BAD_RANGE");
   if (j.durationSec && r.end > j.durationSec + 0.5) throw new HttpError(400, "The clip runs past the end of the video.", "BAD_RANGE");
   const d = r.end - r.start;
+  // R1590: a part of a series (Sequential Split, Manual Clipping) runs 5 s to 10 min; an AI moment keeps 8 to 90 s.
+  if (part) {
+    if (d < PART_MIN_SEC - 0.01 || d > PART_MAX_SEC + 0.01) throw new HttpError(400, `A part is ${PART_MIN_SEC} seconds to ${PART_MAX_SEC / 60} minutes long.`, "BAD_LENGTH");
+    return;
+  }
   if (d < CLIP_MIN_SEC || d > CLIP_MAX_SEC) throw new HttpError(400, `A clip is ${CLIP_MIN_SEC} to ${CLIP_MAX_SEC} seconds long.`, "BAD_LENGTH");
 };
 
@@ -857,15 +882,108 @@ export async function createManualClip(ownerId: string, jobId: string, input: { 
   const settings = parseSettings(j.settings);
   const { words, cues } = await transcriptOf(ownerId, j.id);
   const [scored] = rankCandidates([{ start: input.start, end: input.end, title: input.title ?? undefined, source: "manual" }], { cues, words, settings: { ...settings, minSec: CLIP_MIN_SEC, maxSec: CLIP_MAX_SEC }, sweet: sweetSpot(settings), hints: await hintsFor(ownerId, settings.platforms) });
-  const copy = draftCopy(textOf(words, input), input.title ?? scored?.title, settings.platforms);
+  const copy = copyFor(settings, textOf(words, input), input.title ?? scored?.title);
   const n = await db.clipCandidate.count({ where: { jobId: j.id, ownerId } });
   const clip = await db.$transaction(async (tx) => {
     const cand = await tx.clipCandidate.create({ data: { jobId: j.id, ownerId, start: input.start, end: input.end, kind: "manual", title: copy.title, reason: scored?.reason ?? "Chosen by hand.", scores: json(scored?.scores ?? {}), score: scored?.score ?? 0, rank: n + 1, source: "manual", status: "approved" } });
-    return tx.generatedClip.create({ data: { jobId: j.id, ownerId, candidateId: cand.id, start: input.start, end: input.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: json(DEFAULT_REFRAME), subtitle: json(settings.subtitle), aspect: settings.aspect, status: "approved" } });
+    return tx.generatedClip.create({ data: { jobId: j.id, ownerId, candidateId: cand.id, start: input.start, end: input.end, title: copy.title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: reframeFor(settings), subtitle: json(settings.subtitle), aspect: settings.aspect, status: "approved" } });
   });
   await event(j.id, ownerId, "manual_clip", { start: input.start, end: input.end }, clip.id, actor.id);
   await renderIfNeeded(clip);
   return fullClip(ownerId, clip.id);
+}
+
+/* ------------------------------------------------------------------ R1590 parts (Sequential Split, Manual Clipping) */
+
+export type PartInput = { start: number; end: number; title?: string | null };
+
+const sameRange = (a: { start: number; end: number }, b: { start: number; end: number }) => Math.abs(a.start - b.start) < 0.001 && Math.abs(a.end - b.end) < 0.001;
+
+/**
+ * R1590: a Sequential Split or Manual Clipping job's clips, made in one go from the parts the creator reviewed. No AI
+ * runs here (the split points were found on the device). Split parts must cover the whole video end to end, in order,
+ * with nothing skipped or repeated: checked again here, never trusted from the screen. Hand-set clips are each 5 s to
+ * 10 min, in the creator's order. The same parts again return the same clips; new parts replace the old ones: one
+ * not made yet is removed, one already made goes to Trash with its file, and one with a post stops the change (409).
+ * From a running job (listening done or skipped) this is what moves it to review.
+ */
+export async function createParts(ownerId: string, jobId: string, input: { parts: PartInput[] }, actor: Actor): Promise<{ job: JobView; clips: ClipView[]; created: number; kept: number; trashed: number }> {
+  const j = await ownedJob(ownerId, jobId);
+  const settings = parseSettings(j.settings);
+  if (settings.mode === "ai") throw new HttpError(409, "This video's clips are found with AI; it has no parts to set.", "BAD_MODE");
+  const fromRun = j.status === "running" && (j.stage === "transcribe" || j.stage === "detect");
+  if (!fromRun && j.status !== "ready") throw new HttpError(409, `This job is ${j.status} at the ${j.stage} stage; its parts can't be set now.`, "BAD_TRANSITION");
+  if (j.deletedAt) throw new HttpError(409, "You deleted this video. Restore it from Trash first.", "DELETED");
+  const duration = j.durationSec ?? 0;
+  if (!(duration > 0)) throw new HttpError(409, "The video's length isn't known yet. Wait for the upload to finish.", "NO_DURATION");
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  const parts = input.parts.map((p) => ({ start: r3(p.start), end: r3(p.end), title: p.title?.replace(/\s+/g, " ").trim().slice(0, 80) || null }));
+  if (!parts.length) throw new HttpError(400, "Add at least one part.", "NO_PARTS");
+  if (parts.length > PARTS_MAX) throw new HttpError(400, `A video makes ${PARTS_MAX} parts at most.`, "TOO_MANY_PARTS");
+  if (settings.mode === "split") {
+    const why = splitProblem(parts, duration);
+    if (why) throw new HttpError(400, why, "BAD_SPLIT");
+  } else {
+    for (let i = 0; i < parts.length; i++) {
+      const why = rangeProblem(parts[i]!, duration);
+      if (why) throw new HttpError(400, `Clip ${i + 1}: ${why}`, "BAD_RANGE");
+    }
+  }
+  const needWords = settings.enhance.socialCaptions || settings.enhance.hashtags;
+  const words: Word[] = needWords ? await transcriptOf(ownerId, j.id).then((t) => t.words, () => []) : [];
+  const media = j.mediaId ? await db.media.findFirst({ where: { id: j.mediaId, userId: ownerId }, select: { width: true, height: true } }) : null;
+  const frame = settings.output === "original" ? "original" : null;
+  const aspect: Aspect = frame ? nearestAspect(media?.width ?? 0, media?.height ?? 0) : "9:16";
+  const total = parts.length;
+  const nameOf = (i: number, own: string | null) => own ?? (settings.mode === "split" ? partName(i + 1, total) : partName(i + 1, total).replace("Part", "Clip"));
+  const old = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, seq: { not: null }, deletedAt: null, status: { not: "discarded" } }, orderBy: { seq: "asc" } });
+  // Each new part reuses an old clip with exactly its range (made or not), so asking twice changes nothing.
+  const reuse = new Map<number, GeneratedClip>();
+  const used = new Set<string>();
+  parts.forEach((p, i) => {
+    const hit = old.find((c) => !used.has(c.id) && sameRange(c, p) && c.frame === frame);
+    if (hit) reuse.set(i, hit), used.add(hit.id);
+  });
+  const gone = old.filter((c) => !used.has(c.id));
+  const posted = gone.find((c) => c.postId);
+  if (posted) throw new HttpError(409, `${posted.title} already has a post, so the parts can't change. Delete that post first, or keep these parts.`, "HAS_POST");
+  const toTrash = gone.filter((c) => c.mediaId || c.renderStatus === "rendered");
+  const toDrop = gone.filter((c) => !toTrash.includes(c));
+  const same = !gone.length && reuse.size === parts.length && parts.every((p, i) => reuse.get(i)!.seq === i + 1);
+  let created = 0;
+  if (!same || fromRun) {
+    await db.$transaction(async (tx) => {
+      if (fromRun) {
+        const n = await tx.clipJob.updateMany({ where: { id: j.id, ownerId, status: "running", stage: j.stage }, data: { status: "ready", stage: "review", progress: 1, heartbeatAt: new Date() } });
+        if (!n.count) throw new HttpError(409, "The job just changed under you. Refresh to see where it is.", "CONFLICT");
+      }
+      if (toDrop.length) await tx.generatedClip.deleteMany({ where: { id: { in: toDrop.map((c) => c.id) }, ownerId, postId: null, mediaId: null } });
+      // Out of the series first, so the numbers below never meet an old one halfway.
+      if (toTrash.length) await tx.generatedClip.updateMany({ where: { id: { in: toTrash.map((c) => c.id) }, ownerId }, data: { seq: null } });
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i]!;
+        const hit = reuse.get(i);
+        const title = nameOf(i, p.title);
+        if (hit) {
+          const auto = /^(Part|Clip) \d+$/.test(hit.title);
+          await tx.generatedClip.updateMany({ where: { id: hit.id, ownerId }, data: { seq: i + 1, ...(auto || p.title ? { title } : {}) } });
+          continue;
+        }
+        const copy = copyFor(settings, textOf(words, p), title);
+        await tx.generatedClip.create({
+          data: { jobId: j.id, ownerId, start: p.start, end: p.end, seq: i + 1, frame, title, hook: copy.hook, caption: copy.caption, hashtags: copy.hashtags, reframe: reframeFor(settings), subtitle: json(settings.subtitle), aspect, status: "approved", auto: false },
+        });
+        created++;
+      }
+    });
+  }
+  let trashed = 0;
+  for (const c of toTrash) if ((await trashClip(ownerId, c.id, actor).catch(() => null))?.trashed) trashed++;
+  if (fromRun) await event(j.id, ownerId, "parted", { from: { status: j.status, stage: j.stage }, to: { status: "ready", stage: "review" } }, null, actor.id);
+  if (!same) await event(j.id, ownerId, "parts", { mode: settings.mode, parts: total, created, kept: reuse.size, trashed, removed: toDrop.length, frame: frame ?? aspect }, null, actor.id);
+  const rows = await db.generatedClip.findMany({ where: { jobId: j.id, ownerId, seq: { not: null }, deletedAt: null, status: { not: "discarded" } }, orderBy: { seq: "asc" } });
+  const t = await db.clipTranscript.findUnique({ where: { jobId: j.id }, select: { cues: true } });
+  return { job: await viewJob(ownerId, await ownedJob(ownerId, j.id)), clips: await clipsWithPosts(ownerId, rows, new Map([[j.id, t ? parse<Cue[]>(t.cues, []) : []]])), created, kept: reuse.size, trashed };
 }
 
 export interface ClipPatch {
@@ -911,7 +1029,7 @@ export async function updateClip(ownerId: string, clipId: string, patch: ClipPat
   if (patch.status !== undefined && patch.status !== c.status) (data.status = patch.status), changed.push("status");
   const range = { start: patch.start ?? c.start, end: patch.end ?? c.end };
   if (range.start !== c.start || range.end !== c.end) {
-    within(j, range);
+    within(j, range, c.seq !== null);
     data.start = Math.round(range.start * 100) / 100;
     data.end = Math.round(range.end * 100) / 100;
     changed.push("range");

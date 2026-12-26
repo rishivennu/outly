@@ -3,11 +3,15 @@ import {
   AudioSample,
   AudioSampleSink,
   AudioSampleSource,
+  BlobSource,
   BufferTarget,
   CanvasSource,
+  Conversion,
+  EncodedPacketSink,
   Input,
   Mp4OutputFormat,
   Output,
+  QUALITY_HIGH,
   StreamTarget,
   UrlSource,
   VideoSampleSink,
@@ -21,7 +25,7 @@ import {
 import { EXPORT_P, US } from "@/lib/editor/doc-core";
 import { VCODECS, BENCH_FRAMES, BENCH_H, BENCH_MAX_MS, BENCH_W } from "@/lib/render/caps-core";
 import { frameAt, type Layer } from "@/lib/editor/frame-core";
-import { AUDIO_BPS, KEEP_MS, MB_CODEC, encoderTripped, frameUs, packetCounts, videoBitrate, type CheckItem, type FromWorker, type Probe, type RenderSpec, type TextPics, type ToWorker } from "@/lib/render/job-core";
+import { AUDIO_BPS, KEEP_MS, MB_CODEC, encoderTripped, frameUs, packetCounts, videoBitrate, type CheckItem, type FromWorker, type Probe, type RenderSpec, type ScanResult, type SplitSource, type SplitSpec, type TextPics, type ToWorker } from "@/lib/render/job-core";
 import { Biquad, CHANNELS, ENHANCE_HIGHPASS_HZ, Floor, Gate, Limiter, Loudness, RATE, Resampler, Stretch, addPart, levelGain, sampleAt, silence, soundParts, sourceSpan, toStereo, type Part, type Planes } from "@/lib/render/mix-core";
 import { DEFAULT_MODE, Pacer, Rate, fullSpeedMs, type Lag } from "@/lib/render/modes-core";
 import { hasFilter, imagePixels, paintFrame, type Pixels } from "./compose";
@@ -681,6 +685,167 @@ async function make(spec: RenderSpec, texts: TextPics, inputs: Input[], stills: 
   }
 }
 
+/* ------------------------------------------------------------------ R1590: the Clipper's split */
+
+const sourceOf = (src: SplitSource) => {
+  if (src.kind === "blob") return new BlobSource(src.blob);
+  links.set(src.id, src.url);
+  return new UrlSource(src.url, { fetchFn: fetchFor(src.id) });
+};
+
+const scanStop = new Set<string>();
+
+/**
+ * Key frames from the file's index alone (no picture is decoded), and the soundtrack's loudness a few times a second
+ * from its decoded sound, a block at a time: a two-hour video never sits in memory.
+ */
+async function scan(id: string, src: SplitSource, hz: number, wantLevels: boolean): Promise<ScanResult> {
+  const input = new Input({ source: sourceOf(src), formats: ALL_FORMATS });
+  try {
+    const vt = await input.getPrimaryVideoTrack();
+    const at = await input.getPrimaryAudioTrack();
+    const duration = await input.computeDuration();
+    const mp4 = new Mp4OutputFormat().getSupportedCodecs() as string[];
+    const video = vt?.codec ?? null;
+    const audio = at?.codec ?? null;
+    const copyable = !!video && mp4.includes(video) && (!at || (!!audio && mp4.includes(audio)));
+    let keyframes: number[] | null = null;
+    if (vt) {
+      try {
+        const sink = new EncodedPacketSink(vt);
+        const out: number[] = [];
+        let k = await sink.getFirstKeyPacket({ metadataOnly: true });
+        while (k && out.length < 100_000) {
+          if (scanStop.has(id)) throw new Canceled();
+          out.push(Math.round(k.timestamp * 1000) / 1000);
+          k = await sink.getNextKeyPacket(k, { metadataOnly: true });
+        }
+        keyframes = out;
+      } catch (e) {
+        if (e instanceof Canceled) throw e;
+        keyframes = null;
+      }
+    }
+    let levels: Float32Array | null = null;
+    if (wantLevels && at && hz > 0 && duration > 0 && (await at.canDecode())) {
+      const n = Math.max(1, Math.ceil(duration * hz));
+      levels = new Float32Array(n);
+      let buf = new Float32Array(0);
+      let lastPost = 0;
+      for await (const s of new AudioSampleSink(at).samples()) {
+        try {
+          if (scanStop.has(id)) throw new Canceled();
+          const frames = s.numberOfFrames;
+          if (buf.length < frames) buf = new Float32Array(frames);
+          s.copyTo(buf, { planeIndex: 0, format: "f32-planar" });
+          const rate = s.sampleRate;
+          const t0 = s.timestamp;
+          // Every fourth sample is plenty to find a peak, and a quarter of the work.
+          for (let i = 0; i < frames; i += 4) {
+            const b = Math.floor((t0 + i / rate) * hz);
+            if (b < 0 || b >= n) continue;
+            const v = buf[i]! < 0 ? -buf[i]! : buf[i]!;
+            if (v > levels[b]!) levels[b] = v;
+          }
+          const now = performance.now();
+          if (now - lastPost > 250) {
+            lastPost = now;
+            post({ type: "scan-progress", id, p: Math.min(0.99, Math.max(0, t0 / duration)) });
+          }
+        } finally {
+          s.close();
+        }
+      }
+    }
+    return { duration, width: vt ? await vt.getDisplayWidth() : 0, height: vt ? await vt.getDisplayHeight() : 0, video, audio, copyable, keyframes, levels, hz };
+  } finally {
+    scanStop.delete(id);
+    try {
+      input.dispose();
+    } catch {}
+  }
+}
+
+/** The part in progress, so "cancel" can stop it. */
+let conversion: Conversion | null = null;
+
+/**
+ * One part to its own MP4. With `copy`, the original's packets go across untouched (no quality lost, about as fast as
+ * the file reads); otherwise the part is decoded and encoded again from exactly its first frame, at `video`'s size.
+ */
+async function split(spec: SplitSpec) {
+  const t0 = performance.now();
+  post({ type: "split-progress", file: spec.file, p: 0 });
+  await sweep(spec.file);
+  const input = new Input({ source: sourceOf(spec.src), formats: ALL_FORMATS });
+  try {
+    const vt = await input.getPrimaryVideoTrack();
+    if (!vt) throw new Problem("This file has no picture to split.");
+    if (!spec.copy && !(await vt.canDecode())) throw new Problem("This browser can't read this video's picture. Try Chrome or Edge on a computer.");
+    let handle: SyncHandle | null = null;
+    const useOpfs = opfsOk();
+    let target: StreamTarget | BufferTarget;
+    if (useOpfs) {
+      const fh = (await (await folder()).getFileHandle(spec.file, { create: true })) as FileH;
+      handle = await fh.createSyncAccessHandle!();
+      handle.truncate(0);
+      const h = handle;
+      target = new StreamTarget(
+        new WritableStream<StreamTargetChunk>({
+          write(c) {
+            h.write(c.data, { at: c.position });
+          },
+        }),
+      );
+    } else target = new BufferTarget();
+    // The index goes at the end when the file streams to storage: its size isn't known before the copy is done.
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: useOpfs ? false : "in-memory" }), target });
+    current = { output, handle };
+    const v = spec.video;
+    const c = await Conversion.init({
+      input,
+      output,
+      tracks: "primary",
+      trim: { start: spec.start, end: spec.end },
+      copy: spec.copy ? { mode: "preferred", boundaryPolicy: "expand", boundaryTolerance: 0.1 } : false,
+      video: v ? { codec: "avc", width: v.width, height: v.height, fit: "contain", quality: QUALITY_HIGH, keyFrameInterval: 2, forceTranscode: true, ...(v.hw ? { hardwareAcceleration: "prefer-hardware" as const } : {}) } : undefined,
+      audio: spec.copy ? undefined : { codec: "aac", bitrate: spec.audioBps, forceTranscode: true },
+      showWarnings: false,
+    });
+    if (!c.isValid) throw new Problem("This part can't be made on this device. Try Chrome or Edge on a computer, or turn on 9:16 output.");
+    if (canceled) throw new Canceled();
+    conversion = c;
+    let last = 0;
+    c.onProgress = (p) => {
+      const now = performance.now();
+      if (now - last < 250) return;
+      last = now;
+      post({ type: "split-progress", file: spec.file, p: Math.min(0.99, Math.max(0, p)) });
+    };
+    await c.execute();
+    conversion = null;
+    const width = v?.width ?? (await vt.getDisplayWidth());
+    const height = v?.height ?? (await vt.getDisplayHeight());
+    const ms = Math.round(performance.now() - t0);
+    if (handle) {
+      handle.flush();
+      const bytes = handle.getSize();
+      handle.close();
+      current = null;
+      post({ type: "split-done", file: spec.file, bytes, ms, copied: spec.copy, width, height });
+    } else {
+      const buffer = (target as BufferTarget).buffer!;
+      current = null;
+      post({ type: "split-done", file: spec.file, bytes: buffer.byteLength, ms, copied: spec.copy, width, height, buffer }, [buffer]);
+    }
+  } finally {
+    conversion = null;
+    try {
+      input.dispose();
+    } catch {}
+  }
+}
+
 async function drop(name: string) {
   if (!opfsOk()) return;
   try {
@@ -696,7 +861,35 @@ scope.addEventListener("message", (e) => {
   else if (m.type === "remove") void drop(m.file);
   else if (m.type === "check") void check(m.items).then((answers) => post({ type: "check", id: m.id, answers }));
   else if (m.type === "lag") lag = m.level;
-  else if (m.type === "cancel") canceled = true;
+  else if (m.type === "cancel") {
+    canceled = true;
+    void conversion?.cancel().catch(() => {});
+  } else if (m.type === "scan-cancel") scanStop.add(m.id);
+  else if (m.type === "scan")
+    void scan(m.id, m.src, m.hz, m.levels).then(
+      (result) => post({ type: "scan", id: m.id, result }, result.levels ? [result.levels.buffer] : []),
+      (err: unknown) => post({ type: "scan", id: m.id, result: null, message: err instanceof Canceled ? "Stopped." : err instanceof Problem ? err.message : "This video couldn't be read on this device." }),
+    );
+  else if (m.type === "split") {
+    if (busy) return post({ type: "error", message: "A video is already being made here. Wait for it to finish." });
+    busy = true;
+    canceled = false;
+    const name = m.spec.file;
+    split(m.spec)
+      .catch(async (err: unknown) => {
+        await letGo(name);
+        if (err instanceof Canceled || canceled || (err as Error)?.name === "ConversionCanceledError") post({ type: "canceled" });
+        else if (err instanceof Problem) post({ type: "error", message: err.message });
+        else {
+          console.error("device split", err);
+          const detail = `${(err as Error)?.name ?? "Error"}: ${(err as Error)?.message ?? String(err)}`.slice(0, 300);
+          post({ type: "error", message: "This part couldn't be made on this device. Try again.", detail, code: "unexpected" });
+        }
+      })
+      .finally(() => {
+        busy = false;
+      });
+  }
   else if (m.type === "link") {
     links.set(m.id, m.url);
     const w = waiting.get(m.id);

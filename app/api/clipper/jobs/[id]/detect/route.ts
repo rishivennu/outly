@@ -6,6 +6,7 @@ import { activeAiGrant } from "@/lib/ai/entitlements";
 import { gemini } from "@/lib/ai/creative";
 import { env } from "@/lib/env";
 import { detect, ownedJob, type AskJson } from "@/lib/clipper/jobs";
+import { parseSettings } from "@/lib/clipper/settings-core";
 import { clipperBudget, clipperCap } from "@/lib/clipper/budget";
 import { unavailableVerdict, type BudgetVerdict } from "@/lib/clipper/budget-core";
 
@@ -26,6 +27,8 @@ export const POST = route(
     // Check the stage before any charge: a double click, a cancelled job or a repeat costs nothing.
     const j = await ownedJob(user.id, params.id);
     if (j.status !== "running" || j.stage !== "detect") throw new HttpError(409, `This job is ${j.status} at the ${j.stage} stage; it is not waiting for detection.`, "BAD_TRANSITION");
+    // R1590: a Sequential Split or Manual job has the creator's own parts: nothing is detected, and no AI is charged.
+    if (parseSettings(j.settings).mode !== "ai") throw new HttpError(409, "This video is split by your own points, so there are no moments to detect.", "BAD_MODE");
     let ask: AskJson | null = null;
     let budget: BudgetVerdict | null = null;
     if (env.GEMINI_API_KEY) {

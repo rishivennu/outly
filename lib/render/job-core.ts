@@ -46,8 +46,47 @@ export type CheckItem = { key: string; codec: Codec; width: number; height: numb
 /** Text clips drawn on the page (an SVG needs the page), handed over as pictures by clip id. */
 export type TextPics = Record<string, ImageBitmap>;
 
+/** R1590: a source the Clipper's split reads: a signed link (renewed through "relink" by id) or the creator's own file. */
+export type SplitSource = { kind: "url"; id: string; url: string } | { kind: "blob"; blob: Blob };
+
+/** R1590: what one quick read of the source found: for smart split points, and to know if a part can be copied. */
+export type ScanResult = {
+  duration: number;
+  width: number;
+  height: number;
+  /** Codec names (mediabunny's), or null with no such track. */
+  video: string | null;
+  audio: string | null;
+  /** The tracks can go into an MP4 as they are, with no new encode. */
+  copyable: boolean;
+  /** Key frame times in seconds, in order; null when they couldn't be read. */
+  keyframes: number[] | null;
+  /** Loudness peaks (0..1), `hz` a second; null when not asked for or there is no sound. */
+  levels: Float32Array | null;
+  hz: number;
+};
+
+/** R1590: one part of the source made as its own MP4, copied from the original or encoded again at `video`. */
+export type SplitSpec = {
+  /** Its name in private storage. */
+  file: string;
+  src: SplitSource;
+  start: number;
+  end: number;
+  /** Copy the original's packets: both cuts sit on key frames and nothing changes in the picture. */
+  copy: boolean;
+  /** The encoded size (even numbers) when the part is encoded again; null with `copy`. */
+  video: { width: number; height: number; hw: boolean } | null;
+  audioBps: number;
+};
+
 export type ToWorker =
   | { type: "probe" }
+  /** R1590: read a source's key frames (and, when `levels`, its loudness) without decoding the picture. */
+  | { type: "scan"; id: string; src: SplitSource; hz: number; levels: boolean }
+  | { type: "scan-cancel"; id: string }
+  /** R1590: make one part (a straight copy where it can be, else a frame-exact encode). Stopped with "cancel". */
+  | { type: "split"; spec: SplitSpec }
   | { type: "bench" }
   /** R1582: `stills` are ready pictures for image files by media id (the Clipper's caption lines), used instead of fetching them. */
   | { type: "render"; spec: RenderSpec; texts: TextPics; stills?: TextPics }
@@ -90,6 +129,11 @@ export type FromWorker =
    */
   | { type: "error"; message: string; detail?: string; code?: "encoder" | "unexpected" }
   | { type: "canceled" }
+  /** R1590: the scan's answer (null and a reason when it failed), and how far it got meanwhile. */
+  | { type: "scan"; id: string; result: ScanResult | null; message?: string }
+  | { type: "scan-progress"; id: string; p: number }
+  | { type: "split-progress"; file: string; p: number }
+  | { type: "split-done"; file: string; bytes: number; ms: number; copied: boolean; width: number; height: number; buffer?: ArrayBuffer }
   /** The file's signed link ran out mid-render: the page answers with "link". */
   | { type: "relink"; id: string };
 

@@ -145,8 +145,8 @@ describe("R1322 wiring", () => {
 
   test("the screens say what this version does and does not do", () => {
     const studio = read("components/clipper/ClipperStudio.tsx");
-    expect(studio).toContain("videos up to 40 minutes for now");
-    expect(studio).toContain("Listening runs in this tab"); // R1361: speaker tracking ships, the old disclaimer is gone
+    expect(studio).toContain("AI Viral Clips listens to videos up to 40 minutes"); // R1590: Split and Manual take longer videos
+    expect(studio).toContain("Everything runs in this tab, on your phone or laptop"); // R1361: speaker tracking ships, the old disclaimer is gone
     expect(studio).toContain("nothing is posted until you say so");
     const review = read("components/clipper/ReviewScreen.tsx");
     expect(review).toContain("{c.reason}"); // every moment shows its reason
@@ -176,9 +176,9 @@ describe("R1322 wiring", () => {
     expect(editor).toContain("reframe[axis]"); // tall sources slide on y (review #17)
     expect(editor).toContain('role="img"');
     const studio = read("components/clipper/ClipperStudio.tsx");
-    expect(studio).toContain("useEffect(() => () => abort.current?.abort(), []);"); // review #6
+    expect(studio).toMatch(/useEffect\(\s*\(\) => \(\) => \{\s*abort\.current\?\.abort\(\);\s*upload\.current\?\.ctrl\.abort\(\);/); // review #6; R1590: the upload stops too
     expect(studio).toContain("e.status === 409)) await failJob"); // another tab's job is never marked failed (review #9)
-    expect(studio).toContain("await work(r.job, file, ctrl);"); // Cancel during the upload holds (review #7)
+    expect(studio).toContain("await work(r.job, s.file, ctrl);"); // Cancel during the upload holds (review #7)
     expect(studio).toContain("setInterval(() => setNow(Date.now()), SCREEN_TICK_MS)"); // review #8
     expect(studio).toContain("size: file.size");
     expect(studio).toContain('aria-live="polite"');

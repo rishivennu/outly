@@ -5,6 +5,7 @@ import { HttpError } from "../../http";
 import { ownedMedia, ownedPost } from "../../services";
 import { savePost, schedulePost, unschedulePost } from "../../posts/compose";
 import { checkPostSchedule } from "../../posts/guard-server";
+import { postRoom } from "../../schedule/calendar-server";
 import { launchReadiness } from "../../posts/readiness-server";
 import { copyLimitIssues } from "../../posts/limits";
 import { FORMAT_LABEL, formatIssues, isImageMime, supportsFormat, type PostFormat } from "../../formats";
@@ -428,6 +429,9 @@ function launchTool(mode: "now" | "schedule"): AgentTool<LaunchInput> {
           if (mode === "schedule") {
             const r = await asCreator(ctx, (u) => checkPostSchedule(u.id, snap.id, new Date(payload.when!)));
             if (r.issues.length) return { outcome: "failed", output: { postId: snap.id, issues: r.issues }, message: `It can't be booked yet: ${r.issues.map((i) => i.message).join(" ")}` };
+            // R1589: the creator's posting limit, the same check Launch makes, before asking for an approval it would refuse.
+            const room = await postRoom(ctx.ownerId, snap.id, new Date(payload.when!), { tz: ctx.tz, now: ctx.now });
+            if (!room.ok) return { outcome: "failed", output: { postId: snap.id, issues: [{ code: "calendar_conflict", message: room.message }], next: room.next?.toISOString() ?? null }, message: `It can't be booked then: ${room.message}` };
           }
           const blocked = (await accountBlock(ctx, snap.id)) ?? (await planBlock(ctx, snap.id));
           if (blocked) return blocked;

@@ -17,17 +17,38 @@ import { bookingIssues, throwGuard } from "./guard-server";
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { assertPlatformsOpen } from "../social/switch";
 import { BULK_UNCERTAIN } from "./bulk-submit";
+import { assertCommit, destinationKeys, planSchedule, preferredTimes, readSchedulePrefs, releaseHold, verifyScheduled, withScheduleLock, type PlanView } from "../schedule/calendar-server";
+import { frequencyOf, type Frequency, type HM } from "../schedule/calendar-core";
+import type { Civil } from "../agent/dates-core";
 
-/** Suggested times for a batch: best hours, spread over the days ahead, clear of what is already booked. */
-export async function planBatch(userId: string, platforms: Platform[], count: number, tz: string) {
+/**
+ * Suggested times for a batch, R1589: from the shared calendar service. Every booked post, post going out and
+ * reservation on the workspace's calendar uses up its day (8 AM and 10 PM on one date are one day), and the new
+ * posts go in order onto the next days with room under the rhythm (the creator's posting limit, else one a day),
+ * at their chosen time or best hours. `calendar` is the full preview (conflicts, days, summary) for the screens;
+ * `slots` stays as it was for older apps.
+ */
+export async function planBatch(userId: string, platforms: Platform[], count: number, tz: string, o: { accountIds?: string[]; freq?: Frequency | null; time?: HM | null; start?: Civil | null } = {}) {
   const n = Math.min(BULK_MAX, Math.max(1, Math.floor(count) || 1));
-  const [best, booked, usage] = await Promise.all([
-    getBestTimes(userId, platforms, tz),
-    db.post.findMany({ where: { userId, status: "scheduled", scheduledAt: { gte: new Date() } }, select: { scheduledAt: true }, take: 300 }),
-    postUsage(userId),
-  ]);
-  const slots = spreadSlots({ count: n, peakHours: best.peakHours, tz, taken: booked.map((b) => b.scheduledAt!) });
-  return { slots, peakHours: best.peakHours, source: best.source, reason: best.reason, left: Number.isFinite(usage.left) ? usage.left : null, planName: usage.planName, period: usage.postPeriod };
+  const scope = await requestScope(userId);
+  const [best, usage, prefs, accounts] = await Promise.all([getBestTimes(userId, platforms, tz), postUsage(userId), readSchedulePrefs(userId), destinationKeys(userId, { platforms, accountIds: o.accountIds, scope })]);
+  const freq = o.freq !== undefined ? o.freq : prefs.limit;
+  const calendar: PlanView = await planSchedule({
+    ownerId: userId,
+    tz,
+    scope,
+    items: Array.from({ length: n }, (_, i) => ({ id: String(i + 1) })),
+    accounts,
+    freq,
+    limitScope: prefs.scope,
+    times: preferredTimes(o.time ?? prefs.time, best.peakHours),
+    start: o.start ?? null,
+    policy: "find",
+  });
+  const slots = calendar.slots.map((s) => s.at);
+  // Only past a year of full days: the rest gets the old spread so a batch always has a time for every post.
+  if (slots.length < n) slots.push(...spreadSlots({ count: n - slots.length, peakHours: best.peakHours, tz, taken: slots, now: new Date(slots[slots.length - 1] ?? Date.now()) }));
+  return { slots, peakHours: best.peakHours, source: best.source, reason: best.reason, left: Number.isFinite(usage.left) ? usage.left : null, planName: usage.planName, period: usage.postPeriod, calendar, prefs };
 }
 
 /** How a batch names its posts in messages ("Photo 2: ..."). */
@@ -39,7 +60,7 @@ const NOUN: Record<BulkFormat, string> = { video: "Video", photo: "Photo", text:
  * reported by index; the rest go ahead. A batch is one kind of post: videos (the default), single photos, or
  * text posts, each held to the same format rules as one post made in Create.
  */
-export async function bookBatch(userId: string, body: z.infer<typeof bulkScheduleSchema>, actor: { role?: string | null } = {}) {
+export async function bookBatch(userId: string, body: z.infer<typeof bulkScheduleSchema>, actor: { role?: string | null; timezone?: string | null } = {}) {
   // Scheduling a batch IS publishing, so the same rule as /api/posts/[id]/launch applies (1037): editors can't.
   if (actor.role === "editor") throw new HttpError(403, "Editors can't publish. Send a review link, or ask the owner or a manager to launch it.", "ROLE");
   const accounts = await connectedAccounts(userId);
@@ -110,61 +131,92 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
   });
   const exact = format !== "video";
 
-  // Phase 2: the same booking checks as one post (same media on the same account within 10 minutes, platform
-  // rules, Instagram's publishing cap counting the rest of the batch), before anything is created.
-  const batch: { accountId: string; at: Date }[] = [];
-  // R1425: same words near a post already booked on that account: worth a look, never a block.
-  const warnings: { index: number; message: string }[] = [];
-  for (const [index, it] of body.items.entries()) {
-    const at = new Date(it.scheduledAt);
-    const media = owned[index];
-    for (const round of rounds) {
-      const copy = bulkTargets(it, round.map((r) => r.platform), { exact });
-      const targets = round.map((r, i) => ({ ...copy[i], platform: r.platform, account: accountForTarget({ platform: r.platform, socialAccountId: r.accountId }, accounts.all, scope) }));
-      const r = await bookingIssues({ userId, postId: null, mediaId: it.mediaId ?? null, media, format, ...(format === "photo" && media ? { slides: [media] } : {}), at, targets, alsoBooked: batch });
-      throwGuard(r, `${noun} ${index + 1}: `);
-      for (const w of r.warnings) if (!warnings.some((x) => x.index === index && x.message === w.message)) warnings.push({ index, message: w.message });
-      for (const t of targets) if (t.account) batch.push({ accountId: t.account.id, at });
-    }
-  }
+  // R1589: how the batch was placed (the preview and the creator's conflict choice). An older app that doesn't say is
+  // held to the creator's own posting limit only, and only when one is set.
+  const prefs = await readSchedulePrefs(userId);
+  const placement = body.schedule ?? null;
+  const freq: Frequency | null = placement ? frequencyOf(placement.frequency) : prefs.limit;
+  const onCalendar = !!placement || !!prefs.limit;
+  const tz = actor.timezone || (await db.user.findUnique({ where: { id: userId }, select: { timezone: true } }))?.timezone || "UTC";
 
-  const posts: PostView[] = [];
-  const failed: { index: number; postId: string; message: string }[] = [];
-  // From here on posts are being written: whatever goes wrong may leave part of the batch booked, so it is never
-  // answered as a plain refusal (a 4xx the planner reads as "nothing was booked").
-  try {
+  // R1589: from the first check to the last write, one scheduling change per workspace at a time, so two tabs, the
+  // Agent or a Clipper series can't book the same free day in between.
+  return withScheduleLock(userId, async () => {
+    // Phase 2: the same booking checks as one post (same media on the same account within 10 minutes, platform
+    // rules, Instagram's publishing cap counting the rest of the batch), before anything is created.
+    const batch: { accountId: string; at: Date }[] = [];
+    /** R1589: every destination each item goes to (all rounds): one content item on the calendar. */
+    const itemKeys: string[][] = body.items.map(() => []);
+    // R1425: same words near a post already booked on that account: worth a look, never a block.
+    const warnings: { index: number; message: string }[] = [];
     for (const [index, it] of body.items.entries()) {
+      const at = new Date(it.scheduledAt);
+      const media = owned[index];
       for (const round of rounds) {
-        const pin = new Map(round.map((r) => [r.platform, r.accountId]));
-        const mediaId = format === "text" ? null : it.mediaId!;
-        const post = await db.post.create({
-          data: {
-            userId,
-            mediaId,
-            format,
-            title: it.title?.trim() || null,
-            batchId,
-            batchName,
-            // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
-            ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
-            targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
-            // 1131: a photo post's one slide is its main image, as Create saves it.
-            ...(format === "photo" ? { items: { create: [{ mediaId: mediaId!, position: 0 }] } } : {}),
-          },
-        });
-        // R1234: every booked post gets its Content Memory item.
-        await lineageAfterCreate(userId, post.id);
-        try {
-          await launchPost(userId, post.id, "schedule", new Date(it.scheduledAt), "realistic");
-        } catch (e) {
-          failed.push({ index, postId: post.id, message: e instanceof HttpError ? e.message : "Something got in the way. It's saved as a draft." });
-        }
-        posts.push(await postView(await ownedPost(userId, post.id)));
+        const copy = bulkTargets(it, round.map((r) => r.platform), { exact });
+        const targets = round.map((r, i) => ({ ...copy[i], platform: r.platform, account: accountForTarget({ platform: r.platform, socialAccountId: r.accountId }, accounts.all, scope) }));
+        const r = await bookingIssues({ userId, postId: null, mediaId: it.mediaId ?? null, media, format, ...(format === "photo" && media ? { slides: [media] } : {}), at, targets, alsoBooked: batch });
+        throwGuard(r, `${noun} ${index + 1}: `);
+        for (const w of r.warnings) if (!warnings.some((x) => x.index === index && x.message === w.message)) warnings.push({ index, message: w.message });
+        for (const t of targets) if (t.account) batch.push({ accountId: t.account.id, at });
+        for (const t of targets) itemKeys[index]!.push(t.account?.id ?? `platform:${t.platform}`);
       }
     }
-  } catch (e) {
-    console.error("[bulk] after first write", e instanceof Error ? e.message : e);
-    throw new HttpError(500, "Part of this batch may already be booked. Check the Calendar before booking any of it again.", BULK_UNCERTAIN);
-  }
-  return { posts, failed, warnings, batchId };
+
+    // R1589: the calendar read again inside the lock, right before the first write. A day that filled up since the
+    // preview (or an unconfirmed conflict) is a 409 calendar_conflict with a fresh plan, and nothing is written.
+    const placed = body.items.map((it, i) => ({ id: String(i + 1), at: new Date(it.scheduledAt), accounts: [...new Set(itemKeys[i])], title: it.title ?? null }));
+    const check = onCalendar
+      ? await assertCommit({ ownerId: userId, tz, scope, items: placed, accounts: [], freq, limitScope: placement?.scope ?? prefs.scope, times: [], policy: placement?.policy ?? "keep", confirmed: placement?.confirmedDays ?? [], excludeHold: placement?.holdId ?? null })
+      : null;
+
+    const posts: PostView[] = [];
+    const failed: { index: number; postId: string; message: string }[] = [];
+    const booked: { index: number; postId: string; at: Date }[] = [];
+    // From here on posts are being written: whatever goes wrong may leave part of the batch booked, so it is never
+    // answered as a plain refusal (a 4xx the planner reads as "nothing was booked").
+    try {
+      for (const [index, it] of body.items.entries()) {
+        for (const round of rounds) {
+          const pin = new Map(round.map((r) => [r.platform, r.accountId]));
+          const mediaId = format === "text" ? null : it.mediaId!;
+          const post = await db.post.create({
+            data: {
+              userId,
+              mediaId,
+              format,
+              title: it.title?.trim() || null,
+              batchId,
+              batchName,
+              // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
+              ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
+              targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
+              // 1131: a photo post's one slide is its main image, as Create saves it.
+              ...(format === "photo" ? { items: { create: [{ mediaId: mediaId!, position: 0 }] } } : {}),
+            },
+          });
+          // R1234: every booked post gets its Content Memory item.
+          await lineageAfterCreate(userId, post.id);
+          try {
+            await launchPost(userId, post.id, "schedule", new Date(it.scheduledAt), "realistic");
+            booked.push({ index, postId: post.id, at: new Date(it.scheduledAt) });
+          } catch (e) {
+            failed.push({ index, postId: post.id, message: e instanceof HttpError ? e.message : "Something got in the way. It's saved as a draft." });
+          }
+          posts.push(await postView(await ownedPost(userId, post.id)));
+        }
+      }
+    } catch (e) {
+      console.error("[bulk] after first write", e instanceof Error ? e.message : e);
+      throw new HttpError(500, "Part of this batch may already be booked. Check the Calendar before booking any of it again.", BULK_UNCERTAIN);
+    }
+    // R1589: booked means the row says scheduled at that time AND its publishing job is waiting, checked here.
+    const v = await verifyScheduled(userId, booked);
+    for (const p of v.problems) {
+      const b = booked.find((x) => x.postId === p.postId)!;
+      if (!failed.some((f) => f.postId === p.postId)) failed.push({ index: b.index, postId: p.postId, message: p.message });
+    }
+    await releaseHold(userId, placement?.holdId);
+    return { posts, failed, warnings, batchId, verified: v.verified.length, conflicts: check?.conflicts.items.length ?? 0, conflictDays: check?.conflicts.days.map((d) => d.day) ?? [] };
+  });
 }

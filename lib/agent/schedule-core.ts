@@ -19,6 +19,11 @@ export const EXACT_MS = 10 * 60_000;
 export const LEAD_MS = 60_000;
 /** How far ahead a plan may reach before the remaining items are reported as having no slot. */
 export const HORIZON_DAYS = 730;
+/**
+ * R1589: the key every booking also carries when a limit counts the whole workspace (lib/schedule/calendar-core).
+ * It counts content items per day and week, never exact-time clashes: two accounts posting at 10:00 is no clash.
+ */
+export const WORKSPACE_KEY = "*";
 
 export type DayFilter = "weekdays" | "weekends";
 /** A posting rhythm. perDay null = 1 when another limit is set; everyDays N = one post, then N-1 days off. */
@@ -234,7 +239,7 @@ export function violations(bookings: Booking[], freq: Frequency | null, tz: stri
       byDay.set(k, [...(byDay.get(k) ?? []), x]);
     }
     for (const [, ds] of byDay) if (ds.length > f.perDay!) out.push({ kind: "frequency", account, day: ds[0]!.day, ids: ds.map((d) => d.id) });
-    for (let i = 1; i < xs.length; i++) {
+    for (let i = 1; i < xs.length && account !== WORKSPACE_KEY; i++) {
       if (xs[i]!.at.getTime() - xs[i - 1]!.at.getTime() < EXACT_MS) out.push({ kind: "exact", account, day: xs[i]!.day, ids: [xs[i - 1]!.id, xs[i]!.id] });
     }
     if (f.everyDays) {
@@ -281,7 +286,7 @@ export type PlanInput = {
 export type PlanMove = { id: string; from: Date; to: Date; changed: boolean };
 export type Plan = { moves: PlanMove[]; noSlot: string[]; first: Civil | null; last: Civil | null; start: Civil };
 
-function weekPattern(f: Frequency): Set<number> | null {
+export function weekPattern(f: Frequency): Set<number> | null {
   const base = f.days === "weekdays" ? [1, 2, 3, 4, 5] : f.days === "weekends" ? [6, 0] : [1, 2, 3, 4, 5, 6, 0];
   if (!f.perWeek || f.perWeek >= base.length) return null;
   const pick = new Set<number>();
@@ -289,7 +294,7 @@ function weekPattern(f: Frequency): Set<number> | null {
   return pick;
 }
 
-class Ledger {
+export class Ledger {
   private day = new Map<string, number>();
   private week = new Map<string, number>();
   private days = new Map<string, number[]>();
@@ -303,7 +308,7 @@ class Ledger {
       if ((this.day.get(`${a}|${d}`) ?? 0) >= this.f.perDay!) return false;
       if (this.f.perWeek && (this.week.get(`${a}|${this.wk(d)}`) ?? 0) >= this.f.perWeek) return false;
       if (this.f.everyDays && (this.days.get(a) ?? []).some((x) => Math.abs(x - d) < this.f.everyDays!)) return false;
-      if ((this.times.get(a) ?? []).some((t) => Math.abs(t - ms) < EXACT_MS)) return false;
+      if (a !== WORKSPACE_KEY && (this.times.get(a) ?? []).some((t) => Math.abs(t - ms) < EXACT_MS)) return false;
     }
     return true;
   }

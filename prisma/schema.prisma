@@ -3373,6 +3373,12 @@ model GeneratedClip {
   auto              Boolean   @default(false)
   /// R1361: what auto-reframe did, one plain sentence.
   reframeNote       String?
+  /// R1590: a Sequential Split part or a hand-set clip, numbered in the order it is watched and scheduled (1 = Part 01).
+  /// Null = a moment the AI found.
+  seq               Int?
+  /// R1590: "original" = the part keeps the source's own frame (aspect is then only the nearest shape, for a server
+  /// render). Null = the aspect decides.
+  frame             String?
   createdAt    DateTime  @default(now())
   /// R1476: deleted by the owner; its rendered file is in Trash until kept or deleted for good. Null = shown.
   deletedAt    DateTime?

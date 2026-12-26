@@ -3,6 +3,7 @@ import { realUserId } from "@/lib/auth";
 import { json, route } from "@/lib/http";
 import { clipsWithPosts, createManualClip, ownedJob } from "@/lib/clipper/jobs";
 import { db } from "@/lib/db";
+import { PARTS_MAX } from "@/lib/clipper/modes-core";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ const body = z.object({ start: z.number().min(0), end: z.number().min(0), title:
 export const GET = route(
   async (_req, { user, params }) => {
     const job = await ownedJob(user.id, params.id);
-    const rows = await db.generatedClip.findMany({ where: { jobId: job.id, ownerId: user.id, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ start: "asc" }, { id: "asc" }], take: 100 });
+    const rows = await db.generatedClip.findMany({ where: { jobId: job.id, ownerId: user.id, status: { not: "discarded" }, deletedAt: null }, orderBy: [{ seq: { sort: "asc", nulls: "last" } }, { start: "asc" }, { id: "asc" }], take: PARTS_MAX + 30 });
     return json({ clips: await clipsWithPosts(user.id, rows) });
   },
   { limit: [120, 60_000] },

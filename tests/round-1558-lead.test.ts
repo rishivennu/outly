@@ -53,7 +53,8 @@ describe("batch identity", () => {
     expect(v).toContain('<Label htmlFor="bulk-name">Batch name</Label>');
     const p = src("components/create/BulkPostsPlanner.tsx");
     expect(p).toContain("const [batchId] = useState(newBatchId);");
-    expect(p).toContain("const payload = { format: kind, platforms, accountIds: sendIds, items, batch };");
+    // R1589: how the batch was placed goes with it, for the server's calendar check.
+    expect(p).toContain("const payload = { format: kind, platforms, accountIds: sendIds, items, batch, schedule: cal.placement(placed) };");
   });
   test("schema files carry the columns and the index", () => {
     for (const f of ["prisma/schema.prisma", "prisma/schema.template.prisma"]) {

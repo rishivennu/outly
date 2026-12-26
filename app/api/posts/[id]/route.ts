@@ -17,6 +17,9 @@ import { realUserId } from "@/lib/auth";
 import { mergeOptions } from "@/lib/target-options";
 import { featureOn } from "@/lib/release3";
 import { formatTakesThread, storeThread, supportsThread } from "@/lib/thread-parts";
+import { withScheduleLock } from "@/lib/schedule/calendar-server";
+import type { SessionUser } from "@/lib/auth";
+import type { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +28,12 @@ export const GET = route(async (_req, { user, params }) => json({ post: await po
 export const PATCH = route(async (req, { user, params }) => {
   const post = await ownedPost(user.id, params.id);
   const body = updatePostSchema.parse(await req.json());
+  // R1589: a new time is checked and written under the workspace's scheduling lock, on the post as it is then, so a
+  // batch or the Agent booking the same day at the same moment can't both pass the posting-limit check.
+  return body.scheduledAt ? withScheduleLock(user.id, async () => patchPost(user, await ownedPost(user.id, params.id), body)) : patchPost(user, post, body);
+});
+
+async function patchPost(user: SessionUser, post: Awaited<ReturnType<typeof ownedPost>>, body: z.infer<typeof updatePostSchema>) {
   if (["publishing", "published"].includes(post.status)) throw new HttpError(409, "This one has already gone out.");
   // R1425: a text post is its words; clearing them would leave a place with an empty post.
   if (post.format === "text" && body.targets?.some((t) => typeof t.caption === "string" && !t.caption.trim())) throw new HttpError(400, "Write something for the post.");
@@ -45,7 +54,8 @@ export const PATCH = route(async (req, { user, params }) => {
   if (at) {
     if (at.getTime() < Date.now() + 60_000) throw new HttpError(400, "Pick a time at least a minute from now.");
     // Phase 2: same media on the same account within 10 minutes (409), or a platform rule it would break (422).
-    await assertPostSchedulable(user.id, post.id, at, body.targets);
+    // R1589: the posting limit is for bookings. A draft keeping a time (the composer's autosave) books nothing.
+    await assertPostSchedulable(user.id, post.id, at, body.targets, { allowConflicts: body.allowConflicts || post.status === "draft", tz: user.timezone });
     // A failed or partly-sent post booked again is a launch, and editors can't launch (1037): refused before anything is written.
     if (post.status !== "draft" && post.status !== "scheduled" && user.role === "editor") throw new HttpError(403, "Editors can't publish. Send a review link, or ask the owner or a manager to launch it.", "ROLE");
   }
@@ -102,7 +112,7 @@ export const PATCH = route(async (req, { user, params }) => {
   if (changed) await recordEdit(user, post);
   const view = await postView(await ownedPost(user.id, post.id));
   return json({ post: view, updatedAt: view.updatedAt });
-});
+}
 
 /**
  * Remove from the studio (1089: lib/posts/delete.ts). With ?platforms=1 the live copies are deleted on every

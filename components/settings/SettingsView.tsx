@@ -17,6 +17,7 @@ import { AvatarPicker } from "./AvatarPicker";
 import { CreatorProfileCard, type ProfileIdentity } from "@/components/profile/CreatorProfileCard";
 import { SnippetsCard } from "./SnippetsCard";
 import { QueueSlotsCard } from "./QueueSlotsCard";
+import { PostingLimitCard } from "./PostingLimitCard";
 import { VoiceMemoryCard } from "@/components/billing/PlanExtras";
 import { TwoStepCard } from "./TwoStepCard";
 import { PhoneCard } from "./PhoneCard";
@@ -283,7 +284,18 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
         </>
       ),
     },
-    { id: "schedule", label: "Queue slots", icon: CalendarClock, blurb: "The times you post each week, for Next queue slot in Create.", content: <QueueSlotsCard /> },
+    {
+      id: "schedule",
+      label: "Scheduling",
+      icon: CalendarClock,
+      blurb: "How often you post, and the weekly times for Next queue slot in Create.",
+      content: (
+        <>
+          <PostingLimitCard />
+          <QueueSlotsCard />
+        </>
+      ),
+    },
     {
       id: "brand",
       label: "Brand",

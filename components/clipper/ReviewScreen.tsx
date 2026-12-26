@@ -1,14 +1,16 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Download, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { CalendarCheck2, Check, Download, Library, Loader2, Pencil, RefreshCw, RotateCw, Search, Send, Sparkles, Trash2, X } from "lucide-react";
 import { api, ApiError } from "@/lib/client/api";
 import { clipActions } from "@/lib/client/clipper";
 import { mightRenderOnDevice } from "@/lib/client/clipper-device";
+import { seriesClips } from "@/lib/client/clipper-series";
 import { useDeviceClips } from "@/lib/client/render/offer";
 import { mmss } from "@/lib/clipper/executor-core";
 import { performanceLine, type ClipPlatformPerformance } from "@/lib/clipper/publish-core";
 import type { CandidateView, ClipView, JobDetail } from "@/lib/clipper/jobs";
+import type { AccountView } from "@/components/create/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Card } from "@/components/intelligence/bits";
@@ -19,7 +21,8 @@ import { ClipEditor } from "./ClipEditor";
 import { ClipPlayer } from "./ClipPlayer";
 import { OpenInEditor } from "./OpenInEditor";
 import { ProgressBar } from "./ClipperStudio";
-import { DELETE_COPY, cardState, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, shortfallLine, stateWords, timesLine, type LiveClip } from "./view-core";
+import { SeriesScheduler } from "./SeriesScheduler";
+import { DELETE_COPY, cardState, clipFileUrl, countsLine, frameBox, kindLabel, liveClip, liveJob, personalLine, renderCounts, shortfallLine, stateWords, timesLine, type LiveClip } from "./view-core";
 import { actionProblem, planBanner, type RenderHostView, type ServerClipsView, type Upgrade } from "./plan-core";
 
 type Clip = ClipView & LiveClip;
@@ -32,7 +35,29 @@ type Act = (key: string, fn: () => Promise<unknown>) => Promise<void>;
  * it while it is not ready), the moments not rendered yet below them, cut by text and a hand-picked range. Every
  * count and state comes from the job read; nothing here says ready before the file is.
  */
-export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: { detail: JobDetail; sourceFile: File | null; onChange: (d: JobDetail) => void; onNew: () => void; onReread: () => Promise<unknown> }) {
+export function ReviewScreen({
+  detail,
+  sourceFile,
+  onChange,
+  onNew,
+  onReread,
+  accounts,
+  tz,
+  noX,
+  onMakeRemaining,
+}: {
+  detail: JobDetail;
+  sourceFile: File | null;
+  onChange: (d: JobDetail) => void;
+  onNew: () => void;
+  onReread: () => Promise<unknown>;
+  /** R1590: where a series can be scheduled to, and the creator's zone. */
+  accounts: AccountView[];
+  tz: string;
+  noX: string | null;
+  /** R1590: make the parts of a split or hand-set series that aren't made yet (or just these), on this device. */
+  onMakeRemaining?: (only?: string[]) => void;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [query, setQuery] = useState("");
@@ -115,6 +140,22 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
   const transcriptCues = detail.transcript?.cues ?? [];
   const shortfall = shortfallLine(detail);
 
+  // R1590: a Sequential Split or hand-set series: its parts in order, the ones still to make, what can be picked.
+  const series = detail.job.settings.mode !== "ai";
+  const noun = detail.job.settings.mode === "manual" ? "clip" : "part";
+  const { parts, todo } = useMemo(() => (series ? seriesClips(detail.clips) : { parts: [], todo: [] }), [series, detail.clips]);
+  const pickable = useMemo(() => clips.filter((c) => c.renderStatus === "rendered" && !!c.mediaId && !c.post && c.status !== "discarded"), [clips]);
+  const [sel, setSel] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => setSel((s) => (s.size ? new Set([...s].filter((id) => pickable.some((c) => c.id === id))) : s)), [pickable]);
+  const [scheduling, setScheduling] = useState<readonly string[] | null | false>(false);
+  const select = (id: string, on: boolean) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+
   return (
     <div className="space-y-5">
       {banner && (
@@ -143,11 +184,54 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
           </Button>
         )}
         <ActionNote note={noteFor("retry")} className="mt-2" />
+        {clips.length > 0 && (
+          <ClipsBar
+            series={series}
+            noun={noun}
+            parts={parts.length}
+            todo={todo.length}
+            booked={clips.filter((c) => !!c.post).length}
+            rendered={clips.filter((c) => c.renderStatus === "rendered")}
+            pickable={pickable}
+            sel={sel}
+            onSelectAll={(on) => setSel(new Set(on ? pickable.map((c) => c.id) : []))}
+            onMakeRemaining={onMakeRemaining && todo.length ? () => onMakeRemaining() : undefined}
+            onSchedule={(pick) => setScheduling(pick)}
+            onEdit={(id) => setEditing(id)}
+          />
+        )}
         <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-4 sm:gap-5">
           {clips.map((c) => (
-            <ClipCard key={c.id} c={c} renderer={renderer} host={host} busy={busy} act={act} note={noteFor((k) => k.startsWith(`${c.id}:`))} onEdit={() => setEditing(c.id)} onDelete={() => setAsking(c)} onExpired={onReread} />
+            <ClipCard
+              key={c.id}
+              c={c}
+              renderer={renderer}
+              host={host}
+              busy={busy}
+              act={act}
+              note={noteFor((k) => k.startsWith(`${c.id}:`))}
+              onEdit={() => setEditing(c.id)}
+              onDelete={() => setAsking(c)}
+              onExpired={onReread}
+              selected={sel.has(c.id)}
+              onSelect={pickable.some((p) => p.id === c.id) ? (on) => select(c.id, on) : undefined}
+            />
           ))}
         </ul>
+        <SeriesScheduler
+          open={scheduling !== false}
+          onOpenChange={(o) => !o && setScheduling(false)}
+          job={detail.job}
+          clips={detail.clips}
+          pick={scheduling === false ? null : scheduling}
+          accounts={accounts}
+          tz={tz}
+          noX={noX}
+          onBooked={async () => {
+            setSel(new Set());
+            await refresh();
+          }}
+        />
         <ConfirmDialog
           open={!!asking}
           onOpenChange={(o) => !o && setAsking(null)}
@@ -171,6 +255,7 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
         <ActionNote note={noteFor("reviewed")} className="mt-2" />
       </Card>
 
+      {!series && (
       <Card id="clipper-moments" title={suggested.length ? `${suggested.length} more moment${suggested.length === 1 ? "" : "s"}, not rendered yet` : "More moments"} desc={suggested.length ? "Found in the video but not made into clips. Each one says why it ranked where it did." : "Cut by text or pick a range to make your own."}>
         <ol className="mt-4 space-y-2">
           {suggested.map((c) => (
@@ -224,6 +309,121 @@ export function ReviewScreen({ detail, sourceFile, onChange, onNew, onReread }: 
           </form>
         </div>
       </Card>
+      )}
+    </div>
+  );
+}
+
+/** R1590: the clips together: make the rest, pick, download, schedule them (a series in its order). */
+function ClipsBar({
+  series,
+  noun,
+  parts,
+  todo,
+  booked,
+  rendered,
+  pickable,
+  sel,
+  onSelectAll,
+  onMakeRemaining,
+  onSchedule,
+  onEdit,
+}: {
+  series: boolean;
+  noun: string;
+  parts: number;
+  todo: number;
+  booked: number;
+  rendered: readonly ClipView[];
+  pickable: readonly ClipView[];
+  sel: ReadonlySet<string>;
+  onSelectAll: (on: boolean) => void;
+  onMakeRemaining?: () => void;
+  onSchedule: (pick: readonly string[] | null) => void;
+  onEdit: (id: string) => void;
+}) {
+  const toast = useToast();
+  const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null);
+  const picked = pickable.filter((c) => sel.has(c.id));
+  const all = pickable.length > 0 && picked.length === pickable.length;
+  // One file at a time from this server (an attachment each), a beat apart, so the browser takes every one.
+  const download = async () => {
+    const list = picked.length ? picked : rendered;
+    if (!list.length) return toast("No clip is ready to download yet.", "info");
+    setDownloading({ done: 0, total: list.length });
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const a = document.createElement("a");
+        a.href = clipFileUrl(list[i]!.id);
+        a.rel = "noopener";
+        a.download = "";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setDownloading({ done: i + 1, total: list.length });
+        if (i < list.length - 1) await new Promise((r) => setTimeout(r, 1200));
+      }
+      if (list.length > 1) toast(`${list.length} downloads started. If your browser asks, allow more than one download.`, "info");
+    } finally {
+      setDownloading(null);
+    }
+  };
+  return (
+    <div className="mt-3 space-y-2 rounded-2xl bg-secondary/40 p-3 hairline sm:px-4">
+      {series && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <p className="text-[13px] font-medium">{[`${parts} ${noun}${parts === 1 ? "" : "s"} in order`, `${parts - todo} made`, booked ? `${booked} scheduled` : ""].filter(Boolean).join(" · ")}</p>
+          <Link href="/content/library" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md text-[13px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+            <Library className="h-4 w-4" aria-hidden /> Saved to your Media Library as each is made
+          </Link>
+        </div>
+      )}
+      {onMakeRemaining && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button type="button" variant="lime" size="sm" onClick={onMakeRemaining}>
+            <RotateCw className="h-4 w-4" aria-hidden /> Make the other {todo} {noun}{todo === 1 ? "" : "s"}
+          </Button>
+          <p className="text-[12px] text-muted-foreground">Made on this device. How fast depends on your phone or laptop.</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {pickable.length > 0 && (
+          <label className="mr-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-[13px] font-medium">
+            <input
+              type="checkbox"
+              checked={all}
+              ref={(el) => {
+                if (el) el.indeterminate = picked.length > 0 && !all;
+              }}
+              onChange={(e) => onSelectAll(e.target.checked)}
+              className="h-5 w-5 rounded accent-[hsl(var(--lime))] focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            />
+            {picked.length ? `${picked.length} selected` : "Select all"}
+          </label>
+        )}
+        <span className="flex-1" aria-hidden />
+        {series && pickable.length > 0 && (
+          <Button type="button" variant="lime" size="sm" onClick={() => onSchedule(null)}>
+            <CalendarCheck2 className="h-4 w-4" aria-hidden /> Schedule as a series
+          </Button>
+        )}
+        {pickable.length > 0 && (
+          <Button type="button" variant={series ? "outline" : "lime"} size="sm" disabled={!picked.length} onClick={() => onSchedule(picked.map((c) => c.id))}>
+            <CalendarCheck2 className="h-4 w-4" aria-hidden /> Schedule selected{picked.length ? ` (${picked.length})` : ""}
+          </Button>
+        )}
+        {picked.length === 1 && (
+          <Button type="button" variant="outline" size="sm" onClick={() => onEdit(picked[0]!.id)}>
+            <Pencil className="h-4 w-4" aria-hidden /> Edit
+          </Button>
+        )}
+        {rendered.length > 0 && (
+          <Button type="button" variant="outline" size="sm" disabled={!!downloading} onClick={() => void download()} aria-busy={!!downloading || undefined}>
+            {downloading ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
+            {downloading ? `Downloading ${downloading.done} of ${downloading.total}` : picked.length ? `Download ${picked.length}` : rendered.length === 1 ? "Download" : `Download all ${rendered.length}`}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -272,7 +472,7 @@ function CandidateRow({ c, busy, note, canRender, onMake, onReject }: { c: Candi
   );
 }
 
-function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpired }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onDelete: () => void; onExpired: () => Promise<unknown> }) {
+function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpired, selected, onSelect }: { c: Clip; renderer: "server" | "none"; host: RenderHostView | null; busy: string | null; act: Act; note: Note | null; onEdit: () => void; onDelete: () => void; onExpired: () => Promise<unknown>; selected?: boolean; onSelect?: (on: boolean) => void }) {
   const [more, setMore] = useState(false);
   const device = useDeviceClips(mightRenderOnDevice);
   const state = cardState(c, renderer, host);
@@ -303,6 +503,12 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
       )}
 
       <div className="mt-3 min-w-0 flex-1 space-y-1.5">
+        {onSelect && (
+          <label className="-my-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={!!selected} onChange={(e) => onSelect(e.target.checked)} className="h-5 w-5 rounded accent-[hsl(var(--lime))] focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" />
+            Select<span className="sr-only"> {c.title}</span>
+          </label>
+        )}
         {(moment || (playable && state.kind !== "ready")) && (
           <div className="text-[12px]">
             <p className={cn("font-medium", state.kind === "failed" ? "text-destructive" : "text-muted-foreground")}>{words}</p>
@@ -354,7 +560,7 @@ function ClipCard({ c, renderer, host, busy, act, note, onEdit, onDelete, onExpi
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/50 pt-2">
         <Button type="button" variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`Edit ${c.title}`} title="Edit"><Pencil className="h-4 w-4" aria-hidden /></Button>
-        {renderer === "server" && c.status !== "published" && (
+        {renderer === "server" && c.status !== "published" && c.seq === null && (
           <Button type="button" variant="ghost" size="icon-sm" disabled={isBusy} onClick={() => act(`${c.id}:regen`, () => clipActions.regenerate(c.id, "moment"))} aria-label={`Regenerate ${c.title}: pick another moment and render it`} title="Regenerate">
             <RefreshCw className="h-4 w-4" aria-hidden />
           </Button>

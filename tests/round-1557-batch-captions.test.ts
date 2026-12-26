@@ -242,7 +242,8 @@ describe("the planner", () => {
     expect(p).toContain(".slice(0, Math.max(0, GEN_CONCURRENT - running))");
     expect(p).toContain("!writing && wordless < 0");
     expect(p).toContain("has no caption yet. Try again, or write one.");
-    expect(p).toContain("items: list.map((x) => bookItem(x, g.platforms))");
+    // R1589: each group books its own rows, at the times the calendar check settled on.
+    expect(p).toContain("items: g.indexes.map((i) => bookItem(rows[i]!, g.platforms, atOf(i)))");
     expect(p).toMatch(/copyPayload\(x\.copy, places, tags\)/);
   });
   test("each failure has an alert with Try again; the batch has Try again and Regenerate all", () => {

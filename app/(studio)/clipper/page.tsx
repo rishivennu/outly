@@ -1,5 +1,10 @@
+import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { listJobs } from "@/lib/clipper/jobs";
+import { accountView } from "@/lib/services";
+import { entitlements } from "@/lib/billing/entitlements";
+import { exportMaxP } from "@/lib/editor/doc-core";
+import { safeTz } from "@/lib/pip/range";
 import { ClipperStudio } from "@/components/clipper/ClipperStudio";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +20,13 @@ export function generateMetadata() {
 export default async function ClipperPage(props: { searchParams: Promise<{ job?: string }> }) {
   const search = await props.searchParams;
   const user = (await getCurrentUser())!;
-  const jobs = await listJobs(user.id, { limit: 20 }).catch(() => []);
+  // R1590: the plan's largest export (the parts are made up to it), and where a series can be scheduled to: every
+  // account this person may post to (a member only theirs), as the batch planner reads them.
+  const [jobs, e, accounts] = await Promise.all([
+    listJobs(user.id, { limit: 20 }).catch(() => []),
+    entitlements(user.id),
+    db.socialAccount.findMany({ where: { userId: user.id, status: { not: "disconnected" }, ...(user.scope ? { id: { in: user.scope } } : {}) }, orderBy: { createdAt: "asc" } }),
+  ]);
   const openId = typeof search.job === "string" && search.job.length <= 64 ? search.job : null;
   return (
     // R1406: the same page frame as every other studio page (gutter, top space, foot room); it had none, so the
@@ -25,6 +36,10 @@ export default async function ClipperPage(props: { searchParams: Promise<{ job?:
       <ClipperStudio
         initialJobs={jobs}
         openId={openId}
+        maxP={exportMaxP(e.planSlug, e.editorExportP)}
+        accounts={accounts.map(accountView)}
+        tz={safeTz(user.timezone)}
+        noX={e.xPostLimit < 0 ? e.planName : null}
         header={
           <header className="min-w-0 max-w-2xl">
             <h1 className="display st-title">Clipper</h1>

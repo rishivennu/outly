@@ -234,10 +234,10 @@ describe("R1431 bookNextSlot", () => {
   test("Asia/Kolkata: the studio's own weekday and time, the next week once this one is taken", async () => {
     const owner = await person({ timezone: "Asia/Kolkata" });
     await setSlots(owner.user.id, [{ day: 2, time: "09:00" }]);
-    const now = new Date("2026-12-14T20:00:00Z"); // Tue 15 Dec 01:30 in India, still Monday in UTC
+    const now = new Date("2027-06-14T20:00:00Z"); // Tue 15 Jun 01:30 in India, still Monday in UTC
     const a = await slotsServer.bookNextSlot(ownerSession(owner.user), (await draft(owner)).id, { now });
     const b = await slotsServer.bookNextSlot(ownerSession(owner.user), (await draft(owner)).id, { now });
-    expect([a.at, b.at]).toEqual(["2026-12-15T03:30:00.000Z", "2026-12-22T03:30:00.000Z"]);
+    expect([a.at, b.at]).toEqual(["2027-06-15T03:30:00.000Z", "2027-06-22T03:30:00.000Z"]);
     expect(a.timezone).toBe("Asia/Kolkata");
   }, T);
 

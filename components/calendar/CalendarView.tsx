@@ -481,7 +481,8 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
           upsert(now.post);
           return toast("It changed since you moved it, so it was left as it is.", "info");
         }
-        const r = await api<{ post: PostView }>(`/api/posts/${id}`, { method: "PATCH", json: { scheduledAt: was } });
+        // R1589: back to the time it had a moment ago, so the posting limit doesn't stand in the way of Undo.
+        const r = await api<{ post: PostView }>(`/api/posts/${id}`, { method: "PATCH", json: { scheduledAt: was, allowConflicts: true } });
         upsert(r.post);
         toast("Moved back.", "ok");
       } catch (e) {

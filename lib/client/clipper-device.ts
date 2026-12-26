@@ -1,11 +1,12 @@
 "use client";
 import { ASPECT_INFO, docDurationUs } from "../editor/doc-core";
 import { estimateBytes, type ExportSettings } from "../editor/export-core";
-import { PlanProblem, SOURCE_ID, bandOf, clipInstructions, cueId, planDoc, stillRefs, type CaptionBand, type CaptionPos, type CaptionStyle, type ClipInstructions } from "../clipper/device-plan-core";
+import { BRAND_ID, MUSIC_ID, PlanProblem, SOURCE_ID, bandOf, clipInstructions, cueId, planDoc, stillRefs, type CaptionBand, type CaptionPos, type CaptionStyle, type ClipInstructions } from "../clipper/device-plan-core";
+import type { Span } from "../clipper/modes-core";
 import { clipFileName } from "../clipper/executor-core";
 import type { ReframePlan } from "../clipper/reframe-core";
 import type { Aspect } from "../clipper/settings-core";
-import type { TextPics } from "../render/job-core";
+import type { MediaRef, TextPics } from "../render/job-core";
 import { suggestedMode } from "../render/modes-core";
 import { drawCue, readyFont, sampleText } from "./captions";
 import { directSrc } from "./media-src";
@@ -43,6 +44,14 @@ export type DeviceClipOptions = {
   signal?: AbortSignal;
   /** A fresh link to the source when the signed one runs out mid-render. */
   relink?: () => Promise<string>;
+  /** R1590: the export's short side (the editor's p); 1080 when missing. The caller keeps it within the device and plan. */
+  p?: number;
+  /** R1590: what silence removal keeps, in clip seconds; null for the whole clip. */
+  keep?: readonly Span[] | null;
+  /** R1590: the creator's branding in a corner ("" = none). */
+  brand?: string;
+  /** R1590: background music under the voice (a signed link to a Media Library track), repeated to the clip's end. */
+  music?: { url: string; duration: number; volume: number } | null;
 };
 
 export const CLIP_FINAL: ExportSettings = { p: 1080, codec: "h264", quality: "standard" };
@@ -98,6 +107,34 @@ async function captionPictures(p: ClipInstructions, font: string | undefined, si
 }
 
 /**
+ * R1590: the branding line drawn once at the canvas size, cut to its band: near the top, right-aligned, clear of
+ * the subtitles (it goes lower when they sit at the top).
+ */
+async function brandPicture(text: string, p: ClipInstructions, font: string | undefined): Promise<{ band: CaptionBand | null; still: ImageBitmap | null }> {
+  const { width: W, height: H } = ASPECT_INFO[p.aspect];
+  const family = font || "Poppins";
+  await readyFont(family, text).catch(() => {});
+  const cv = document.createElement("canvas");
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return { band: null, still: null };
+  const size = Math.round(Math.min(W, H) * 0.036);
+  ctx.font = `700 ${size}px ${JSON.stringify(family)}, system-ui, sans-serif`;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "rgba(0,0,0,0.55)";
+  ctx.shadowBlur = Math.round(size * 0.35);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  const y = p.pos === "top" ? H * 0.74 : H * (p.aspect === "9:16" ? 0.09 : 0.08);
+  ctx.fillText(text, W - Math.round(W * 0.05), y, W * 0.6);
+  const data = ctx.getImageData(0, 0, W, H).data;
+  const band = bandOf((row) => rowInked(data, W, row), H);
+  if (!band) return { band: null, still: null };
+  return { band, still: await createImageBitmap(cv, 0, band.top, W, band.height) };
+}
+
+/**
  * Makes the clip on this device. Resolves with the finished file (in the browser's private storage); call
  * `release` on it when it has been uploaded or is no longer shown.
  */
@@ -105,13 +142,23 @@ export async function renderClipOnDevice(src: string, clip: DeviceClip, sourceNa
   const caps = await deviceCaps();
   const avail = deviceRenderer.available(caps);
   if (!avail.ok) throw new DeviceProblem(avail.reason);
-  const made = clipInstructions({ clip, source: { ...o.source, hasAudio: true }, cues: o.cues, style: o.style, pos: o.pos });
+  const brandText = (o.brand ?? "").trim();
+  const music = o.music && o.music.url && o.music.duration > 0 ? o.music : null;
+  const made = clipInstructions({ clip, source: { ...o.source, hasAudio: true }, cues: o.cues, style: o.style, pos: o.pos, keep: o.keep ?? null, brand: !!brandText, music: music ? { duration: music.duration, volume: music.volume } : null });
   if (!made.ok) throw new DeviceProblem(made.error);
-  const settings = o.purpose === "preview" ? CLIP_PREVIEW : CLIP_FINAL;
+  const settings: ExportSettings = o.purpose === "preview" ? CLIP_PREVIEW : { ...CLIP_FINAL, p: (o.p ?? CLIP_FINAL.p) as ExportSettings["p"] };
   const { bands, stills } = await captionPictures(made.plan, o.font, o.signal);
+  let brandBand: CaptionBand | null = null;
+  if (brandText) {
+    const b = await brandPicture(brandText, made.plan, o.font);
+    if (b.still) {
+      stills[BRAND_ID] = b.still;
+      brandBand = b.band;
+    }
+  }
   let doc;
   try {
-    doc = planDoc(made.plan, bands);
+    doc = planDoc(made.plan, bands, brandBand);
   } catch (e) {
     for (const b of Object.values(stills)) b.close();
     if (e instanceof PlanProblem) throw new DeviceProblem(e.message);
@@ -125,9 +172,10 @@ export async function renderClipOnDevice(src: string, clip: DeviceClip, sourceNa
   const url = await directSrc(src, o.signal);
   // R1584: no mode picker here, so the battery decides: Battery saver when it is low and not charging, else Balanced.
   const mode = suggestedMode(await readPower());
-  const refs = { [SOURCE_ID]: { id: SOURCE_ID, kind: "video" as const, url, name: sourceName || "the video", width: o.source.width, height: o.source.height, hasAudio: true }, ...stillRefs(stills) };
+  const refs: Record<string, MediaRef> = { [SOURCE_ID]: { id: SOURCE_ID, kind: "video" as const, url, name: sourceName || "the video", width: o.source.width, height: o.source.height, hasAudio: true }, ...stillRefs(stills) };
+  if (music) refs[MUSIC_ID] = { id: MUSIC_ID, kind: "audio", url: await directSrc(music.url, o.signal), name: "the background music", width: null, height: null, hasAudio: true };
   return deviceRenderer.render(
-    { projectName: sourceName, doc, settings, files: new Map(), caps, mode, refs, stills, relink: async () => directSrc(o.relink ? await o.relink() : src), fileName: clipFileName(sourceName, clip) },
+    { projectName: sourceName, doc, settings, files: new Map(), caps, mode, refs, stills, relink: async (id: string) => (id === MUSIC_ID && music ? directSrc(music.url) : directSrc(o.relink ? await o.relink() : src)), fileName: clipFileName(sourceName, clip) },
     { signal: o.signal, onProgress: (p) => o.onProgress?.(p.stage === "rendering" && p.frames ? Math.min(0.99, p.done / p.frames) : p.stage === "finishing" ? 0.99 : 0) },
   );
 }

@@ -11,6 +11,7 @@ import { OUT_H, OUT_W } from "../clipper/settings-core";
 import { HEARTBEAT_MS, clipFileName, cuesWithin } from "../clipper/executor-core";
 import type { ClipView, JobDetail, JobView } from "../clipper/jobs";
 import { release, renderClipOnDevice } from "./clipper-device";
+import { makePart, type PartPlan } from "./clipper-split";
 
 /**
  * R1322: the browser executor. The creator's tab transcribes the source (lib/client/captions.ts chunks, the same
@@ -48,10 +49,37 @@ export function probeVideo(src: string | File): Promise<{ duration: number; widt
 /** R1326: what the detect call said about how the moments were found, for the studio's notice. */
 export interface DetectOutcome { detector: "ai" | "rules"; budget: { allowed: boolean; reason: "ok" | "calls" | "money"; line: string } | null }
 
-export async function runJob(job: JobView, src: string | Blob, o: { signal: AbortSignal; onProgress: Progress; lang?: string; onJob?: (j: JobView) => void; onDetect?: (d: DetectOutcome) => void }): Promise<JobDetail> {
+type TranscribeOpts = { signal: AbortSignal; onProgress: Progress; lang?: string; onJob?: (j: JobView) => void };
+
+export async function runJob(job: JobView, src: string | Blob, o: TranscribeOpts & { onDetect?: (d: DetectOutcome) => void }): Promise<JobDetail> {
   const { job: started } = await stage(job.id, { event: "start", executor: "browser" });
   o.onJob?.(started);
-  if (started.stage === "transcribe") {
+  if (started.stage === "transcribe") await transcribeJob(job, src, o);
+  if (o.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+  o.onProgress(1);
+  const d = await api<{ job: JobView } & DetectOutcome>(`/api/clipper/jobs/${job.id}/detect`, { method: "POST" });
+  o.onJob?.(d.job);
+  o.onDetect?.({ detector: d.detector, budget: d.budget ?? null });
+  return api<JobDetail>(`/api/clipper/jobs/${job.id}?transcript=1`);
+}
+
+/**
+ * R1590: a Sequential Split or Manual job up to its parts: started, and transcribed only when something needs the
+ * words (subtitles, post captions or hashtags). No detection runs: the creator's split points are the parts. Returns
+ * the job with its transcript when there is one.
+ */
+export async function prepareJob(job: JobView, src: string | Blob, o: TranscribeOpts & { transcribe: boolean }): Promise<JobDetail> {
+  const { job: started } = await stage(job.id, { event: "start", executor: "browser" });
+  o.onJob?.(started);
+  if (o.transcribe && started.status === "running" && started.stage === "transcribe") await transcribeJob(job, src, o, true);
+  if (o.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+  o.onProgress(1);
+  return api<JobDetail>(`/api/clipper/jobs/${job.id}?transcript=1`);
+}
+
+/** `quietOk` (R1590): a split with no speech is still split, with no words, instead of failing. */
+async function transcribeJob(job: JobView, src: string | Blob, o: TranscribeOpts, quietOk = false): Promise<void> {
+  {
     o.onProgress(0);
     // Decoding a long soundtrack can take a while and reports nothing by itself, so the job keeps its heartbeat
     // meanwhile (R1322 review #12); otherwise another tab would see it as stalled.
@@ -64,6 +92,11 @@ export async function runJob(job: JobView, src: string | Blob, o: { signal: Abor
       clearInterval(decodeBeat);
     }
     const talking = all.map((c, i) => [c, i] as const).filter(([c]) => !c.silent);
+    if (!talking.length && quietOk) {
+      const t = await stage(job.id, { event: "transcribed", words: [], engine: "browser-chunks", durationSec: job.durationSec ?? undefined });
+      o.onJob?.(t.job);
+      return;
+    }
     if (!talking.length) throw new Error("The video has no sound we could hear, so there is nothing to clip by speech.");
     const words: Word[] = [];
     let language = "";
@@ -96,13 +129,11 @@ export async function runJob(job: JobView, src: string | Blob, o: { signal: Abor
     const t = await stage(job.id, { event: "transcribed", words: clean, language: language || undefined, engine: out.failed.length ? "browser-chunks-partial" : "browser-chunks", durationSec: job.durationSec ?? undefined });
     o.onJob?.(t.job);
   }
-  if (o.signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  o.onProgress(1);
-  const d = await api<{ job: JobView } & DetectOutcome>(`/api/clipper/jobs/${job.id}/detect`, { method: "POST" });
-  o.onJob?.(d.job);
-  o.onDetect?.({ detector: d.detector, budget: d.budget ?? null });
-  return api<JobDetail>(`/api/clipper/jobs/${job.id}?transcript=1`);
 }
+
+/** R1590: the parts the creator set (a split's cover, or manual ranges in their order) become the job's clips. */
+export const setParts = (jobId: string, parts: { start: number; end: number; title?: string }[]) =>
+  api<{ job: JobView; clips: ClipView[]; created: number; kept: number; trashed: number }>(`/api/clipper/jobs/${jobId}/parts`, { method: "POST", json: { parts } });
 
 /** Tell the server the tab gave up, with the reason the creator sees. */
 export const failJob = (jobId: string, error: string) => stage(jobId, { event: "fail", error: error.slice(0, 500) }).catch(() => null);
@@ -272,6 +303,8 @@ export type ExportClipOpts = RenderOpts & {
   executor?: boolean;
   /** A fresh source link when the signed one runs out mid-render. */
   relink?: () => Promise<string>;
+  /** R1590: the mode, switches and device read for this clip: copy, plain encode or full drawing, at the source's quality. */
+  part?: PartPlan;
 };
 
 /** The tab recorder makes 9:16 only and no split screen. */
@@ -281,7 +314,23 @@ const tabCan = (c: Pick<ClipView, "aspect" | "reframe">) => c.aspect === "9:16" 
  * R1582: the clip made in this browser. On the device first (any aspect, split screen, faster than real time on most
  * computers); when the device can't, by the tab recorder if it can make this clip; otherwise the device's reason.
  */
-async function renderInBrowser(src: string, clip: ClipView, sourceName: string, o: ExportClipOpts): Promise<{ file: File; where: MadeWhere; width: number; height: number; done: () => void }> {
+async function renderInBrowser(src: string, clip: ClipView, sourceName: string, o: ExportClipOpts): Promise<{ file: File; where: MadeWhere; width: number; height: number; duration?: number; done: () => void }> {
+  if (o.part && o.prefer !== "tab") {
+    try {
+      o.onPhase?.("render", "device");
+      const r = await makePart(src, clip, sourceName, o.part, { cues: o.cues, style: o.style, pos: o.pos, font: o.font, onProgress: o.onProgress, signal: o.signal, relink: o.relink });
+      return { file: r.file, where: "device", width: r.width, height: r.height, duration: r.duration, done: r.done };
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError" || o.signal?.aborted) throw e;
+      // The tab recorder only makes a 9:16 picture with subtitles; branding, music and cut pauses need the device.
+      const e2 = o.part.config.enhance;
+      if (!tabCan(clip) || clip.frame === "original" || (!o.part.config.raw && (e2.branding || e2.music || e2.silenceRemoval))) throw e;
+      console.warn("[clipper] made in this tab instead of on the device:", (e as Error)?.message ?? e);
+    }
+    o.onPhase?.("render", "tab");
+    const file = await renderClip(src, clip, sourceName, o);
+    return { file, where: "tab", width: OUT_W, height: OUT_H, done: () => {} };
+  }
   if (o.prefer !== "tab") {
     try {
       o.onPhase?.("render", "device");
@@ -315,7 +364,7 @@ export async function exportClip(src: string, clip: ClipView, sourceName: string
     } finally {
       made.done();
     }
-    await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round((clip.end - clip.start) * 100) / 100, width: made.width, height: made.height } }).catch(() => null);
+    await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round((made.duration ?? clip.end - clip.start) * 100) / 100, width: made.width, height: made.height } }).catch(() => null);
     try {
       return (await report({ status: "rendered", mediaId: up.media.id, ...executor })).clip;
     } catch (e) {

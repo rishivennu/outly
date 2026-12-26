@@ -16,6 +16,7 @@ import { DRAFT_CONFLICT_MESSAGE, draftConflict, serverDraft, StaleDraftError } f
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { attachClipToPost } from "../clipper/publish";
 import { assertPostSchedulable, assertPostSendable } from "./guard-server";
+import { withScheduleLock } from "../schedule/calendar-server";
 import { assertReady, assertRevision } from "./readiness-server";
 import { releaseXPost } from "../billing/entitlements";
 import { releasePostSlot } from "./delete";
@@ -223,9 +224,18 @@ export async function schedulePost(user: SessionUser, postId: string, raw: unkno
   }
   // Phase 2: booking a time is refused up front for a double booking (409) or a platform rule (422).
   // A failed or partly-sent post sent again goes through here too: launchPost only resends what isn't live.
-  if (body.mode === "schedule" && body.scheduledAt) await assertPostSchedulable(user.id, postId, new Date(body.scheduledAt));
+  // R1589: a booked time is checked (the creator's posting limit too) and written under the workspace's scheduling lock.
+  if (body.mode === "schedule" && body.scheduledAt) {
+    const at = new Date(body.scheduledAt);
+    await withScheduleLock(user.id, async () => {
+      await assertPostSchedulable(user.id, postId, at, undefined, { allowConflicts: body.allowConflicts, tz: user.timezone });
+      await launchPost(user.id, postId, "schedule", at, simulate);
+    });
+    track("post_scheduled", realUserId(user), { kind: body.mode });
+    return { post: await postView(await ownedPost(user.id, postId)) };
+  }
   // R1408: sending now gets the format and text rules for photo, carousel and Story too.
-  else if (body.mode === "now") await assertPostSendable(user.id, postId);
+  if (body.mode === "now") await assertPostSendable(user.id, postId);
   await launchPost(user.id, postId, body.mode, body.scheduledAt ? new Date(body.scheduledAt) : null, simulate);
   track("post_scheduled", realUserId(user), { kind: body.mode });
   return { post: await postView(await ownedPost(user.id, postId)) };

@@ -94,7 +94,7 @@ describe("R1509 wiring", () => {
     expect(jobs).toContain("source: x.source ?? null");
   });
   test("the upload's own estimate is kept, and the processing estimate comes from etaSec", () => {
-    expect(studio).toContain("(file, (p, eta) => setRun((r) => (r.kind === \"uploading\" ? { ...r, p, eta } : r)), ctrl.signal);");
+    expect(studio).toContain('setRun((r) => (r.kind === "uploading" ? { ...r, p, eta } : r.kind === "series" && r.stage === "upload" ? { ...r, p } : r));'); // R1590: a series' upload too
     expect(studio).toContain("leftWords(eta !== undefined ? eta : etaSec(from, now, p), what)");
     expect(studio).toContain('{left ?? "Estimating time left"}');
     expect(studio).toContain("clockWords((now - since) / 1000)");

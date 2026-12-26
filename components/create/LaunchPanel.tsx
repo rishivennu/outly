@@ -97,6 +97,8 @@ export interface ScheduleCheck {
   ok: boolean;
   issues?: { code: string; message: string; platform?: string }[];
   conflicts?: { postId: string; title: string; scheduledAt: string; platform: string }[];
+  /** R1589: the day is at the creator's posting limit: offer the next free day or "Schedule anyway". */
+  room?: { message: string; next: string | null; limit: unknown } | null;
 }
 
 export const SCHEDULE_CHECKING = "Checking that time.";

@@ -5,10 +5,13 @@ import { AlertTriangle, Check, Clock3, Film, Loader2, Plus, RotateCw, Scissors, 
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { failJob, probeVideo, readJob, runJob } from "@/lib/client/clipper";
 import { uploadVideo, useUploadLimits, limitsProblem, upgradeFor } from "@/lib/client/upload";
-import { SCREEN_TICK_MS, browserProblem, mmss, stalledWords, workingWords, type Screen } from "@/lib/clipper/executor-core";
+import { SCREEN_TICK_MS, mmss, stalledWords, workingWords, type Screen } from "@/lib/clipper/executor-core";
+import { needsTranscript, type ClipMode } from "@/lib/clipper/modes-core";
+import { configOfJob, keepChosenParts, needsParts, runSeries } from "@/lib/client/clipper-series";
 import { overallProgress, stageWords } from "@/lib/clipper/settings-core";
 import type { JobDetail, JobView } from "@/lib/clipper/jobs";
 import type { MediaView } from "@/lib/services";
+import type { AccountView } from "@/components/create/types";
 import { UploadCard } from "@/components/create/UploadCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,6 +22,8 @@ import { HistoryActions } from "./HistoryActions";
 import { CLIP_STEPS, POLL_MS, STEP_WORD, clipCount, clockWords, deletedJobLine, etaSec, jobBadge, leftWords, liveClip, liveJob, mergePoll, needsPoll, phaseWord, refreshAt, renderNote, restoreLostLine, screenFor, stepLabels, stepStates, withJob, type JobTone, type StepState } from "./view-core";
 import { YouTubeLink } from "./YouTubeLink";
 import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } from "./plan-core";
+import { SetupFlow, type SetupChoice, type UploadState } from "./SetupFlow";
+import { configOf, makingWords, pickProblem, seriesLabels, seriesProgress, seriesSteps, settingsFor, type PickedVideo, type SeriesStage } from "./setup-core";
 
 /**
  * R1322, R1363: the Clipper studio. One screen per job state (upload, processing, review, done), the recent jobs on
@@ -28,11 +33,42 @@ import { liveServerClips, uploadNote, type ServerClipsView, type UploadNote } fr
  */
 
 // R1509: `at` is when this run started (the elapsed clock); `eta` is the upload's own estimate, in seconds.
-type Run = { kind: "idle" } | { kind: "uploading"; p: number; eta: number | null; at: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string; at: number } | { kind: "error"; message: string };
+// R1590: "series" is a Sequential Split or Manual run in this tab, from the upload to the last part made.
+type Series = { kind: "series"; mode: ClipMode; listen: boolean; stage: SeriesStage; p: number; done: number; total: number; name: string | null; at: number };
+type Run = { kind: "idle" } | { kind: "uploading"; p: number; eta: number | null; at: number } | { kind: "working"; p: number; parts?: { done: number; total: number }; stage: string; at: number } | Series | { kind: "error"; message: string };
+/** R1590: the picked video while the creator sets it up; its upload runs meanwhile. */
+type Setup = { file: File; video: PickedVideo; upload: UploadState; mediaId: string | null };
+
+/** The key the device read of a picked file is kept under, shared by the setup screen and the run. */
+const scanKeyOf = (f: File) => `f:${f.name}:${f.size}:${f.lastModified}`;
+/** A short stable tag for a set of parts, so a different split of the same video gets its own job. */
+function partsTag(parts: readonly { start: number; end: number }[]): string {
+  let h = 5381;
+  for (const ch of parts.map((p) => `${p.start.toFixed(2)}-${p.end.toFixed(2)}`).join(",")) h = ((h << 5) + h + ch.charCodeAt(0)) | 0;
+  return `${parts.length}.${(h >>> 0).toString(36)}`;
+}
 
 const DELETE_ROUNDS = 10;
 
-export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: JobView[]; openId: string | null; header?: ReactNode }) {
+export function ClipperStudio({
+  initialJobs,
+  openId,
+  header,
+  maxP = 1080,
+  accounts = [],
+  tz = "UTC",
+  noX = null,
+}: {
+  initialJobs: JobView[];
+  openId: string | null;
+  header?: ReactNode;
+  /** R1590: the plan's largest export (short side, px). */
+  maxP?: number;
+  /** R1590: where a series can be scheduled to. */
+  accounts?: AccountView[];
+  tz?: string;
+  noX?: string | null;
+}) {
   const [jobs, setJobs] = useState<JobView[]>(initialJobs);
   const [current, setCurrent] = useState<string | null>(openId ?? initialJobs.find((j) => j.status === "running" || j.status === "ready")?.id ?? null);
   const [detail, setDetail] = useState<JobDetail | null>(null);
@@ -53,6 +89,12 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   const [picked, setPicked] = useState<File | null>(null);
   const abort = useRef<AbortController | null>(null);
   const localSrc = useRef<{ id: string; file: File } | null>(null);
+  // R1590: the picked video on the setup screen, and its upload (running while the creator chooses).
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const setupNow = useRef<Setup | null>(null);
+  setupNow.current = setup;
+  const upload = useRef<{ file: File; ctrl: AbortController; done: Promise<string> } | null>(null);
+  const toast = useToast();
 
   const job = useMemo(() => jobs.find((j) => j.id === current) ?? null, [jobs, current]);
   // The clock the screen is judged by ticks, so a job that stops reporting turns stalled without a reload (R1322 review #8).
@@ -61,7 +103,8 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
     const t = setInterval(() => setNow(Date.now()), SCREEN_TICK_MS);
     return () => clearInterval(t);
   }, []);
-  const active = run.kind === "working" || run.kind === "uploading";
+  const active = run.kind === "working" || run.kind === "uploading" || run.kind === "series";
+  const uploadingSetup = !!setup && !setup.upload.done && !setup.upload.error;
   const screen: Screen = active ? "processing" : screenFor(job, now);
   useEffect(() => {
     if (screen !== "upload") return;
@@ -80,16 +123,22 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   }, [screen]);
 
   // Leaving the page stops the run (it would keep paying for chunks otherwise), and a tab close asks first (R1322 review #6).
-  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(
+    () => () => {
+      abort.current?.abort();
+      upload.current?.ctrl.abort();
+    },
+    [],
+  );
   useEffect(() => {
-    if (!active) return;
+    if (!active && !uploadingSetup) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [active]);
+  }, [active, uploadingSetup]);
 
   // R1476: videos deleted from this screen; a read that started before the delete must not bring the row back.
   const gone = useRef(new Set<string>());
@@ -236,30 +285,180 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
       } catch (e) {
         return setPickError((e as Error).message);
       }
-      const bp = browserProblem({ duration: meta.duration, mimeType: file.type, size: file.size });
+      // R1590: which modes the video can take is told on the setup screen; only a file no mode can take stops here.
+      const video: PickedVideo = { name: file.name, size: file.size, type: file.type, duration: meta.duration, width: meta.width, height: meta.height };
+      const bp = pickProblem(video);
       if (bp) return setPickError(bp);
       setPickedSec(meta.duration || null);
       setPicked(file);
-      const ctrl = new AbortController();
-      abort.current = ctrl;
-      setRun({ kind: "uploading", p: 0, eta: null, at: Date.now() });
+      setRun({ kind: "idle" });
+      startUpload(file, video);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [limits],
+  );
+
+  /** R1590: the upload starts at the pick and runs while the creator chooses the mode; Generate waits for it. */
+  const startUpload = useCallback((file: File, video: PickedVideo) => {
+    upload.current?.ctrl.abort();
+    const ctrl = new AbortController();
+    setSetup({ file, video, upload: { p: 0, eta: null, done: false, error: null }, mediaId: null });
+    const mine = (s: Setup | null) => s?.file === file;
+    const done = (async () => {
       try {
-        const up = await uploadVideo<MediaView>(file, (p, eta) => setRun((r) => (r.kind === "uploading" ? { ...r, p, eta } : r)), ctrl.signal);
-        await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round(meta.duration * 100) / 100 || undefined, width: meta.width || undefined, height: meta.height || undefined } }).catch(() => null);
-        const r = await api<{ job: JobView; created: boolean }>("/api/clipper/jobs", { method: "POST", json: { mediaId: up.media.id, clientKey: `m:${up.media.id}`, executor: "browser" } });
-        localSrc.current = { id: r.job.id, file };
+        const up = await uploadVideo<MediaView>(
+          file,
+          (p, eta) => {
+            setSetup((s) => (mine(s) ? { ...s!, upload: { ...s!.upload, p, eta } } : s));
+            setRun((r) => (r.kind === "uploading" ? { ...r, p, eta } : r.kind === "series" && r.stage === "upload" ? { ...r, p } : r));
+          },
+          ctrl.signal,
+        );
+        await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round(video.duration * 100) / 100 || undefined, width: video.width || undefined, height: video.height || undefined } }).catch(() => null);
+        setSetup((s) => (mine(s) ? { ...s!, upload: { p: 1, eta: null, done: true, error: null }, mediaId: up.media.id } : s));
+        return up.media.id;
+      } catch (e) {
+        if (!ctrl.signal.aborted) {
+          const message = e instanceof ApiError ? e.message : (e as Error)?.message || "The upload did not finish.";
+          // A plan limit found before sending was already offered by uploadVideo (R1590 review #7).
+          if (e instanceof ApiError && e.status === 402 && e.code !== "PLAN_LIMIT") offerUpgrade(message, (e.data?.feature as string | undefined) ?? "uploads");
+          setSetup((s) => (mine(s) ? { ...s!, upload: { ...s!.upload, eta: null, error: message } } : s));
+        }
+        throw e;
+      }
+    })();
+    done.catch(() => {});
+    upload.current = { file, ctrl, done };
+  }, []);
+
+  const changeVideo = useCallback(() => {
+    upload.current?.ctrl.abort();
+    upload.current = null;
+    setSetup(null);
+    setPicked(null);
+    setPickedSec(null);
+    setPickError(null);
+  }, []);
+  const retryUpload = useCallback(() => {
+    const s = setupNow.current;
+    if (s) startUpload(s.file, s.video);
+  }, [startUpload]);
+
+  /**
+   * R1590: a Sequential Split or Manual job in this tab: listened to only when its switches need the words, its parts
+   * set, then each part made on this device. `file` is the creator's file while it is here, else the signed link is
+   * used (read fresh here, and again when it runs out). Parts already made are never made again.
+   */
+  const series = useCallback(
+    async (j: JobView, file: File | null, parts: { start: number; end: number }[] | null, ctrl = new AbortController(), o: { only?: string[]; dims?: { width: number; height: number } } = {}) => {
+      if (ctrl.signal.aborted) return setRun({ kind: "idle" });
+      abort.current = ctrl;
+      const cfg = configOfJob(j);
+      const listen = needsTranscript(cfg);
+      const noun = cfg.mode === "manual" ? "clip" : "part";
+      let latest = j;
+      setRun((r) => ({ kind: "series", mode: cfg.mode, listen, stage: needsParts(j) ? (listen ? "transcribe" : "read") : "parts", p: 0, done: 0, total: parts?.length ?? 0, name: null, at: r.kind === "series" || r.kind === "uploading" ? r.at : Date.now() }));
+      try {
+        const d = await load(j.id).catch(() => null);
+        const src: Blob | string | null = file ?? d?.media?.url ?? null;
+        if (!src) throw new Error("The source video is gone. Start again from a new upload.");
+        const out = await runSeries({
+          job: d?.job ?? j,
+          src,
+          scanKey: file ? scanKeyOf(file) : `m:${j.mediaId ?? j.id}`,
+          parts,
+          maxP,
+          sourceName: file?.name ?? d?.media?.filename ?? j.source?.filename ?? "video",
+          source: { width: o.dims?.width ?? d?.media?.width ?? 0, height: o.dims?.height ?? d?.media?.height ?? 0, duration: j.durationSec ?? d?.media?.duration ?? 0 },
+          signal: ctrl.signal,
+          onJob: (nj) => {
+            latest = nj;
+            putJob(nj);
+          },
+          onEvent: (e) => setRun((r) => (r.kind === "series" ? { ...r, ...e } : r)),
+          relink: file
+            ? undefined
+            : async () => {
+                const fresh = await load(j.id);
+                if (!fresh.media?.url) throw new Error("The source video is gone. Start again from a new upload.");
+                return fresh.media.url;
+              },
+          only: o.only,
+        });
+        apply(out.detail);
+        setRun({ kind: "idle" });
+        if (out.failed.length) toast(`${out.failed.length} ${noun}${out.failed.length === 1 ? "" : "s"} didn't finish. ${out.failed[0]!.name}: ${out.failed[0]!.message} Make ${out.failed.length === 1 ? "it" : "them"} again from the list.`, "error");
+        else if (out.made) toast(`${out.made} ${noun}${out.made === 1 ? "" : "s"} made and saved to your Media Library.`, "ok");
+      } catch (e) {
+        if (ctrl.signal.aborted) {
+          setRun({ kind: "idle" });
+          load(j.id, false).catch(() => {});
+          return;
+        }
+        const message = e instanceof ApiError ? e.message : (e as Error)?.message || "The tab could not finish this video.";
+        if (e instanceof ApiError && e.status === 402) offerUpgrade(message, (e.data?.feature as string | undefined) ?? "uploads");
+        // Only a job still before its parts is marked failed; once the parts are set, each part keeps its own state.
+        if (needsParts(latest) && !(e instanceof ApiError && e.status === 409)) await failJob(j.id, message);
+        setRun({ kind: "error", message });
+        load(j.id, false).catch(() => {});
+      } finally {
+        if (abort.current === ctrl) abort.current = null;
+      }
+    },
+    [apply, load, putJob, maxP, toast],
+  );
+
+  /** R1590: Generate on the setup screen. It waits for the upload, makes the job with the chosen mode and switches, and runs it. */
+  const onGenerate = useCallback(
+    async (choice: SetupChoice) => {
+      const s = setupNow.current;
+      const up = upload.current;
+      if (!s || !up) return;
+      // The upload's controller carries on, so a Cancel pressed while it finishes is not lost (R1322 review #7).
+      const ctrl = up.ctrl;
+      abort.current = ctrl;
+      const at = Date.now();
+      const isSeries = choice.mode !== "ai";
+      if (isSeries) setRun({ kind: "series", mode: choice.mode, listen: needsTranscript(configOf(choice.prefs, choice.mode)), stage: "upload", p: s.upload.p, done: 0, total: choice.parts.length, name: null, at });
+      else setRun({ kind: "uploading", p: s.upload.p, eta: s.upload.eta, at });
+      let uploaded = false;
+      try {
+        const mediaId = await up.done;
+        uploaded = true;
+        if (ctrl.signal.aborted) return setRun({ kind: "idle" });
+        const clientKey = isSeries ? `m:${mediaId}:${choice.mode}:${partsTag(choice.parts)}` : `m:${mediaId}`;
+        const r = await api<{ job: JobView; created: boolean }>("/api/clipper/jobs", { method: "POST", json: { mediaId, clientKey: clientKey.slice(0, 64), executor: "browser", settings: settingsFor(choice.prefs, choice.mode) } });
+        // Cancel pressed while the job was being made (R1590 review #5): the new job is stopped, not left queued.
+        if (ctrl.signal.aborted) {
+          if (r.created) await api(`/api/clipper/jobs/${encodeURIComponent(r.job.id)}/cancel`, { method: "POST" }).catch(() => {});
+          return setRun({ kind: "idle" });
+        }
+        localSrc.current = { id: r.job.id, file: s.file };
         putJob(r.job);
         setCurrent(r.job.id);
-        // The same controller carries on, so a Cancel pressed during the upload is not lost (R1322 review #7).
-        await work(r.job, file, ctrl);
+        setSetup(null);
+        upload.current = null;
+        if (!isSeries) return await work(r.job, s.file, ctrl);
+        keepChosenParts(r.job.id, choice.parts);
+        await series(r.job, s.file, choice.parts, ctrl, { dims: { width: s.video.width, height: s.video.height } });
       } catch (e) {
         if (ctrl.signal.aborted) return setRun({ kind: "idle" });
         const message = e instanceof ApiError ? e.message : (e as Error)?.message || "The upload did not finish.";
-        if (e instanceof ApiError && e.status === 402) offerUpgrade(message, (e.data?.feature as string | undefined) ?? "uploads");
+        // An upload's own refusal was offered once already, in startUpload.
+        if (uploaded && e instanceof ApiError && e.status === 402) offerUpgrade(message, (e.data?.feature as string | undefined) ?? "uploads");
         setRun({ kind: "error", message });
       }
     },
-    [limits, putJob, work],
+    [putJob, work, series],
+  );
+
+  /** R1590: the parts of a series not made yet (or just these), made on this device from the review screen. */
+  const makeRemaining = useCallback(
+    async (only?: string[]) => {
+      if (!job || active) return;
+      await series(job, localSrc.current?.id === job.id ? localSrc.current.file : null, null, new AbortController(), { only });
+    },
+    [job, active, series],
   );
 
   const resume = useCallback(async () => {
@@ -281,22 +480,28 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
       }
     }
     // The file is still here right after an upload; otherwise a freshly signed URL, never one from an old load (R1322 review #10).
+    // R1590: a split or hand-set job carries on with its parts (kept in this browser until the server has them).
+    if (j.settings.mode !== "ai") return series(j, localSrc.current?.id === j.id ? localSrc.current.file : null, null);
     const src = localSrc.current?.id === j.id ? localSrc.current.file : ((await load(j.id).catch(() => null))?.media?.url ?? null);
     if (!src) return setRun({ kind: "error", message: "The source video is gone. Start again from a new upload." });
     await work(j, src);
-  }, [job, load, putJob, work]);
+  }, [job, load, putJob, work, series]);
 
   const cancel = useCallback(async () => {
+    // R1590: a Cancel before the job exists stops the upload and goes back to the pick.
+    const pre = !!upload.current && abort.current === upload.current.ctrl;
     abort.current?.abort();
+    if (pre) {
+      changeVideo();
+      return setRun({ kind: "idle" });
+    }
     if (job && (job.status === "queued" || job.status === "running" || job.status === "failed")) {
       await api<{ job: JobView }>(`/api/clipper/jobs/${job.id}/cancel`, { method: "POST" })
         .then((r) => putJob(r.job))
         .catch(() => {});
     }
     setRun({ kind: "idle" });
-  }, [job, putJob]);
-
-  const toast = useToast();
+  }, [job, putJob, changeVideo]);
 
   /** R1511: a pasted YouTube link becomes a job the server fetches; the screen follows it from here. */
   const onLink = useCallback(
@@ -401,25 +606,31 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   // The plan line already says what happens without server clips; the render line would say it twice.
   const renderLine = accountNote.kind === "plan" ? "" : renderNote(allowance ? (allowance.state === "off" ? "none" : "server") : knownRenderer);
   const pickedNote = active && pickedSec ? uploadNote(allowance, pickedSec) : null;
-  const phaseLine = run.kind === "uploading" ? "Uploading" : lj ? phaseWord(lj.phase) : "";
+  // R1590: before the job exists (the upload), the screen shows the picked file.
+  const preJob = run.kind === "uploading" || (run.kind === "series" && run.stage === "upload");
+  const phaseLine = preJob ? "Uploading" : run.kind === "series" ? SERIES_PHASE[run.stage] : lj ? phaseWord(lj.phase) : "";
 
   // R1509: the workspace. What the processing panel shows: the video itself, where it is on the four steps, and time.
   const inBrowser = useInBrowser();
   // R1511: a YouTube fetch fills the first 30%, as an upload does.
   const fetching = !active && job?.stage === "fetch";
-  const overall = run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : fetching ? 0.3 * Math.min(1, Math.max(0, job!.progress)) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0;
-  const labels = stepLabels(run.kind !== "uploading" && !!job?.youtube);
-  const steps = stepStates({ uploading: run.kind === "uploading", job: run.kind === "uploading" ? null : run.kind === "working" && job ? { ...job, stage: run.stage } : job });
+  const overall = run.kind === "series" ? seriesProgress(run.stage, run.p, run.listen) : run.kind === "uploading" ? run.p * 0.3 : run.kind === "working" ? 0.3 + 0.7 * overallProgress(run.stage, run.p) : fetching ? 0.3 * Math.min(1, Math.max(0, job!.progress)) : job ? 0.3 + 0.7 * overallProgress(job.stage, job.progress) : 0;
+  const labels = run.kind === "series" ? seriesLabels(run.listen, run.mode) : stepLabels(run.kind !== "uploading" && !!job?.youtube);
+  const steps = run.kind === "series" ? seriesSteps(run.stage) : stepStates({ uploading: run.kind === "uploading", job: run.kind === "uploading" ? null : run.kind === "working" && job ? { ...job, stage: run.stage } : job });
   const stepIdx = steps.findIndex((s) => s === "active" || s === "stopped");
   const stepAt = stepIdx < 0 ? (steps.every((s) => s === "done") ? CLIP_STEPS.length - 1 : 0) : stepIdx;
-  const localFile = run.kind === "uploading" ? picked : job && localSrc.current?.id === job.id ? localSrc.current.file : null;
-  const sourceName = run.kind === "uploading" ? (picked?.name ?? null) : (localFile?.name ?? job?.source?.filename ?? null);
-  const sourceThumb = run.kind === "uploading" ? null : (job?.source?.thumbnailUrl ?? null);
-  const sourceSec = run.kind === "uploading" ? pickedSec : (job?.durationSec ?? pickedSec);
+  const localFile = preJob ? picked : job && localSrc.current?.id === job.id ? localSrc.current.file : null;
+  const sourceName = preJob ? (picked?.name ?? null) : (localFile?.name ?? job?.source?.filename ?? null);
+  const sourceThumb = preJob ? null : (job?.source?.thumbnailUrl ?? null);
+  const sourceSec = preJob ? pickedSec : (job?.durationSec ?? pickedSec);
   // Only this tab knows when its run started; a server job (maybe resumed hours later) shows no elapsed clock.
-  const since = run.kind === "uploading" || run.kind === "working" ? run.at : null;
+  const since = run.kind === "uploading" || run.kind === "working" || run.kind === "series" ? run.at : null;
   const uploadBox = useRef<HTMLDivElement>(null);
   const newVideo = () => {
+    if (screen === "upload" && setup) {
+      if (uploadingSetup && !window.confirm("Stop this upload and pick another video?")) return;
+      return changeVideo();
+    }
     if (screen === "upload") return uploadBox.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
     setCurrent(null);
     window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -438,15 +649,21 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px] 2xl:gap-6">
         <div className="min-w-0 space-y-5">
-          {screen === "upload" && (
-            <Card id="clipper-upload" title="Turn a long video into shorts" desc={`${youtubeOn ? "Upload a talk, a podcast or a vlog, or paste its YouTube link." : "Upload a talk, a podcast or a vlog."} The Clipper listens to it, finds the moments worth their own clip, and gives each one a reason. You keep, trim and reframe them; nothing is posted until you say so.`}>
+          {setup && (screen === "upload" || preJob) && (
+            // Kept mounted (hidden) while Generate waits for the upload, so an upload that fails keeps the cuts set by hand (R1590 review #6).
+            <div className={screen === "upload" ? "contents" : "hidden"}>
+              <SetupFlow key={scanKeyOf(setup.file)} file={setup.file} video={setup.video} upload={setup.upload} maxP={maxP} scanKey={scanKeyOf(setup.file)} onGenerate={(c) => void onGenerate(c)} onChangeVideo={changeVideo} onRetryUpload={retryUpload} />
+            </div>
+          )}
+          {screen === "upload" && !setup && (
+            <Card id="clipper-upload" title="Turn a long video into shorts" desc={`${youtubeOn ? "Upload a talk, a podcast or a vlog, or paste its YouTube link." : "Upload a talk, a podcast or a vlog."} Let AI find the moments worth their own clip, split the whole video into parts in order, or cut the clips yourself. You choose what else is added; nothing is posted until you say so.`}>
               <div className="mt-4 grid gap-6 xl:grid-cols-[minmax(0,1fr)_260px]">
                 <div ref={uploadBox} className="min-w-0">
                   <UploadCard limits={limits} onFiles={onFiles} error={pickError} batchMax={1} />
                   {youtubeOn && <YouTubeLink onSubmit={onLink} disabled={active} />}
                 </div>
                 <ol aria-label="How the Clipper works" className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-1">
-                  {CLIP_STEPS.map((s, i) => (
+                  {SETUP_STEPS.map((s, i) => (
                     <li key={s} className="flex gap-3">
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-semibold tabular-nums hairline" aria-hidden>{i + 1}</span>
                       <div className="min-w-0">
@@ -457,7 +674,7 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                   ))}
                 </ol>
               </div>
-              <p className="mt-5 text-[13px] text-muted-foreground">Listening runs in this tab: videos up to 40 minutes for now. Keep the tab open while it listens. {renderLine}</p>
+              <p className="mt-5 text-[13px] text-muted-foreground">Everything runs in this tab, on your phone or laptop. AI Viral Clips listens to videos up to 40 minutes; Sequential Split and Manual Clipping take videos up to 2 hours. {renderLine}</p>
               <AllowanceNote note={accountNote} />
             </Card>
           )}
@@ -472,22 +689,22 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                       Step {stepAt + 1} of {labels.length}{phaseLine ? ` · ${phaseLine}` : ""}
                     </p>
                     <h2 id="clipper-processing-title" className="mt-1.5 text-xl font-semibold tracking-tight sm:text-2xl">
-                      {run.kind === "uploading" ? "Uploading your video" : fetching && job ? stageWords(job) : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)}
+                      {run.kind === "series" ? seriesHeadline(run) : run.kind === "uploading" ? "Uploading your video" : fetching && job ? stageWords(job) : serverWorks ? phaseLine : workingWords(run.kind === "working" ? run.stage : job?.stage ?? "transcribe", run.kind === "working" ? run.p : 0, run.kind === "working" ? run.parts : undefined)}
                     </h2>
                     <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">
-                      {active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. You can keep using Outlly in another tab." : fetching ? (ytOwned ? "The server is fetching this video from YouTube, then this tab listens to it. Stay on this page and listening starts by itself, or come back later and start it." : "The server is fetching this video from YouTube. Once it is in, start listening here.") : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}
+                      {run.kind === "series" ? `Each ${run.mode === "manual" ? "clip" : "part"} is made on this device and saved to your Media Library as it is done. Processing speed depends on your phone or laptop. Keep this tab open and in front; you can keep using Outlly in another tab.` : active ? "Keep this tab open and in front until it finishes; a hidden tab works slower. Processing speed depends on your phone or laptop. You can keep using Outlly in another tab." : fetching ? (ytOwned ? "The server is fetching this video from YouTube, then this tab listens to it. Stay on this page and listening starts by itself, or come back later and start it." : "The server is fetching this video from YouTube. Once it is in, start listening here.") : serverWorks ? "The server is working on this video. You can leave this page and come back; it carries on." : "Another tab may be working on this job. If nothing reports for a few minutes it shows here as stalled, and you can resume it."}
                     </p>
                     {/* Said once per step, not on every progress tick. */}
-                    <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, 0) : phaseLine}</div>
+                    <div aria-live="polite" className="sr-only">{run.kind === "uploading" ? "Uploading" : run.kind === "working" ? workingWords(run.stage, 0) : run.kind === "series" ? `${phaseLine}${run.stage === "parts" && run.total ? `, ${run.done} of ${run.total} done` : ""}` : phaseLine}</div>
                     <div className="mt-auto pt-6">
                       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                         <p className="display text-4xl leading-none tabular-nums" aria-hidden>
                           {Math.round(Math.min(1, Math.max(0, overall)) * 100)}
                           <span className="ml-0.5 text-xl text-muted-foreground">%</span>
                         </p>
-                        <RunClock key={`${run.kind}:${job?.id ?? "new"}`} since={since} p={overall} eta={run.kind === "uploading" ? (run.p >= 1 ? null : run.eta) : undefined} what={run.kind === "uploading" ? "to upload" : ""} />
+                        <RunClock key={`${run.kind}:${job?.id ?? "new"}`} since={since} p={overall} eta={run.kind === "uploading" ? (run.p >= 1 ? null : run.eta) : undefined} what={preJob ? "to upload" : ""} />
                       </div>
-                      <ProgressBar value={overall} label={run.kind === "uploading" ? "Uploading" : fetching ? "Fetching from YouTube" : "Working on the video"} size="lg" />
+                      <ProgressBar value={overall} label={preJob ? "Uploading" : run.kind === "series" ? phaseLine : fetching ? "Fetching from YouTube" : "Working on the video"} size="lg" />
                     </div>
                   </div>
                 </div>
@@ -499,7 +716,7 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
                   </Button>
                 </div>
               </section>
-              <ClipsToCome />
+              {run.kind !== "series" && <ClipsToCome />}
             </>
           )}
 
@@ -570,7 +787,17 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
             </div>
           )}
           {(screen === "review" || screen === "done" || screen === "cancelled") && detail && detail.job.id === job?.id && (
-            <ReviewScreen detail={detail} sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null} onChange={apply} onNew={() => setCurrent(null)} onReread={reread} />
+            <ReviewScreen
+              detail={detail}
+              sourceFile={localSrc.current?.id === detail.job.id ? localSrc.current.file : null}
+              onChange={apply}
+              onNew={() => setCurrent(null)}
+              onReread={reread}
+              accounts={accounts}
+              tz={tz}
+              noX={noX}
+              onMakeRemaining={detail.job.settings.mode !== "ai" ? (only) => void makeRemaining(only) : undefined}
+            />
           )}
 
           {run.kind === "error" && screen !== "stalled" && screen !== "failed" && (
@@ -634,12 +861,23 @@ export function ClipperStudio({ initialJobs, openId, header }: { initialJobs: Jo
   );
 }
 
+// R1590: the four stages of the setup, said once on the first screen.
+const SETUP_STEPS = ["Upload video", "Select clipping mode", "Customize output", "Review and generate"] as const;
 const HOW = [
-  "One long video: a talk, a podcast or a vlog.",
-  "Every word is transcribed, so each clip starts and ends on a sentence.",
-  "The best moments are ranked, each with the reason it works.",
-  "Vertical clips you can keep, trim, reframe and post.",
+  "One long video: a talk, a podcast or a vlog. Its length, resolution and size show at once.",
+  "AI Viral Clips finds the moments; Sequential Split keeps the whole video in order; Manual Clipping is yours to cut.",
+  "Where the parts split, the frame (original or 9:16), and each AI extra, on or off.",
+  "See what runs and where, then make the clips on this device and schedule them as a series.",
 ];
+
+const SERIES_PHASE: Record<SeriesStage, string> = { upload: "Uploading", read: "Reading the video", transcribe: "Listening", split: "Setting the parts", parts: "Making the parts" };
+function seriesHeadline(r: Series): string {
+  if (r.stage === "upload") return "Uploading your video";
+  if (r.stage === "read") return "Reading the video";
+  if (r.stage === "transcribe") return `Listening for the words${r.p > 0 ? ` · ${Math.round(r.p * 100)}%` : ""}`;
+  if (r.stage === "split") return r.mode === "manual" ? "Setting your clips" : "Setting the parts";
+  return makingWords(r.mode, { done: r.done, total: r.total, name: r.name ?? undefined });
+}
 
 const never = () => () => {};
 /** False in the server HTML and the render that hydrates it, true after: local dates and clocks wait for it (R1379). */

@@ -7,6 +7,8 @@ type Runner = <N extends JobName>(name: N, data: JobPayloads[N]) => Promise<void
 
 interface Backend {
   add<N extends JobName>(name: N, data: JobPayloads[N], opts?: Opts): Promise<void>;
+  /** R1589: whether a job with this id is still waiting (true / false), or null when the queue can't be asked. */
+  waiting?(queue: string, jobId: string): Promise<boolean | null>;
 }
 
 const g = globalThis as unknown as { __queueBackend?: Backend; __inproc?: { runner?: Runner; pending: Set<string>; live?: Set<Promise<void>> } };
@@ -56,6 +58,9 @@ function inProcess(): Backend {
       void job.then(() => live.delete(job));
       if (delay <= HOLD_MAX_DELAY_MS) holdOpen(job);
     },
+    async waiting(_queue, jobId) {
+      return state.pending.has(jobId);
+    },
   };
 }
 
@@ -78,6 +83,18 @@ function bull(): Backend {
         removeOnFail: 1000,
       });
     },
+    async waiting(queue, jobId) {
+      try {
+        let q = queues.get(queue);
+        if (!q) queues.set(queue, (q = new Queue(queue, { connection })));
+        const job = await q.getJob(jobId);
+        if (!job) return false;
+        const state = await job.getState();
+        return state === "delayed" || state === "waiting" || state === "active" || state === "prioritized" || state === "waiting-children";
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -88,6 +105,17 @@ export function usingRedis() {
 export function enqueue<N extends JobName>(name: N, data: JobPayloads[N], opts?: Opts) {
   g.__queueBackend ??= usingRedis() ? bull() : inProcess();
   return g.__queueBackend.add(name, data, opts);
+}
+
+/**
+ * R1589: is the publishing job for this scheduled post waiting? true / false, or null when the queue can't be asked
+ * (the sweeper still picks a due post up then). Used to confirm a booking before saying it is booked.
+ */
+export async function scheduledJobState(postId: string, jobId: string): Promise<boolean | null> {
+  g.__queueBackend ??= usingRedis() ? bull() : inProcess();
+  const b = g.__queueBackend;
+  if (!b.waiting) return null;
+  return b.waiting(queueFor("SCHEDULED_POST", { postId }), jobId);
 }
 
 /**

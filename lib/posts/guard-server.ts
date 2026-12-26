@@ -11,6 +11,8 @@ import { assertPlatformsOpen } from "../social/switch";
 import { assertDocumentsOpen } from "../release3";
 import { CONFLICT_WINDOW_MS, SAME_TEXT_WINDOW_MS, conflictMessage, sameTextClashes, sameTextMessage, scheduleConflicts, type ScheduleConflict } from "./conflicts";
 import { PUBLISH_CAPS, capIssue, copyLimitIssues, mediaLimitIssues, overMovingCap, type LimitIssue, type TargetCopy } from "./limits";
+import { assertPostRoom } from "../schedule/calendar-server";
+import { safeZone } from "../agent/dates-core";
 
 export type GuardCode = "schedule_conflict" | "platform_limit" | "too_soon" | "already_sent" | "no_targets" | "not_connected" | "same_text";
 export interface GuardIssue {
@@ -172,7 +174,13 @@ export async function assertPostSendable(userId: string, postId: string) {
   }
 }
 
-export async function assertPostSchedulable(userId: string, postId: string, at: Date, copy?: Partial<TargetCopy & { platform: string }>[]) {
+/**
+ * Every check before an existing post is booked at `at`, as a thrown 4xx. R1589: then the creator's own posting
+ * limit (Settings > Scheduling) through the shared calendar service: a day already at the limit is a 409
+ * calendar_conflict naming the next free day, unless `allowConflicts` (the creator confirmed it, or the flow
+ * placed it with the same rules itself).
+ */
+export async function assertPostSchedulable(userId: string, postId: string, at: Date, copy?: Partial<TargetCopy & { platform: string }>[], opts: { allowConflicts?: boolean; tz?: string | null } = {}) {
   const r = await checkPostSchedule(userId, postId, at, copy);
   // R1426/R1427: after the ownership check inside checkPostSchedule, before the PATCH writes a new time.
   const open = await db.postTarget.findMany({ where: { postId, platformStatus: { not: "published" } }, select: { platform: true } });
@@ -180,4 +188,7 @@ export async function assertPostSchedulable(userId: string, postId: string, at: 
   // R1445: a LinkedIn document is booked only while document posts are open.
   if ((await db.post.findUnique({ where: { id: postId }, select: { format: true } }))?.format === "document") await assertDocumentsOpen();
   throwGuard(r);
+  if (opts.allowConflicts) return;
+  const tz = safeZone(opts.tz ?? (await db.user.findUnique({ where: { id: userId }, select: { timezone: true } }))?.timezone ?? "UTC");
+  await assertPostRoom(userId, postId, at, { tz, scope: await requestScope(userId) });
 }

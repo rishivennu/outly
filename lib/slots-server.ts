@@ -7,6 +7,7 @@ import { safeTz } from "./pip/range";
 import { LOOKAHEAD_DAYS, MAX_SLOTS, nextOpenSlot, normaliseSlots, QUEUE_KEEP_MS, slotOpenAt, TAKEN_WITHIN_MS, toTime, type Slot } from "./slots";
 import { launchPost, ownedPost } from "./services";
 import { assertPostSchedulable } from "./posts/guard-server";
+import { postRoom, readSchedulePrefs } from "./schedule/calendar-server";
 import { retryable } from "./clipper/allowance";
 import type { SessionUser } from "./auth";
 import type { SimulationMode } from "./social/types";
@@ -340,10 +341,17 @@ async function book(user: SessionUser, postId: string, opts: { prefer?: Date | n
   if (!slots.length) throw new HttpError(409, NO_SLOTS_REASON, "NO_QUEUE_SLOTS");
   const where = await takenWhere(user, now, postId);
   const taken = await timesIn(db, where);
-  const first = opts.prefer && slotOpenAt(slots, timezone, now, opts.prefer, taken) ? opts.prefer : nextOpenSlot(slots, timezone, now, taken);
+  let first = opts.prefer && slotOpenAt(slots, timezone, now, opts.prefer, taken) ? opts.prefer : nextOpenSlot(slots, timezone, now, taken);
+  // R1589: a queue time on a day already at the creator's posting limit is skipped, the way a taken one is.
+  const prefs = await readSchedulePrefs(user.id);
+  for (let i = 0; first && prefs.limit && i < 60; i++) {
+    if ((await postRoom(user.id, postId, first, { tz: timezone, prefs, now })).ok) break;
+    taken.push(first);
+    first = nextOpenSlot(slots, timezone, now, taken);
+  }
   if (!first) throw new HttpError(409, QUEUE_FULL_REASON, "QUEUE_FULL");
   const simulate = opts.simulate ?? "realistic";
-  await assertPostSchedulable(user.id, postId, first);
+  await assertPostSchedulable(user.id, postId, first, undefined, { tz: timezone });
   try {
     await launchPost(user.id, postId, "schedule", first, simulate);
   } catch (e) {
@@ -368,7 +376,7 @@ async function book(user: SessionUser, postId: string, opts: { prefer?: Date | n
   if (settled.moved) {
     try {
       if (!settled.at) throw new HttpError(409, QUEUE_FULL_REASON, "QUEUE_FULL");
-      await assertPostSchedulable(user.id, postId, settled.at);
+      await assertPostSchedulable(user.id, postId, settled.at, undefined, { tz: timezone });
       await launchPost(user.id, postId, "schedule", settled.at, simulate);
     } catch (e) {
       return putBack(user, postId, was, simulate, e);
@@ -390,7 +398,7 @@ async function putBack(user: SessionUser, postId: string, was: Date | null, simu
   if (was && was.getTime() >= Date.now() + QUEUE_KEEP_MS) {
     // No settle after this on purpose: keeping the creator's earlier booking matters more than a shared time in this
     // rare failure path, and a post on a time picked by hand may sit on a queue time anyway (docs/api.md, Queue).
-    const back = await assertPostSchedulable(user.id, postId, was)
+    const back = await assertPostSchedulable(user.id, postId, was, undefined, { allowConflicts: true })
       .then(() => launchPost(user.id, postId, "schedule", was, simulate))
       .then(() => true, (err) => (console.error("[queue] put back", err), false));
     if (back) throw e;

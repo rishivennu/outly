@@ -6,15 +6,22 @@ import { bookBatch, planBatch } from "@/lib/posts/bulk-server";
 import { deletePost } from "@/lib/posts/delete";
 import { realUserId } from "@/lib/auth";
 import { idempotent } from "@/lib/idempotency";
+import { frequencyOf, hmOf } from "@/lib/schedule/calendar-core";
 
 export const dynamic = "force-dynamic";
 
-/** Suggested times for a batch of `count` videos going to `platforms`. */
+/**
+ * Suggested times for a batch of `count` videos going to `platforms`. R1589: calendar-aware (lib/schedule): optional
+ * accountIds, a rhythm (perDay, everyDays, perWeek, days=weekdays|weekends), time=HH:MM and start=YYYY-MM-DD.
+ */
 export const GET = route(
   async (req, { user }) => {
     const q = req.nextUrl.searchParams;
     const platforms = (q.get("platforms") ?? "").split(",").filter(isPlatform) as Platform[];
-    return json(await planBatch(user.id, platforms, Number(q.get("count")), user.timezone || "UTC"));
+    const accountIds = (q.get("accountIds") ?? "").split(",").filter((id) => /^c[a-z0-9]{20,}$/.test(id)).slice(0, 10);
+    const rhythm = ["perDay", "everyDays", "perWeek", "days"].some((k) => q.has(k)) ? frequencyOf({ perDay: q.get("perDay"), everyDays: q.get("everyDays"), perWeek: q.get("perWeek"), days: q.get("days") }) : undefined;
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(q.get("start") ?? "") ? (([y, m, d]) => ({ y, m, d }))(q.get("start")!.split("-").map(Number) as [number, number, number]) : null;
+    return json(await planBatch(user.id, platforms, Number(q.get("count")), user.timezone || "UTC", { accountIds, freq: rhythm, time: hmOf(q.get("time")), start }));
   },
   { limit: [60, 60_000] },
 );

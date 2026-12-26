@@ -144,6 +144,8 @@ export const launchSchema = z.object({
   revision: z.string().datetime().optional(),
   /** R1571: run the full readiness check in this request too (the app sends it when its own check could not be reached). */
   check: z.boolean().optional(),
+  /** R1589: the creator confirmed booking a day that is already at their posting limit. */
+  allowConflicts: z.boolean().optional(),
 });
 
 export const updatePostSchema = z.object({
@@ -155,6 +157,57 @@ export const updatePostSchema = z.object({
   hook: z.string().max(500).optional().nullable(),
   requireApproval: z.boolean().optional(),
   baseUpdatedAt,
+  /** R1589: the creator confirmed moving it onto a day that is already at their posting limit. */
+  allowConflicts: z.boolean().optional(),
+});
+
+/* R1589: the shared calendar service (lib/schedule/calendar-core.ts). */
+const civilDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2027-01-31.");
+const timeOfDay = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, "Use a time like 18:30.");
+const holdIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,40}$/);
+/** A posting rhythm: one or more a day, one every few days, or so many a week; optionally weekdays or weekends only. */
+export const frequencySchema = z.object({
+  perDay: z.number().int().min(1).max(10).nullable().optional(),
+  everyDays: z.number().int().min(2).max(14).nullable().optional(),
+  perWeek: z.number().int().min(1).max(21).nullable().optional(),
+  days: z.enum(["weekdays", "weekends"]).nullable().optional(),
+});
+export const schedulePolicySchema = z.enum(["find", "keep", "custom"]);
+export const limitScopeSchema = z.enum(["workspace", "account"]);
+/** How a batch was placed on the calendar, so the server checks it the same way again right before it books. */
+export const batchPlacementSchema = z.object({
+  policy: schedulePolicySchema,
+  /** The batch's rhythm. Null = one a day. */
+  frequency: frequencySchema.nullable().optional(),
+  /** "Keep selected dates": the conflict days the creator confirmed (YYYY-MM-DD in their time zone). */
+  confirmedDays: z.array(civilDay).max(400).optional(),
+  /** The preview's reservation: booked or let go with this request. */
+  holdId: holdIdSchema.nullable().optional(),
+  scope: limitScopeSchema.optional(),
+});
+/** POST /api/schedule/preview: where new items would go, and what is already on those days. */
+export const schedulePreviewSchema = z.object({
+  platforms: z.array(platformSchema).max(PLATFORMS.length).optional(),
+  accountIds: z.array(z.string().cuid()).max(10).optional(),
+  items: z
+    .array(z.object({ id: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/), title: z.string().max(200).nullable().optional(), at: z.string().datetime().nullable().optional() }))
+    .min(1, "Add at least one post.")
+    .max(120, "120 posts at a time, please."),
+  policy: schedulePolicySchema,
+  frequency: frequencySchema.nullable().optional(),
+  time: timeOfDay.nullable().optional(),
+  start: civilDay.nullable().optional(),
+  scope: limitScopeSchema.optional(),
+  /** Reserve the proposed times for 30 minutes (other flows count them as taken). */
+  hold: z.boolean().optional(),
+  holdId: holdIdSchema.nullable().optional(),
+  gridDays: z.number().int().min(7).max(120).optional(),
+});
+/** PATCH /api/schedule/prefs. A field not sent keeps its value; limit null = no limit. */
+export const schedulePrefsSchema = z.object({
+  limit: frequencySchema.nullable().optional(),
+  scope: limitScopeSchema.optional(),
+  time: timeOfDay.nullable().optional(),
 });
 
 /** Bulk scheduling: up to 10 posts of one kind, the same destinations, each with its own time. */
@@ -201,6 +254,8 @@ export const bulkScheduleSchema = z
       .object({ id: z.string().regex(/^[A-Za-z0-9_-]{8,40}$/), name: z.string().trim().min(1).max(80) })
       .optional()
       .nullable(),
+    /** R1589: how the times were placed (preview + conflict choice). Not sent (older apps) = the creator's own limit only. */
+    schedule: batchPlacementSchema.optional().nullable(),
   })
   .superRefine((b, ctx) => {
     const format = b.format ?? "video";

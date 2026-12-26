@@ -2,7 +2,8 @@ import { z } from "zod";
 import { ASPECT_INFO, DOC_VERSION, MIN_CLIP_US, US, type Clip as DocClip, type Crop, type ProjectDoc } from "../editor/doc-core";
 import { cuesWithin } from "./executor-core";
 import { REFRAME_MODES, drawFor, splitWindow, type ReframePlan } from "./reframe-core";
-import { ASPECTS, CLIP_MAX_SEC, type Aspect } from "./settings-core";
+import { ASPECTS, type Aspect } from "./settings-core";
+import { PART_MAX_SEC, keptLength, lineThroughCuts, type Span } from "./modes-core";
 import type { MediaRef } from "../render/job-core";
 
 /**
@@ -26,6 +27,8 @@ export const BACKDROP_DIM = -0.25;
 /** A caption line longer than this is cut (the editor's own line limit is far below it). */
 export const CAPTION_TEXT_MAX = 500;
 export const CAPTIONS_MAX = 600;
+/** R1590: silence removal keeps at most this many stretches of one clip. */
+export const KEEP_MAX = 400;
 
 const unit = z.number().min(0).max(1);
 const secs = z.number().finite().min(0);
@@ -42,12 +45,24 @@ export const ClipInstructions = z
     captions: z.array(z.object({ start: secs, end: secs, text: z.string().min(1).max(CAPTION_TEXT_MAX) }).strict()).max(CAPTIONS_MAX),
     style: z.enum(CAPTION_STYLES),
     pos: z.enum(CAPTION_POSITIONS),
+    /** R1590: the stretches silence removal keeps, in clip seconds and in order; missing = the whole clip. */
+    keep: z.array(z.object({ from: secs, to: secs }).strict()).min(1).max(KEEP_MAX).optional(),
+    /** R1590: the creator's branding drawn in a corner for the whole clip. */
+    brand: z.boolean().optional(),
+    /** R1590: background music under the voice: the track's length (it repeats) and its level. */
+    music: z.object({ duration: z.number().finite().min(1), volume: z.number().min(0).max(1) }).strict().nullable().optional(),
   })
   .strict()
   .superRefine((p, ctx) => {
     const len = p.end - p.start;
+    if (p.keep)
+      for (let i = 0; i < p.keep.length; i++) {
+        const s = p.keep[i]!;
+        if (!(s.to > s.from) || s.to > len + 0.01 || (i && s.from < p.keep[i - 1]!.to - 1e-6)) ctx.addIssue({ code: "custom", message: "The stretches kept after silence removal are out of order.", path: ["keep", i] });
+      }
     if (!(len >= 1)) ctx.addIssue({ code: "custom", message: "The clip is shorter than a second.", path: ["end"] });
-    if (len > CLIP_MAX_SEC + 1) ctx.addIssue({ code: "custom", message: `A clip is at most ${CLIP_MAX_SEC} seconds.`, path: ["end"] });
+    // R1590: a Sequential Split part runs up to 10 minutes (an AI moment's 90 s is kept where moments are made).
+    if (len > PART_MAX_SEC + 1) ctx.addIssue({ code: "custom", message: `A clip is at most ${PART_MAX_SEC / 60} minutes.`, path: ["end"] });
     if (p.end > p.source.duration + 0.25) ctx.addIssue({ code: "custom", message: "The clip runs past the end of the video.", path: ["end"] });
     for (let i = 0; i < p.captions.length; i++) {
       const c = p.captions[i]!;
@@ -64,11 +79,21 @@ export type PlanInput = {
   cues: readonly { start: number; end: number; text: string }[] | null;
   style: CaptionStyle;
   pos: CaptionPos;
+  /** R1590: what silence removal keeps (clip seconds), or null for the whole clip. */
+  keep?: readonly Span[] | null;
+  brand?: boolean;
+  music?: { duration: number; volume: number } | null;
 };
 
 /** The clip, its source and its words, as instructions (or the first reason they can't be made). */
 export function clipInstructions(i: PlanInput): { ok: true; plan: ClipInstructions } | { ok: false; error: string } {
-  const lines = i.cues ? cuesWithin(i.cues.map((c) => ({ start: c.start, end: c.end, text: c.text.trim().slice(0, CAPTION_TEXT_MAX) })), i.clip).filter((c) => c.text && c.end - c.start > 0.01) : [];
+  const keep = i.keep && i.keep.length ? i.keep.map((s) => ({ from: round(s.from), to: round(s.to) })) : null;
+  let lines = i.cues ? cuesWithin(i.cues.map((c) => ({ start: c.start, end: c.end, text: c.text.trim().slice(0, CAPTION_TEXT_MAX) })), i.clip).filter((c) => c.text && c.end - c.start > 0.01) : [];
+  // A line said across a cut pause shows over the stretches it is heard in; one said only in a cut is gone.
+  if (keep) lines = lines.flatMap((c) => {
+    const t = lineThroughCuts(keep, c.start, c.end);
+    return t ? [{ ...c, ...t }] : [];
+  });
   lines.sort((a, b) => a.start - b.start);
   const r = ClipInstructions.safeParse({
     aspect: i.clip.aspect,
@@ -79,6 +104,9 @@ export function clipInstructions(i: PlanInput): { ok: true; plan: ClipInstructio
     captions: lines.slice(0, CAPTIONS_MAX).map((c) => ({ start: round(c.start), end: round(c.end), text: c.text })),
     style: i.style,
     pos: i.pos,
+    ...(keep ? { keep } : {}),
+    ...(i.brand ? { brand: true } : {}),
+    ...(i.music ? { music: { duration: i.music.duration, volume: Math.min(1, Math.max(0, i.music.volume)) } } : {}),
   });
   if (!r.success) return { ok: false, error: r.error.issues[0]?.message ?? "This clip can't be made on this device." };
   return { ok: true, plan: r.data };
@@ -128,6 +156,11 @@ export function windowClip(id: string, src: { width: number; height: number }, r
 /** The media id the source has inside the plan's timeline; caption pictures are `cue-<n>`. */
 export const SOURCE_ID = "source";
 export const cueId = (n: number) => `cue-${n}`;
+/** R1590: the branding picture and the music track inside the timeline. */
+export const BRAND_ID = "brand";
+export const MUSIC_ID = "music";
+/** The music fades out over the clip's last second. */
+export const MUSIC_FADE_US = 1_000_000;
 
 /** Where a drawn caption sits: a band across the whole canvas (canvas pixels). */
 export type CaptionBand = { top: number; height: number };
@@ -137,12 +170,15 @@ export type CaptionBand = { top: number; height: number };
  * top (drawn on the page with the Caption Studio's drawCue, so it looks as the tab and the server make it). `bands`
  * gives each caption's band, in the caption's order, null for one that drew nothing.
  */
-export function planDoc(p: ClipInstructions, bands: readonly (CaptionBand | null)[]): ProjectDoc {
+export function planDoc(p: ClipInstructions, bands: readonly (CaptionBand | null)[], brandBand: CaptionBand | null = null): ProjectDoc {
   const info = ASPECT_INFO[p.aspect];
   const W = info.width;
   const H = info.height;
   const src = { width: p.source.width, height: p.source.height };
   const timing = { dur: Math.max(MIN_CLIP_US, Math.round((p.end - p.start) * US)), in: Math.round(p.start * US) };
+  // R1590: silence removal: every picture clip is laid down once per kept stretch, end to end.
+  const spans = p.keep && p.keep.length ? p.keep : null;
+  const total = spans ? Math.max(MIN_CLIP_US, Math.round(keptLength(spans) * US)) : timing.dur;
   const sound = p.source.hasAudio ? 1 : 0;
   const video: DocClip[][] = [];
   const mode = p.reframe.mode;
@@ -169,12 +205,42 @@ export function planDoc(p: ClipInstructions, bands: readonly (CaptionBand | null
     const start = Math.round(c.start * US);
     // One line at a time, as the tab shows them: a line ends where the next one starts.
     const next = p.captions[i + 1];
-    const end = Math.min(timing.dur, Math.round(c.end * US), next ? Math.round(next.start * US) : Infinity);
+    const end = Math.min(total, Math.round(c.end * US), next ? Math.round(next.start * US) : Infinity);
     if (end - start < MIN_CLIP_US) continue;
     caps.push({ id: cueId(i), kind: "image", start, dur: end - start, mediaId: cueId(i), fit: "contain", transform: { x: 0, y: round(band.top + band.height / 2 - H / 2, 1e3), scale: 1, rotation: 0 } });
   }
-  const tracks = video.map((clips, n) => ({ id: `v${n}`, kind: "video" as const, clips }));
+  if (spans) {
+    for (let n = 0; n < video.length; n++) {
+      const out: DocClip[] = [];
+      for (const c of video[n]!) {
+        let from = 0;
+        spans.forEach((s, k) => {
+          const a = Math.round(from * US);
+          from += s.to - s.from;
+          const b = Math.min(total, Math.round(from * US));
+          if (b - a < MIN_CLIP_US) return;
+          out.push({ ...c, id: k ? `${c.id}-${k}` : c.id, start: a, dur: b - a, in: Math.round((p.start + s.from) * US) });
+        });
+      }
+      video[n] = out;
+    }
+  }
+  const tracks: ProjectDoc["tracks"] = video.map((clips, n) => ({ id: `v${n}`, kind: "video" as const, clips }));
+  if (p.brand && brandBand && brandBand.height > 0)
+    tracks.push({ id: "brand", kind: "video", clips: [{ id: BRAND_ID, kind: "image", start: 0, dur: total, mediaId: BRAND_ID, fit: "contain", transform: { x: 0, y: round(brandBand.top + brandBand.height / 2 - H / 2, 1e3), scale: 1, rotation: 0 } }] });
   if (caps.length) tracks.push({ id: "words", kind: "video", clips: caps });
+  if (p.music) {
+    const len = Math.max(MIN_CLIP_US, Math.round(p.music.duration * US));
+    const clips: DocClip[] = [];
+    for (let at = 0, k = 0; at < total; at += len, k++) {
+      const dur = Math.min(len, total - at);
+      if (dur < MIN_CLIP_US) break;
+      clips.push({ id: `music-${k}`, kind: "audio", start: at, dur, in: 0, mediaId: MUSIC_ID, volume: round(p.music.volume, 1e3) });
+    }
+    const last = clips[clips.length - 1];
+    if (last) last.fadeOut = Math.min(MUSIC_FADE_US, last.dur);
+    if (clips.length) tracks.push({ id: "music", kind: "audio", clips });
+  }
   return { v: DOC_VERSION, canvas: { aspect: p.aspect, width: W, height: H, fps: CLIP_FPS, background: "#000000" }, tracks };
 }
 
@@ -184,7 +250,7 @@ export function planDoc(p: ClipInstructions, bands: readonly (CaptionBand | null
  */
 export function stillRefs(stills: Readonly<Record<string, { width: number; height: number }>>): Record<string, MediaRef> {
   const out: Record<string, MediaRef> = {};
-  for (const [id, b] of Object.entries(stills)) out[id] = { id, kind: "image", url: "", name: "a subtitle line", width: b.width, height: b.height, hasAudio: false };
+  for (const [id, b] of Object.entries(stills)) out[id] = { id, kind: "image", url: "", name: id === BRAND_ID ? "your branding" : "a subtitle line", width: b.width, height: b.height, hasAudio: false };
   return out;
 }
 

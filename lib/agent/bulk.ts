@@ -14,6 +14,7 @@ import { noticeScheduleChange } from "../notify-events";
 import { releasePostSlot } from "../posts/delete";
 import { ACTIVE_WHERE } from "../posts/library";
 import { assertPostSchedulable } from "../posts/guard-server";
+import { withScheduleLock } from "../schedule/calendar-server";
 import { copyLimitIssues } from "../posts/limits";
 import { quickFields } from "../posts/quick-edit";
 import { enqueue } from "../queue";
@@ -212,7 +213,8 @@ async function moveRows(who: Who, posts: FoundPost[], e: Entities, restricted: R
     else if (at.getTime() < who.now.getTime() + 60_000) rows.push({ ...row, status: "flagged", code: "past_time", reason: MSG.pastTime });
     else {
       // The same checks the Calendar runs before a move: a clash on the same account, a platform rule.
-      const problem = await assertPostSchedulable(who.ownerId, p.id, at).then(
+      // R1589: and the creator's posting limit, through the shared calendar service.
+      const problem = await assertPostSchedulable(who.ownerId, p.id, at, undefined, { tz: who.tz }).then(
         () => null,
         (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
       );
@@ -355,7 +357,9 @@ async function redistributeRows(who: Who, posts: FoundPost[], blockedPosts: Foun
       async (m) => {
         verdict.set(
           slotKey(m),
-          await assertPostSchedulable(who.ownerId, m.id, m.to).then(
+          // R1589: the rhythm is the one the creator asked for and schedule-core already holds it, so the posting
+          // limit is not checked again here (an explicit "two a day" spread is the creator's own call).
+          await assertPostSchedulable(who.ownerId, m.id, m.to, undefined, { allowConflicts: true }).then(
             () => null,
             (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
           ),
@@ -1377,8 +1381,12 @@ async function moveTo(user: SessionUser, ownerId: string, postId: string, from: 
   if (post.scheduledAt?.getTime() === to.getTime()) return { status: "applied" };
   if ((post.scheduledAt?.getTime() ?? null) !== (from?.getTime() ?? null)) return { status: "conflict", reason: "It was moved after the preview, so it was left where it is." };
   if (to.getTime() < Date.now() + 30_000) return { status: "skipped", reason: "That time has already passed." };
-  await assertPostSchedulable(ownerId, postId, to);
-  const n = await withRetry(() => db.post.updateMany({ where: { id: postId, userId: ownerId, status: post.status, scheduledAt: from }, data: { scheduledAt: to } }));
+  // R1589: the check and the write go under the workspace's scheduling lock, so a batch booking the same day at the
+  // same moment can't slip in between. The posting limit was checked on the preview the creator approved.
+  const n = await withScheduleLock(ownerId, async () => {
+    await assertPostSchedulable(ownerId, postId, to, undefined, { allowConflicts: true });
+    return withRetry(() => db.post.updateMany({ where: { id: postId, userId: ownerId, status: post.status, scheduledAt: from }, data: { scheduledAt: to } }));
+  });
   if (!n.count) return { status: "conflict", reason: "It was moved after the preview, so it was left where it is." };
   if (post.status === "scheduled") {
     await enqueue("SCHEDULED_POST", { postId }, { delayMs: Math.max(0, to.getTime() - Date.now()), jobId: `sched-${postId}-${to.getTime()}` });
@@ -1634,7 +1642,7 @@ export async function decidePastTime(who: Who, id: string, d: { choice: PastChoi
     }
     if (!at) continue;
     const when = at;
-    const problem = await assertPostSchedulable(who.ownerId, r.postId, when).then(
+    const problem = await assertPostSchedulable(who.ownerId, r.postId, when, undefined, { tz: who.tz }).then(
       () => null,
       (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
     );

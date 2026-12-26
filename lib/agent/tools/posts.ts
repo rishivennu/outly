@@ -162,7 +162,7 @@ const getPostTool: OpsTool<{ id: string }, { post: z.infer<typeof Line> | null }
 
 const validateSchedule: OpsTool<{ postId: string; at: string }, { ok: boolean; problem: string | null }> = {
   name: "validate_schedule",
-  description: "Checks one post against a new time with the Calendar's own rules (a clash on the same account, a platform rule). Changes nothing.",
+  description: "Checks one post against a new time with the Calendar's own rules (a clash on the same account, a platform rule, the creator's posting limit). Changes nothing.",
   input: z.object({ postId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), at: z.string().datetime() }),
   output: z.object({ ok: z.boolean(), problem: z.string().nullable() }),
   permission: "posts:read",
@@ -175,7 +175,7 @@ const validateSchedule: OpsTool<{ postId: string; at: string }, { ok: boolean; p
     if (!(await getPost(who, input.postId))) throw new HttpError(404, "That post wasn't found.", "NOT_FOUND");
     const at = new Date(input.at);
     if (at.getTime() < who.now.getTime() + 60_000) return { ok: false, problem: "That time has already passed. Pick a later one." };
-    return assertPostSchedulable(who.ownerId, input.postId, at).then(
+    return assertPostSchedulable(who.ownerId, input.postId, at, undefined, { tz: who.tz }).then(
       () => ({ ok: true, problem: null }),
       (e: unknown) => ({ ok: false, problem: e instanceof HttpError ? e.message : "This time couldn't be checked. Try again." }),
     );

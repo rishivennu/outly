@@ -17,6 +17,8 @@ import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
+import { RoomConflictDialog } from "@/components/schedule/RoomConflict";
+import { roomConflictOf, type RoomConflict } from "@/lib/schedule/preview-core";
 import { api, ApiError, uploadWithProgress } from "@/lib/client/api";
 import { fileSize, pagesLine } from "@/lib/media/library-core";
 import { track } from "@/lib/analytics/track";
@@ -661,7 +663,9 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     window.location.href = `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(id ? `/create?post=${id}` : `/create?format=${format}`)}`;
   };
 
-  const launch = async () => {
+  /** R1589: Schedule met the creator's posting limit on that day: the next free day, or that day anyway. */
+  const [dayFull, setDayFull] = useState<RoomConflict | null>(null);
+  const launch = async (o: { allowConflicts?: boolean } = {}) => {
     if (mode === "now") primeGroove();
     // R1503: a launch that goes through turns to its next screen behind the Sweep (Liquid Glass only).
     const turn = beginTurn();
@@ -675,7 +679,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       const id = await save({ force: true, strict: true });
       if (!id) throw new ApiError(400, isText ? "Write your post first." : "Add your photos or videos first.");
       const queue = mode === "schedule" && pickedFromQueue(queuePick, when);
-      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode, scheduledAt: mode === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}) } });
+      const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: { mode, scheduledAt: mode === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}), ...(o.allowConflicts ? { allowConflicts: true } : {}) } });
       track(mode === "schedule" ? "post_scheduled" : "post_published", { kind: "format" });
       if (r.queue?.moved) toast(queueMovedLine(r.queue), "info");
       await turn(() => {
@@ -690,6 +694,8 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         window.scrollTo({ top: 0 });
       });
     } catch (e) {
+      const full = mode === "schedule" ? roomConflictOf(e) : null;
+      if (full) return setDayFull(full);
       setLaunchError(e instanceof ApiError ? e.message : "Something got in the way. Let's try again.");
     } finally {
       setLaunching(false);
@@ -1088,6 +1094,21 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           </Button>
           {launchError && <p role="alert" className="text-center text-sm text-destructive">{launchError}</p>}
         </div>
+        <RoomConflictDialog
+          room={dayFull}
+          tz={tz}
+          busy={launching}
+          onClose={() => setDayFull(null)}
+          onNext={(d) => {
+            setWhen(d);
+            setDayFull(null);
+            toast(`Moved to ${fmt(d, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Press Schedule to book it.`, "info");
+          }}
+          onAnyway={() => {
+            setDayFull(null);
+            void launch({ allowConflicts: true });
+          }}
+        />
 
         {(isText ? !!caption.trim() : slides.length > 0) && <SaveDraft state={saved} at={savedAt} onSave={() => void save({ force: true }).then((id) => id && toast("Saved to Drafts. Find it under Content."))} busy={saved === "saving"} />}
         <p className="mt-8 text-center text-sm text-muted-foreground">

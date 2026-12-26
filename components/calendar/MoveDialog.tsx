@@ -9,11 +9,13 @@ import { api, ApiError } from "@/lib/client/api";
 import { scheduleBody, timeAction } from "@/lib/calendar/booking";
 import { newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { beginTurn } from "@/components/glass/turn";
+import { RoomNotice } from "@/components/schedule/RoomConflict";
+import { roomConflictOf, type RoomConflict } from "@/lib/schedule/preview-core";
 import type { PostView } from "@/lib/services";
 
 type Issue = { code: string; message: string; platform?: string };
 type Conflict = { postId: string; title: string; scheduledAt: string; platform: string };
-type Check = { ok: boolean; issues: Issue[]; conflicts?: Conflict[] };
+type Check = { ok: boolean; issues: Issue[]; conflicts?: Conflict[]; room?: RoomConflict | null };
 type MovePost = Pick<PostView, "id" | "title" | "hook" | "status" | "scheduledAt">;
 
 const WHEN: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
@@ -43,10 +45,13 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
   const [check, setCheck] = useState<Check | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ message: string; conflicts: Conflict[] } | null>(null);
+  // R1589: the day is at the creator's posting limit (the check said so, or the save's 409 calendar_conflict).
+  const [room, setRoom] = useState<RoomConflict | null>(null);
 
   const runCheck = async (at: Date) => {
     setFailed(null);
     setNote(null);
+    setRoom(null);
     if (at.getTime() < Date.now() + 60_000) {
       setFailed({ message: "That time has already passed. Pick a later one.", conflicts: [] });
       setStep("pick");
@@ -54,7 +59,9 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
     }
     setBusy(true);
     try {
-      setCheck(await api<Check>(`/api/posts/${post.id}/check?at=${encodeURIComponent(at.toISOString())}`));
+      const c = await api<Check>(`/api/posts/${post.id}/check?at=${encodeURIComponent(at.toISOString())}`);
+      setCheck(c);
+      setRoom(c.room ?? null);
     } catch (e) {
       // Saving runs the same checks, so a check that could not run never blocks the move.
       setCheck(null);
@@ -74,24 +81,33 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
   const bookKey = useRef<{ at: number; key: string } | null>(null);
   const [saving, setSaving] = useState<"book" | "time" | null>(null);
   const [tried, setTried] = useState<"book" | "time">("book");
-  const save = async (book: boolean) => {
+  /** `anyway`: the creator chose this day over their posting limit (allowConflicts). */
+  const save = async (book: boolean, anyway = false) => {
     setBusy(true);
     setSaving(book ? "book" : "time");
     setTried(book ? "book" : "time");
     setFailed(null);
+    setRoom(null);
     try {
       if (book) {
         // R1503: a booking that goes through closes behind the Sweep (Liquid Glass only).
         const turn = beginTurn();
         if (bookKey.current?.at !== +when) bookKey.current = { at: +when, key: newIdempotencyKey() };
-        const r = await api<{ post: PostView }>(`/api/posts/${post.id}/launch`, { method: "POST", json: scheduleBody(when), headers: { "idempotency-key": bookKey.current.key } });
+        const r = await api<{ post: PostView }>(`/api/posts/${post.id}/launch`, { method: "POST", json: { ...scheduleBody(when), ...(anyway ? { allowConflicts: true } : {}) }, headers: { "idempotency-key": bookKey.current.key } });
         bookKey.current = null;
         await turn(() => onSaved(r.post));
       } else {
-        const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString() } });
+        const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString(), ...(anyway ? { allowConflicts: true } : {}) } });
         onSaved(r.post);
       }
     } catch (e) {
+      // R1589: the day filled up since the check (another tab, the Agent): the same choice as the check's.
+      const full = roomConflictOf(e);
+      if (full) {
+        bookKey.current = null;
+        setRoom(full);
+        return;
+      }
       setFailed(moveError(e, book ? "schedule" : action === "move" ? "move" : "save"));
     } finally {
       setBusy(false);
@@ -126,8 +142,21 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
             {action === "save_time" && <p className="mt-2 text-xs text-muted-foreground">Editors can&rsquo;t book posts, so this saves the time with the draft. The owner or a manager schedules it.</p>}
           </div>
           {busy && !check && !note && <p className="text-sm text-muted-foreground" aria-live="polite">Checking the time with your other posts and each platform&rsquo;s rules…</p>}
-          {check?.ok && !failed && <p className="text-sm text-muted-foreground">No clashes and nothing against the platform rules.</p>}
+          {check?.ok && !failed && !room && <p className="text-sm text-muted-foreground">No clashes and nothing against the platform rules.</p>}
           {note && <p className="text-sm text-muted-foreground">{note}</p>}
+          {room && !blocking && (
+            <RoomNotice
+              room={room}
+              tz={tz}
+              busy={busy}
+              onNext={(d) => {
+                setWhen(d);
+                void runCheck(d);
+              }}
+              onAnyway={() => void save(action === "schedule", true)}
+              anywayLabel={action === "schedule" ? "Schedule anyway" : action === "move" ? "Move it anyway" : "Save this time anyway"}
+            />
+          )}
           {(blocking || failed) && (
             <div role="alert" className="space-y-2 rounded-2xl bg-warning/10 p-4 text-sm hairline">
               <p className="flex items-center gap-2 font-semibold">
@@ -148,9 +177,11 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
             </div>
           )}
           <div className="grid grid-cols-1 gap-2">
-            <Button variant="lime" onClick={() => save(action === "schedule")} disabled={busy || blocking}>
-              {action === "schedule" ? (saving === "book" ? "Scheduling…" : "Schedule it") : saving === "time" ? "Saving…" : action === "move" ? "Move it" : "Save this time"}
-            </Button>
+            {!room && (
+              <Button variant="lime" onClick={() => save(action === "schedule")} disabled={busy || blocking}>
+                {action === "schedule" ? (saving === "book" ? "Scheduling…" : "Schedule it") : saving === "time" ? "Saving…" : action === "move" ? "Move it" : "Save this time"}
+              </Button>
+            )}
             <Button variant="subtle" onClick={() => setStep("pick")} disabled={busy}>
               Change the time
             </Button>

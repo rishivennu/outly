@@ -37,6 +37,8 @@ import type { QueueBooking } from "@/lib/slots-server";
 import { PlatformDeck } from "./PlatformDeck";
 import { LastUsedPrompt, lastUsedPlan, ReconnectNotice, reconnectList, samePlan, type AccountPlan, type LastPick } from "./DeckNotices";
 import { PublishingView } from "./PublishingView";
+import { RoomConflictDialog } from "@/components/schedule/RoomConflict";
+import { roomConflictOf, type RoomConflict } from "@/lib/schedule/preview-core";
 import { VideoFileBar, VideoStage } from "./VideoStage";
 import { SaveDraft } from "./SaveDraft";
 import { autosaveLine, choicesOn, destinationKey, destinationName, destinationPlan, destinations, draftTitle, enabledPlatforms, fallbackId, launchGate, oneAtATime, pickedAccount, placeAccounts, scheduleProblem, targetPayload, type DestAccount, type Hold, type Picks } from "./publish";
@@ -51,7 +53,7 @@ import { legacyDraftCount, newDeviceId, openDrafts, type DeviceTarget } from "@/
 import { compactOptions, hasOptions } from "@/lib/target-options";
 import { useDraftSync, type ServerDraft } from "@/lib/client/draft-sync";
 import { classifySyncError } from "@/lib/client/draft-sync-core";
-import { useUser } from "@/components/shell/UserContext";
+import { fmt, useUser } from "@/components/shell/UserContext";
 import { SyncStatus } from "./SyncStatus";
 import { ConflictDialog } from "./ConflictDialog";
 import { emptyDraft, NOTES, type AccountView, type Draft, NO_WATCH, type MediaView, type PlatformCopy, type PostView, type Step, type UploadState, type WatchState } from "./types";
@@ -315,6 +317,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   }, []);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  /** R1589: Schedule met the creator's posting limit on that day: the next free day, or that day anyway. */
+  const [roomAsk, setRoomAsk] = useState<{ room: RoomConflict; how: "now" | "schedule" } | null>(null);
   /** R1478: the launch's Idempotency-Key. Kept while the same launch is sent again after a lost answer, so the server
    *  replays its success instead of a 409. The fingerprint holds the words too, so an edit after a lost answer gets a
    *  new key, and the key is dropped once answered and whenever the screen leaves editing (a later Stop + relaunch). */
@@ -1731,7 +1735,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const launch = async (how: "now" | "schedule" = mode) => {
+  /** `o.allowConflicts`: the creator chose this day over their posting limit (R1589). */
+  const launch = async (how: "now" | "schedule" = mode, o: { allowConflicts?: boolean } = {}) => {
     if (!navigator.onLine) return setLaunchError("You're offline. Publishing and scheduling come back when you reconnect.");
     // R1571: what the checks here already know opens the fixes, never a refusal line.
     if (toFix(issues).length) return void resolve(issues);
@@ -1763,10 +1768,11 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         const check = await api<ScheduleCheck>(`/api/posts/${id}/check?at=${encodeURIComponent(when.toISOString())}`).catch(() => null);
         const stop = scheduleCheckLine(check);
         if (stop) return setLaunchError(stop);
+        if (check?.room && !o.allowConflicts) return setRoomAsk({ room: { message: check.room.message, next: check.room.next, limit: null }, how });
       }
       const queue = how === "schedule" && pickedFromQueue(queuePick, when);
       // The revision checked rides along: the post is sent only if it is still that version and still checks out.
-      const body = { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}), ...(ready ? { revision: ready.revision } : { check: true }) };
+      const body = { mode: how, scheduledAt: how === "schedule" ? when.toISOString() : undefined, confirmed: true, ...(queue ? { queue: true } : {}), ...(ready ? { revision: ready.revision } : { check: true }), ...(o.allowConflicts ? { allowConflicts: true } : {}) };
       const idem = (launchKey.current = keyForPayload(launchKey.current, JSON.stringify([id, body, story, hook, drafts]), newIdempotencyKey));
       const r = await api<{ post: PostView; queue?: QueueBooking }>(`/api/posts/${id}/launch`, { method: "POST", json: body, headers: { "idempotency-key": idem.key } });
       launchKey.current = null;
@@ -1785,6 +1791,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         window.scrollTo({ top: 0 });
       });
     } catch (e) {
+      // R1589: the day is at the posting limit (or filled up since the check): ask, never book over it silently.
+      const full = how === "schedule" ? roomConflictOf(e) : null;
+      if (full) return setRoomAsk({ room: full, how });
       // R1571: refused by the check right before sending (it changed, or something turned up): the fixes open on it.
       const id = postIdRef.current;
       if (e instanceof ApiError && e.code === "STALE_REVISION" && id) {
@@ -2466,6 +2475,22 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
             const f = replacing;
             setReplacing(null);
             if (f) void pickFile(f);
+          }}
+        />
+        <RoomConflictDialog
+          room={roomAsk?.room ?? null}
+          tz={tz}
+          busy={launching}
+          onClose={() => setRoomAsk(null)}
+          onNext={(d) => {
+            setWhen(d);
+            setRoomAsk(null);
+            toast(`Moved to ${fmt(d, tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Press Schedule to book it.`, "info");
+          }}
+          onAnyway={() => {
+            const how = roomAsk?.how ?? "schedule";
+            setRoomAsk(null);
+            void oneAtATime(launchLock, launch)(how, { allowConflicts: true });
           }}
         />
         <StartOverDialog

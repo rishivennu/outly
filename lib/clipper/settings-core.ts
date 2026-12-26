@@ -1,5 +1,6 @@
 import type { CaptionPos, CaptionStyle } from "../captions/cues";
 import { PLATFORMS, type Platform } from "../domain";
+import { DEFAULT_SPLIT, defaultEnhancements, effectiveEnhancements, enhancementsOf, isClipMode, OUTPUT_ASPECTS, splitOf, type ClipMode, type Enhancements, type OutputAspect, type SplitSettings } from "./modes-core";
 
 /**
  * R1321: the Shorts Clipper's limits, settings and job state machine. Pure: every number the API, the executor and
@@ -85,6 +86,20 @@ export interface ClipSettings {
   subtitle: { style: CaptionStyle; pos: CaptionPos; burn: boolean };
   /** Spoken language hint for transcription ("" = detect). */
   language: string;
+  /** R1590: how the video is cut (AI moments, the whole video in parts, or ranges set by hand). */
+  mode: ClipMode;
+  /** R1590: the AI extras that apply to this job (already the effective ones: Raw Split is all off). */
+  enhance: Enhancements;
+  /** R1590: Raw Split, only cuts. */
+  raw: boolean;
+  /** R1590: the parts keep the source's own frame, or become 9:16. */
+  output: OutputAspect;
+  /** R1590: the split as the creator set it (the parts themselves are the clips). */
+  split: SplitSettings;
+  /** R1590: Your branding, the words in a corner ("" = none). */
+  brandText: string;
+  /** R1590: Background music: a Media Library track the creator owns or has a licence for, and its level. */
+  music: { mediaId: string; volume: number } | null;
 }
 
 export const DEFAULT_SETTINGS: ClipSettings = {
@@ -95,6 +110,13 @@ export const DEFAULT_SETTINGS: ClipSettings = {
   aspect: "9:16",
   subtitle: { style: "pop", pos: "bottom", burn: true },
   language: "",
+  mode: "ai",
+  enhance: defaultEnhancements("ai"),
+  raw: false,
+  output: "9:16",
+  split: { ...DEFAULT_SPLIT },
+  brandText: "",
+  music: null,
 };
 
 const num = (v: unknown, lo: number, hi: number, d: number) => {
@@ -111,6 +133,21 @@ export function settingsOf(input: unknown): ClipSettings {
   const minSec = num(o.minSec, CLIP_MIN_SEC, CLIP_MAX_SEC - 2, DEFAULT_SETTINGS.minSec);
   const maxSec = Math.max(minSec + 2, num(o.maxSec, CLIP_MIN_SEC, CLIP_MAX_SEC, DEFAULT_SETTINGS.maxSec));
   const platforms = Array.isArray(o.platforms) ? (o.platforms.filter((p): p is Platform => typeof p === "string" && (PLATFORMS as readonly string[]).includes(p)) as Platform[]) : [];
+  // R1590: a job from before the modes is an AI job with every extra its settings had (subtitles as `burn` said).
+  const mode: ClipMode = isClipMode(o.mode) ? o.mode : "ai";
+  const raw = mode === "split" && o.raw === true;
+  const given = o.enhance && typeof o.enhance === "object";
+  const burnWas = typeof sub.burn === "boolean" ? sub.burn : true;
+  const enhance = effectiveEnhancements(mode, given ? enhancementsOf(o.enhance, mode) : { ...defaultEnhancements(mode), subtitles: mode === "ai" ? burnWas : defaultEnhancements(mode).subtitles }, raw);
+  // Raw Split only cuts: a 9:16 crop is a reframe, so it keeps the original frame.
+  const output: OutputAspect = raw ? "original" : (OUTPUT_ASPECTS as readonly string[]).includes(o.output as string) ? (o.output as OutputAspect) : mode === "split" ? "original" : "9:16";
+  let style: CaptionStyle = STYLES.includes(sub.style as CaptionStyle) ? (sub.style as CaptionStyle) : DEFAULT_SETTINGS.subtitle.style;
+  // Animated subtitles are the bold "pop" lines; switched off, a pop style becomes plain lines.
+  if (given && !enhance.animatedCaptions && style === "pop") style = "clean";
+  if (given && enhance.animatedCaptions && enhance.subtitles) style = "pop";
+  const mu = (o.music && typeof o.music === "object" ? o.music : null) as Record<string, unknown> | null;
+  const musicId = mu && typeof mu.mediaId === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(mu.mediaId) ? mu.mediaId : null;
+  const vol = Number(mu?.volume);
   return {
     target: num(o.target, TARGET_MIN, TARGET_MAX, DEFAULT_TARGET),
     minSec,
@@ -118,11 +155,18 @@ export function settingsOf(input: unknown): ClipSettings {
     platforms: platforms.length ? [...new Set(platforms)] : DEFAULT_SETTINGS.platforms,
     aspect: aspectOf(o.aspect),
     subtitle: {
-      style: STYLES.includes(sub.style as CaptionStyle) ? (sub.style as CaptionStyle) : DEFAULT_SETTINGS.subtitle.style,
+      style,
       pos: POSITIONS.includes(sub.pos as CaptionPos) ? (sub.pos as CaptionPos) : DEFAULT_SETTINGS.subtitle.pos,
-      burn: typeof sub.burn === "boolean" ? sub.burn : true,
+      burn: given || mode !== "ai" ? enhance.subtitles : burnWas,
     },
     language: typeof o.language === "string" ? o.language.trim().slice(0, 12) : "",
+    mode,
+    enhance,
+    raw,
+    output,
+    split: splitOf(o.split),
+    brandText: enhance.branding && typeof o.brandText === "string" ? o.brandText.replace(/\s+/g, " ").trim().slice(0, 40) : "",
+    music: enhance.music && musicId ? { mediaId: musicId, volume: Number.isFinite(vol) ? Math.min(0.6, Math.max(0.05, Math.round(vol * 100) / 100)) : 0.18 } : null,
   };
 }
 
@@ -174,7 +218,10 @@ export const shortSourceLine = (sec: number) =>
   `That video is ${Math.max(1, Math.floor(sec))} seconds long, under the ${SHORT_MIN_SEC} seconds a clip here needs: it is already a short. Post it as it is.`;
 
 /** Why a source cannot be clipped, or null. The same words the upload step shows before any work starts. */
-export function sourceProblem(m: { duration?: number | null; sizeBytes?: number | bigint | null; size?: number | null; mimeType?: string | null; status?: string | null }): string | null {
+/** R1590: a split or manual video only needs room for two of the shortest parts. */
+export const SPLIT_SOURCE_MIN_SEC = 10;
+
+export function sourceProblem(m: { duration?: number | null; sizeBytes?: number | bigint | null; size?: number | null; mimeType?: string | null; status?: string | null }, mode: "ai" | "split" | "manual" = "ai"): string | null {
   if (m.mimeType && !m.mimeType.startsWith("video/")) return "The Clipper needs a video. Pick a video file.";
   // R1366: "processing" is a file that is fully stored while the server probe runs. The probe can also put a ready row back to
   // "processing" for a moment, right when the screen creates the job after an upload, so only uploading and failed are refused.
@@ -183,13 +230,13 @@ export function sourceProblem(m: { duration?: number | null; sizeBytes?: number 
   if (bytes > MAX_SOURCE_BYTES) return `That file is over ${MAX_SOURCE_BYTES / 1024 ** 3} GB. The Clipper takes up to ${MAX_SOURCE_BYTES / 1024 ** 3} GB for now.`;
   const d = m.duration;
   if (typeof d === "number" && d > MAX_SOURCE_SEC) return `That video is over ${MAX_SOURCE_SEC / 3600} hours. The Clipper takes up to ${MAX_SOURCE_SEC / 3600} hours for now.`;
-  if (typeof d === "number" && d > 0 && d < MIN_SOURCE_SEC) return shortSourceLine(d);
+  if (typeof d === "number" && d > 0 && d < (mode === "ai" ? MIN_SOURCE_SEC : SPLIT_SOURCE_MIN_SEC)) return mode === "ai" ? shortSourceLine(d) : `That video is ${Math.max(1, Math.floor(d))} seconds long, too short to split into parts.`;
   return null;
 }
 
 /* ------------------------------------------------------------------ state machine */
 
-export type JobEvent = "start" | "transcribed" | "detected" | "render" | "rendered" | "reviewed" | "fail" | "cancel" | "retry";
+export type JobEvent = "start" | "transcribed" | "detected" | "parted" | "render" | "rendered" | "reviewed" | "fail" | "cancel" | "retry";
 
 /** The job's next (status, stage) for an event, or null when the event is not allowed from where the job is. */
 export function nextState(cur: { status: string; stage: string }, event: JobEvent): { status: JobStatus; stage: Stage } | null {
@@ -206,6 +253,9 @@ export function nextState(cur: { status: string; stage: string }, event: JobEven
       return status === "running" && stage === "transcribe" ? { status: "running", stage: "detect" } : null;
     case "detected":
       return status === "running" && stage === "detect" ? { status: "ready", stage: "review" } : null;
+    case "parted":
+      // R1590: a split or hand-set job made its parts itself: straight from listening (or from no listening at all) to review.
+      return status === "running" && (stage === "transcribe" || stage === "detect") ? { status: "ready", stage: "review" } : null;
     case "render":
       // R1361: detection done and a server renderer is here: the top moments render before review.
       return status === "running" && stage === "detect" ? { status: "running", stage: "render" } : null;
