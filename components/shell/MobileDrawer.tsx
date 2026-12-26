@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Activity, ArrowUpRight, AtSign, Bot, Clapperboard, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Radio, Search, Settings, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUpRight, AtSign, Bot, Clapperboard, ClipboardCheck, LayoutGrid, Link2, LogOut, Menu, MessageSquareReply, Radio, Scissors, Search, Settings, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { HoverLink } from "./HoverLink";
@@ -20,11 +20,13 @@ import { TAB_PAGES, hidesTabBar } from "@/lib/client/tab-bar";
  * R1400: Intelligence and Profile Review are listed too (the sidebar has them; on phones they were only reachable
  * through links on Home and Create). The app's menu (DrawerItems.workspace) lists the same rows in the same order.
  * R1464: Auto-replies once they are open (their own section now, as in the sidebar), and Link in bio for owners.
+ * R1587: the Shorts Clipper, first, as it sits right after Create in the sidebar (phones and the installed app had no way to it).
  */
 export function drawerItems(teammate: boolean, tabsHidden = false, gates: NavGates = { autoReplies: false }): NavItem[] {
   const tabs = tabsHidden ? TAB_PAGES.map((h) => MAIN.find((m) => m.href === h)!).filter(Boolean) : [];
   return [
     ...tabs,
+    { href: "/clipper", label: "Clipper", icon: Scissors },
     { href: "/content", label: "Content", icon: LayoutGrid },
     // R1562: the Editor while its switch is on.
     ...(gates.editor ? [{ href: "/editor", label: "Editor", icon: Clapperboard }] : []),

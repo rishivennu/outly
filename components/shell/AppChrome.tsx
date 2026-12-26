@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
 import { PresenceBoundary } from "@/components/shared/PresenceBoundary";
-import { AtSign, BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, Clapperboard, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, Monitor, Moon, Plus, Radio, Settings, Sun, X } from "lucide-react";
+import { AtSign, BarChart3, Bell, Bot, CalendarDays, ChevronLeft, ChevronRight, Clapperboard, ClipboardCheck, Handshake, Home, Inbox, LayoutGrid, LifeBuoy, Link2, MessageSquareReply, Monitor, Moon, Plus, Radio, Scissors, Settings, Sun, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { APP_SELLS_PLANS, appTitle } from "@/lib/app-mode";
 import { APP_MORE_EVENT, haptic, markBack, useAppMode } from "@/lib/client/app-mode";
@@ -272,6 +272,8 @@ export function AppMoreSheet() {
   const owner = !user.workspace;
   const groups = [
     [
+      // R1587: the Shorts Clipper, first, as in the phone menu.
+      { href: "/clipper", label: "Clipper", icon: Scissors, tint: "#ff453a" },
       { href: "/content", label: "Content", icon: LayoutGrid, tint: "#5e5ce6" },
       // R1562: the Editor while its switch is on.
       ...(features.editor ? [{ href: "/editor", label: "Editor", icon: Clapperboard, tint: "#ffd60a" }] : []),

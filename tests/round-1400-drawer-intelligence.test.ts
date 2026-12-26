@@ -10,7 +10,8 @@ describe("R1400 phone menu lists Intelligence", () => {
     const { drawerItems } = await import("../components/shell/MobileDrawer");
     for (const teammate of [false, true]) {
       const hrefs = drawerItems(teammate).map((i) => i.href);
-      expect(hrefs.slice(0, 4)).toEqual(["/content", "/intelligence", "/profile-review", "/approvals"]);
+      // R1587: the Clipper comes first now; the R1400 order follows it.
+      expect(hrefs.slice(0, 5)).toEqual(["/clipper", "/content", "/intelligence", "/profile-review", "/approvals"]);
     }
     const labels = drawerItems(false).map((i) => i.label);
     expect(labels).toContain("Intelligence");
