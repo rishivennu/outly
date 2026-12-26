@@ -21,12 +21,13 @@ import { hasSecretDetails, NO_ACCOUNT } from "./policy-core";
 import { accountNames, resolveAccounts, type Who } from "./posts";
 import { conversationScope, getAgentSettings, ownerTimezone, saveAgentSettings, savePreferences } from "./settings";
 import { mayAutoRun } from "./settings-core";
-import { CAPTION_ACTIONS, OPEN_STATUSES, PREVIEW_STATUSES, TASK_STATUS_LABEL, decide, doneText, isPreviewStatus, isTaskStatus, isWrite, materiallyChanged, missingOf, previewText, readEntities, riskOf, scopeLabel, type Decision, type TaskCtx, type TaskStatus } from "./task-core";
+import { CAPTION_ACTIONS, OPEN_STATUSES, PREVIEW_STATUSES, TASK_STATUS_LABEL, decide, doneText, isPreviewStatus, isTaskStatus, isWrite, materiallyChanged, missingOf, planChange, previewText, readEntities, riskOf, scopeLabel, spreadText, verifyText, type Decision, type TaskCtx, type TaskStatus } from "./task-core";
 import { editorTools } from "./tools/editor";
-import { opsToolFor, runOpsTool } from "./tools/posts";
+import { runOpsTool } from "./tools/posts";
+import { taskToolFor } from "./tools/schedule";
 import type { AgentPermissions, AgentPrefs } from "./types";
 import { meterTask } from "./usage";
-import type { ChangeLine, MessageData, PostLine, TaskView } from "./views";
+import type { ChangeLine, MessageData, PostLine, ScheduleVerify, TaskView } from "./views";
 
 /**
  * R1565 Outlly Agent 2.0: a chat turn about EXISTING posts. A task lives across messages: what is known about it
@@ -52,7 +53,7 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
 };
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 const FINISHED_OP = ["completed", "partial", "failed", "cancelled"];
-const UNDOABLE = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions"]);
+const UNDOABLE = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "redistribute"]);
 /** `onCard`: the note is the outcome of a yes given on the card, which no chat message carries (R1569). */
 type Stored = { list?: { lines: PostLine[]; total: number; title?: string }; note?: string; onCard?: boolean };
 
@@ -123,7 +124,8 @@ async function loadCtx(user: SessionUser, conversationId: string | null): Promis
     db.agentTask.findFirst({ where: { ownerId, conversationId, ...reach, status: { in: [...OPEN_STATUSES] } }, orderBy: { updatedAt: "desc" } }),
     // The latest change that was approved: previews that were never approved are not something to undo or continue.
     db.agentOperation.findFirst({ where: { ownerId, conversationId, ...reach, approvedAt: { not: null }, status: { notIn: ["preview", "superseded", "preparing"] } }, orderBy: { approvedAt: "desc" } }),
-    db.agentTask.findFirst({ where: { ownerId, conversationId, ...reach, intent: "list", status: "completed" }, orderBy: { updatedAt: "desc" }, select: { entities: true } }),
+    // R1588: a calendar check is a list too: "spread them out" right after it means the posts it looked at.
+    db.agentTask.findFirst({ where: { ownerId, conversationId, ...reach, intent: { in: ["list", "check_schedule"] }, status: "completed" }, orderBy: { updatedAt: "desc" }, select: { entities: true } }),
   ]);
   const picked = own ?? newest;
   const [openOff, lastOff] = await Promise.all([offLimits(user, picked?.operationId ?? null), offLimits(user, latestOp?.id ?? null)]);
@@ -190,9 +192,15 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
   const ask = missingOf(e);
   if (ask) return { status: "awaiting_clarification", text: ask.question, data: { question: ask.question, replies: ask.chips, operationId: null, result: null, clarified: true } };
   const ctx = { taskId: task.id, conversationId: task.conversationId };
+  if (e.action === "check_schedule") {
+    // R1588: a question about the calendar is answered from the calendar itself. Read-only: no approval, no preview.
+    const tool = taskToolFor(e)!;
+    const out = await runOpsTool<{ say: string; lines: PostLine[]; total: number; conflictIds: string[]; conflictDays: number }>(tool, who, e, ctx);
+    return { status: "completed", text: out.say, data: { result: { list: { lines: out.lines, total: out.total, title: "Your calendar" }, ...(out.total ? {} : { note: out.say }) }, plan: [tool.name] } };
+  }
   if (e.action === "list") {
     const scoped: Entities = e;
-    const tool = opsToolFor(scoped);
+    const tool = taskToolFor(scoped);
     if (!tool) return { status: "unsupported", text: "The agent can't do that yet.", data: { result: { note: "The agent can't do that yet." } } };
     const out = await runOpsTool<{ lines: PostLine[]; total: number; truncated: boolean; notAllowed: number; unknownAccounts: string[] }>(tool, who, scoped, ctx);
     const label = scopeLabel({ ...scoped, action: "list" });
@@ -201,15 +209,16 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     return { status: "completed", text: text + tail, data: { result: { list: { lines: out.lines, total: out.total }, ...(out.total ? {} : { note: text }) }, plan: [tool.name] } };
   }
   if (isWrite(e.action)) {
-    const tool = opsToolFor(e);
+    const tool = taskToolFor(e);
     if (!tool) return { status: "unsupported", text: "The agent can't make that change yet.", data: { result: { note: "The agent can't make that change yet." } } };
     const p = await runOpsTool<PreviewResult>(tool, who, e, ctx);
     // The tool needs one more answer (which platform the draft is for): a question, never a guess.
     if (p.ask) return { status: "awaiting_clarification", text: p.ask.question, data: { question: p.ask.question, replies: p.ask.chips, operationId: null, result: null, clarified: true } };
     const what = whatOf(e);
     // R1574: posts held back by access, or waiting for a decision about a time that has passed, are said as such.
-    const held = { blocked: p.blocked ?? 0, needsInput: p.needsInput ?? 0, moves: e.action === "reschedule" || e.action === "unschedule" };
-    const text = (p.say ?? previewText(what, scopeLabel(e), p.posts, p.toChange, held)) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts);
+    const held = { blocked: p.blocked ?? 0, needsInput: p.needsInput ?? 0, moves: e.action === "reschedule" || e.action === "unschedule" || e.action === "redistribute" };
+    const spread = e.action === "redistribute" && p.schedule ? p.schedule : null;
+    const text = (p.say ?? (spread ? spreadText(spread) : previewText(what, scopeLabel(e), p.posts, p.toChange, held))) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts);
     if (p.operationId && !p.toChange && (held.blocked || held.needsInput)) {
       // Nothing to approve yet, but it isn't finished: the preview stays, so Review permissions or a decision on the
       // card resumes this very request (spec section 28), and it never reads as "nothing needed changing".
@@ -227,12 +236,15 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     // R1574: never on its own while some posts are held back: the creator sees them on the card first.
     if (e.action && !held.blocked && !held.needsInput && mayAutoRun(who.settings, { action: e.action, risk: riskOf(e.action, p.toChange), posts: p.toChange, reapprove: p.reapprove }) && (await agentGate(who.ownerId, who.settings)).ok) {
       const opId = p.operationId;
-      const ran = await (async () => {
+      const STALE = Symbol("stale");
+      const ran = await (async (): Promise<string | null | typeof STALE> => {
         try {
           // The task points at its operation before the yes, so the operation can carry the task's status from here on.
           await db.agentTask.updateMany({ where: { id: task.id, ownerId: who.ownerId }, data: { operationId: opId } });
           await approveOperation(who, opId);
         } catch (err) {
+          // R1588: the calendar moved between the plan and its run: the plan is gone, so no card offers it.
+          if (err instanceof HttpError && err.code === "STALE_PREVIEW") return STALE;
           // No monthly task left, or the preview moved on: the change waits for a yes like any other.
           if (err instanceof HttpError && err.status < 500) return null;
           throw err;
@@ -241,9 +253,12 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
         await agentEvent(who.ownerId, { actorId: who.actorId, actor: "agent", type: "operation.auto_approved", summary: `Ran without asking (autonomy: reversible edits): ${e.action}, ${p.toChange} posts.`, data: { operationId: opId, taskId: task.id, kind: e.action } });
         return progressText(who.ownerId, await runOperation(who.ownerId, opId, { budgetMs }));
       })();
+      if (ran === STALE) return { status: "needs_attention", text: "Your calendar changed while I was making this plan, so I didn't apply it. Ask again and I'll plan from the calendar as it is now.", data: { operationId: null, result: null, plan: [tool.name, "auto_approve"] } };
       if (ran !== null) {
         const now = await db.agentTask.findFirst({ where: { id: task.id, ownerId: who.ownerId }, select: { status: true } });
-        const lead = `I found ${p.posts} ${p.posts === 1 ? "post" : "posts"} (${scopeLabel(e)}). Your agent settings let me make small reversible edits without asking, so I went ahead.`;
+        const lead = spread
+          ? `${spreadText(spread, { auto: true })} Your agent settings let me make reversible schedule changes without asking, so I went ahead.`
+          : `I found ${p.posts} ${p.posts === 1 ? "post" : "posts"} (${scopeLabel(e)}). Your agent settings let me make small reversible edits without asking, so I went ahead.`;
         return { status: now && isTaskStatus(now.status) ? now.status : "executing", auto: true, text: `${lead} ${ran}${more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts)}`, data: { operationId: opId, result: null, plan: [tool.name, "auto_approve", "apply", "verify"] } };
       }
     }
@@ -284,7 +299,10 @@ async function progressText(ownerId: string, op: AgentOperation | null): Promise
   if (!op) return "That change isn't there any more.";
   if (FINISHED_OP.includes(op.status)) {
     const t = await postCounts(op.id);
-    return doneText(op.summary, { ...countsOf(op), blocked: t.blocked, needsInput: t.needsInput }, op.status === "cancelled") + (op.status !== "cancelled" && UNDOABLE.has(op.kind) && op.changed ? " You can undo this." : "");
+    const said = doneText(op.summary, { ...countsOf(op), blocked: t.blocked, needsInput: t.needsInput }, op.status === "cancelled") + (op.status !== "cancelled" && UNDOABLE.has(op.kind) && op.changed ? " You can undo this." : "");
+    // R1588: a spread reports what the calendar shows afterwards, not only what the updates answered.
+    const spread = op.kind === "redistribute" ? parse<{ verify?: ScheduleVerify; schedule?: { frequency?: string } }>(op.scope, {}) : null;
+    return spread?.verify ? `${said} ${verifyText(spread.verify, spread.schedule?.frequency ?? "")}` : said;
   }
   const task = op.taskId ? await db.agentTask.findFirst({ where: { id: op.taskId, ownerId }, select: { status: true, error: true } }) : null;
   if (task?.status === "paused") return `Paused: ${task.error ?? "the agent is stopped."} Say continue when it is back on.`;
@@ -475,7 +493,8 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
       // A new request replaces a task that was still waiting for an answer or a yes; one that is running carries on.
       // R1569: and everything of this person's still waiting behind it (a lookup question can sit in front of an older
       // preview), so one change is on the table and a later yes can only mean the newest.
-      await makeRoom(who.ownerId, open, false, who.actorId);
+      // R1588: a read-only look at the calendar leaves a plan in progress where it is ("yes" still applies it).
+      if (d.entities.action !== "check_schedule") await makeRoom(who.ownerId, open, false, who.actorId);
       const task = await db.agentTask.create({ data: { ownerId: who.ownerId, actorId: who.actorId, conversationId: await conversation(), objective: clip(text, 2000), intent: d.entities.action ?? "", status: "understanding", entities: JSON.stringify(d.entities), source, aiCalls } });
       await agentEvent(who.ownerId, { actorId: who.actorId, actor: "creator", type: "task.started", summary: `Task started: ${d.entities.action ?? "unknown"}.`, data: { taskId: task.id, action: d.entities.action, source } });
       const step = await proceed(who, task, d.entities, budgetMs).catch(async (e) => {
@@ -498,14 +517,26 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
       await dropPreview(who, open.operationId);
       const step = await proceed(who, open, d.entities, budgetMs);
       await save(who.ownerId, open.id, d.entities, step, { turns: true });
-      return { taskId: open.id, text: step.text };
+      // R1588: "make it 8 AM instead" says what moved in the plan before the plan itself.
+      const changed = before.action === "redistribute" && d.entities.action === "redistribute" ? planChange(before, d.entities) : "";
+      return { taskId: open.id, text: changed ? `${changed} ${step.text}` : step.text };
     }
     case "approve": {
       if (!open?.operationId) return { taskId: open?.id ?? null, text: "There is nothing waiting for your approval." };
       const opId = open.operationId;
       const said = await spoken(async () => {
         await assertMayRun(user, opId);
-        await approveOperation(who, opId);
+        try {
+          await approveOperation(who, opId);
+        } catch (err) {
+          // R1588: the calendar changed under a spread plan: a fresh plan from the calendar as it is now, never the old one.
+          const stale = err instanceof HttpError && err.code === "STALE_PREVIEW" && open.intent === "redistribute";
+          if (!stale) throw err;
+          const e = readEntities(parse(open.entities, {}));
+          const step = await proceed(who, open, e, budgetMs);
+          await save(who.ownerId, open.id, e, step, { turns: true });
+          return `Your calendar changed since that plan, so I made a fresh one. ${step.text}`;
+        }
         return progressText(who.ownerId, await runOperation(who.ownerId, opId, { budgetMs }));
       });
       return { taskId: open.id, text: said };
@@ -668,7 +699,17 @@ export async function approveTask(user: SessionUser, id: string, opts: { confirm
     return cardOutcome(user.id, id, await approveInsightTask(who, t));
   }
   await assertMayRun(user, opOf(t));
-  await approveOperation(who, opOf(t), { confirmed: opts.confirmed });
+  try {
+    await approveOperation(who, opOf(t), { confirmed: opts.confirmed });
+  } catch (err) {
+    // R1588: the calendar changed under a spread plan since it was shown. The card gets a fresh plan to look at (and
+    // approve) instead of an error, and says why.
+    if (!(err instanceof HttpError && err.code === "STALE_PREVIEW" && t.intent === "redistribute")) throw err;
+    const e = readEntities(parse(t.entities, {}));
+    const step = await proceed(who, t, e, opts.budgetMs ?? 4_000);
+    await save(user.id, id, e, { ...step, data: { ...step.data, error: "Your calendar changed since this plan was made, so here is a fresh one. Check it and approve again." } });
+    return view(user.id, id);
+  }
   await runOperation(user.id, opOf(t), { budgetMs: opts.budgetMs ?? 4_000 }).catch((e) => console.error("[agent task] run", e instanceof Error ? e.message : e));
   return view(user.id, id);
 }

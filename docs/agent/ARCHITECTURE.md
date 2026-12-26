@@ -119,6 +119,39 @@ A plan never carries a post, comment or message id: `validatePlan` drops `postId
 steps, the per-item reply tools are not offered to the planner, and a plain "reply to the comments on my last post"
 is planned from keywords as the one `reply_to_comments` step (R1451).
 
+## Scheduling assistant (R1588)
+
+"Check my calendar and spread all scheduled reels across one reel per day at 10 PM" runs like this:
+
+1. **Intent** (`intent-core.ts` with `schedule-core.ts` readers, typo tolerant): `redistribute` (new DATES under a
+   rhythm) is told apart from `reschedule` (one day or time for everything) and from `check_schedule` (a read-only
+   question: "do I have two posts today?", "is my calendar overcrowded?"). Rhythms: N per day, one every N days,
+   N per week, weekdays or weekends only, "only the conflicting ones", "keep their times".
+2. **Context** (`task-core.ts`): an open spread is patched by follow-ups ("At 10 PM", "make it 8 AM instead",
+   "weekdays only", "include weekends") through `mergeFrequency`; the task, its posts and scope are never restarted.
+3. **Data** (`posts.ts` `findPosts`): every matching post, page by page, from now on when no range is named, inside
+   the workspace, the member's scope and the agent's account permissions.
+4. **Plan** (`bulk.ts` `redistributeRows` -> `schedule-core.ts` `planRedistribution` + `validatePlan`): original order
+   kept; today first when the time is still ahead and the day has room, else the next eligible day; published,
+   publishing and other scheduled posts on the same accounts use up their days; the period extends as needed (two
+   years at most, then "no free day"). Time: the one asked, else the saved posting time, else each post keeps its
+   own; the card says which. Each move passes `assertPostSchedulable`, the Calendar's own check. The rhythm is
+   held on EVERY destination of a moved post (a destination not pinned to an account counts on its platform). A
+   post that can't move (still clashing, refused by the Calendar's checks, no free day) stays put and its slot is
+   booked, then the plan is made again around it. A post going to an account that needs reconnecting keeps its
+   date and is listed as blocked.
+5. **Approval**: one operation, one card (`SchedulePlan.tsx`): counts, crowded days, posts moving, new range,
+   rhythm, time and timezone, accounts, blocked posts, and an expandable before and after list with thumbnails.
+   Actions: Apply schedule, Change time, Change frequency, Review changes, Cancel. Autopilot applies it as
+   `auto_reversible`.
+6. **Apply**: a plan whose posts moved since (a hand edit, a day gone by) is marked superseded and re-planned, never
+   applied (`STALE_PREVIEW`). Each row is guarded by the post's revision; approving twice is one yes; publishing jobs
+   are re-queued per post.
+7. **Verify** (`verifySpread`): the calendar is read again; the result names moved, already right, blocked by
+   permissions, failed and still over the rhythm. A run with clashes left or a lost post is never "Completed", and
+   "No changes required" is never said while posts are blocked or still break the rhythm. Undo restores the old
+   dates.
+
 ## Data
 
 Nine tables, all owned by a workspace owner and deleted with the account. See [MIGRATION.md](MIGRATION.md).

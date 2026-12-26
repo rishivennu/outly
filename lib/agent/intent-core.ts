@@ -10,6 +10,7 @@ import { z } from "zod";
 import { PLATFORMS, type Platform } from "../domain";
 import { parseTime, resolveDay, resolveRange, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
 import { parseTags } from "./caption-edit-core";
+import { anyDayAsk, keepTimeAsk, normalizeAsk, onlyConflictsAsk, parseFrequency, scheduleQuestion, wantsRedistribute, type Frequency } from "./schedule-core";
 
 export const ACTIONS = [
   "list",
@@ -27,6 +28,10 @@ export const ACTIONS = [
   "generate_captions",
   /** R1568: the best-performing post, prepared as a draft for a platform it has not gone to. */
   "repurpose_best",
+  /** R1588: spread scheduled content over days under a rhythm ("one reel per day at 10 PM"): new DATES, worked out by schedule-core. */
+  "redistribute",
+  /** R1588: a read-only question about the calendar ("do I have two posts today?"): answered from the posts, no approval. */
+  "check_schedule",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 export const CONTROLS = ["approve", "reject", "cancel", "continue", "retry", "undo", "show_changes"] as const;
@@ -61,6 +66,12 @@ export type Entities = {
   toTime: TimeOfDay | null;
   /** R1568: only posts of this format ("my best-performing video"). */
   format: "video" | null;
+  /** R1588: the posting rhythm for redistribute ("two per day", "weekdays only"); null = one per day. */
+  frequency: Frequency | null;
+  /** R1588: move only the posts that break the rhythm; the rest stay where they are. */
+  onlyConflicts: boolean;
+  /** R1588: each post keeps its own time of day on its new date. */
+  keepTime: boolean;
 };
 
 export const EMPTY: Entities = {
@@ -83,6 +94,9 @@ export const EMPTY: Entities = {
   toDay: null,
   toTime: null,
   format: null,
+  frequency: null,
+  onlyConflicts: false,
+  keepTime: false,
 };
 
 /**
@@ -310,6 +324,46 @@ function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[
 /** R1574: words that keep each post on its own date, or say every week on purpose. */
 export const KEEP_DATES = /\b(?:all (?:the )?weeks|every week|each week|across (?:all |the |every )?(?:weeks|dates|days)|(?:their|the|its|each post'?s|on their) (?:existing|original|current|same|own|scheduled|planned)(?: scheduled| publishing| posting)? (?:dates?|days?)|(?:existing|original|same) (?:scheduled |publishing )?(?:dates?|days?)|keep(?:ing)? (?:their|the|its|all) (?:dates?|days?)|whatever (?:dates?|days?) they(?: are|'re) on)\b/;
 
+/** R1588: "reels", "shorts", "videos" name a FORMAT here; a platform counts only when it is typed ("Instagram reels"). */
+function videoScope(rest: string, out: Partial<Entities>): void {
+  if (!/\b(?:reels?|shorts?|videos?|clips?|tiktoks?)\b/i.test(rest)) return;
+  out.format = "video";
+  const named = platformsIn(rest.replace(/\b(?:reels?|shorts)\b/gi, " "));
+  if (named.length) out.platforms = named;
+  else delete out.platforms;
+}
+
+/** "starting Monday", "from tomorrow": where the spread begins. It is never a filter on which posts. */
+const START_AT = /\b(?:starting(?:\s+(?:from|on))?|start(?:ing)?\s+(?:from|on)|beginning(?:\s+(?:on|from))?|from)\s+((?:next\s+)?(?:today|tomorrow|tonight|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?)(?:\s+\d{1,2}(?:st|nd|rd|th)?)?|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?(?:\s+(?:of\s+)?[a-z]{3,9})?|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?)\b/i;
+
+/** R1588: a redistribute request as entities. The rhythm, time and start day are words read by rules; dates come later. */
+function spreadEntities(rest: string, o: DateOpts, scopeOf: (r: string, opts: DateOpts, rangeText?: string) => Partial<Entities>): Partial<Entities> {
+  let text = rest;
+  let toDay: Entities["toDay"] = null;
+  const start = text.match(START_AT);
+  if (start) {
+    const d = resolveDay(start[1]!, o);
+    if (d) {
+      toDay = { ...d.day, name: d.name };
+      text = text.replace(start[0], " ");
+    }
+  }
+  const sc = scopeOf(text, o);
+  const out: Partial<Entities> = { ...sc, statuses: ["scheduled"] };
+  delete out.limit;
+  videoScope(text, out);
+  const freq = parseFrequency(text);
+  if (freq) out.frequency = freq;
+  const t = parseTime(text.toLowerCase());
+  if (t) out.toTime = t;
+  if (toDay) out.toDay = toDay;
+  if (keepTimeAsk(text)) out.keepTime = true;
+  if (onlyConflictsAsk(text)) out.onlyConflicts = true;
+  // No dates named: every upcoming scheduled post in scope.
+  if (!out.range) out.allDates = true;
+  return out;
+}
+
 /**
  * Reads one message with rules only. "none" means the rules don't recognise it as work on existing posts or as a
  * follow-up: the caller may ask the model (IntentModel), and otherwise hands it to the content planner.
@@ -340,6 +394,8 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   if (/^(?:please )?(?:continue|resume|go on|carry on|keep going|pick up where you left off)(?: (?:the|that|with the|with that))?(?: (?:previous|last|earlier))?(?: (?:task|operation|job|one))?$/.test(bare)) return { kind: "control", control: "continue", patch: {} };
   if (/^(?:please )?(?:try again|retry|try that again|try it again|again|retry that|retry it|retry (?:the )?failed(?: ones)?)$/.test(bare)) return { kind: "control", control: "retry", patch: {} };
   if (/^(?:yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|approve|approved|confirm|confirmed|looks good|proceed|go for it|yes please|yes,? (?:go ahead|do it|approve))$/.test(bare)) return { kind: "control", control: "approve", patch: {} };
+  // R1588: the card's button words, typed ("apply schedule", "apply the plan", "yes apply it").
+  if (/^(?:(?:yes|ok|okay|sure),? )?(?:please )?(?:apply|apply it|apply them|apply that|apply (?:the |this |my |that )?(?:new )?(?:schedule|plan|changes?|spread)|apply and (?:publish|schedule))(?: please| now)?$/.test(bare)) return { kind: "control", control: "approve", patch: {} };
   if (/^(?:no|nope|nah|no thanks|no thank you|don'?t|do not|reject|not now)$/.test(bare)) return { kind: "control", control: "reject", patch: {} };
 
   const negated = /^(?:no|nope|nah|not that|not those|not those posts|wrong|actually|i meant|i mean|sorry)\b[,.:;!]?\s*/.test(s);
@@ -365,6 +421,31 @@ export function parseTurn(text: string, o: DateOpts): Turn {
         },
         refs: {},
       };
+    }
+  }
+
+  /* ---- R1588: spreading content over days, and questions about the calendar. Before "new content": "schedule my reels one per day" moves posts that exist. ---- */
+  const making = CREATE.test(s) && /\b(?:create|write|draft|compose|generate|prepare|make|upload|film|record)\b/.test(s) && !/\b(?:scheduled|existing|upcoming|already|calendar|queued|planned)\b/.test(s);
+  if (!making) {
+    if (wantsRedistribute(rest)) return { kind: "request", action: "redistribute", entities: spreadEntities(rest, o, scopeOf), refs };
+    const cal = scheduleQuestion(rest);
+    if (cal) {
+      const sc = scopeOf(rest, o);
+      const ents: Partial<Entities> = { ...sc, statuses: ["scheduled"], ...(cal.limit ? { frequency: cal.limit } : {}) };
+      // "Do I have two posts today?": two is what is asked about, not how many to read.
+      delete ents.limit;
+      videoScope(rest, ents);
+      if (!ents.range) ents.allDates = true;
+      return { kind: "request", action: "check_schedule", entities: ents, refs: {} };
+    }
+    // "Include weekends": no rhythm of its own, but it lifts the day rule of the plan in play (task-core merges it).
+    const freq = parseFrequency(rest) ?? (anyDayAsk(rest) ? { perDay: null, everyDays: null, perWeek: null, days: null } : null);
+    const n = normalizeAsk(rest);
+    // "Two per day instead", "every other day", "weekdays only": a new rhythm for the plan in play, never a new task.
+    if (freq && rest.split(" ").length <= 12 && !/^(?:how|why|what|who|when|where|is|are|can|could|do|does|did|should|will|would)\b/.test(n)) {
+      const t = parseTime(rs);
+      const named = platformsIn(rest.replace(/\b(?:reels?|shorts)\b/gi, " "));
+      return { kind: "patch", patch: { frequency: freq, ...(t ? { toTime: t } : {}), ...(named.length ? { platforms: named } : {}), ...(keepTimeAsk(rest) ? { keepTime: true } : {}) }, refs: { ...refs, previousPosts: true }, negated };
     }
   }
 
@@ -497,12 +578,15 @@ export const IntentModel = z.object({
   remainingPosts: z.boolean().nullish().transform((v) => !!v),
   batch: words(60),
   search: words(100),
+  /** R1588: how often, in the creator's words ("one per day", "every other day", "weekdays only"). */
+  rhythmWords: words(80),
+  onlyConflicts: z.boolean().nullish().transform((v) => !!v),
 });
 export type IntentModelOut = z.output<typeof IntentModel>;
 
 export const INTENT_SYSTEM = `You read ONE message a creator typed to the Outlly agent and say what it asks for, as JSON only.
 Outlly keeps posts (drafts, scheduled, published, failed) with captions, hashtags, titles and scheduled times.
-Return: {"kind":"request"|"control"|"followup"|"other","action":...,"control":...,"text":...,"find":...,"hashtags":[...],"title":...,"statuses":[...],"platforms":[...],"dateWords":...,"allDates":bool,"moveToDayWords":...,"moveToTimeWords":...,"limit":n,"missingCaption":bool,"sameTextAsBefore":bool,"remainingPosts":bool,"batch":...,"search":...}
+Return: {"kind":"request"|"control"|"followup"|"other","action":...,"control":...,"text":...,"find":...,"hashtags":[...],"title":...,"statuses":[...],"platforms":[...],"dateWords":...,"allDates":bool,"moveToDayWords":...,"moveToTimeWords":...,"limit":n,"missingCaption":bool,"sameTextAsBefore":bool,"remainingPosts":bool,"batch":...,"search":...,"rhythmWords":...,"onlyConflicts":bool}
 kind "request": work on EXISTING posts. action is one of: ${ACTIONS.join(", ")}.
 kind "control": the message only steers the task in progress. control is one of: ${CONTROLS.join(", ")}.
 kind "followup": a short answer that narrows or corrects the task in progress (a date, a platform, a count, a time, the text).
@@ -512,6 +596,8 @@ Rules:
 - text is the exact text to add or remove, or the replacement; find is the text being replaced. Copy them character for character.
 - dateWords are the creator's own date words for WHICH posts ("this week", "tomorrow"). Never write a date or a time yourself.
 - moveToDayWords and moveToTimeWords are where posts should move to ("Saturday", "8 PM").
+- redistribute spreads posts over DIFFERENT DAYS under a rhythm ("spread them out", "one reel per day", "fix the conflicts"); reschedule moves posts to ONE given day or time. rhythmWords are the creator's own words for how often; onlyConflicts is true when only the clashing posts should move.
+- check_schedule is a question about the calendar ("do I have two posts today?", "is my calendar overcrowded?"), never a change.
 - statuses: scheduled, draft, published, failed. platforms: ${PLATFORMS.join(", ")}.
 - Never include ids, post names you were not given, or anything not in the message. Leave a field null when the message does not say it.`;
 
@@ -543,6 +629,15 @@ export function turnFromModel(m: IntentModelOut, o: DateOpts): Turn {
     const t = parseTime(` at ${m.moveToTimeWords}`) ?? parseTime(m.moveToTimeWords);
     if (t) patch.toTime = t;
   }
+  if (m.rhythmWords) {
+    const f = parseFrequency(m.rhythmWords);
+    if (f) patch.frequency = f;
+  }
+  if (m.onlyConflicts) patch.onlyConflicts = true;
+  if ((m.action === "redistribute" || m.action === "check_schedule") && m.kind === "request") {
+    patch.statuses = ["scheduled"];
+    if (!patch.range) patch.allDates = true;
+  }
   const refs: Refs = { ...(m.sameTextAsBefore ? { sameText: true } : {}), ...(m.remainingPosts ? { remaining: true } : {}) };
   if (m.kind === "control" && m.control) return { kind: "control", control: m.control, patch };
   if (m.kind === "request" && m.action) return { kind: "request", action: m.action, entities: patch, refs };
@@ -553,5 +648,6 @@ export function turnFromModel(m: IntentModelOut, o: DateOpts): Turn {
 /** Is this worth asking the model about? Only messages that talk about existing posts, or any message while a task is open. */
 export function looksOperational(text: string): boolean {
   const s = text.toLowerCase();
+  if (/\b(?:spread|distribut\w*|redistribut\w*|stagger\w*|overlap\w*|conflict\w*|clash\w*|calendar|per day|a day|per week|a week)\b/.test(s)) return true;
   return new RegExp(`\\b${POSTS}\\b`).test(s) && /\b(?:scheduled|upcoming|drafts?|failed|published|existing|all|every|my|tomorrow|today|week|calendar|caption|hashtags?|title|move|reschedule|edit|update|change|remove|add)\b/.test(s);
 }

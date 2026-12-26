@@ -100,10 +100,10 @@ async function apply(c: Creator, name: string, input: unknown, want: { posts: nu
 }
 
 describe("R1565 tools: the registry", () => {
-  test("35 tools (R1568: 24 for posts, 10 that read numbers, media, comments, rules and clips; R1574: one that explains how posts perform), each with a whole contract, and no two with one name", () => {
+  test("43 tools (R1568: 24 for posts, 10 that read numbers, media, comments, rules and clips; R1574: one that explains how posts perform; R1588: 8 for the calendar), each with a whole contract, and no two with one name", () => {
     const all = registry.listOpsTools();
-    expect(all.length).toBe(35);
-    expect(new Set(all.map((t) => t.name)).size).toBe(35);
+    expect(all.length).toBe(43);
+    expect(new Set(all.map((t) => t.name)).size).toBe(43);
     for (const t of all) {
       expect(t.name).toMatch(/^[a-z][a-z_]+$/);
       expect(t.description.length, t.name).toBeGreaterThan(4);
@@ -112,8 +112,9 @@ describe("R1565 tools: the registry", () => {
       expect(t.plan).toBe("agent");
       expect(["read", "reversible", "high"]).toContain(t.risk);
       // A tool that can change a post always goes through a preview; one that changes a reply rule asks first; a
-      // tool that only reads never asks.
-      expect(t.confirmation, t.name).toBe(t.permission === "posts:write" ? "preview" : t.permission === "engagement:write" ? "ask" : "none");
+      // tool that only reads never asks. R1588: putting a schedule change back asks first (it undoes a change that
+      // was already approved, so there is no new preview to show).
+      expect(t.confirmation, t.name).toBe(t.name === "rollback_schedule_changes" ? "ask" : t.permission === "posts:write" ? "preview" : t.permission === "engagement:write" ? "ask" : "none");
       expect(t.risk === "read", t.name).toBe(t.permission.endsWith(":read"));
       expect(registry.getOpsTool(t.name)).toBe(t);
     }

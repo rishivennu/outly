@@ -235,6 +235,8 @@ export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery
   };
   // "The next five scheduled posts": from now on, soonest first.
   if (e.limit && !e.range && statuses.length === 1 && statuses[0] === "scheduled") q.from = who.now;
+  // R1588: spreading posts out, and questions about the calendar, are about what is still to come.
+  if (!e.range && (e.action === "redistribute" || e.action === "check_schedule")) q.from = who.now;
   let unknownAccounts: string[] = [];
   let accounts: { id: string; platform: string; name: string }[] = [];
   if (e.accountNames?.length) {

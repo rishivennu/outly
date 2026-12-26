@@ -16,6 +16,7 @@ import type { Platform } from "../domain";
 import { resolveRange, type DateOpts } from "./dates-core";
 import type { DiagnoseFocus } from "./diagnose-core";
 import { memoryTurn, platformsIn, quotedIn } from "./intent-core";
+import { scheduleQuestion, wantsRedistribute } from "./schedule-core";
 
 export const INSIGHT_ACTIONS = ["top_posts", "post_numbers", "best_times", "media", "comments", "auto_replies", "pause_auto_reply", "clipper_status", "clips", "diagnose"] as const;
 export type InsightAction = (typeof INSIGHT_ACTIONS)[number];
@@ -146,6 +147,8 @@ export function parseInsightTurn(text: string, o: DateOpts): InsightAsk | null {
   const s = raw.toLowerCase();
   // "What are my posting times" is about what the agent was asked to remember.
   if (memoryTurn(raw)) return null;
+  // R1588: "how many reels go out tomorrow?", "spread them out" are about the calendar (lib/agent/task.ts), not a lookup.
+  if (scheduleQuestion(raw) || wantsRedistribute(raw)) return null;
   const quoted = quotedIn(raw);
   // A post can be called "Best of 2026" or "5 tips": the words inside the quotes are its name, not the question.
   const outside = quoted.reduce((t, q) => t.replace(q.toLowerCase(), " "), s);

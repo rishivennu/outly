@@ -24,15 +24,17 @@ import { agentGate } from "./access";
 import { agentEvent } from "./audit";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { captionSources, writeCaptions } from "./captions";
-import { addDays, atLocal, civilAt, timeAt } from "./dates-core";
+import { addDays, atLocal, civilAt, civilKey, dayStart, timeAt, timeLabel } from "./dates-core";
 import type { Entities } from "./intent-core";
 import { rankPosts, scoreWords } from "./performance";
 import { BLOCKING, codeOf, isBlocking, OUTCOME_LABEL, outcomeOf, OUTCOME_TITLE, recoveryOf, type OutcomeCode, type Reason } from "./outcome-core";
-import { accountNames, blockedTargets, findPosts, queryOf, resolveAccounts, targetsInScope, type FoundPost, type FoundTarget, type Who } from "./posts";
-import { CAPTION_ACTIONS, moveLabel, opOf, readEntities, riskOf, scopeLabel } from "./task-core";
+import { accountNames, blockedTargets, findPosts, queryOf, resolveAccounts, targetsInScope, titleOf, type FoundPost, type FoundTarget, type Who } from "./posts";
+import { dayLabel, detectConflicts, effective, frequencyLabel, HORIZON_DAYS, planRedistribution, rangeLabel, validatePlan, violations, type Booking, type Frequency, type HM, type Plan, type PlanInput, type PlanMove } from "./schedule-core";
+import { CAPTION_ACTIONS, moveLabel, opOf, readEntities, riskOf, scopeLabel, spreadLabel } from "./task-core";
 import { actingUser } from "./tools/common";
 import { holdsAgentRun, releaseAgentRun, reserveAgentRun } from "./usage";
-import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount } from "./views";
+import { coverPreviewBase, isPublicPath, mediaPreviewBase, previewKey, previewPath } from "../media/preview-core";
+import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify } from "./views";
 
 /**
  * R1565 Outlly Agent 2.0: the ONE service behind every bulk change to existing posts (words, hashtags, titles,
@@ -62,7 +64,9 @@ const isTextField = (f: string): f is TextField => (TEXT_FIELDS as readonly stri
 const isCaptionKind = (k: string) => (CAPTION_ACTIONS as readonly string[]).includes(k);
 /** R1568: captions the agent wrote are saved and put back exactly like words the creator dictated. */
 const isWordKind = (k: string) => isCaptionKind(k) || k === "generate_captions";
-const UNDOABLE = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions"]);
+const UNDOABLE = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "redistribute"]);
+/** R1588: changes that move a post's time; they are applied, checked and undone the same way. */
+const isMoveKind = (k: string) => k === "reschedule" || k === "redistribute";
 
 const MSG = {
   goneOut: "This post has already gone out, so it was left as it is.",
@@ -83,7 +87,7 @@ const MSG = {
 
 /** R1574: the agent settings switch a kind of change needs, or null when none does. */
 const FLAG_OF = (action: string | null): "editCaptions" | "manageSchedules" | null =>
-  !action ? null : isWordKind(action) ? "editCaptions" : action === "reschedule" || action === "unschedule" ? "manageSchedules" : null;
+  !action ? null : isWordKind(action) ? "editCaptions" : isMoveKind(action) || action === "unschedule" ? "manageSchedules" : null;
 /** Where a block comes from, so Review permissions can say it and fix exactly that. */
 type Source = RestrictedAccount["source"];
 type Restricted = Map<string, { platform: string; source: Source }>;
@@ -111,6 +115,7 @@ export function whatOf(e: Entities): string {
   const op = opOf(e);
   if (op) return describeOp(op);
   if (e.action === "reschedule") return moveLabel(e);
+  if (e.action === "redistribute") return spreadLabel(e);
   if (e.action === "unschedule") return "Take off the schedule and keep as drafts";
   if (e.action === "retry_failed") return "Send the failed destinations again";
   if (e.action === "generate_captions") return "Write captions and hashtags";
@@ -121,6 +126,7 @@ export function whatOf(e: Entities): string {
 const UNCHANGED: Record<string, string[]> = {
   caption: ["The rest of each caption", "Scheduled times", "Destinations", "Media"],
   reschedule: ["Captions and hashtags", "Destinations", "Media"],
+  redistribute: ["Captions and hashtags", "Thumbnails and media", "Platform settings", "Destinations", "Nothing is published, copied or deleted"],
   unschedule: ["Captions and hashtags", "Destinations", "Media"],
   retry_failed: ["Captions and hashtags", "Destinations that already went out"],
   generate_captions: ["Captions, titles and hashtags that are already written", "Scheduled times", "Destinations", "Media"],
@@ -216,6 +222,285 @@ async function moveRows(who: Who, posts: FoundPost[], e: Entities, restricted: R
   return rows;
 }
 
+/* ---- R1588: spreading posts over days ---- */
+
+/** The time a spread uses: the one asked for, else the saved posting time, else each post keeps its own time of day. */
+export function spreadTime(who: Pick<Who, "settings">, e: Pick<Entities, "toTime" | "keepTime">): { time: HM | null; source: ScheduleSummary["timeSource"] } {
+  if (e.keepTime) return { time: null, source: "kept" };
+  if (e.toTime) return { time: { h: e.toTime.h, min: e.toTime.min }, source: "asked" };
+  const saved = who.settings.preferences?.times?.[0]?.match(/^(\d{2}):(\d{2})$/);
+  if (saved) return { time: { h: Number(saved[1]), min: Number(saved[2]) }, source: "saved" };
+  return { time: null, source: "kept" };
+}
+
+/** Stored with the operation: what the run is checked against afterwards. Never shown as is. */
+type SpreadJson = ScheduleSummary & { freq: Frequency; accountIds: string[]; format: string | null; from: string; to: string | null; items: string[] };
+
+const NO_SLOT = "There is no free day for this one under this rhythm in the next two years, so it stays where it is.";
+const STILL_CLASHES = "Moving this one would still break the rhythm, so it stays where it is.";
+/** A post due this soon is not moved: its publishing job may already be running. */
+const SOON_MS = 10 * 60_000;
+const SOON = "It goes out in the next few minutes, so it stays where it is.";
+const STALE_SPREAD = "Your calendar changed since this plan was made, so it wasn't applied. Ask again and I'll make a fresh plan from the calendar as it is now.";
+
+/**
+ * The key a rhythm is held on for one destination: its connected account, else (a destination not pinned to an
+ * account) its platform, so such a post still uses up its day and is never stacked with the rest.
+ */
+const rhythmKey = (t: { socialAccountId: string | null; platform: string }) => t.socialAccountId ?? `platform:${t.platform}`;
+const keysIn = (targets: { socialAccountId: string | null; platform: string }[], keys: Set<string>) => [...new Set(targets.map(rhythmKey).filter((k) => keys.has(k)))];
+/** Posts with a destination on any of these keys. */
+function onKeys(keys: string[]): Prisma.PostWhereInput {
+  const ids = keys.filter((k) => !k.startsWith("platform:"));
+  const platforms = keys.filter((k) => k.startsWith("platform:")).map((k) => k.slice("platform:".length));
+  const or: Prisma.PostTargetWhereInput[] = [];
+  if (ids.length) or.push({ socialAccountId: { in: ids } });
+  if (platforms.length) or.push({ socialAccountId: null, platform: { in: platforms } });
+  return { targets: { some: { OR: or } } };
+}
+/**
+ * Accounts the rhythm is held on for a post: EVERY destination it goes to. A new date moves all of them together, so
+ * "my Instagram reels" never double-books the YouTube account the same video also goes to.
+ */
+const rhythmAccounts = (p: FoundPost): string[] => [...new Set(p.targets.map(rhythmKey))];
+
+/**
+ * R1588: one row per post with its NEW date, worked out by schedule-core around every booking that is not moved
+ * (published, publishing and other scheduled posts on the same accounts, of the same format when the creator named
+ * one). One post that goes to several accounts is one item that needs every one of them free that day, so a
+ * cross-post keeps going out together. Nothing is written here.
+ */
+async function redistributeRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], e: Entities, q: TargetScope, restricted: Restricted): Promise<Built & { schedule: SpreadJson }> {
+  const tz = who.tz;
+  const rows: Row[] = [];
+  const base = (p: FoundPost) => ({ postId: p.id, field: "scheduledAt", before: p.scheduledAt?.toISOString() ?? null, baseRev: rev(p.status, p.scheduledAt, null) });
+  const blockedSet = new Set(blockedPosts.map((p) => p.id));
+  const movable: FoundPost[] = [];
+  const held: Row[] = [];
+  // An account that needs reconnecting can't publish: a post going to one keeps its date until it is reconnected.
+  const linked = [...new Set([...posts, ...blockedPosts].flatMap((p) => p.targets.flatMap((t) => (t.socialAccountId && t.platformStatus !== "published" ? [t.socialAccountId] : []))))];
+  const offline = new Map<string, string>(
+    linked.length
+      ? (await db.socialAccount.findMany({ where: { userId: who.ownerId, id: { in: linked.slice(0, 2000) }, status: { not: "connected" } }, select: { id: true, username: true, displayName: true, platform: true } })).map((a) => [a.id, fmtHandle(a.username) || a.displayName || (isPlatform(a.platform) ? PLATFORM_META[a.platform].name : a.platform)] as const)
+      : [],
+  );
+  for (const p of [...posts, ...blockedPosts]) {
+    const down = p.targets.find((t) => t.socialAccountId && t.platformStatus !== "published" && offline.has(t.socialAccountId));
+    if (blockedSet.has(p.id) || !wholePost(who, p)) {
+      // A post shared with an account the agent may not manage keeps its date: one time moves every destination.
+      noteRestricted(who, restricted, blockedTargets(who, p, {}));
+      held.push({ ...base(p), after: base(p).before, status: "skipped", code: "blocked_agent_permission", reason: MSG.offLimits });
+    } else if (p.status !== "scheduled" || !p.scheduledAt) {
+      held.push({ ...base(p), after: base(p).before, status: "skipped", code: GONE_OUT.has(p.status) ? "already_publishing" : "validation_failed", reason: "Only scheduled posts are spread out." });
+    } else if (down) {
+      held.push({ ...base(p), after: base(p).before, status: "skipped", code: "blocked_account_auth", reason: `${offline.get(down.socialAccountId!)} needs you to reconnect it first, so this one stays where it is.` });
+    } else if (!p.targets.length) {
+      held.push({ ...base(p), after: base(p).before, status: "skipped", code: "validation_failed", reason: "It has no account to go to yet, so it stays where it is." });
+    } else if (p.scheduledAt.getTime() < who.now.getTime() + SOON_MS) {
+      // The worker may already be picking it up: it keeps its time, and its day counts as taken.
+      held.push({ ...base(p), after: base(p).before, status: "skipped", code: "already_publishing", reason: SOON });
+    } else movable.push(p);
+  }
+  const inScope = [...posts, ...blockedPosts];
+  const accounts = [...new Set(inScope.flatMap((p) => rhythmAccounts(p)))];
+  const acctSet = new Set(accounts);
+  const todayStart = dayStart(civilAt(who.now, tz), tz);
+  const ids = movable.map((p) => p.id);
+  // Everything else on these accounts from today on uses up its day: it is never moved, and never double-booked.
+  const others = accounts.length
+    ? await db.post.findMany({
+        where: { userId: who.ownerId, ...ACTIVE_WHERE, ...(ids.length ? { id: { notIn: ids } } : {}), status: { in: ["scheduled", "publishing", "published", "partial"] }, OR: [{ scheduledAt: { gte: todayStart } }, { publishedAt: { gte: todayStart } }], ...onKeys(accounts), ...(e.format ? { format: e.format } : {}) },
+        select: { id: true, scheduledAt: true, publishedAt: true, targets: { select: { socialAccountId: true, platform: true } } },
+        take: 5000,
+      })
+    : [];
+  const fixed: Booking[] = others.flatMap((o) => {
+    const at = o.publishedAt ?? o.scheduledAt;
+    const a = keysIn(o.targets, acctSet);
+    return at && a.length ? [{ id: o.id, at, accounts: a }] : [];
+  });
+  const { time, source } = spreadTime(who, e);
+  const start = e.toDay ? { y: e.toDay.y, m: e.toDay.m, d: e.toDay.d } : civilAt(who.now, tz);
+  const byId = new Map(movable.map((p) => [p.id, p]));
+  const flag = (p: FoundPost, reason: string, code = "validation_failed"): Row => ({ ...base(p), after: base(p).before, status: "flagged", code, reason });
+  // A post the plan can't move safely (still clashing, refused by the Calendar's checks, no free day) stays where it
+  // is, and its old slot then uses up its day: the plan is made again around it. Without that a later post could be
+  // put on that very day, and the plan would clash with itself (and never pass the check at approval).
+  const stay = new Map<string, Row>();
+  const noSlot = new Set<string>();
+  const verdict = new Map<string, string | null>();
+  const slotKey = (m: PlanMove) => `${m.id}|${m.to.getTime()}`;
+  let input: PlanInput;
+  let plan: Plan;
+  let check: ReturnType<typeof validatePlan>;
+  for (let round = 0; ; round++) {
+    const kept = movable.filter((p) => stay.has(p.id));
+    input = {
+      items: movable.filter((p) => !stay.has(p.id)).map((p) => ({ id: p.id, at: p.scheduledAt!, accounts: rhythmAccounts(p) })),
+      fixed: [...fixed, ...kept.map((p) => ({ id: p.id, at: p.scheduledAt!, accounts: rhythmAccounts(p) }))],
+      freq: e.frequency,
+      time,
+      tz,
+      now: who.now,
+      start,
+      onlyConflicts: e.onlyConflicts,
+    };
+    plan = planRedistribution(input);
+    check = validatePlan(input, plan);
+    const bad = new Set(check.ok ? [] : [...check.violations.flatMap((v) => v.ids), ...plan.moves.filter((m) => m.changed && m.to.getTime() <= who.now.getTime() + 60_000).map((m) => m.id)]);
+    // The checks the Calendar runs before a move: the same file twice on one account, a platform rule, a lost connection.
+    await pool(
+      plan.moves.filter((m) => m.changed && !bad.has(m.id) && !verdict.has(slotKey(m))),
+      CONCURRENCY,
+      async (m) => {
+        verdict.set(
+          slotKey(m),
+          await assertPostSchedulable(who.ownerId, m.id, m.to).then(
+            () => null,
+            (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
+          ),
+        );
+      },
+    );
+    let added = 0;
+    for (const m of plan.moves) {
+      if (!m.changed || stay.has(m.id) || !byId.has(m.id)) continue;
+      const p = byId.get(m.id)!;
+      const problem = bad.has(m.id) ? STILL_CLASHES : verdict.get(slotKey(m));
+      if (problem) {
+        stay.set(m.id, flag(p, problem, problem !== STILL_CLASHES && /reconnect|connect/i.test(problem) ? "blocked_account_auth" : "validation_failed"));
+        added++;
+      }
+    }
+    for (const id of plan.noSlot) {
+      if (stay.has(id) || !byId.has(id)) continue;
+      stay.set(id, flag(byId.get(id)!, NO_SLOT));
+      noSlot.add(id);
+      added++;
+    }
+    if (!added) break;
+    if (round >= 24) {
+      // Never a plan that breaks the rhythm: whatever still can't settle stays where it is.
+      for (const m of plan.moves) if (m.changed && !stay.has(m.id) && byId.has(m.id)) stay.set(m.id, flag(byId.get(m.id)!, STILL_CLASHES));
+      break;
+    }
+  }
+  const moves = plan.moves.filter((m) => !stay.has(m.id)).sort((a, b) => a.to.getTime() - b.to.getTime() || a.id.localeCompare(b.id));
+  const planned: Row[] = moves.map((m) => {
+    const row = { ...base(byId.get(m.id)!), after: m.to.toISOString() };
+    return m.changed ? { ...row, status: "pending" } : { ...row, after: row.before, status: "already" };
+  });
+  rows.push(...planned);
+  const stayed = movable.flatMap((p) => (stay.has(p.id) ? [stay.get(p.id)!] : []));
+  rows.push(...stayed);
+  rows.push(...held);
+  // What the calendar looks like now, against the rhythm asked for: only clashes that touch the posts asked about.
+  const asked = new Set(inScope.map((p) => p.id));
+  const now: Booking[] = [...movable.map((p) => ({ id: p.id, at: p.scheduledAt!, accounts: rhythmAccounts(p) })), ...fixed];
+  const before = detectConflicts(now, e.frequency, tz);
+  const touching = before.violations.filter((v) => v.ids.some((id) => asked.has(id)));
+  const noun = e.format === "video" ? "reel" : "post";
+  const accountLabels = await accountNames(who.ownerId, accounts.slice(0, 40));
+  const schedule: SpreadJson = {
+    accounts: [...new Set([...accountLabels.values()].filter(Boolean))].slice(0, 12),
+    total: inScope.length,
+    destinations: inScope.reduce((n, p) => n + p.targets.length, 0),
+    conflictDays: new Set(touching.filter((v) => v.kind !== "exact").map((v) => civilKey(v.day))).size,
+    conflictPosts: new Set(touching.flatMap((v) => v.ids).filter((id) => asked.has(id))).size,
+    moving: rows.filter((r) => r.status === "pending").length,
+    already: rows.filter((r) => r.status === "already").length,
+    blocked: [...held, ...stayed].filter((r) => r.code === "blocked_agent_permission" || r.code === "blocked_account_auth").length,
+    noSlot: noSlot.size,
+    range: rangeLabel(plan.first, plan.last),
+    first: plan.first ? civilKey(plan.first) : null,
+    last: plan.last ? civilKey(plan.last) : null,
+    frequency: frequencyLabel(e.frequency, noun),
+    time: time ? timeLabel(time) : null,
+    timeSource: source,
+    tz,
+    // The first day a post actually lands on: "starting today" only when one does.
+    start: ((d) => (civilKey(d) === civilKey(civilAt(who.now, tz)) ? "today" : civilKey(d) === civilKey(addDays(civilAt(who.now, tz), 1)) ? "tomorrow" : dayLabel(d)))(plan.first ?? plan.start),
+    order: e.onlyConflicts ? "only_conflicts" : "original",
+    fixed: fixed.length,
+    freq: effective(e.frequency),
+    accountIds: accounts.slice(0, 200),
+    format: e.format,
+    from: dayStart(plan.start, tz).toISOString(),
+    to: plan.last ? dayStart(addDays(plan.last, 1), tz).toISOString() : null,
+    items: ids.slice(0, 2000),
+  };
+  const notes: string[] = [];
+  if (source === "saved" && time) notes.push(`No time was given, so your saved posting time (${timeLabel(time)}) is used.`);
+  if (source === "kept") notes.push("Each post keeps its time of day on its new date.");
+  if (fixed.length) notes.push(`${many(fixed.length, "other post")} on these accounts already ${fixed.length === 1 ? "uses its day" : "use their days"} and ${fixed.length === 1 ? "stays" : "stay"} where ${fixed.length === 1 ? "it is" : "they are"}.`);
+  if (!check.ok) console.warn("[agent bulk] spread plan check", check.problems.slice(0, 5));
+  return { rows, schedule, what: spreadLabel(e, time), ...(notes.length ? { note: notes.join(" ") } : {}) };
+}
+
+/**
+ * R1588: after a spread runs, the calendar is read again and held against what was asked. A row whose post does not
+ * show the new time is failed (never "done" on the update's word alone), and clashes left in the asked scope make the
+ * result partial. Stored on the operation, shown on the card as separate counts.
+ */
+async function verifySpread(op: AgentOperation, opts: { store?: boolean } = {}): Promise<ScheduleVerify | null> {
+  const store = opts.store !== false;
+  const scope = parse<ScopeJson>(op.scope, {});
+  const s = scope.schedule;
+  if (!s) return null;
+  const rows = await db.agentOperationChange.findMany({ where: { operationId: op.id, field: "scheduledAt" }, select: { id: true, postId: true, status: true, after: true, code: true } });
+  const postIds = [...new Set(rows.map((r) => r.postId))];
+  const live = new Map<string, { status: string; scheduledAt: Date | null; mediaId: string | null }>();
+  for (let i = 0; i < postIds.length; i += 200) {
+    for (const p of await db.post.findMany({ where: { userId: op.ownerId, id: { in: postIds.slice(i, i + 200) }, ...ACTIVE_WHERE }, select: { id: true, status: true, scheduledAt: true, mediaId: true } })) live.set(p.id, p);
+  }
+  const v: ScheduleVerify = { rescheduled: 0, already: 0, blocked: 0, failed: 0, remainingConflicts: 0, lost: 0, duplicated: 0, queued: 0, checkedAt: new Date().toISOString() };
+  const wrong: string[] = [];
+  for (const r of rows) {
+    const p = live.get(r.postId);
+    if (!p) {
+      v.lost++;
+      continue;
+    }
+    if (r.status === "applied") {
+      if (p.scheduledAt?.toISOString() !== r.after) {
+        wrong.push(r.id);
+        v.failed++;
+      } else {
+        v.rescheduled++;
+        // Queued = still on the schedule at exactly that time: the job made for it (sched-<post>-<time>) is the one that claims it.
+        if (p.status === "scheduled") v.queued++;
+      }
+    } else if (r.status === "already") v.already++;
+    else if (r.code === "blocked_agent_permission" || r.code === "blocked_account_auth") v.blocked++;
+    else if (r.status === "failed" || r.status === "conflict" || r.status === "flagged") v.failed++;
+  }
+  if (wrong.length && store) await db.agentOperationChange.updateMany({ where: { id: { in: wrong }, status: "applied" }, data: { status: "failed", code: "failed", reason: "The calendar doesn't show the new time for this post. Try again." } });
+  // Nothing was copied: no new post made since the approval with the same file as one that was moved.
+  const media = [...new Set([...live.values()].flatMap((p) => (p.mediaId ? [p.mediaId] : [])))];
+  if (media.length) v.duplicated = await db.post.count({ where: { userId: op.ownerId, ...ACTIVE_WHERE, mediaId: { in: media.slice(0, 1000) }, id: { notIn: postIds }, createdAt: { gte: op.approvedAt ?? op.createdAt } } });
+  // The rhythm, read back from the calendar over the planned days, on the accounts asked about.
+  if (s.accountIds.length) {
+    const fromDay = new Date(s.from);
+    const toDay = s.to ? new Date(Math.max(new Date(s.to).getTime(), fromDay.getTime())) : new Date(fromDay.getTime() + HORIZON_DAYS * 86_400_000);
+    const acct = new Set(s.accountIds);
+    const booked = await db.post.findMany({
+      where: { userId: op.ownerId, ...ACTIVE_WHERE, status: { in: ["scheduled", "publishing", "published", "partial"] }, OR: [{ scheduledAt: { gte: fromDay, lt: toDay } }, { publishedAt: { gte: fromDay, lt: toDay } }], ...onKeys(s.accountIds), ...(s.format ? { format: s.format } : {}) },
+      select: { id: true, scheduledAt: true, publishedAt: true, targets: { select: { socialAccountId: true, platform: true } } },
+      take: 10_000,
+    });
+    const bookings: Booking[] = booked.flatMap((b) => {
+      const at = b.publishedAt ?? b.scheduledAt;
+      const a = keysIn(b.targets, acct);
+      return at && a.length ? [{ id: b.id, at, accounts: a }] : [];
+    });
+    const moved = new Set(rows.filter((r) => r.status === "applied" || r.status === "already").map((r) => r.postId));
+    // Days, not violations: one pile-up seen on three accounts of a cross-post is one day.
+    v.remainingConflicts = new Set(violations(bookings, s.freq, s.tz).filter((x) => x.ids.some((id) => moved.has(id))).map((x) => civilKey(x.day))).size;
+  }
+  if (store) await db.agentOperation.updateMany({ where: { id: op.id }, data: { scope: JSON.stringify({ ...scope, verify: v }) } });
+  return v;
+}
+
 function unscheduleRows(who: Who, posts: FoundPost[], restricted: Restricted, blocked = false): Row[] {
   return posts.map((p) => {
     const base = { postId: p.id, field: "status", before: p.status, after: "draft", baseRev: rev(p.status, p.scheduledAt, null) };
@@ -233,6 +518,7 @@ function switchedOff(who: Who, posts: FoundPost[], e: Entities, flag: "editCapti
   return posts.map((p) => {
     const base = { postId: p.id, baseRev: rev(p.status, p.scheduledAt, null), status: "skipped", code: "blocked_agent_permission", reason };
     if (e.action === "reschedule") return { ...base, field: "scheduledAt", before: p.scheduledAt?.toISOString() ?? null, after: requestedAt(p.scheduledAt, e, who.tz)?.toISOString() ?? p.scheduledAt?.toISOString() ?? null };
+    if (e.action === "redistribute") return { ...base, field: "scheduledAt", before: p.scheduledAt?.toISOString() ?? null, after: p.scheduledAt?.toISOString() ?? null };
     if (e.action === "unschedule") return { ...base, field: "status", before: p.status, after: p.status };
     const t = p.targets[0];
     return { ...base, field: "caption", targetId: t?.id ?? null, platform: t?.platform ?? null, before: t?.caption ?? null, after: t?.caption ?? null };
@@ -269,7 +555,7 @@ const GEN_CONCURRENCY = 4;
 
 /** What a preview has to say beyond its counts. `say` replaces the usual preview line, `note` follows it, `ask` is a question to answer first. */
 type Said = { say?: string; note?: string; ask?: { question: string; chips: string[] } };
-type Built = Said & { rows: Row[]; what?: string; unknownAccounts?: string[]; accounts?: { id: string; platform: string; name: string }[] };
+type Built = Said & { rows: Row[]; what?: string; unknownAccounts?: string[]; accounts?: { id: string; platform: string; name: string }[]; schedule?: SpreadJson };
 const many = (c: number, one: string, more = `${one}s`) => `${c} ${c === 1 ? one : more}`;
 
 /**
@@ -405,7 +691,7 @@ async function bestDraftRows(who: Who, posts: FoundPost[], e: Entities): Promise
 
 /** `reapprove`: posts in this change that were already approved and will need approval again once their words change. */
 /** `blocked` and `needsInput` (R1574): posts the agent may not change yet, and posts waiting for a decision (a time that has passed). */
-export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number };
+export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number; schedule?: ScheduleSummary };
 
 /**
  * New words on a post that was approved send it back for approval (lib/review.ts: an approval only clears the
@@ -528,7 +814,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   if (!matched || !e.action) return none;
   // The agent settings are part of what the preview was made with: access granted since makes a fresh one.
   const perms = who.settings.permissions;
-  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules]])).digest("hex").slice(0, 24);
+  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules], e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
   // Written captions cost AI requests, so their key has no task in it: the same ask from two tabs is one writing.
   const idemKey = e.action === "generate_captions" ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
   let claim: AgentOperation | null = null;
@@ -541,7 +827,10 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   }
   const claimed = claim?.id ?? null;
   const restricted: Restricted = new Map();
-  const built: Built = flagOff
+  const spread = e.action === "redistribute" && !flagOff ? await redistributeRows(who, found.posts, blockedPosts, e, query, restricted) : null;
+  const built: Built = spread
+    ? spread
+    : flagOff
     ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
     : e.action === "generate_captions"
       ? await writtenRows(who, found.posts, query).catch(async (err: unknown) => {
@@ -562,7 +851,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
                     : [],
           };
   const rows = built.rows;
-  none = { ...none, ...(built.say ? { say: built.say } : {}), ...(built.note ? { note: built.note } : {}), ...(built.ask ? { ask: built.ask } : {}), unknownAccounts: built.unknownAccounts ?? none.unknownAccounts, accounts: built.accounts ?? none.accounts };
+  none = { ...none, ...(built.say ? { say: built.say } : {}), ...(built.note ? { note: built.note } : {}), ...(built.ask ? { ask: built.ask } : {}), ...(built.schedule ? { schedule: summaryOf(built.schedule) } : {}), unknownAccounts: built.unknownAccounts ?? none.unknownAccounts, accounts: built.accounts ?? none.accounts };
   if (!rows.length) {
     if (claimed) await dropClaim(claimed);
     return none;
@@ -598,6 +887,8 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
       reapprove,
       // Written captions carry what they were written for, so the same ask a little later can show them again.
       ...(claimed ? { hash } : {}),
+      // R1588: the spread's summary for the card, and what the run is checked against afterwards.
+      ...(built.schedule ? { schedule: built.schedule } : {}),
     }),
     summary: (built.what ?? whatOf(e)).slice(0, 400),
     risk: riskOf(e.action, toChange) === "high" ? "high" : "reversible",
@@ -628,6 +919,90 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   await recount(op.id);
   await agentEvent(who.ownerId, { actorId: who.actorId, actor: "agent", type: "operation.preview", summary: `Preview ready: ${e.action} on ${found.posts.length} posts, ${pending.length} changes.`, data: { operationId: op.id, taskId: input.taskId, kind: e.action } });
   return { ...none, operationId: op.id, toChange };
+}
+
+/* ------------------------------------------------------------------ R1588: spread plans, checked and read */
+
+export type SpreadCheck = { ok: boolean; stale: boolean; problems: string[]; pending: number; conflicts: number };
+
+/**
+ * A stored spread held against the calendar as it is NOW: every post still at the time the plan saw, every new time
+ * still ahead, and the new times plus everything else booked on those accounts still inside the rhythm. Approval runs
+ * it first, so a plan made before a hand edit on the Calendar is never applied over it.
+ */
+export async function checkSpread(who: Pick<Who, "ownerId" | "now">, id: string): Promise<SpreadCheck> {
+  const op = await db.agentOperation.findFirst({ where: { id, ownerId: who.ownerId } });
+  if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
+  const s = parse<ScopeJson>(op.scope, {}).schedule;
+  if (op.kind !== "redistribute" || !s) throw new HttpError(422, "That change isn't a schedule plan.", "NOT_A_PLAN");
+  const rows = await db.agentOperationChange.findMany({ where: { operationId: op.id, field: "scheduledAt" }, select: { postId: true, status: true, before: true, after: true } });
+  const pending = rows.filter((r) => r.status === "pending" && r.after);
+  const problems: string[] = [];
+  const ids = [...new Set(rows.map((r) => r.postId))];
+  const live = new Map<string, { status: string; scheduledAt: Date | null; accounts: string[] }>();
+  const acct = new Set(s.accountIds);
+  for (let i = 0; i < ids.length; i += 200) {
+    const page = await db.post.findMany({ where: { userId: who.ownerId, id: { in: ids.slice(i, i + 200) }, ...ACTIVE_WHERE }, select: { id: true, status: true, scheduledAt: true, targets: { select: { socialAccountId: true, platform: true } } } });
+    for (const p of page) live.set(p.id, { status: p.status, scheduledAt: p.scheduledAt, accounts: keysIn(p.targets, acct) });
+  }
+  let moved = 0;
+  let passed = 0;
+  for (const r of pending) {
+    const p = live.get(r.postId);
+    if (!p || p.status !== "scheduled" || (p.scheduledAt?.toISOString() ?? null) !== r.before) moved++;
+    else if (new Date(r.after!).getTime() < who.now.getTime() + 60_000) passed++;
+  }
+  if (moved) problems.push(`${many(moved, "post")} in this plan ${moved === 1 ? "was" : "were"} changed on the calendar since.`);
+  if (passed) problems.push(`${many(passed, "new time")} in this plan ${passed === 1 ? "has" : "have"} already passed.`);
+  // Everything else booked on these accounts from the plan's first day on, as it is now.
+  const from = new Date(Math.min(new Date(s.from).getTime(), who.now.getTime()));
+  const others = s.accountIds.length
+    ? await db.post.findMany({
+        where: { userId: who.ownerId, ...ACTIVE_WHERE, id: { notIn: ids.slice(0, 2000) }, status: { in: ["scheduled", "publishing", "published", "partial"] }, OR: [{ scheduledAt: { gte: from } }, { publishedAt: { gte: from } }], ...onKeys(s.accountIds), ...(s.format ? { format: s.format } : {}) },
+        select: { id: true, scheduledAt: true, publishedAt: true, targets: { select: { socialAccountId: true, platform: true } } },
+        take: 5000,
+      })
+    : [];
+  const pendingBy = new Map(pending.map((r) => [r.postId, r]));
+  const bookings: Booking[] = [
+    ...others.flatMap((o) => {
+      const at = o.publishedAt ?? o.scheduledAt;
+      const a = keysIn(o.targets, acct);
+      return at && a.length ? [{ id: o.id, at, accounts: a }] : [];
+    }),
+    ...[...live].flatMap(([pid, p]) => {
+      const r = pendingBy.get(pid);
+      const at = r?.after ? new Date(r.after) : p.scheduledAt;
+      return at && p.accounts.length && at.getTime() >= from.getTime() ? [{ id: pid, at, accounts: p.accounts }] : [];
+    }),
+  ];
+  const clash = new Set(violations(bookings, s.freq, s.tz).filter((v) => v.ids.some((x) => pendingBy.has(x))).map((v) => civilKey(v.day))).size;
+  if (clash) problems.push(`${many(clash, "day")} would go over ${s.frequency || "the rhythm"} with what is on the calendar now.`);
+  return { ok: !problems.length, stale: moved > 0 || passed > 0 || clash > 0, problems, pending: pending.length, conflicts: clash };
+}
+
+export type SpreadDraft = { schedule: ScheduleSummary | null; note: string | null; moves: { title: string; from: string | null; to: string | null; status: string; reason: string | null }[]; total: number };
+
+/** The plan a spread would make, worked out exactly as the preview does but not stored (the plan tool, a dry run). */
+export async function planSpread(who: Who, e: Entities): Promise<SpreadDraft> {
+  const spread: Entities = { ...e, action: "redistribute" };
+  const { query } = await queryOf(who, spread);
+  const found = await findPosts(who, query);
+  if (!found.posts.length && !found.blocked.length) return { schedule: null, note: null, moves: [], total: 0 };
+  const built = await redistributeRows(who, found.posts, found.blocked, spread, query, new Map());
+  const titles = new Map([...found.posts, ...found.blocked].map((p) => [p.id, titleOf(p)]));
+  const moves = built.rows.slice(0, 200).map((r) => ({ title: titles.get(r.postId) ?? "Untitled post", from: r.before ?? null, to: r.after ?? null, status: r.status ?? "pending", reason: r.reason ?? null }));
+  return { schedule: summaryOf(built.schedule), note: built.note ?? null, moves, total: built.rows.length };
+}
+
+/** The calendar read back for a finished spread: the stored result, else a fresh read that writes nothing. */
+export async function spreadResult(ownerId: string, id: string): Promise<{ status: string; verify: ScheduleVerify | null }> {
+  const op = await db.agentOperation.findFirst({ where: { id, ownerId } });
+  if (!op) throw new HttpError(404, "That change isn't there any more.", "NOT_FOUND");
+  if (op.kind !== "redistribute") throw new HttpError(422, "That change isn't a schedule plan.", "NOT_A_PLAN");
+  const stored = parse<ScopeJson>(op.scope, {}).verify ?? null;
+  if (stored || !FINISHED.includes(op.status)) return { status: op.status, verify: stored };
+  return { status: op.status, verify: await verifySpread(op, { store: false }) };
 }
 
 /* ------------------------------------------------------------------ counts and views */
@@ -690,15 +1065,20 @@ async function recount(operationId: string): Promise<Tally> {
   return t;
 }
 
-async function titlesOf(ownerId: string, postIds: string[]): Promise<Map<string, string>> {
+async function titlesOf(ownerId: string, postIds: string[], thumbs?: Map<string, string>): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const ids = [...new Set(postIds)];
   for (let i = 0; i < ids.length; i += 200) {
     const posts = await db.post.findMany({
       where: { userId: ownerId, id: { in: ids.slice(i, i + 200) } },
-      select: { id: true, title: true, hook: true, media: { select: { originalFilename: true } }, targets: { select: { title: true, caption: true, description: true }, orderBy: { createdAt: "asc" }, take: 1 } },
+      select: { id: true, title: true, hook: true, coverKey: true, media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true, originalFilename: true } }, targets: { select: { title: true, caption: true, description: true }, orderBy: { createdAt: "asc" }, take: 1 } },
     });
     for (const p of posts) {
+      // R1588: the picture the Calendar shows: the creator's cover, else the file's thumbnail. A gateway path, never a key.
+      const cover = p.coverKey && !p.coverKey.startsWith("sample/") ? (isPublicPath(p.coverKey) ? p.coverKey : previewPath(coverPreviewBase(p.id), "file", p.coverKey)) : null;
+      const key = !cover && p.media ? previewKey(p.media, "thumb") : null;
+      const thumb = cover ?? (key ? (isPublicPath(key) ? key : previewPath(mediaPreviewBase(p.media!.id), "thumb", key)) : null);
+      if (thumbs && thumb) thumbs.set(p.id, thumb);
       const t = p.targets[0];
       const words = (p.title || p.hook || (t?.caption || t?.description || t?.title || "").trim().split(/\n/)[0] || p.media?.originalFilename || "Untitled post").trim().replace(/\s+/g, " ");
       out.set(p.id, words.length > 80 ? `${words.slice(0, 79).trimEnd()}…` : words);
@@ -708,11 +1088,13 @@ async function titlesOf(ownerId: string, postIds: string[]): Promise<Map<string,
 }
 
 async function linesOf(ownerId: string, rows: AgentOperationChange[]): Promise<ChangeLine[]> {
-  const [titles, names] = await Promise.all([titlesOf(ownerId, rows.map((r) => r.postId)), accountNames(ownerId, rows.map((r) => r.accountId))]);
+  const thumbs = new Map<string, string>();
+  const [titles, names] = await Promise.all([titlesOf(ownerId, rows.map((r) => r.postId), thumbs), accountNames(ownerId, rows.map((r) => r.accountId))]);
   return rows.map((r) => ({
     id: r.id,
     postId: r.postId,
     title: titles.get(r.postId) ?? "A post that was deleted",
+    thumb: thumbs.get(r.postId) ?? null,
     platform: r.platform,
     account: (r.accountId && names.get(r.accountId)) || null,
     field: r.field,
@@ -741,7 +1123,36 @@ type ScopeJson = {
   flag?: "editCaptions" | "manageSchedules" | null;
   destinations?: number;
   restrictedDestinations?: number;
+  schedule?: SpreadJson;
+  verify?: ScheduleVerify;
 };
+
+/** R1588: the card's part of the stored spread (no ids). */
+function summaryOf(s: SpreadJson | undefined): ScheduleSummary {
+  const x = s ?? ({} as Partial<SpreadJson>);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return {
+    total: num(x.total),
+    destinations: num(x.destinations),
+    conflictDays: num(x.conflictDays),
+    conflictPosts: num(x.conflictPosts),
+    moving: num(x.moving),
+    already: num(x.already),
+    blocked: num(x.blocked),
+    noSlot: num(x.noSlot),
+    range: typeof x.range === "string" ? x.range : null,
+    first: typeof x.first === "string" ? x.first : null,
+    last: typeof x.last === "string" ? x.last : null,
+    frequency: typeof x.frequency === "string" ? x.frequency : "",
+    time: typeof x.time === "string" ? x.time : null,
+    timeSource: x.timeSource === "asked" || x.timeSource === "saved" ? x.timeSource : "kept",
+    tz: typeof x.tz === "string" ? x.tz : "",
+    start: typeof x.start === "string" ? x.start : "today",
+    order: x.order === "only_conflicts" ? "only_conflicts" : "original",
+    fixed: num(x.fixed),
+    accounts: Array.isArray(x.accounts) ? x.accounts.filter((a): a is string => typeof a === "string").slice(0, 12) : [],
+  };
+}
 
 /** R1574: the accounts Review permissions lists, with their names and pictures as they are now. */
 async function restrictedAccounts(ownerId: string, scope: ScopeJson): Promise<RestrictedAccount[]> {
@@ -774,7 +1185,10 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
   const counts: OperationCounts = { posts: op.matched, total: op.total, done: Math.max(0, op.total - t.pendingRows), pending: t.pending, changed: t.changed, already: t.already, flagged: t.flagged, skipped: t.skipped, failed: t.failed, blocked: t.blocked, needsInput: t.needsInput };
   // A post the creator chose to keep as it was is not something left undone.
   const kept = t.reasons.find((r) => r.code === "kept_original")?.posts ?? 0;
-  const outcome = outcomeOf(op.status, { ...t, skipped: Math.max(0, t.skipped - kept) });
+  const base = outcomeOf(op.status, { ...t, skipped: Math.max(0, t.skipped - kept) });
+  // R1588: a spread whose calendar still breaks the rhythm (or lost a post) afterwards is never "Completed".
+  const v = scope.verify;
+  const outcome = v && (v.remainingConflicts > 0 || v.lost > 0 || v.duplicated > 0) && (base === "completed" || base === "no_changes") ? "partial" : base;
   const canUndo = finished && UNDOABLE.has(op.kind) && t.appliedRows > 0;
   const canRetry = finished && t.failedRows > 0;
   const restricted = t.blocked || t.blockedRows ? await restrictedAccounts(ownerId, scope) : [];
@@ -812,6 +1226,7 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
       recovery: recoveryOf(t.reasons, { canUndo, canRetry }),
     },
     undo: parse<UndoJson | null>(op.undo, null),
+    ...(scope.schedule ? { schedule: summaryOf(scope.schedule), verify: scope.verify ?? null } : {}),
     truncated: !!scope.truncated,
     auto: op.autoApproved,
     undoable: UNDOABLE.has(op.kind),
@@ -868,6 +1283,14 @@ export async function approveOperation(who: Who, id: string, opts: { confirmed?:
   const total = await db.agentOperationChange.count({ where: { operationId: op.id, status: "pending" } });
   if (total <= 0) throw new HttpError(409, "There is nothing to change in this preview.", "NOTHING_TO_DO");
   if (op.risk === "high" && !opts.confirmed) throw new HttpError(409, "This change can't be undone from here, so it needs one more yes. Press Approve on the preview card.", "CONFIRM_NEEDED");
+  if (op.kind === "redistribute") {
+    // R1588: a plan made before a hand edit on the Calendar (or a day ago) is never applied over it.
+    const check = await checkSpread(who, op.id);
+    if (check.stale) {
+      await db.agentOperation.updateMany({ where: { id: op.id, status: "preview" }, data: { status: "superseded", idemKey: null } });
+      throw new HttpError(409, `${STALE_SPREAD} (${check.problems.join(" ")})`, "STALE_PREVIEW");
+    }
+  }
   const held = await reserveAgentRun(who.ownerId, `op:${op.id}`, who.now);
   if (!held.ok) throw new HttpError(402, held.reason ?? "You've used all your agent tasks this month.", "AGENT_RUNS_USED_UP", { feature: "agent", upgrade: "/billing" });
   const n = await db.agentOperation.updateMany({ where: { id: op.id, status: "preview" }, data: { status: "approved", approvedAt: new Date(), approvedById: who.actorId, total } });
@@ -1013,7 +1436,7 @@ async function makeDraft(user: SessionUser, op: AgentOperation, postId: string, 
 async function applyPost(user: SessionUser, op: AgentOperation, postId: string, rows: AgentOperationChange[]): Promise<void> {
   if (isWordKind(op.kind)) return applyWords(user, op.ownerId, postId, rows);
   if (op.kind === "repurpose_best") return makeDraft(user, op, postId, rows);
-  if (op.kind === "reschedule") {
+  if (isMoveKind(op.kind)) {
     for (const r of rows) {
       if (!r.after) {
         await mark([r], { status: "skipped", reason: "No new time was worked out for this one." });
@@ -1075,9 +1498,12 @@ async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): P
 async function finish(op: AgentOperation, cancelled: boolean): Promise<AgentOperation> {
   if (cancelled) await db.agentOperationChange.updateMany({ where: { operationId: op.id, status: "pending" }, data: { status: "skipped", reason: MSG.cancelled, code: "cancelled" } });
   await db.agentOperation.updateMany({ where: { id: op.id }, data: { status: "verifying" } });
+  // R1588: a spread is read back from the calendar before it is reported; clashes left over make it partial.
+  const checked = !cancelled && op.kind === "redistribute" ? await verifySpread(op).catch((err: unknown) => (console.error("[agent bulk] verify spread", err), null)) : null;
   const t = await recount(op.id);
+  const leftOver = !!checked && (checked.remainingConflicts > 0 || checked.lost > 0 || checked.duplicated > 0);
   // R1574: posts held back by access or waiting for a decision make the result partial, never "completed".
-  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 || t.blockedRows > 0 || t.needsInput > 0 ? "partial" : "completed";
+  const status = cancelled ? "cancelled" : t.failed > 0 ? (t.appliedRows > 0 ? "partial" : "failed") : t.conflicts > 0 || t.blockedRows > 0 || t.needsInput > 0 || leftOver ? "partial" : "completed";
   await db.agentOperation.updateMany({ where: { id: op.id }, data: { status, finishedAt: new Date(), leaseUntil: null } });
   // Nothing was ever changed: the monthly task this held goes back. A change that was applied and then undone, or a
   // retry that failed again after other posts were changed, did real work and keeps it.
@@ -1343,7 +1769,7 @@ export async function undoOperation(who: Who, id: string, opts: { platforms?: Pl
   const groups = postIds.map((postId) => ({ postId, rows: rows.filter((r) => r.postId === postId) }));
   await pool(groups, CONCURRENCY, async (g) => {
     try {
-      if (op.kind === "reschedule") await undoMove(user, who.ownerId, g.postId, g.rows);
+      if (isMoveKind(op.kind)) await undoMove(user, who.ownerId, g.postId, g.rows);
       else await undoWords(user, who.ownerId, g.postId, g.rows);
     } catch (e) {
       // Left as "applied": it can be undone again.

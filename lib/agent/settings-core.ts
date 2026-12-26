@@ -136,8 +136,8 @@ export function mergePrefs(cur: AgentPrefs, patch: Partial<AgentPrefs> | undefin
   };
 }
 
-/** R1568: the changes "Auto-run reversible edits" covers: words on a post (caption, hashtags, title) and its time. */
-export const AUTO_ACTIONS: readonly string[] = [...CAPTION_ACTIONS, "reschedule"];
+/** R1568: the changes "Auto-run reversible edits" covers: words on a post (caption, hashtags, title) and its time. R1588: and a spread over days (undoable). */
+export const AUTO_ACTIONS: readonly string[] = [...CAPTION_ACTIONS, "reschedule", "redistribute"];
 
 /**
  * R1568: may this previewed change be applied without a yes? Only when the creator turned the level on, the change

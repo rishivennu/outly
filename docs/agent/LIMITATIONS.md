@@ -78,6 +78,14 @@ moment it matters.
 - The plan is at most 20 steps and one model call. It is not a free-running agent loop.
 - Practice accounts never reach a real platform, and every output says so.
 
+- Scheduling (R1588): Outlly has no "pinned date" field on a post yet. What a spread never moves: published and
+  publishing posts, posts due in the next 10 minutes, drafts and failed posts, posts going to an account that needs
+  reconnecting, and every post that fits the rhythm when the creator says "only move the conflicting ones". Naming
+  one post to keep ("leave the launch where it is") is not read yet.
+- A cross-post that also goes to an account the agent may not manage keeps its date (one time moves every
+  destination) and is listed as blocked; the card offers the same inline "allow the agent" (or reconnect) control
+  as other previews. It is never moved silently.
+
 ## Not built in this round
 
 - A second, server-side video pipeline (frames, transcription) so analysis needs no open tab.

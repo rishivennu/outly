@@ -1125,7 +1125,8 @@ describe("R1569 the permission a tool declares is a rule", () => {
   test("every tool on existing content declares a permission the rules know", async () => {
     const { opsTools } = await import("../lib/agent/tools/posts");
     const { insightTools } = await import("../lib/agent/tools/insights");
-    const all = [...opsTools, ...insightTools, ...realTools];
+    const { scheduleTools } = await import("../lib/agent/tools/schedule");
+    const all = [...opsTools, ...insightTools, ...scheduleTools, ...realTools];
     expect(all.length).toBeGreaterThan(20);
     expect(all.filter((t) => !permissionNeed(t.permission)).map((t) => `${t.name}: ${t.permission}`)).toEqual([]);
     // Switching an auto-reply off is the one thing here that is the owner's or a manager's.

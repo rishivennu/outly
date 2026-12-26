@@ -18,6 +18,7 @@ import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } fr
 import { platformName, TONE_DOT } from "./agent-core";
 import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
 import { approveMiss, approveView, blockedLine, canGrant, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
+import { SchedulePlan, ScheduleAdjust, ScheduleVerified } from "./SchedulePlan";
 
 type Answer = { task: TaskView };
 /** R1574: a decision about posts whose requested time has passed. No postId = every such post in the change. */
@@ -54,6 +55,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const [askUndo, setAskUndo] = useState(false);
   const [perms, setPerms] = useState(false);
   const [only, setOnly] = useState<string[]>([]);
+  // R1588: "Change time" / "Change frequency" on a spread plan open one small picker under the buttons.
+  const [adjust, setAdjust] = useState<"time" | "frequency" | null>(null);
   // R1571: a refused Approve is answered on the card, by what it means, never by a toast that disappears.
   const [miss, setMiss] = useState<ApproveMiss | null>(null);
   const kind = cardKind(task);
@@ -236,6 +239,12 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
     ? async (d) => !!(await act("decide", "/decide", d, d.choice === "keep" ? "Kept the original time." : "New time set. Approve to apply it."))
     : undefined;
   const approveAllowed = () => (op.risk === "high" ? setAskApprove(true) : void act("approve", "/approve", {}));
+  // R1588: a spread over days has its own plan, its own words on the buttons, and the calendar read back after it ran.
+  const spread = op.kind === "redistribute" && op.schedule ? op.schedule : null;
+  const say = (text: string) => {
+    setAdjust(null);
+    onSay(text);
+  };
 
   return (
     <section className={CARD} aria-labelledby={titleId}>
@@ -278,6 +287,9 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
           </div>
         ))}
       </dl>
+
+      {spread && (preview || kind === "progress") && <SchedulePlan s={spread} />}
+      {spread && kind === "result" && op.verify && <ScheduleVerified v={op.verify} frequency={spread.frequency} />}
 
       {(op.platforms.length > 0 || op.accounts.length > 0) && (
         <div className="mt-3 grid grid-cols-1 gap-1 text-[13px]">
@@ -364,7 +376,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
               <SmartActionButton
                 size="sm"
                 view={approveView({ busy: busy === "approve", pending: op.counts.pending, risk: op.risk, miss: shown })}
-                labels={{ ready: `Approve ${postsWord}`, approval: `Review & approve ${postsWord}`, processing: "Starting…", done: "Started", locked: lockedLabel }}
+                labels={{ ready: spread ? "Apply schedule" : `Approve ${postsWord}`, approval: spread ? "Review & apply schedule" : `Review & approve ${postsWord}`, processing: "Starting…", done: "Started", locked: lockedLabel }}
                 disabled={busy !== null && busy !== "approve"}
                 describedBy={shown || moved ? missId : undefined}
                 onRun={() => void act("approve", "/approve", {})}
@@ -372,10 +384,16 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
                 onLocked={unlock}
               />
             )}
+            {spread && (
+              <>
+                <button type="button" className={SMALL_BTN} disabled={disabled || busy !== null} aria-expanded={adjust === "time"} onClick={() => setAdjust((a) => (a === "time" ? null : "time"))}>Change time</button>
+                <button type="button" className={SMALL_BTN} disabled={disabled || busy !== null} aria-expanded={adjust === "frequency"} onClick={() => setAdjust((a) => (a === "frequency" ? null : "frequency"))}>Change frequency</button>
+              </>
+            )}
             <button type="button" className={SMALL_BTN} aria-expanded={showChanges} aria-controls={changesId} onClick={() => setShowChanges((v) => !v)}>
-              <ListChecks className="h-4 w-4" aria-hidden /> {showChanges ? "Hide posts" : "Review posts"}
+              <ListChecks className="h-4 w-4" aria-hidden /> {spread ? (showChanges ? "Hide changes" : "Review changes") : showChanges ? "Hide posts" : "Review posts"}
             </button>
-            <button type="button" className={SMALL_BTN} disabled={disabled} onClick={onScope}>Change scope</button>
+            {!spread && <button type="button" className={SMALL_BTN} disabled={disabled} onClick={onScope}>Change scope</button>}
             <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => void act("cancel", "/cancel", {}, "Cancelled. Nothing was changed.")}>
               {busy === "cancel" ? "Cancelling…" : "Cancel"}
             </button>
@@ -414,6 +432,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         )}
       </div>
 
+      {preview && spread && adjust && <ScheduleAdjust mode={adjust} disabled={disabled || busy !== null} onSay={say} frequency={spread.frequency} />}
       {preview && <MissLine id={missId} miss={shown} moved={moved} />}
 
       {showChanges && (kind === "preview" || kind === "result") && (
@@ -645,6 +664,9 @@ function ChangeRow({ l, decide, busy = false, tz }: { l: ChangeLine; decide?: De
   return (
     <li className="min-w-0 rounded-2xl bg-secondary/40 p-3 hairline">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        {/* R1588: the post's cover or file thumbnail, as the Calendar shows it. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {l.thumb ? <img src={l.thumb} alt="" loading="lazy" decoding="async" className="h-10 w-10 shrink-0 rounded-lg bg-secondary object-cover" /> : null}
         <span className="min-w-0 flex-1 basis-40 truncate text-[13px] font-semibold">{l.title || "Untitled post"}</span>
         {(l.platform || l.account) && (
           <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">

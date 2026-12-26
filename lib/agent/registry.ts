@@ -7,6 +7,7 @@ import { analyticsTools } from "./tools/analytics";
 import { communityTools } from "./tools/community";
 import { insightTools } from "./tools/insights";
 import { getOpsTool as getPostsTool, opsTools as postsTools, type OpsTool } from "./tools/posts";
+import { scheduleTools } from "./tools/schedule";
 
 /** R1410: every tool the agent has, by name. The planner only ever sees plannerTools(); the engine runs any of them. */
 
@@ -61,7 +62,8 @@ export function toolsDoc(tools: AgentTool[]): string {
  */
 export type { OpsTool };
 /** R1568: plus what the agent can look up (numbers, best times, media, comments, auto-replies, Clipper jobs): lib/agent/tools/insights.ts. */
-export const opsTools: OpsTool[] = [...postsTools, ...insightTools];
+/** R1588: plus the scheduling tools (availability, conflicts, account scope, spread plans, verify, roll back): lib/agent/tools/schedule.ts. */
+export const opsTools: OpsTool[] = [...postsTools, ...insightTools, ...scheduleTools];
 const OPS_BY_NAME = new Map(opsTools.map((t) => [t.name, t]));
 export const getOpsTool = (name: string): OpsTool | null => getPostsTool(name) ?? OPS_BY_NAME.get(name) ?? null;
 export const listOpsTools = (): OpsTool[] => [...opsTools];

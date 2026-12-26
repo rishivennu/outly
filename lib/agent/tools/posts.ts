@@ -5,7 +5,7 @@ import { HttpError } from "../../http";
 import { assertPostSchedulable } from "../../posts/guard-server";
 import { buildPreview } from "../bulk";
 import { POST_STATUSES, type Action, type Entities, type StatusFilter } from "../intent-core";
-import { findPosts, getPost, lineOf, queryOf, type Who } from "../posts";
+import { findPosts, getPost, lineOf, MAX_POSTS, queryOf, type Who } from "../posts";
 import { readEntities, type Risk } from "../task-core";
 import { assertToolPermission } from "./permission";
 
@@ -69,7 +69,11 @@ export const Scope = z.object({
 type ScopeIn = z.infer<typeof Scope>;
 
 export const Line = z.object({ id: z.string(), title: z.string(), status: z.string(), at: z.string().nullable(), platforms: z.array(z.string()), hasCaption: z.boolean() });
-const ListOut = z.object({ lines: z.array(Line), total: z.number().int(), truncated: z.boolean(), notAllowed: z.number().int(), unknownAccounts: z.array(z.string()) });
+/**
+ * R1588: `next` is the `offset` that reads the following lines, null on the last page. `total` counts every matching post (the engine reads
+ * all pages itself), so a model that needs lines past the first page asks again with `offset: next` instead of guessing.
+ */
+const ListOut = z.object({ lines: z.array(Line), total: z.number().int(), truncated: z.boolean(), notAllowed: z.number().int(), unknownAccounts: z.array(z.string()), next: z.number().int().nullable() });
 type ListOut = z.infer<typeof ListOut>;
 const PreviewOut = z.object({
   /** Null when no post matched: there is nothing to approve. */
@@ -91,17 +95,22 @@ type PreviewOut = z.infer<typeof PreviewOut>;
 export const LIST_LINES = 30;
 export const entitiesOf = (action: Action, input: object, fixed: Partial<Entities> = {}): Entities => ({ ...readEntities({ ...input, action }), ...fixed });
 
-async function list(who: Who, e: Entities): Promise<ListOut> {
+async function list(who: Who, e: Entities, offset = 0): Promise<ListOut> {
   const { query, unknownAccounts } = await queryOf(who, e);
   const found = await findPosts(who, query);
-  return { lines: found.posts.slice(0, LIST_LINES).map(lineOf), total: found.total, truncated: found.truncated, notAllowed: found.notAllowed, unknownAccounts };
+  const end = offset + LIST_LINES;
+  return { lines: found.posts.slice(offset, end).map(lineOf), total: found.total, truncated: found.truncated, notAllowed: found.notAllowed, unknownAccounts, next: end < found.posts.length ? end : null };
 }
 
-function reader(name: string, description: string, fixed: Partial<Entities> = {}): OpsTool<ScopeIn, ListOut> {
+/** R1588: a list reads later pages with `offset` (the `next` of the page before). */
+const ListScope = Scope.extend({ offset: z.number().int().min(0).max(MAX_POSTS).nullish() });
+type ListScopeIn = z.infer<typeof ListScope>;
+
+function reader(name: string, description: string, fixed: Partial<Entities> = {}): OpsTool<ListScopeIn, ListOut> {
   return {
     name,
     description,
-    input: Scope,
+    input: ListScope,
     output: ListOut,
     permission: "posts:read",
     plan: "agent",
@@ -109,11 +118,11 @@ function reader(name: string, description: string, fixed: Partial<Entities> = {}
     confirmation: "none",
     idempotent: true,
     errors: [],
-    run: (who, input) => list(who, entitiesOf("list", input, fixed)),
+    run: (who, { offset, ...input }) => list(who, entitiesOf("list", input, fixed), offset ?? 0),
   };
 }
 
-function changer<X extends z.ZodRawShape>(name: string, action: Action, description: string, extra: X, risk: Risk = "reversible"): OpsTool<ScopeIn & z.infer<z.ZodObject<X>>, PreviewOut> {
+export function changer<X extends z.ZodRawShape>(name: string, action: Action, description: string, extra: X, risk: Risk = "reversible"): OpsTool<ScopeIn & z.infer<z.ZodObject<X>>, PreviewOut> {
   return {
     name,
     description: `${description} Stores a preview of every change; nothing changes until the creator approves it.`,

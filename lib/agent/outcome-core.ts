@@ -136,7 +136,7 @@ export function recoveryOf(reasons: readonly Reason[], o: { canUndo?: boolean; c
 }
 
 const n = (c: number, one: string, many = `${one}s`) => `${c} ${c === 1 ? one : many}`;
-const isMove = (kind: string) => kind === "reschedule" || kind === "unschedule";
+const isMove = (kind: string) => kind === "reschedule" || kind === "unschedule" || kind === "redistribute";
 
 /**
  * The answer to "why did it fail?", "why can't you change them?": the real blocker from the stored rows, what stayed

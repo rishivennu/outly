@@ -293,6 +293,57 @@ export type ChangeLine = {
   code?: string | null;
   /** R1574: what was asked for, when the post still holds `before` (blocked, waiting for a decision, failed). */
   requested?: string | null;
+  /** R1588: the post's cover or file thumbnail (a gateway path), null when it has none. */
+  thumb?: string | null;
+};
+
+/** R1588: a spread over days, as the card shows it before anything changes. Counts are posts (content items), not destinations. */
+export type ScheduleSummary = {
+  /** Content items asked about, and the destinations they go to (one reel to three platforms = 1 and 3). */
+  total: number;
+  destinations: number;
+  /** Days that break the rhythm now, and the posts on them. */
+  conflictDays: number;
+  conflictPosts: number;
+  moving: number;
+  already: number;
+  blocked: number;
+  /** Posts with no free day under the rhythm within two years. */
+  noSlot: number;
+  /** "Sat 26 Dec 2026 to Sun 24 Jan 2027", null when nothing is placed. */
+  range: string | null;
+  first: string | null;
+  last: string | null;
+  /** "one video a day", "two posts a day, weekdays only". */
+  frequency: string;
+  /** "10:00 PM", or null when each post keeps its own time of day. */
+  time: string | null;
+  timeSource: "asked" | "saved" | "kept";
+  tz: string;
+  /** The first new date: "today", "tomorrow" or "Mon 28 Dec". */
+  start: string;
+  order: "original" | "only_conflicts";
+  /** Other posts on these accounts that use up their day and are not moved. */
+  fixed: number;
+  /** The accounts the rhythm is held on, by name ("@studio"). */
+  accounts: string[];
+};
+
+/** R1588: the calendar read back after a spread ran. */
+export type ScheduleVerify = {
+  rescheduled: number;
+  already: number;
+  blocked: number;
+  failed: number;
+  /** Clashes with the rhythm still on the calendar that involve the posts asked about. */
+  remainingConflicts: number;
+  /** Posts that were part of the change and are no longer on the calendar. */
+  lost: number;
+  /** New posts with the same file as a moved one, made since the approval (should be 0). */
+  duplicated: number;
+  /** Moved posts still scheduled at exactly their new time (their publishing job is the one that claims them). */
+  queued: number;
+  checkedAt: string;
 };
 
 /** R1574: an account (or a kind of change) the agent settings keep the agent away from, as Review permissions lists it. */
@@ -366,6 +417,9 @@ export type OperationView = {
   canUndo: boolean;
   canRetry: boolean;
   undo: { undone: number; conflicts: number; skipped: number; platforms: string[] | null; at: string } | null;
+  /** R1588: a spread over days: the plan before, and the calendar read back after (null until it ran). */
+  schedule?: ScheduleSummary;
+  verify?: ScheduleVerify | null;
   /** More posts matched than one operation takes; the rest were left out. */
   truncated: boolean;
   /** R1568: applied without a yes because the creator turned on "Auto-run reversible edits". */

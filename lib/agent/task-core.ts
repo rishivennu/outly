@@ -9,8 +9,10 @@ import { PLATFORM_META, type Platform } from "../domain";
 import type { TargetOp } from "./caption-edit-core";
 import { parseTags } from "./caption-edit-core";
 import { timeLabel } from "./dates-core";
+import { frequencyLabel, mergeFrequency } from "./schedule-core";
 import { EMPTY, type Action, type Entities, type PrefKey, type Refs, type Turn } from "./intent-core";
 import type { AgentPrefs } from "./types";
+import type { ScheduleSummary, ScheduleVerify } from "./views";
 
 /** Spec section 10, in order. A task row always carries exactly one of these. */
 export const TASK_STATUSES = [
@@ -69,13 +71,13 @@ export const isTaskStatus = (s: string): s is TaskStatus => (TASK_STATUSES as re
 
 export const CAPTION_ACTIONS: readonly Action[] = ["append_caption", "prepend_caption", "remove_caption", "replace_caption", "set_caption", "add_hashtags", "remove_hashtags", "set_title"];
 /** R1568: generate_captions writes AI captions into posts that have none; repurpose_best makes one new draft. Both are previewed and approved like any change. */
-export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best"];
+export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best", "redistribute"];
 export const isWrite = (a: Action | null): boolean => !!a && WRITE_ACTIONS.includes(a);
 
 export type Risk = "read" | "reversible" | "high";
 /** How careful an action is. Sending a failed post out again and taking many posts off the schedule can't be taken back quietly. */
 export function riskOf(action: Action, count = 0): Risk {
-  if (action === "list") return "read";
+  if (action === "list" || action === "check_schedule") return "read";
   if (action === "retry_failed") return "high";
   if (action === "unschedule" && count > 10) return "high";
   return "reversible";
@@ -97,6 +99,12 @@ export function missingOf(e: Entities): Ask | null {
   if (a === "set_caption" && !e.text) return { key: "text", question: "What should the new caption say?", chips: [] };
   if ((a === "add_hashtags" || a === "remove_hashtags") && !e.tags?.length) return { key: "tags", question: a === "add_hashtags" ? "Which hashtags should I add?" : "Which hashtags should I remove?", chips: [] };
   if (a === "set_title" && !e.title) return { key: "title", question: "What should the title be?", chips: [] };
+  // R1588: a spread needs nothing more: one per day, from today, at the saved or each post's own time, unless said.
+  if (a === "redistribute" && e.toTime?.ambiguous) {
+    const h = e.toTime.h % 12 || 12;
+    const m = e.toTime.min ? `:${String(e.toTime.min).padStart(2, "0")}` : "";
+    return { key: "ampm", question: `Is that ${h}${m} in the morning or in the evening?`, chips: [`${h}${m} AM`, `${h}${m} PM`] };
+  }
   if (a === "reschedule") {
     if (!e.toDay && !e.toTime) return { key: "to", question: "When should I move them to? For example: Saturday at 8 PM.", chips: ["Tomorrow", "Saturday", "8 PM"] };
     if (e.toTime?.ambiguous) {
@@ -107,7 +115,7 @@ export function missingOf(e: Entities): Ask | null {
   }
   // A change to "all scheduled posts" with nothing to narrow it is asked about first: it could be every post there is.
   // Writing captions is already narrowed to posts with none; the best post is one post, found by its numbers.
-  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "repurpose_best" && !hasScope(e)) {
+  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "repurpose_best" && a !== "redistribute" && !hasScope(e)) {
     const all = e.statuses?.length === 1 && e.statuses[0] === "draft" ? "All drafts" : "All scheduled posts";
     return { key: "scope", question: "Which posts? Pick a date range, or say all of them.", chips: ["This week", "Next week", "Tomorrow", all] };
   }
@@ -124,6 +132,8 @@ export function statusesFor(e: Entities): NonNullable<Entities["statuses"]> {
       return ["failed"];
     case "reschedule":
     case "unschedule":
+    case "redistribute":
+    case "check_schedule":
       return ["scheduled"];
     case "list":
       return ["scheduled", "draft", "published", "failed"];
@@ -186,6 +196,15 @@ export function moveLabel(e: Entities): string {
   if (day) return `Move to ${day}, keeping each post's time`;
   if (time) return `Change the time to ${time}, keeping each post's day`;
   return "Move";
+}
+
+/** R1588: what a spread does, in words: "Spread out: one video a day at 10:00 PM, from today". */
+export function spreadLabel(e: Entities, time: { h: number; min: number } | null = e.keepTime ? null : e.toTime): string {
+  const noun = e.format === "video" ? "reel" : "post";
+  const rhythm = frequencyLabel(e.frequency, noun);
+  const at = time ? ` at ${timeLabel(time)}` : ", each keeping its time of day";
+  const from = e.toDay ? `, from ${e.toDay.name ?? `${e.toDay.d}/${e.toDay.m}/${e.toDay.y}`}` : "";
+  return e.onlyConflicts ? `Move only the posts that break ${rhythm}${at}${from}` : `Spread out: ${rhythm}${at}${from}`;
 }
 
 /* ---------- merging a turn into what is known ---------- */
@@ -301,6 +320,24 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
 
   if (turn.kind === "request") {
     const typed = { ...EMPTY, ...turn.entities, action: turn.action };
+    if (turn.action === "redistribute") {
+      // R1588: a new rhythm or time for the spread in play adjusts that plan; it never starts the task over.
+      if (open?.entities.action === "redistribute" && (open.status === "awaiting_clarification" || isPreviewStatus(open.status))) {
+        const said: Partial<Entities> = { ...turn.entities };
+        delete said.allDates;
+        delete said.statuses;
+        if (said.frequency !== undefined) said.frequency = mergeFrequency(open.entities.frequency, said.frequency ?? null, raw);
+        return { do: "update", entities: mergeEntities(open.entities, { ...said, ...(said.toTime ? { keepTime: false } : {}) }) };
+      }
+      // "Spread them out" right after a list or a calendar check: the posts it showed.
+      const l = ctx.lastList;
+      const narrowed = turn.entities.range || turn.entities.platforms?.length || turn.entities.accountNames?.length || turn.entities.batch || turn.entities.query;
+      if (turn.refs.previousPosts && l && !narrowed && (!l.statuses || l.statuses.includes("scheduled"))) {
+        const base: Entities = { ...typed, platforms: l.platforms, accountNames: l.accountNames, batch: l.batch, query: l.query, format: typed.format ?? l.format };
+        return { do: "start", entities: l.range ? mergeEntities(base, { range: l.range }) : base };
+      }
+      return { do: "start", ...withPrefs(typed, turn.refs, ctx.prefs) };
+    }
     const typedScope = !!(typed.range || typed.allDates || typed.statuses || typed.limit || typed.batch || typed.query);
     return { do: "start", ...withPrefs(withRefs(typed, turn.refs, ctx, typedScope), turn.refs, ctx.prefs) };
   }
@@ -351,9 +388,22 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
   }
 
   if (turn.kind === "patch") {
-    const p = turn.patch;
+    const p0 = turn.patch;
+    // R1588: a rhythm follow-up is laid over the rhythm it changes ("weekdays only" keeps "two a day").
+    const rhythmBase = open?.entities.action === "redistribute" ? open.entities.frequency : ctx.lastOp?.entities.action === "redistribute" ? ctx.lastOp.entities.frequency : null;
+    const p: Partial<Entities> = p0.frequency !== undefined ? { ...p0, frequency: mergeFrequency(rhythmBase, p0.frequency ?? null, raw) } : p0;
     const moves = p.toDay !== undefined || p.toTime !== undefined;
+    // R1588: "two per day instead", "weekdays only", "keep their times".
+    const rhythm = p.frequency !== undefined || p.onlyConflicts !== undefined || p.keepTime !== undefined;
     if (open && (open.status === "awaiting_clarification" || isPreviewStatus(open.status))) {
+      if (open.entities.action === "redistribute" && (moves || rhythm) && !(ask && (ask.key === "text" || ask.key === "find" || ask.key === "title"))) {
+        // "At 10 PM", "make it 8 AM instead", "two per day": the same posts, a new plan.
+        return { do: "update", entities: mergeEntities(open.entities, { ...p, ...(p.toTime ? { keepTime: false } : {}) }) };
+      }
+      if (rhythm && open.entities.action !== "redistribute") {
+        const scope = ctx.lastOp ? { ...EMPTY, fromOperationId: ctx.lastOp.id } : { ...open.entities, text: null, find: null, tags: null, title: null, toDay: null, toTime: null };
+        return { do: "start", entities: mergeEntities({ ...scope, action: "redistribute", statuses: ["scheduled"] }, p) };
+      }
       // A long unquoted answer to "what text?" is the text, even if it happens to contain a date word.
       if (ask && (ask.key === "text" || ask.key === "find" || ask.key === "title") && p.text === undefined && words > 3 && !turn.negated) {
         return { do: "update", entities: mergeEntities(open.entities, ask.key === "title" ? { title: unquote(raw) } : ask.key === "find" ? { find: unquote(raw) } : { text: unquote(raw) }) };
@@ -373,6 +423,13 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
       }
       return { do: "update", entities: next };
     }
+    // R1588: a new rhythm right after a spread (or a list) plans the same posts again. With nothing to point at, it is not a task.
+    if (rhythm && ctx.lastOp) {
+      const was = ctx.lastOp.entities;
+      const base: Entities = was.action === "redistribute" ? { ...was, fromOperationId: ctx.lastOp.id, excludeOperationId: null } : { ...EMPTY, action: "redistribute", statuses: ["scheduled"], fromOperationId: ctx.lastOp.id };
+      return { do: "start", entities: mergeEntities({ ...base, action: "redistribute", statuses: ["scheduled"] }, p) };
+    }
+    if (rhythm && ctx.lastList) return { do: "start", entities: mergeEntities({ ...ctx.lastList, action: "redistribute", statuses: ["scheduled"], limit: null }, p) };
     if (moves && ctx.lastOp) return { do: "start", entities: mergeEntities({ ...EMPTY, action: "reschedule", fromOperationId: ctx.lastOp.id }, p) };
     if ((turn.refs.remaining || turn.refs.sameText) && ctx.lastOp?.entities.action) {
       const base: Entities = { ...EMPTY, action: ctx.lastOp.entities.action, text: ctx.lastOp.entities.text, find: ctx.lastOp.entities.find, tags: ctx.lastOp.entities.tags, title: ctx.lastOp.entities.title, toDay: ctx.lastOp.entities.toDay, toTime: ctx.lastOp.entities.toTime };
@@ -404,7 +461,7 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
 /** Did the selection or the change itself move? A task that was approved or previewed needs a fresh preview then. */
 export function materiallyChanged(a: Entities, b: Entities): boolean {
   const key = (e: Entities) =>
-    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min]]);
+    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min], e.frequency, e.onlyConflicts, e.keepTime]);
   return key(a) !== key(b);
 }
 
@@ -449,6 +506,64 @@ export function doneText(what: string, c: Counts, cancelled = false): string {
  * `blocked`: posts the agent may not change yet (access). `needsInput`: posts waiting for a decision (a time that has
  * passed). Neither is ever "none of them needs this change" (spec section 32).
  */
+/**
+ * R1588: the chat line for a spread, from the stored summary: what was found, which days break the rhythm now, what
+ * moves where and when, what is held back and why. Counts and labels only, never captions.
+ */
+export function spreadText(s: ScheduleSummary, o: { auto?: boolean } = {}): string {
+  const noun = /\breels?\b/.test(s.frequency) ? "reel" : "post";
+  const on = s.accounts.length ? ` on ${s.accounts.slice(0, 4).join(", ")}${s.accounts.length > 4 ? ` and ${s.accounts.length - 4} more` : ""}` : "";
+  const bits: string[] = [];
+  if (!s.total) return `I looked at your calendar and found no upcoming scheduled ${noun}s to spread out.`;
+  bits.push(`I found ${n(s.total, `upcoming ${noun}`)}${on}${s.destinations > s.total ? ` (${s.destinations} destinations: a ${noun} that goes to several accounts counts once)` : ""}.`);
+  bits.push(s.conflictDays ? `${n(s.conflictDays, "day")} ${s.conflictDays === 1 ? "goes" : "go"} over ${s.frequency} right now.` : `No day goes over ${s.frequency} right now.`);
+  if (s.moving) {
+    const at = s.time ? ` at ${s.time} (${s.tz})` : ", each keeping its time of day";
+    const start = s.start === "today" ? "starting today" : `starting ${s.start}`;
+    const keep = s.order === "only_conflicts" ? "and every other one stays where it is" : "in their original order";
+    bits.push(`${o.auto ? "I moved" : "I'll move"} ${s.moving === s.total ? (s.total === 1 ? "it" : `all ${s.moving}`) : `${s.moving} of them`} to ${s.frequency}${at}, ${start}${s.range ? ` (${s.range})` : ""}, ${keep}.`);
+  }
+  if (s.already) bits.push(`${n(s.already, noun)} already ${s.already === 1 ? "sits" : "sit"} on the right day.`);
+  if (s.blocked) bits.push(`${n(s.blocked, noun)} can't be moved yet: ${s.blocked === 1 ? "it goes" : "they go"} to an account the agent may not manage, or one that needs reconnecting, so ${s.blocked === 1 ? "it keeps its" : "they keep their"} date. Allow access on the card and I'll include ${s.blocked === 1 ? "it" : "them"}.`);
+  if (s.noSlot) bits.push(`${n(s.noSlot, noun)} ${s.noSlot === 1 ? "has" : "have"} no free day under this rhythm in the next two years, so ${s.noSlot === 1 ? "it stays" : "they stay"} where ${s.noSlot === 1 ? "it is" : "they are"}.`);
+  const other = Math.max(0, s.total - s.moving - s.already - s.blocked - s.noSlot);
+  if (other) bits.push(`${n(other, noun)} ${other === 1 ? "stays" : "stay"} where ${other === 1 ? "it is" : "they are"} (about to go out, or it can't move as asked); the card says why.`);
+  if (s.moving) bits.push(o.auto ? "Only the dates changed." : "Only the dates change: captions, media, settings and destinations stay as they are, and nothing is published, copied or deleted. Nothing moves until you approve.");
+  else if (!s.blocked && !s.noSlot && !other) bits.push(`Every ${noun} already fits ${s.frequency}, so nothing needs to move.`);
+  return bits.join(" ");
+}
+
+/**
+ * R1588: after a spread ran, what the calendar shows: moved and confirmed, already right, blocked, failed, and whether
+ * any day still goes over the rhythm. Never "nothing needed changing" while posts are blocked or still clash.
+ */
+export function verifyText(v: ScheduleVerify, frequency: string): string {
+  const rhythm = frequency || "the rhythm";
+  const parts = [`${n(v.rescheduled, "post")} moved and confirmed on the calendar`];
+  if (v.already) parts.push(`${v.already} already right`);
+  if (v.blocked) parts.push(`${v.blocked} blocked by permissions`);
+  if (v.failed) parts.push(`${v.failed} failed to update`);
+  const bits = [`I checked the calendar: ${parts.join(", ")}.`];
+  bits.push(v.remainingConflicts ? `${n(v.remainingConflicts, "day")} still ${v.remainingConflicts === 1 ? "goes" : "go"} over ${rhythm}; say "spread them out again" and I'll fix ${v.remainingConflicts === 1 ? "it" : "them"}.` : `No day goes over ${rhythm} on these accounts.`);
+  if (v.lost) bits.push(`${n(v.lost, "post")} from this change ${v.lost === 1 ? "is" : "are"} no longer on the calendar.`);
+  if (v.duplicated) bits.push(`${n(v.duplicated, "new post")} ${v.duplicated === 1 ? "uses" : "use"} the same file as a moved one; I made no copies, so check the Calendar.`);
+  return bits.join(" ");
+}
+
+/** R1588: what a follow-up changed in a spread plan ("At 8 AM instead"), said before the new plan. Empty when nothing did. */
+export function planChange(a: Entities, b: Entities): string {
+  const noun = b.format === "video" ? "reel" : "post";
+  const bits: string[] = [];
+  if (b.toTime && !b.keepTime && (!a.toTime || a.keepTime || a.toTime.h !== b.toTime.h || a.toTime.min !== b.toTime.min)) bits.push(`${timeLabel(b.toTime)}${a.toTime && !a.keepTime ? ` instead of ${timeLabel(a.toTime)}` : ""}`);
+  if (b.keepTime && !a.keepTime) bits.push("each post keeping its time of day");
+  if (JSON.stringify(a.frequency) !== JSON.stringify(b.frequency)) bits.push(frequencyLabel(b.frequency, noun));
+  if (a.onlyConflicts !== b.onlyConflicts) bits.push(b.onlyConflicts ? "only the posts that clash move" : "every post is spread out");
+  if (JSON.stringify(a.platforms ?? []) !== JSON.stringify(b.platforms ?? []) && b.platforms?.length) bits.push(`${b.platforms.map((p) => PLATFORM_META[p].name).join(" and ")} only`);
+  if (JSON.stringify(a.accountNames ?? []) !== JSON.stringify(b.accountNames ?? []) && b.accountNames?.length) bits.push(`${b.accountNames.map((x) => `@${x.replace(/^@/, "")}`).join(", ")} only`);
+  if ((a.toDay ? `${a.toDay.y}-${a.toDay.m}-${a.toDay.d}` : "") !== (b.toDay ? `${b.toDay.y}-${b.toDay.m}-${b.toDay.d}` : "") && b.toDay) bits.push(`starting ${b.toDay.name ?? `${b.toDay.d}/${b.toDay.m}`}`);
+  return bits.length ? `Updated the plan: ${bits.join(", ")}.` : "";
+}
+
 export function previewText(what: string, scope: string, posts: number, toChange: number, x: { blocked?: number; needsInput?: number; moves?: boolean } = {}): string {
   if (!posts) return `I looked for ${scope.charAt(0).toLowerCase()}${scope.slice(1)} and found none, so there is nothing to change.`;
   const blocked = x.blocked ?? 0;

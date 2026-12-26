@@ -1,5 +1,5 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
-import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, TaskView } from "@/lib/agent/views";
+import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify, TaskView } from "@/lib/agent/views";
 import { OUTCOME_LABEL, isOutcomeCode } from "@/lib/agent/outcome-core";
 import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
 import type { Tone } from "./agent-core";
@@ -53,7 +53,7 @@ export function blockedLine(op: Pick<OperationView, "counts" | "result" | "kind"
   if (!b && dest) return `${many(dest, "destination")} ${dest === 1 ? "is" : "are"} blocked: the agent doesn't have permission to manage ${dest === 1 ? "it" : "them"}, so ${dest === 1 ? "it stays" : "they stay"} as ${dest === 1 ? "it is" : "they are"}.`;
   if (!b) return null;
   const where = dest ? `${many(dest, "destination")} on ${b === 1 ? "it" : "them"}` : b === 1 ? "it" : "them";
-  const stays = op.kind === "reschedule" || op.kind === "unschedule" ? `${b === 1 ? "It keeps its" : "They keep their"} original publishing time.` : `${b === 1 ? "It stays" : "They stay"} as ${b === 1 ? "it is" : "they are"}.`;
+  const stays = op.kind === "reschedule" || op.kind === "unschedule" || op.kind === "redistribute" ? `${b === 1 ? "It keeps its" : "They keep their"} original publishing time.` : `${b === 1 ? "It stays" : "They stay"} as ${b === 1 ? "it is" : "they are"}.`;
   return `${many(b, "post")} ${b === 1 ? "is" : "are"} blocked: the agent doesn't have permission to manage ${where}. ${stays}`;
 }
 
@@ -386,4 +386,59 @@ export function excerpt(before: string, after: string, max = 240, lead = 60): { 
     return `${from > 0 ? "…" : ""}${body}${from + max < t.length ? "…" : ""}`;
   };
   return { before: cut(before), after: cut(after) };
+}
+
+
+/* ---------- R1588: a spread over days ---------- */
+
+export type PlanRow = { key: string; label: string; value: string };
+
+/** The compact plan on the card: what was found, the clashes now, what moves, the new dates, rhythm, time, accounts. */
+export function planRows(s: ScheduleSummary): PlanRow[] {
+  const rows: PlanRow[] = [
+    { key: "found", label: "Found", value: s.destinations > s.total ? `${s.total} (${s.destinations} destinations)` : String(s.total) },
+    { key: "conflicts", label: "Days over the rhythm now", value: String(s.conflictDays) },
+    { key: "moving", label: "Moving", value: String(s.moving) },
+  ];
+  if (s.range) rows.push({ key: "range", label: "New dates", value: s.range });
+  rows.push({ key: "frequency", label: "Rhythm", value: s.frequency ? s.frequency.charAt(0).toUpperCase() + s.frequency.slice(1) : "One a day" });
+  rows.push({ key: "time", label: "Time", value: `${s.time ?? "Each keeps its time"}${s.tz ? ` (${s.tz})` : ""}${s.timeSource === "saved" ? ", your saved time" : ""}` });
+  if (s.accounts.length) rows.push({ key: "accounts", label: "Accounts", value: s.accounts.join(", ") });
+  if (s.blocked) rows.push({ key: "blocked", label: "Blocked", value: String(s.blocked) });
+  if (s.noSlot) rows.push({ key: "noSlot", label: "No free day", value: String(s.noSlot) });
+  return rows;
+}
+
+/** The calendar read back after a spread, as separate counts. Never "no changes" while posts are blocked or still clash. */
+export function verifyRows(v: ScheduleVerify): CountRow[] {
+  const rows: CountRow[] = [
+    { key: "rescheduled", label: "Rescheduled", value: v.rescheduled, tone: "ok" },
+    { key: "already", label: "Already correct", value: v.already, tone: "idle" },
+    { key: "blocked", label: "Blocked by permissions", value: v.blocked, tone: "warn" },
+    { key: "failed", label: "Failed to update", value: v.failed, tone: "bad" },
+    { key: "conflicts", label: "Still over the rhythm", value: v.remainingConflicts, tone: "warn" },
+  ];
+  return rows.filter((r) => r.value > 0 || r.key === "rescheduled" || r.key === "conflicts");
+}
+
+/** "Change frequency": each choice is said in the chat, where the plan in play is adjusted (never started over). */
+export const FREQ_CHOICES: readonly { label: string; say: string }[] = [
+  { label: "One a day", say: "One per day instead" },
+  { label: "Two a day", say: "Two per day instead" },
+  { label: "Every other day", say: "Every other day instead" },
+  { label: "Three a week", say: "Three per week instead" },
+  { label: "Weekdays only", say: "Weekdays only instead" },
+  { label: "Weekends only", say: "Weekends only instead" },
+];
+/** Shown when the plan keeps to weekdays or weekends: lifts that rule and keeps the count. */
+export const ANY_DAY_CHOICE = { label: "Any day of the week", say: "Any day of the week instead" } as const;
+
+/** "Change time": a time from the picker ("20:00") as the words the chat reads ("At 8:00 PM instead"). Null when unreadable. */
+export function timeSay(value: string): string | null {
+  const m = value.match(/^(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return `At ${h % 12 || 12}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} instead`;
 }

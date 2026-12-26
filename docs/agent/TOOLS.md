@@ -89,6 +89,28 @@ that reads, drafts or sends follows the accounts and platforms in the agent sett
 Analytics tools read real numbers or say there are none. They never fill gaps. They read only the accounts the
 agent may use for the task: the member's scope, the agent settings and the accounts picked in the composer (R1453).
 
+## Scheduling (R1588, `lib/agent/tools/schedule.ts`)
+
+The chat's scheduling tools. Every post comes from Outlly's own database and calendar (never a platform's API),
+inside the workspace, the member's account scope and the agent's settings. Every date comes from the pure engine in
+`lib/agent/schedule-core.ts`, in the creator's timezone; a model never supplies one. The creator never gives an id:
+the task layer fills the inputs from their words and the conversation.
+
+| Tool | What it does | Changes anything |
+|---|---|---|
+| `list_scheduled_posts` | Scheduled posts, read page by page. `total` counts all of them; `offset` + `next` read lines past the first 30 | No |
+| `resolve_account_scope` | The accounts an ask is about (named, else the chat's scope, else all), with the ones needing reconnect or off limits | No |
+| `get_calendar_availability` | Day by day, how many posts each account already has and whether a day still has room under a rhythm | No |
+| `detect_scheduling_conflicts` | Days over a rhythm per account ("frequency") and posts within 10 minutes of each other ("exact"), told apart | No |
+| `generate_redistribution_plan` | A dry run of a spread: new dates in the original order around everything already booked | No |
+| `validate_scheduling_plan` | Holds a stored plan against the calendar as it is now (moved by hand? time passed? rhythm still held?) | No |
+| `execute_bulk_reschedule` | Stores the spread as ONE preview; the creator approves it once, or Autopilot applies it | Preview only |
+| `verify_schedule_changes` | Reads the calendar back after a run: moved, already right, blocked, failed, still over the rhythm, lost or copied | No |
+| `rollback_schedule_changes` | Puts the old dates back where the posts still hold the new ones and have not gone out; needs `confirm: true` | Yes, after a yes |
+
+One post going to Instagram, YouTube and Facebook is one content item with three destinations: it is counted once on
+each account and never conflicts with itself, and a spread moves its destinations together.
+
 ## Engine-internal
 
 Asking for approval, sending a notification and writing an activity event are done by the engine itself. They are not
