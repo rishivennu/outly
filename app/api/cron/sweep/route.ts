@@ -66,6 +66,8 @@ async function sweep(req: NextRequest) {
   const push = await drainOutbox(now).catch((e) => (console.error("[sweep] push", e), null));
   // 1141 event queue every minute (a failed post must not wait); greetings, inactivity, digests, partner deadlines on the slot.
   const assist = await import("@/lib/retention/sweep-notify").then((m) => m.sweepNotify(now, plan.housekeeping)).catch((e) => (console.error("[sweep] notify", e), null));
+  // R1594 store: purchase emails due a retry, and pending orders whose webhook is late or lost (checked with Dodo). Never fatal.
+  const store = await import("@/lib/store/orders").then((m) => m.storeSweep()).catch((e) => (console.error("[sweep] store", e), null));
   // 1142: the one-time waitlist update email. Fixes its cutoff on the first housekeeping sweep after deploy; sends a short batch once launched.
   const campaign = plan.housekeeping ? await import("@/lib/campaigns").then((m) => m.sweepCampaigns()).catch((e) => (console.error("[sweep] campaign", e), null)) : null;
   // R1242: outcomes of posts made from recommendations, every 10 minutes, at most 10 owners a run (never fatal).
@@ -146,7 +148,7 @@ async function sweep(req: NextRequest) {
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

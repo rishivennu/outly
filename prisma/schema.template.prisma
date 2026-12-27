@@ -4309,3 +4309,271 @@ model EditorTemplate {
 
   @@index([ownerId, updatedAt])
 }
+
+/// R1594 Digital Products Store (docs/digital-store.md): Outlly's own PDFs, sold one-time through Dodo Payments as
+/// merchant of record. Kept apart from subscriptions on purpose: nothing here touches Plan, Subscription or Payment.
+/// Status: draft | published | unpublished | archived. Lists are JSON strings. Money in minor units (paise, cents).
+/// `dodoProducts` maps "<mode>:<currency>:<amountMinor>" to the Dodo one-time product made for exactly that price.
+model DigitalProduct {
+  id               String    @id @default(cuid())
+  slug             String    @unique
+  status           String    @default("draft")
+  title            String
+  subtitle         String    @default("")
+  summary          String    @default("") // short description: cards, meta description fallback
+  description      String    @default("") // long description, paragraphs split on blank lines
+  headline         String    @default("") // sales page headline (falls back to the title)
+  currency         String    @default("INR")
+  priceMinor       Int
+  promoPriceMinor  Int? // charged instead of priceMinor when set and lower
+  benefits         String    @default("[]") // JSON string[]: what you'll get
+  outcomes         String    @default("[]") // JSON string[]: what you'll learn
+  audience         String    @default("[]") // JSON string[]: who this is for
+  problems         String    @default("[]") // JSON string[]: problems it helps with
+  toc              String    @default("[]") // JSON {title, page?, items: string[]}[]
+  faqs             String    @default("[]") // JSON {q, a}[] shown after the standard ones
+  terms            String    @default("") // product-specific terms, shown with the standard purchase terms
+  seoTitle         String    @default("")
+  seoDescription   String    @default("")
+  coverUrl         String    @default("") // public store-media URL
+  coverKey         String    @default("")
+  previewPages     String    @default("[]") // JSON number[]: 1-based pages copied into the public preview PDF
+  currentVersionId String?
+  dodoProducts     String    @default("{}")
+  dodoSyncedAt     DateTime?
+  dodoError        String    @default("")
+  createdBy        String    @default("")
+  publishedAt      DateTime?
+  archivedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  versions DigitalProductVersion[]
+  previews DigitalProductPreview[]
+  orders   DigitalProductOrder[]
+
+  @@index([status, publishedAt])
+  @@map("digital_products")
+}
+
+/// One uploaded file of a product. Never deleted while an entitlement points at it, so replacing the PDF keeps every
+/// earlier buyer on the version they paid for. `fileKey` lives in the private store-files bucket only.
+model DigitalProductVersion {
+  id         String   @id @default(cuid())
+  productId  String
+  version    Int
+  fileKey    String
+  fileName   String
+  sizeBytes  Int
+  sha256     String
+  pageCount  Int      @default(0)
+  checks     String   @default("{}") // JSON result of the upload checks
+  uploadedBy String   @default("")
+  createdAt  DateTime @default(now())
+
+  product      DigitalProduct              @relation(fields: [productId], references: [id])
+  entitlements DigitalProductEntitlement[]
+
+  @@unique([productId, version])
+  @@map("digital_product_versions")
+}
+
+/// Public samples: a preview PDF built from chosen pages (kind pdf) or an uploaded page image (kind image).
+model DigitalProductPreview {
+  id        String   @id @default(cuid())
+  productId String
+  kind      String // pdf | image
+  url       String
+  key       String
+  label     String   @default("")
+  pages     String   @default("[]") // JSON number[] for kind pdf
+  sort      Int      @default(0)
+  createdAt DateTime @default(now())
+
+  product DigitalProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sort])
+  @@map("digital_product_previews")
+}
+
+/// One checkout. Payment status (`status`) and delivery status (`fulfillment`) are separate on purpose: a failed email
+/// never makes a paid order look unpaid, so nobody is asked to pay twice.
+/// status: pending_payment | paid | failed | cancelled | expired | refunded | partially_refunded | disputed | dispute_lost
+/// fulfillment: pending | queued | sent | failed
+model DigitalProductOrder {
+  id                String    @id @default(cuid())
+  ref               String    @unique // OS-XXXXXXXX, shown to the customer
+  productId         String
+  versionId         String // the file this order buys, pinned at checkout
+  email             String // lowercase, as typed at checkout
+  name              String    @default("")
+  paidEmail         String    @default("") // the email Dodo confirmed on the payment
+  currency          String
+  amountMinor       Int // what this checkout charges, tax inclusive
+  listPriceMinor    Int // the regular price at checkout time
+  dodoProductId     String
+  mode              String // test | live
+  status            String    @default("pending_payment")
+  fulfillment       String    @default("pending")
+  checkoutSessionId String?   @unique
+  paymentId         String?   @unique // the one Dodo payment that paid this order
+  accessHash        String // sha256 of the confirmation-page token
+  utm               String    @default("{}")
+  referrer          String    @default("")
+  ipHash            String    @default("")
+  note              String    @default("")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  paidAt            DateTime?
+  refundedAt        DateTime?
+
+  product     DigitalProduct                @relation(fields: [productId], references: [id])
+  payments    DigitalProductPayment[]
+  entitlement DigitalProductEntitlement?
+  deliveries  DigitalProductEmailDelivery[]
+  acceptance  ProductTermsAcceptance?
+
+  @@index([status, createdAt])
+  @@index([email])
+  @@index([productId, status])
+  @@map("digital_product_orders")
+}
+
+/// What Dodo says about the payment behind an order. Unique per provider payment id, so one payment can never fulfil
+/// a second order. No card data is ever stored.
+model DigitalProductPayment {
+  id                 String   @id @default(cuid())
+  orderId            String
+  provider           String   @default("dodo")
+  mode               String
+  providerPaymentId  String
+  status             String // succeeded | failed | cancelled | processing | refunded | partially_refunded | disputed | dispute_won | dispute_lost
+  amountMinor        Int
+  taxMinor           Int?
+  currency           String
+  settlementMinor    Int?
+  settlementCurrency String   @default("")
+  refundedMinor      Int      @default(0)
+  method             String   @default("")
+  customerEmail      String   @default("")
+  verifiedVia        String   @default("") // webhook | reconcile | admin
+  raw                String   @default("{}")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  order DigitalProductOrder @relation(fields: [orderId], references: [id])
+
+  @@unique([provider, providerPaymentId])
+  @@index([orderId])
+  @@map("digital_product_payments")
+}
+
+/// The right to download one version. Created in the same transaction that marks the order paid. The access link
+/// carries a random token whose sha256 is `tokenHash`; "new link" rotates it and the old link stops working.
+/// status: active | suspended (dispute open) | revoked (refund, dispute lost, admin)
+model DigitalProductEntitlement {
+  id             String    @id @default(cuid())
+  orderId        String    @unique
+  productId      String
+  versionId      String
+  email          String
+  status         String    @default("active")
+  reason         String    @default("")
+  tokenHash      String    @unique
+  tokenIssuedAt  DateTime  @default(now())
+  downloads      Int       @default(0)
+  lastDownloadAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  order        DigitalProductOrder      @relation(fields: [orderId], references: [id])
+  version      DigitalProductVersion    @relation(fields: [versionId], references: [id])
+  downloadLogs DigitalProductDownload[]
+
+  @@index([email])
+  @@index([productId])
+  @@map("digital_product_entitlements")
+}
+
+/// Every download attempt, allowed or not. outcome: ok | limited | inactive | missing | error
+model DigitalProductDownload {
+  id            String   @id @default(cuid())
+  entitlementId String
+  outcome       String
+  ipHash        String   @default("")
+  userAgent     String   @default("")
+  createdAt     DateTime @default(now())
+
+  entitlement DigitalProductEntitlement @relation(fields: [entitlementId], references: [id])
+
+  @@index([entitlementId, createdAt])
+  @@index([createdAt])
+  @@map("digital_product_downloads")
+}
+
+/// One delivery email, sent by the sweep with retries. kind: purchase | resend | recovery | new_link
+/// status: queued | sending | sent | failed (will retry) | gave_up
+model DigitalProductEmailDelivery {
+  id          String    @id @default(cuid())
+  orderId     String
+  kind        String
+  to          String
+  status      String    @default("queued")
+  attempts    Int       @default(0)
+  nextAt      DateTime  @default(now())
+  attached    Boolean   @default(false)
+  error       String    @default("")
+  emailLogId  String    @default("")
+  providerId  String    @default("")
+  requestedBy String    @default("system")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  sentAt      DateTime?
+
+  order DigitalProductOrder @relation(fields: [orderId], references: [id])
+
+  @@index([status, nextAt])
+  @@index([orderId])
+  @@map("digital_product_email_deliveries")
+}
+
+/// The purchase terms as shown at checkout. A new wording is a new row; old rows stay so every order keeps the
+/// exact text it was accepted under. `body` is JSON {title, text}[].
+model ProductPolicyVersion {
+  id        String   @id @default(cuid())
+  version   String   @unique
+  body      String
+  sha256    String
+  createdAt DateTime @default(now())
+
+  acceptances ProductTermsAcceptance[]
+
+  @@map("product_policy_versions")
+}
+
+/// The buyer ticked "I agree" to this policy version before checkout.
+model ProductTermsAcceptance {
+  id              String   @id @default(cuid())
+  orderId         String   @unique
+  policyVersionId String
+  email           String
+  acceptedAt      DateTime @default(now())
+  ipHash          String   @default("")
+  userAgent       String   @default("")
+
+  order  DigitalProductOrder  @relation(fields: [orderId], references: [id])
+  policy ProductPolicyVersion @relation(fields: [policyVersionId], references: [id])
+
+  @@map("product_terms_acceptances")
+}
+
+/// Page views and checkouts started per product per day (IST), for the conversion rate. No visitor ids.
+model DigitalProductStat {
+  productId String
+  day       String
+  views     Int    @default(0)
+  checkouts Int    @default(0)
+
+  @@id([productId, day])
+  @@map("digital_product_stats")
+}

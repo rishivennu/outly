@@ -18,10 +18,10 @@ const AUTH_PAGES = ["/login", "/signup"];
 // R1358: /compare (Outlly vs Buffer and so on) is open the same way, signed out and in waitlist mode.
 // R1367: the product pages (/features and each feature, /for/<audience>, /pricing, /integrations, /about) are real
 // pages now and open the same way. The list of pages is lib/marketing/page-registry.ts; a test keeps the two in step.
-const OPEN = ["/", "/privacy", "/terms", "/contact", "/help", "/changelog", "/status", "/security", "/waitlist", "/maintenance", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about"];
+const OPEN = ["/", "/privacy", "/terms", "/contact", "/help", "/changelog", "/status", "/security", "/waitlist", "/maintenance", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about", "/store"];
 // A review link is its own credential: the reviewer has no account here.
 // A share link (/r/code) and a team invite must work before the visitor has an account.
-const OPEN_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
+const OPEN_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/", "/store/"];
 // Pages that need a session. Anything not listed here and not public is either a real public file
 // (og image, icons) or a typo, and a typo deserves the 404 page, not a sign-in wall.
 const STUDIO = ["/home", "/link-in-bio", "/create", "/content", "/calendar", "/analytics", "/intelligence", "/clipper", "/editor", "/profile-review", "/inbox", "/auto-replies", "/approvals", "/agent", "/live", "/accounts", "/billing", "/settings", "/support", "/mascot", "/share-target", "/app-share", "/dashboard"];
@@ -30,7 +30,7 @@ const needsSession = (p: string) => STUDIO.some((s) => p === s || p.startsWith(s
 // indexed from a link ("Indexed, though blocked by robots.txt", /home, Search Console 11-06) and Google never sees a
 // noindex it may not fetch. So robots.txt now lets them be crawled and every answer here says noindex, the
 // sign-in and waitlist redirects included. Public pages (/, legal, help, contact, waitlist) are not in this list.
-const NOINDEX = [...STUDIO, ...AUTH_PAGES, "/admin", "/review", "/r", "/l", "/team", "/maintenance", "/unsubscribe", "/account-deleted", "/app-auth", "/verify-invoice"];
+const NOINDEX = [...STUDIO, ...AUTH_PAGES, "/admin", "/review", "/r", "/l", "/team", "/maintenance", "/unsubscribe", "/account-deleted", "/app-auth", "/verify-invoice", "/store/order", "/store/access", "/store/recover"];
 export const noIndex = (p: string) => NOINDEX.some((s) => p === s || p.startsWith(s + "/"));
 // Old or guessed marketing URLs that point at a section of the home page.
 // R1367: /pricing and /features were here; they are pages of their own now, so a search engine has a URL to rank
@@ -51,11 +51,11 @@ const LH_HINT = "outlly_lh";
 // they join; its sign-up buttons scroll to the waitlist form on the page. Open: the landing page, help and contact,
 // the waitlist page itself, the legal pages its form links to, and links that are their own credential
 // (emailed invites, team invites, client review links, share links). Sign-up and the studio stay closed.
-const WAITLIST_OPEN = ["/", "/help", "/contact", "/changelog", "/status", "/security", "/waitlist", "/privacy", "/terms", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about"];
+const WAITLIST_OPEN = ["/", "/help", "/contact", "/changelog", "/status", "/security", "/waitlist", "/privacy", "/terms", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about", "/store"];
 // Maintenance on: strangers only reach these. /login lets members back in; nobody can sign up.
 // /unsubscribe: leaving a mailing list must work whatever mode the site is in.
 const MAINTENANCE_OPEN = ["/maintenance", "/status", "/login", "/privacy", "/terms", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice"];
-const WAITLIST_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/"];
+const WAITLIST_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/", "/store/"];
 
 function sync(req: NextRequest, res: NextResponse, name: string, on: boolean, maxAge: number | undefined) {
   const has = req.cookies.get(name)?.value === "1";

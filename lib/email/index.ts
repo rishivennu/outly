@@ -16,7 +16,7 @@ export interface Mail {
   html: string;
   /** Plain-text part. Built from `html` when left out, so no email ever goes out HTML-only. */
   text?: string;
-  kind: "invoice" | "ticket_opened" | "ticket_reply" | "test" | "subscription" | "maintenance" | "weekly_report" | "team_invite" | "referral" | "waitlist" | "notice" | "nudge" | "winback" | "growth" | "otp" | "security" | "beta" | "founding" | "pip_transcript" | "announcement" | "watchdog" | "partner" | "workshop" | "costs";
+  kind: "invoice" | "ticket_opened" | "ticket_reply" | "test" | "subscription" | "maintenance" | "weekly_report" | "team_invite" | "referral" | "waitlist" | "notice" | "nudge" | "winback" | "growth" | "otp" | "security" | "store" | "beta" | "founding" | "pip_transcript" | "announcement" | "watchdog" | "partner" | "workshop" | "costs";
   attachments?: { filename: string; content: Buffer }[];
   /** Secrets (a sign-in code) masked in the Outbox copy once a real provider has delivered the email. */
   redact?: string[];
@@ -210,16 +210,16 @@ const stat = (value: string, label: string, tone: Tone, size = 46) =>
 
 const footLink = (path: string, label: string) => `<a href="${appUrl()}${path}" style="color:${C.ink};font-family:${BODY};text-decoration:none">${label}</a>`;
 
-const footer = () => `<tr><td class="gutter" style="padding:40px 40px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="2" style="height:0;border-top:2px dashed ${C.rule};font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>
+const footer = (store = false) => `<tr><td class="gutter" style="padding:40px 40px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="2" style="height:0;border-top:2px dashed ${C.rule};font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>
 <tr><td class="gutter" style="padding:22px 40px 0;font-family:${BODY};font-size:14px;line-height:1.6;font-weight:bold;color:${C.ink}">Questions? Just reply. A real person from the team reads every one, or visit the <a href="${appUrl()}/help" style="color:${C.ink};font-family:${BODY};text-decoration:underline">Help centre</a>.</td></tr>
 <tr><td class="gutter" style="padding:22px 40px 0">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td class="foot-l" valign="bottom" align="left"><a href="${appUrl()}/" style="text-decoration:none"><img class="wm" src="${art("logo-light.png")}" width="164" height="48" alt="Outlly" style="display:block;width:164px;height:auto;border:0;font-family:${DISPLAY};font-size:30px;font-weight:800;color:${C.ink}"></a></td>
-<td class="foot-r" valign="bottom" align="right" style="text-align:right;font-family:${BODY};font-size:13px;line-height:2;font-weight:bold">${footLink("/help", "Help centre")}<br>${footLink("/privacy", "Privacy")} &nbsp;&middot;&nbsp; ${footLink("/terms", "Terms")}<br>${footLink("/settings", "Settings")}</td>
+<td class="foot-r" valign="bottom" align="right" style="text-align:right;font-family:${BODY};font-size:13px;line-height:2;font-weight:bold">${footLink("/help", "Help centre")}<br>${footLink("/privacy", "Privacy")} &nbsp;&middot;&nbsp; ${footLink("/terms", "Terms")}${store ? `<br>${footLink("/store/recover", "Find my purchase")}` : `<br>${footLink("/settings", "Settings")}`}</td>
 </tr></table>
 </td></tr>
 <tr><td class="gutter" style="padding:18px 40px 32px;font-family:${BODY};font-size:12px;line-height:1.7;color:${C.muted}">
-<div style="font-family:${BODY}">Create once. Publish everywhere. You are receiving this because you have an Outlly account.</div>
+<div style="font-family:${BODY}">${store ? "You are receiving this because you bought a digital product from the Outlly Store." : "Create once. Publish everywhere. You are receiving this because you have an Outlly account."}</div>
 ${UNSUB_MARK}
 <div style="padding-top:4px;font-family:${BODY}">&copy; ${new Date().getFullYear()} Outlly</div>
 ${ADDRESS_MARK}
@@ -240,6 +240,8 @@ interface WrapOpts {
   tiles?: string;
   /** The swash heading over the detail cards. */
   tilesTitle?: string;
+  /** R1594 a store buyer has no Outlly account: the footer says why they got it and links to purchase recovery. */
+  store?: boolean;
 }
 
 /**
@@ -298,7 +300,7 @@ ${o.tiles ? `<tr><td height="30" style="height:30px;line-height:30px;font-size:0
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${o.tiles}</table>
 </td></tr>` : ""}
 <tr><td class="gutter" style="padding:30px 40px 0;font-family:${BODY};color:${C.text}">${body}</td></tr>
-${footer()}
+${footer(!!o.store)}
 </table></td></tr></table></body></html>`;
   return html;
 };
@@ -349,6 +351,34 @@ const transcriptText = (text: string) =>
 export type SecurityChange = "on" | "off" | "codes" | "phone" | "phone-off" | "claimed";
 
 export const templates = {
+  /**
+   * R1594 Digital Products Store delivery: the product, the amount and the order reference, the PDF attached when it
+   * is small enough, and a button to the buyer's private download page (the link itself never expires the file: the
+   * page signs a short-lived storage link on every download).
+   */
+  storeDelivery: (o: { name: string; product: string; amount: string; ref: string; url: string; attached: boolean; supportEmail: string; kind: "purchase" | "resend" | "recovery" | "new_link"; days: number }) =>
+    wrap(
+      o.kind === "purchase" ? "Your purchase is ready!" : o.kind === "new_link" ? "Your new download link" : "Your purchase, again",
+      `${p(`Hi ${esc(o.name || "there")},`)}${p(
+        o.kind === "purchase"
+          ? "Thank you for your purchase. Your payment has been successfully confirmed."
+          : o.kind === "new_link"
+            ? "Here is a fresh link to your purchase. Any link we sent before has stopped working."
+            : "Here is your purchase again, as you asked.",
+      )}${p(o.attached ? "Your PDF is attached to this email. You can also download it using the secure link below:" : "Download your PDF using the secure link below:")}${btn(o.url, "Download your PDF")}${p(
+        `If you have any questions or face any issues, please contact our support team at <a href="mailto:${esc(o.supportEmail)}" style="color:${C.ink};font-family:${BODY};text-decoration:underline">${esc(o.supportEmail)}</a> with your order reference.`,
+      )}${p(`Thank you,<br><b>Team Outlly</b><br><a href="${appUrl()}/store" style="color:${C.ink};font-family:${BODY};text-decoration:underline">outlly.com</a>`)}${small(
+        `This download link works for ${o.days} days. After that, get a new one any time at outlly.com/store/recover with the email you bought with. It is a one-time payment: nothing renews.`,
+      )}`,
+      {
+        kicker: "Outlly Store",
+        art: "approved",
+        store: true,
+        tilesTitle: "Your order",
+        preheader: `${esc(o.product)}, order ${esc(o.ref)}`,
+        tiles: tile("white", rows([["Product", esc(o.product)], ["Amount paid", esc(o.amount)], ["Order reference", esc(o.ref)]])),
+      },
+    ),
   /** R1309 workshop seat confirmed: the when, the Meet link (when the calendar is connected) and an Add to calendar button. */
   workshopConfirmed: (o: { name: string; title: string; day: string; time: string; dur: string; host: string; meetUrl: string; url: string; calendarUrl: string }) =>
     wrap(

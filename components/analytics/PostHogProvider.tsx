@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { appHostFor, posthogHost, posthogKey, POSTHOG_PROXY } from "@/lib/analytics/config";
-import { analyticsAllowed, analyticsClient, analyticsConsent, analyticsLoading, attachAnalytics, CONSENT_EVENT, CONSENT_KEY, detachAnalytics, isAdminPath, track, whenAnalyticsReady, type AnalyticsClient } from "@/lib/analytics/track";
+import { analyticsAllowed, analyticsClient, analyticsConsent, analyticsLoading, attachAnalytics, CONSENT_EVENT, CONSENT_KEY, detachAnalytics, isAdminPath, scrubPrivateUrl, track, whenAnalyticsReady, type AnalyticsClient } from "@/lib/analytics/track";
 
 /*
  * 1149: PostHog, only after the visitor accepts analytics cookies (CookieConsent fires "outly:consent"), never with
@@ -66,7 +66,12 @@ function Tracker() {
             disable_session_recording: true,
             session_recording: { maskAllInputs: true, maskTextSelector: "*" },
             disable_surveys: true,
-            before_send: (e) => (isAdminPath(location.pathname) ? null : e),
+            before_send: (e) => {
+              if (!e || isAdminPath(location.pathname)) return null;
+              const pr = e.properties as Record<string, unknown> | undefined;
+              if (pr) for (const k of ["$current_url", "$pathname", "$referrer", "$initial_current_url", "$prev_pageview_pathname"]) if (typeof pr[k] === "string") pr[k] = scrubPrivateUrl(pr[k] as string);
+              return e;
+            },
             loaded: (ph) => attachAnalytics(ph),
           });
         })

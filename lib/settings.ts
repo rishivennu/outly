@@ -105,12 +105,24 @@ export interface WhatsAppConfig {
   lang: string;
 }
 
+/** R1594 Digital Products Store. Live checkout uses the payments Dodo API key (same Dodo account); test mode has its own
+ * key so a full sandbox purchase can run on the real site while subscriptions stay live. Each Dodo webhook endpoint has
+ * its own signing secret, so the store endpoint keeps one per mode. */
+export interface StoreConfig {
+  enabled: boolean;
+  mode: "test" | "live";
+  test: { apiKey: string; webhookSecret: string };
+  live: { webhookSecret: string };
+  supportEmail: string;
+}
+
 const SECRET_PATHS: Record<string, string[]> = {
   payments: ["stripe.secretKey", "stripe.webhookSecret", "razorpay.keySecret", "razorpay.webhookSecret", "paypal.clientSecret", "youpi.webhookSecret", "dodo.apiKey", "dodo.webhookSecret"],
   platforms: ["instagram", "youtube", "x", "tiktok", "facebook", "threads", "linkedin"].map((p) => `${p}.clientSecret`),
   email: ["resend.apiKey", "resend.webhookSecret"],
   whatsapp: ["token"],
   calendar: ["google.refreshToken"],
+  store: ["test.apiKey", "test.webhookSecret", "live.webhookSecret"],
 };
 
 export const DEFAULTS = {
@@ -127,6 +139,7 @@ export const DEFAULTS = {
   email: { provider: "mock", from: "Outlly <hello@mail.outlly.com>", marketingFrom: "", replyTo: SUPPORT_EMAIL, resend: { apiKey: "", webhookSecret: "" } } as EmailConfig,
   whatsapp: { enabled: false, phoneNumberId: "", wabaId: "", token: "", template: "outlly_code", lang: "en" } as WhatsAppConfig,
   calendar: { google: { refreshToken: "", email: "", calendarId: "primary", connectedAt: "", scope: "" } } as CalendarConfig, // R1309 workshops
+  store: { enabled: false, mode: "test", test: { apiKey: "", webhookSecret: "" }, live: { webhookSecret: "" }, supportEmail: "" } as StoreConfig, // R1594
   site: { maintenance: false, message: "", eta: "", since: "", endsAt: "", waitlist: false, waitlistSince: "" } as SiteConfig,
   landing: LANDING_DEFAULT,
   pricing: PRICING_DISPLAY_DEFAULT as PricingDisplay,

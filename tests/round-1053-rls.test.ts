@@ -52,7 +52,8 @@ beforeAll(async () => {
 
 describe("public Data API lock", () => {
   test("covers every model in the Prisma schema", () => {
-    const models = [...readFileSync(join(ROOT, "prisma/schema.template.prisma"), "utf8").matchAll(/^model (\w+) \{/gm)].map((m) => m[1]!);
+    // A model's table is its @@map name when it has one (the R1594 store tables are snake_case).
+    const models = [...readFileSync(join(ROOT, "prisma/schema.template.prisma"), "utf8").matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)].map((m) => /@@map\("([^"]+)"\)/.exec(m[2]!)?.[1] ?? m[1]!);
     expect(models.length).toBeGreaterThan(30);
     for (const m of models) expect(tables).toContain(m);
   });

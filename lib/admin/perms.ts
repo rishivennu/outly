@@ -1,7 +1,7 @@
 /** Client-safe: shared by the admin sidebar and the server guards. */
 export type AdminRole = "super" | "finance" | "support" | "marketing";
 export const ADMIN_ROLES = ["super", "finance", "support", "marketing"] as const satisfies readonly AdminRole[];
-export type AdminArea = "overview" | "users" | "insights" | "payments" | "pricing" | "tickets" | "faq" | "integrations" | "outbox" | "team" | "site" | "platforms" | "retention" | "growth" | "plans" | "referrals" | "content" | "live" | "health" | "partners" | "appAnalytics" | "workshops" | "costs" | "intelligence" | "seo" | "agent";
+export type AdminArea = "overview" | "users" | "insights" | "payments" | "pricing" | "tickets" | "faq" | "integrations" | "outbox" | "team" | "site" | "platforms" | "retention" | "growth" | "plans" | "referrals" | "content" | "live" | "health" | "partners" | "appAnalytics" | "workshops" | "costs" | "intelligence" | "seo" | "agent" | "store";
 
 export const ROLE_LABEL: Record<AdminRole, string> = { super: "Super admin", finance: "Finance", support: "Support", marketing: "Marketing lead" };
 export const ROLE_BLURB: Record<AdminRole, string> = {
@@ -50,8 +50,12 @@ const ACCESS: Record<AdminArea, AdminRole[]> = {
   // R1410 Outlly Agent: counts, failures, cost and the global switch. Support reads it (they take the "the agent
   // did not reply" tickets); only a super admin changes the switch or the limits (canChangeAgent).
   agent: ["super", "support"],
+  // R1594 Digital Store: marketing runs the products and pages, finance sees sales. Refunds and the store's payment
+  // settings are super and finance only (canManageStoreMoney).
+  store: ["super", "finance", "marketing"],
 };
 
 export const can = (role: AdminRole | undefined | null, area: AdminArea) => !!role && ACCESS[area].includes(role);
+export const canManageStoreMoney = (role: AdminRole | undefined | null) => role === "super" || role === "finance";
 
 export const canChangeAgent = (role: AdminRole | undefined | null) => role === "super";

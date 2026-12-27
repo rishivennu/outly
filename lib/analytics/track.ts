@@ -38,6 +38,9 @@ export function analyticsConsent(raw: string | null | undefined): boolean {
 
 export const isAdminPath = (path: string) => path === "/admin" || path.startsWith("/admin/");
 
+/** R1594: a store link is its own key (the emailed /store/access/<token>, ?k= on the order page, ?preview=), so analytics only ever sees it blanked. */
+export const scrubPrivateUrl = (u: string) => u.replace(/\/store\/access\/[A-Za-z0-9_-]+/g, "/store/access/-").replace(/([?&](?:k|t|preview)=)[^&#]*/g, "$1-");
+
 export function analyticsAllowed(o: { key: string; consent: boolean; dnt: boolean; path: string }): boolean {
   return !!o.key && o.consent && !o.dnt && !isAdminPath(o.path);
 }
