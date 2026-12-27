@@ -18,13 +18,13 @@ const AUTH_PAGES = ["/login", "/signup"];
 // R1358: /compare (Outlly vs Buffer and so on) is open the same way, signed out and in waitlist mode.
 // R1367: the product pages (/features and each feature, /for/<audience>, /pricing, /integrations, /about) are real
 // pages now and open the same way. The list of pages is lib/marketing/page-registry.ts; a test keeps the two in step.
-const OPEN = ["/", "/privacy", "/terms", "/contact", "/help", "/changelog", "/status", "/security", "/waitlist", "/maintenance", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about", "/store"];
+const OPEN = ["/", "/sell-terms", "/privacy", "/terms", "/contact", "/help", "/changelog", "/status", "/security", "/waitlist", "/maintenance", "/unsubscribe", "/account-deleted", "/delete-account", "/app-auth", "/verify-invoice", "/workshops", "/partners", "/blog", "/guides", "/compare", "/features", "/pricing", "/integrations", "/about", "/store"];
 // A review link is its own credential: the reviewer has no account here.
 // A share link (/r/code) and a team invite must work before the visitor has an account.
 const OPEN_PREFIX = ["/review/", "/r/", "/l/", "/team/accept", "/workshops/", "/blog/", "/guides/", "/compare/", "/features/", "/for/", "/store/"];
 // Pages that need a session. Anything not listed here and not public is either a real public file
 // (og image, icons) or a typo, and a typo deserves the 404 page, not a sign-in wall.
-const STUDIO = ["/home", "/link-in-bio", "/create", "/content", "/calendar", "/analytics", "/intelligence", "/clipper", "/editor", "/profile-review", "/inbox", "/auto-replies", "/approvals", "/agent", "/live", "/accounts", "/billing", "/settings", "/support", "/mascot", "/share-target", "/app-share", "/dashboard"];
+const STUDIO = ["/home", "/link-in-bio", "/create", "/content", "/calendar", "/analytics", "/intelligence", "/clipper", "/editor", "/profile-review", "/inbox", "/auto-replies", "/approvals", "/agent", "/live", "/accounts", "/billing", "/settings", "/support", "/mascot", "/share-target", "/app-share", "/dashboard", "/sell"];
 const needsSession = (p: string) => STUDIO.some((s) => p === s || p.startsWith(s + "/"));
 // 1143: pages that must never show up in Google. robots.txt used to block them, but a blocked URL can still be
 // indexed from a link ("Indexed, though blocked by robots.txt", /home, Search Console 11-06) and Google never sees a

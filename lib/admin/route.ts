@@ -24,7 +24,7 @@ export function adminRoute<C = { params: Record<string, string> }>(area: AdminAr
       // R1537: a 502 / 504 goes out as a 500 so Cloudflare doesn't hide its reason (lib/edge-status.ts).
       return edgeSafe(await handler(req, { ...ctx, admin }));
     } catch (e) {
-      if (e instanceof HttpError) return edgeSafe(json({ error: e.message, code: e.code }, { status: e.status }));
+      if (e instanceof HttpError) return edgeSafe(json({ ...e.extra, error: e.message, code: e.code }, { status: e.status }));
       if (e instanceof ZodError) return json({ error: e.issues[0]?.message ?? "Invalid input", code: "VALIDATION" }, { status: 400 });
       if (e instanceof SyntaxError) return json({ error: "That request couldn't be read. Refresh and try again.", code: "BAD_JSON" }, { status: 400 });
       console.error("[admin]", e);

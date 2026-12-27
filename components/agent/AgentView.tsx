@@ -701,6 +701,8 @@ export function AgentView({ initial, linkedRun = null }: { initial: AgentHomeVie
                   onTask={onTask}
                   onSay={(text) => void say(text)}
                   onScope={() => fillWith("Only ")}
+                  onGrant={() => openSettings("permissions")}
+                  onPicked={setPicked}
                   sayDisabled={!!block}
                   layout={layout}
                   picked={pickedAccounts}

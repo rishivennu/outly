@@ -145,10 +145,35 @@ the CSV export holds only order, amount, tax, status, delivery and payment id.
 - Tests: `tests/round-1594-store-rules.test.ts`, `tests/round-1594-store-flow.test.ts` (end to end with Dodo faked at
   the HTTP level and an in-memory file store).
 
-## Creator marketplace (Part 2): not built
+## Creator marketplace (Part 2, R1597)
 
-Selling other creators' products through Outlly needs a payment provider that allows marketplaces and split payouts.
-Dodo's merchant acceptance policy does not allow marketplaces or multi-vendor platforms on a standard merchant
-account, so commissions, seller onboarding and payouts are not built and no seller money flows through Outlly's
-account. Options with split settlement in India are Razorpay Route and Cashfree Easy Split; this needs a decision
-before any of Part 2 is started.
+Sellers are Outlly users with a SellerProfile; their products are DigitalProduct rows with `sellerId` set, an internal
+slug `s-<hex>` and a public slug on MarketplaceListing. Money moves through Razorpay Route (lib/marketplace/*), never Dodo.
+
+**Switches** (Admin > Marketplace > Settings, super admins only): storefronts, seller sign-up, checkout, transfers,
+test/live mode. Every switch ships off and the mode ships as test. Pages read `marketplaceState().gate`, never raw
+flags. Live checkout is refused unless transfers are on (400 LIVE_NEEDS_TRANSFERS) and Route passed a check with the current keys.
+
+**Route eligibility**: nothing goes live until Razorpay enables Route on Outlly's account. Under RBI's Payment
+Aggregator rules that needs the turnover or export threshold (or a self-declaration), a payer-payee transparency
+declaration and Razorpay's review, and Razorpay must confirm that third-party digital goods are allowed.
+
+**Public**: /store/<handle> (storefront), /store/<handle>/<slug> (product, buy box, seller details, report form),
+/store/terms#marketplace (buyer policy, draft), /sell-terms (seller terms, draft). All 404 while their gate is off;
+a suspended, rejected or closed seller has no public pages. Approved listings go in the sitemap only while storefronts are on.
+
+**Studio** (/sell): apply, payouts (Razorpay onboarding status), products (edit, upload, send for review), orders,
+earnings ("earned", never "paid"; transfer state via core.payoutLabel), statements.
+
+**Moderation**: draft -> in review -> approved | rejected; approved/in review -> taken down -> restored. Any edit or new
+file on an approved product sends it back to review and off sale. Takedown stops sales only; buyers keep access.
+Public reports (abuse, copyright) and seller appeals are decided in Admin > Marketplace > Reports; actioned copyright
+reports count as strikes on the sellers page.
+
+**Roles** (mpPerms): view super/finance/marketing; moderate super/marketing; money (refunds, transfer holds,
+statements) super/finance; seller status super; settings super. Each action writes one AuditLog row.
+
+**Handle lock**: while a SellerProfile exists the user's handle (shop address) can't change (409 HANDLE_LOCKED).
+
+**Terms**: seller terms and the buyer policy carry a draft note until a lawyer and the CA sign off; tax rates in
+Settings are admin-set placeholders that await the CA's confirmation; checkout stays off until the CA confirms them.

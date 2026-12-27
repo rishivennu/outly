@@ -3,7 +3,8 @@ import { storage } from "@/lib/storage";
 import { ALLOWED_EXT, ALLOWED_VIDEO_MIME } from "@/lib/media/probe";
 import { uploadLimitBytes } from "@/lib/billing/entitlements";
 import { legacyMeter, storageUsageFor } from "@/lib/storage/quota";
-import { directStartBody, noDirect, startDirectUpload } from "@/lib/media/upload-server";
+import { exactView, noDirect, reusableMedia, startDirectUpload, studioStartBody } from "@/lib/media/upload-server";
+import { telemetryStart, uploadCtx } from "@/lib/media/upload-telemetry-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,7 +36,15 @@ export const GET = route(async (_req, { user }) => {
 export const POST = route(
   async (req, { user }) => {
     if (!storage.createDirectUpload) throw noDirect();
-    return json(await startDirectUpload(user, directStartBody.parse(await req.json())), { status: 201 });
+    const b = studioStartBody.parse(await req.json());
+    // R1596: the same file, already in the library and ready: no second copy (only when the client asks).
+    if (b.reuse) {
+      const same = await reusableMedia(user, b);
+      if (same) return json({ reuse: same.id, media: await exactView(same) });
+    }
+    const up = await startDirectUpload(user, b);
+    await telemetryStart(user.id, uploadCtx(req), { mediaId: up.mediaId, sessionId: "sessionId" in up ? up.sessionId : null, mode: up.mode, bytes: b.size, partSize: "partSize" in up ? up.partSize : null, parts: "parts" in up ? up.parts : 1, source: b.source });
+    return json(up, { status: 201 });
   },
   { limit: [20, 60_000] },
 );

@@ -23,6 +23,7 @@ import { EXPERIMENTS_DEFAULT, type ExperimentsConfig } from "./billing/experimen
 import { INSTALL_DEFAULT, type InstallConfig } from "./pwa-core";
 import { BLOG_DEFAULT, upgradeBlogDefaults, type BlogConfig } from "./blog/config";
 import { SEO_DEFAULT, type SeoConfig } from "./seo/crawlers";
+import { MARKETPLACE_DEFAULT, MARKETPLACE_SECRET_PATHS, type MarketplaceConfig } from "./marketplace/core"; // R1597
 
 /**
  * Integration config lives in the DB so the admin can switch providers without a deploy.
@@ -123,6 +124,7 @@ const SECRET_PATHS: Record<string, string[]> = {
   whatsapp: ["token"],
   calendar: ["google.refreshToken"],
   store: ["test.apiKey", "test.webhookSecret", "live.webhookSecret"],
+  marketplace: MARKETPLACE_SECRET_PATHS, // R1597
 };
 
 export const DEFAULTS = {
@@ -140,6 +142,7 @@ export const DEFAULTS = {
   whatsapp: { enabled: false, phoneNumberId: "", wabaId: "", token: "", template: "outlly_code", lang: "en" } as WhatsAppConfig,
   calendar: { google: { refreshToken: "", email: "", calendarId: "primary", connectedAt: "", scope: "" } } as CalendarConfig, // R1309 workshops
   store: { enabled: false, mode: "test", test: { apiKey: "", webhookSecret: "" }, live: { webhookSecret: "" }, supportEmail: "" } as StoreConfig, // R1594
+  marketplace: MARKETPLACE_DEFAULT as MarketplaceConfig, // R1597 creator marketplace, every flag off
   site: { maintenance: false, message: "", eta: "", since: "", endsAt: "", waitlist: false, waitlistSince: "" } as SiteConfig,
   landing: LANDING_DEFAULT,
   pricing: PRICING_DISPLAY_DEFAULT as PricingDisplay,

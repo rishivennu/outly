@@ -44,6 +44,9 @@ import { PREVIEW_STATUSES } from "./task-core";
 import { chatTitle, isFollowUp } from "./title-core";
 import { narrowToPick } from "./policy-core";
 import { MAX_SCOPE, parseScope, scopeReply, scopeSwitch, scopeVerb, storeScope } from "./scope-core";
+import { routerMode } from "./router/route";
+import { yieldsScope } from "./router/router-core";
+import { loadTaskState } from "./state/task-state";
 import type {
   AgentPlan,
   AgentSettingsView,
@@ -1423,7 +1426,9 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
   let chatId = convId;
   const newChat = async () => (await createConversation(ownerId, actorId, title, { accountIds: input.accountIds, scope: user.scope })).id;
   // R1574: a message that only switches this chat's accounts is answered in one line and starts no task.
-  const switched = await scopeTurn(user, convId, text).catch(async (e) => {
+  // R1595: "only Instagram" while the chat is on posts work narrows that work (router v2), not the chat's accounts.
+  const narrows = !!convId && yieldsScope(text) && (await routerMode()) === "v2" && yieldsScope(text, (await loadTaskState(ownerId, convId))?.objective ?? null);
+  const switched = narrows ? null : await scopeTurn(user, convId, text).catch(async (e) => {
     await unclaim();
     throw e;
   });

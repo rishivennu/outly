@@ -28,6 +28,8 @@ export const ACTIONS = [
   "generate_captions",
   /** R1568: the best-performing post, prepared as a draft for a platform it has not gone to. */
   "repurpose_best",
+  /** R1595: new hashtags written for the matching posts (none typed); lib/agent/bulk.ts writes them per destination. */
+  "generate_hashtags",
   /** R1588: spread scheduled content over days under a rhythm ("one reel per day at 10 PM"): new DATES, worked out by schedule-core. */
   "redistribute",
   /** R1588: a read-only question about the calendar ("do I have two posts today?"): answered from the posts, no approval. */
@@ -72,6 +74,8 @@ export type Entities = {
   onlyConflicts: boolean;
   /** R1588: each post keeps its own time of day on its new date. */
   keepTime: boolean;
+  /** R1595: what the creator described instead of typing it ("a website CTA"). Never used as the text itself. */
+  brief?: string | null;
 };
 
 export const EMPTY: Entities = {
@@ -97,6 +101,7 @@ export const EMPTY: Entities = {
   frequency: null,
   onlyConflicts: false,
   keepTime: false,
+  brief: null,
 };
 
 /**

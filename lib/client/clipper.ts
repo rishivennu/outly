@@ -1,7 +1,7 @@
 "use client";
 import { api, ApiError } from "./api";
 import { audioChunks, drawCue, postChunk, readyFont, recorderType, sampleText, type AudioChunk } from "./captions";
-import { uploadVideo } from "./upload";
+import { uploadVideo } from "./upload-manager";
 import { throttledProgress } from "./progress";
 import { runChunks } from "../captions/run";
 import { cueAt, type Cue } from "../captions/cues";
@@ -360,7 +360,7 @@ export async function exportClip(src: string, clip: ClipView, sourceName: string
     let up: Awaited<ReturnType<typeof uploadVideo<{ id: string }>>>;
     try {
       o.onPhase?.("upload", made.where);
-      up = await uploadVideo<{ id: string }>(made.file, (p) => o.onProgress?.(p), o.signal, { resumeKey: `clip:${clip.id}:${clip.updatedAt}` });
+      up = await uploadVideo<{ id: string }>(made.file, (p) => o.onProgress?.(p), o.signal, { source: "clip", resumeKey: `clip:${clip.id}:${clip.updatedAt}`, cancelOnAbort: true });
     } finally {
       made.done();
     }

@@ -1,6 +1,8 @@
 import "server-only";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { makeS3, partBytes, r2Endpoint, type ListedObject, type PartInfo, type S3Config } from "./s3x";
@@ -135,16 +137,47 @@ export function partSizeFor(size: number, base: number) {
   return Math.ceil(size / MAX_PARTS / MiB) * MiB;
 }
 
+/**
+ * R1596: a streamed body written to a temp file as it arrives, so a big upload through our server never sits whole in
+ * memory (the bucket PUT then streams it from disk with its exact length). Past `maxBytes` it stops, removes the file
+ * and throws UploadTooLargeError. The caller removes the file when done.
+ */
+export async function spool(body: ReadableStream<Uint8Array>, maxBytes?: number, dir = tmpdir()): Promise<{ path: string; size: number }> {
+  const path = join(dir, `outly-up-${randomUUID()}`);
+  let size = 0;
+  const src = Readable.fromWeb(body as never);
+  src.on("data", (c: Buffer) => {
+    size += c.length;
+    if (maxBytes && size > maxBytes) src.destroy(new UploadTooLargeError());
+  });
+  try {
+    await pipeline(src, createWriteStream(path));
+  } catch (e) {
+    rmSync(path, { force: true });
+    throw e;
+  }
+  return { path, size };
+}
+
 /** S3-compatible bucket (Cloudflare R2 or AWS S3). Private; reads and browser uploads go through presigned URLs. */
 export function s3Driver(cfg: S3Config, name: "s3" | "r2", partSize = env.UPLOAD_PART_MB * MiB, urlTtlSec = env.UPLOAD_URL_TTL_SEC): StorageDriver {
   const c = makeS3(cfg, { pinLength: env.UPLOAD_PIN_LENGTH });
   return {
     name,
     async put(key, body, contentType, maxBytes) {
-      const buf = Buffer.isBuffer(body) ? body : Buffer.from(await new Response(body).arrayBuffer());
-      if (maxBytes && buf.length > maxBytes) throw new UploadTooLargeError();
-      await c.put(key, buf, contentType);
-      return { size: buf.length };
+      if (Buffer.isBuffer(body)) {
+        if (maxBytes && body.length > maxBytes) throw new UploadTooLargeError();
+        await c.put(key, body, contentType);
+        return { size: body.length };
+      }
+      // R1596: a stream (POST /api/media) goes through a temp file, not a Buffer of the whole video.
+      const f = await spool(body, maxBytes);
+      try {
+        await c.putFile(key, f.path, f.size, contentType);
+        return { size: f.size };
+      } finally {
+        rmSync(f.path, { force: true });
+      }
     },
     async putFile(key, path, contentType, maxBytes) {
       const size = statSync(path).size;
@@ -246,6 +279,17 @@ function signBatched(key: string, ttlSec: number): Promise<string | null> {
   return p;
 }
 
+/**
+ * R1596: Supabase's own guidance for big uploads is the direct storage hostname (`<ref>.storage.supabase.co`), which
+ * skips the API gateway and is much faster for large files. Only a hosted project URL is rewritten; a self-hosted or
+ * custom domain is kept as it is.
+ */
+export function storageHost(base: string): string {
+  const u = base.replace(/\/$/, "");
+  const m = /^https:\/\/([a-z0-9]{20})\.supabase\.co$/.exec(u);
+  return m ? `https://${m[1]}.storage.supabase.co` : u;
+}
+
 /** Supabase Storage over its REST API with the server secret key. Bucket is private; reads go through signed URLs. */
 function supabase(): StorageDriver {
   return {
@@ -273,7 +317,7 @@ function supabase(): StorageDriver {
     },
     async createDirectUpload(key) {
       const { token, url } = await sbStorage.createSignedUpload(key);
-      return { mode: "tus", token, url, resumableUrl: `${env.SUPABASE_URL.replace(/\/$/, "")}/storage/v1/upload/resumable/sign` };
+      return { mode: "tus", token, url, resumableUrl: `${storageHost(env.SUPABASE_URL)}/storage/v1/upload/resumable/sign` };
     },
   };
 }

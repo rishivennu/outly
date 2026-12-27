@@ -11,7 +11,8 @@ import { beginTurn } from "@/components/glass/turn";
 import { defaultSchedule } from "@/components/shared/DateTimePicker";
 import { api, ApiError, offerUpgrade, streamApi } from "@/lib/client/api";
 import { track } from "@/lib/analytics/track";
-import { discardUpload, limitsProblem, loadUploadLimits, upgradeFor, uploadVideo, type UploadLimits } from "@/lib/client/upload";
+import { limitsProblem, loadUploadLimits, upgradeFor, type UploadLimits } from "@/lib/client/upload";
+import { uploads, type UploadSource } from "@/lib/client/upload-manager";
 import { useOnline } from "@/lib/client/use-online";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { deletedLine, flashNext, StartOverDialog, takeFlash, type StartOverBusy } from "./StartOverDialog";
@@ -148,6 +149,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   const posterBlob = useRef<Blob | null>(null);
   const synced = useRef<string | null>(null);
   const uploadAbort = useRef<AbortController | null>(null);
+  /** R1596: the upload manager's job for the file on Step 1 (Cancel and a replaced file drop it there). */
+  const uploadJob = useRef<string | null>(null);
   /** Resolves with the stored media when the current upload lands, or null if it fails or is cancelled. Save, launch and connect wait on it. */
   const mediaReady = useRef<Promise<MediaView | null> | null>(null);
   const uploadFail = useRef<string | null>(null);
@@ -553,11 +556,11 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
 
   /* ================= upload ================= */
   const startUpload = useCallback(
-    async (file: File, objectUrl?: string, resume?: { progress: number }, o?: { watch?: boolean }) => {
+    async (file: File, objectUrl?: string, resume?: { progress: number }, o?: { watch?: boolean; source?: UploadSource }) => {
       uploadAbort.current?.abort();
       const same = fileRef.current === file;
       // R1193: a different file takes over, so the old one's unfinished upload is dropped on the server too.
-      if (fileRef.current && fileRef.current !== file) discardUpload(fileRef.current, { resumeKey: deviceId.current ?? undefined });
+      if (fileRef.current && fileRef.current !== file && uploadJob.current) void uploads().cancel(uploadJob.current);
       const ctrl = new AbortController();
       uploadAbort.current = ctrl;
       fileRef.current = file;
@@ -596,7 +599,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       uploadFail.current = null;
       const run = (async () => {
         try {
-          const r = await uploadVideo<MediaView>(file, (p, eta, info) => { if (!ctrl.signal.aborted) setUpload({ kind: "uploading", progress: p, eta, info }); }, ctrl.signal, { resumeKey: deviceId.current ?? undefined });
+          const r = await uploads().upload<MediaView>(file, (p, eta, info) => { if (!ctrl.signal.aborted) setUpload({ kind: "uploading", progress: p, eta, info }); }, ctrl.signal, { source: o?.source ?? "create", resumeKey: deviceId.current ?? undefined, onJob: (id) => (uploadJob.current = id) });
           if (ctrl.signal.aborted) return null;
           setMedia(r.media);
           setUpload({ kind: "done" });
@@ -682,7 +685,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     uploadAbort.current?.abort();
     uploadAbort.current = null;
     // R1193: Cancel is for good. Pause keeps the upload; this forgets it here and drops its parts on the server.
-    if (fileRef.current) discardUpload(fileRef.current, { resumeKey: deviceId.current ?? undefined });
+    if (uploadJob.current) void uploads().cancel(uploadJob.current);
+    uploadJob.current = null;
     stopWatching();
     mediaReady.current = null;
     uploadFail.current = null;
@@ -730,7 +734,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         if (!f) return toast("The shared video didn't come through. Pick it again below.", "info");
         const bad = validateVideoFile(f);
         if (bad) return toast(bad, "error");
-        startUpload(f, URL.createObjectURL(f));
+        startUpload(f, URL.createObjectURL(f), undefined, { source: "share" });
       });
     else if (shared === "missed") toast("The shared video didn't come through. Pick it again below.", "info");
     if (connected && (PLATFORMS as readonly string[]).includes(connected)) toast(`${PLATFORM_META[connected as Platform].name} is connected.`);

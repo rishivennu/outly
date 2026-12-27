@@ -4,7 +4,8 @@ import { ArrowUp, AtSign, Library, Mic, Paperclip, Square, X } from "lucide-reac
 import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
 import { api, offerUpgrade } from "@/lib/client/api";
-import { acceptAttr, limitsProblem, upgradeFor, uploadVideo, useUploadLimits } from "@/lib/client/upload";
+import { acceptAttr, limitsProblem, upgradeFor, useUploadLimits } from "@/lib/client/upload";
+import { uploads } from "@/lib/client/upload-manager";
 import { looksLikePhoto, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
 import type { LibraryFile, LibraryView } from "@/lib/media/library-core";
 import { RUN_LABEL } from "@/lib/agent/state-core";
@@ -45,6 +46,12 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
   const lim = useUploadLimits();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Attached[]>([]);
+  // R1596: one controller per uploading video; removing the chip, switching chats or leaving cancels the job.
+  const ctrls = useRef(new Map<string, AbortController>());
+  const stopUpload = (k?: string) => {
+    for (const [key, c] of ctrls.current) if (!k || key === k) (c.abort(), ctrls.current.delete(key));
+  };
+  useEffect(() => () => stopUpload(), []);
   const setPicked = onPicked;
   const [busy, setBusy] = useState(false);
   const waiting = useRef<AbortController | null>(null);
@@ -116,6 +123,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
       setText("");
     }
     // Attachments belong to the chat they were added in; switching chats starts with none.
+    stopUpload();
     setFiles([]);
   }, [conversationId]);
   const keepDraft = (value: string) => {
@@ -231,10 +239,18 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
         const r = await uploadPhoto(file, "feed");
         patch(k, { id: r.media.id, progress: 1, thumb: r.preview });
       } else {
-        const r = await uploadVideo<{ id: string; thumbnailUrl?: string | null }>(file, (p) => patch(k, { progress: p }));
-        patch(k, { id: r.media.id, progress: 1, thumb: r.media.thumbnailUrl ?? null });
+        const ctrl = new AbortController();
+        ctrls.current.set(k, ctrl);
+        try {
+          const r = await uploads().upload<{ id: string; thumbnailUrl?: string | null }>(file, (p) => patch(k, { progress: p }), ctrl.signal, { source: "agent", cancelOnAbort: true });
+          patch(k, { id: r.media.id, progress: 1, thumb: r.media.thumbnailUrl ?? null });
+        } finally {
+          if (ctrls.current.get(k) === ctrl) ctrls.current.delete(k);
+        }
       }
     } catch (e) {
+      // A cancelled upload is not an error: its chip is already gone.
+      if ((e as Error)?.name === "AbortError") return;
       patch(k, { problem: errText(e) });
     }
   };
@@ -380,7 +396,7 @@ export function Composer({ accounts, conversationId, disabled, disabledWhy, note
                         {f.problem ?? (f.id ? (f.kind === "video" ? "Video ready" : "Photo ready") : `Uploading ${Math.round(f.progress * 100)}%`)}
                       </span>
                     </span>
-                    <button type="button" aria-label={`Remove ${f.name}`} className={ICON_BTN} onClick={() => setFiles((xs) => xs.filter((x) => x.key !== f.key))}>
+                    <button type="button" aria-label={`Remove ${f.name}`} className={ICON_BTN} onClick={() => (stopUpload(f.key), setFiles((xs) => xs.filter((x) => x.key !== f.key)))}>
                       <X className="h-4 w-4" aria-hidden />
                     </button>
                   </li>

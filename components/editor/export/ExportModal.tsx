@@ -9,7 +9,7 @@ import { deviceCaps, exactCaps, learnFrom } from "@/lib/client/render/caps";
 import { DeviceProblem, deviceCheck, deviceRenderer, release, serverRenderer, settingsKey, type DeviceProgress, type DeviceResult } from "@/lib/client/render/engine";
 import { refreshDeviceOffer, useDeviceOffer } from "@/lib/client/render/offer";
 import { watchPower } from "@/lib/client/render/power";
-import { uploadVideo } from "@/lib/client/upload";
+import { uploadVideo } from "@/lib/client/upload-manager";
 import { EXPORT_P, docDurationUs, exportSize, pLabel, type ProjectDoc } from "@/lib/editor/doc-core";
 import { CODECS, CODEC_LABEL, CODEC_NOTE, QUALITIES, QUALITY_LABEL, QUALITY_NOTE, estimateBytes, sourcesSmaller, type Codec, type ExportAllowance, type ExportSettings, type ExportView, type Quality } from "@/lib/editor/export-core";
 import { exportMinutes } from "@/lib/editor/export-minutes";
@@ -118,6 +118,7 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
   const resultRef = useRef<DeviceResult | null>(null);
   resultRef.current = result?.r ?? null;
   const savingRef = useRef(false);
+  const saveCtrl = useRef<AbortController | null>(null);
   savingRef.current = save.state === "saving";
 
   useEffect(() => {
@@ -255,12 +256,16 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
     if (!result) return;
     setError(null);
     setSave({ state: "saving", fraction: 0 });
+    const ctrl = new AbortController();
+    saveCtrl.current = ctrl;
     try {
-      const r = await uploadVideo<{ id: string }>(result.r.file, (f) => setSave({ state: "saving", fraction: f }));
+      const r = await uploadVideo<{ id: string }>(result.r.file, (f) => setSave({ state: "saving", fraction: f }), ctrl.signal, { source: "export", cancelOnAbort: true });
       setSave({ state: "saved", mediaId: r.media.id });
     } catch (e) {
       setSave({ state: "idle" });
-      setError(e instanceof ApiError || e instanceof Error ? e.message : "It couldn't be saved. Try again.");
+      if (!ctrl.signal.aborted) setError(e instanceof ApiError || e instanceof Error ? e.message : "It couldn't be saved. Try again.");
+    } finally {
+      if (saveCtrl.current === ctrl) saveCtrl.current = null;
     }
   }
 
@@ -415,9 +420,16 @@ export function ExportModal({ open, onOpenChange, projectId, projectName, doc, m
                 </Link>
               </Button>
             ) : (
-              <Button variant="lime" data-testid="device-export-save" onClick={() => void saveToLibrary()} disabled={save.state === "saving"}>
-                {save.state === "saving" ? `Saving... ${Math.round(save.fraction * 100)}%` : "Save to Media Library"}
-              </Button>
+              <>
+                {save.state === "saving" && (
+                  <Button variant="outline" className="min-h-11" data-testid="device-export-save-cancel" aria-label="Cancel saving to Media Library" onClick={() => saveCtrl.current?.abort()}>
+                    Cancel
+                  </Button>
+                )}
+                <Button variant="lime" className="min-h-11" data-testid="device-export-save" onClick={() => void saveToLibrary()} disabled={save.state === "saving"}>
+                  {save.state === "saving" ? `Saving... ${Math.round(save.fraction * 100)}%` : "Save to Media Library"}
+                </Button>
+              </>
             )}
           </div>
         </div>

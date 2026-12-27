@@ -168,7 +168,8 @@ export type RunView = RunListItem & {
 
 /** `taskId` (R1565): the Agent 2.0 task this turn belongs to; its card sits under the task's last agent message. */
 /** R1574: what an agent answer carries beyond its words (AgentMessage.data): the follow-ups it offers. */
-export type MessageData = { suggestions?: { label: string; prompt: string }[] };
+/** R1595 `accounts`: accounts the answer is about that need an action (Grant Access, Select Account, Reconnect). */
+export type MessageData = { suggestions?: { label: string; prompt: string }[]; accounts?: import("./contract").ResolvedAccount[] };
 export type MessageView = { id: string; role: "user" | "agent" | "system"; text: string; runId: string | null; taskId?: string | null; createdAt: string; data?: MessageData | null };
 /** `archived` and `runs` (R1554): the runs started in this chat, oldest first, so their cards sit under their turn. */
 /** R1572 `hasMore`: older messages than these exist (GET ?before=<oldest message id> pages back). */
@@ -460,6 +461,8 @@ export type TaskView = {
   outcome?: string | null;
   /** Only the owner or a manager may approve, retry or continue this one (a retry publishes; an auto-reply speaks for the brand). */
   decideOnly?: boolean;
+  /** R1595: the router v2 cards (scheduled list, caption summary, accounts, diagnostics). Pure type from the card model. */
+  cards?: import("@/components/agent/task-card-core").TaskCards | null;
   error: string | null;
   createdAt: string;
   updatedAt: string;

@@ -5,12 +5,14 @@ import { after } from "next/server";
 import { cache } from "react";
 import { ArrowLeft, Check, ChevronDown, FileText, Mail, Smartphone } from "lucide-react";
 import { JsonLd } from "@/components/blog/JsonLd";
+import { Storefront } from "@/components/marketplace/Storefront";
 import { Shell } from "@/components/marketing/bits";
 import { BuyBox } from "@/components/store/BuyBox";
 import { StickyBuy } from "@/components/store/StickyBuy";
 import { Button } from "@/components/ui/button";
 import { faqJsonLd } from "@/lib/marketing/jsonld";
 import { pageMeta } from "@/lib/marketing/meta";
+import { storefront } from "@/lib/marketplace/views";
 import { siteUrl } from "@/lib/site-url";
 import { POLICY_LINKS, STORE_POLICY, fmtSize, money } from "@/lib/store/core";
 import { bumpStat, publicProduct } from "@/lib/store/products";
@@ -21,6 +23,8 @@ import { absUrl, productJsonLd } from "@/lib/store/seo";
  * R1594 a product's public sales page, /store/<slug>. No sign-in and no studio navigation, only the site's own
  * header. Everything on it comes from the product record; the paid PDF has no address here at all (the samples are
  * separate files the admin chose to make public). A draft opens only with the admin's signed ?preview= link.
+ * R1597: a slug that is no Outlly product may be a seller's handle, so /store/<handle> is that seller's shelf (Part 1
+ * products win; lane MA's A2 refuses a handle that equals a product slug).
  */
 
 export const dynamic = "force-dynamic";
@@ -29,6 +33,7 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Record<s
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 const load = cache(async (slug: string, preview: string) => publicProduct(slug, preview || null).catch(() => null));
+const loadShop = cache(async (handle: string) => storefront(handle).catch(() => null));
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 const H2 = "text-balance text-[26px] font-semibold leading-tight sm:text-[32px]";
@@ -36,7 +41,18 @@ const H2 = "text-balance text-[26px] font-semibold leading-tight sm:text-[32px]"
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const [{ slug }, sp] = await Promise.all([props.params, props.searchParams]);
   const r = await load(slug, one(sp.preview));
-  if (!r) notFound();
+  if (!r) {
+    const shop = await loadShop(slug);
+    if (!shop) notFound();
+    const s = shop.seller;
+    return pageMeta({
+      title: `${s.displayName} (@${s.handle})`,
+      description: `PDFs from ${s.displayName}, sold on Outlly. Pay once and get the PDF by email.`.slice(0, 160),
+      path: `/store/${s.handle}`,
+      image: shop.products.find((x) => x.coverUrl)?.coverUrl || "/og/store/index.png",
+      index: shop.mode === "live" && shop.gate.checkout,
+    });
+  }
   const p = r.product;
   const description = (p.seoDescription || p.summary || p.subtitle || `${p.title}, a PDF from Outlly.`).slice(0, 160);
   return {
@@ -49,7 +65,11 @@ export default async function ProductPage(props: Props) {
   const [{ slug }, sp] = await Promise.all([props.params, props.searchParams]);
   const previewTok = one(sp.preview);
   const r = await load(slug, previewTok);
-  if (!r) notFound();
+  if (!r) {
+    const shop = await loadShop(slug);
+    if (!shop) notFound();
+    return <Storefront data={shop} />;
+  }
   const { product: p, preview, buyable, mode } = r;
   if (!preview) after(() => bumpStat(p.id, "views", istDay()));
 

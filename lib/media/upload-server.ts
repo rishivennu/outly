@@ -19,6 +19,7 @@ import { fileOrigin } from "../workspaces-core";
 import { DOC_MIME, MAX_DOC_BYTES, MAX_DOC_PAGES, MAX_IMAGE_BYTES } from "../formats";
 import { assertDocumentsOpen } from "../release3";
 import { claimFinalize, legacyPartSize, recordParts, releaseFinalize, sessionClosed, SESSION_TTL_MS } from "./upload-session";
+import { uploadSource } from "./upload-telemetry";
 
 /*
  * R1433: the studio's upload pipeline, one copy. app/api/media (stream, image, direct + parts/complete/abort) and the
@@ -65,13 +66,17 @@ async function unlessAborted<T>(put: Promise<T>, signal: AbortSignal | undefined
  * it off would otherwise leave a truncated video in the library).
  */
 /** R1591: the server-streamed path's own ceiling (not a plan limit): the browser upload has none. */
-const proxyTooBig = (mb: number) => new HttpError(413, `Files over ${mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${mb} MB`} can't come through this route. Upload them from the Outlly studio, where any size your storage has room for goes up.`, "TOO_LARGE");
+/** R1596: the studio only lands here when direct uploads are off, so it is told that rather than sent to itself. */
+const proxyTooBig = (mb: number) => {
+  const over = `Files over ${mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${mb} MB`} can't come through this route.`;
+  return new HttpError(413, storage.createDirectUpload ? `${over} Upload them from the Outlly studio, where any size your storage has room for goes up.` : `${over} Uploads straight to storage are off on this server right now, so send a smaller file or try again later.`, "TOO_LARGE");
+};
 
 export async function storeVideoStream(user: SessionUser, f: { filename: string; mime: string; declared: number; body: ReadableStream<Uint8Array> | null }, cap?: UploadCap): Promise<Media> {
   const { filename, mime, declared } = f;
   const ext = extname(filename).toLowerCase();
-  // R1591: no plan caps one file, but this path holds the body on this server (R2 and Supabase take it whole), so it
-  // keeps MAX_UPLOAD_MB as a technical ceiling. The studio uploads straight to the bucket and never comes here.
+  // R1591: no plan caps one file, but this path runs the body through this server (R1596: R2/S3 spool it to a temp
+  // file; Supabase still takes it whole), so it keeps MAX_UPLOAD_MB as a technical ceiling. The studio uploads straight to the bucket and never comes here.
   const lim = await uploadLimitBytes(user.id);
   const max = cap ? Math.min(lim.proxyBytes, cap.bytes) : lim.proxyBytes;
 
@@ -342,6 +347,29 @@ export const directStartBody = z.object({
   fingerprint: z.string().max(300).optional(),
 });
 export type DirectStart = z.infer<typeof directStartBody>;
+/** R1596: the studio's init (POST /api/media/direct) adds these; the public API keeps directStartBody as it was. */
+export const studioStartBody = directStartBody.extend({
+  /** opt in to reusing a finished copy of this very file (older clients read any answer as a fresh upload) */
+  reuse: z.boolean().optional(),
+  /** which surface started it, for upload diagnostics */
+  source: uploadSource.optional(),
+});
+
+/** R1596: only a fingerprint with its content hash identifies a file; the "name:size" fallback is too weak to reuse. */
+export const strongFingerprint = (fp: string | null | undefined): fp is string => !!fp && /:[0-9a-f]{24}$/.test(fp);
+
+/**
+ * R1596: a ready, kept file of this user that is the very same file (fingerprint and exact size), in the workspace
+ * the new upload would be filed under or shared. Null when there is none.
+ */
+export async function reusableMedia(user: SessionUser, b: Pick<DirectStart, "fingerprint" | "size">) {
+  if (!strongFingerprint(b.fingerprint)) return null;
+  const ws = fileOrigin(user).workspaceKey;
+  return db.media.findFirst({
+    where: { userId: user.id, fingerprint: b.fingerprint, sizeBytes: BigInt(b.size), status: "ready", deletedAt: null, originalGoneAt: null, OR: ws ? [{ workspaceKey: ws }, { workspaceKey: null }] : [{ workspaceKey: null }] },
+    orderBy: { createdAt: "desc" },
+  });
+}
 
 /** The mime type a direct upload is stored with: the one given, else what the extension says. */
 export const directMime = (b: Pick<DirectStart, "name" | "type">) => b.type || (extname(b.name).toLowerCase() === ".mov" ? "video/quicktime" : "video/mp4");
@@ -363,7 +391,7 @@ export async function startDirectUpload(user: SessionUser, b: DirectStart) {
   // is made in one locked step, so two uploads started together can't both take the last room. The row holds the
   // space until the upload lands, is cancelled or is swept.
   const media = await reserveUpload(user.id, b.size, (tx) =>
-    tx.media.create({ data: { userId: user.id, originalFilename: b.name, storageKey: key, mimeType: mime, ...sizeColumns(b.size), status: "uploading", ...fileOrigin(user) } }),
+    tx.media.create({ data: { userId: user.id, originalFilename: b.name, storageKey: key, mimeType: mime, ...sizeColumns(b.size), status: "uploading", fingerprint: strongFingerprint(b.fingerprint) ? b.fingerprint : null, ...fileOrigin(user) } }),
   );
   let up: Awaited<ReturnType<NonNullable<typeof storage.createDirectUpload>>>;
   try {
@@ -377,21 +405,32 @@ export async function startDirectUpload(user: SessionUser, b: DirectStart) {
   const ttl = storage.multipart?.urlTtlSec;
   if (up.mode === "put") return { ...base, uploadUrl: up.url, chunkSize: b.size, ttl };
   const parts = Math.ceil(b.size / up.partSize);
-  const session = await db.uploadSession.create({
-    data: {
-      userId: user.id,
-      mediaId: media.id,
-      objectKey: key,
-      uploadId: up.uploadId,
-      originalFilename: b.name,
-      fileSize: b.size,
-      contentType: mime,
-      chunkSize: up.partSize,
-      totalParts: parts,
-      fingerprint: b.fingerprint ?? null,
-      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
-    },
-  });
+  const exact = sizeColumns(b.size);
+  let session: { id: string; expiresAt: Date };
+  try {
+    session = await db.uploadSession.create({
+      data: {
+        userId: user.id,
+        mediaId: media.id,
+        objectKey: key,
+        uploadId: up.uploadId,
+        originalFilename: b.name,
+        // R1596: fileSize is an Int; past 2 GiB it holds the clamp and fileSizeBytes the size.
+        fileSize: exact.size,
+        fileSizeBytes: exact.sizeBytes,
+        contentType: mime,
+        chunkSize: up.partSize,
+        totalParts: parts,
+        fingerprint: b.fingerprint ?? null,
+        expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+      },
+    });
+  } catch (e) {
+    // R1596: no session means nothing could resume, cancel or sweep this upload: drop it now and free the hold.
+    await storage.multipart?.abort(key, up.uploadId).catch(() => {});
+    await db.media.updateMany({ where: { id: media.id, status: "uploading" }, data: { status: "failed" } }).catch(() => {});
+    throw e;
+  }
   return { ...base, uploadId: up.uploadId, partSize: up.partSize, chunkSize: up.partSize, parts, sessionId: session.id, expiresAt: session.expiresAt.getTime(), ttl };
 }
 
@@ -459,6 +498,8 @@ export const directCompleteBody = z.object({
   /** R1193: the last parts that landed, recorded on the session before the stitch */
   done: z.array(reportedPart).max(48).default([]),
 });
+/** R1596: the studio's /complete may carry telemetry (cleanTelemetry drops a bad field; never a 400). Not the public API. */
+export const studioCompleteBody = directCompleteBody.extend({ t: z.unknown().optional() });
 
 /** What the bucket holds must be parts 1..N, every one but the last the same size, adding up to the file. */
 function covers(parts: { n: number; size: number }[], size: number, partSize: number) {
@@ -475,7 +516,7 @@ function covers(parts: { n: number; size: number }[], size: number, partSize: nu
  */
 export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof directCompleteBody>) {
   const m = await ownedMedia(user.id, b.mediaId);
-  if (m.status !== "uploading") return { media: await mediaView(m) }; // idempotent
+  if (m.status !== "uploading") return { media: await exactView(m), replay: true as const }; // idempotent
   const mp = storage.multipart;
   const s = await db.uploadSession.findUnique({ where: { mediaId: m.id } });
   if (s && b.uploadId && b.uploadId !== s.uploadId) throw new HttpError(409, "That upload doesn't match this video. Drop it again to start fresh.", "UPLOAD_MISMATCH");
@@ -486,7 +527,7 @@ export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof 
     if (!(await claimFinalize(s.id))) {
       // Another request is stitching this upload right now. The browser asks again in a moment and gets its answer.
       const now = await db.media.findUnique({ where: { id: m.id } });
-      if (now && now.status !== "uploading") return { media: await mediaView(now) };
+      if (now && now.status !== "uploading") return { media: await exactView(now), replay: true as const };
       throw new HttpError(409, "Almost there. We're still putting your video together.", "FINALIZING");
     }
   }
@@ -553,8 +594,11 @@ export async function completeDirectUpload(user: SessionUser, b: z.infer<typeof 
     await storage.remove(m.storageKey).catch(() => {});
     throw new HttpError(409, "That upload was cancelled.", "CANCELLED");
   }
-  return { media: await mediaView(updated) };
+  return { media: await exactView(updated), ...(claimed.count === 1 ? {} : { replay: true as const }) };
 }
+
+/** R1596: mediaView's size is the Int column (clamped at 2 GiB); the studio's answers carry the exact size as a Number. */
+export const exactView = async (m: Media) => ({ ...(await mediaView(m)), size: mediaBytes(m) });
 
 export const directAbortBody = z.object({
   mediaId: z.string().min(1),

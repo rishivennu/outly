@@ -352,6 +352,8 @@ export function planRedistribution(input: PlanInput): Plan {
     if (!eligible(c)) return null;
     const base = input.time ?? timeAt(item.at, tz);
     const baseMin = base.h * 60 + base.min;
+    // An asked time already gone today means the next day at that time; the offsets are only for a taken slot.
+    if (input.time && atLocal(c, base, tz).getTime() <= lead) return null;
     for (const off of OFFSETS) {
       const m = baseMin + off;
       if (m < 0 || m >= 1440) continue;

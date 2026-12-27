@@ -944,23 +944,23 @@ const DIRECT_UPLOAD_GRACE_MS = 15 * 60_000;
  * driver the signed upload can't pin a byte size, so a client could reserve a small file, push a huge
  * one and simply never call complete, leaving it in the bucket for good. Each sweep, an "uploading" row
  * whose object is already bigger than what was reserved, or that is older than STALE_DIRECT_UPLOAD_MS (a day,
- * so even a slow resumed upload is finished), becomes "failed" and only then loses its object. Bounded to 25 rows per call so the sweeper stays fast.
+ * so even a slow resumed upload is finished), becomes "failed" and only then loses its object. Bounded to 100 rows per call so the sweeper stays fast.
  * R1193: a multipart upload's parts sit in the bucket, not at the key, until it is completed. Its UploadSession
  * holds the upload id, so the sweep aborts it too (the bucket's own 7-day lifecycle rule is the backstop).
  */
 export async function sweepDirectUploads(now = Date.now()) {
   const rows = await db.media.findMany({
     where: { status: "uploading", createdAt: { lte: new Date(now - DIRECT_UPLOAD_GRACE_MS) } },
-    select: { id: true, storageKey: true, size: true, createdAt: true },
+    select: { id: true, storageKey: true, size: true, sizeBytes: true, createdAt: true },
     orderBy: { createdAt: "asc" },
-    take: 25,
+    take: 100,
   });
   let removed = 0;
   for (const m of rows) {
     const stale = m.createdAt.getTime() <= now - STALE_DIRECT_UPLOAD_MS;
     if (!stale) {
       const st = await storage.stat(m.storageKey).catch(() => null);
-      if (!st || st.size <= m.size) continue;
+      if (!st || st.size <= mediaBytes(m)) continue;
     }
     // Claim the row first: if /complete already moved it on, the bytes are in use and must stay.
     const r = await db.media.updateMany({ where: { id: m.id, status: "uploading" }, data: { status: "failed" } });
@@ -973,5 +973,38 @@ export async function sweepDirectUploads(now = Date.now()) {
     await storage.remove(m.storageKey).catch(() => {});
     removed++;
   }
+  await sweepOrphanSessions(now);
+  await pruneUploadTelemetry(now);
   return removed;
+}
+
+/** R1596: upload telemetry is kept UPLOAD_TELEMETRY_KEEP_DAYS, a bounded batch per sweep. */
+export const UPLOAD_TELEMETRY_KEEP_DAYS = 90;
+async function pruneUploadTelemetry(now: number) {
+  const cutoff = new Date(now - UPLOAD_TELEMETRY_KEEP_DAYS * 86_400_000);
+  const old = await db.uploadTelemetry.findMany({ where: { createdAt: { lt: cutoff } }, select: { id: true }, take: 1000 }).catch(() => []);
+  if (old.length) await db.uploadTelemetry.deleteMany({ where: { id: { in: old.map((r) => r.id) } } }).catch(() => {});
+}
+
+/**
+ * R1596: a session left open after its Media moved on (a cancel, or a complete that died before closing it).
+ * A failed Media still has parts in the bucket, so its upload is aborted; a processing or ready one was stitched already.
+ */
+async function sweepOrphanSessions(now: number) {
+  const open = await db.uploadSession.findMany({
+    where: {
+      status: { in: ["uploading", "finalizing"] },
+      updatedAt: { lte: new Date(now - DIRECT_UPLOAD_GRACE_MS) },
+      media: { status: { not: "uploading" } },
+    },
+    select: { id: true, uploadId: true, objectKey: true, media: { select: { status: true } } },
+    orderBy: { updatedAt: "asc" },
+    take: 100,
+  }).catch(() => []);
+  for (const s of open) {
+    const stitched = s.media.status === "processing" || s.media.status === "ready";
+    const r = await db.uploadSession.updateMany({ where: { id: s.id, status: { in: ["uploading", "finalizing"] } }, data: { status: stitched ? "completed" : "aborted" } }).catch(() => ({ count: 0 }));
+    if (r.count !== 1 || stitched) continue;
+    if (storage.multipart) await storage.multipart.abort(s.objectKey, s.uploadId).catch(() => {});
+  }
 }

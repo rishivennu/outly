@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { api } from "@/lib/client/api";
 import { PHOTO_ACCEPT, looksLikePhoto, uploadPhoto } from "@/lib/client/image";
-import { acceptAttr, formatProblem, limitsProblem, uploadVideo, useUploadLimits } from "@/lib/client/upload";
+import { acceptAttr, formatProblem, limitsProblem, useUploadLimits } from "@/lib/client/upload";
+import { uploads } from "@/lib/client/upload-manager";
 import { fileLength, fileSize, type LibraryFile, type LibraryView } from "@/lib/media/library-core";
 import { withBackoff } from "@/lib/media/thumb-retry";
 import type { MediaView } from "@/lib/services";
@@ -55,9 +56,11 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
   const input = useRef<HTMLInputElement>(null);
   // R1580: the camera, on a phone or a tablet; what it records goes up like any other upload.
   const camera = useRef<HTMLInputElement>(null);
-  const queue = useRef<{ key: string; file: File; from: number }[]>([]);
+  /** R1596: each row's upload-manager job, so Stop cancels it there. The manager queues and shares the uplink. */
+  const jobIds = useRef(new Map<string, string>());
+  /** Photos are resized on a canvas, so they still go one at a time. */
+  const photos = useRef<Promise<void>>(Promise.resolve());
   const ctrls = useRef(new Map<string, AbortController>());
-  const running = useRef(false);
   const openRef = useRef(open);
   openRef.current = open;
   const multiRef = useRef(!!onPickMany);
@@ -107,7 +110,6 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
     const all = ctrls.current;
     const urls = posters.current;
     return () => {
-      queue.current = [];
       all.forEach((c) => c.abort());
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
@@ -132,7 +134,7 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
         const meta = readVideo(url)
           .catch(() => null)
           .finally(() => URL.revokeObjectURL(url));
-        const { media } = await uploadVideo<MediaView>(file, (p) => set({ progress: p }), ctrl.signal);
+        const { media } = await uploads().upload<MediaView>(file, (p) => set({ progress: p }), ctrl.signal, { source: "editor", onJob: (id) => jobIds.current.set(key, id) });
         const m = await meta;
         if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
         const duration = m?.duration && m.duration > 0 ? Math.min(m.duration, 3 * 3600) : (media.duration ?? null);
@@ -160,16 +162,6 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
 
   const keep = (u: string) => (posters.current.push(u), u);
 
-  async function pump() {
-    if (running.current) return;
-    running.current = true;
-    try {
-      for (let next = queue.current.shift(); next; next = queue.current.shift()) await send(next.key, next.file, next.from);
-    } finally {
-      running.current = false;
-    }
-  }
-
   function addFiles(list: FileList | null) {
     const files = [...(list ?? [])];
     if (input.current) input.current.value = "";
@@ -183,14 +175,19 @@ export function FilePicker({ open, onOpenChange, onPick, onPickMany, upload, tit
     const add = ok.map((file) => ({ key: `u${++upSeq.current}-${file.name}`, file, ctrl: new AbortController() }));
     for (const a of add) ctrls.current.set(a.key, a.ctrl);
     setSending((s) => [...s, ...add.map((a) => ({ key: a.key, name: a.file.name, progress: 0, ctrl: a.ctrl }))]);
-    queue.current.push(...add.map((a) => ({ key: a.key, file: a.file, from: session.current })));
-    void pump();
+    const from = session.current;
+    for (const a of add) {
+      if (looksLikePhoto(a.file)) photos.current = photos.current.then(() => send(a.key, a.file, from));
+      else void send(a.key, a.file, from);
+    }
   }
 
   const stop = (s: Sending) => {
     s.ctrl.abort();
     ctrls.current.delete(s.key);
-    queue.current = queue.current.filter((x) => x.key !== s.key);
+    const job = jobIds.current.get(s.key);
+    if (job) void uploads().cancel(job);
+    jobIds.current.delete(s.key);
     setSending((all) => all.filter((x) => x.key !== s.key));
   };
 

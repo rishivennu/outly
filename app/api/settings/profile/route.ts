@@ -61,6 +61,11 @@ export const PATCH = route(async (req, { user }) => {
     data.profileLinks = JSON.stringify(clean);
   }
   if ((handle !== undefined || bio !== undefined || niche !== undefined || profileLinks) && user.actor) throw new HttpError(403, "Only the studio owner can change the profile card.", "NOT_OWNER");
+  if (handle !== undefined) {
+    // R1597: a seller's handle is their shop address (/store/<handle>), so it stays put while a seller profile exists.
+    const seller = await db.sellerProfile.findUnique({ where: { userId: user.id }, select: { handle: true } });
+    if (seller && (handle || null) !== seller.handle) throw new HttpError(409, "Your handle is your shop address while you sell on Outlly, so it can't change. Contact support to move your shop.", "HANDLE_LOCKED");
+  }
   try {
     const u = await db.user.update({ where: { id: user.id }, data, select: { name: true, timezone: true, weeklyReport: true, avatar: true, postingGoal: true, handle: true, bio: true, niche: true, profileLinks: true } });
     return json({ user: u });

@@ -30,6 +30,8 @@ export const OUTCOME_CODES = [
   "kept_original",
   /** Saved, still being checked. */
   "verification_pending",
+  /** R1595: nothing to write from (no transcript, analysis or description), so nothing was guessed. */
+  "cannot_analyze",
 ] as const;
 export type OutcomeCode = (typeof OUTCOME_CODES)[number];
 export const isOutcomeCode = (s: unknown): s is OutcomeCode => typeof s === "string" && (OUTCOME_CODES as readonly string[]).includes(s);
@@ -47,6 +49,7 @@ export const OUTCOME_LABEL: Record<OutcomeCode, string> = {
   cancelled: "Stopped before it changed",
   kept_original: "Kept as it was",
   verification_pending: "Still checking",
+  cannot_analyze: "Nothing to write from",
 };
 
 /** Codes that block a change until the creator does something (grant access, reconnect, pick a time). */
@@ -188,6 +191,9 @@ export function blockerText(o: { kind: string; finished: boolean; changed: numbe
         break;
       case "verification_pending":
         bits.push(`${r.posts === 1 ? "One post is" : `${r.posts} posts are`} still being checked.`);
+        break;
+      case "cannot_analyze":
+        bits.push(`${r.posts === 1 ? "One post has" : `${r.posts} posts have`} nothing I can read (no transcript, video analysis or description), so I didn't guess. Add a few words about ${r.posts === 1 ? "it" : "them"} in the editor, or analyse the video first.`);
         break;
     }
   }

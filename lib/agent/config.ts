@@ -17,6 +17,8 @@ export const AgentConfig = z.object({
   /** Longest plan the planner may store. */
   maxStepsPerRun: z.number().int().min(1).max(40).default(20),
   note: z.string().max(300).default(""),
+  /** R1595 kill switch: "legacy" sends chat turns down the old rules + planner path for one release. */
+  router: z.enum(["v2", "legacy"]).default("v2"),
 });
 export type AgentConfig = z.infer<typeof AgentConfig>;
 export const AGENT_CONFIG_KEY = "agent:config";

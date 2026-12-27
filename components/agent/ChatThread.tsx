@@ -69,6 +69,9 @@ type ThreadProps = {
   onTask?: (t: TaskView) => void;
   onSay?: (text: string) => void;
   onScope?: () => void;
+  /** R1595: Grant Access on an account step opens the agent's permissions; Select Account updates the chat's pick. */
+  onGrant?: () => void;
+  onPicked?: (ids: string[]) => void;
   sayDisabled?: boolean;
   layout?: Layout;
   /** The accounts picked in the composer: a change that reaches past them asks for one more yes on its card. */
@@ -83,7 +86,7 @@ type ThreadProps = {
  * turns are far apart. A run that only asks something is a question with quick answers, never an empty plan; its
  * answer goes in the same chat and the same task. Earlier messages load on request without moving what you read.
  */
-export function ChatThread({ conv, loading, problem, onRetry, run, sending, canDecide, accounts, now, onRun, onOpenRun, onTask, onSay, onScope, sayDisabled = false, layout = "desktop", picked = [], older = null }: ThreadProps) {
+export function ChatThread({ conv, loading, problem, onRetry, run, sending, canDecide, accounts, now, onRun, onOpenRun, onTask, onSay, onScope, onGrant, onPicked, sayDisabled = false, layout = "desktop", picked = [], older = null }: ThreadProps) {
   if (loading && !conv) {
     return (
       <div className="grid grid-cols-1 gap-3 py-6" aria-busy="true" aria-label="Loading the chat">
@@ -144,7 +147,7 @@ export function ChatThread({ conv, loading, problem, onRetry, run, sending, canD
                 ) : null}
                 {task && onTask && shape && (
                   <ExecCard shape={shape} summary={taskSummary(task)} title="Review this change">
-                    <TaskCard task={task} disabled={sayDisabled || !!sending} canDecide={canDecide} onTask={onTask} onSay={(text) => onSay?.(text)} onScope={() => onScope?.()} picked={picked} accounts={accounts} />
+                    <TaskCard task={task} disabled={sayDisabled || !!sending} canDecide={canDecide} onTask={onTask} onSay={(text) => onSay?.(text)} onScope={() => onScope?.()} picked={picked} accounts={accounts} onGrant={onGrant} onPicked={onPicked} />
                   </ExecCard>
                 )}
               </li>

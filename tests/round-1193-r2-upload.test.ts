@@ -602,15 +602,17 @@ describe("found in the browser pass", () => {
   test("the saved upload is looked up before the limits check, and only then checked with its space handed back", () => {
     const up = src("lib/client/upload.ts");
     const body = up.slice(up.indexOf("export async function uploadVideo"));
-    expect(body.indexOf("let saved = cfg.direct ? readSaved(slot, fp) : null;")).toBeGreaterThan(0);
-    expect(body.indexOf("let saved = cfg.direct ? readSaved(slot, fp) : null;")).toBeLessThan(body.indexOf("const bad = limitsProblem(file, saved ? limitsForResume(cfg, file.size) : cfg);"));
-    expect(body.match(/readSaved\(slot, fp\)/g)?.length).toBe(1);
+    // R1596: the lookup is async now (the manager's IndexedDB store); still first, still once.
+    expect(body.indexOf("let saved = cfg.direct ? await readSaved(store, slot, fp, hdr) : null;")).toBeGreaterThan(0);
+    expect(body.indexOf("let saved = cfg.direct ? await readSaved(store, slot, fp, hdr) : null;")).toBeLessThan(body.indexOf("const bad = limitsProblem(file, saved ? limitsForResume(cfg, file.size) : cfg);"));
+    expect(body.match(/readSaved\(store, slot, fp, hdr\)/g)?.length).toBe(1);
   });
   test("Pause stops the progress reports: the parts still unwinding can't put the card back to Uploading", () => {
     const up = src("lib/client/upload.ts");
     const rep = up.slice(up.indexOf("function reporter("), up.indexOf("type Rep = ReturnType<typeof reporter>;"));
     expect(rep).toContain("if (signal?.aborted) return;");
-    expect(up).toContain("const rep = reporter(file, onProgress, signal);");
+    // R1596: the reporter also gets the manager's options; the signal is still what silences it.
+    expect(up).toMatch(/const rep = reporter\(file, onProgress, signal, \{ \.\.\.opts, stats \}\);/);
     expect(src("components/create/CreateWorkspace.tsx")).toContain("if (!ctrl.signal.aborted) setUpload({ kind: \"uploading\", progress: p, eta, info });");
   });
   test("nothing to pause once the parts are being stitched, nothing to cancel once it is processing", () => {

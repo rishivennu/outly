@@ -13,6 +13,7 @@ import { frequencyLabel, mergeFrequency } from "./schedule-core";
 import { EMPTY, type Action, type Entities, type PrefKey, type Refs, type Turn } from "./intent-core";
 import type { AgentPrefs } from "./types";
 import type { ScheduleSummary, ScheduleVerify } from "./views";
+import { previewSummaryText, type PreviewCounts } from "./outcome/empty-core";
 
 /** Spec section 10, in order. A task row always carries exactly one of these. */
 export const TASK_STATUSES = [
@@ -71,7 +72,7 @@ export const isTaskStatus = (s: string): s is TaskStatus => (TASK_STATUSES as re
 
 export const CAPTION_ACTIONS: readonly Action[] = ["append_caption", "prepend_caption", "remove_caption", "replace_caption", "set_caption", "add_hashtags", "remove_hashtags", "set_title"];
 /** R1568: generate_captions writes AI captions into posts that have none; repurpose_best makes one new draft. Both are previewed and approved like any change. */
-export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best", "redistribute"];
+export const WRITE_ACTIONS: readonly Action[] = [...CAPTION_ACTIONS, "reschedule", "unschedule", "retry_failed", "generate_captions", "repurpose_best", "redistribute", "generate_hashtags"];
 export const isWrite = (a: Action | null): boolean => !!a && WRITE_ACTIONS.includes(a);
 
 export type Risk = "read" | "reversible" | "high";
@@ -92,6 +93,8 @@ const hasScope = (e: Entities) => !!(e.range || e.allDates || e.limit || e.batch
 export function missingOf(e: Entities): Ask | null {
   const a = e.action;
   if (!a) return null;
+  // R1595: a described CTA ("add a website CTA") is asked for in those words; its text is never made up.
+  if ((a === "append_caption" || a === "prepend_caption") && !e.text && e.brief) return { key: "text", question: `What should the ${e.brief} say? Type it exactly as it should appear, or say "remember this CTA: ..." to save one.`, chips: [] };
   if ((a === "append_caption" || a === "prepend_caption") && !e.text) return { key: "text", question: "What text should I add? Paste it exactly as it should appear.", chips: [] };
   if (a === "remove_caption" && !e.text) return { key: "text", question: "Which text should I remove? Paste it exactly as it appears in the captions.", chips: [] };
   if (a === "replace_caption" && !e.find) return { key: "find", question: "Which text should I replace? Paste it exactly as it appears in the captions.", chips: [] };
@@ -115,7 +118,7 @@ export function missingOf(e: Entities): Ask | null {
   }
   // A change to "all scheduled posts" with nothing to narrow it is asked about first: it could be every post there is.
   // Writing captions is already narrowed to posts with none; the best post is one post, found by its numbers.
-  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "repurpose_best" && a !== "redistribute" && !hasScope(e)) {
+  if (isWrite(a) && a !== "retry_failed" && a !== "generate_captions" && a !== "generate_hashtags" && a !== "repurpose_best" && a !== "redistribute" && !hasScope(e)) {
     const all = e.statuses?.length === 1 && e.statuses[0] === "draft" ? "All drafts" : "All scheduled posts";
     return { key: "scope", question: "Which posts? Pick a date range, or say all of them.", chips: ["This week", "Next week", "Tomorrow", all] };
   }
@@ -564,16 +567,7 @@ export function planChange(a: Entities, b: Entities): string {
   return bits.length ? `Updated the plan: ${bits.join(", ")}.` : "";
 }
 
-export function previewText(what: string, scope: string, posts: number, toChange: number, x: { blocked?: number; needsInput?: number; moves?: boolean } = {}): string {
-  if (!posts) return `I looked for ${scope.charAt(0).toLowerCase()}${scope.slice(1)} and found none, so there is nothing to change.`;
-  const blocked = x.blocked ?? 0;
-  const deciding = x.needsInput ?? 0;
-  const stays = x.moves ? "keep their original times" : "stay as they are";
-  const held: string[] = [];
-  if (blocked) held.push(`${n(blocked, "post")} ${blocked === 1 ? "is" : "are"} blocked: ${blocked === 1 ? "it goes" : "they go"} to accounts the agent doesn't have permission to manage, so ${blocked === 1 ? "it keeps its" : "they keep their"} ${x.moves ? "original time" : "current values"}.`);
-  if (deciding) held.push(`${n(deciding, "post")} ${deciding === 1 ? "needs" : "need"} your decision: the time you asked for has already passed on ${deciding === 1 ? "its" : "their"} date.`);
-  if (!toChange && held.length) return `I found ${n(posts, "post")} (${scope}), but I can't change any of them yet. ${held.join(" ")} Review them on the card; nothing changes until you decide.`;
-  if (!toChange) return `I found ${n(posts, "post")} (${scope}), and none of them needs this change.`;
-  const lead = `I found ${n(posts, "post")} (${scope}). ${what} on ${toChange === posts ? "all of them" : `${toChange} of them`}? Nothing changes until you approve.`;
-  return held.length ? `${lead} ${held.join(" ")} The others ${stays} if you approve.` : lead;
+// R1595: the counting lives in outcome/empty-core; this keeps the old signature for existing callers.
+export function previewText(what: string, scope: string, posts: number, toChange: number, x: Omit<PreviewCounts, "posts" | "toChange"> = {}): string {
+  return previewSummaryText(what, scope, { posts, toChange, ...x });
 }

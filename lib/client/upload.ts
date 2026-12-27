@@ -5,6 +5,8 @@ import { refusal } from "@/lib/storage/quota-core";
 import type { QuotaView } from "@/components/billing/QuotaCard";
 import { api, ApiError, cachedApi, offerUpgrade, uploadWithProgress } from "./api";
 import { track } from "@/lib/analytics/track";
+import { UPLOAD_ID_HEADER, type UploadTelemetryIn } from "@/lib/media/upload-telemetry";
+import type { SessionStore } from "./upload-store";
 
 /**
  * Uploads a video the best way the server supports:
@@ -34,7 +36,63 @@ export interface UploadInfo {
   active: number;
 }
 export type UploadProgress = (fraction: number, etaSec: number | null, info?: UploadInfo) => void;
-export interface UploadedMedia<M> { media: M }
+export interface UploadedMedia<M> { media: M; /** R1596: the server already had this very file (same fingerprint and size, ready). */ reused?: boolean }
+
+/** R1596: what the upload manager (lib/client/upload-manager.ts) hands the engine. Every field is optional. */
+export interface UploadOptions {
+  resumeKey?: string;
+  /** Parts in flight across every upload in this tab: each part PUT waits for a slot and gives it back when it ends. */
+  budget?: { acquire(signal?: AbortSignal): Promise<() => void> };
+  /** One id per upload job, sent as x-upload-id on every direct call. */
+  uploadId?: string;
+  source?: string;
+  /** Ask the server for a ready copy of this very file before sending a byte. */
+  reuse?: boolean;
+  /** Where the unfinished session is kept (default: this browser's localStorage). */
+  store?: SessionStore;
+  /** Filled in as the upload runs, for the telemetry on /complete and on a failure. */
+  stats?: UploadStats;
+}
+
+/** R1596: counters and clock marks (Date.now ms) of one run, the raw stuff of telemetryOf. */
+export interface UploadStats {
+  retries: number;
+  stalls: number;
+  resumes: number;
+  bytesSent: number;
+  concStart?: number;
+  concMax: number;
+  t0?: number;
+  initSent?: number;
+  initDone?: number;
+  firstByte?: number;
+  firstPart?: number;
+  lastPart?: number;
+  completeStart?: number;
+  completeEnd?: number;
+}
+export const newStats = (): UploadStats => ({ retries: 0, stalls: 0, resumes: 0, bytesSent: 0, concMax: 0 });
+
+/** R1596: the `t` object for /complete and the telemetry beacon (WIRE.md). The server checks each field again. */
+export function telemetryOf(s: UploadStats, nav?: { connection?: { effectiveType?: string; downlink?: number; rtt?: number; saveData?: boolean } }): UploadTelemetryIn {
+  const c = nav?.connection;
+  const d = (a?: number, b?: number) => (a != null && b != null && b >= a ? Math.round(b - a) : undefined);
+  return {
+    effectiveType: c?.effectiveType as UploadTelemetryIn["effectiveType"],
+    downlinkMbps: c?.downlink,
+    rttMs: c?.rtt,
+    saveData: c?.saveData,
+    concStart: s.concStart,
+    concMax: s.concMax || undefined,
+    retries: s.retries,
+    stalls: s.stalls,
+    resumes: s.resumes,
+    bytesSent: Math.round(s.bytesSent),
+    phaseMs: { prepare: d(s.t0, s.initSent), init: d(s.initSent, s.initDone), firstPart: d(s.initDone, s.firstPart), upload: d(s.firstByte, s.lastPart), complete: d(s.completeStart, s.completeEnd) },
+  };
+}
+const navInfo = () => (typeof navigator === "undefined" ? undefined : (navigator as Parameters<typeof telemetryOf>[1]));
+
 
 /** What GET /api/media/direct says about this account's uploads. */
 export interface UploadLimits {
@@ -181,6 +239,7 @@ interface DirectInit {
   expiresAt?: number;
   ttl?: number;
 }
+type Reused<M> = { reuse: string; media: M };
 interface Saved extends DirectInit {
   location?: string;
   at: number;
@@ -371,7 +430,7 @@ function xhr(method: string, url: string, body: Blob | null, headers: Record<str
     x.onprogress = () => (last = Date.now());
     x.onload = () => (done(), resolve(x));
     x.onerror = () => (done(), reject(new ApiError(0, "We lost the connection. We'll pick up where we left off.")));
-    x.onabort = () => (done(), reject(stalled ? new ApiError(0, "The upload stalled. Check your connection and try again.") : abortError()));
+    x.onabort = () => (done(), reject(stalled ? new ApiError(0, "The upload stalled. Check your connection and try again.", "STALLED") : abortError()));
     signal?.addEventListener("abort", stop, { once: true });
     x.send(body);
   });
@@ -387,7 +446,11 @@ type ReportedPart = { n: number; etag: string; size: number };
 
 /** One upload's progress: bytes, speed, parts and phase, reported at most every REPORT_MS (phase changes at once). */
 /** Nothing is reported once `signal` aborts: the parts unwinding after a Pause must not flip the card back to uploading. */
-function reporter(file: { size: number }, onProgress: UploadProgress, signal?: AbortSignal) {
+function reporter(file: { size: number }, onProgress: UploadProgress, signal?: AbortSignal, o: UploadOptions = {}) {
+  const stats = o.stats ?? newStats();
+  const free = async () => () => {};
+  const budget = o.budget ? (sig?: AbortSignal) => o.budget!.acquire(sig) : free;
+  const hdr: Record<string, string> = o.uploadId ? { [UPLOAD_ID_HEADER]: o.uploadId } : {};
   const m = meter();
   const st = { phase: "preparing" as UploadPhase, bytes: 0, partsDone: 0, partsTotal: 1, active: 0, waiting: 0 };
   let speed: number | null = null;
@@ -417,6 +480,18 @@ function reporter(file: { size: number }, onProgress: UploadProgress, signal?: A
   };
   return {
     st,
+    stats,
+    budget,
+    hdr,
+    /** A try that failed and goes again (a stall is counted on its own too). */
+    retried(e: unknown) {
+      stats.retries++;
+      if (e instanceof ApiError && e.code === "STALLED") stats.stalls++;
+    },
+    landed() {
+      stats.lastPart = Date.now();
+      stats.firstPart ??= stats.lastPart;
+    },
     get speed() {
       return speed;
     },
@@ -424,13 +499,19 @@ function reporter(file: { size: number }, onProgress: UploadProgress, signal?: A
       st.phase = p;
       emit(true);
     },
-    bytes(b: number) {
+    /** `sent` false: bytes already in the bucket (a resume's list), not bytes on the wire. */
+    bytes(b: number, sent = true) {
+      if (sent && b > st.bytes) {
+        stats.bytesSent += b - st.bytes;
+        stats.firstByte ??= Date.now();
+      }
       st.bytes = b;
       ({ speed, eta } = m(b, file.size));
       emit();
     },
     active(d: number) {
       st.active += d;
+      stats.concMax = Math.max(stats.concMax, st.active);
       emit(st.active === 0);
     },
     async wait(p: Promise<unknown>) {
@@ -455,37 +536,50 @@ async function retrying<T>(fn: () => Promise<T>, rep: Rep, signal?: AbortSignal)
       return await fn();
     } catch (e) {
       if (!retryable(e, signal) || i + 1 >= MAX_TRIES) throw e;
+      rep.retried(e);
       await rep.wait(nap(backoffMs(i), signal));
     }
   }
 }
 
-const remember = (slot: string, init: Saved) => {
-  try {
-    localStorage.setItem(slot, JSON.stringify(init));
-  } catch {}
+/** The pre-R1596 home of saved sessions; the upload manager passes its IndexedDB store instead. */
+const localSessions: SessionStore = {
+  async get(slot) {
+    try {
+      const raw = localStorage.getItem(slot);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  },
+  async set(slot, v) {
+    try {
+      localStorage.setItem(slot, JSON.stringify(v));
+    } catch {}
+  },
+  async del(slot) {
+    try {
+      localStorage.removeItem(slot);
+    } catch {}
+  },
 };
-const forget = (slot: string) => {
-  try {
-    localStorage.removeItem(slot);
-  } catch {}
-};
+const remember = (store: SessionStore, slot: string, init: Saved) => void store.set(slot, init).catch(() => {});
+const forget = (store: SessionStore, slot: string) => void store.del(slot).catch(() => {});
 /** Tells the server to drop an upload that will never finish (its parts and the space it holds). Fire and forget. */
-const abandon = (s: Pick<DirectInit, "mediaId" | "uploadId">) =>
-  void fetch("/api/media/direct/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mediaId: s.mediaId, uploadId: s.uploadId }), credentials: "same-origin", keepalive: true }).catch(() => {});
+const abandon = (s: Pick<DirectInit, "mediaId" | "uploadId">, hdr: Record<string, string> = {}) =>
+  void fetch("/api/media/direct/abort", { method: "POST", headers: { "content-type": "application/json", ...hdr }, body: JSON.stringify({ mediaId: s.mediaId, uploadId: s.uploadId }), credentials: "same-origin", keepalive: true }).catch(() => {});
 
 /** This file's unfinished upload, if it can still be picked up: not expired, and the very same file (fingerprint). */
-function readSaved(slot: string, fp: string): Saved | null {
+async function readSaved(store: SessionStore, slot: string, fp: string, hdr: Record<string, string>): Promise<Saved | null> {
   try {
-    const raw = localStorage.getItem(slot);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as Saved;
+    const s = (await store.get(slot)) as Saved | null;
+    if (!s) return null;
     const now = Date.now();
     // A multipart session lasts a day and its links are signed again; a single put link can't be, so it lives as long as its link.
     const alive = s.expiresAt ? now < s.expiresAt - 10 * 60_000 : s.mode === "put" ? now - s.at < (s.ttl ? s.ttl * 1000 - 60_000 : 50 * 60_000) : now - s.at < 100 * 60_000;
     if (alive && (!s.fp || s.fp === fp)) return s;
-    localStorage.removeItem(slot);
-    if (s.mediaId) abandon(s);
+    await store.del(slot);
+    if (s.mediaId) abandon(s, hdr);
   } catch {}
   return null;
 }
@@ -493,12 +587,16 @@ function readSaved(slot: string, fp: string): Saved | null {
 /** Server answers that mean the remembered upload can't go on, so the file starts once more from scratch. */
 const STALE = new Set(["EXPIRED", "FILE_CHANGED", "UPLOAD_MISMATCH", "NOT_UPLOADING", "LINK_EXPIRED", "PART_SIZE"]);
 
-export async function uploadVideo<M>(file: File, onProgress: UploadProgress, signal?: AbortSignal, opts?: { resumeKey?: string }): Promise<UploadedMedia<M>> {
+export async function uploadVideo<M>(file: File, onProgress: UploadProgress, signal?: AbortSignal, opts?: UploadOptions): Promise<UploadedMedia<M>> {
+  const stats = opts?.stats ?? newStats();
+  stats.t0 ??= Date.now();
+  const store = opts?.store ?? localSessions;
+  const hdr: Record<string, string> = opts?.uploadId ? { [UPLOAD_ID_HEADER]: opts.uploadId } : {};
   const cfg = await loadUploadLimits();
   const slot = resumeSlot(file, opts?.resumeKey);
   // An unfinished upload of this very file is looked for first: its space is already held, so it isn't counted twice.
   const fp = cfg.direct ? await fileFingerprint(file, !!opts?.resumeKey) : "";
-  let saved = cfg.direct ? readSaved(slot, fp) : null;
+  let saved = cfg.direct ? await readSaved(store, slot, fp, hdr) : null;
   // Checked here so nobody waits through an upload the server will refuse anyway.
   const bad = limitsProblem(file, saved ? limitsForResume(cfg, file.size) : cfg);
   if (bad) {
@@ -515,23 +613,37 @@ export async function uploadVideo<M>(file: File, onProgress: UploadProgress, sig
     return done;
   }
 
-  const rep = reporter(file, onProgress, signal);
+  const rep = reporter(file, onProgress, signal, { ...opts, stats });
   rep.phase("preparing");
   for (let attempt = 0; ; attempt++) {
     const resuming = !!saved;
-    const init: Saved =
-      saved ??
-      { ...(await retrying(() => api<DirectInit>("/api/media/direct", { method: "POST", json: { name: file.name, type: file.type, size: file.size, fingerprint: fp }, signal }), rep, signal)), at: Date.now(), fp };
-    remember(slot, init);
+    let init: Saved;
+    if (saved) init = saved;
+    else {
+      stats.initSent = Date.now();
+      const r = await retrying(
+        () => api<DirectInit | Reused<M>>("/api/media/direct", { method: "POST", json: { name: file.name, type: file.type, size: file.size, fingerprint: fp, ...(opts?.reuse ? { reuse: true } : {}), ...(opts?.source ? { source: opts.source } : {}) }, headers: hdr, signal }),
+        rep,
+        signal,
+      );
+      stats.initDone = Date.now();
+      // R1596: a ready copy of this very file is already in the library, so nothing is sent.
+      if ("reuse" in r && r.reuse) {
+        rep.phase("processing");
+        return { media: r.media, reused: true };
+      }
+      init = { ...(r as DirectInit), at: Date.now(), fp };
+    }
+    remember(store, slot, init);
     try {
       let mp: ReturnType<typeof multipart> | null = null;
       if (init.mode === "put") await putWhole(file, init, rep, signal);
       else if (init.mode === "multipart") {
         mp = multipart(file, init, rep, signal, fp);
         await mp.start(resuming);
-      } else await tus(file, init, rep, signal, slot);
+      } else await tus(file, init, rep, signal, slot, store);
       const done = await complete<M>(init, rep, signal, mp);
-      forget(slot);
+      forget(store, slot);
       rep.phase("processing");
       track("library_upload", { kind: file.type.split("/")[0] || "file" });
       return done;
@@ -540,16 +652,16 @@ export async function uploadVideo<M>(file: File, onProgress: UploadProgress, sig
       const code = e instanceof ApiError ? (e.code ?? (e.status === 410 ? "EXPIRED" : "")) : "";
       // Finished by an earlier visit whose answer never arrived: ask once more and use it.
       if (code === "NOT_UPLOADING") {
-        const r = await api<UploadedMedia<M>>("/api/media/direct/complete", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId }, signal }).catch(() => null);
+        const r = await api<UploadedMedia<M>>("/api/media/direct/complete", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId }, headers: hdr, signal }).catch(() => null);
         if (r && (r.media as { status?: string } | null)?.status !== "failed") {
-          forget(slot);
+          forget(store, slot);
           rep.phase("processing");
           return r;
         }
       }
       if (attempt === 0 && STALE.has(code) && (resuming || code === "LINK_EXPIRED" || code === "PART_SIZE")) {
-        forget(slot);
-        abandon(init);
+        forget(store, slot);
+        abandon(init, hdr);
         saved = null;
         rep.st.bytes = 0;
         rep.st.partsDone = 0;
@@ -561,25 +673,28 @@ export async function uploadVideo<M>(file: File, onProgress: UploadProgress, sig
 }
 
 /** R1193: Cancel. Forgets this file's unfinished upload and tells the server to drop it. Safe to call when there is none. */
-export function discardUpload(file: Pick<File, "name" | "size" | "lastModified">, opts?: { resumeKey?: string }) {
+export async function discardUpload(file: Pick<File, "name" | "size" | "lastModified">, opts?: Pick<UploadOptions, "resumeKey" | "store" | "uploadId">) {
   const slot = resumeSlot(file, opts?.resumeKey);
+  const store = opts?.store ?? localSessions;
   try {
-    const raw = localStorage.getItem(slot);
-    localStorage.removeItem(slot);
-    const s = raw ? (JSON.parse(raw) as Saved) : null;
-    if (s?.mediaId) abandon(s);
+    const s = (await store.get(slot)) as Saved | null;
+    await store.del(slot);
+    if (s?.mediaId) abandon(s, opts?.uploadId ? { [UPLOAD_ID_HEADER]: opts.uploadId } : {});
   } catch {}
 }
 
 /** The last step for every transport: the server checks what landed and queues processing. Waits out a racing completion. */
 async function complete<M>(init: DirectInit, rep: Rep, signal: AbortSignal | undefined, mp: ReturnType<typeof multipart> | null): Promise<UploadedMedia<M>> {
   rep.phase("finalizing");
+  rep.stats.completeStart ??= Date.now();
   let redone = false;
   for (let tries = 0, waits = 0; ; ) {
     if (offline()) await rep.wait(untilOnline(signal));
     const reports = mp?.take() ?? [];
     try {
-      return await api<UploadedMedia<M>>("/api/media/direct/complete", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId, done: reports }, signal });
+      const r = await api<UploadedMedia<M>>("/api/media/direct/complete", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId, done: reports, t: telemetryOf({ ...rep.stats, completeEnd: undefined }, navInfo()) }, headers: rep.hdr, signal });
+      rep.stats.completeEnd = Date.now();
+      return r;
     } catch (e) {
       if (isAbort(e, signal)) throw e;
       mp?.give(reports);
@@ -596,6 +711,7 @@ async function complete<M>(init: DirectInit, rep: Rep, signal: AbortSignal | und
         continue;
       }
       if (!retryable(e, signal) || ++tries >= MAX_TRIES) throw e;
+      rep.retried(e);
       await rep.wait(nap(backoffMs(tries), signal));
     }
   }
@@ -607,6 +723,7 @@ async function putWhole(file: File, init: DirectInit, rep: Rep, signal?: AbortSi
   rep.phase("uploading");
   for (let tries = 0; ; ) {
     if (offline()) await rep.wait(untilOnline(signal));
+    const release = await rep.budget(signal);
     rep.active(1);
     try {
       const r = await xhr("PUT", init.uploadUrl, file, { "content-type": init.contentType || file.type || "video/mp4" }, (l) => rep.bytes(l), signal);
@@ -614,12 +731,16 @@ async function putWhole(file: File, init: DirectInit, rep: Rep, signal?: AbortSi
       if (r.status >= 300) throw new ApiError(r.status, s3Error(r));
       rep.st.partsDone = 1;
       rep.bytes(file.size);
+      rep.landed();
       return;
     } catch (e) {
       if ((e instanceof ApiError && e.code === "LINK_EXPIRED") || !retryable(e, signal) || ++tries >= MAX_TRIES) throw e;
+      rep.retried(e);
+      rep.st.bytes = 0;
       await rep.wait(nap(backoffMs(tries - 1), signal));
     } finally {
       rep.active(-1);
+      release();
     }
   }
 }
@@ -643,14 +764,15 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
   let outbox: ReportedPart[] = [];
   let ttlMs = (init.ttl ?? 900) * 1000;
   const ctl = concurrency(startConcurrency(typeof navigator === "undefined" ? undefined : (navigator as Parameters<typeof startConcurrency>[0])));
+  rep.stats.concStart ??= ctl.limit;
   rep.st.partsTotal = total;
 
-  const progress = () => {
+  const progress = (sent = true) => {
     let b = 0;
     for (const n of done) b += bytes(n);
     for (const v of inFlight.values()) b += v;
     rep.st.partsDone = done.size;
-    rep.bytes(b);
+    rep.bytes(b, sent);
   };
   /** The landed parts not yet told to the server (at most 48 per call), and a way to put them back when a call fails. */
   const take = () => outbox.splice(0, 48);
@@ -666,7 +788,7 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
     const reports = take();
     let r: Signed;
     try {
-      r = await retrying(() => api<Signed>("/api/media/direct/parts", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId, parts: nums, list, done: reports, fingerprint: fp }, signal: sig }), rep, sig);
+      r = await retrying(() => api<Signed>("/api/media/direct/parts", { method: "POST", json: { mediaId: init.mediaId, uploadId: init.uploadId, parts: nums, list, done: reports, fingerprint: fp }, headers: rep.hdr, signal: sig }), rep, sig);
     } catch (e) {
       give(reports);
       throw e;
@@ -706,6 +828,7 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
     const one = async (n: number) => {
       for (let tries = 0; ; ) {
         if (offline()) await rep.wait(untilOnline(sig));
+        const release = await rep.budget(sig);
         rep.active(1);
         try {
           const url = await urlFor(n);
@@ -719,6 +842,7 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
           const etag = r.getResponseHeader("ETag");
           if (etag) outbox.push({ n, etag, size: bytes(n) });
           progress();
+          rep.landed();
           ctl.ok(rep.speed, Date.now());
           return;
         } catch (e) {
@@ -728,10 +852,12 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
           // Dropped because the connection went: wait for it at the top, without spending a try.
           if (offline()) continue;
           if (++tries >= MAX_TRIES) throw e;
+          rep.retried(e);
           // A link that ran out says nothing about the connection; anything else steps the parallelism down.
           if (!(e instanceof ApiError && e.status === 403)) ctl.fail(pushback(e), Date.now());
         } finally {
           rep.active(-1);
+          release();
         }
         await rep.wait(nap(backoffMs(tries - 1), sig));
       }
@@ -776,7 +902,7 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
     done.clear();
     await sign([], true, signal);
     rep.phase("uploading");
-    progress();
+    progress(false);
   }
 
   return {
@@ -799,7 +925,7 @@ function multipart(file: File, init: DirectInit, rep: Rep, signal: AbortSignal |
 }
 
 /** Supabase: one PUT for a file that fits in a chunk, else TUS resumable that always picks up from the server's offset. */
-async function tus(file: File, init: Saved, rep: Rep, signal: AbortSignal | undefined, slot: string) {
+async function tus(file: File, init: Saved, rep: Rep, signal: AbortSignal | undefined, slot: string, store: SessionStore) {
   const auth = { apikey: ANON, "x-signature": init.token, "Tus-Resumable": "1.0.0" };
   const total = Math.max(1, Math.ceil(file.size / init.chunkSize));
   rep.st.partsTotal = total;
@@ -835,7 +961,7 @@ async function tus(file: File, init: Saved, rep: Rep, signal: AbortSignal | unde
     const loc = r.getResponseHeader("Location");
     if (r.status !== 201 || !loc) throw new ApiError(r.status, uploadError(r));
     init.location = loc;
-    remember(slot, init);
+    remember(store, slot, init);
   } else rep.phase("resuming");
   const location = init.location;
 
@@ -843,21 +969,22 @@ async function tus(file: File, init: Saved, rep: Rep, signal: AbortSignal | unde
   const where = async () => {
     const h = await retrying(() => xhr("HEAD", location, null, auth, () => {}, signal), rep, signal);
     if (h.status === 404 || h.status === 410) {
-      forget(slot);
+      forget(store, slot);
       throw new ApiError(410, "That upload expired. Drop the video again and we'll start fresh.", "EXPIRED");
     }
     return h.status === 200 ? Number(h.getResponseHeader("Upload-Offset") ?? 0) : null;
   };
   let offset = (await where()) ?? 0;
-  const show = () => {
+  const show = (sent = true) => {
     rep.st.partsDone = offset >= file.size ? total : Math.floor(offset / init.chunkSize);
-    rep.bytes(offset);
+    rep.bytes(offset, sent);
   };
   rep.phase("uploading");
-  show();
+  show(false);
   for (let tries = 0; offset < file.size; ) {
     if (offline()) await rep.wait(untilOnline(signal));
     const chunk = file.slice(offset, Math.min(file.size, offset + init.chunkSize));
+    const release = await rep.budget(signal);
     rep.active(1);
     try {
       const r = await xhr("PATCH", location, chunk, { ...auth, "Upload-Offset": String(offset), "Content-Type": "application/offset+octet-stream" }, (l) => rep.bytes(offset + l), signal);
@@ -871,13 +998,16 @@ async function tus(file: File, init: Saved, rep: Rep, signal: AbortSignal | unde
       offset = Number(r.getResponseHeader("Upload-Offset") ?? offset + chunk.size);
       tries = 0;
       show();
+      rep.landed();
       continue;
     } catch (e) {
       if (!retryable(e, signal)) throw e;
       if (offline()) continue;
       if (++tries >= MAX_TRIES) throw e;
+      rep.retried(e);
     } finally {
       rep.active(-1);
+      release();
     }
     await rep.wait(nap(backoffMs(tries - 1), signal));
     offset =

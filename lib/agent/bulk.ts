@@ -24,7 +24,10 @@ import { republish } from "../vault/actions";
 import { agentGate } from "./access";
 import { agentEvent } from "./audit";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
+import { needsCaption } from "../calendar/where";
 import { captionSources, writeCaptions } from "./captions";
+import { editedHere, keepSeriesTag, seriesTagOf } from "./captions/caption-state-core";
+import { editedTexts } from "./services/scheduled";
 import { addDays, atLocal, civilAt, civilKey, dayStart, timeAt, timeLabel } from "./dates-core";
 import type { Entities } from "./intent-core";
 import { rankPosts, scoreWords } from "./performance";
@@ -57,6 +60,13 @@ import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, Sch
 
 const EDITABLE_TARGET = new Set(["pending", "failed"]);
 const GONE_OUT = new Set(["publishing", "published"]);
+const SENDING = new Set(["queued", "uploading", "processing"]);
+/**
+ * R1595 (spec 5): a post's words are out of reach when it is fully out or a destination is being sent right now.
+ * "publishing" alone is not enough: YouTube published + Instagram pending rolls up to it, and Instagram still waits.
+ */
+const goneOut = (p: { status: string; targets: { platformStatus: string }[] }) =>
+  p.status === "published" || p.targets.some((t) => SENDING.has(t.platformStatus)) || (p.status === "publishing" && !p.targets.some((t) => t.platformStatus === "pending"));
 const FINISHED = ["completed", "partial", "failed", "cancelled"];
 const WAS_APPLIED = ["applied", "undone", "undo_conflict", "undo_skipped"];
 const TEXT_FIELDS = ["caption", "description", "hashtags", "title"] as const;
@@ -64,8 +74,12 @@ type TextField = (typeof TEXT_FIELDS)[number];
 const isTextField = (f: string): f is TextField => (TEXT_FIELDS as readonly string[]).includes(f);
 const isCaptionKind = (k: string) => (CAPTION_ACTIONS as readonly string[]).includes(k);
 /** R1568: captions the agent wrote are saved and put back exactly like words the creator dictated. */
-const isWordKind = (k: string) => isCaptionKind(k) || k === "generate_captions";
-const UNDOABLE = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "redistribute"]);
+const isWordKind = (k: string) => isCaptionKind(k) || isGenKind(k);
+/** R1595: the changes whose words the writer makes (captions, or hashtags only): written into the preview first. */
+const GEN_KINDS = new Set(["generate_captions", "generate_hashtags"]);
+const isGenKind = (k: string | null | undefined) => !!k && GEN_KINDS.has(k);
+/** The changes Undo can put back: the one list for the card, the chat and the pipeline (REVIEW2 S7). */
+export const UNDOABLE: ReadonlySet<string> = new Set<string>([...CAPTION_ACTIONS, "reschedule", "generate_captions", "generate_hashtags", "redistribute"]);
 /** R1588: changes that move a post's time; they are applied, checked and undone the same way. */
 const isMoveKind = (k: string) => k === "reschedule" || k === "redistribute";
 
@@ -120,6 +134,7 @@ export function whatOf(e: Entities): string {
   if (e.action === "unschedule") return "Take off the schedule and keep as drafts";
   if (e.action === "retry_failed") return "Send the failed destinations again";
   if (e.action === "generate_captions") return "Write captions and hashtags";
+  if ((e.action as string) === "generate_hashtags") return "Add hashtags";
   if (e.action === "repurpose_best") return `Make a draft of your best ${e.format === "video" ? "video" : "post"}${e.platforms?.length ? ` for ${listOf(e.platforms.map((p) => PLATFORM_META[p].name))}` : ""}`;
   return "Change";
 }
@@ -131,6 +146,7 @@ const UNCHANGED: Record<string, string[]> = {
   unschedule: ["Captions and hashtags", "Destinations", "Media"],
   retry_failed: ["Captions and hashtags", "Destinations that already went out"],
   generate_captions: ["Captions, titles and hashtags that are already written", "Scheduled times", "Destinations", "Media"],
+  generate_hashtags: ["Captions and titles", "Hashtags already there (new ones are added after them)", "Scheduled times", "Destinations", "Media"],
   repurpose_best: ["The original post and its numbers", "Nothing is published or scheduled"],
 };
 
@@ -161,7 +177,7 @@ function captionRows(who: Who, posts: FoundPost[], e: Entities, q: TargetScope, 
       const plan = planTargetEdit({ platform: t.platform as Platform, title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags, firstComment: t.firstComment, thread: t.thread }, op, p.format as PostFormat);
       const raw = t[plan.field];
       const row = { postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field: plan.field, before: raw, after: plan.after, baseRev: rev(p.status, p.scheduledAt, raw) };
-      if (GONE_OUT.has(p.status) || !EDITABLE_TARGET.has(t.platformStatus)) rows.push({ ...row, after: raw, status: "skipped", code: "already_publishing", reason: GONE_OUT.has(p.status) ? MSG.goneOut : MSG.targetOut });
+      if (goneOut(p) || !EDITABLE_TARGET.has(t.platformStatus)) rows.push({ ...row, after: raw, status: "skipped", code: "already_publishing", reason: goneOut(p) ? MSG.goneOut : MSG.targetOut });
       else if (plan.status === "already") rows.push({ ...row, after: raw, status: "already" });
       else if (plan.status === "not_found") rows.push({ ...row, after: raw, status: "skipped", code: "validation_failed", reason: "It doesn't contain that text." });
       else if (plan.status === "unsupported") rows.push({ ...row, after: raw, status: "skipped", code: "validation_failed", reason: plan.message });
@@ -562,25 +578,79 @@ type Said = { say?: string; note?: string; ask?: { question: string; chips: stri
 type Built = Said & { rows: Row[]; what?: string; unknownAccounts?: string[]; accounts?: { id: string; platform: string; name: string }[]; schedule?: SpreadJson };
 const many = (c: number, one: string, more = `${one}s`) => `${c} ${c === 1 ? one : more}`;
 
+/** R1595: hashtags as tokens; a new list keeps every tag already there and adds the new ones once (case-insensitive). */
+export function mergeHashtags(existing: string | null | undefined, added: string | null | undefined): string {
+  const tok = (s: string | null | undefined) => (s ?? "").split(/[\s,]+/).map((x) => x.trim()).filter(Boolean).map((x) => (x.startsWith("#") ? x : `#${x}`));
+  const out = tok(existing);
+  const seen = new Set(out.map((x) => x.toLowerCase()));
+  for (const t of tok(added)) {
+    if (seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push(t);
+  }
+  return out.join(" ");
+}
+
+const NOTHING_TO_READ = "There is nothing I can read about this post (no transcript, video analysis or description), so I didn't guess. Add a few words about it in the editor, or analyse the video first.";
+
 /**
- * Captions for posts that have none, written now so the preview shows the exact words. Only empty fields are filled:
- * each place's caption (YouTube: its description), its title where the platform has one, its hashtags. A post with
- * nothing to write from is skipped with the reason; words over a platform limit, or using a word the creator asked
- * the agent to avoid, are flagged and never saved.
+ * Captions (or, R1595, hashtags only) written now so the preview shows the exact words.
+ *  captions  each destination whose caption is not real words (caption-state-core: null, empty, a file name, a bare
+ *            "Part N of M", the title again, a stub) gets one; a "Part N of M" tag is kept on its own line. Its title
+ *            where the platform has one and its hashtags are filled only when empty. A real caption is never touched.
+ *  hashtags  each destination that takes hashtags gets the writer's tags after its own; no tag is ever dropped.
+ * Sources are the transcript, the analysis and the creator's description (captions.ts), never a title or file name:
+ * a post with none is skipped as cannot_analyze. Destinations the agent may not manage are blocked rows, per
+ * destination, so the rest of the same post is still written. Words over a platform limit, or using a word the
+ * creator asked the agent to avoid, are flagged and never saved.
  */
-async function writtenRows(who: Who, posts: FoundPost[], q: TargetScope): Promise<Built> {
+async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags"): Promise<Built> {
   const sources = await captionSources(who.ownerId, posts.map((p) => p.id));
+  const edited = mode === "captions" ? await editedTexts(who.ownerId, posts.map((p) => p.id)) : new Map<string, string[]>();
   const byPost = new Map<string, Row[]>();
   const jobs: FoundPost[] = [];
-  const state = { blocked: null as HttpError | null, left: 0, asked: 0 };
+  const state = { blocked: null as HttpError | null, left: 0, asked: 0, cannot: 0 };
+  const held = (p: FoundPost): Row[] => {
+    const off = blockedTargets(who, p, q);
+    noteRestricted(who, restricted, off);
+    return off.map((t) => {
+      const field: TextField = mode === "hashtags" ? "hashtags" : quickFields(t.platform as Platform).body;
+      return { postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field, before: t[field], after: t[field], baseRev: rev(p.status, p.scheduledAt, t[field]), status: "skipped", code: "blocked_agent_permission", reason: MSG.targetOffLimits };
+    });
+  };
+  for (const p of blockedPosts) byPost.set(p.id, held(p));
+  /** The destinations of a post that want words in this mode. */
+  const wanting = (p: FoundPost) =>
+    targetsInScope(who, p, q).filter((t) => {
+      if (!EDITABLE_TARGET.has(t.platformStatus)) return false;
+      if (mode === "hashtags") return quickFields(t.platform as Platform).hashtags;
+      return needsCaption(t, { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook, userEdited: editedHere(edited.get(p.id), t) });
+    });
   for (const p of posts) {
     const targets = targetsInScope(who, p, q);
-    const skip = (reason: string) => byPost.set(p.id, [{ postId: p.id, field: "caption", status: "skipped", reason }]);
-    if (!targets.length) skip("This post has no destinations yet, so there is no caption to write.");
-    else if (GONE_OUT.has(p.status)) skip(MSG.goneOut);
-    else if (!targets.some((t) => EDITABLE_TARGET.has(t.platformStatus))) skip(MSG.targetOut);
-    else if (!sources.has(p.id)) skip("There is nothing to write from. Add a few words about this post in the editor first.");
-    else if (jobs.length >= GEN_MAX) state.left++;
+    const off = held(p);
+    // Kept even when the post is written below or left for the next round: a blocked destination is always shown.
+    byPost.set(p.id, off);
+    const skip = (reason: string, code: OutcomeCode | null = null) => byPost.set(p.id, [...off, { postId: p.id, field: mode === "hashtags" ? "hashtags" : "caption", status: "skipped", reason, ...(code ? { code } : {}) }]);
+    if (!targets.length) skip(`This post has no destinations yet, so there ${mode === "hashtags" ? "are no hashtags" : "is no caption"} to write.`);
+    else if (goneOut(p)) skip(MSG.goneOut, "already_publishing");
+    else if (!targets.some((t) => EDITABLE_TARGET.has(t.platformStatus))) skip(MSG.targetOut, "already_publishing");
+    else if (!wanting(p).length)
+      byPost.set(p.id, [
+        ...off,
+        ...targets.map((t) => {
+          const f: TextField = mode === "hashtags" ? "hashtags" : quickFields(t.platform as Platform).body;
+          const base = { postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId, field: f, before: t[f], after: t[f] };
+          if (mode !== "hashtags") return { ...base, status: "already" } satisfies Row;
+          // Each destination with its own reason (REVIEW2 N9): only X has no hashtag field.
+          if (!EDITABLE_TARGET.has(t.platformStatus)) return { ...base, status: "skipped", code: "already_publishing", reason: MSG.targetOut } satisfies Row;
+          return { ...base, status: "skipped", code: "validation_failed", reason: "X keeps hashtags inside the post's words, so there is no hashtag field to fill." } satisfies Row;
+        }),
+      ]);
+    else if (!sources.has(p.id)) {
+      state.cannot++;
+      skip(NOTHING_TO_READ, "cannot_analyze");
+    } else if (jobs.length >= GEN_MAX) state.left++;
     else jobs.push(p);
   }
   const deadline = Date.now() + GEN_BUDGET_MS;
@@ -589,61 +659,71 @@ async function writtenRows(who: Who, posts: FoundPost[], q: TargetScope): Promis
       state.left++;
       return;
     }
-    const targets = targetsInScope(who, p, q);
-    const platforms = PLATFORMS.filter((x) => targets.some((t) => t.platform === x && EDITABLE_TARGET.has(t.platformStatus)));
+    const off = byPost.get(p.id) ?? [];
+    const targets = wanting(p);
+    const platforms = PLATFORMS.filter((x) => targets.some((t) => t.platform === x));
     const w = await writeCaptions(who, sources.get(p.id)!, platforms);
     if (!w.ok) {
       if (w.blocked) {
         state.blocked ??= w.blocked;
         state.left++;
-      } else byPost.set(p.id, [{ postId: p.id, field: "caption", status: "skipped", reason: "The writer couldn't come up with a caption for this one. Ask again in a moment." }]);
+      } else byPost.set(p.id, [...off, { postId: p.id, field: mode === "hashtags" ? "hashtags" : "caption", status: "skipped", code: "failed", reason: `The writer couldn't come up with ${mode === "hashtags" ? "hashtags" : "a caption"} for this one. Ask again in a moment.` }]);
       return;
     }
     state.asked++;
-    const out: Row[] = [];
+    const out: Row[] = [...off];
     for (const t of targets) {
       const platform = t.platform as Platform;
       const f = quickFields(platform);
       const base = { postId: p.id, targetId: t.id, platform: t.platform, accountId: t.socialAccountId };
-      if (!EDITABLE_TARGET.has(t.platformStatus)) {
-        out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "skipped", reason: MSG.targetOut });
-        continue;
-      }
       const c = w.items.find((x) => x.platform === platform);
-      const body = ((f.body === "description" ? c?.description || c?.caption : c?.caption) ?? "").trim();
-      if (!c || !body) {
-        out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "skipped", reason: "The writer had nothing for this platform." });
-        continue;
-      }
       const set: [TextField, string][] = [];
-      if (!(t[f.body] ?? "").trim()) set.push([f.body, body]);
-      if (f.title && c.title?.trim() && !(t.title ?? "").trim()) set.push(["title", c.title.trim()]);
-      if (f.hashtags && c.hashtags?.trim() && !(t.hashtags ?? "").trim()) set.push(["hashtags", c.hashtags.trim()]);
-      if (!set.length) {
-        out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "already" });
-        continue;
+      if (mode === "hashtags") {
+        const next = c?.hashtags?.trim() ? mergeHashtags(t.hashtags, c.hashtags) : (t.hashtags ?? "");
+        if (!c?.hashtags?.trim()) {
+          out.push({ ...base, field: "hashtags", before: t.hashtags, after: t.hashtags, status: "skipped", reason: "The writer had no hashtags for this platform." });
+          continue;
+        }
+        if (next === (t.hashtags ?? "").trim()) {
+          out.push({ ...base, field: "hashtags", before: t.hashtags, after: t.hashtags, status: "already" });
+          continue;
+        }
+        set.push(["hashtags", next]);
+      } else {
+        const body = ((f.body === "description" ? c?.description || c?.caption : c?.caption) ?? "").trim();
+        if (!c || !body) {
+          out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "skipped", reason: "The writer had nothing for this platform." });
+          continue;
+        }
+        set.push([f.body, keepSeriesTag(body, seriesTagOf(t[f.body]))]);
+        if (f.title && c.title?.trim() && !(t.title ?? "").trim()) set.push(["title", c.title.trim()]);
+        if (f.hashtags && c.hashtags?.trim() && !(t.hashtags ?? "").trim()) set.push(["hashtags", c.hashtags.trim()]);
       }
       const next = { title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags };
       for (const [k, v] of set) next[k] = v;
       const issue = copyLimitIssues({ platform, ...next, firstComment: t.firstComment, thread: t.thread }, p.format as PostFormat)[0];
       const bad = w.banned.find((b) => b.platform === platform);
       const reason = issue ? `${issue.message} Write this one by hand.` : bad ? `The writer used "${bad.word}", a word you asked the agent to avoid. Write this one by hand.` : null;
-      for (const [k, v] of set) out.push({ ...base, field: k, before: t[k], after: v, baseRev: rev(p.status, p.scheduledAt, t[k]), status: reason ? "flagged" : "pending", ...(reason ? { reason } : {}) });
+      for (const [k, v] of set) out.push({ ...base, field: k, before: t[k], after: v, baseRev: rev(p.status, p.scheduledAt, t[k]), status: reason ? "flagged" : "pending", ...(reason ? { code: "validation_failed", reason } : {}) });
     }
     byPost.set(p.id, out);
   });
-  const rows = posts.flatMap((p) => byPost.get(p.id) ?? []);
+  const rows = [...posts, ...blockedPosts].flatMap((p) => byPost.get(p.id) ?? []);
   const ready = new Set(rows.filter((r) => r.status === "pending").map((r) => r.postId)).size;
   const notes: string[] = [];
+  const thing = mode === "hashtags" ? "hashtags" : "a caption";
   if (state.asked) notes.push(`Writing them used ${many(state.asked, "AI request")}.`);
   if (state.blocked) notes.push(state.blocked.message);
-  if (state.left) notes.push(`${many(state.left, "more post")} still ${state.left === 1 ? "needs" : "need"} a caption${state.blocked ? "." : `: I write ${GEN_MAX} at a time. Approve these, then ask again for the rest.`}`);
+  if (state.cannot && ready) notes.push(`${many(state.cannot, "post")} had nothing I could read, so I didn't guess ${mode === "hashtags" ? "hashtags" : "captions"} for ${state.cannot === 1 ? "it" : "them"}.`);
+  if (state.left) notes.push(`${many(state.left, "more post")} still ${state.left === 1 ? "needs" : "need"} ${thing}${state.blocked ? "." : `: I write ${GEN_MAX} at a time. Approve these, then ask again for the rest.`}`);
   const said: Said = notes.length ? { note: notes.join(" ") } : {};
   // Nothing to approve: say why, in place of "none of them needs this change".
   if (!ready && state.blocked) return { rows, say: state.blocked.message };
-  if (!ready && rows.length && rows.every((r) => r.status === "skipped")) {
-    const first = rows[0]!.reason ?? "";
-    return { rows, ...said, say: `I found ${many(posts.length, "post")} with no caption, but couldn't write ${posts.length === 1 ? "it" : "any of them"}. ${rows.every((r) => r.reason === first) ? first : "Open the list to see why for each post."}` };
+  const open = rows.filter((r) => r.status !== "already");
+  if (!ready && open.length && open.every((r) => r.status === "skipped") && !rows.some((r) => isBlocking(r.code))) {
+    const first = open[0]!.reason ?? "";
+    const lead = mode === "hashtags" ? `I found ${many(posts.length, "post")} for hashtags` : `I found ${many(posts.length, "post")} with no caption`;
+    return { rows, ...said, say: `${lead}, but couldn't write ${posts.length === 1 ? "it" : "any of them"}. ${open.every((r) => r.reason === first) ? first : "Open the list to see why for each post."}` };
   }
   return { rows, ...said };
 }
@@ -746,7 +826,7 @@ async function claimWriting(who: Who, input: { taskId: string | null; conversati
     const kept = await reuseWritten(who, input, idemKey, hash);
     if (kept) return { prior: kept };
     try {
-      return { op: await db.agentOperation.create({ data: { ownerId: who.ownerId, actorId: who.actorId, taskId: input.taskId, conversationId: input.conversationId, kind: "generate_captions", params: JSON.stringify({ entities: input.entities }), scope: "{}", summary: whatOf(input.entities).slice(0, 400), risk: "reversible", status: "preparing", idemKey, matched, total: 0 } }) };
+      return { op: await db.agentOperation.create({ data: { ownerId: who.ownerId, actorId: who.actorId, taskId: input.taskId, conversationId: input.conversationId, kind: input.entities.action ?? "generate_captions", params: JSON.stringify({ entities: input.entities }), scope: "{}", summary: whatOf(input.entities).slice(0, 400), risk: "reversible", status: "preparing", idemKey, matched, total: 0 } }) };
     } catch (err) {
       if ((err as { code?: string })?.code !== "P2002") throw err;
     }
@@ -776,9 +856,9 @@ async function holderOf(who: Who, prior: AgentOperation): Promise<"waiting" | "g
  * preview was replaced since (a lookup that asked "which post?" in between, a deleted chat). They become the
  * preview again under the new task: nothing is written, and nothing is charged, a second time.
  */
-async function reuseWritten(who: Who, input: { taskId: string | null; conversationId: string | null }, idemKey: string, hash: string): Promise<AgentOperation | null> {
+async function reuseWritten(who: Who, input: { taskId: string | null; conversationId: string | null; entities?: Entities }, idemKey: string, hash: string): Promise<AgentOperation | null> {
   const recent = await db.agentOperation.findMany({
-    where: { ownerId: who.ownerId, actorId: who.actorId, kind: "generate_captions", status: "superseded", idemKey: null, total: { gt: 0 }, updatedAt: { gt: new Date(Date.now() - REUSE_WRITTEN_MS) } },
+    where: { ownerId: who.ownerId, actorId: who.actorId, kind: input.entities?.action ?? "generate_captions", status: "superseded", idemKey: null, total: { gt: 0 }, updatedAt: { gt: new Date(Date.now() - REUSE_WRITTEN_MS) } },
     orderBy: { updatedAt: "desc" },
     take: 5,
   });
@@ -809,7 +889,8 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const found = await findPosts(who, query);
   // R1574: posts on accounts the agent may not manage are shown as blocked for the changes that can be unblocked from
   // the card. Written captions and a new draft keep leaving them out (they are only counted).
-  const showBlocked = !!e.action && e.action !== "generate_captions" && e.action !== "repurpose_best" && e.action !== "list";
+  // R1595: written captions and hashtags show them too (per destination, spec 7): a blocked post is counted, never "none".
+  const showBlocked = !!e.action && e.action !== "repurpose_best" && e.action !== "list";
   const blockedPosts = showBlocked ? found.blocked : [];
   const flag = FLAG_OF(e.action);
   const flagOff = !!flag && who.settings.permissions[flag] === false;
@@ -820,9 +901,9 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const perms = who.settings.permissions;
   const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules], e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
   // Written captions cost AI requests, so their key has no task in it: the same ask from two tabs is one writing.
-  const idemKey = e.action === "generate_captions" ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
+  const idemKey = isGenKind(e.action) ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
   let claim: AgentOperation | null = null;
-  if (e.action === "generate_captions" && !flagOff) {
+  if (isGenKind(e.action) && found.posts.length && !flagOff) {
     const taken = await claimWriting(who, input, idemKey, hash, found.posts.length);
     if ("say" in taken) return { ...none, say: taken.say };
     // The same request again is the same preview: the captions are not written (or charged) twice.
@@ -836,8 +917,8 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     ? spread
     : flagOff
     ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
-    : e.action === "generate_captions"
-      ? await writtenRows(who, found.posts, query).catch(async (err: unknown) => {
+    : isGenKind(e.action)
+      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags").catch(async (err: unknown) => {
           if (claimed) await dropClaim(claimed);
           throw err;
         })
@@ -1335,7 +1416,7 @@ async function applyWords(user: SessionUser, ownerId: string, postId: string, ro
   const read = () => db.post.findFirst({ where: { id: postId, userId: ownerId, ...ACTIVE_WHERE }, select: { id: true, status: true, targets: { select: { id: true, platformStatus: true, title: true, caption: true, description: true, hashtags: true } } } });
   const post = await withRetry(read);
   if (!post) return mark(rows, { status: "skipped", reason: MSG.deleted });
-  if (GONE_OUT.has(post.status)) return mark(rows, { status: "skipped", reason: MSG.goneOut });
+  if (goneOut(post)) return mark(rows, { status: "skipped", reason: MSG.goneOut });
   const written: AgentOperationChange[] = [];
   for (const r of rows) {
     const t = post.targets.find((x) => x.id === r.targetId);
@@ -1691,7 +1772,7 @@ async function markUndo(rows: { id: string }[], status: "undone" | "undo_conflic
 async function undoWords(user: SessionUser, ownerId: string, postId: string, rows: AgentOperationChange[]): Promise<void> {
   const post = await db.post.findFirst({ where: { id: postId, userId: ownerId, ...ACTIVE_WHERE }, select: { id: true, status: true, targets: { select: { id: true, platformStatus: true, title: true, caption: true, description: true, hashtags: true } } } });
   if (!post) return markUndo(rows, "undo_skipped", MSG.deleted);
-  if (GONE_OUT.has(post.status)) return markUndo(rows, "undo_skipped", MSG.undoPublished);
+  if (goneOut(post)) return markUndo(rows, "undo_skipped", MSG.undoPublished);
   const restored: AgentOperationChange[] = [];
   for (const r of rows) {
     const t = post.targets.find((x) => x.id === r.targetId);

@@ -178,7 +178,7 @@ describe("R1349 route, schedule, image", () => {
     const v = JSON.parse(read("vercel.json")) as { crons: { path: string; schedule: string }[] };
     expect(v.crons.at(-1)).toEqual({ path: "/api/cron/backup", schedule: "30 21 * * *" });
     const sched = await import("../scripts/cron-scheduler.mjs");
-    expect(sched.loadCrons(resolve(root, "vercel.json"))).toHaveLength(5);
+    expect(sched.loadCrons(resolve(root, "vercel.json"))).toHaveLength(6); // R1597 added the marketplace sweep
     expect(sched.matches("30 21 * * *", new Date("2026-12-03T21:30:00Z"))).toBe(true);
     expect(sched.matches("30 21 * * *", new Date("2026-12-03T21:31:00Z"))).toBe(false);
   });

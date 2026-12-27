@@ -252,6 +252,7 @@ export async function deleteAccount(user: Pick<SessionUser, "id" | "actor">, con
     // Only the rows whose files are queued above; one uploaded since that read is dropped right after the transaction.
     db.supportAttachment.deleteMany({ where: { userId: me.id, storageKey: { in: supportPhotos.map((p) => p.storageKey) } } }),
     db.signupSignal.deleteMany({ where: { userId: me.id } }),
+    db.uploadTelemetry.deleteMany({ where: { userId: me.id } }), // R1596: no User relation, so no cascade
     db.trial.deleteMany({ where: { userId: me.id } }),
     db.offerLedger.updateMany({ where: { userId: me.id }, data: { userId: null } }),
     db.riskFlag.updateMany({ where: { userId: me.id }, data: { userId: null } }),

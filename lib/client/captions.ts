@@ -56,28 +56,67 @@ export function peakOf(s: Float32Array) {
   return m;
 }
 
-/** Decode the video's soundtrack to 16 kHz mono and cut it into overlapping ~60 s WAV chunks. */
-export async function audioChunks(src: string | Blob, signal?: AbortSignal): Promise<AudioChunk[]> {
-  // 1151: a raw "Failed to fetch" (the browser refused to read the video back, or the network dropped) told the
-  // creator nothing. Say what happened and what to do instead.
-  const unreadable = "We couldn't read this video back to transcribe it. Reload the page and try again, or type your captions instead.";
-  let data: ArrayBuffer;
-  if (typeof src === "string") {
-    // R1387: a fetch that follows the preview redirect to the bucket is refused there; read the signed link itself.
-    const res = await fetch(await directSrc(src, signal), { signal }).catch((e) => {
-      if ((e as Error)?.name === "AbortError") throw e;
-      throw new Error(unreadable);
-    });
-    if (!res.ok) throw new Error(unreadable);
-    data = await res.arrayBuffer();
-  } else data = await src.arrayBuffer();
+/** R1596: what the ranged decoder reads from a file: mediabunny in the browser, a stand-in in tests. */
+export type AudioReader = {
+  duration: number;
+  buffers(): AsyncIterable<{ buffer: Pick<AudioBuffer, "sampleRate" | "numberOfChannels" | "length" | "getChannelData">; timestamp: number }>;
+  close(): void;
+};
+
+async function openAudio(blob: Blob): Promise<AudioReader | null> {
+  const mb = await import("mediabunny");
+  const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track || !(await track.canDecode())) throw new Error("no decodable audio");
+    const duration = await track.computeDuration();
+    const sink = new mb.AudioBufferSink(track);
+    return { duration, buffers: () => sink.buffers(), close: () => input.dispose() };
+  } catch {
+    input.dispose();
+    return null;
+  }
+}
+
+/**
+ * R1596: the soundtrack as 16 kHz mono, read from the file a range at a time (BlobSource slices it), so a long
+ * video never sits in memory whole. Null when this browser can't decode it that way; the caller reads it whole.
+ */
+export async function rangedMono(blob: Blob, signal?: AbortSignal, open: (b: Blob) => Promise<AudioReader | null> = openAudio): Promise<Float32Array | null> {
+  const r = await open(blob).catch(() => null);
+  if (!r) return null;
+  try {
+    if (!(r.duration > 0)) return null;
+    const out = new Float32Array(Math.ceil(r.duration * RATE));
+    for await (const { buffer: b, timestamp } of r.buffers()) {
+      if (signal?.aborted) throw new DOMException("The read was stopped.", "AbortError");
+      const step = b.sampleRate / RATE;
+      const chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
+      const from = Math.max(0, Math.round(Math.max(0, timestamp) * RATE));
+      const n = Math.min(out.length - from, Math.floor(b.length / step));
+      // R1596: each output sample is the mean of the input samples it covers: a cheap low-pass before dropping the rate.
+      for (let k = 0; k < n; k++) {
+        const a = Math.floor(k * step);
+        const z = Math.max(a + 1, Math.min(b.length, Math.floor((k + 1) * step)));
+        let sum = 0;
+        for (const ch of chans) for (let i = a; i < z; i++) sum += ch[i];
+        out[from + k] = sum / ((z - a) * chans.length);
+      }
+    }
+    return out;
+  } finally {
+    r.close();
+  }
+}
+
+async function wholeMono(data: ArrayBuffer): Promise<Float32Array> {
   const Ctx = window.AudioContext || (window as any).webkitAudioContext;
   const ctx: AudioContext = new Ctx();
   let decoded: AudioBuffer;
   try {
     decoded = await ctx.decodeAudioData(data);
   } catch {
-    throw new Error("This video has no sound track we can read, so there's nothing to transcribe. You can type captions instead.");
+    throw new Error(NO_SOUND);
   } finally {
     ctx.close().catch(() => {});
   }
@@ -86,12 +125,40 @@ export async function audioChunks(src: string | Blob, signal?: AbortSignal): Pro
   node.buffer = decoded;
   node.connect(off.destination);
   node.start();
-  const mono = (await off.startRendering()).getChannelData(0);
+  return (await off.startRendering()).getChannelData(0);
+}
+
+const NO_SOUND = "This video has no sound track we can read, so there's nothing to transcribe. You can type captions instead.";
+
+/** Cut 16 kHz mono into the overlapping ~60 s WAV chunks the transcriber takes. */
+export function chunksOf(mono: Float32Array): AudioChunk[] {
   return planChunks(mono.length / RATE).map((p) => {
     const a = Math.round(p.offset * RATE);
     const slice = mono.subarray(a, Math.min(mono.length, a + Math.round(p.duration * RATE)));
     return { ...p, duration: slice.length / RATE, blob: wav(slice), silent: peakOf(slice) < SILENT_PEAK };
   });
+}
+
+/** Decode the video's soundtrack to 16 kHz mono and cut it into overlapping ~60 s WAV chunks. */
+export async function audioChunks(src: string | Blob, signal?: AbortSignal): Promise<AudioChunk[]> {
+  // 1151: a raw "Failed to fetch" (the browser refused to read the video back, or the network dropped) told the
+  // creator nothing. Say what happened and what to do instead.
+  const unreadable = "We couldn't read this video back to transcribe it. Reload the page and try again, or type your captions instead.";
+  if (typeof src !== "string") {
+    const mono = await rangedMono(src, signal).catch((e) => {
+      if ((e as Error)?.name === "AbortError") throw e;
+      return null;
+    });
+    if (mono) return chunksOf(mono);
+    return chunksOf(await wholeMono(await src.arrayBuffer()));
+  }
+  // R1387: a fetch that follows the preview redirect to the bucket is refused there; read the signed link itself.
+  const res = await fetch(await directSrc(src, signal), { signal }).catch((e) => {
+    if ((e as Error)?.name === "AbortError") throw e;
+    throw new Error(unreadable);
+  });
+  if (!res.ok) throw new Error(unreadable);
+  return chunksOf(await wholeMono(await res.arrayBuffer()));
 }
 
 export type ChunkAnswer = { words: Word[]; language: string; lines?: LineRules };

@@ -137,6 +137,8 @@ const COMPARE = /\b(compare|which platform|versus|vs)\b/;
 const CLIPS = /\b(clips?|shorts? from|highlights?|best moments?|cut (?:it|this) (?:up|down))\b/;
 const HOOKS = /\bhooks?\b/;
 const CAPTION = /\b(caption|captions|copy|description|title)\b/;
+/** R1595 (DECISIONS 5): words about posts already made. With no file attached they are posts work, never a new post to attach. */
+const EXISTING = /\b(scheduled|existing|upcoming|calendar|them|those|these|already|my (?:posts|reels|videos|shorts|drafts))\b/;
 
 /* R1451: "reply to the comments (on my last post)". */
 
@@ -368,7 +370,7 @@ export function keywordPlan(instruction: string, ctx: Omit<PlanCtx, "instruction
     if (has(text.replace(ASKED, " "), ANALYTICS)) numbers(); // "reply to the comments and show me my numbers": both halves
   } else if (media && has(text, CLIPS) && !wantsPublish) {
     add("clips", "generate_short_clips", "Make short clips", { mediaId: media.id });
-  } else if ((wantsPublish && !(has(text, ANALYTICS) && !media)) || (media && (has(text, CAPTION) || has(text, HOOKS)))) {
+  } else if ((wantsPublish && !(has(text, ANALYTICS) && !media) && (media || !has(text, EXISTING))) || (media && (has(text, CAPTION) || has(text, HOOKS)))) {
     if (!media) questions.push("Attach the video or photo you want to post, then send this again.");
     const usable = enabledPlatforms(ctx.accounts, publishCap);
     platforms = has(text, EVERYWHERE) ? usable : asked.filter((p) => usable.includes(p));

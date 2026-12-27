@@ -77,27 +77,30 @@ export async function calendarOf(who: Who, e: Entities): Promise<{ posts: FoundP
 }
 
 /** The read-only answer to "do I have two posts today?", "is my calendar overcrowded?". */
-export async function scheduleAnswer(who: Who, e: Entities): Promise<{ say: string; lines: z.infer<typeof Line>[]; total: number; conflictIds: string[]; conflictDays: number }> {
+/** R1595: lines per page of a calendar answer; `next` is the offset of the following page (null on the last). */
+export const ANSWER_LINES = 30;
+export async function scheduleAnswer(who: Who, e: Entities, offset = 0): Promise<{ say: string; lines: z.infer<typeof Line>[]; total: number; conflictIds: string[]; conflictDays: number; next: number | null }> {
   const { posts, calendar } = await calendarOf(who, e);
   const a = answerSchedule(calendar, { tz: who.tz, label: windowLabel(e), limit: e.frequency, video: e.format === "video" });
   const clash = new Set(a.conflictIds);
   // Posts on a day that breaks the rhythm first, then the rest, soonest first.
   const ordered = [...posts.filter((p) => clash.has(p.id)), ...posts.filter((p) => !clash.has(p.id))];
-  return { say: a.say, lines: ordered.slice(0, 30).map(lineOf), total: posts.length, conflictIds: a.conflictIds.slice(0, 500), conflictDays: a.days };
+  const end = offset + ANSWER_LINES;
+  return { say: a.say, lines: ordered.slice(offset, end).map(lineOf), total: posts.length, conflictIds: a.conflictIds.slice(0, 500), conflictDays: a.days, next: end < ordered.length ? end : null };
 }
 
-const ConflictIn = Scope.pick({ range: true, allDates: true, platforms: true, accountNames: true, batch: true, query: true, format: true }).extend({ frequency: Freq.nullish() });
-const detectConflictsTool: OpsTool<z.infer<typeof ConflictIn>, { say: string; lines: z.infer<typeof Line>[]; total: number; conflictIds: string[]; conflictDays: number; exact: number }> = {
+const ConflictIn = Scope.pick({ range: true, allDates: true, platforms: true, accountNames: true, batch: true, query: true, format: true }).extend({ frequency: Freq.nullish(), offset: z.number().int().min(0).max(5000).nullish() });
+const detectConflictsTool: OpsTool<z.infer<typeof ConflictIn>, { say: string; lines: z.infer<typeof Line>[]; total: number; conflictIds: string[]; conflictDays: number; exact: number; next: number | null }> = {
   name: "detect_scheduling_conflicts",
   description:
     "Reads the scheduled posts (from now on, or in a date range) and finds the days that break a posting rhythm (one a day unless another is given) and posts on one account within 10 minutes of each other. One post that goes to several accounts is one post on each account, never a clash with itself. Answers with the days, titles, times and accounts.",
   input: ConflictIn,
-  output: z.object({ say: z.string(), lines: z.array(Line), total: z.number().int(), conflictIds: z.array(z.string()), conflictDays: z.number().int(), exact: z.number().int() }),
+  output: z.object({ say: z.string(), lines: z.array(Line), total: z.number().int(), conflictIds: z.array(z.string()), conflictDays: z.number().int(), exact: z.number().int(), next: z.number().int().nullable() }),
   ...read,
   errors: [],
-  run: async (who, input) => {
+  run: async (who, { offset, ...input }) => {
     const e = entitiesOf("check_schedule", input);
-    const r = await scheduleAnswer(who, e);
+    const r = await scheduleAnswer(who, e, offset ?? 0);
     const { calendar } = await calendarOf(who, e);
     const report = detectConflicts(calendar.map((p) => ({ id: p.id, at: p.at, accounts: p.accounts.map((x) => x.id) })), e.frequency, who.tz);
     return { ...r, exact: report.exact };

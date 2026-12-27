@@ -12,7 +12,7 @@ import { useToast } from "@/components/shared/Toast";
 import { beginTurn } from "@/components/glass/turn";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
-import { uploadVideo } from "@/lib/client/upload";
+import { uploads } from "@/lib/client/upload-manager";
 import { takeBatch, validateVideoFile } from "@/lib/client/handoff";
 import { fileKey } from "./UploadCard";
 import { BulkKindTabs } from "./BulkKindTabs";
@@ -147,6 +147,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const aborts = useRef(new Map<string, AbortController>());
+  /** R1596: each row's upload-manager job, so removing a row cancels its upload there too. */
+  const jobIds = useRef(new Map<string, string>());
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [missing, setMissing] = useState<CsvRow[]>([]);
@@ -220,7 +222,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
       patch(r.key, { state: "uploading", progress: 0, error: undefined });
       const ctrl = new AbortController();
       aborts.current.set(r.key, ctrl);
-      uploadVideo<{ id: string }>(file, (p) => patch(r.key, { progress: p }), ctrl.signal)
+      uploads()
+        .upload<{ id: string }>(file, (p) => patch(r.key, { progress: p }), ctrl.signal, { source: "bulk", onJob: (id) => jobIds.current.set(r.key, id) })
         .then(({ media }) => {
           if (ctrl.signal.aborted) return;
           patch(r.key, { state: "ready", progress: 1, media });
@@ -611,6 +614,9 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
 
   const remove = (key: string) => {
     aborts.current.get(key)?.abort();
+    const job = jobIds.current.get(key);
+    if (job && !rows.some((r) => r.key !== key && jobIds.current.get(r.key) === job)) void uploads().cancel(job);
+    jobIds.current.delete(key);
     genAborts.current.get(key)?.abort();
     setRows((rs) => rs.filter((r) => r.key !== key));
     if (editing === key) setEditing(null);

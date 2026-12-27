@@ -82,6 +82,7 @@ Supabase Free caps each object at 50 MB. R2 has no practical cap, 10 GB free sto
 - every multipart upload has an `UploadSession` row (upload id, part size, status, 24 h expiry) and `UploadPart` rows (part number, ETag, size) reported by the browser; a resume checks the file's fingerprint and sends only the parts R2 does not already have
 - `/api/media/direct/complete` claims the session first (a second, racing complete gets 409 `FINALIZING` and then the finished video), lists the parts on R2 and refuses (409 `PARTS_MISSING`) unless every part is there and the sizes add up, then checks the file's magic bytes
 - Cancel calls `/api/media/direct/abort` (aborts the multipart upload, deletes the object); the sweeper aborts uploads left over 24 h. Keep the bucket's default lifecycle rule (abort incomplete multipart uploads after 7 days) as the last net
+- R1596: an upload streamed through the server to R2 (the API, imports) is first spooled to a file in the OS temp dir, so each one in flight takes up to `MAX_UPLOAD_MB` of the container's ephemeral disk, with no free-disk check (studio uploads go direct, so few do)
 - the tables are created by `prisma db push` in the build (`scripts/db-sync.mjs`); no migration to run
 
 ### Setup

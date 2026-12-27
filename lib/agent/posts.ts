@@ -3,11 +3,14 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { fmtHandle } from "../handle";
 import { PLATFORMS, type Platform } from "../domain";
-import { HAS_CAPTION } from "../calendar/where";
+import { needsCaption } from "../calendar/where";
 import { ACTIVE_WHERE, searchWhere } from "../posts/library";
 import { postAccountWhere } from "../profiles-core";
 import type { Entities, StatusFilter } from "./intent-core";
 import { agentMayUse } from "./policy-core";
+import { SCHEDULED_TARGET_STATUSES } from "./contract";
+import { editedHere, type EditedTexts } from "./captions/caption-state-core";
+import { editedTexts } from "./services/scheduled";
 import { statusesFor } from "./task-core";
 import type { AgentSettingsView } from "./types";
 import type { PostLine } from "./views";
@@ -66,13 +69,18 @@ export type FoundTarget = FoundPost["targets"][number];
 /** One operation takes at most this many posts; more than that is said, never silently dropped. */
 export const MAX_POSTS = 2000;
 const PAGE = 200;
+/** R1595: a destination still waiting to go out (lib/agent/contract.ts SCHEDULED_TARGET_STATUSES). */
+export const SCHEDULED_TARGET: Prisma.PostTargetWhereInput = { platformStatus: { in: [...SCHEDULED_TARGET_STATUSES] }, practice: false };
 const ci = (process.env.DATABASE_URL ?? "").startsWith("postgres") ? { mode: "insensitive" as const } : {};
 
-function statusClause(s: StatusFilter, from: Date | null, to: Date | null): Prisma.PostWhereInput {
+function statusClause(s: StatusFilter, from: Date | null, to: Date | null, dest: Prisma.PostTargetWhereInput = {}): Prisma.PostWhereInput {
   const span = from && to ? { gte: from, lt: to } : from ? { gte: from } : to ? { lt: to } : null;
   switch (s) {
     case "scheduled":
-      return { status: "scheduled", ...(span ? { scheduledAt: span } : {}) };
+      // R1595 (spec 5): scheduled by destination, not by the rollup. YouTube published + Instagram pending rolls up to
+      // "publishing" and is still scheduled on Instagram. A draft's destinations are pending too, so drafts stay out.
+      // The asked platform and account are held on the SAME destination: IG published + YT pending is not "scheduled on IG".
+      return { status: { not: "draft" }, scheduledAt: span ?? { not: null }, targets: { some: { ...SCHEDULED_TARGET, ...dest } } };
     case "draft":
       return { status: "draft", ...(span ? { scheduledAt: span } : {}) };
     case "published":
@@ -83,12 +91,13 @@ function statusClause(s: StatusFilter, from: Date | null, to: Date | null): Pris
 }
 
 export function whereOf(who: Pick<Who, "ownerId" | "scope">, q: PostQuery): Prisma.PostWhereInput {
-  const AND: Prisma.PostWhereInput[] = [ACTIVE_WHERE as Prisma.PostWhereInput, postAccountWhere(null, who.scope) as Prisma.PostWhereInput, { OR: q.statuses.map((s) => statusClause(s, q.from ?? null, q.to ?? null)) }, ...(searchWhere(q.query) as Prisma.PostWhereInput[])];
+  const dest: Prisma.PostTargetWhereInput = { ...(q.platforms?.length ? { platform: { in: q.platforms } } : {}), ...(q.accountIds?.length ? { socialAccountId: { in: q.accountIds } } : {}) };
+  const AND: Prisma.PostWhereInput[] = [ACTIVE_WHERE as Prisma.PostWhereInput, postAccountWhere(null, who.scope) as Prisma.PostWhereInput, { OR: q.statuses.map((s) => statusClause(s, q.from ?? null, q.to ?? null, dest)) }, ...(searchWhere(q.query) as Prisma.PostWhereInput[])];
   if (q.platforms?.length) AND.push({ targets: { some: { platform: { in: q.platforms } } } });
   if (q.accountIds?.length) AND.push({ targets: { some: { socialAccountId: { in: q.accountIds } } } });
   if (q.batch) AND.push({ OR: [{ batchId: q.batch }, { batchName: { contains: q.batch.slice(0, 100), ...ci } }] });
   if (q.format) AND.push({ format: q.format });
-  if (q.missingCaption) AND.push({ targets: { none: HAS_CAPTION } });
+  // R1595: missingCaption is decided per destination in JS (findPosts, captionMissing), never by "no text at all" in SQL.
   if (q.postIds) AND.push({ id: { in: q.postIds } });
   if (q.excludePostIds?.length) AND.push({ id: { notIn: q.excludePostIds } });
   return { userId: who.ownerId, AND };
@@ -134,6 +143,16 @@ const SOONEST_FIRST: Prisma.PostOrderByWithRelationInput[] = [{ scheduledAt: { s
 // R1575: a post published right away has no scheduledAt, so the latest-first read goes by publishedAt first.
 const NEWEST_FIRST: Prisma.PostOrderByWithRelationInput[] = [{ publishedAt: { sort: "desc", nulls: "last" } }, { scheduledAt: { sort: "desc", nulls: "last" } }, { id: "desc" }];
 
+/**
+ * R1595 (spec 6): a post needs a caption when a destination this turn may touch has no real one: null, empty,
+ * whitespace, a file name, a bare "Part N of M", the title again, a stub, or the field the publisher reads is empty.
+ * A destination still holding words the creator edited by hand (`edited`, per destination) counts as theirs.
+ */
+export function captionMissing(p: FoundPost, targets: FoundTarget[], edited: EditedTexts): boolean {
+  const ctx = { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook };
+  return targets.some((t) => needsCaption(t, { ...ctx, userEdited: editedHere(edited.get(p.id), t) }));
+}
+
 export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   const where = whereOf(who, q);
   const want = Math.min(q.limit && q.limit > 0 ? q.limit : MAX_POSTS, MAX_POSTS);
@@ -143,7 +162,13 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   let more = false;
   for (let skip = 0; ; skip += PAGE) {
     const page = await db.post.findMany({ where, select: POST, orderBy: q.order === "desc" ? NEWEST_FIRST : SOONEST_FIRST, skip, take: PAGE });
+    const edited = q.missingCaption ? await editedTexts(who.ownerId, page.map((p) => p.id)) : null;
     for (const p of page) {
+      if (edited && p.targets.length) {
+        // Judged on the destinations the agent may write; a post the agent can't reach at all is judged as a whole, so it is still counted below.
+        const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
+        if (!captionMissing(p, mine.length ? mine : p.targets, edited)) continue;
+      }
       // A post with no destinations yet (a bare draft) has nothing the agent could be kept away from.
       if (p.targets.length && !targetsInScope(who, p, q).length) {
         // Left out because an earlier operation already covered it is not the same as not allowed.
@@ -164,8 +189,25 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
   return { posts, total: posts.length, truncated: more && !q.limit, notAllowed, blocked };
 }
 
+/**
+ * With missingCaption, "no caption" is judged per destination (captionMissing), the same way findPosts judges it, and
+ * the read stops at MAX_POSTS matches (REVIEW2 N7): a count of MAX_POSTS means "MAX_POSTS or more".
+ */
 export async function countPosts(who: Who, q: PostQuery): Promise<number> {
-  return db.post.count({ where: whereOf(who, q) });
+  if (!q.missingCaption) return db.post.count({ where: whereOf(who, q) });
+  const where = whereOf(who, q);
+  let n = 0;
+  for (let skip = 0; n < MAX_POSTS && skip < MAX_POSTS * 5; skip += PAGE) {
+    const page = await db.post.findMany({ where, select: POST, orderBy: SOONEST_FIRST, skip, take: PAGE });
+    const edited = await editedTexts(who.ownerId, page.map((p) => p.id));
+    for (const p of page) {
+      if (!p.targets.length) continue;
+      const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
+      if (captionMissing(p, mine.length ? mine : p.targets, edited)) n++;
+    }
+    if (page.length < PAGE) break;
+  }
+  return Math.min(n, MAX_POSTS);
 }
 
 export async function getPost(who: Who, id: string): Promise<FoundPost | null> {
@@ -211,9 +253,11 @@ export function titleOf(p: FoundPost): string {
 
 export const whenOf = (p: Pick<FoundPost, "status" | "scheduledAt" | "publishedAt">): Date | null => (p.status === "published" ? (p.publishedAt ?? p.scheduledAt) : p.scheduledAt);
 
+const NONE: EditedTexts = new Map();
+/** R1595: `hasCaption` = every destination holds real words (a placeholder is not a caption). */
 export function lineOf(p: FoundPost): PostLine {
   const platforms = PLATFORMS.filter((x) => p.targets.some((t) => t.platform === x));
-  return { id: p.id, title: titleOf(p), status: p.status === "partial" ? "failed" : p.status, at: whenOf(p)?.toISOString() ?? null, platforms, hasCaption: p.targets.some((t) => !!(t.caption?.trim() || t.description?.trim())) };
+  return { id: p.id, title: titleOf(p), status: p.status === "partial" ? "failed" : p.status, at: whenOf(p)?.toISOString() ?? null, platforms, hasCaption: p.targets.length > 0 && !captionMissing(p, p.targets, NONE) };
 }
 
 /**

@@ -109,7 +109,7 @@ describe("R1568 captions the agent writes", () => {
     const c = await creator();
     const other = await creator();
     const told = await post(c, new Date(day(1).getTime() + 9 * HOUR), { story: "Our spring sale starts Friday. Everything is 20% off for one week." });
-    const titled = await post(c, null, { status: "draft", title: "Behind the scenes at the studio", only: "instagram", tags: "#keep" });
+    const titled = await post(c, null, { status: "draft", title: "Behind the scenes", story: "Behind the scenes at the studio", only: "instagram", tags: "#keep" });
     const nameless = await post(c, new Date(day(2).getTime() + 9 * HOUR));
     const tooLong = await post(c, new Date(day(3).getTime() + 9 * HOUR), { story: "TOOLONG story about the launch", only: "instagram" });
     const full = await post(c, new Date(day(4).getTime() + 9 * HOUR), { story: "Has words", words: "Already written." });
@@ -144,7 +144,8 @@ describe("R1568 captions the agent writes", () => {
     expect(of(told.id).map((x) => `${x.platform}.${x.field}:${x.status}`).sort()).toEqual(["instagram.caption:pending", "instagram.hashtags:pending", "youtube.description:pending", "youtube.hashtags:pending", "youtube.title:pending"]);
     expect(of(titled.id).map((x) => `${x.platform}.${x.field}:${x.status}`)).toEqual(["instagram.caption:pending"]);
     expect(of(nameless.id)).toHaveLength(1);
-    expect(of(nameless.id)[0]).toMatchObject({ status: "skipped", reason: "There is nothing to write from. Add a few words about this post in the editor first." });
+    expect(of(nameless.id)[0]).toMatchObject({ status: "skipped", code: "cannot_analyze" });
+    expect(of(nameless.id)[0].reason).toContain("so I didn't guess");
     expect(of(tooLong.id).every((x) => x.status === "flagged" && x.reason!.endsWith("Write this one by hand."))).toBe(true);
     expect(of(full.id)).toHaveLength(0);
     expect(of(sent.id)).toHaveLength(0);
@@ -237,7 +238,7 @@ describe("R1568 captions the agent writes", () => {
     expect(rest.task!.operation!.counts).toMatchObject({ posts: 2, pending: 2 });
   }, 90_000);
 
-  test("what a caption is written from: the creator's words, then the title, then a file name that reads as words", async () => {
+  test("what a caption is written from: the creator's words only; a title or a file name is never a source", async () => {
     const caps = await import("../lib/agent/captions");
     expect(caps.wordsOfFilename("spring-sale-teaser.mp4")).toBe("spring sale teaser");
     for (const f of ["IMG_4032.MOV", "VID_20261221.mp4", "untitled.mp4", "a.mp4", "Screen Recording 2026-12-21.mov", "20261221_101500.mp4", null]) expect(caps.wordsOfFilename(f), String(f)).toBe("");
@@ -250,8 +251,8 @@ describe("R1568 captions the agent writes", () => {
     const foreign = await post(other, null, { status: "draft", story: "Not yours" });
     const src = await caps.captionSources(c.user.id, [told.id, titled.id, named.id, bare.id, foreign.id]);
     expect(src.get(told.id)!.text).toBe("The story");
-    expect(src.get(titled.id)!.text).toBe("Only a title");
-    expect(src.get(named.id)!.text).toBe("spring sale teaser");
+    expect(src.has(titled.id)).toBe(false);
+    expect(src.has(named.id)).toBe(false);
     expect(src.has(bare.id)).toBe(false);
     expect(src.has(foreign.id)).toBe(false);
   }, 60_000);

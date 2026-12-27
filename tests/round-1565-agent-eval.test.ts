@@ -391,6 +391,8 @@ describe("R1565 eval: finding posts (4, 6, 10)", () => {
     const full = await post(c, new Date(day(3).getTime() + 9 * HOUR));
     const draft = await post(c, null, { status: "draft", words: "" });
     const all = [empty1, empty2, full, draft].map((p) => p.id);
+    // R1595: a title is never a caption source; the creator's own description is.
+    for (const p of [empty1, empty2, draft]) await db.post.update({ where: { id: p.id }, data: { story: `What post ${p.id} is about.` } });
     const before = await snapshot(all);
     const ai0 = model.calls.length;
     writer.on = true;

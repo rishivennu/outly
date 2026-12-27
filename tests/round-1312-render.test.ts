@@ -30,7 +30,7 @@ describe("1 the four vercel.json crons fire at the same UTC minutes", () => {
   const crons = sched.loadCrons(resolve(root, "vercel.json"));
   const by = Object.fromEntries(crons.map((c) => [c.path, c.schedule]));
   test("vercel.json still carries the four jobs (plus the R1349 nightly backup)", () => {
-    expect(Object.keys(by).sort()).toEqual(["/api/cron/backup", "/api/cron/blog", "/api/cron/retention", "/api/cron/sweep", "/api/cron/weekly-report"]);
+    expect(Object.keys(by).sort()).toEqual(["/api/cron/backup", "/api/cron/blog", "/api/cron/marketplace", "/api/cron/retention", "/api/cron/sweep", "/api/cron/weekly-report"]);
   });
   test("backup: 21:30 UTC daily (03:00 IST), R1349", () => {
     expect(sched.matches(by["/api/cron/backup"], utc(2026, 11, 24, 21, 30))).toBe(true);

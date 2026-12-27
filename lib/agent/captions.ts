@@ -6,6 +6,7 @@ import type { PlatformCopy } from "../ai/creative";
 import { db } from "../db";
 import type { Platform } from "../domain";
 import { HttpError } from "../http";
+import type { CaptionSources, SourceKind } from "./contract";
 import { bannedHits, writerContext } from "./tools/content";
 
 /**
@@ -19,8 +20,8 @@ import { bannedHits, writerContext } from "./tools/content";
  * A caption from Outlly's offline fitter is never used here: with no model there is nothing new to write.
  */
 
-/** What a post's caption can be written from. */
-export type CaptionSource = { text: string; duration: number | null; longForm: boolean; seen: string | null };
+/** What a post's caption can be written from. `kinds` (R1595) says which sources it came from. */
+export type CaptionSource = { text: string; duration: number | null; longForm: boolean; seen: string | null; kinds: SourceKind[] };
 
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
   try {
@@ -38,27 +39,87 @@ export function wordsOfFilename(name: string | null | undefined): string {
   return words.length >= 2 ? s : "";
 }
 
+type Word = { w: string; s: number; e: number };
+const TRANSCRIPT_MAX = 1500;
+
+/** The words spoken in [start, end) of a transcript (the whole of it with no range), capped. */
+export function spokenText(wordsJson: string | null | undefined, range: { start: number; end: number } | null): string {
+  const words = parse<Word[]>(wordsJson, []);
+  if (!Array.isArray(words)) return "";
+  const said = words.filter((w) => w && typeof w.w === "string" && (!range || (w.s >= range.start - 0.05 && w.s < range.end))).map((w) => w.w.trim()).filter(Boolean).join(" ");
+  return said.length > TRANSCRIPT_MAX ? `${said.slice(0, TRANSCRIPT_MAX).replace(/\s+\S*$/, "")}…` : said;
+}
+
+/** Transcripts by post: a Clipper clip's own part of its job's transcript, else the transcript of the post's whole video. */
+async function transcriptsOf(ownerId: string, posts: { id: string; mediaId: string | null }[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!posts.length) return out;
+  const clips = await db.generatedClip.findMany({ where: { ownerId, postId: { in: posts.map((p) => p.id) } }, select: { postId: true, jobId: true, start: true, end: true } });
+  const mediaIds = [...new Set(posts.flatMap((p) => (p.mediaId ? [p.mediaId] : [])))];
+  const jobs = mediaIds.length ? await db.clipJob.findMany({ where: { mediaId: { in: mediaIds }, transcript: { isNot: null } }, select: { id: true, mediaId: true }, orderBy: { createdAt: "desc" } }) : [];
+  const jobIds = [...new Set([...clips.map((c) => c.jobId), ...jobs.map((j) => j.id)])];
+  const tx = jobIds.length ? await db.clipTranscript.findMany({ where: { ownerId, jobId: { in: jobIds } }, select: { jobId: true, words: true } }) : [];
+  const words = new Map(tx.map((t) => [t.jobId, t.words]));
+  for (const c of clips) {
+    const said = c.postId ? spokenText(words.get(c.jobId), { start: c.start, end: c.end }) : "";
+    if (c.postId && said) out.set(c.postId, said);
+  }
+  for (const p of posts) {
+    if (out.has(p.id) || !p.mediaId) continue;
+    const job = jobs.find((j) => j.mediaId === p.mediaId && words.has(j.id));
+    const said = job ? spokenText(words.get(job.id), null) : "";
+    if (said) out.set(p.id, said);
+  }
+  return out;
+}
+
 /**
- * What each post says about itself, best first: the creator's own description, what the agent's analysis found,
- * the hook and working title, and last a file name that reads as words. A post with none of these is absent.
+ * R1595 (spec 6): what each post's caption can be written from, best first: what was said in it (a transcript), what
+ * the analysis of its frames found, then the creator's own description and chosen hook. A working title and a file
+ * name are never sources: a post with none of the four is absent from the map and is reported as cannot_analyze,
+ * never given a guessed caption.
  */
 export async function captionSources(ownerId: string, postIds: string[]): Promise<Map<string, CaptionSource>> {
   const out = new Map<string, CaptionSource>();
   for (let i = 0; i < postIds.length; i += 200) {
     const rows = await db.post.findMany({
       where: { userId: ownerId, id: { in: postIds.slice(i, i + 200) } },
-      select: { id: true, story: true, hook: true, title: true, media: { select: { originalFilename: true, duration: true, width: true, height: true, analysis: true } } },
+      select: { id: true, mediaId: true, story: true, hook: true, media: { select: { duration: true, width: true, height: true, analysis: true } } },
     });
+    const said = await transcriptsOf(ownerId, rows);
     for (const p of rows) {
       const analysis = parse<{ story?: unknown; seen?: unknown }>(p.media?.analysis, {});
-      const told = typeof analysis.story === "string" ? analysis.story : "";
-      const short = [p.hook, p.title].map((s) => (s ?? "").trim()).filter(Boolean);
-      const text = ((p.story ?? "").trim() || told.trim() || [...new Set(short)].join("\n") || wordsOfFilename(p.media?.originalFilename)).slice(0, ADAPT_MAX);
-      if (!text) continue;
-      out.set(p.id, { text, duration: p.media?.duration ?? null, longForm: isLongForm(p.media), seen: typeof analysis.seen === "string" && analysis.seen.trim() ? analysis.seen.trim() : null });
+      const told = typeof analysis.story === "string" ? analysis.story.trim() : "";
+      const seen = typeof analysis.seen === "string" && analysis.seen.trim() ? analysis.seen.trim() : null;
+      const kinds: SourceKind[] = [];
+      const parts: string[] = [];
+      const add = (kind: SourceKind, text: string | null | undefined) => {
+        const t = (text ?? "").trim();
+        if (!t || parts.includes(t)) return;
+        parts.push(t);
+        if (!kinds.includes(kind)) kinds.push(kind);
+      };
+      const story = (p.story ?? "").trim();
+      add("transcript", said.get(p.id) ? `Said in the video: ${said.get(p.id)}` : "");
+      add("analysis", told);
+      add("metadata", story);
+      if (!parts.length) add("metadata", p.hook);
+      if (seen && !kinds.includes("analysis")) kinds.push("analysis");
+      const text = parts.join("\n\n").slice(0, ADAPT_MAX);
+      if (!text && !seen) continue;
+      out.set(p.id, { text: text || seen!, duration: p.media?.duration ?? null, longForm: isLongForm(p.media), seen, kinds });
     }
   }
   return out;
+}
+
+/** The contract view of captionSources: one entry per post, `analyzable: false` = cannot_analyze. */
+export async function sourcesOf(ownerId: string, postIds: string[]): Promise<CaptionSources[]> {
+  const found = await captionSources(ownerId, postIds);
+  return postIds.map((postId) => {
+    const s = found.get(postId);
+    return { postId, kinds: s?.kinds ?? [], analyzable: !!s };
+  });
 }
 
 export type Written =

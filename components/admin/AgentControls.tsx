@@ -11,7 +11,7 @@ import { Card, CardTitle, StatusBadge, fmtDate } from "./ui";
 import { SwitchRow } from "./Switch";
 import { LocalTime } from "./LocalTime";
 
-export type AgentConfigView = { enabled: boolean; autopilot: boolean; maxRunsPerTick: number; sweepBudgetMs: number; maxStepsPerRun: number; note: string };
+export type AgentConfigView = { enabled: boolean; autopilot: boolean; maxRunsPerTick: number; sweepBudgetMs: number; maxStepsPerRun: number; note: string; router: "v2" | "legacy" };
 type Saved = { config: AgentConfigView; changedAt: string | null; changedBy: string | null };
 
 const clampInt = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Math.floor(Number(v) || 0)));
@@ -24,6 +24,7 @@ export function AgentControls({ initial, canChange }: { initial: Saved; canChang
   const [draft, setDraft] = useState(initial.config);
   const [busy, setBusy] = useState(false);
   const [askOff, setAskOff] = useState(false);
+  const [askLegacy, setAskLegacy] = useState(false);
   const cfg = saved.config;
   const dirty = (["autopilot", "maxRunsPerTick", "sweepBudgetMs", "maxStepsPerRun", "note"] as const).some((k) => draft[k] !== cfg[k]);
   const locked = !canChange;
@@ -41,6 +42,7 @@ export function AgentControls({ initial, canChange }: { initial: Saved; canChang
     } finally {
       setBusy(false);
       setAskOff(false);
+      setAskLegacy(false);
     }
   }
 
@@ -61,6 +63,18 @@ export function AgentControls({ initial, canChange }: { initial: Saved; canChang
           locked={locked}
           lockedNote="Super admin only"
           onChange={(v) => (v ? save({ enabled: true }, "The agent is on again") : setAskOff(true))}
+        />
+      </div>
+      {/* R1595: kill switch for the v2 router; legacy is the incident fallback for one release. */}
+      <div className={cn("mt-3 rounded-2xl px-4", cfg.router === "v2" ? "bg-secondary/40" : "bg-warning/10")}>
+        <SwitchRow
+          label={cfg.router === "v2" ? "Request router: v2 (new)" : "Request router: legacy (old rules)"}
+          hint={cfg.router === "v2" ? "On: chat requests are understood by the v2 router. Turn off only during an incident." : "Off: chat requests use the old rules and planner. Turn on again once the incident is fixed."}
+          on={cfg.router === "v2"}
+          disabled={busy}
+          locked={locked}
+          lockedNote="Super admin only"
+          onChange={(v) => (v ? save({ router: "v2" }, "Router v2 is on") : setAskLegacy(true))}
         />
       </div>
       <form
@@ -116,6 +130,15 @@ export function AgentControls({ initial, canChange }: { initial: Saved; canChang
         confirmLabel="Turn the agent off"
         busy={busy}
         onConfirm={() => save({ enabled: false }, "The agent is off for everyone")}
+      />
+      <ConfirmDialog
+        open={askLegacy}
+        onOpenChange={setAskLegacy}
+        title="Switch the request router to legacy?"
+        body="Every creator's chat requests go through the old rules and planner until you switch v2 back on. Runs already in progress keep their plan."
+        confirmLabel="Use the legacy router"
+        busy={busy}
+        onConfirm={() => save({ router: "legacy" }, "Router set to legacy")}
       />
     </Card>
   );

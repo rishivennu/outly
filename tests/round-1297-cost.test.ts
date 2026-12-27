@@ -138,7 +138,7 @@ describe("Vercel Cron drives the sweep", () => {
   const v = JSON.parse(src("vercel.json")) as { crons: { path: string; schedule: string }[] };
   test("a per-minute entry, first in the list, next to the daily ones", () => {
     expect(v.crons[0]).toEqual({ path: "/api/cron/sweep", schedule: "* * * * *" });
-    expect(v.crons.map((c) => c.path)).toEqual(["/api/cron/sweep", "/api/cron/weekly-report", "/api/cron/retention", "/api/cron/blog", "/api/cron/backup"]); // R1349: nightly backup
+    expect(v.crons.map((c) => c.path)).toEqual(["/api/cron/sweep", "/api/cron/weekly-report", "/api/cron/retention", "/api/cron/blog", "/api/cron/marketplace", "/api/cron/backup"]); // R1349: nightly backup; R1597: marketplace sweep
   });
   test("the route still takes the bearer Vercel sends, GET or POST", () => {
     const s = src("app/api/cron/sweep/route.ts");

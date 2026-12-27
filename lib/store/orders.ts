@@ -107,7 +107,7 @@ export const returnUrlFor = (ref: string, key: string) => `${appBase()}/store/or
 export async function startCheckout(input: CheckoutInputT, meta: { ip: string; userAgent: string }): Promise<{ url: string; ref: string }> {
   const cfg = await getConfig("store");
   const p = await db.digitalProduct.findUnique({ where: { slug: input.slug } });
-  if (!p || p.status === "archived") throw new HttpError(404, "This product isn't available any more.", "NOT_FOUND");
+  if (!p || p.status === "archived" || p.sellerId) throw new HttpError(404, "This product isn't available any more.", "NOT_FOUND"); // R1597: seller products use /api/marketplace/checkout
   const preview = !!input.preview && previewOk(env.AUTH_SECRET, p.id, input.preview);
   const open = cfg.enabled && p.status === "published";
   if (!open && !(preview && cfg.mode === "test")) throw new HttpError(409, "This product isn't on sale right now.", "NOT_ON_SALE");
@@ -390,7 +390,7 @@ const lastCheck = new Map<string, number>();
  */
 export async function reconcileOrder(orderId: string, force = false): Promise<void> {
   const o = await db.digitalProductOrder.findUnique({ where: { id: orderId } });
-  if (!o || o.status !== "pending_payment") return;
+  if (!o || o.status !== "pending_payment" || o.provider !== "dodo") return; // R1597
   if (!force && Date.now() - (lastCheck.get(o.id) ?? 0) < 6_000) return;
   lastCheck.set(o.id, Date.now());
   if (lastCheck.size > 5000) lastCheck.clear();
@@ -514,7 +514,7 @@ export async function storeSweep(): Promise<{ sent: number; retry: number; gaveU
     else if (r === "gave_up") out.gaveUp++;
   }
   const pending = await db.digitalProductOrder.findMany({
-    where: { status: "pending_payment", updatedAt: { lt: new Date(Date.now() - 3 * 60_000) }, createdAt: { gt: new Date(Date.now() - 7 * DAY) } },
+    where: { provider: "dodo", status: "pending_payment", updatedAt: { lt: new Date(Date.now() - 3 * 60_000) }, createdAt: { gt: new Date(Date.now() - 7 * DAY) } },
     orderBy: { updatedAt: "asc" },
     take: 5,
     select: { id: true },
@@ -523,7 +523,7 @@ export async function storeSweep(): Promise<{ sent: number; retry: number; gaveU
     await reconcileOrder(o.id, true).catch((e) => console.warn("[store] sweep reconcile", (e as Error).message));
     out.reconciled++;
   }
-  await db.digitalProductOrder.updateMany({ where: { status: "pending_payment", createdAt: { lt: new Date(Date.now() - 7 * DAY) } }, data: { status: "expired" } });
+  await db.digitalProductOrder.updateMany({ where: { provider: "dodo", status: "pending_payment", createdAt: { lt: new Date(Date.now() - 7 * DAY) } }, data: { status: "expired" } });
   return out;
 }
 
@@ -550,6 +550,13 @@ export type BuyerOrder = {
 const stateOf = (s: string): BuyerOrder["state"] =>
   s === "pending_payment" ? "processing" : s === "paid" || s === "partially_refunded" ? "paid" : s === "refunded" ? "refunded" : s === "disputed" || s === "dispute_lost" ? "disputed" : s === "cancelled" ? "cancelled" : s === "expired" ? "expired" : "failed";
 
+/** R1597 a seller's product lives at /store/<handle>/<listing slug>; /store/<slug> is Outlly's own products only. */
+async function sellerProductUrl(productId: string): Promise<string | null> {
+  const l = await db.marketplaceListing.findUnique({ where: { productId }, select: { slug: true, sellerId: true } });
+  const s = l ? await db.sellerProfile.findUnique({ where: { id: l.sellerId }, select: { handle: true } }) : null;
+  return l && s ? `${appBase()}/store/${s.handle}/${l.slug}` : null;
+}
+
 async function loadBuyer(ref: string, key: string) {
   if (!REF_RE.test(ref) || !TOKEN_RE.test(key)) return null;
   const o = await db.digitalProductOrder.findUnique({ where: { ref }, include: { product: { select: { title: true, slug: true, coverUrl: true } }, entitlement: true, deliveries: { orderBy: { createdAt: "desc" }, take: 1 } } });
@@ -569,10 +576,13 @@ export async function buyerOrder(ref: string, key: string): Promise<BuyerOrder |
   let o = await loadBuyer(ref, key);
   if (!o) return null;
   if (o.status === "pending_payment") {
-    await reconcileOrder(o.id).catch((e) => console.warn("[store] reconcile", (e as Error).message));
+    // R1597: a marketplace order is paid by Razorpay; its payment is read back here when the buyer's verify was lost.
+    if (o.provider === "razorpay") await import("../marketplace/orders").then((m) => m.reconcileMarketplaceOrder(o!.id)).catch((e) => console.warn("[store] mp reconcile", (e as Error).message));
+    else await reconcileOrder(o.id).catch((e) => console.warn("[store] reconcile", (e as Error).message));
     o = (await loadBuyer(ref, key))!;
   }
   const cfg = await getConfig("store");
+  const url = (o.sellerId && (await sellerProductUrl(o.productId))) || productUrl(o.product.slug);
   const ent = o.entitlement;
   const live = !!ent && ent.status === "active" && (CAN_DOWNLOAD as readonly string[]).includes(o.status);
   const last = o.deliveries[0];
@@ -581,13 +591,13 @@ export async function buyerOrder(ref: string, key: string): Promise<BuyerOrder |
     ref: o.ref,
     state: stateOf(o.status),
     statusLabel: ORDER_STATUS_LABEL[o.status as OrderStatus] ?? o.status,
-    product: { title: o.product.title, slug: o.product.slug, coverUrl: o.product.coverUrl, url: productUrl(o.product.slug) },
+    product: { title: o.product.title, slug: o.product.slug, coverUrl: o.product.coverUrl, url },
     amount: money(o.amountMinor, o.currency),
     email: maskEmail(ent?.email || o.paidEmail || o.email),
     delivery: { status: o.fulfillment as Fulfillment, label: FULFILLMENT_LABEL[o.fulfillment as Fulfillment] ?? o.fulfillment, sentAt: last?.sentAt?.toISOString() ?? null, error: last?.status === "gave_up" ? "We couldn't deliver the email." : "" },
     canDownload: live && confirmOpen(o.paidAt),
     canResend: live,
-    receipt: !!o.paymentId,
+    receipt: !!o.paymentId && o.provider === "dodo",
     paidAt: o.paidAt?.toISOString() ?? null,
     createdAt: o.createdAt.toISOString(),
     supportEmail: supportEmailOf(cfg),
@@ -707,7 +717,7 @@ export async function downloadByOrder(ref: string, key: string, meta: Meta): Pro
 /** Dodo's tax invoice for the order, for the buyer holding the order link. */
 export async function buyerReceipt(ref: string, key: string): Promise<{ pdf: Buffer; ref: string }> {
   const o = await loadBuyer(ref, key);
-  if (!o?.paymentId) throw new HttpError(404, "There's no receipt for this order yet.", "NOT_FOUND");
+  if (!o?.paymentId || o.provider !== "dodo") throw new HttpError(404, "There's no receipt for this order yet.", "NOT_FOUND"); // R1597: Dodo invoices only
   const pdf = await invoicePdf(await storeDodo(o.mode as StoreMode), o.paymentId);
   if (!pdf) throw new HttpError(404, "The receipt isn't ready yet. Dodo Payments also emails it to you.", "NOT_READY");
   return { pdf, ref: o.ref };
@@ -731,6 +741,7 @@ async function whereOf(f: OrderFilter) {
   const q = (f.q ?? "").trim().slice(0, 120);
   return {
     mode,
+    provider: "dodo", // R1597
     ...(f.productId ? { productId: f.productId } : {}),
     ...(f.status === "delivery_failed" ? { fulfillment: "failed" } : f.status && STATUS_GROUPS[f.status] ? { status: { in: STATUS_GROUPS[f.status] } } : {}),
     ...(q ? { OR: [{ ref: q.toUpperCase() }, { email: { contains: q.toLowerCase() } }, { paidEmail: { contains: q.toLowerCase() } }, { paymentId: q }, { checkoutSessionId: q }] } : {}),
@@ -824,7 +835,7 @@ export async function orderDetail(id: string) {
       acceptance: { include: { policy: { select: { version: true } } } },
     },
   });
-  if (!o) throw new HttpError(404, "That order doesn't exist.", "NOT_FOUND");
+  if (!o || o.provider !== "dodo") throw new HttpError(404, "That order doesn't exist.", "NOT_FOUND"); // R1597
   const events = await db.gatewayEvent.findMany({ where: { provider: "dodo_store", OR: [{ paymentId: o.id }, ...(o.paymentId ? [{ entityId: o.paymentId }] : [])] }, orderBy: { createdAt: "desc" }, take: 30 });
   const ent = o.entitlement;
   return {
@@ -852,7 +863,7 @@ export type AdminOrderDetail = Awaited<ReturnType<typeof orderDetail>>;
 
 async function orderRow(id: string) {
   const o = await db.digitalProductOrder.findUnique({ where: { id }, include: { entitlement: true } });
-  if (!o) throw new HttpError(404, "That order doesn't exist.", "NOT_FOUND");
+  if (!o || o.provider !== "dodo") throw new HttpError(404, "That order doesn't exist.", "NOT_FOUND");
   return o;
 }
 
@@ -947,13 +958,13 @@ export async function storeMetrics(days = 30, modeIn?: StoreMode): Promise<Store
   const d = Math.max(1, Math.min(365, Math.floor(days)));
   const since = new Date(Date.now() - d * DAY);
   const [byStatus, pays, deliveries, downloads, stats, perProduct, products] = await Promise.all([
-    db.digitalProductOrder.groupBy({ by: ["status", "currency"], where: { mode, createdAt: { gte: since } }, _count: { _all: true }, _sum: { amountMinor: true } }),
-    db.digitalProductPayment.findMany({ where: { mode, createdAt: { gte: since } }, select: { currency: true, amountMinor: true, taxMinor: true, refundedMinor: true, order: { select: { status: true } } } }),
-    db.digitalProductEmailDelivery.groupBy({ by: ["status"], where: { createdAt: { gte: since }, order: { mode } }, _count: { _all: true } }),
-    db.digitalProductDownload.count({ where: { outcome: "ok", createdAt: { gte: since }, entitlement: { order: { mode } } } }),
+    db.digitalProductOrder.groupBy({ by: ["status", "currency"], where: { mode, provider: "dodo", createdAt: { gte: since } }, _count: { _all: true }, _sum: { amountMinor: true } }),
+    db.digitalProductPayment.findMany({ where: { mode, provider: "dodo", createdAt: { gte: since } }, select: { currency: true, amountMinor: true, taxMinor: true, refundedMinor: true, order: { select: { status: true } } } }),
+    db.digitalProductEmailDelivery.groupBy({ by: ["status"], where: { createdAt: { gte: since }, order: { mode, provider: "dodo" } }, _count: { _all: true } }),
+    db.digitalProductDownload.count({ where: { outcome: "ok", createdAt: { gte: since }, entitlement: { order: { mode, provider: "dodo" } } } }),
     db.digitalProductStat.groupBy({ by: ["productId"], where: { day: { gte: istDay(since) } }, _sum: { views: true, checkouts: true } }),
-    db.digitalProductOrder.groupBy({ by: ["productId", "currency"], where: { mode, createdAt: { gte: since }, status: { in: [...SOLD] } }, _count: { _all: true }, _sum: { amountMinor: true } }),
-    db.digitalProduct.findMany({ where: { status: { not: "archived" } }, select: { id: true, title: true, slug: true, status: true }, orderBy: { updatedAt: "desc" }, take: 100 }),
+    db.digitalProductOrder.groupBy({ by: ["productId", "currency"], where: { mode, provider: "dodo", createdAt: { gte: since }, status: { in: [...SOLD] } }, _count: { _all: true }, _sum: { amountMinor: true } }),
+    db.digitalProduct.findMany({ where: { status: { not: "archived" }, sellerId: null }, select: { id: true, title: true, slug: true, status: true }, orderBy: { updatedAt: "desc" }, take: 100 }),
   ]);
   const count = (statuses: readonly string[]) => byStatus.filter((r) => statuses.includes(r.status)).reduce((s, r) => s + r._count._all, 0);
   const currencies = [...new Set(byStatus.filter((r) => EVER_PAID.includes(r.status)).map((r) => r.currency))];

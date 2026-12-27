@@ -255,6 +255,8 @@ model Media {
   uploadedById     String?
   /// R1373: the workspace it is filed under (this owner's BrandProfile.scopeKey). Null = shared with every workspace.
   workspaceKey     String?
+  /// R1596: the browser's fileFingerprint at upload, so the same file picked again can reuse this one.
+  fingerprint      String?
   analysis         String? // R1410: JSON { story, seen?, model, at } from the agent's analysis, so a file is analysed once
   /// R1536: the original file was deleted from storage after every post using it was live everywhere. The row stays
   /// because those posts point at it (a Media delete cascades to them); it keeps the thumbnail and its size columns are
@@ -274,6 +276,7 @@ model Media {
   @@index([userId])
   @@index([deletedAt])
   @@index([userId, workspaceKey])
+  @@index([userId, fingerprint])
 }
 
 /// R1209: one row per finished upload, written once per media (mediaId unique), never decremented when the file
@@ -342,6 +345,10 @@ model UploadSession {
   uploadId         String
   originalFilename String
   fileSize         Int
+  /// R1596: the exact size; fileSize is an Int and stops at 2 GiB. Read fileSizeBytes ?? fileSize.
+  fileSizeBytes    BigInt?
+  /// R1596: when the first landed part was recorded (the browser reports parts in batches; see UploadTelemetry).
+  firstPartAt      DateTime?
   contentType      String
   chunkSize        Int
   totalParts       Int
@@ -3492,6 +3499,8 @@ model AgentConversation {
   title      String    @default("")
   /// R1574: the accounts this chat works on (JSON string[]). null = every account the agent may use. Narrows, never grants.
   accountIds String?
+  /// R1595: the chat's structured task state (JSON lib/agent/contract.ts TaskState). null = nothing asked yet.
+  taskState  String?
   archivedAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
@@ -3669,12 +3678,15 @@ model AgentEvent {
   level     String   @default("info") // info | warn | error
   summary   String
   data      String? // small JSON
+  /// R1595: one id per user message, shared by every event of that turn (admin Agent Diagnostics)
+  correlationId String?
   createdAt DateTime @default(now())
 
   user User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   @@index([ownerId, createdAt])
   @@index([runId, createdAt])
+  @@index([correlationId])
 }
 
 /// R1424: personal API keys for /api/v1. Only the SHA-256 of the key is kept; `prefix` (its first characters) names it in
@@ -4112,6 +4124,7 @@ model AgentTask {
   result         String? // JSON: what the report card shows
   error          String?
   operationId    String?
+  correlationId  String? // R1595: the user message turn that last wrote this task
   source         String    @default("rules") // rules | model: who understood the request
   turns          Int       @default(1)
   clarifications Int       @default(0)
@@ -4345,6 +4358,7 @@ model DigitalProduct {
   createdBy        String    @default("")
   publishedAt      DateTime?
   archivedAt       DateTime?
+  sellerId         String? // R1597: marketplace seller (SellerProfile.id); null = Outlly's own product
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -4353,6 +4367,7 @@ model DigitalProduct {
   orders   DigitalProductOrder[]
 
   @@index([status, publishedAt])
+  @@index([sellerId, status])
   @@map("digital_products")
 }
 
@@ -4426,6 +4441,9 @@ model DigitalProductOrder {
   updatedAt         DateTime  @updatedAt
   paidAt            DateTime?
   refundedAt        DateTime?
+  provider          String    @default("dodo") // R1597: dodo | razorpay (marketplace)
+  sellerId          String? // R1597: set only on marketplace orders
+  rzpOrderId        String?   @unique // R1597: Razorpay order_ id
 
   product     DigitalProduct                @relation(fields: [productId], references: [id])
   payments    DigitalProductPayment[]
@@ -4436,6 +4454,7 @@ model DigitalProductOrder {
   @@index([status, createdAt])
   @@index([email])
   @@index([productId, status])
+  @@index([sellerId, status, createdAt])
   @@map("digital_product_orders")
 }
 
@@ -4576,4 +4595,268 @@ model DigitalProductStat {
 
   @@id([productId, day])
   @@map("digital_product_stats")
+}
+
+// ---- R1597 marketplace (flags off) ----
+// Creator marketplace on Razorpay Route. Every flag in settings `marketplace` defaults off.
+// Money states here are copied from Razorpay responses or signed webhooks, never inferred.
+
+model SellerProfile {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  handle          String    @unique
+  displayName     String    @default("")
+  legalName       String    @default("")
+  businessType    String    @default("individual")
+  email           String    @default("")
+  supportEmail    String? // R1597 S6: public grievance contact the seller chose; the login email is never public
+  phone           String    @default("")
+  stateCode       String    @default("")
+  gstin           String?
+  panLast4        String    @default("") // full PAN goes to Razorpay only
+  bankLast4       String    @default("") // full account / VPA goes to Razorpay only
+  payoutMethod    String    @default("bank_account") // bank_account | upi
+  status          String    @default("applied") // applied | onboarding | active | suspended | rejected | closed
+  linkedAccountId String?   @unique
+  productConfigId String?
+  accountStatus   String    @default("") // Razorpay account.status
+  routeStatus     String    @default("") // Razorpay product_config.activation_status
+  requirements    String    @default("[]") // JSON, as Razorpay returned it
+  activatedAt     DateTime?
+  transferableAt  DateTime? // linked account created + 24 h cooling period
+  termsVersion    String    @default("")
+  termsAcceptedAt DateTime?
+  suspendedReason String    @default("")
+  payoutHold      Boolean   @default(false)
+  mode            String    @default("") // test | live: the keys the linked account was made with; "" = before R1597 review 3
+  error           String    @default("")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status])
+  @@index([routeStatus])
+  @@map("seller_profiles")
+}
+
+model SellerKycEvent {
+  id           String   @id @default(cuid())
+  sellerId     String
+  source       String // webhook | poll | admin | api
+  event        String
+  fromStatus   String   @default("")
+  toStatus     String   @default("")
+  requirements String   @default("[]")
+  rzpEventId   String?  @unique
+  createdAt    DateTime @default(now())
+
+  @@index([sellerId, createdAt])
+  @@map("seller_kyc_events")
+}
+
+model MarketplaceListing {
+  productId      String    @id
+  sellerId       String
+  slug           String
+  moderation     String    @default("draft") // draft | pending | approved | rejected | taken_down
+  moderationNote String    @default("")
+  submittedAt    DateTime?
+  decidedAt      DateTime?
+  decidedBy      String    @default("")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([sellerId, slug])
+  @@index([moderation, submittedAt])
+  @@map("marketplace_listings")
+}
+
+model MarketplaceSplit {
+  orderId              String   @id
+  sellerId             String
+  grossMinor           Int
+  commissionBps        Int
+  commissionMinor      Int
+  gstOnCommissionMinor Int      @default(0)
+  tdsBps               Int      @default(0)
+  tdsMinor             Int      @default(0)
+  tcsBps               Int      @default(0)
+  tcsMinor             Int      @default(0)
+  sellerNetMinor       Int
+  feeBearer            String   @default("platform")
+  gatewayFeeMinor      Int? // from the Razorpay payment entity
+  gatewayTaxMinor      Int?
+  configVersion        String   @default("")
+  createdAt            DateTime @default(now())
+
+  @@index([sellerId, createdAt])
+  @@map("marketplace_splits")
+}
+
+model MarketplaceTransfer {
+  id                    String    @id @default(cuid())
+  orderId               String    @unique // one transfer per order: also the idempotency guard
+  sellerId              String
+  linkedAccountId       String
+  paymentId             String // Razorpay pay_ id the transfer is made from
+  rzpTransferId         String?   @unique
+  amountMinor           Int
+  status                String    @default("requesting") // requesting | created | pending | processed | failed | reversed | partially_reversed
+  settlementStatus      String? // Razorpay settlement_status: pending | on_hold | settled
+  onHold                Boolean   @default(true)
+  onHoldUntil           DateTime?
+  recipientSettlementId String?
+  amountReversedMinor   Int       @default(0)
+  withheldMinor         Int       @default(0) // seller's share of refunds/disputes already kept out of amountMinor
+  postedAt              DateTime? // last createTransfer POST
+  recoverMisses         Int       @default(0) // sweeps that found no transfer for a `requesting` row
+  error                 String    @default("")
+  mode                  String // test | live
+  raw                   String    @default("{}")
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([sellerId, createdAt])
+  @@index([status, settlementStatus])
+  @@map("marketplace_transfers")
+}
+
+model MarketplaceReversal {
+  id            String   @id @default(cuid())
+  rzpReversalId String   @unique
+  transferId    String
+  amountMinor   Int
+  reason        String // refund | dispute | admin
+  rzpRefundId   String?
+  raw           String   @default("{}")
+  createdAt     DateTime @default(now())
+
+  @@index([transferId])
+  @@map("marketplace_reversals")
+}
+
+model MarketplaceLedgerLine {
+  id          String   @id @default(cuid())
+  sellerId    String
+  orderId     String?
+  kind        String // sale | commission | gst_commission | tds | tcs | transfer | reversal | refund | dispute | seller_debt | adjustment
+  amountMinor Int // signed, seller perspective
+  ref         String // Razorpay entity id or order id
+  note        String   @default("")
+  createdAt   DateTime @default(now())
+
+  @@unique([kind, ref])
+  @@index([sellerId, createdAt])
+  @@map("marketplace_ledger_lines")
+}
+
+model MarketplaceStatement {
+  id               String   @id @default(cuid())
+  sellerId         String
+  period           String // YYYY-MM, IST
+  openingMinor     Int
+  salesMinor       Int
+  commissionMinor  Int
+  tdsMinor         Int
+  tcsMinor         Int
+  refundsMinor     Int
+  gatewayFeesMinor Int      @default(0) // Razorpay fee incl. GST, when the seller bears it
+  debtMinor        Int      @default(0)
+  transferredMinor Int
+  settledMinor     Int
+  closingMinor     Int
+  lineCount        Int      @default(0)
+  pdfKey           String   @default("")
+  generatedAt      DateTime @default(now())
+
+  @@unique([sellerId, period])
+  @@map("marketplace_statements")
+}
+
+model MarketplaceReport {
+  id            String    @id @default(cuid())
+  productId     String
+  sellerId      String
+  kind          String // review | abuse | copyright | appeal
+  status        String    @default("open") // open | actioned | dismissed
+  reporterEmail String    @default("")
+  details       String    @default("")
+  evidenceUrl   String    @default("")
+  decidedBy     String    @default("")
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@index([productId])
+  @@map("marketplace_reports")
+}
+
+model MarketplaceDispute {
+  id           String    @id @default(cuid())
+  rzpDisputeId String    @unique
+  orderId      String
+  paymentId    String
+  phase        String    @default("")
+  amountMinor  Int
+  respondBy    DateTime?
+  status       String // Razorpay dispute status: open | under_review | won | lost | closed
+  raw          String    @default("{}")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([orderId])
+  @@map("marketplace_disputes")
+}
+
+// ---- R1596 uploads ----
+
+/// R1596: one row per upload job: how it went, from which kind of device and link. Keyed by the client's
+/// x-upload-id (or "m:<mediaId>" when a client sends none). Never: IP, file name, key, URL, raw user agent.
+/// No relation to User on purpose (lanes may not touch User); account deletion removes rows by userId.
+model UploadTelemetry {
+  id            String    @id @default(cuid())
+  userId        String
+  correlationId String
+  mediaId       String?
+  sessionId     String?
+  source        String? // create | bulk | editor | clipper | clip | export | agent | format | share | library | other
+  mode          String? // put | multipart | tus
+  platform      String? // web | pwa | android | ios
+  browser       String?
+  os            String?
+  deviceClass   String? // desktop | phone | tablet
+  appVersion    String?
+  country       String?
+  effectiveType String?
+  downlinkMbps  Float?
+  rttMs         Int?
+  saveData      Boolean?
+  bytes         BigInt?
+  partSize      Int?
+  parts         Int?
+  concStart     Int?
+  concMax       Int?
+  retries       Int?
+  stalls        Int?
+  resumes       Int?
+  pauses        Int       @default(0)
+  bytesSent     BigInt?
+  prepareMs     Int?
+  initMs        Int?
+  firstPartMs   Int?
+  uploadMs      Int?
+  completeMs    Int?
+  readyMs       Int?
+  /// Server side: init received -> first part recorded, and the /complete handler's own time.
+  serverFirstPartMs Int?
+  serverCompleteMs  Int?
+  status        String    @default("started") // started | ok | failed | aborted
+  failureCode   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  finishedAt    DateTime?
+
+  @@unique([userId, correlationId])
+  @@index([mediaId])
+  @@index([createdAt])
+  @@index([status, createdAt])
 }

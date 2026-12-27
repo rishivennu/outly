@@ -89,7 +89,7 @@ function adminView(r: Row, sales = { count: 0, revenueMinor: 0 }): AdminProductV
 async function salesByProduct(ids?: string[]) {
   const rows = await db.digitalProductOrder.groupBy({
     by: ["productId"],
-    where: { status: { in: [...SOLD] }, mode: (await getConfig("store")).mode, ...(ids ? { productId: { in: ids } } : {}) },
+    where: { status: { in: [...SOLD] }, provider: "dodo", mode: (await getConfig("store")).mode, ...(ids ? { productId: { in: ids } } : {}) },
     _count: { _all: true },
     _sum: { amountMinor: true },
   });
@@ -97,7 +97,7 @@ async function salesByProduct(ids?: string[]) {
 }
 
 export async function listAdminProducts(): Promise<AdminProductView[]> {
-  const rows = await db.digitalProduct.findMany({ orderBy: [{ updatedAt: "desc" }], include: { versions: { orderBy: { version: "desc" } }, previews: { orderBy: { sort: "asc" } } }, take: 200 });
+  const rows = await db.digitalProduct.findMany({ where: { sellerId: null }, orderBy: [{ updatedAt: "desc" }], include: { versions: { orderBy: { version: "desc" } }, previews: { orderBy: { sort: "asc" } } }, take: 200 });
   const sales = await salesByProduct();
   return rows.map((r) => adminView(r, sales.get(r.id)));
 }
@@ -114,7 +114,8 @@ async function freeSlug(base: string, exceptId?: string): Promise<string> {
   for (let i = 1; i <= 50; i++) {
     const s = i === 1 ? root : `${root}-${i}`;
     const hit = await db.digitalProduct.findUnique({ where: { slug: s }, select: { id: true } });
-    if (!hit || hit.id === exceptId) return s;
+    // R1597: a seller handle owns /store/<handle>, so a product slug never takes it
+    if ((!hit || hit.id === exceptId) && !(await db.sellerProfile.findUnique({ where: { handle: s }, select: { id: true } }))) return s;
   }
   return `${root}-${rnd().slice(0, 6)}`;
 }
@@ -321,6 +322,7 @@ export async function syncDodo(id: string): Promise<{ dodoProductId: string; mod
 export async function setStatus(id: string, to: "published" | "unpublished" | "archived", by: Actor): Promise<AdminProductView> {
   const p = await db.digitalProduct.findUnique({ where: { id } });
   if (!p) throw new HttpError(404, "That product doesn't exist any more.", "NOT_FOUND");
+  if (p.sellerId) throw new HttpError(409, "Seller products go on sale through marketplace moderation.", "SELLER_PRODUCT"); // R1597
   if (p.status === "archived" && to !== "archived") throw new HttpError(409, "Archived products stay archived. Duplicate it to sell it again.", "ARCHIVED");
   if (to === "published") {
     const problems = publishProblems(p);
@@ -404,7 +406,7 @@ export async function publicProduct(slug: string, previewTok?: string | null): P
   if (!/^[a-z0-9-]{1,60}$/.test(slug)) return null;
   const cfg = await getConfig("store");
   const r = await db.digitalProduct.findUnique({ where: { slug }, include: { versions: true, previews: { orderBy: { sort: "asc" } } } });
-  if (!r || r.status === "archived") return null;
+  if (!r || r.status === "archived" || r.sellerId) return null; // R1597: seller products live at /store/<handle>/<slug>
   const preview = !!previewTok && previewOk(env.AUTH_SECRET, r.id, previewTok);
   const open = cfg.enabled && r.status === "published";
   if (!open && !preview) return null;
@@ -415,7 +417,7 @@ export async function publicProduct(slug: string, previewTok?: string | null): P
 export async function listPublicProducts(): Promise<PublicProductView[]> {
   const cfg = await getConfig("store");
   if (!cfg.enabled) return [];
-  const rows = await db.digitalProduct.findMany({ where: { status: "published", currentVersionId: { not: null } }, orderBy: { publishedAt: "desc" }, include: { versions: true, previews: { orderBy: { sort: "asc" } } }, take: 100 });
+  const rows = await db.digitalProduct.findMany({ where: { status: "published", currentVersionId: { not: null }, sellerId: null }, orderBy: { publishedAt: "desc" }, include: { versions: true, previews: { orderBy: { sort: "asc" } } }, take: 100 });
   return rows.map((r) => publicView(r as Row, supportEmailOf(cfg)));
 }
 

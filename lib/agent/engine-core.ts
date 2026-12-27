@@ -3,6 +3,7 @@
  * when a step must wait for an approval, and the plain-words reply the agent writes in the chat. The engine
  * (engine.ts) stores every move with conditional updates; this file only decides.
  */
+import { resolvedAccountSchema } from "./contract";
 import { isStepFinal } from "./state-core";
 import type { AgentPlan, AgentSettingsView, AgentTool, AgentToolName, Outcome, RunStatus, StepStatus } from "./types";
 import type { MessageData } from "./views";
@@ -246,14 +247,20 @@ const SUGGESTION_MAX = 200;
 export function readMessageData(raw: string | null | undefined): MessageData | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { suggestions?: unknown };
+    const v = JSON.parse(raw) as { suggestions?: unknown; accounts?: unknown };
     const list = Array.isArray(v?.suggestions) ? v.suggestions : [];
+    // R1595: account chips are ids, handles and states only, re-validated on every read.
+    const accounts = (Array.isArray(v?.accounts) ? v.accounts : []).flatMap((a) => {
+      const r = resolvedAccountSchema.safeParse(a);
+      return r.success ? [r.data] : [];
+    }).slice(0, 10);
     const suggestions = list
       .filter((s): s is { label: string; prompt: string } => !!s && typeof s === "object" && typeof (s as { label?: unknown }).label === "string" && typeof (s as { prompt?: unknown }).prompt === "string")
       .map((s) => ({ label: s.label.slice(0, SUGGESTION_MAX), prompt: s.prompt.slice(0, SUGGESTION_MAX) }))
       .filter((s) => s.label.trim() && s.prompt.trim())
       .slice(0, MAX_SUGGESTIONS);
-    return suggestions.length ? { suggestions } : null;
+    if (!suggestions.length && !accounts.length) return null;
+    return { ...(suggestions.length ? { suggestions } : {}), ...(accounts.length ? { accounts } : {}) };
   } catch {
     return null;
   }

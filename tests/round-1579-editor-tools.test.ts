@@ -185,7 +185,8 @@ describe("R1579 the media library window", () => {
     expect(fp).toContain('const res = f.width && f.height ? `${f.width} x ${f.height}` : "";');
   });
   test("uploads from the device one at a time, with the length, size and poster sent as Create does", () => {
-    expect(fp).toContain("for (let next = queue.current.shift(); next; next = queue.current.shift()) await send(next.key, next.file, next.from);");
+    expect(fp).toContain("if (looksLikePhoto(a.file)) photos.current = photos.current.then(() => send(a.key, a.file, from));");
+    expect(fp).not.toContain("queue.current.shift()");
     // An upload only ticks or picks itself in the opening of the window it started in, and its key has its own counter.
     expect(fp).toContain("if (!openRef.current || session.current !== from) toast(");
     expect(fp).toContain("key: `u${++upSeq.current}-${file.name}`");

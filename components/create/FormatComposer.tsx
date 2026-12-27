@@ -22,7 +22,7 @@ import { roomConflictOf, type RoomConflict } from "@/lib/schedule/preview-core";
 import { api, ApiError, uploadWithProgress } from "@/lib/client/api";
 import { fileSize, pagesLine } from "@/lib/media/library-core";
 import { track } from "@/lib/analytics/track";
-import { uploadVideo } from "@/lib/client/upload";
+import { uploadVideo, uploads } from "@/lib/client/upload-manager";
 import { validateVideoFile } from "@/lib/client/handoff";
 import { looksLikePhoto, MAX_SOURCE_BYTES, PHOTO_ACCEPT, uploadPhoto } from "@/lib/client/image";
 import { carouselMaxFor, carouselTakesVideo, DOC_MIME, FEED_MAX_RATIO, FEED_MIN_RATIO, FORMAT_LABEL, isPdfFile, MAX_DOC_BYTES, MAX_SLIDES, platformsFor, SLIDE_FORMATS, takesCaption, type PostFormat, type SlideFormat } from "@/lib/formats";
@@ -196,6 +196,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
   });
   const { threadChains, linkedinPdf } = useFeatures();
   const aborts = useRef(new Map<string, AbortController>());
+  const jobs = useRef(new Map<string, string>());
   // Local previews (object URLs), let go of when the page closes.
   const urls = useRef(new Set<string>());
   const keep = useCallback((u: string) => (urls.current.add(u), u), []);
@@ -244,6 +245,18 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     };
   }, []);
 
+  // R1596: a removed or replaced file is dropped for good; leaving the page above only pauses its upload.
+  const drop = useCallback((key: string) => {
+    const id = jobs.current.get(key);
+    if (id) void uploads().cancel(id);
+    jobs.current.delete(key);
+    aborts.current.get(key)?.abort();
+    aborts.current.delete(key);
+  }, []);
+  const dropAll = useCallback(() => {
+    for (const key of [...aborts.current.keys()]) drop(key);
+  }, [drop]);
+
   const patch = useCallback((key: string, p: Partial<Slide>) => setSlides((xs) => xs.map((s) => (s.key === key ? { ...s, ...p } : s))), []);
 
   /* ================= files ================= */
@@ -264,7 +277,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
           keep(r.preview);
           patch(s.key, { media: r.media, status: "done", progress: 1, preview: r.preview, poster: r.preview, mimeType: "image/jpeg", size: r.media.size, width: r.width, height: r.height, fit });
         } else {
-          const r = await uploadVideo<MediaView>(file, (p) => patch(s.key, { progress: p }), ctrl.signal);
+          const r = await uploadVideo<MediaView>(file, (p) => patch(s.key, { progress: p }), ctrl.signal, { source: "format", onJob: (id) => jobs.current.set(s.key, id) });
           if (ctrl.signal.aborted) return;
           let m = r.media;
           // The browser measured it while it uploaded: store the size and length, and a poster frame.
@@ -279,7 +292,10 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         if (ctrl.signal.aborted) return;
         patch(s.key, { status: "failed", error: uploadError(e) });
       } finally {
-        if (aborts.current.get(s.key) === ctrl) aborts.current.delete(s.key);
+        if (aborts.current.get(s.key) === ctrl) {
+          aborts.current.delete(s.key);
+          jobs.current.delete(s.key);
+        }
       }
     },
     [patch, keep],
@@ -294,8 +310,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
         const f = files[0];
         if (!isPdfFile(f)) return void toast("PDF only for now.", "error");
         if (f.size > MAX_DOC_BYTES) return void toast("Outlly takes PDFs up to 40 MB for now.", "error");
-        for (const c of aborts.current.values()) c.abort();
-        aborts.current.clear();
+        dropAll();
         const s: Slide = { key: newKey(), kind: "document", name: f.name, preview: null, poster: null, media: null, status: "working", progress: 0, altText: "", mimeType: DOC_MIME, size: f.size, width: null, height: null, duration: null, pages: null, file: f };
         count.current = 1;
         setSlides([s]);
@@ -327,8 +342,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       if (format === "carousel") setSlides((xs) => [...xs, ...fresh]);
       else {
         // One-file posts: a new pick replaces the old one.
-        for (const c of aborts.current.values()) c.abort();
-        aborts.current.clear();
+        dropAll();
         setSlides(fresh);
         setPicked(0);
       }
@@ -339,7 +353,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
       // One at a time: phones stay responsive and the plan's storage check sees each file in turn.
       void fresh.reduce((p, s) => p.then(() => run(s, s.file!, fit)), Promise.resolve());
     },
-    [format, toast, run, patch, keep],
+    [format, toast, run, patch, keep, dropAll],
   );
 
   /** Photos are cropped for where they go, so moving between Story and the feed redoes the ones we still have the file for. */
@@ -348,8 +362,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
     setFormat(f);
     // R1445: a PDF is only a document, and a document only a PDF, so moving in or out of it starts the files again.
     if ((f === "document") !== (format === "document")) {
-      for (const c of aborts.current.values()) c.abort();
-      aborts.current.clear();
+      dropAll();
       setSlides([]);
       setPicked(0);
       return;
@@ -361,7 +374,7 @@ export function FormatComposer({ accounts, choices, initialPost, initialFormat, 
 
   const retry = (s: Slide) => s.file && void run(s, s.file, format === "story" ? "story" : "feed");
   const remove = (key: string) => {
-    aborts.current.get(key)?.abort();
+    drop(key);
     setSlides((xs) => xs.filter((s) => s.key !== key));
     setPicked((i) => Math.max(0, Math.min(i, slides.length - 2)));
   };

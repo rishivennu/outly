@@ -5,6 +5,7 @@ import { pageOn } from "@/lib/landing";
 import { getConfig } from "@/lib/settings";
 import { livePages } from "@/lib/marketing/public-pages";
 import { siteUrl } from "@/lib/site-url";
+import { sitemapListings } from "@/lib/marketplace/views";
 
 // R1355: siteUrl(), so a build without APP_URL still writes https://www.outlly.com, never localhost.
 const BASE = siteUrl();
@@ -72,7 +73,7 @@ async function storeEntries(): Promise<MetadataRoute.Sitemap> {
   try {
     const cfg = await getConfig("store");
     if (!cfg.enabled || cfg.mode !== "live") return [];
-    const rows = await db.digitalProduct.findMany({ where: { status: "published", currentVersionId: { not: null } }, select: { slug: true, updatedAt: true } });
+    const rows = await db.digitalProduct.findMany({ where: { status: "published", currentVersionId: { not: null }, sellerId: null }, select: { slug: true, updatedAt: true } }); // R1597: Outlly products only
     if (!rows.length) return [];
     const latest = rows.reduce((m, r) => (r.updatedAt > m ? r.updatedAt : m), rows[0].updatedAt);
     return [
@@ -85,7 +86,17 @@ async function storeEntries(): Promise<MetadataRoute.Sitemap> {
   }
 }
 
+/** R1597 sellers' approved listings, only while marketplace storefronts are on (sitemapListings checks the flags). */
+async function listingEntries(): Promise<MetadataRoute.Sitemap> {
+  try {
+    return (await sitemapListings()).map((l) => ({ url: l.url, lastModified: l.updatedAt, changeFrequency: "weekly" as const, priority: 0.5 }));
+  } catch (e) {
+    console.warn("[sitemap] listing entries skipped:", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
 /** Public pages only. Everything behind the login is noindex by virtue of the redirect. */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  return [...(await staticEntries()), ...(await blogEntries()), ...(await workshopEntries(new Date())), ...(await storeEntries())];
+  return [...(await staticEntries()), ...(await blogEntries()), ...(await workshopEntries(new Date())), ...(await storeEntries()), ...(await listingEntries())];
 }

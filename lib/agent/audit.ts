@@ -1,7 +1,9 @@
 import "server-only";
 import { db } from "../db";
+import { isCorrelationId, redactData, redactText } from "./redact-core";
 import type { EventActor, EventLevel } from "./types";
 import type { EventView } from "./views";
+import type { AgentLogEntry } from "./contract";
 
 export type AgentEventInput = {
   runId?: string | null;
@@ -13,19 +15,27 @@ export type AgentEventInput = {
   /** Plain words. Never message bodies, prompts, tokens or raw platform errors. */
   summary: string;
   data?: Record<string, unknown>;
+  /** R1595: one id per user message, shared by every event of that turn. */
+  correlationId?: string | null;
 };
 
 const SUMMARY_MAX = 300;
 const DATA_MAX = 2000;
 
+/** R1595: the stored JSON of an event: redacted, with the correlation id also as `cid` (rows written before the column), and a marker instead of an oversized body. */
+export function eventData(e: Pick<AgentEventInput, "data" | "correlationId">): string | null {
+  const cid = isCorrelationId(e.correlationId) ? e.correlationId : null;
+  if (!e.data && !cid) return null;
+  const body = { ...(e.data ? redactData(e.data) : {}), ...(cid ? { cid } : {}) };
+  const s = JSON.stringify(body);
+  return s.length > DATA_MAX ? JSON.stringify({ truncated: true, ...(cid ? { cid } : {}) }) : s;
+}
+
 /** Appends one audit/timeline event. Never throws: losing a log line must never stop the work it describes. */
 export async function agentEvent(ownerId: string, e: AgentEventInput): Promise<void> {
   try {
-    let data: string | null = null;
-    if (e.data) {
-      const s = JSON.stringify(e.data);
-      data = s.length > DATA_MAX ? JSON.stringify({ truncated: true }) : s;
-    }
+    const data = eventData(e);
+    const cid = isCorrelationId(e.correlationId) ? e.correlationId : null;
     await db.agentEvent.create({
       data: {
         ownerId,
@@ -35,13 +45,27 @@ export async function agentEvent(ownerId: string, e: AgentEventInput): Promise<v
         actor: e.actor,
         type: e.type.slice(0, 60),
         level: e.level ?? "info",
-        summary: e.summary.replace(/\s+/g, " ").trim().slice(0, SUMMARY_MAX),
+        summary: redactText(e.summary).replace(/\s+/g, " ").trim().slice(0, SUMMARY_MAX),
         data,
+        correlationId: cid,
       },
     });
   } catch (err) {
     console.error("[agent] event not recorded", (err as Error).message);
   }
+}
+
+/** R1595: one structured step of a router v2 turn (route, resolve, state, service, evaluate, outcome), as event type `v2.<stage>`. Admin > Agent > Diagnostics reads these by correlation id. */
+export function agentLog(ownerId: string, e: AgentLogEntry & { actorId?: string | null; level?: EventLevel; summary?: string }): Promise<void> {
+  return agentEvent(ownerId, {
+    actorId: e.actorId ?? null,
+    actor: "agent",
+    type: `v2.${e.stage}`,
+    level: e.level ?? "info",
+    summary: e.summary ?? e.stage,
+    correlationId: e.correlationId,
+    data: { ...e.data, ...(e.ms !== undefined ? { ms: Math.round(e.ms) } : {}) },
+  });
 }
 
 export function eventView(r: { id: string; createdAt: Date; actor: string; type: string; level: string; summary: string; runId: string | null; stepId: string | null }): EventView {

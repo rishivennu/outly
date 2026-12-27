@@ -4,7 +4,8 @@ import Link from "next/link";
 import { AlertTriangle, Check, Clock3, Film, Loader2, Plus, RotateCw, Scissors, Sparkles, X, type LucideIcon } from "lucide-react";
 import { api, ApiError, offerUpgrade } from "@/lib/client/api";
 import { failJob, probeVideo, readJob, runJob } from "@/lib/client/clipper";
-import { uploadVideo, useUploadLimits, limitsProblem, upgradeFor } from "@/lib/client/upload";
+import { useUploadLimits, limitsProblem, upgradeFor } from "@/lib/client/upload";
+import { uploadVideo, uploads } from "@/lib/client/upload-manager";
 import { SCREEN_TICK_MS, mmss, stalledWords, workingWords, type Screen } from "@/lib/clipper/executor-core";
 import { needsTranscript, type ClipMode } from "@/lib/clipper/modes-core";
 import { configOfJob, keepChosenParts, needsParts, runSeries } from "@/lib/client/clipper-series";
@@ -50,6 +51,12 @@ function partsTag(parts: readonly { start: number; end: number }[]): string {
 
 const DELETE_ROUNDS = 10;
 
+/** R1596: a new pick or Change video drops the old upload for good; leaving the page only pauses it. */
+function dropUpload(u: { ctrl: AbortController; job: { id: string | null } } | null) {
+  if (u?.job.id) void uploads().cancel(u.job.id);
+  u?.ctrl.abort();
+}
+
 export function ClipperStudio({
   initialJobs,
   openId,
@@ -93,7 +100,7 @@ export function ClipperStudio({
   const [setup, setSetup] = useState<Setup | null>(null);
   const setupNow = useRef<Setup | null>(null);
   setupNow.current = setup;
-  const upload = useRef<{ file: File; ctrl: AbortController; done: Promise<string> } | null>(null);
+  const upload = useRef<{ file: File; ctrl: AbortController; done: Promise<string>; job: { id: string | null } } | null>(null);
   const toast = useToast();
 
   const job = useMemo(() => jobs.find((j) => j.id === current) ?? null, [jobs, current]);
@@ -300,8 +307,9 @@ export function ClipperStudio({
 
   /** R1590: the upload starts at the pick and runs while the creator chooses the mode; Generate waits for it. */
   const startUpload = useCallback((file: File, video: PickedVideo) => {
-    upload.current?.ctrl.abort();
+    dropUpload(upload.current);
     const ctrl = new AbortController();
+    const job: { id: string | null } = { id: null };
     setSetup({ file, video, upload: { p: 0, eta: null, done: false, error: null }, mediaId: null });
     const mine = (s: Setup | null) => s?.file === file;
     const done = (async () => {
@@ -313,6 +321,7 @@ export function ClipperStudio({
             setRun((r) => (r.kind === "uploading" ? { ...r, p, eta } : r.kind === "series" && r.stage === "upload" ? { ...r, p } : r));
           },
           ctrl.signal,
+          { source: "clipper", onJob: (id) => (job.id = id) },
         );
         await api(`/api/media/${up.media.id}`, { method: "PATCH", json: { duration: Math.round(video.duration * 100) / 100 || undefined, width: video.width || undefined, height: video.height || undefined } }).catch(() => null);
         setSetup((s) => (mine(s) ? { ...s!, upload: { p: 1, eta: null, done: true, error: null }, mediaId: up.media.id } : s));
@@ -328,11 +337,11 @@ export function ClipperStudio({
       }
     })();
     done.catch(() => {});
-    upload.current = { file, ctrl, done };
+    upload.current = { file, ctrl, done, job };
   }, []);
 
   const changeVideo = useCallback(() => {
-    upload.current?.ctrl.abort();
+    dropUpload(upload.current);
     upload.current = null;
     setSetup(null);
     setPicked(null);

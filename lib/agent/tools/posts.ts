@@ -91,7 +91,10 @@ const PreviewOut = z.object({
 });
 type PreviewOut = z.infer<typeof PreviewOut>;
 
-/** How many lines a list answers with; `total` always says how many there are. */
+/**
+ * How many lines a list answers with per page; `total` always says how many there are and `next` reads the following
+ * page (R1595: the card pages 30 at a time with Show more, nothing past the first page is dropped).
+ */
 export const LIST_LINES = 30;
 export const entitiesOf = (action: Action, input: object, fixed: Partial<Entities> = {}): Entities => ({ ...readEntities({ ...input, action }), ...fixed });
 
@@ -207,6 +210,8 @@ export const opsTools: OpsTool<any, any>[] = [
   changer("bulk_retry_failed_publish", "retry_failed", "Sends the failed destinations of the matching posts again.", {}, "high"),
   // R1568
   changer("bulk_generate_captions", "generate_captions", "Writes a caption, a title where the platform has one, and hashtags for the matching posts that have no caption, in the creator's voice, from what each post already says about itself. One AI request per post.", {}),
+  // R1595
+  changer("bulk_generate_hashtags", "generate_hashtags" as Action, "Writes hashtags for the matching posts from what each post says about itself (its transcript, analysis or description) and adds them after the hashtags already there; no tag is ever dropped. One AI request per post.", {}),
   changer("draft_best_post_for_platform", "repurpose_best", "Finds the published post with the best numbers and prepares it as ONE new draft for other connected accounts. Never publishes or schedules.", {}),
 ];
 
@@ -226,6 +231,7 @@ const FOR_ACTION: Partial<Record<Action, string>> = {
   unschedule: "bulk_move_posts_to_draft",
   retry_failed: "bulk_retry_failed_publish",
   generate_captions: "bulk_generate_captions",
+  ["generate_hashtags" as Action]: "bulk_generate_hashtags",
   repurpose_best: "draft_best_post_for_platform",
 };
 

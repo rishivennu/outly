@@ -15,10 +15,14 @@ import { PLATFORMS, type Platform } from "@/lib/domain";
 import type { AccountCapsView, ChangeLine, OperationView, PostLine, TaskView } from "@/lib/agent/views";
 import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
-import { platformName, TONE_DOT } from "./agent-core";
+import { platformName, TONE_DOT, unwrap } from "./agent-core";
 import { outsideScope, phasesOf, resultLine, scopeName, type Phase } from "./chat-core";
-import { approveMiss, approveView, blockedLine, canGrant, cardKind, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
+import { approveMiss, approveView, blockedLine, canGrant, cardKind, cardsOf, resolutionView, type AccountChip, CHANGE_TABS, CHANGED_TEXT, changeStatus, clip, codeLabel, countRows, excerpt, fieldLabel, GRANT_LOCKED_TEXT, GRANT_OUTSIDE_TEXT, grantLabel, headerStatus, isPastRow, isTaskLive, isTimeField, missFor, missMoved, needsLine, noteParts, numbersLabel, isLocked, LOCKED_TEXT, pickedTime, PREVIEW_TABS, progressOf, reapproveText, restrictionReason, statusWord, stopText, TASK_MAX_MISSES, TASK_POLL_MS, undoLabel, zoneLine, type ApproveMiss, type ChangeTab } from "./task-card-core";
 import { SchedulePlan, ScheduleAdjust, ScheduleVerified } from "./SchedulePlan";
+import { ScheduledList } from "./ScheduledList";
+import { CaptionSummary } from "./CaptionSummary";
+import { AccountActionChip } from "./AccountActionChip";
+import { DiagnosticsPanel } from "./DiagnosticsPanel";
 
 type Answer = { task: TaskView };
 /** R1574: a decision about posts whose requested time has passed. No postId = every such post in the change. */
@@ -38,6 +42,8 @@ function usePageVisible() {
   return visible;
 }
 
+const UNDO_BODY = "The posts go back to how they were before this change. A post you edited since then, or one that already went out, is left as it is.";
+
 /**
  * R1565: the card under the agent's words for work on posts that already exist. One card per task, and it only ever
  * shows what the server answered: the quick answers to a question, the preview (nothing is written before Approve),
@@ -45,7 +51,7 @@ function usePageVisible() {
  * R1569: a change with no stored operation (an Editor change, an auto-reply switched off) waits here for the same
  * Approve or Cancel, and the card then says what happened in the task's own words.
  */
-export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, picked = [], accounts = [] }: { task: TaskView; disabled: boolean; canDecide: boolean; onTask: (t: TaskView) => void; onSay: (text: string) => void; onScope: () => void; picked?: AccountCapsView[]; accounts?: AccountCapsView[] }) {
+export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, picked = [], accounts = [], onGrant, onPicked }: { task: TaskView; disabled: boolean; canDecide: boolean; onTask: (t: TaskView) => void; onSay: (text: string) => void; onScope: () => void; picked?: AccountCapsView[]; accounts?: AccountCapsView[]; onGrant?: () => void; onPicked?: (ids: string[]) => void }) {
   const toast = useToast();
   const visible = usePageVisible();
   const [busy, setBusy] = useState<string | null>(null);
@@ -131,6 +137,50 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const head = headerStatus(task, op, kind);
   const status = <StatusText tone={head.tone} label={head.label} />;
 
+  // R1595: the router v2 parts (scheduled list, caption summary, account steps, diagnostics) when the server sent them.
+  const v2 = cardsOf(task);
+  const res = resolutionView(v2?.resolution, platformName);
+  // Select Account adds it to this chat's pick (saved on the chat, as the control bar does), then asks again on it.
+  const selectAccount = async (chip: AccountChip) => {
+    const cid = task.conversationId;
+    if (!cid) return;
+    setBusy("select");
+    try {
+      const ids = [...new Set([...picked.map((a) => a.accountId), chip.accountId])];
+      const r = await agentApi<unknown>(`/api/agent/conversations/${encodeURIComponent(cid)}`, { method: "PATCH", json: { accountIds: ids } });
+      onPicked?.(unwrap<{ accountIds?: string[] | null }>(r, "conversation").accountIds ?? ids);
+      const a = v2?.resolution ? [...v2.resolution.accounts, ...(v2.resolution.restricted ?? [])].find((x) => x.id === chip.accountId) : null;
+      if (a) onSay(`On @${a.handle.replace(/^@/, "")}`);
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  const accountsBlock =
+    res.notes.length || res.chips.length || res.choices.length ? (
+      <div className="mt-2 grid gap-2" data-agent-accounts>
+        {res.notes.map((n) => (
+          <p key={n} className="text-[13px] [overflow-wrap:anywhere]">{n}</p>
+        ))}
+        {res.choices.length > 0 && (
+          <div role="group" aria-label="Which account" className="flex flex-wrap items-center gap-2">
+            {res.choices.map((c) => (
+              <button key={c.id} type="button" disabled={disabled} className={CHIP} onClick={() => onSay(c.say)}>{c.label}</button>
+            ))}
+          </div>
+        )}
+        {res.chips.length > 0 && (
+          <ul className="grid grid-cols-1 gap-2" aria-label="Accounts that need a step">
+            {res.chips.map((c) => (
+              <AccountActionChip key={c.key} chip={c} disabled={disabled || busy !== null} onGrant={onGrant} onSelect={task.conversationId ? () => void selectAccount(c) : undefined} />
+            ))}
+          </ul>
+        )}
+      </div>
+    ) : null;
+  const diag = v2?.diagnostics ? <DiagnosticsPanel d={v2.diagnostics} /> : null;
+
   if (kind === "ask") {
     return (
       <div className="grid min-w-0 grid-cols-1 gap-2 pl-11">
@@ -201,6 +251,67 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
     );
   }
 
+  if (kind === "scheduled" && v2?.scheduled) {
+    return (
+      <section className={CARD} aria-labelledby={titleId}>
+        {asked}
+        {accountsBlock}
+        <div className={asked || accountsBlock ? "mt-3" : undefined}>
+          <ScheduledList taskId={task.id} card={v2.scheduled} titleId={titleId} title={v2.scheduled.title ?? task.list?.title ?? null} />
+        </div>
+        {task.note && <NoteText note={task.note} className="mt-3 text-[13px] text-muted-foreground" />}
+        {diag}
+      </section>
+    );
+  }
+
+  if (kind === "captions" && v2?.captions) {
+    const viewId = `agent-task-captions-${task.id}`;
+    return (
+      <section className={CARD} aria-labelledby={titleId}>
+        <SectionTitle id={titleId} aside={status}>Captions</SectionTitle>
+        {asked}
+        {accountsBlock}
+        <CaptionSummary card={v2.captions} busy={busy !== null} viewing={showChanges} controls={viewId} onView={() => setShowChanges((v) => !v)} onUndo={() => setAskUndo(true)} />
+        {/* R1595: always in the page, so the View button's aria-controls points at a real element. */}
+        <div id={viewId} hidden={!showChanges} className="mt-4">
+          {showChanges && <Changes taskId={task.id} stamp={`${v2.captions.operationId ?? ""}:${v2.captions.generated}`} preview={false} busy={busy !== null} />}
+        </div>
+        {diag}
+        <ConfirmDialog
+          open={askUndo}
+          onOpenChange={(o) => busy === null && setAskUndo(o)}
+          title="Undo this change?"
+          body={UNDO_BODY}
+          confirmLabel="Undo"
+          cancelLabel="Keep the change"
+          tone="primary"
+          busy={busy === "undo"}
+          onConfirm={async () => {
+            const next = await act("undo", "/undo", {});
+            if (next) {
+              const u = next.operation?.undo;
+              toast(u ? (u.undone === 1 ? "1 change put back." : `${u.undone} changes put back.`) : "Put back.", "ok");
+            }
+            setAskUndo(false);
+          }}
+        />
+      </section>
+    );
+  }
+
+  if (kind === "accounts") {
+    return (
+      <section className={CARD} aria-labelledby={titleId}>
+        <SectionTitle id={titleId} aside={status}>Accounts</SectionTitle>
+        {asked}
+        {accountsBlock}
+        {task.note && <NoteText note={task.note} className="mt-3 text-[13px] text-muted-foreground" />}
+        {diag}
+      </section>
+    );
+  }
+
   if (kind === "list" && task.list) {
     return (
       <section className={CARD} aria-labelledby={titleId}>
@@ -241,6 +352,8 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
   const approveAllowed = () => (op.risk === "high" ? setAskApprove(true) : void act("approve", "/approve", {}));
   // R1588: a spread over days has its own plan, its own words on the buttons, and the calendar read back after it ran.
   const spread = op.kind === "redistribute" && op.schedule ? op.schedule : null;
+  // R1595: a finished caption run reads as its summary (six numbers, View captions, Open Calendar, Undo).
+  const captionsDone = kind === "result" && v2?.captions ? { ...v2.captions, canUndo: v2.captions.canUndo && op.canUndo } : null;
   const say = (text: string) => {
     setAdjust(null);
     onSay(text);
@@ -276,7 +389,9 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         </div>
       )}
 
-      <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {accountsBlock}
+      {captionsDone && <CaptionSummary card={captionsDone} busy={busy !== null} viewing={showChanges} controls={changesId} onView={() => setShowChanges((v) => !v)} onUndo={() => (setOnly([]), setAskUndo(true))} />}
+      {!captionsDone && <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {countRows(op.counts, preview ? "preview" : "result").map((r) => (
           <div key={r.key} className="min-w-0 rounded-2xl bg-secondary/40 px-3 py-2 hairline">
             <dt className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
@@ -286,7 +401,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
             <dd className="text-lg font-semibold tabular-nums">{r.value}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
 
       {spread && (preview || kind === "progress") && <SchedulePlan s={spread} />}
       {spread && kind === "result" && op.verify && <ScheduleVerified v={op.verify} frequency={spread.frequency} />}
@@ -414,11 +529,11 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         )}
         {kind === "result" && (
           <>
-            <button type="button" className={SMALL_BTN} aria-expanded={showChanges} aria-controls={changesId} onClick={() => setShowChanges((v) => !v)}>
+            {!captionsDone && <button type="button" className={SMALL_BTN} aria-expanded={showChanges} aria-controls={changesId} onClick={() => setShowChanges((v) => !v)}>
               <ListChecks className="h-4 w-4" aria-hidden /> {showChanges ? "Hide posts" : "View updated posts"}
-            </button>
-            <Link href="/calendar" className={SMALL_BTN}><CalendarDays className="h-4 w-4" aria-hidden /> Open Calendar</Link>
-            {op.canUndo && (
+            </button>}
+            {!captionsDone && <Link href="/calendar" className={SMALL_BTN}><CalendarDays className="h-4 w-4" aria-hidden /> Open Calendar</Link>}
+            {op.canUndo && !captionsDone && (
               <button type="button" className={SMALL_BTN} disabled={busy !== null} onClick={() => (setOnly([]), setAskUndo(true))}>
                 <Undo2 className="h-4 w-4" aria-hidden /> {busy === "undo" ? "Undoing…" : "Undo"}
               </button>
@@ -435,11 +550,13 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       {preview && spread && adjust && <ScheduleAdjust mode={adjust} disabled={disabled || busy !== null} onSay={say} frequency={spread.frequency} />}
       {preview && <MissLine id={missId} miss={shown} moved={moved} />}
 
-      {showChanges && (kind === "preview" || kind === "result") && (
-        <div id={changesId} className="mt-4">
-          <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.counts.pending}:${op.counts.needsInput ?? 0}:${op.undo?.at ?? ""}`} preview={preview} decide={decide} busy={busy !== null} tz={op.result?.timezone} />
+      {(kind === "preview" || kind === "result") && (
+        <div id={changesId} hidden={!showChanges} className="mt-4">
+          {showChanges && <Changes taskId={task.id} stamp={`${op.id}:${op.status}:${op.counts.done}:${op.counts.pending}:${op.counts.needsInput ?? 0}:${op.undo?.at ?? ""}`} preview={preview} decide={decide} busy={busy !== null} tz={op.result?.timezone} />}
         </div>
       )}
+
+      {diag}
 
       {preview && restricted.length > 0 && (
         <Sheet open={perms} onOpenChange={(o) => busy === null && setPerms(o)} title="Review permissions" description={blocked ?? undefined}>
@@ -530,7 +647,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
         open={askUndo}
         onOpenChange={(o) => busy === null && setAskUndo(o)}
         title="Undo this change?"
-        body="The posts go back to how they were before this change. A post you edited since then, or one that already went out, is left as it is."
+        body={UNDO_BODY}
         confirmLabel={undoLabel(only, op.platforms)}
         cancelLabel="Keep the change"
         tone="primary"

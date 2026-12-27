@@ -93,6 +93,7 @@ export function configChanges(before: AgentConfig, after: AgentConfig): string[]
   if (before.maxRunsPerTick !== after.maxRunsPerTick) out.push(`runs per sweep ${before.maxRunsPerTick} -> ${after.maxRunsPerTick}`);
   if (before.sweepBudgetMs !== after.sweepBudgetMs) out.push(`sweep budget ${before.sweepBudgetMs} ms -> ${after.sweepBudgetMs} ms`);
   if (before.maxStepsPerRun !== after.maxStepsPerRun) out.push(`steps per run ${before.maxStepsPerRun} -> ${after.maxStepsPerRun}`);
+  if (before.router !== after.router) out.push(`router ${before.router} -> ${after.router}`);
   if (before.note !== after.note) out.push("note changed");
   return out;
 }

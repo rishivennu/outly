@@ -1,8 +1,10 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
 import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify, TaskView } from "@/lib/agent/views";
 import { OUTCOME_LABEL, isOutcomeCode } from "@/lib/agent/outcome-core";
+import { EMPTY_TEXT } from "@/lib/agent/outcome/empty-core";
 import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
 import type { Tone } from "./agent-core";
+import type { AccountAction, AccountState, CaptionInfo, CaptionState, DateRange, Empty, Objective, OutcomeStatus, ResolvedAccount, Resolution, ScheduledPage, TargetRow } from "@/lib/agent/contract";
 
 /** A change that is running is read again this often; the bar moves on what the server counted, never on a timer. */
 export const TASK_POLL_MS = 1_500;
@@ -154,11 +156,18 @@ export function mergeTask(tasks: TaskView[] | undefined, next: TaskView): TaskVi
  * R1569: `confirm` is a change with no stored operation waiting for a yes (an Editor change, an auto-reply switched
  * off); `outcome` is what happened after that yes was given on the card.
  */
-export type CardKind = "ask" | "preview" | "confirm" | "progress" | "paused" | "result" | "outcome" | "list" | "note";
+export type CardKind = "ask" | "preview" | "confirm" | "progress" | "paused" | "result" | "outcome" | "list" | "note" | "scheduled" | "captions" | "accounts";
+
+/** R1595: the v2 payload, read loosely so a task stored before it existed (no `cards`) still draws its old card. */
+export const cardsOf = (t: { cards?: TaskCards | null }): TaskCards | null => t.cards ?? null;
+/** True when the resolution has something to say or a step to offer. */
+export const resolutionNeedsCard = (r: Resolution | null | undefined): boolean =>
+  !!r && (r.status !== "resolved" || [...r.accounts, ...(r.restricted ?? [])].some((a) => a.state !== "ready") || r.accounts.some((a) => !!a.matchedFrom));
 
 /** What the card shows. null = the agent's words above already say everything, so no card. */
-export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome">>): CardKind | null {
-  if (t.status === "awaiting_clarification") return t.replies.length ? "ask" : null;
+export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "replies" | "error"> & Partial<Pick<TaskView, "outcome">> & { cards?: TaskCards | null }): CardKind | null {
+  const v2 = cardsOf(t);
+  if (t.status === "awaiting_clarification") return t.replies.length ? "ask" : resolutionNeedsCard(v2?.resolution) ? "accounts" : null;
   const op = t.operation;
   if (op) {
     // R1574: a preview waiting for access or a decision about some posts is still the preview, with its banner.
@@ -170,8 +179,11 @@ export function cardKind(t: Pick<TaskView, "status" | "operation" | "list" | "re
     if (isTaskFinal(t.status)) return "result";
   }
   if (!op && t.status === "awaiting_approval") return "confirm";
+  if (v2?.scheduled) return "scheduled";
+  if (v2?.captions && isTaskFinal(t.status)) return "captions";
   if (t.list && t.list.lines.length) return "list";
   if (!op && t.outcome && isTaskFinal(t.status)) return "outcome";
+  if (resolutionNeedsCard(v2?.resolution)) return "accounts";
   return t.error ? "note" : null;
 }
 
@@ -441,4 +453,208 @@ export function timeSay(value: string): string | null {
   const min = Number(m[2]);
   if (h > 23 || min > 59) return null;
   return `At ${h % 12 || 12}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} instead`;
+}
+
+/* ---------- R1595: router v2 cards (scheduled list, caption summary, account chips, diagnostics) ---------- */
+
+/** The server's v2 payload on a task (TaskView.cards). Every part is optional: a card shows only what it was given. */
+export type ScheduledCard = Pick<ScheduledPage, "rows" | "total" | "nextCursor" | "restricted" | "unlinked"> & { title?: string | null };
+export type CaptionCounts = { inspected: number; missing: number; generated: number; preserved: number; blocked: number; failed: number };
+export type CaptionCard = CaptionCounts & { operationId: string | null; canUndo: boolean; status?: OutcomeStatus; empty?: Empty | null };
+export type DiagnosticsCard = {
+  objective: Objective | null;
+  accounts: ResolvedAccount[];
+  filters: { platforms?: string[]; contentType?: string | null; statuses?: string[]; range?: DateRange | null };
+  counts: Record<string, number>;
+  correlationId: string | null;
+  route?: { kind: string; source: string; confidence: number } | null;
+};
+export type TaskCards = { scheduled?: ScheduledCard | null; captions?: CaptionCard | null; resolution?: Resolution | null; diagnostics?: DiagnosticsCard | null };
+
+export const editHref = (postId: string): string => `/create?post=${encodeURIComponent(postId)}`;
+export const reconnectHref = (platform: string, returnTo = "/agent"): string => `/api/accounts/${encodeURIComponent(platform)}/connect?returnTo=${encodeURIComponent(returnTo)}`;
+export const handleText = (h: string | null | undefined): string => (h ? (h.startsWith("@") ? h : `@${h}`) : "No account linked");
+
+/** Words, not colour, carry the state; tone only backs them up. */
+const CAPTION_BADGE: Record<CaptionState, { label: string; tone: Tone }> = {
+  ok: { label: "Caption ready", tone: "ok" },
+  missing_null: { label: "No caption", tone: "warn" },
+  empty: { label: "No caption", tone: "warn" },
+  whitespace: { label: "No caption", tone: "warn" },
+  placeholder_filename: { label: "File name as caption", tone: "warn" },
+  placeholder_series: { label: "Only a series tag", tone: "warn" },
+  placeholder_title: { label: "Same as the title", tone: "warn" },
+  truncated: { label: "Caption cut short", tone: "warn" },
+  generation_incomplete: { label: "Caption not finished", tone: "warn" },
+  destination_missing: { label: "No caption for this platform", tone: "warn" },
+};
+export function captionBadge(c: Pick<CaptionInfo, "state" | "field">): { label: string; tone: Tone; missing: boolean } {
+  const b = CAPTION_BADGE[c.state] ?? { label: c.state.replace(/_/g, " "), tone: "warn" as Tone };
+  // YouTube's caption is its description (DECISIONS 8): say the word the creator sees there.
+  const label = c.field === "description" ? b.label.replace(/^Caption/, "Description").replace(/caption/, "description") : b.label;
+  return { label, tone: b.tone, missing: c.state !== "ok" };
+}
+
+export type ScheduledRowView = {
+  key: string;
+  postId: string;
+  thumb: string | null;
+  title: string;
+  /** ISO; the card shows it with <When>, so the date and time are read on the viewer's clock, never the server's. */
+  at: string;
+  platform: string;
+  platformLabel: string;
+  account: string;
+  caption: { label: string; tone: Tone; missing: boolean };
+  editHref: string;
+  editLabel: string;
+};
+
+export function scheduledRow(r: TargetRow, platformLabel: (p: string) => string): ScheduledRowView {
+  const title = (r.title ?? "").trim() || "Untitled post";
+  return {
+    key: r.targetId,
+    postId: r.postId,
+    thumb: r.thumbnailUrl,
+    title,
+    at: r.scheduledAt,
+    platform: r.platform,
+    platformLabel: platformLabel(r.platform),
+    account: handleText(r.handle),
+    caption: captionBadge(r.caption),
+    editHref: editHref(r.postId),
+    editLabel: `Edit ${title} on ${platformLabel(r.platform)}`,
+  };
+}
+
+/** Rows sorted by time then id, as the service pages them; a later page never repeats a row already shown. */
+export function mergePage(card: ScheduledCard, page: Pick<ScheduledPage, "rows" | "total" | "nextCursor"> & Partial<Pick<ScheduledPage, "restricted" | "unlinked">>): ScheduledCard {
+  const seen = new Set(card.rows.map((r) => r.targetId));
+  const rows = [...card.rows, ...page.rows.filter((r) => !seen.has(r.targetId))].sort((a, b) => (a.scheduledAt === b.scheduledAt ? (a.targetId < b.targetId ? -1 : 1) : a.scheduledAt < b.scheduledAt ? -1 : 1));
+  return { ...card, rows, total: page.total, nextCursor: page.nextCursor, restricted: page.restricted ?? card.restricted, unlinked: page.unlinked ?? card.unlinked };
+}
+
+/** "Show more (30 of 57 shown)", or null when every row is on the card. */
+export function showMoreLabel(card: Pick<ScheduledCard, "rows" | "total" | "nextCursor">): string | null {
+  if (!card.nextCursor || card.rows.length >= card.total) return null;
+  return `Show more (${card.rows.length} of ${card.total} shown)`;
+}
+
+export function scheduledCountLabel(card: Pick<ScheduledCard, "total">): string {
+  return card.total === 1 ? "1 scheduled post" : `${card.total.toLocaleString("en-US")} scheduled posts`;
+}
+
+/** Posts on accounts the agent may not use are counted out loud, never dropped (DECISIONS 1). */
+export function restrictedLines(card: Pick<ScheduledCard, "restricted" | "unlinked">): string[] {
+  const out = card.restricted
+    .filter((r) => r.count > 0)
+    .map((r) => `${many(r.count, "more scheduled post")} ${r.count === 1 ? "is" : "are"} on ${handleText(r.handle)}, which the agent isn't allowed to use yet.`);
+  if (card.unlinked > 0) out.push(`${many(card.unlinked, "scheduled post")} ${card.unlinked === 1 ? "has" : "have"} no linked account, so ${card.unlinked === 1 ? "it isn't" : "they aren't"} listed.`);
+  return out;
+}
+
+/** The empty card says which empty it is; "nothing to change" only after posts were inspected and none was held back. */
+export { EMPTY_TEXT };
+
+export function captionHeadline(c: CaptionCard): string {
+  if (c.empty) return EMPTY_TEXT[c.empty];
+  if (c.inspected === 0) return EMPTY_TEXT.no_posts;
+  const held = c.blocked + c.failed;
+  if (c.generated === 0 && c.missing === 0 && held === 0) return EMPTY_TEXT.all_captioned;
+  const parts = [`Checked ${many(c.inspected, "post")}`];
+  if (c.generated) parts.push(`wrote ${many(c.generated, "caption")}`);
+  if (c.preserved) parts.push(`kept ${c.preserved} that already had one`);
+  if (c.blocked) parts.push(`${c.blocked} blocked by access`);
+  if (c.failed) parts.push(`${c.failed} failed`);
+  return `${parts.join(", ")}.`;
+}
+
+/** The six numbers, always in this order and always shown, so a zero is read as a zero and not as "not checked". */
+export function captionRows(c: CaptionCounts): CountRow[] {
+  return [
+    { key: "inspected", label: "Inspected", value: c.inspected, tone: "idle" },
+    { key: "missing", label: "Missing a caption", value: c.missing, tone: c.missing ? "warn" : "idle" },
+    { key: "generated", label: "Generated", value: c.generated, tone: c.generated ? "ok" : "idle" },
+    { key: "preserved", label: "Kept as they were", value: c.preserved, tone: "idle" },
+    { key: "blocked", label: "Blocked", value: c.blocked, tone: c.blocked ? "warn" : "idle" },
+    { key: "failed", label: "Failed", value: c.failed, tone: c.failed ? "bad" : "idle" },
+  ];
+}
+
+export type CardAction = { id: "view" | "calendar" | "undo"; label: string; href?: string };
+export function captionActions(c: CaptionCard): CardAction[] {
+  const out: CardAction[] = [];
+  if (c.generated > 0 && c.operationId) out.push({ id: "view", label: "View captions" });
+  out.push({ id: "calendar", label: "Open Calendar", href: "/calendar" });
+  if (c.canUndo && c.generated > 0 && c.operationId) out.push({ id: "undo", label: "Undo" });
+  return out;
+}
+
+export type AccountChip = { key: string; action: AccountAction; label: string; text: string; href: string | null; accountId: string; platform: string };
+const ACTION_OF: Record<AccountState, AccountAction | null> = { ready: null, not_connected: "connect", needs_reconnect: "reconnect", not_selected: "grant_access", missing_permission: "grant_access" };
+const ACTION_LABEL: Record<AccountAction, string> = { grant_access: "Grant Access", select_account: "Select Account", reconnect: "Reconnect", connect: "Connect account" };
+
+/** One chip for an account the agent can't use as it is. null when it is ready. Never says "disconnected" unless the account is. */
+export function accountChip(a: ResolvedAccount, platformLabel: (p: string) => string): AccountChip | null {
+  const action = a.action ?? ACTION_OF[a.state];
+  if (!action || a.state === "ready") return null;
+  const who = `${handleText(a.handle)} on ${platformLabel(a.platform)}`;
+  const text =
+    a.state === "not_connected" ? `${who} isn't connected to Outlly.`
+    : a.state === "needs_reconnect" ? `${who} needs to be connected again before the agent can use it.`
+    : a.state === "missing_permission" ? `${who} is connected, but the agent is missing ${a.missing?.length ? a.missing.map((m) => m.replace(/_/g, " ")).join(", ") : "a permission"} on it.`
+    : action === "select_account" ? `${who} is connected, but it isn't selected for this chat.`
+    : `${who} is connected, but the agent isn't allowed to use it yet.`;
+  const href = action === "reconnect" ? reconnectHref(a.platform) : action === "connect" ? "/accounts" : null;
+  return { key: `${a.id}:${action}`, action, label: ACTION_LABEL[action], text, href, accountId: a.id, platform: a.platform };
+}
+
+export type ResolutionView = { notes: string[]; chips: AccountChip[]; choices: { id: string; label: string; say: string }[] };
+
+/** What the card says about the accounts: a typo match, a choice between accounts, and one chip per account needing a step. */
+export function resolutionView(r: Resolution | null | undefined, platformLabel: (p: string) => string): ResolutionView {
+  if (!r) return { notes: [], chips: [], choices: [] };
+  const notes: string[] = [];
+  for (const a of r.accounts) if (a.matchedFrom) notes.push(`Showing ${handleText(a.handle)} (closest match to '${a.matchedFrom}').`);
+  const choices = r.status === "ambiguous" ? (r.candidates ?? []).map((a) => ({ id: a.id, label: `${handleText(a.handle)} on ${platformLabel(a.platform)}`, say: `On ${handleText(a.handle)}` })) : [];
+  if (r.status === "ambiguous" && choices.length) notes.push("More than one account matches. Which one did you mean?");
+  if (r.status === "unresolved") {
+    const near = (r.candidates ?? []).map((a) => handleText(a.handle));
+    notes.push(near.length ? `I couldn't find that account. Closest: ${near.join(", ")}.` : EMPTY_TEXT.account_unresolved);
+  }
+  const seen = new Set<string>();
+  const chips: AccountChip[] = [];
+  for (const a of [...r.accounts, ...(r.restricted ?? [])]) {
+    const c = accountChip(a, platformLabel);
+    if (c && !seen.has(c.key)) (seen.add(c.key), chips.push(c));
+  }
+  return { notes, chips, choices };
+}
+
+const STATE_WORD: Record<AccountState, string> = { ready: "Ready", not_connected: "Not connected", needs_reconnect: "Needs reconnect", not_selected: "Not allowed for the agent", missing_permission: "Missing permission" };
+export const accountStateWord = (s: AccountState): string => STATE_WORD[s] ?? s;
+
+/** The collapsible diagnostics, as label/value pairs. Ids and counts only: never a caption. */
+/** R1595: a range end as the creator reads it. The panel passes the viewer's own zone; without one it is labelled UTC, never a bare ISO string. */
+export const utcWhen = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${d.toLocaleString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} UTC`;
+};
+
+export function diagnosticsRows(d: DiagnosticsCard, platformLabel: (p: string) => string, when: (iso: string) => string = utcWhen): PlanRow[] {
+  const rows: PlanRow[] = [{ key: "objective", label: "Objective", value: d.objective ? d.objective.replace(/_/g, " ") : "None yet" }];
+  if (d.route) rows.push({ key: "route", label: "Understood as", value: `${d.route.kind} by ${d.route.source} (${Math.round(d.route.confidence * 100)}%)` });
+  rows.push({ key: "accounts", label: "Accounts", value: d.accounts.length ? d.accounts.map((a) => `${handleText(a.handle)} (${platformLabel(a.platform)}): ${accountStateWord(a.state)}`).join("; ") : "None" });
+  const f = d.filters;
+  const filters = [
+    f.platforms?.length ? `platforms ${f.platforms.map(platformLabel).join(", ")}` : null,
+    f.contentType ? `type ${f.contentType}` : null,
+    f.statuses?.length ? `status ${f.statuses.join(", ")}` : null,
+    f.range && (f.range.from || f.range.to) ? `from ${f.range.from ? when(f.range.from) : "now"} to ${f.range.to ? when(f.range.to) : "any time"}` : "all upcoming",
+  ].filter(Boolean);
+  rows.push({ key: "filters", label: "Filters", value: filters.join("; ") });
+  const counts = Object.entries(d.counts).filter(([, v]) => Number.isFinite(v));
+  if (counts.length) rows.push({ key: "counts", label: "Counts", value: counts.map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", ") });
+  rows.push({ key: "correlation", label: "Correlation id", value: d.correlationId ?? "None" });
+  return rows;
 }

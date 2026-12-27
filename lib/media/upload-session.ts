@@ -25,7 +25,10 @@ export function legacyPartSize(listed: { n: number; size: number }[] | null | un
 }
 
 export type ReportedPart = { n: number; etag: string; size: number };
-type SessionLike = { id: string; fileSize: number; chunkSize: number; totalParts: number };
+type SessionLike = { id: string; fileSize: number; fileSizeBytes?: bigint | null; chunkSize: number; totalParts: number };
+
+/** R1596: the exact file size. fileSize is an Int clamped at 2 GiB; sessions made before R1596 only have it. */
+export const sessionBytes = (s: Pick<SessionLike, "fileSize" | "fileSizeBytes">) => (s.fileSizeBytes != null ? Number(s.fileSizeBytes) : s.fileSize);
 
 /** S3 and R2 answer with a quoted hex MD5 or a similar opaque token. Anything else is not from the bucket. */
 const ETAG = /^"?[A-Za-z0-9._:-]{1,128}"?$/;
@@ -36,7 +39,7 @@ export function validParts(s: SessionLike, parts: ReportedPart[]): ReportedPart[
   const out: ReportedPart[] = [];
   for (const p of parts) {
     if (p.n < 1 || p.n > s.totalParts || seen.has(p.n)) continue;
-    if (p.size !== partBytes(s.fileSize, s.chunkSize, p.n) || !ETAG.test(p.etag)) continue;
+    if (p.size !== partBytes(sessionBytes(s), s.chunkSize, p.n) || !ETAG.test(p.etag)) continue;
     seen.add(p.n);
     out.push(p);
   }
@@ -58,6 +61,8 @@ export async function recordParts(s: SessionLike, parts: ReportedPart[]): Promis
         if (e?.code !== "P2002") throw e;
       });
   }
+  // R1596: when the first part was heard of, for upload diagnostics (parts arrive in batches, so this is an upper bound).
+  if (ok.length) await db.uploadSession.updateMany({ where: { id: s.id, firstPartAt: null }, data: { firstPartAt: new Date() } });
   const done = await db.uploadPart.count({ where: { sessionId: s.id } });
   await db.uploadSession.update({ where: { id: s.id }, data: { completedParts: done } });
   return done;

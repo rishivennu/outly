@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 /**
  * Streaming upload: raw body (not multipart) so a 500 MB file never sits in memory. The pipeline is
  * lib/media/upload-server.ts. R1445: a body sent as application/pdf is a LinkedIn document (storeDocument).
+ * R1596: only used when the storage driver has no direct upload. R2/S3 spool the body to a temp file (no whole-body
+ * Buffer); MAX_UPLOAD_MB still caps it, since it is one stream with no resume through a small server.
  */
 export const POST = route(
   async (req, { user }) => {

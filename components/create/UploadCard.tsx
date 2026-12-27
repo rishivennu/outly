@@ -322,6 +322,9 @@ export function UploadCard({ limits, limitsFailed, onFiles, error, batchMax: bat
   );
 }
 
+/** R1596: the real limit of a browser upload, said once, the same on every surface. */
+export const KEEP_OPEN = "Keep this screen open. If it closes, pick the file again and it continues.";
+
 const pct = (p: number) => Math.round(Math.max(0, Math.min(1, p)) * 100);
 const eta = (s?: number | null) => (s == null || !isFinite(s) || s <= 0 ? null : s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${Math.round(s / 60)} min left`);
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
@@ -369,9 +372,6 @@ export function uploadDetail(upload: UploadState): string | null {
   if (i.partsTotal > 1) bits.push(`${i.partsDone} of ${i.partsTotal} parts`);
   return bits.join(" · ");
 }
-
-/** iPhone and iPad suspend a page in the background (an iPad says it is a Mac, but has touch). */
-const isIos = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
 /** The stage the card is in, read off the one upload state so no two readouts can disagree. */
 export type UploadStage = "idle" | "preparing" | "uploading" | "reconnecting" | "paused" | "finalizing" | "processing" | "done" | "failed" | "offline";
@@ -497,9 +497,6 @@ export function UploadFileCard({ name, size, poster, src, duration, width, heigh
   const picker = useRef<HTMLInputElement>(null);
   const st = fileStatus(upload, online);
   const fig = uploadFigures(upload, online);
-  // Read after mount: the server render can't know the device.
-  const [ios, setIos] = useState(false);
-  useEffect(() => setIos(isIos()), []);
   const [pickError, setPickError] = useState<string | null>(null);
   const errId = useId();
   const dims = videoShape(width, height);
@@ -606,7 +603,7 @@ export function UploadFileCard({ name, size, poster, src, duration, width, heigh
               )}
               {busy && !(bigNote && stitching) && (
                 <p className="mt-2 text-xs leading-snug text-muted-foreground">
-                  {ios ? "Keep Outlly open. Uploads pause in the background and pick up when you come back." : "Keep this tab open while it uploads. A dropped connection picks up where it left off."}
+                  {KEEP_OPEN}
                 </p>
               )}
             </div>
@@ -708,7 +705,7 @@ export function UploadTips({ limits, limitsFailed, className }: { limits: Upload
     { k: "Formats", v: facts.formats },
     { k: "File size", v: facts.size ?? (limitsFailed ? "Checked when the upload starts" : "Checking your limits") },
     { k: "Shape", v: "Vertical 9:16 fits Reels, Shorts and TikTok without bars. Square and 16:9 suit feeds and YouTube." },
-    { k: "Connection", v: "Keep this tab open while it uploads. A dropped connection picks up where it left off, and a reload resumes from the parts already in." },
+    { k: "Connection", v: KEEP_OPEN },
     { k: "Music", v: "Want trending music? Add it in Instagram, YouTube or your editor, export the video, then upload it here. Outlly posts the sound that's in your video to every platform." },
     { k: "Saving", v: "Your work saves as you go: to this browser straight away, and to Outlly once the video is in." },
   ];

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/admin/guard";
 import { canChangeAgent } from "@/lib/admin/perms";
 import { agentAdminConfig, agentAdminOverview } from "@/lib/agent/admin";
@@ -60,6 +61,10 @@ export default async function AgentAdmin(props: { searchParams: Promise<{ window
       </p>
 
       <AgentControls initial={cfg} canChange={canChangeAgent(admin.role)} />
+
+      <p className="mb-4 text-[13px]">
+        <Link href="/admin/agent/diagnostics" className="inline-flex min-h-11 items-center font-medium underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Diagnostics: each message by correlation id</Link>
+      </p>
 
       <MetricGrid className="mb-4">
         <AdminKpi i={0} label="Runs started" value={num(o.runs.total)} sub={`${num(o.runs.active)} active now · ${num(failedRuns)} failed`} hint="Agent runs created in the window. Active counts every run still planning, queued, running or waiting on the creator, whenever it started." />
