@@ -163,6 +163,11 @@ export class YouTubePublisher implements SocialPublisher {
         method: "PUT",
         headers: { "content-length": String(end - at), "content-range": end > at ? `bytes ${at}-${end - 1}/${size}` : `bytes */${size}` },
         ...(end > at ? await src.body(at, end) : { signal: AbortSignal.timeout(20_000) }),
+        // R1592: YouTube answers every piece but the last with 308 "Resume Incomplete", and Node's fetch reads a 308 as
+        // a redirect: with R1506's redirect "error" each piece after the first threw "fetch failed", so one 8 MiB piece
+        // went up per attempt and a video over about 40 MB ran out of retries (12-26, 12-27). "manual" hands the 308
+        // back as it is. Its copy of the body holds one piece at most (measured on Node 22: a 199 MB file at 79 MB RSS).
+        redirect: "manual",
       } as RequestInit);
       if (put.status === 200 || put.status === 201) return ((await put.json()) as { id: string }).id;
       if (put.status !== 308) throw await httpFailure(put, what);

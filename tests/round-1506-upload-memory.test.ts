@@ -84,6 +84,8 @@ function youtubeSession(size: number, opts: { have?: Buffer; keep?: (at: number,
       have = upto;
     } else expect(range).toBe(`bytes */${size}`);
     if (have === size) return new Response(JSON.stringify({ id: "v9" }), { status: 201, headers: { "content-type": "application/json" } });
+    // R1592: what Node's fetch does with a 308 under redirect "error" (YouTube's "Resume Incomplete" is a 308).
+    if (init.redirect === "error") throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
     return new Response("", { status: 308, headers: have ? { range: `bytes=0-${have - 1}` } : {} });
   }) as typeof fetch;
   return { got, puts, posts: () => posts };
