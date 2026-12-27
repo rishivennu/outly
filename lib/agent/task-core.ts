@@ -465,7 +465,7 @@ export function decide(turn: Turn, ctx: TaskCtx, raw: string): Decision {
 /** Did the selection or the change itself move? A task that was approved or previewed needs a fresh preview then. */
 export function materiallyChanged(a: Entities, b: Entities): boolean {
   const key = (e: Entities) =>
-    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min], e.frequency, e.onlyConflicts, e.keepTime, e.language ?? null]);
+    JSON.stringify([e.action, e.statuses, e.range?.from, e.range?.to, e.allDates, e.platforms, e.accountNames, e.batch, e.query, e.limit, e.missingCaption, e.format, e.excludeOperationId, e.fromOperationId, e.text, e.find, e.tags, e.title, e.toDay && [e.toDay.y, e.toDay.m, e.toDay.d], e.toTime && [e.toTime.h, e.toTime.min], e.frequency, e.onlyConflicts, e.keepTime, e.language ?? null, !!e.rewrite, e.note ?? null]);
   return key(a) !== key(b);
 }
 

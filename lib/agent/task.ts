@@ -202,7 +202,7 @@ const watchOf = (x: { watch?: string[] }) => (x.watch?.length ? { watch: x.watch
 /** Takes a task as far as it can go without the creator: a question, a list, or a preview waiting for a yes. */
 async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" | "operationId">, e0: Entities, budgetMs = 6_000, v2?: { v: V2; resolution: Resolution; note: string }): Promise<Step> {
   // Writing captions is always about posts that have none, scheduled or still a draft unless the creator said which.
-  const e: Entities = e0.action === "generate_captions" ? { ...e0, missingCaption: true, statuses: e0.statuses ?? ["scheduled", "draft"] } : e0;
+  const e: Entities = e0.action === "generate_captions" ? { ...e0, missingCaption: !e0.rewrite, statuses: e0.statuses ?? ["scheduled", "draft"] } : e0;
   const ask = missingOf(e);
   if (ask) return { status: "awaiting_clarification", text: ask.question, data: { question: ask.question, replies: ask.chips, operationId: null, result: null, clarified: true } };
   const ctx = { taskId: task.id, conversationId: task.conversationId };

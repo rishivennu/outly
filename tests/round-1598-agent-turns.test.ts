@@ -151,7 +151,7 @@ describe("R1598 live check 10:34 UTC", () => {
     const S = await seedR1598(db, encrypt);
     const [r] = await chat(S, ["show my scheduled posts with part 1, part 2 in the title"]);
     expect(r!.text).not.toMatch(/found none/);
-    expect(r!.text).toMatch(/^2 posts match \(scheduled posts · matching "Part 1, 2"\), but they are on @cafetube \(YouTube\), which the agent isn't allowed to use yet/);
+    expect(r!.text).toMatch(/^2 posts match \(scheduled posts · matching "Part 1, 2 in the title"\), but they are on @cafetube \(YouTube\), which the agent isn't allowed to use yet/);
     expect(r!.text).not.toMatch(/more posts are on accounts/);
   }, 60_000);
 

@@ -48,20 +48,22 @@ export type PostQuery = {
   order?: "asc" | "desc";
   /** R1598: posts of a series by their part ("Part 2" = title "Part 02", caption "Part 2 of 10"); "any" = every part. */
   parts?: number[] | "any" | null;
+  partsInTitle?: boolean;
   /** R1598: accountIds is the chat's pick (not accounts the creator named), so posts outside it are counted and said. */
   picked?: boolean;
 };
 
 /** R1598: the parts a search names, as intent-core partsQuery writes them ("Part", "Part 2", "Part 1, 2"). */
 export function partsOf(query: string | null | undefined): number[] | "any" | null {
-  const m = /^\s*parts?(?:\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*))?\s*$/i.exec(query ?? "");
+  const m = /^\s*parts?(?:\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*))?(?:\s+in the title)?\s*$/i.exec(query ?? "");
   if (!m) return null;
   return m[1] ? [...new Set(m[1].match(/\d{1,3}/g)!.map(Number))] : "any";
 }
 
 /** True when the post's title, hook or a destination's words name one of the parts. */
-export function hasPart(p: Pick<FoundPost, "title" | "hook" | "targets">, parts: number[] | "any"): boolean {
-  const texts = [p.title, p.hook, ...p.targets.flatMap((t) => [t.title, t.caption, t.description])];
+/** `titleOnly` (R1598, "part 1 in the title"): a caption that mentions another part ("Part 1 was yesterday") never counts. */
+export function hasPart(p: Pick<FoundPost, "title" | "hook" | "targets">, parts: number[] | "any", titleOnly = false): boolean {
+  const texts = titleOnly ? [p.title, ...p.targets.map((t) => t.title)] : [p.title, p.hook, ...p.targets.flatMap((t) => [t.title, t.caption, t.description])];
   const re = parts === "any" ? /\bpart\s*0*\d{1,3}\b/i : new RegExp(`\\bpart\\s*0*(?:${parts.join("|")})\\b`, "i");
   return texts.some((t) => !!t && re.test(t));
 }
@@ -185,7 +187,7 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
     const page = await db.post.findMany({ where, select: POST, orderBy: q.order === "desc" ? NEWEST_FIRST : SOONEST_FIRST, skip, take: PAGE });
     const edited = q.missingCaption ? await editedTexts(who.ownerId, page.map((p) => p.id)) : null;
     for (const p of page) {
-      if (q.parts && !hasPart(p, q.parts)) continue;
+      if (q.parts && !hasPart(p, q.parts, q.partsInTitle)) continue;
       if (edited && p.targets.length) {
         // Judged on the destinations the agent may write; a post the agent can't reach at all is judged as a whole, so it is still counted below.
         const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
@@ -225,7 +227,7 @@ export async function countPosts(who: Who, q: PostQuery): Promise<number> {
     const page = await db.post.findMany({ where, select: POST, orderBy: SOONEST_FIRST, skip, take: PAGE });
     const edited = await editedTexts(who.ownerId, page.map((p) => p.id));
     for (const p of page) {
-      if (!p.targets.length || (q.parts && !hasPart(p, q.parts))) continue;
+      if (!p.targets.length || (q.parts && !hasPart(p, q.parts, q.partsInTitle))) continue;
       const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
       if (captionMissing(p, mine.length ? mine : p.targets, edited)) n++;
     }
@@ -299,6 +301,7 @@ export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery
     format: e.format,
     query: partsOf(e.query) ? null : e.query,
     parts: partsOf(e.query),
+    partsInTitle: / in the title$/i.test(e.query ?? ""),
     missingCaption: e.missingCaption,
     limit: e.limit,
   };

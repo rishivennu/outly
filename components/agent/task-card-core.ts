@@ -473,7 +473,12 @@ export type TaskCards = { scheduled?: ScheduledCard | null; captions?: CaptionCa
 
 export const editHref = (postId: string): string => `/create?post=${encodeURIComponent(postId)}`;
 export const reconnectHref = (platform: string, returnTo = "/agent"): string => `/api/accounts/${encodeURIComponent(platform)}/connect?returnTo=${encodeURIComponent(returnTo)}`;
-export const handleText = (h: string | null | undefined): string => (h ? (h.startsWith("@") ? h : `@${h}`) : "No account linked");
+/** A handle reads "@name"; a display name (it has spaces, or a Facebook Page or LinkedIn name) reads as it is. */
+export const handleText = (h: string | null | undefined, platform?: string | null): string => {
+  if (!h) return "No account linked";
+  const bare = h.replace(/^@+/, "");
+  return /\s/.test(bare) || platform === "facebook" || platform === "linkedin" ? bare : `@${bare}`;
+};
 
 /** Words, not colour, carry the state; tone only backs them up. */
 const CAPTION_BADGE: Record<CaptionState, { label: string; tone: Tone }> = {
@@ -520,7 +525,7 @@ export function scheduledRow(r: TargetRow, platformLabel: (p: string) => string)
     at: r.scheduledAt,
     platform: r.platform,
     platformLabel: platformLabel(r.platform),
-    account: handleText(r.handle),
+    account: handleText(r.handle, r.platform),
     caption: captionBadge(r.caption),
     editHref: editHref(r.postId),
     editLabel: `Edit ${title} on ${platformLabel(r.platform)}`,
@@ -549,7 +554,7 @@ export function restrictedLines(card: Pick<ScheduledCard, "restricted" | "unlink
   const out = card.restricted
     .filter((r) => r.count > 0)
     .map((r) => {
-      const on = `${handleText(r.handle)}${r.platform ? ` (${platformName(r.platform)})` : ""}`;
+      const on = `${handleText(r.handle, r.platform)}${r.platform ? ` (${platformName(r.platform)})` : ""}`;
       return `${many(r.count, "more scheduled post")} ${r.count === 1 ? "is" : "are"} on ${on}, ${r.reason === "not_selected" ? "which isn't selected for this chat." : "which the agent isn't allowed to use yet."}`;
     });
   if (card.unlinked > 0) out.push(`${many(card.unlinked, "scheduled post")} ${card.unlinked === 1 ? "has" : "have"} no linked account, so ${card.unlinked === 1 ? "it isn't" : "they aren't"} listed.`);
@@ -601,7 +606,7 @@ const ACTION_LABEL: Record<AccountAction, string> = { grant_access: "Grant Acces
 export function accountChip(a: ResolvedAccount, platformLabel: (p: string) => string): AccountChip | null {
   const action = a.action ?? ACTION_OF[a.state];
   if (!action || a.state === "ready") return null;
-  const who = `${handleText(a.handle)} on ${platformLabel(a.platform)}`;
+  const who = `${handleText(a.handle, a.platform)} on ${platformLabel(a.platform)}`;
   const text =
     a.state === "not_connected" ? `${who} isn't connected to Outlly.`
     : a.state === "needs_reconnect" ? `${who} needs to be connected again before the agent can use it.`
@@ -618,11 +623,11 @@ export type ResolutionView = { notes: string[]; chips: AccountChip[]; choices: {
 export function resolutionView(r: Resolution | null | undefined, platformLabel: (p: string) => string): ResolutionView {
   if (!r) return { notes: [], chips: [], choices: [] };
   const notes: string[] = [];
-  for (const a of r.accounts) if (a.matchedFrom) notes.push(`Showing ${handleText(a.handle)} (closest match to '${a.matchedFrom}').`);
-  const choices = r.status === "ambiguous" ? (r.candidates ?? []).map((a) => ({ id: a.id, label: `${handleText(a.handle)} on ${platformLabel(a.platform)}`, say: `On ${handleText(a.handle)}` })) : [];
+  for (const a of r.accounts) if (a.matchedFrom) notes.push(`Showing ${handleText(a.handle, a.platform)} (closest match to '${a.matchedFrom}').`);
+  const choices = r.status === "ambiguous" ? (r.candidates ?? []).map((a) => ({ id: a.id, label: `${handleText(a.handle, a.platform)} on ${platformLabel(a.platform)}`, say: `On ${handleText(a.handle, a.platform)}` })) : [];
   if (r.status === "ambiguous" && choices.length) notes.push("More than one account matches. Which one did you mean?");
   if (r.status === "unresolved") {
-    const near = (r.candidates ?? []).map((a) => handleText(a.handle));
+    const near = (r.candidates ?? []).map((a) => handleText(a.handle, a.platform));
     notes.push(near.length ? `I couldn't find that account. Closest: ${near.join(", ")}.` : EMPTY_TEXT.account_unresolved);
   }
   const seen = new Set<string>();
@@ -647,7 +652,7 @@ export const utcWhen = (iso: string): string => {
 export function diagnosticsRows(d: DiagnosticsCard, platformLabel: (p: string) => string, when: (iso: string) => string = utcWhen): PlanRow[] {
   const rows: PlanRow[] = [{ key: "objective", label: "Objective", value: d.objective ? d.objective.replace(/_/g, " ") : "None yet" }];
   if (d.route) rows.push({ key: "route", label: "Understood as", value: `${d.route.kind} by ${d.route.source} (${Math.round(d.route.confidence * 100)}%)` });
-  rows.push({ key: "accounts", label: "Accounts", value: d.accounts.length ? d.accounts.map((a) => `${handleText(a.handle)} (${platformLabel(a.platform)}): ${accountStateWord(a.state)}`).join("; ") : "None" });
+  rows.push({ key: "accounts", label: "Accounts", value: d.accounts.length ? d.accounts.map((a) => `${handleText(a.handle, a.platform)} (${platformLabel(a.platform)}): ${accountStateWord(a.state)}`).join("; ") : "None" });
   const f = d.filters;
   const filters = [
     f.platforms?.length ? `platforms ${f.platforms.map(platformLabel).join(", ")}` : null,

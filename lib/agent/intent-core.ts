@@ -8,7 +8,7 @@
  */
 import { z } from "zod";
 import { PLATFORMS, type Platform } from "../domain";
-import { parseTime, resolveDay, resolveRange, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
+import { atLocal, civilAt, parseTime, resolveDay, resolveRange, timeLabel, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
 import { parseTags } from "./caption-edit-core";
 import { languageIn, type CaptionLanguage } from "./captions/caption-language-core";
 import { anyDayAsk, keepTimeAsk, normalizeAsk, onlyConflictsAsk, parseFrequency, scheduleQuestion, wantsRedistribute, type Frequency } from "./schedule-core";
@@ -57,6 +57,10 @@ export type Entities = {
   query: string | null;
   limit: number | null;
   missingCaption: boolean;
+  /** R1598: "rewrite the caption": replace the captions there are, not only fill the empty ones. */
+  rewrite: boolean;
+  /** R1598: what the creator says about the video ("the video is actually a skit about …"), for the writer. */
+  note: string | null;
   /** "the remaining posts": leave out what this earlier operation already covered. */
   excludeOperationId: string | null;
   /** "those posts", "the first five of them": the posts of this earlier operation. */
@@ -92,6 +96,8 @@ export const EMPTY: Entities = {
   query: null,
   limit: null,
   missingCaption: false,
+  rewrite: false,
+  note: null,
   excludeOperationId: null,
   fromOperationId: null,
   text: null,
@@ -298,6 +304,18 @@ export function holdBatchNames(raw: string): { text: string; names: string[] } {
 const CAP_VERB = "(?:generate|write|wirte|wrtie|writte|create|add|fill in|draft|re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
 const REWRITE_VERB = "(?:re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
 const PART_WORDS = /\bparts?\s*0*\d{1,3}\b/gi;
+/** R1598: "the video is actually a skit about …": the creator telling the writer what the video is. */
+const VIDEO_NOTE = /((?:the|this|that|my|its|it's) (?:video|reel|clip|short)(?: is| was| shows)\b[^.!?\n]{3,300})/i;
+/** R1598: "in the title", "titled": the parts are looked for in the titles only. */
+const inTitle = (rs: string) => /\b(?:in|on) (?:the |their |its )?titles?\b|\btitled\b/.test(rs);
+/** R1598: "today's 10 PM post": a time inside a one-day range narrows it to the half hour either side of that time. */
+function atTimeOf(sc: Partial<Entities>, rs: string, o: DateOpts): Partial<Entities> {
+  const t = parseTime(rs);
+  const r = sc.range;
+  if (!t || t.ambiguous || !r || Date.parse(r.to) - Date.parse(r.from) > 36 * 3_600_000) return {};
+  const at = atLocal(civilAt(new Date(r.from), o.tz), t, o.tz).getTime();
+  return { range: { from: new Date(at - 30 * 60_000).toISOString(), to: new Date(at + 30 * 60_000).toISOString(), label: `${r.label} at ${timeLabel(t)}` } };
+}
 const LANG_FILLER = /\b(?:write|rewrite|redo|make|switch|change|turn|do|put|them|it|those|these|the|captions?|in|into|to|please|only|just|same|language|as|video|mixed|mix|and|with|plus|english|telugu|hindi|tamil)\b|[+&.,!?]/g;
 const LONE_PART = /^(?:(?:only|just) )?(?:the )?(?:posts? |one )?(?:titled |called |named )?(?:(?:all |every )(?:the )?parts|parts? ?\d{1,3}(?: ?(?:,|and|&|or) ?(?:parts? ?)?\d{1,3})*)(?: only| ones?| posts?)?$/;
 
@@ -314,8 +332,8 @@ export function partsIn(text: string): number[] {
 }
 
 /** The search words for series parts (lib/agent/posts.ts partsOf reads them back): "Part 2", "Part 1, 2", "Part". */
-export const partsQuery = (parts: number[] | "any"): string => (parts === "any" || !parts.length ? "Part" : `Part ${parts.join(", ")}`);
-export const isPartsQuery = (q: string | null | undefined): boolean => !!q && /^Part(?: \d{1,3}(?:, \d{1,3})*)?$/.test(q);
+export const partsQuery = (parts: number[] | "any", title = false): string => `${parts === "any" || !parts.length ? "Part" : `Part ${parts.join(", ")}`}${title ? " in the title" : ""}`;
+export const isPartsQuery = (q: string | null | undefined): boolean => !!q && /^Part(?: \d{1,3}(?:, \d{1,3})*)?(?: in the title)?$/.test(q);
 
 /** Filters named in the message, the same for a request and for a follow-up. `names` are the batch names held by holdBatchNames. */
 function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[]): Partial<Entities> {
@@ -523,11 +541,14 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   const capWrite = new RegExp(`\\b${CAP_VERB}\\b(?: (?:new|the|their|its|all|my|some|good|proper|real))? captions?\\b`).test(rs);
   const parts = partsIn(rs);
   // An edit that names its words, a find/replace, hashtags or a title is that edit, never "write captions".
-  const namedEdit = quoted.length > 0 || /\b(?:replace|swap|hashtags?|titles?)\b/.test(rs) || /#[\p{L}\p{N}_]/u.test(rs);
+  const namedEdit = quoted.length > 0 || /\b(?:replace|swap|hashtags?|titles?)\b/.test(inTitle(rs) ? rs.replace(/\b(?:in|on) (?:the |their |its )?titles?\b|\btitled\b/g, " ") : rs) || /#[\p{L}\p{N}_]/u.test(rs);
   const capRewrite = (/\bcaptions?\b/.test(rs) || parts.length > 0) && new RegExp(`\\b${REWRITE_VERB}\\b (?:them|those|these|it|all|(?:the |their |its )?captions?)\\b`).test(rs);
   if (!namedEdit && ((capWrite && (mentionsPosts || refs.previousPosts || parts.length > 0)) || (capRewrite && (mentionsPosts || parts.length > 0)))) {
-    const sc = scopeOf(rest.replace(PART_WORDS, " "), o);
-    return { kind: "request", action: "generate_captions", entities: { ...sc, ...(parts.length ? { query: partsQuery(parts) } : {}), ...langOf(rs), missingCaption: true }, refs };
+    const sc = scopeOf(rest.replace(PART_WORDS, " ").replace(VIDEO_NOTE, " "), o);
+    // R1598: "rewrite/redo/fix the caption" replaces the captions there are; "write captions" and "no captions" fill the empty ones.
+    const rewrite = !sc.missingCaption && new RegExp(`\\b${REWRITE_VERB}\\b`).test(rs) && !/\b(?:generate|write|wirte|wrtie|writte|create|add|fill in|draft)\b/.test(rs.replace(new RegExp(`\\b${REWRITE_VERB}\\b`, "g"), " "));
+    const note = VIDEO_NOTE.exec(raw)?.[1]?.trim() ?? null;
+    return { kind: "request", action: "generate_captions", entities: { ...sc, ...atTimeOf(sc, rs, o), ...(parts.length ? { query: partsQuery(parts, inTitle(rs)) } : {}), ...langOf(rs), ...(rewrite ? { rewrite: true } : { missingCaption: true }), ...(note ? { note: note.slice(0, 300) } : {}) }, refs };
   }
   if (/\b(?:generate|write|create|add|fill in|draft)\b.*\bcaptions?\b.*\b(?:missing|no caption|without|empty|blank)\b/.test(rs) || /\b(?:generate|write|create|draft)\b (?:new )?captions? for (?:all|every|the|my)\b/.test(rs)) {
     return { kind: "request", action: "generate_captions", entities: { ...scopeOf(rest, o), ...langOf(rs), missingCaption: true }, refs };
@@ -585,7 +606,7 @@ export function parseTurn(text: string, o: DateOpts): Turn {
     // R1598: "with part 1, part 2 in the title": the parts of a series, read as their own filter.
     const ps = partsIn(rs);
     const sc = scopeOf(ps.length ? scopeText.replace(PART_WORDS, " ") : scopeText, o);
-    if (ps.length) return { kind: "request", action: "list", entities: { ...sc, query: partsQuery(ps) }, refs };
+    if (ps.length) return { kind: "request", action: "list", entities: { ...sc, query: partsQuery(ps, inTitle(rs)) }, refs };
     const q = quoted[0] ?? rest.match(/\b(?:about|containing|with the (?:word|text)|mentioning|that (?:say|mention|contain)s?)\s+["“']?([^"”']{2,80}?)["”']?\s*(?:$|[.?!]| in | on | from | this | next | last )/i)?.[1] ?? null;
     return { kind: "request", action: "list", entities: { ...sc, ...(q ? { query: q.trim() } : {}) }, refs };
   }

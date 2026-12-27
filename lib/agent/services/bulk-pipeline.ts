@@ -49,7 +49,7 @@ export function entitiesOfState(state: TaskState): Entities | null {
   };
   switch (op.kind) {
     case "generate_captions":
-      return readEntities({ ...base, action: "generate_captions", missingCaption: op.onlyMissing });
+      return readEntities({ ...base, action: "generate_captions", missingCaption: op.onlyMissing, rewrite: !op.onlyMissing });
     case "generate_hashtags":
       return readEntities({ ...base, action: "generate_hashtags" as Action, tags: null });
     case "edit_captions": {

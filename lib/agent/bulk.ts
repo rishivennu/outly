@@ -26,7 +26,8 @@ import { agentEvent } from "./audit";
 import { agentMayUse } from "./policy-core";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { needsCaption } from "../calendar/where";
-import { captionSources, writeCaptions } from "./captions";
+import { ADAPT_MAX } from "../ai/adapt-core";
+import { captionSources, writeCaptions, type CaptionSource } from "./captions";
 import { editedHere, seriesCaption, seriesTagFrom, seriesTagOf } from "./captions/caption-state-core";
 import type { CaptionLanguage } from "./captions/caption-language-core";
 import { onAccount, outsidePickText, watchingText } from "./outcome/empty-core";
@@ -142,7 +143,7 @@ export function whatOf(e: Entities): string {
   if (e.action === "redistribute") return spreadLabel(e);
   if (e.action === "unschedule") return "Take off the schedule and keep as drafts";
   if (e.action === "retry_failed") return "Send the failed destinations again";
-  if (e.action === "generate_captions") return "Write captions and hashtags";
+  if (e.action === "generate_captions") return e.rewrite ? "Rewrite the captions" : "Write captions and hashtags";
   if ((e.action as string) === "generate_hashtags") return "Add hashtags";
   if (e.action === "repurpose_best") return `Make a draft of your best ${e.format === "video" ? "video" : "post"}${e.platforms?.length ? ` for ${listOf(e.platforms.map((p) => PLATFORM_META[p].name))}` : ""}`;
   return "Change";
@@ -612,6 +613,23 @@ async function unwatched(ownerId: string, posts: FoundPost[]): Promise<string[]>
 const NOTHING_TO_READ = "There is nothing I can read about this post (no transcript, video analysis or description), so I didn't guess. Add a few words about it in the editor, or analyse the video first.";
 
 /**
+ * R1598: a rewrite may start from the caption the creator already wrote (a real one, never a placeholder), and what
+ * the creator just said about the video goes first. Neither is ever a title or a file name.
+ */
+function withNote(found: Map<string, CaptionSource>, posts: FoundPost[], rewrite: boolean, note: string | null): Map<string, CaptionSource> {
+  if (!rewrite && !note) return found;
+  const out = new Map(found);
+  for (const p of posts) {
+    const had = out.get(p.id);
+    const own = rewrite ? p.targets.map((t) => (t.caption || t.description || "").trim()).find((w) => w && !needsCaption({ platform: "instagram", caption: w, description: null, title: null }, { postTitle: p.title, hook: p.hook })) : undefined;
+    const bits = [note ? `What the creator says about this video: ${note}` : "", had?.text ?? "", !had && own ? `The caption it has now, to rewrite: ${own}` : ""].filter(Boolean);
+    if (!bits.length) continue;
+    out.set(p.id, { text: bits.join("\n\n").slice(0, ADAPT_MAX), duration: had?.duration ?? null, longForm: had?.longForm ?? false, seen: had?.seen ?? null, kinds: had?.kinds.length ? had.kinds : ["metadata"] });
+  }
+  return out;
+}
+
+/**
  * Captions (or, R1595, hashtags only) written now so the preview shows the exact words.
  *  captions  each destination whose caption is not real words (caption-state-core: null, empty, a file name, a bare
  *            "Part N of M", the title again, a stub) gets one; a "Part N of M" tag is kept on its own line. Its title
@@ -622,8 +640,9 @@ const NOTHING_TO_READ = "There is nothing I can read about this post (no transcr
  * destination, so the rest of the same post is still written. Words over a platform limit, or using a word the
  * creator asked the agent to avoid, are flagged and never saved.
  */
-async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags", language: CaptionLanguage | null = null): Promise<Built> {
-  const sources = await captionSources(who.ownerId, posts.map((p) => p.id));
+async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags", language: CaptionLanguage | null = null, how: { rewrite?: boolean; note?: string | null } = {}): Promise<Built> {
+  const rewrite = mode === "captions" && !!how.rewrite;
+  const sources = withNote(await captionSources(who.ownerId, posts.map((p) => p.id)), posts, rewrite, mode === "captions" ? (how.note ?? null) : null);
   const edited = mode === "captions" ? await editedTexts(who.ownerId, posts.map((p) => p.id)) : new Map<string, string[]>();
   const byPost = new Map<string, Row[]>();
   const jobs: FoundPost[] = [];
@@ -642,7 +661,8 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
     targetsInScope(who, p, q).filter((t) => {
       if (!EDITABLE_TARGET.has(t.platformStatus)) return false;
       if (mode === "hashtags") return quickFields(t.platform as Platform).hashtags;
-      return needsCaption(t, { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook, userEdited: editedHere(edited.get(p.id), t) });
+      // A rewrite replaces the words there are; otherwise only a destination without real words is written.
+      return rewrite || needsCaption(t, { filename: p.media?.originalFilename ?? null, postTitle: p.title, hook: p.hook, userEdited: editedHere(edited.get(p.id), t) });
     });
   for (const p of posts) {
     const targets = targetsInScope(who, p, q);
@@ -974,7 +994,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     : flagOff
     ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
     : isGenKind(e.action)
-      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags", captionLanguageOf(who, e)).catch(async (err: unknown) => {
+      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags", captionLanguageOf(who, e), { rewrite: e.rewrite, note: e.note }).catch(async (err: unknown) => {
           if (claimed) await dropClaim(claimed);
           throw err;
         })

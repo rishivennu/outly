@@ -48,7 +48,7 @@ describe("R1598 reading the turns", () => {
   test("(d) a list 'with part 1, part 2 in the title' filters by part", () => {
     const t = turn("show my scheduled posts with part 1, part 2 in the title");
     expect(t.action).toBe("list");
-    expect(t.entities.query).toBe("Part 1, 2");
+    expect(t.entities.query).toBe("Part 1, 2 in the title");
     expect(t.entities.statuses).toEqual(["scheduled"]);
   });
   test("partsIn reads lists and leading zeros, and nothing else", () => {
