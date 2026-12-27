@@ -11,7 +11,7 @@ import { z } from "zod";
 import { PLATFORMS, type Platform } from "../../domain";
 import type { DateOpts } from "../dates-core";
 import { matchHandle, normHandle, type AccountRow } from "../accounts/resolver-core";
-import { ACTIONS, CONTROLS, EMPTY, IntentModel, isPartsQuery, parseTurn, platformsIn, turnFromModel, type Action, type Entities, type Turn } from "../intent-core";
+import { ACTIONS, CONTROLS, EMPTY, IntentModel, isPartsQuery, parseTurn, platformsIn, turnFromModel, withoutLinks, type Action, type Entities, type Turn } from "../intent-core";
 import { decide, isPreviewStatus, mergeEntities, missingOf, type Decision, type TaskCtx } from "../task-core";
 import { OBJECTIVES, PLANNER_OBJECTIVES, type AccountRef, type Objective, type RouteOut, type StatePatch, type TaskState } from "../contract";
 import { editDistance } from "../accounts/resolver-core";
@@ -117,7 +117,7 @@ const EVERYDAY = new Set([
  */
 export function namedIn(text: string, rows: readonly AccountRow[], fuzzy = true): Named {
   const out: Named = { handles: [], platforms: [], residual: [] };
-  const tokens = text.trim().replace(/[!?,;:]+/g, " ").replace(/\.(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
+  const tokens = withoutLinks(text).trim().replace(/[!?,;:]+/g, " ").replace(/\.(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
   for (const [ti, tok] of tokens.entries()) {
     // "posts for brightpixl_studio": right after an account preposition a typo is still an account's name.
     const near = fuzzy || /^(?:for|on|from|of)$/i.test(tokens[ti - 1] ?? "");
@@ -283,10 +283,10 @@ const ACTION_OF: Partial<Record<Objective, Action>> = {
 export function typedAccount(name: string, text: string): boolean {
   const k = normHandle(name);
   if (k.length < 2) return false;
-  const words = text.toLowerCase().split(/[^\p{L}\p{N}._@]+/u).map((w) => w.replace(/^@+/, "").replace(/[.]+$/, ""));
+  const words = withoutLinks(text).toLowerCase().split(/[^\p{L}\p{N}._@]+/u).map((w) => w.replace(/^@+/, "").replace(/[.]+$/, ""));
   if (words.includes(k)) return true;
   // "Ann Q Example" typed with its spaces is still that name.
-  return k.length >= 6 && normHandle(text).replace(/[^\p{L}\p{N}._]/gu, "").includes(k);
+  return k.length >= 6 && normHandle(withoutLinks(text)).replace(/[^\p{L}\p{N}._]/gu, "").includes(k);
 }
 
 export function turnFromRouter(m: RouterModelOut, o: DateOpts, text?: string): { turn: Turn; objective: Objective | null } {
@@ -356,7 +356,8 @@ const heldOn = (state: TaskState | null) => !!state?.resolved && (state.resolved
 
 function refinePlan(patch: Partial<Entities>, ctx: TaskCtx, state: TaskState | null, rows: readonly AccountRow[], source: RouteOut["source"]): RoutePlan | null {
   const open = ctx.open && (ctx.open.status === "awaiting_clarification" || isPreviewStatus(ctx.open.status)) ? ctx.open : null;
-  const base = open?.entities ?? stateEntities(state) ?? ctx.lastList;
+  // R1598: the answer to a held account question lays over the ask that was held, not the older preview behind it.
+  const base = (heldOn(state) ? stateEntities(state) : null) ?? open?.entities ?? stateEntities(state) ?? ctx.lastList;
   if (!base?.action) return null;
   const p: Partial<Entities> = { ...patch };
   if (p.platforms?.length && p.accountNames === undefined) p.accountNames = keepAccounts(base, p.platforms, rows);
@@ -382,6 +383,13 @@ export function routeRules(i: RulesInput): RulesOut {
     const decision = decide(turn, i.ctx, i.text);
     return { plan: decision.do === "pass" ? null : { decision, objective: i.ctx.open ? objectiveOf(i.ctx.open.entities) : null, route: routeOf("question", null, {}, "rules") }, askModel: false, turn };
   }
+  // R1598: "both", "all of them" answering "which account did you mean?": every account it offered.
+  const offered = heldOn(i.state) ? (i.state!.resolved!.candidates ?? []).map((a) => a.handle.replace(/^@+/, "")).filter(Boolean) : [];
+  if (offered.length > 1 && /^(?:both|all|all of them|both of them|both accounts|all (?:of )?(?:the|those|these) accounts|either|each|every one|everyone)[.!]?$/i.test(text.trim())) {
+    const patch: Partial<Entities> = { accountNames: offered };
+    const plan = refinePlan(patch, i.ctx, i.state, i.rows, "rules");
+    if (plan) return { plan, askModel: false, turn: { kind: "patch", patch, refs: {}, negated: false } };
+  }
   const lone = loneRefine(text, i.rows);
   if (lone) {
     const patch: Partial<Entities> = { ...(lone.platforms.length ? { platforms: lone.platforms } : {}), ...(lone.handles.length ? { accountNames: lone.handles } : {}) };
@@ -405,7 +413,9 @@ export function routeRules(i: RulesInput): RulesOut {
     return { plan: decision.do === "pass" ? null : { decision, objective, route: routeOf("new", objective, statePatchOf(e), "rules") }, askModel: false, turn: t };
   }
   if (turn.kind === "patch") {
-    const named = namedIn(text, i.rows, false).handles.map((h) => h.text);
+    // R1598: what the creator says about the video is never read for account names, and the model never re-reads it.
+    const aboutVideo = turn.patch.note !== undefined;
+    const named = aboutVideo ? [] : namedIn(text, i.rows, false).handles.map((h) => h.text);
     const patch: Partial<Entities> = named.length && !turn.patch.accountNames?.length ? { ...turn.patch, accountNames: named } : turn.patch;
     const open = i.ctx.open && (i.ctx.open.status === "awaiting_clarification" || isPreviewStatus(i.ctx.open.status));
     // A scope-only follow-up with no open task narrows the chat's last objective, whatever it was.
@@ -422,7 +432,7 @@ export function routeRules(i: RulesInput): RulesOut {
     }
     const decision = decide({ ...turn, patch }, i.ctx, i.text);
     const e = decision.do === "start" || decision.do === "update" ? decision.entities : null;
-    return { plan: decision.do === "pass" ? null : { decision, objective: e ? objectiveOf(e) : null, route: routeOf("refine", e ? objectiveOf(e) : null, statePatchOf(e), "rules") }, askModel: true, turn };
+    return { plan: decision.do === "pass" ? null : { decision, objective: e ? objectiveOf(e) : null, route: routeOf("refine", e ? objectiveOf(e) : null, statePatchOf(e), "rules") }, askModel: !(aboutVideo && decision.do !== "pass"), turn };
   }
   return { plan: null, askModel: true, turn };
 }

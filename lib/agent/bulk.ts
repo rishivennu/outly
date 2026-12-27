@@ -33,7 +33,7 @@ import type { CaptionLanguage } from "./captions/caption-language-core";
 import { onAccount, outsidePickText, watchingText } from "./outcome/empty-core";
 import { editedTexts } from "./services/scheduled";
 import { addDays, atLocal, civilAt, civilKey, dayStart, timeAt, timeLabel } from "./dates-core";
-import type { Entities } from "./intent-core";
+import { avoidOf, type Entities } from "./intent-core";
 import { rankPosts, scoreWords } from "./performance";
 import { BLOCKING, codeOf, isBlocking, OUTCOME_LABEL, outcomeOf, OUTCOME_TITLE, recoveryOf, type OutcomeCode, type Reason } from "./outcome-core";
 import { accountNames, blockedTargets, findPosts, queryOf, resolveAccounts, targetsInScope, titleOf, type FoundPost, type FoundTarget, type Who } from "./posts";
@@ -156,6 +156,9 @@ const UNCHANGED: Record<string, string[]> = {
   unschedule: ["Captions and hashtags", "Destinations", "Media"],
   retry_failed: ["Captions and hashtags", "Destinations that already went out"],
   generate_captions: ["Captions, titles and hashtags that are already written", "Scheduled times", "Destinations", "Media"],
+  // R1598: a rewrite replaces the captions; titles and hashtags are filled only where empty, unless the creator said what the video is.
+  rewrite_captions: ["Titles and hashtags that are already written", "Scheduled times", "Destinations", "Media"],
+  rewrite_all: ["Scheduled times", "Destinations", "Media"],
   generate_hashtags: ["Captions and titles", "Hashtags already there (new ones are added after them)", "Scheduled times", "Destinations", "Media"],
   repurpose_best: ["The original post and its numbers", "Nothing is published or scheduled"],
 };
@@ -613,18 +616,24 @@ async function unwatched(ownerId: string, posts: FoundPost[]): Promise<string[]>
 const NOTHING_TO_READ = "There is nothing I can read about this post (no transcript, video analysis or description), so I didn't guess. Add a few words about it in the editor, or analyse the video first.";
 
 /**
- * R1598: a rewrite may start from the caption the creator already wrote (a real one, never a placeholder), and what
- * the creator just said about the video goes first. Neither is ever a title or a file name.
+ * R1598: what the creator just said about the video comes first. On a rewrite with such a note, it is the source: the
+ * old caption, the post's description, its analysis and its title are what the creator is correcting, so none of them
+ * is sent; only the words said in the video are kept. A rewrite without a note starts from the caption the creator
+ * wrote (a real one, never a placeholder), marked as the old one. Never a title or a file name.
  */
 function withNote(found: Map<string, CaptionSource>, posts: FoundPost[], rewrite: boolean, note: string | null): Map<string, CaptionSource> {
   if (!rewrite && !note) return found;
+  const avoid = avoidOf(note);
   const out = new Map(found);
   for (const p of posts) {
     const had = out.get(p.id);
-    const own = rewrite ? p.targets.map((t) => (t.caption || t.description || "").trim()).find((w) => w && !needsCaption({ platform: "instagram", caption: w, description: null, title: null }, { postTitle: p.title, hook: p.hook })) : undefined;
-    const bits = [note ? `What the creator says about this video: ${note}` : "", had?.text ?? "", !had && own ? `The caption it has now, to rewrite: ${own}` : ""].filter(Boolean);
-    if (!bits.length) continue;
-    out.set(p.id, { text: bits.join("\n\n").slice(0, ADAPT_MAX), duration: had?.duration ?? null, longForm: had?.longForm ?? false, seen: had?.seen ?? null, kinds: had?.kinds.length ? had.kinds : ["metadata"] });
+    const told = note ? `What this video really is, in the creator's own words. Write the caption from this: ${note}` : "";
+    const keepOut = avoid.length ? `The creator asked that these words are not used: ${avoid.join(", ")}.` : "";
+    const own = rewrite && !note ? p.targets.map((t) => (t.caption || t.description || "").trim()).find((w) => w && !needsCaption({ platform: "instagram", caption: w, description: null, title: null }, { postTitle: p.title, hook: p.hook })) : undefined;
+    const bits = rewrite && note ? [told, keepOut, had?.said ?? ""] : [told, keepOut, had?.text ?? "", !had && own ? `The old caption, to be rewritten in new words: ${own}` : ""];
+    const text = bits.filter(Boolean).join("\n\n").slice(0, ADAPT_MAX);
+    if (!text) continue;
+    out.set(p.id, { text, duration: had?.duration ?? null, longForm: had?.longForm ?? false, seen: rewrite && note ? null : (had?.seen ?? null), kinds: had?.kinds.length ? had.kinds : ["metadata"], said: had?.said ?? null, avoid });
   }
   return out;
 }
@@ -734,8 +743,10 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
           continue;
         }
         set.push([f.body, seriesCaption(body, seriesTagOf(t[f.body]) ?? seriesTagOf(t.caption) ?? seriesTagOf(t.description) ?? seriesTagFrom(p.title, p.batchName), language)]);
-        if (f.title && c.title?.trim() && !(t.title ?? "").trim()) set.push(["title", c.title.trim()]);
-        if (f.hashtags && c.hashtags?.trim() && !(t.hashtags ?? "").trim()) set.push(["hashtags", c.hashtags.trim()]);
+        // R1598: a rewrite told what the video really is replaces the old title and hashtags too; otherwise only empty ones are filled.
+        const all = rewrite && !!how.note;
+        if (f.title && c.title?.trim() && (all || !(t.title ?? "").trim()) && c.title.trim() !== (t.title ?? "").trim()) set.push(["title", c.title.trim()]);
+        if (f.hashtags && c.hashtags?.trim() && (all || !(t.hashtags ?? "").trim()) && c.hashtags.trim() !== (t.hashtags ?? "").trim()) set.push(["hashtags", c.hashtags.trim()]);
       }
       const next = { title: t.title, caption: t.caption, description: t.description, hashtags: t.hashtags };
       for (const [k, v] of set) next[k] = v;
@@ -1036,6 +1047,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const shown = {
     scope: JSON.stringify({
       label: scopeLabel(e),
+      ...(e.action === "generate_captions" && e.rewrite ? { rewrite: e.note ? "all" : "captions" } : {}),
       tz: who.tz,
       platforms: PLATFORMS.filter((p) => rows.some((r) => r.platform === p) || (!rows.some((r) => r.platform) && found.posts.some((x) => x.targets.some((t) => t.platform === p)))),
       accounts: [...new Set([...names.values()].filter(Boolean))].slice(0, 30),
@@ -1275,6 +1287,8 @@ async function linesOf(ownerId: string, rows: AgentOperationChange[]): Promise<C
 
 type ScopeJson = {
   label?: string;
+  /** R1598: a caption rewrite; "all" = titles and hashtags too (the creator said what the video is). */
+  rewrite?: "captions" | "all";
   tz?: string;
   platforms?: string[];
   accounts?: string[];
@@ -1370,7 +1384,7 @@ export async function operationView(ownerId: string, id: string): Promise<Operat
     platforms: scope.platforms ?? [],
     accounts: scope.accounts ?? [],
     accountIds: Array.isArray(scope.accountIds) ? scope.accountIds.filter((x): x is string => typeof x === "string") : [],
-    unchanged: UNCHANGED[isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
+    unchanged: UNCHANGED[op.kind === "generate_captions" && scope.rewrite ? (scope.rewrite === "all" ? "rewrite_all" : "rewrite_captions") : isCaptionKind(op.kind) ? "caption" : op.kind] ?? [],
     examples: await linesOf(ownerId, examples),
     canUndo,
     canRetry,

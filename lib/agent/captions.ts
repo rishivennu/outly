@@ -21,7 +21,8 @@ import { bannedHits, writerContext } from "./tools/content";
  */
 
 /** What a post's caption can be written from. `kinds` (R1595) says which sources it came from. */
-export type CaptionSource = { text: string; duration: number | null; longForm: boolean; seen: string | null; kinds: SourceKind[] };
+/** `said`: the transcript part of `text`. `avoid` (R1598): words this one request must keep out, on top of the creator's rules. */
+export type CaptionSource = { text: string; duration: number | null; longForm: boolean; seen: string | null; kinds: SourceKind[]; said?: string | null; avoid?: string[] };
 
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
   try {
@@ -107,7 +108,7 @@ export async function captionSources(ownerId: string, postIds: string[]): Promis
       if (seen && !kinds.includes("analysis")) kinds.push("analysis");
       const text = parts.join("\n\n").slice(0, ADAPT_MAX);
       if (!text && !seen) continue;
-      out.set(p.id, { text: text || seen!, duration: p.media?.duration ?? null, longForm: isLongForm(p.media), seen, kinds });
+      out.set(p.id, { text: text || seen!, duration: p.media?.duration ?? null, longForm: isLongForm(p.media), seen, kinds, said: said.get(p.id) ? `Said in the video: ${said.get(p.id)}` : null });
     }
   }
   return out;
@@ -139,11 +140,13 @@ export async function writeCaptions(who: { ownerId: string; now: Date }, src: Ca
   }
   const r = await (async () => {
     const w = await writerContext(who.ownerId, src.text, platforms);
+    const avoid = src.avoid ?? [];
+    const voice = avoid.length ? `${w.voice}\n\nNever use these words for this video: ${avoid.join("; ")}.` : w.voice;
     const out = await adaptCaptions(
       { text: src.text, platforms, duration: src.duration, longForm: src.longForm, seen: src.seen ?? undefined, ...(language ? { language } : {}) },
-      { voice: w.voice, meter: { feature: "agent", userId: who.ownerId }, timeoutMs: 20_000 },
+      { voice, meter: { feature: "agent", userId: who.ownerId }, timeoutMs: 20_000 },
     );
-    return { out, banned: w.banned };
+    return { out, banned: [...w.banned, ...avoid] };
   })().catch((e) => {
     console.error("[agent captions]", e instanceof Error ? e.message : e);
     return null;

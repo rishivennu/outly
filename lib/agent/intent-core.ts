@@ -304,8 +304,35 @@ export function holdBatchNames(raw: string): { text: string; names: string[] } {
 const CAP_VERB = "(?:generate|write|wirte|wrtie|writte|create|add|fill in|draft|re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
 const REWRITE_VERB = "(?:re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
 const PART_WORDS = /\bparts?\s*0*\d{1,3}\b/gi;
-/** R1598: "the video is actually a skit about …": the creator telling the writer what the video is. */
-const VIDEO_NOTE = /((?:the|this|that|my|its|it's) (?:video|reel|clip|short)(?: is| was| shows)\b[^.!?\n]{3,300})/i;
+/**
+ * R1598: "the video is actually a skit about …": the creator telling the writer what the video is. It runs to the end of
+ * the message, every sentence of it, unless a later sentence asks for the captions ("… Rewrite the caption.").
+ */
+export const NOTE_MAX = 600;
+const VIDEO_NOTE = /((?:the|this|that|my|its|it's) (?:video|reel|clip|short)(?: is| was| shows)\b(?:(?![.!?]\s+(?:please\s+)?(?:re-?write|rewrite|write|redo|fix|generate|make)\b)[\s\S]){3,600})/i;
+/** R1598: a note that opens the message ("the video is a skit: …", "no, the reel shows …"): a follow-up about the video. */
+const NOTE_FIRST = /^(?:(?:no|nope|actually|ok|okay|so|wait|sorry|oh|and|also|fyi|btw|well|just so you know|note|context)[,.:!]?\s+){0,3}(?:the|this|that|my|its|it's) (?:video|reel|clip|short)(?: is| was| shows)\b/i;
+/** A web address ("outlly.com/@yourname", "https://x.co/a"): an @ inside it is part of a link, never an account. */
+export const withoutLinks = (s: string): string => s.replace(/(?:https?:\/\/)?(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}\/\S*|https?:\/\/\S+/giu, " ");
+/**
+ * R1598: words the creator's note says to keep out ("No traffic or podcast words", "don't mention podcasts", "avoid
+ * the word growth"): told to the writer and checked in what it wrote.
+ */
+export function avoidOf(note: string | null | undefined): string[] {
+  if (!note) return [];
+  const out: string[] = [];
+  const add = (list: string) => {
+    for (const w of list.split(/\s*(?:,|;|\/|\bor\b|\band\b|\bnor\b)\s*/i)) {
+      const t = w.replace(/["“”'‘’]/g, "").replace(/^(?:the|any|a|an)\s+/i, "").replace(/\s+(?:words?|mentions?|talk|references?|stuff|at all)$/i, "").trim();
+      if (t.length >= 2 && t.length <= 40 && t.split(/\s+/).length <= 3 && !out.some((x) => x.toLowerCase() === t.toLowerCase())) out.push(t);
+    }
+  };
+  for (const m of note.matchAll(/\bno ((?:["“'‘]?[\p{L}\p{N}-]+["”'’]?(?:\s*(?:,|\bor\b|\band\b|\/)\s*)?){1,8}?)\s+(?:words?|mentions?|talk|references?)\b/giu)) add(m[1]!);
+  for (const m of note.matchAll(/\b(?:don'?t|do not|never|please don'?t) (?:mention|say|use|talk about|bring up)(?: the words?| anything about| any)?\s+([^.!?\n]{2,120})/giu)) add(m[1]!);
+  for (const m of note.matchAll(/\bavoid(?: the words?| mentioning| saying| using)?\s+([^.!?\n]{2,120})/giu)) add(m[1]!);
+  for (const m of note.matchAll(/\bwithout (?:the words?|mentioning|saying)\s+([^.!?\n]{2,120})/giu)) add(m[1]!);
+  return out.slice(0, 10);
+}
 /** R1598: "in the title", "titled": the parts are looked for in the titles only. */
 const inTitle = (rs: string) => /\b(?:in|on) (?:the |their |its )?titles?\b|\btitled\b/.test(rs);
 /** R1598: "today's 10 PM post": a time inside a one-day range narrows it to the half hour either side of that time. */
@@ -369,7 +396,7 @@ function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[
   // R1574: "on their existing dates", "across all weeks", "keep the same dates" say every date on purpose.
   if (!r && KEEP_DATES.test(s)) out.allDates = true;
   if (/\b(?:missing|no|without|empty|blank) (?:a |an |any )?captions?\b|\bcaptions? (?:is|are) (?:missing|empty|blank)\b/.test(s)) out.missingCaption = true;
-  const acct = [...raw.matchAll(/(?<![\p{L}\p{N}._])@([A-Za-z0-9._]{2,40})/gu)].map((m) => m[1]!);
+  const acct = [...withoutLinks(raw).matchAll(/(?<![\p{L}\p{N}._/])@([A-Za-z0-9._]{2,40})/gu)].map((m) => m[1]!);
   if (acct.length && /\b(?:account|profile|handle|on @|for @|from @)\b/i.test(raw)) out.accountNames = acct;
   return out;
 }
@@ -444,6 +471,13 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   /* ---- R1568: what to remember comes first, so "remember this CTA: undo the doubt" is never read as an undo ---- */
   const memory = memoryTurn(typed);
   if (memory) return memory;
+
+  /* ---- R1598: "the video is a skit: …" with no ask of its own: what the video is, for the captions in play ---- */
+  const capAsk = new RegExp(`\\b${CAP_VERB}\\b[^.!?]{0,30}\\bcaptions?\\b`).test(s);
+  if (NOTE_FIRST.test(raw) && !capAsk) {
+    const note = VIDEO_NOTE.exec(raw)?.[1]?.trim();
+    if (note) return { kind: "patch", patch: { note: note.slice(0, NOTE_MAX) }, refs: {}, negated: false };
+  }
 
   /* ---- controls ---- */
   if (/\b(?:undo|revert|roll ?back|put (?:it|them|that) back|restore the (?:old|previous|original))\b/.test(s)) return { kind: "control", control: "undo", patch: scopeOf(raw, o) };
@@ -548,7 +582,7 @@ export function parseTurn(text: string, o: DateOpts): Turn {
     // R1598: "rewrite/redo/fix the caption" replaces the captions there are; "write captions" and "no captions" fill the empty ones.
     const rewrite = !sc.missingCaption && new RegExp(`\\b${REWRITE_VERB}\\b`).test(rs) && !/\b(?:generate|write|wirte|wrtie|writte|create|add|fill in|draft)\b/.test(rs.replace(new RegExp(`\\b${REWRITE_VERB}\\b`, "g"), " "));
     const note = VIDEO_NOTE.exec(raw)?.[1]?.trim() ?? null;
-    return { kind: "request", action: "generate_captions", entities: { ...sc, ...atTimeOf(sc, rs, o), ...(parts.length ? { query: partsQuery(parts, inTitle(rs)) } : {}), ...langOf(rs), ...(rewrite ? { rewrite: true } : { missingCaption: true }), ...(note ? { note: note.slice(0, 300) } : {}) }, refs };
+    return { kind: "request", action: "generate_captions", entities: { ...sc, ...atTimeOf(sc, rs, o), ...(parts.length ? { query: partsQuery(parts, inTitle(rs)) } : {}), ...langOf(rs), ...(rewrite ? { rewrite: true } : { missingCaption: true }), ...(note ? { note: note.slice(0, NOTE_MAX) } : {}) }, refs };
   }
   if (/\b(?:generate|write|create|add|fill in|draft)\b.*\bcaptions?\b.*\b(?:missing|no caption|without|empty|blank)\b/.test(rs) || /\b(?:generate|write|create|draft)\b (?:new )?captions? for (?:all|every|the|my)\b/.test(rs)) {
     return { kind: "request", action: "generate_captions", entities: { ...scopeOf(rest, o), ...langOf(rs), missingCaption: true }, refs };
