@@ -116,7 +116,7 @@ describe("R1211 floating pill", () => {
     // icons only (the creator's call, 11-19), each tab still named for assistive tech
     expect(tabs).toContain('<span className="sr-only">{label}</span>');
     expect(tabs).not.toContain("mtab-label");
-    expect(tabs).toContain('<Icon className="relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />');
+    expect(tabs).toContain('<Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />'); // R1593: mtab-ico
   });
   test("what floats above the bar moved up with it (84px), Pip follows the compact flag, and nothing keeps the old names", () => {
     for (const f of ["components/create/ActionBar.tsx", "components/support/ChatWidget.tsx", "components/shared/Toast.tsx", "components/shared/DeviceHint.tsx", "components/shared/CookieConsent.tsx"]) {

@@ -63,7 +63,7 @@ export const AdminTabBar = forwardRef<HTMLButtonElement, Props>(function AdminTa
       {tabs.map(({ href, label, icon: Icon, on }) => (
         <Link key={href} href={href} aria-current={on ? "page" : undefined} draggable={false} className="mtab-item group flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">
           <span className="mtab-pill relative grid h-[32px] w-[56px] place-items-center">
-            <Icon className="relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden />
+            <Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden />
           </span>
           <span className="sr-only">{label}</span>
         </Link>
@@ -81,7 +81,7 @@ export const AdminTabBar = forwardRef<HTMLButtonElement, Props>(function AdminTa
         className="mtab-item group flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0"
       >
         <span className="mtab-pill relative grid h-[32px] w-[56px] place-items-center">
-          <Ellipsis className="relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden />
+          <Ellipsis className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden />
         </span>
       </button>
     </nav>

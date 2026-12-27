@@ -120,7 +120,7 @@ describe("R1213 finger-following nav (components/shell/Nav.tsx)", () => {
     expect(mobile).toContain('data-none={activeIdx < 0 ? "" : undefined}');
     expect(mobile).toContain("draggable={false}");
     expect(mobile).toContain('<span className="sr-only">{label}</span>');
-    expect(mobile).toContain('<Icon className="relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />');
+    expect(mobile).toContain('<Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />'); // R1593: mtab-ico
     expect(mobile.match(/className="mtab-ind"/g)?.length).toBe(1);
     expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"]');
   });

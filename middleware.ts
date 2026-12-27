@@ -316,7 +316,8 @@ export async function middleware(req: NextRequest, ev?: NextFetchEvent) {
   res.headers.set("Server-Timing", middlewareTiming(Date.now() - t0, seen.flags));
   // R1264: the served maintenance page keeps its own policy, whose nonce its HTML carries.
   if (!res.headers.has("Content-Security-Policy")) res.headers.set("Content-Security-Policy", csp);
-  res.headers.set("Reporting-Endpoints", `csp="${req.nextUrl.origin}${CSP_REPORT_PATH}"`); // must be absolute
+  // R1593: the site's own address, never the request's: behind the proxy that was the container's https://0.0.0.0:10000.
+  res.headers.set("Reporting-Endpoints", `csp="${(siteBase(req) || req.nextUrl.origin).replace(/\/+$/, "")}${CSP_REPORT_PATH}"`); // must be absolute
   if (noIndex(req.nextUrl.pathname)) res.headers.set("X-Robots-Tag", NOINDEX_HEADER);
   // The old admin-only notice bar is gone; clear its cookie from browsers that still have it.
   if (req.cookies.get("outlly_af")) res.cookies.delete("outlly_af");

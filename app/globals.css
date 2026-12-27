@@ -2465,7 +2465,7 @@ html[data-app] .app-bar > :is(.app-bar-title,.app-bar-slot){grid-area:1/2}
 .mtop-row:has(.sp-bar) .mtop-brand-full{display:none}
 .mtop-row:has(.sp-bar) .mtop-brand-mark{display:inline-flex}
 /* A pushed screen's back button keeps its chevron (and its "Back to" name for screen readers); the bar has the words. */
-html[data-app] .app-bar:has(.sp-bar) .app-back > span{display:none}
+html[data-app] .app-bar:has(.sp-bar) .app-back > .app-back-name{display:none}
 html[data-app] .app-bar:has(.sp-bar) .app-back{min-width:44px}
 /* New post's sheet header: the slot lies over the title, clear of Close and Drafts; the title steps aside for the bar. */
 html[data-app] .app-sheet-row{position:relative}
@@ -3796,7 +3796,7 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
   .mtab:has(.mtab-item:nth-of-type(4):hover) .mtab-ind { translate: 300% 0; }
   .mtab:has(.mtab-item:nth-of-type(5):hover) .mtab-ind { translate: 400% 0; }
   .mtab[data-none]:has(.mtab-item:hover) .mtab-ind { opacity: 1; }
-  .mtab:has(.mtab-item:hover) .mtab-item[aria-current]:not(:hover) .mtab-pill > svg { color: hsl(var(--foreground) / var(--nav-idle)); }
+  .mtab:has(.mtab-item:hover) .mtab-item[aria-current]:not(:hover) .mtab-pill > .mtab-ico { color: hsl(var(--foreground) / var(--nav-idle)); }
   .mtab-item:hover .mtab-pill > svg { color: hsl(var(--lime-foreground)); }
 }
 .mtab-item[aria-current] .mtab-pill > svg { color: hsl(var(--lime-foreground)); }
@@ -4778,13 +4778,18 @@ html[data-contrast="more"] .lnav-pill::before, html[data-contrast="more"] .lnav-
    a phone keyboard up it is the part above the keyboard and nothing is pushed off screen. The page itself never
    scrolls or pulls to refresh; the Editor's panels scroll inside. Leaving the project brings everything back, because
    the rules hang on the wrapper being on the page. The workspace and maintenance bars (.mtop-pre) stay: they say whose
-   studio this is and when it goes down. Pip is not rendered there at all (PIP_HIDDEN_ON in LazyChat.tsx). */
+   studio this is and when it goes down. Pip is not rendered there at all (PIP_HIDDEN_ON in LazyChat.tsx).
+   R1593: every rule here names what it styles by a class, an id or an attribute (.studio-col, #main, the page block),
+   never by a nested :has(), a tag or *. Chrome keeps one list of what to restyle when any :has() might have changed,
+   and checks the html anchor on every element added anywhere; a :has() at the end of one of these rules put "the whole
+   page" on that list, so every page (the landing included) restyled all ~5,400 elements many times a second, about
+   64 ms each on a desktop and the main cause of the scroll stutter. tests/round-1593-has-invalidation.test.ts guards it. */
 html:has([data-editor-workspace]) :is(.mtop, .app-nav, .dtop-slot, .mtab, .app-tabbar-wrap, .rail-wrap, .studio-dock, .sp-wrap, .install-card) { display: none !important; }
 html:has([data-editor-workspace]) { overscroll-behavior: none; }
-html:has([data-editor-workspace]) .studio-root > :has(> #main) { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; }
+html:has([data-editor-workspace]) .studio-root > .studio-col { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; }
 html:has([data-editor-workspace]) #main { display: flex; flex-direction: column; min-height: 0; padding-bottom: 0 !important; }
 /* The one block the studio template wraps every page in (PageTransition: RouteStage's div, or the Android app's push). */
-html:has([data-editor-workspace]) #main > :has(> [data-editor-workspace]) { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }
+html:has([data-editor-workspace]) #main > :is([data-route-stage], [data-page-block]) { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }
 html:has([data-editor-workspace]) .mtop-pre ~ #main [data-editor-workspace] { padding-top: .5rem; }
 
 /* ---------- 1120: creator profile card (components/profile) ----------

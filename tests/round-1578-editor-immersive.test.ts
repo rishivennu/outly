@@ -69,17 +69,20 @@ describe("R1578 the shell steps out (globals.css)", () => {
     expect(layout).toContain('<div className="dtop-slot" data-status-slot="" />');
     expect(layout).toMatch(/<main id="main" /);
     expect(read("components/shell/NavStyleProvider.tsx")).toContain('<div className="studio-root flex min-h-dvh" data-nav={style}>');
+    expect(layout).toContain('<div className="studio-col flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip">');
   });
   test("the page column is pinned to the visible part of the screen, so a keyboard shrinks it and the page never scrolls", () => {
-    expect(block).toContain("html:has([data-editor-workspace]) .studio-root > :has(> #main) { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; }");
+    // R1593: the column by its class, not by a nested :has() (that restyled every page whole on each DOM change).
+    expect(block).toContain("html:has([data-editor-workspace]) .studio-root > .studio-col { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; }");
     expect(block).toContain("html:has([data-editor-workspace]) #main { display: flex; flex-direction: column; min-height: 0; padding-bottom: 0 !important; }");
     expect(block).toContain("html:has([data-editor-workspace]) { overscroll-behavior: none; }");
     // A workspace or maintenance bar above clears the notch itself (.mtop-pre:first-child), so the wrapper does not.
     expect(block).toContain("html:has([data-editor-workspace]) .mtop-pre ~ #main [data-editor-workspace] { padding-top: .5rem; }");
     // Between #main and the page sits exactly one block, the studio template's (so the page can fill #main).
-    expect(block).toContain("html:has([data-editor-workspace]) #main > :has(> [data-editor-workspace]) { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }");
+    expect(block).toContain("html:has([data-editor-workspace]) #main > :is([data-route-stage], [data-page-block]) { display: flex; flex-direction: column; flex: 1 1 0%; min-height: 0; }");
     expect(read("app/(studio)/template.tsx")).toContain('return <PageTransition variant="app">{children}</PageTransition>;');
     expect(read("components/shared/RouteStage.tsx")).toContain('<div ref={ref} data-route-stage="">');
+    expect(read("components/shared/PageTransition.tsx")).toContain('<div ref={ref} data-page-block="" className=');
     expect(css).toContain(".mtop-pre:first-child { padding-top: calc(var(--sa-t) + 0.5rem); }");
   });
 });

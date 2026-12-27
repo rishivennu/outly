@@ -129,7 +129,7 @@ export default async function StudioLayout({ children }: { children: React.React
       <NavStyleProvider initial={nav}>
       <NavFrame>
         {/* A column that is exactly the screen when the page is short: no empty scroll below the content (1053). */}
-        <div className="flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip">
+        <div className="studio-col flex min-h-dvh min-w-0 flex-1 flex-col overflow-x-clip">
           {viewing && <ViewAsBanner name={user.name} email={user.email} admin={viewing.adminName} exp={viewing.exp} />}
           <WorkspaceBar />
           <WorkspaceSwitcher list={spaces.list} canSwitch={spaces.canSwitch} />

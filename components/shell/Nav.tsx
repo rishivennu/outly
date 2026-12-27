@@ -298,7 +298,7 @@ export function MobileNav() {
         return (
           <Link key={href} href={href} data-tour={TOUR[href]} aria-current={active ? "page" : undefined} draggable={false} className="mtab-item group flex min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">
             <span className="mtab-pill relative grid h-[32px] w-[56px] place-items-center">
-              <Icon className="relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
+              <Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
             </span>
             <span className="sr-only">{label}</span>
           </Link>

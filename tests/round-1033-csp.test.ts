@@ -90,7 +90,8 @@ describe("review fixes", () => {
     expect(dir(csp, "font-src")).toContain("https://checkout.razorpay.com");
   });
   test("Reporting-Endpoints uses an absolute URL", () => {
-    expect(readFileSync("middleware.ts", "utf8")).toContain("csp=\"${req.nextUrl.origin}${CSP_REPORT_PATH}\"");
+    // R1593: the site's own address first (APP_URL); the request's origin is the container's behind the proxy.
+    expect(readFileSync("middleware.ts", "utf8")).toContain('csp="${(siteBase(req) || req.nextUrl.origin).replace(/\\/+$/, "")}${CSP_REPORT_PATH}"');
   });
   test("the script-free offline page has no inline handlers", () => {
     expect(readFileSync("public/offline.html", "utf8")).not.toMatch(/\son[a-z]+=/i);

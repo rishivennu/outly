@@ -59,7 +59,7 @@ export function PageTransition({ children, variant = "site" }: { children: React
   if (variant === "app" && kind === null) return <RouteStage>{children}</RouteStage>;
   return (
     <>
-      <div ref={ref} className={kind === "push" || kind === "pop" || kind === "fade" ? `app-enter-${kind}` : undefined}>{children}</div>
+      <div ref={ref} data-page-block="" className={kind === "push" || kind === "pop" || kind === "fade" ? `app-enter-${kind}` : undefined}>{children}</div>
       {/* 1181: portalled to body so the wave always covers the screen, whatever wraps the page content (R1262: the
           page scrolls natively under Lenis, but a portal keeps this independent of any future wrapper). */}
       {wave && typeof document !== "undefined" && createPortal(

@@ -132,7 +132,7 @@ export function AppNavBar() {
           {parent && (
             <Link href={parent.href} onClick={markBack} className="app-back" aria-label={`Back to ${parent.label}`}>
               <ChevronLeft className="h-6 w-6" strokeWidth={2.4} aria-hidden="true" />
-              <span className="truncate">{parent.label}</span>
+              <span className="app-back-name truncate">{parent.label}</span>
             </Link>
           )}
         </div>
