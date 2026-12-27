@@ -459,6 +459,8 @@ export type TaskView = {
    * auto-reply switched off). No chat message carries it, so the card shows it. null in every other case.
    */
   outcome?: string | null;
+  /** R1598: a caption preview's language ("video" = the creator's own), for the card's language switch. null on any other task. */
+  captionLanguage?: import("../ai/adapt-core").CaptionLanguage | null;
   /** Only the owner or a manager may approve, retry or continue this one (a retry publishes; an auto-reply speaks for the brand). */
   decideOnly?: boolean;
   /** R1595: the router v2 cards (scheduled list, caption summary, accounts, diagnostics). Pure type from the card model. */

@@ -89,8 +89,10 @@ export const sbStorage = {
     await ok(r, "storage put");
   },
   async get(key: string, range?: { start: number; end: number }) {
+    // R1598: a signal opts this GET out of Next's fetch dedupe, which would buffer the whole object (see s3x.ts).
     const r = await sbFetch(`/storage/v1/object/authenticated/${env.SUPABASE_BUCKET}/${enc(key)}`, {
       headers: range ? { range: `bytes=${range.start}-${range.end}` } : {},
+      signal: new AbortController().signal,
     });
     if (!r.ok || !r.body) throw new SupabaseError(r.status, `storage get ${key}: ${r.status}`);
     return r;

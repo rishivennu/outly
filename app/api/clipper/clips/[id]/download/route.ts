@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { toWebStream } from "@/lib/storage/web-stream";
 import { json, route } from "@/lib/http";
 import { clipDownload, clipFile } from "@/lib/clipper/jobs";
 
@@ -15,7 +15,7 @@ export const GET = route(
   async (req, { user, params }) => {
     if (new URL(req.url).searchParams.get("file") !== "1") return json(await clipDownload(user.id, params.id), { headers: { "cache-control": "private, no-store" } });
     const f = await clipFile(user.id, params.id);
-    return new Response(Readable.toWeb(f.stream) as ReadableStream, {
+    return new Response(toWebStream(f.stream), {
       headers: { "content-type": f.mimeType, ...(f.size ? { "content-length": String(f.size) } : {}), "content-disposition": attachment(f.filename), "cache-control": "private, no-store" },
     });
   },

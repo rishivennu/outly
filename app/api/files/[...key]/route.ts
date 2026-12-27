@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { Readable } from "node:stream";
 import { storage, verifySignedKey } from "@/lib/storage";
+import { toWebStream } from "@/lib/storage/web-stream";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,11 +35,11 @@ export async function GET(req: NextRequest, props: { params: Promise<{ key: stri
     const end = suffix !== null ? st.size - 1 : range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
     if (start >= st.size || start > end) return new NextResponse(null, { status: 416, headers: { "content-range": `bytes */${st.size}` } });
     const { stream } = await storage.read(key, { start, end });
-    return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
+    return new NextResponse(toWebStream(stream), {
       status: 206,
       headers: { ...headers, "content-range": `bytes ${start}-${end}/${st.size}`, "content-length": String(end - start + 1) },
     });
   }
   const { stream } = await storage.read(key);
-  return new NextResponse(Readable.toWeb(stream) as ReadableStream, { headers: { ...headers, "content-length": String(st.size) } });
+  return new NextResponse(toWebStream(stream), { headers: { ...headers, "content-length": String(st.size) } });
 }

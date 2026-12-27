@@ -56,7 +56,7 @@ export function settingsView(view: AgentSettingsView, updatedAt: Date | null): S
   };
 }
 
-const hasPrefs = (p: AgentPrefs) => !!(p.cta || p.hashtags.length || p.times.length || p.accounts.length);
+const hasPrefs = (p: AgentPrefs) => !!(p.cta || p.hashtags.length || p.times.length || p.accounts.length || p.captionLanguage);
 
 /**
  * Saves a validated patch (SettingsInput via parsePatch). Account ids are re-checked against the owner's own

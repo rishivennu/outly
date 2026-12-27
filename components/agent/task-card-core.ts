@@ -1,7 +1,7 @@
 /** R1565: what the task card needs to decide, with no React in it (the tests read these directly). */
 import type { ChangeLine, OperationCounts, OperationView, RestrictedAccount, ScheduleSummary, ScheduleVerify, TaskView } from "@/lib/agent/views";
 import { OUTCOME_LABEL, isOutcomeCode } from "@/lib/agent/outcome-core";
-import { EMPTY_TEXT } from "@/lib/agent/outcome/empty-core";
+import { EMPTY_TEXT, platformName } from "@/lib/agent/outcome/empty-core";
 import { actionState, makeIssue, type ActionView, type Issue } from "@/lib/client/validation-core";
 import type { Tone } from "./agent-core";
 import type { AccountAction, AccountState, CaptionInfo, CaptionState, DateRange, Empty, Objective, OutcomeStatus, ResolvedAccount, Resolution, ScheduledPage, TargetRow } from "@/lib/agent/contract";
@@ -548,7 +548,10 @@ export function scheduledCountLabel(card: Pick<ScheduledCard, "total">): string 
 export function restrictedLines(card: Pick<ScheduledCard, "restricted" | "unlinked">): string[] {
   const out = card.restricted
     .filter((r) => r.count > 0)
-    .map((r) => `${many(r.count, "more scheduled post")} ${r.count === 1 ? "is" : "are"} on ${handleText(r.handle)}, which the agent isn't allowed to use yet.`);
+    .map((r) => {
+      const on = `${handleText(r.handle)}${r.platform ? ` (${platformName(r.platform)})` : ""}`;
+      return `${many(r.count, "more scheduled post")} ${r.count === 1 ? "is" : "are"} on ${on}, ${r.reason === "not_selected" ? "which isn't selected for this chat." : "which the agent isn't allowed to use yet."}`;
+    });
   if (card.unlinked > 0) out.push(`${many(card.unlinked, "scheduled post")} ${card.unlinked === 1 ? "has" : "have"} no linked account, so ${card.unlinked === 1 ? "it isn't" : "they aren't"} listed.`);
   return out;
 }

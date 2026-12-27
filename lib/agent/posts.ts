@@ -46,7 +46,25 @@ export type PostQuery = {
   limit?: number | null;
   /** R1575: "desc" reads the latest first, so a capped read (diagnose) keeps the newest posts, not the oldest. */
   order?: "asc" | "desc";
+  /** R1598: posts of a series by their part ("Part 2" = title "Part 02", caption "Part 2 of 10"); "any" = every part. */
+  parts?: number[] | "any" | null;
+  /** R1598: accountIds is the chat's pick (not accounts the creator named), so posts outside it are counted and said. */
+  picked?: boolean;
 };
+
+/** R1598: the parts a search names, as intent-core partsQuery writes them ("Part", "Part 2", "Part 1, 2"). */
+export function partsOf(query: string | null | undefined): number[] | "any" | null {
+  const m = /^\s*parts?(?:\s+(\d{1,3}(?:\s*(?:,|and|&)\s*\d{1,3})*))?\s*$/i.exec(query ?? "");
+  if (!m) return null;
+  return m[1] ? [...new Set(m[1].match(/\d{1,3}/g)!.map(Number))] : "any";
+}
+
+/** True when the post's title, hook or a destination's words name one of the parts. */
+export function hasPart(p: Pick<FoundPost, "title" | "hook" | "targets">, parts: number[] | "any"): boolean {
+  const texts = [p.title, p.hook, ...p.targets.flatMap((t) => [t.title, t.caption, t.description])];
+  const re = parts === "any" ? /\bpart\s*0*\d{1,3}\b/i : new RegExp(`\\bpart\\s*0*(?:${parts.join("|")})\\b`, "i");
+  return texts.some((t) => !!t && re.test(t));
+}
 
 const TARGET = { id: true, platform: true, socialAccountId: true, title: true, caption: true, description: true, hashtags: true, firstComment: true, thread: true, platformStatus: true } as const;
 const POST = {
@@ -60,6 +78,7 @@ const POST = {
   updatedAt: true,
   batchId: true,
   batchName: true,
+  mediaId: true,
   media: { select: { originalFilename: true } },
   targets: { select: TARGET, orderBy: { createdAt: "asc" as const } },
 } as const;
@@ -100,6 +119,8 @@ export function whereOf(who: Pick<Who, "ownerId" | "scope">, q: PostQuery): Pris
   // R1595: missingCaption is decided per destination in JS (findPosts, captionMissing), never by "no text at all" in SQL.
   if (q.postIds) AND.push({ id: { in: q.postIds } });
   if (q.excludePostIds?.length) AND.push({ id: { notIn: q.excludePostIds } });
+  // The exact part is checked in JS (hasPart): "part 1" in SQL would also match "Part 10".
+  if (q.parts) AND.push(...(searchWhere("part") as Prisma.PostWhereInput[]));
   return { userId: who.ownerId, AND };
 }
 
@@ -133,7 +154,7 @@ export function blockedTargets(who: Pick<Who, "scope" | "settings">, post: Found
 const MAX_BLOCKED = 500;
 
 /** `blocked` (R1574): posts the query matched whose every asked destination is outside what the agent may use. */
-export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number; blocked: FoundPost[] };
+export type Found = { posts: FoundPost[]; total: number; truncated: boolean; notAllowed: number; blocked: FoundPost[]; outside?: Found };
 
 /**
  * Every post the query matches, read page by page (never just the first page), soonest first (latest first with `order: "desc"`). `limit` keeps the
@@ -164,6 +185,7 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
     const page = await db.post.findMany({ where, select: POST, orderBy: q.order === "desc" ? NEWEST_FIRST : SOONEST_FIRST, skip, take: PAGE });
     const edited = q.missingCaption ? await editedTexts(who.ownerId, page.map((p) => p.id)) : null;
     for (const p of page) {
+      if (q.parts && !hasPart(p, q.parts)) continue;
       if (edited && p.targets.length) {
         // Judged on the destinations the agent may write; a post the agent can't reach at all is judged as a whole, so it is still counted below.
         const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
@@ -186,7 +208,9 @@ export async function findPosts(who: Who, q: PostQuery): Promise<Found> {
     }
     if (more || page.length < PAGE) break;
   }
-  return { posts, total: posts.length, truncated: more && !q.limit, notAllowed, blocked };
+  // R1598: nothing on the chat's accounts is never "none" while the same ask matches posts elsewhere.
+  const outside = q.picked && q.accountIds?.length && !posts.length && !notAllowed ? await findPosts(who, { ...q, accountIds: null, picked: false }) : null;
+  return { posts, total: posts.length, truncated: more && !q.limit, notAllowed, blocked, ...(outside && (outside.posts.length || outside.notAllowed) ? { outside } : {}) };
 }
 
 /**
@@ -201,7 +225,7 @@ export async function countPosts(who: Who, q: PostQuery): Promise<number> {
     const page = await db.post.findMany({ where, select: POST, orderBy: SOONEST_FIRST, skip, take: PAGE });
     const edited = await editedTexts(who.ownerId, page.map((p) => p.id));
     for (const p of page) {
-      if (!p.targets.length) continue;
+      if (!p.targets.length || (q.parts && !hasPart(p, q.parts))) continue;
       const mine = targetsInScope(who, p, { platforms: q.platforms, accountIds: q.accountIds });
       if (captionMissing(p, mine.length ? mine : p.targets, edited)) n++;
     }
@@ -273,7 +297,8 @@ export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery
     platforms: e.platforms?.length ? e.platforms : null,
     batch: e.batch,
     format: e.format,
-    query: e.query,
+    query: partsOf(e.query) ? null : e.query,
+    parts: partsOf(e.query),
     missingCaption: e.missingCaption,
     limit: e.limit,
   };
@@ -292,6 +317,7 @@ export async function queryOf(who: Who, e: Entities): Promise<{ query: PostQuery
   } else if (who.pick?.length) {
     // R1574: the accounts this chat is scoped to. Accounts named in the message win over the chat's scope.
     q.accountIds = who.pick;
+    q.picked = true;
   }
   if (e.fromOperationId) {
     const rows = await db.agentOperationChange.findMany({ where: { operationId: e.fromOperationId, ownerId: who.ownerId }, select: { postId: true }, distinct: ["postId"] });

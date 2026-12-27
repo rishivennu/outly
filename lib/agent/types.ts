@@ -234,7 +234,8 @@ export type Autonomy = (typeof AUTONOMY)[number];
  * R1568: what the creator told the agent to remember. Saved only when they say so ("remember this CTA") or set it in
  * the agent settings; never learned by watching. times are HH:MM in the creator's timezone, accounts are account ids.
  */
-export type AgentPrefs = { cta: string | null; hashtags: string[]; times: string[]; accounts: string[] };
+/** `captionLanguage` (R1598): the language agent captions are written in; absent or "video" = the creator's own language. */
+export type AgentPrefs = { cta: string | null; hashtags: string[]; times: string[]; accounts: string[]; captionLanguage?: import("../ai/adapt-core").CaptionLanguage };
 
 /** Parsed AgentSettings row (what tools and the engine read). */
 export type AgentSettingsView = {

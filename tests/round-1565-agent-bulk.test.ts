@@ -470,10 +470,11 @@ describe("R1565 reading, and what is not built", () => {
     await post(c, new Date(w.getTime() + 9 * DAY + HOUR));
     // R1568: the agent writes these now (round-1568-agent-captions). Tests run with no model key, and a caption
     // from the offline fitter is never passed off as written: the agent says it couldn't, and there is nothing to approve.
+    // R1598: a video nobody has watched is watched first (one analyze step), never captioned from nothing.
     const r = await send(c, null, "Generate captions for posts that are missing captions");
-    expect(r.run).toBeNull();
+    expect(r.run?.steps.map((x) => x.tool)).toEqual(["analyze_uploaded_video"]);
     expect(r.task!.status).toBe("completed");
-    expect(r.reply?.text).toContain("I found 1 post with no caption, but couldn't write it.");
+    expect(r.reply?.text).toContain("I haven't watched this video yet");
     expect(r.reply?.text).not.toContain("Nothing changes until you approve");
     expect(await igCaption(bare.id)).toBe("");
     // The AI request was given back.

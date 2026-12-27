@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { PLATFORMS } from "../domain";
 import { zoneParts } from "../retention/core";
+import { CAPTION_LANGUAGES } from "../ai/adapt-core";
 import { CAPTION_ACTIONS } from "./task-core";
 import { AUTONOMY, DEFAULT_PERMISSIONS, MESSAGE_CATEGORIES, REPLY_MODES, type AgentHours, type AgentPermissions, type AgentPrefs, type AgentSettingsView, type Autonomy } from "./types";
 
@@ -37,6 +38,7 @@ export const PrefsInput = z.object({
   hashtags: z.array(z.string().trim().min(1).max(80)).max(30),
   times: z.array(HHMM).max(6),
   accounts: z.array(z.string().min(1).max(64)).max(20),
+  captionLanguage: z.enum(CAPTION_LANGUAGES),
 });
 export const EMPTY_PREFS: AgentPrefs = { cta: null, hashtags: [], times: [], accounts: [] };
 
@@ -122,13 +124,17 @@ export function parsePrefs(raw: string | null | undefined): AgentPrefs {
   if (times.success) out.times = uniq(times.data).sort();
   const accounts = PrefsInput.shape.accounts.safeParse(v.accounts);
   if (accounts.success) out.accounts = uniq(accounts.data);
+  const language = PrefsInput.shape.captionLanguage.safeParse(v.captionLanguage);
+  if (language.success && language.data !== "video") out.captionLanguage = language.data;
   return out;
 }
 
 /** R1568: a patch over the saved preferences. Only the keys that were sent change. */
 export function mergePrefs(cur: AgentPrefs, patch: Partial<AgentPrefs> | undefined): AgentPrefs {
   if (!patch) return cur;
+  const language = patch.captionLanguage !== undefined ? patch.captionLanguage : cur.captionLanguage;
   return {
+    ...(language && language !== "video" ? { captionLanguage: language } : {}),
     cta: patch.cta !== undefined ? patch.cta?.trim() || null : cur.cta,
     hashtags: patch.hashtags !== undefined ? uniq(patch.hashtags).slice(0, 30) : cur.hashtags,
     times: patch.times !== undefined ? uniq(patch.times).sort().slice(0, 6) : cur.times,

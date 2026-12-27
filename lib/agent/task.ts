@@ -8,7 +8,8 @@ import { agentGate, assertAgentAccess } from "./access";
 import { agentModel } from "./ai";
 import { canDecide } from "./approval-core";
 import { agentEvent } from "./audit";
-import { approveOperation, cancelOperation, decidePastTime, listChanges, operationEntities, operationView, postCounts, retryFailed, runOperation, undoOperation, UNDOABLE, whatOf, type ChangeFilter, type PastChoice, type PreviewResult } from "./bulk";
+import { approveOperation, cancelOperation, captionLanguageOf, decidePastTime, listChanges, operationEntities, operationView, postCounts, retryFailed, runOperation, undoOperation, UNDOABLE, whatOf, type ChangeFilter, type PastChoice, type PreviewResult } from "./bulk";
+import { isCaptionLanguage, LANGUAGE_LABEL, languageIn, languageNote, type CaptionLanguage } from "./captions/caption-language-core";
 import { parseTags } from "./caption-edit-core";
 import { EDITOR_TOOL, isEditorIntent, parseEditorTurn } from "./editor-intent-core";
 import { approveEditorTask, editorState, editorTurn, type EditorOpts } from "./editor-task";
@@ -27,7 +28,7 @@ import { runOpsTool } from "./tools/posts";
 import { taskToolFor } from "./tools/schedule";
 import type { AgentPermissions, AgentPrefs } from "./types";
 import { meterTask } from "./usage";
-import { previewSummaryText } from "./outcome/empty-core";
+import { heldListText, previewSummaryText, type HeldList } from "./outcome/empty-core";
 import type { Resolution } from "./contract";
 import { connectionsStep, diagnosticsOf, finishV2, resolveV2, routeV2, scheduledPage, scheduledStep, verifyOperation, type V2, type V2Stored } from "./router/execute";
 import { countsOf as rowCounts, savePrint } from "./services/bulk-pipeline";
@@ -62,7 +63,8 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 const FINISHED_OP = ["completed", "partial", "failed", "cancelled"];
 /** `onCard`: the note is the outcome of a yes given on the card, which no chat message carries (R1569). */
-type Stored = { list?: { lines: PostLine[]; total: number; title?: string }; note?: string; onCard?: boolean } & V2Stored;
+/** `captionLanguage` (R1598): the language a caption preview was written in, for its card's language switch. */
+type Stored = { list?: { lines: PostLine[]; total: number; title?: string }; note?: string; onCard?: boolean; captionLanguage?: CaptionLanguage } & V2Stored;
 
 export async function whoOf(user: SessionUser, now = new Date()): Promise<Who> {
   const [settings, tz] = await Promise.all([getAgentSettings(user.id), ownerTimezone(user.id).catch(() => "")]);
@@ -180,11 +182,12 @@ async function understand(who: Who, text: string, ctx: TaskCtx): Promise<{ turn:
 /* ------------------------------------------------------------------ acting */
 
 /** `data` (R1574): follow-up suggestions stored on the agent's reply. */
-export type TurnResult = { taskId: string | null; text: string; data?: MessageData | null };
+/** `watch` (R1598): videos to watch before their captions can be written; the engine starts that run (engine.ts watchRun). */
+export type TurnResult = { taskId: string | null; text: string; data?: MessageData | null; watch?: string[] };
 /** `auto`: the change was applied without a yes (the creator's autonomy level); the operation already set the task's status. */
 /** `seen` (R1595): what the step looked at and what its rows say (REVIEW2 S8), for the chat's TaskState and its outcome. */
 type Seen = { inspected: number; blocked?: number; changed?: number; failed?: number; cannot?: number; postIds?: string[]; targetIds?: string[] };
-type Step = { status: TaskStatus; text: string; auto?: boolean; seen?: Seen; data: { question?: string | null; replies?: string[]; result?: Stored | null; operationId?: string | null; plan?: string[]; error?: string | null; clarified?: boolean } };
+type Step = { status: TaskStatus; text: string; auto?: boolean; seen?: Seen; watch?: string[]; data: { question?: string | null; replies?: string[]; result?: Stored | null; operationId?: string | null; plan?: string[]; error?: string | null; clarified?: boolean } };
 
 const more = (truncated: boolean, notAllowed: number, unknown: string[], accounts: { name: string }[]) => {
   const bits: string[] = [];
@@ -193,6 +196,8 @@ const more = (truncated: boolean, notAllowed: number, unknown: string[], account
   if (unknown.length) bits.push(`I couldn't find a connected account called ${unknown.map((u) => `@${u.replace(/^@/, "")}`).join(", ")}.${accounts.length ? ` Your accounts: ${accounts.slice(0, 8).map((a) => a.name).join(", ")}.` : ""}`);
   return bits.length ? ` ${bits.join(" ")}` : "";
 };
+
+const watchOf = (x: { watch?: string[] }) => (x.watch?.length ? { watch: x.watch } : {});
 
 /** Takes a task as far as it can go without the creator: a question, a list, or a preview waiting for a yes. */
 async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" | "operationId">, e0: Entities, budgetMs = 6_000, v2?: { v: V2; resolution: Resolution; note: string }): Promise<Step> {
@@ -211,10 +216,10 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     const scoped: Entities = e;
     const tool = taskToolFor(scoped);
     if (!tool) return { status: "unsupported", text: "The agent can't do that yet.", data: { result: { note: "The agent can't do that yet." } } };
-    const out = await runOpsTool<{ lines: PostLine[]; total: number; truncated: boolean; notAllowed: number; unknownAccounts: string[] }>(tool, who, scoped, ctx);
+    const out = await runOpsTool<{ lines: PostLine[]; total: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; held?: HeldList }>(tool, who, scoped, ctx);
     const label = scopeLabel({ ...scoped, action: "list" });
-    const tail = more(out.truncated, out.notAllowed, out.unknownAccounts, []);
-    const text = out.total ? `I found ${out.total} ${out.total === 1 ? "post" : "posts"} (${label}).${out.total > out.lines.length ? ` Here are the first ${out.lines.length}.` : ""}` : `I looked for ${label.charAt(0).toLowerCase()}${label.slice(1)} and found none.`;
+    const tail = more(out.truncated, out.held ? 0 : out.notAllowed, out.unknownAccounts, []);
+    const text = out.total ? `I found ${out.total} ${out.total === 1 ? "post" : "posts"} (${label}).${out.total > out.lines.length ? ` Here are the first ${out.lines.length}.` : ""}` : out.held ? heldListText(label, out.held) : `I looked for ${label.charAt(0).toLowerCase()}${label.slice(1)} and found none.`;
     const said = (v2?.note ? `${v2.note} ` : "") + text + tail;
     const list = { lines: out.lines, total: out.total };
     // R1595: scheduled posts are also read by destination (lib/agent/services/scheduled.ts), for their own card.
@@ -234,19 +239,20 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
     // The tool needs one more answer (which platform the draft is for): a question, never a guess.
     if (p.ask) return { status: "awaiting_clarification", text: p.ask.question, data: { question: p.ask.question, replies: p.ask.chips, operationId: null, result: null, clarified: true } };
     const what = whatOf(e);
+    const language: Stored | null = e.action === "generate_captions" ? { captionLanguage: captionLanguageOf(who, e) ?? "video" } : null;
     // R1574: posts held back by access, or waiting for a decision about a time that has passed, are said as such.
     const held = { blocked: p.blocked ?? 0, needsInput: p.needsInput ?? 0, moves: e.action === "reschedule" || e.action === "unschedule" || e.action === "redistribute" };
     const spread = e.action === "redistribute" && p.schedule ? p.schedule : null;
-    const text = (p.say ?? (spread ? spreadText(spread) : previewSummaryText(what, scopeLabel(e), { posts: p.posts, toChange: p.toChange, ...held }))) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts);
+    const text = (p.say ?? (spread ? spreadText(spread) : previewSummaryText(what, scopeLabel(e), { posts: p.posts, toChange: p.toChange, ...held, ...(p.unlinked ? { unlinked: p.unlinked, restrictedNames: p.restrictedNames } : {}) }))) + (p.note ? ` ${p.note}` : "") + more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts) + (p.toChange && language ? languageNote(language.captionLanguage) : "");
     if (p.operationId && !p.toChange && (held.blocked || held.needsInput)) {
       // Nothing to approve yet, but it isn't finished: the preview stays, so Review permissions or a decision on the
       // card resumes this very request (spec section 28), and it never reads as "nothing needed changing".
-      return { seen, status: held.blocked ? "needs_permission" : "needs_attention", text, data: { operationId: p.operationId, result: null, plan: [tool.name, held.blocked ? "review_permissions" : "decide", "approve", "apply", "verify"] } };
+      return { seen, ...watchOf(p), status: held.blocked ? "needs_permission" : "needs_attention", text, data: { operationId: p.operationId, result: language, plan: [tool.name, held.blocked ? "review_permissions" : "decide", "approve", "apply", "verify"] } };
     }
     if (!p.operationId || !p.toChange) {
       // Nothing to approve: the preview (when there is one) is kept as a record of why, never as a plan to run.
       if (p.operationId) await db.agentOperation.updateMany({ where: { id: p.operationId, ownerId: who.ownerId, status: "preview" }, data: { status: "completed", finishedAt: new Date(), idemKey: null } });
-      return { seen, status: "completed", text, data: { operationId: p.operationId, result: { note: text }, plan: [tool.name] } };
+      return { seen, ...watchOf(p), status: "completed", text, data: { operationId: p.operationId, result: { note: text }, plan: [tool.name] } };
     }
     const plan = [tool.name, "approve", "apply", "verify"];
     // R1568 autonomy: a small reversible edit runs without the yes when the creator chose that level. The preview is
@@ -281,7 +287,7 @@ async function proceed(who: Who, task: Pick<AgentTask, "id" | "conversationId" |
         return { seen: { ...seen, ...(await seenOf(opId)) }, status: now && isTaskStatus(now.status) ? now.status : "executing", auto: true, text: `${lead} ${ran}${more(p.truncated, p.notAllowed, p.unknownAccounts, p.accounts)}`, data: { operationId: opId, result: null, plan: [tool.name, "auto_approve", "apply", "verify"] } };
       }
     }
-    return { seen, status: "awaiting_approval", text, data: { operationId: p.operationId, result: null, plan } };
+    return { seen, ...watchOf(p), status: "awaiting_approval", text, data: { operationId: p.operationId, result: language, plan } };
   }
   return { status: "unsupported", text: "The agent can't do that yet.", data: { result: { note: "The agent can't do that yet." } } };
 }
@@ -381,12 +387,13 @@ async function whyText(user: SessionUser, who: Who, conversationId: string | nul
 
 /* ------------------------------------------------------------------ R1568: what the agent remembers */
 
-const PREF_WORDS: Record<PrefKey, string> = { cta: "CTA", hashtags: "hashtags", times: "posting times", accounts: "preferred accounts" };
+const PREF_WORDS: Record<PrefKey, string> = { cta: "CTA", hashtags: "hashtags", times: "posting times", accounts: "preferred accounts", language: "caption language" };
 const PREF_HINT: Record<PrefKey, string> = {
   cta: "Tell me the CTA to remember, for example: remember this CTA: Link in bio.",
   hashtags: "Tell me the hashtags to remember, for example: remember my hashtags: #outlly #creators.",
   times: "Tell me the times to remember, for example: remember my posting times: 9 AM and 6:30 PM.",
   accounts: "Tell me the accounts to remember, for example: remember my accounts: @yourname.",
+  language: "Tell me the language, for example: always write captions in Telugu.",
 };
 const clock = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number) as [number, number];
@@ -400,6 +407,7 @@ async function prefsText(who: Who, prefs: AgentPrefs, only: PrefKey | null): Pro
     ["hashtags", prefs.hashtags.length ? `Hashtags: ${prefs.hashtags.join(" ")}` : null],
     ["times", prefs.times.length ? `Posting times: ${prefs.times.map(clock).join(", ")}` : null],
     ["accounts", prefs.accounts.length ? `Preferred accounts: ${prefs.accounts.map((id) => names.get(id) || "an account that is no longer connected").join(", ")}` : null],
+    ["language", prefs.captionLanguage && prefs.captionLanguage !== "video" ? `Caption language: ${LANGUAGE_LABEL[prefs.captionLanguage]}` : null],
   ];
   if (only) return lines.find(([k]) => k === only)?.[1] ?? `I haven't been asked to remember your ${PREF_WORDS[only]} yet. ${PREF_HINT[only]}`;
   const have = lines.map(([, l]) => l).filter(Boolean);
@@ -411,6 +419,12 @@ const PRIVATE_DETAILS = "That looks like private details, such as a password, a 
 /** Saves only what the creator said to save, in their own words. Nothing is learned from what they do. */
 async function remember(who: Who, pref: PrefKey, value: string): Promise<string> {
   const v = value.trim();
+  if (pref === "language") {
+    const l = isCaptionLanguage(v) ? v : languageIn(v) ?? languageIn(`in ${v}`);
+    if (!l) return `I can write captions in English, Telugu, Hindi, Tamil, Telugu and English mixed, or the same language as the video. ${PREF_HINT.language}`;
+    await savePreferences(who.ownerId, who.actorId, { captionLanguage: l });
+    return l === "video" ? "Saved. I'll write captions in the same language as the video." : `Saved. I'll write captions in ${LANGUAGE_LABEL[l]} unless you ask for another language in the chat.`;
+  }
   if (pref === "cta") {
     const cta = clip(v.replace(/^["“'‘`]+|["”'’`]+$/g, "").trim(), 500);
     if (!cta) return PREF_HINT.cta;
@@ -581,7 +595,7 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
       });
       await finished(task.id, task.conversationId, d.entities, step);
       await save(who.ownerId, task.id, d.entities, step);
-      return { taskId: task.id, text: d.lead ? `${d.lead} ${said(step)}` : said(step) };
+      return { taskId: task.id, text: d.lead ? `${d.lead} ${said(step)}` : said(step), ...watchOf(step) };
     }
     case "update": {
       if (!open) return null;
@@ -600,7 +614,7 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
       await save(who.ownerId, open.id, d.entities, step, { turns: true });
       // R1588: "make it 8 AM instead" says what moved in the plan before the plan itself.
       const changed = before.action === "redistribute" && d.entities.action === "redistribute" ? planChange(before, d.entities) : "";
-      return { taskId: open.id, text: changed ? `${changed} ${said(step)}` : said(step) };
+      return { taskId: open.id, text: changed ? `${changed} ${said(step)}` : said(step), ...watchOf(step) };
     }
     case "approve": {
       if (!open?.operationId) return { taskId: open?.id ?? null, text: "There is nothing waiting for your approval." };
@@ -675,7 +689,7 @@ async function turnOf(user: SessionUser, conversationId: string | null, text: st
       // the same as the settings sheet (review M4).
       if (!canDecide(user.role)) return { taskId, text: MEMORY_ROLE };
       if (d.op === "forget") {
-        await savePreferences(who.ownerId, who.actorId, d.pref ? (d.pref === "cta" ? { cta: null } : { [d.pref]: [] }) : { cta: null, hashtags: [], times: [], accounts: [] });
+        await savePreferences(who.ownerId, who.actorId, d.pref ? (d.pref === "cta" ? { cta: null } : d.pref === "language" ? { captionLanguage: "video" } : { [d.pref]: [] }) : { cta: null, hashtags: [], times: [], accounts: [], captionLanguage: "video" });
         return { taskId, text: d.pref ? `Forgotten. I no longer remember your ${PREF_WORDS[d.pref]}.` : "Forgotten. I no longer remember any of your preferences." };
       }
       if (!d.pref) return { taskId, text: "Tell me what to remember: a CTA, hashtags, posting times or preferred accounts. For example: remember this CTA: Link in bio." };
@@ -706,6 +720,7 @@ export async function taskView(ownerId: string, id: string, reach: Reach = {}): 
     operation: t.operationId ? await operationView(ownerId, t.operationId) : null,
     list: result.list ?? null,
     cards: result.cards ?? null,
+    captionLanguage: e.action === "generate_captions" && isCaptionLanguage(result.captionLanguage) ? result.captionLanguage : null,
     note: result.note ?? null,
     outcome: result.onCard ? (result.note ?? null) : null,
     decideOnly: DECIDE_ONLY.has(t.intent),

@@ -6,7 +6,7 @@ import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
 import { enginePrompt, polish, type EngineRules } from "./caption-engine";
 import { captionRules } from "./engine-store";
-import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, splitStory, toneLine, withHashtags, type AdaptTone } from "./adapt-core";
+import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, languageLine, splitStory, toneLine, withHashtags, type AdaptTone, type CaptionLanguage } from "./adapt-core";
 import { CAPTION_ASK_RULE, type CaptionAsk } from "./pip-asks";
 import { PLATFORM_META, type Platform } from "../domain";
 import { platformLength, textLimit } from "../posts/limits";
@@ -28,6 +28,8 @@ export interface AdaptInput {
   /** "MM:SS words" lines from the creator's own subtitles: the only thing YouTube chapters may come from. */
   transcript?: string;
   tone?: AdaptTone;
+  /** R1598: the language to write in; absent or "video" = the creator's own language. */
+  language?: CaptionLanguage;
 }
 
 export type AdaptEvent = { t: "core"; core: string } | { t: "item"; item: PlatformCopy };
@@ -306,7 +308,7 @@ const MAX = 300;
 const memo = new Map<string, { at: number; value: AdaptResult }>();
 export const adaptKey = (uid: string, i: AdaptInput) =>
   createHash("sha256")
-    .update(JSON.stringify([uid, i.text.trim(), [...i.platforms].sort(), !!i.longForm, i.seen?.trim() ?? "", i.transcript?.trim() ?? "", i.tone ?? "default"]))
+    .update(JSON.stringify([uid, i.text.trim(), [...i.platforms].sort(), !!i.longForm, i.seen?.trim() ?? "", i.transcript?.trim() ?? "", i.tone ?? "default", i.language ?? "video"]))
     .digest("base64url");
 export function remembered(key: string): AdaptResult | null {
   const hit = memo.get(key);
@@ -411,6 +413,7 @@ export async function adaptCaptions(input: AdaptInput, opts: GeminiOpts & { onEv
       keywords.length ? `Their keywords: ${keywords.join(", ")}` : "",
       ...facts,
       direction ? `Direction for this version: ${direction}` : "",
+      languageLine(input.language) ? `Language: ${languageLine(input.language)}` : "",
       `Write for: ${platforms.join(", ")}. youtube needs "title" and "description" (caption empty); the others need "caption".`,
       // R1510: hashtags were often left out; every place that allows them gets its own.
       `Give every platform whose rules allow hashtags its own "hashtags", within its range: from their keywords first, then words really in the text. Leave "hashtags" empty only where the rules say No hashtags.`,

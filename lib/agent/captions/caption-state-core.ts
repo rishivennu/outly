@@ -1,4 +1,5 @@
 import type { CaptionContext, CaptionInfo, CaptionInput, CaptionState, Platform } from "../contract";
+import { seriesPointer, type CaptionLanguage } from "./caption-language-core";
 
 /**
  * R1595: one answer to "does this destination have a real caption?", shared by retrieval, bulk writing and the Calendar.
@@ -138,4 +139,32 @@ export function editedHere(texts: readonly string[] | undefined, t: Pick<Caption
 export function keepSeriesTag(written: string, tag: string | null): string {
   const body = withoutSeries(written);
   return tag ? (body ? `${tag}\n\n${body}` : tag) : body;
+}
+
+/**
+ * R1598: the series tag of a post that has none in its words, from its title ("Part 02") and its batch's size
+ * ("Series · clip.mp4 · 10 parts"). Null when either is missing.
+ */
+export function seriesTagFrom(title: string | null | undefined, batchName: string | null | undefined): string | null {
+  const n = /\bpart\s*0*(\d{1,4})\b/i.exec(title ?? "");
+  const m = /\b(\d{1,4})\s+parts\b/i.exec(batchName ?? "") ?? /\bpart\s*\d{1,4}\s+of\s+(\d{1,4})\b/i.exec(title ?? "");
+  if (!n || !m) return null;
+  const i = Number(n[1]);
+  const of = Number(m[1]);
+  return i > 0 && of >= i ? `Part ${i} of ${of}` : null;
+}
+
+/** R1598: a series caption keeps "Part N of M" first and points to the next part (the last part points back to the first). */
+export function seriesCaption(written: string, tag: string | null, language: CaptionLanguage | null = null): string {
+  const out = keepSeriesTag(written, tag);
+  const m = tag ? /part\s+(\d{1,4})\s+of\s+(\d{1,4})/i.exec(tag) : null;
+  if (!m) return out;
+  const i = Number(m[1]);
+  const of = Number(m[2]);
+  if (of < 2) return out;
+  const next = i < of ? i + 1 : 1;
+  // The writer already pointed there: never said twice.
+  if (new RegExp(`\\bpart\\s*0*${next}\\b`, "i").test(withoutSeries(written))) return out;
+  const say = seriesPointer(language);
+  return `${out}\n\n${i < of ? say.next(next) : say.last}`;
 }

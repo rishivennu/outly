@@ -344,11 +344,17 @@ export const isUnconfirmedAnswer = (e: unknown) => !!e && typeof e === "object" 
 export const usagePct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
 
 /** The settings fields that changed, so a PATCH never resets what the creator did not touch. */
-export function settingsPatch(before: SettingsView, after: SettingsView): Partial<Pick<SettingsView, "replyMode" | "permissions" | "hours" | "maxActionsDay" | "maxRepliesDay" | "enabled" | "autonomy" | "autoMaxPosts">> {
+export function settingsPatch(
+  before: SettingsView,
+  after: SettingsView,
+): Partial<Pick<SettingsView, "replyMode" | "permissions" | "hours" | "maxActionsDay" | "maxRepliesDay" | "enabled" | "autonomy" | "autoMaxPosts"> & { preferences: Pick<AgentPrefs, "captionLanguage"> }> {
   const out: Record<string, unknown> = {};
   for (const k of ["enabled", "replyMode", "permissions", "hours", "maxActionsDay", "maxRepliesDay", "autonomy", "autoMaxPosts"] as const) {
     if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k];
   }
+  // R1598: only the caption language is set from the sheet; the rest of what the agent remembers is set in the chat.
+  const lang = (s: SettingsView) => s.preferences?.captionLanguage ?? "video";
+  if (lang(before) !== lang(after)) out.preferences = { captionLanguage: lang(after) };
   return out;
 }
 

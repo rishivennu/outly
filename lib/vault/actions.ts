@@ -1,12 +1,12 @@
 import "server-only";
 import type { ExternalPost, Media, SocialAccount } from "@prisma/client";
-import { Readable } from "node:stream";
 import { db } from "../db";
 import { HttpError } from "../http";
 import { realUserId, type SessionUser } from "../auth";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { isPdfMime, supportsFormat } from "../formats";
 import { storage } from "../storage";
+import { toWebStream } from "../storage/web-stream";
 import { ownedMedia, ownedPost } from "../services";
 import { inLibraryView } from "../media/reach";
 import { composerChoices } from "../profiles";
@@ -379,7 +379,7 @@ export async function itemFile(user: SessionUser, key: string, mediaId: string) 
   if (!m) throw new HttpError(404, "That file isn't part of this item.", "NOT_FOUND");
   const r = await storage.read(m.storageKey).catch(() => null);
   if (!r) throw new HttpError(404, "That file is gone from storage.", "NO_MEDIA");
-  return { stream: Readable.toWeb(r.stream) as ReadableStream, size: r.size, filename: m.originalFilename || `${m.id}`, mimeType: m.mimeType };
+  return { stream: toWebStream(r.stream), size: r.size, filename: m.originalFilename || `${m.id}`, mimeType: m.mimeType };
 }
 
 /* ---------------- republish ---------------- */

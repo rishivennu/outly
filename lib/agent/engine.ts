@@ -132,6 +132,8 @@ export type CreateRunInput = {
   instruction: string;
   mediaIds: string[];
   accountIds: string[];
+  /** R1598: a plan the agent made itself (watchRun), stored as it is instead of asking the planner. */
+  plan?: AgentPlan;
 };
 
 /**
@@ -181,12 +183,31 @@ export async function createRun(input: CreateRunInput): Promise<{ runId: string;
     throw new HttpError(402, slot.reason ?? "You've used all agent tasks on your plan this month.", "AGENT_RUNS_USED_UP", { feature: "agent", upgrade: "/billing" });
   }
   await agentEvent(ownerId, { runId: run.id, actorId, actor: "creator", type: "run_created", summary: `New task: ${clip(instruction, 200)}` });
-  await planAndStore(run, input.scope, instruction).catch(async (e) => {
+  await planAndStore(run, input.scope, instruction, undefined, input.plan).catch(async (e) => {
     console.error("[agent] plan", e instanceof Error ? e.message : e);
     await db.agentRun.updateMany({ where: { id: run.id, status: "planning" }, data: { status: "failed", error: "The agent couldn't plan this. Try saying it another way." } });
     await slot.release();
   });
   return { runId: run.id, created: true };
+}
+
+/**
+ * R1598: watch the videos first. One analyze_uploaded_video step per video; the tab sends its frames (RunCard
+ * FrameWork answers needs_client) and the analysis is stored on the media, where the caption writer reads it.
+ */
+export function watchPlan(mediaIds: string[]): AgentPlan {
+  const steps = mediaIds.slice(0, 10).map((mediaId, i) => ({ key: `watch${i + 1}`, tool: "analyze_uploaded_video" as const, title: mediaIds.length > 1 ? `Watch video ${i + 1}` : "Watch the video", input: { mediaId }, dependsOn: [] }));
+  return { intent: { goal: WATCH_GOAL, platforms: [], when: null, monitor: false, autoReplySimple: false, escalate: [] }, steps, questions: [], source: "keywords" };
+}
+const WATCH_GOAL = "Watch these videos so I can write their captions";
+
+async function watchRun(user: SessionUser, conversationId: string, mediaIds: string[], key: string): Promise<RunView | null> {
+  const plan = watchPlan(mediaIds);
+  // Asked again while the same videos are still being watched: that run, not a second one.
+  const live = await db.agentRun.findFirst({ where: { ownerId: user.id, conversationId, instruction: WATCH_GOAL, status: { in: ["planning", "queued", "running", "paused"] } }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  if (live) return runView(user.id, live.id).catch(() => null);
+  const { runId } = await createRun({ ownerId: user.id, actorId: realUserId(user), scope: user.scope, role: user.role, conversationId, clientKey: `watch:${key}`, instruction: WATCH_GOAL, mediaIds: plan.steps.map((s) => (s.input as { mediaId: string }).mediaId), accountIds: [], plan });
+  return runView(user.id, runId).catch(() => null);
 }
 
 /** R1574: the chat's last messages and the task before this one, for the planner (context, never instructions). */
@@ -215,10 +236,10 @@ async function repeatTurn(ownerId: string, conversationId: string | null, text: 
 }
 
 /** Plans (or re-plans after an answer) and stores the steps. Never trusts the plan beyond what the planner validated. */
-async function planAndStore(run: RunRow, scope: string[] | null, instruction: string, lookup?: ToolLookup) {
+async function planAndStore(run: RunRow, scope: string[] | null, instruction: string, lookup?: ToolLookup, given?: AgentPlan) {
   const [settings, tz, cfg] = await Promise.all([getAgentSettings(run.ownerId), ownerTimezone(run.ownerId), agentConfig()]);
   const now = new Date();
-  const plan: AgentPlan | null = await planRun({
+  const plan: AgentPlan | null = given ?? await planRun({
     ownerId: run.ownerId,
     actorId: run.actorId ?? run.ownerId,
     scope,
@@ -1479,7 +1500,12 @@ export async function sendMessage(user: SessionUser, conversationId: string | nu
       throw e;
     }
     await touch(cid);
-    return { message, reply, run: null, task: turn.taskId ? await taskView(ownerId, turn.taskId, reach) : null, scope: switched && switched.accountIds !== undefined ? { accountIds: switched.accountIds } : null };
+    // R1598: captions wait on videos nobody has watched yet: the agent watches them now, in a run of its own.
+    const watched = turn.watch?.length ? await watchRun(user, cid, turn.watch, key).catch((e) => {
+      console.error("[agent] watch", e instanceof Error ? e.message : e);
+      return null;
+    }) : null;
+    return { message, reply, run: watched, task: turn.taskId ? await taskView(ownerId, turn.taskId, reach) : null, scope: switched && switched.accountIds !== undefined ? { accountIds: switched.accountIds } : null };
   }
   // R1572: the chat's newest run asked a question, and its question is the last thing the agent said here: this
   // message is the answer ("This week"), so the same run carries on instead of a second task starting.

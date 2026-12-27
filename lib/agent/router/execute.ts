@@ -11,6 +11,8 @@ import { platformsIn } from "../intent-core";
 import { namedIn } from "./router-core";
 import type { Entities } from "../intent-core";
 import type { Who } from "../posts";
+import { agentMayUse } from "../policy-core";
+import type { ScheduledPage } from "../contract";
 import { scheduledTargets } from "../services/scheduled";
 import { loadTaskState, saveTaskState } from "../state/task-state";
 import { nextState, withResolution, withResult } from "../state/task-state-core";
@@ -80,13 +82,18 @@ export async function resolveV2(who: Who, v: V2, e: Entities): Promise<{ e: Enti
 export type ScheduledQ = { refs: AccountRef[]; platforms?: Entities["platforms"]; contentType?: string; from?: string | null; to?: string | null };
 export type V2Stored = { cards?: TaskCards; scheduledQ?: ScheduledQ };
 
+/** R1598: an account left off the card because this chat isn't set to it is not one the agent is barred from. */
+export function withReasons(who: Pick<Who, "scope" | "settings">, page: ScheduledPage): ScheduledPage {
+  return { ...page, restricted: page.restricted.map((r) => ({ ...r, reason: agentMayUse(who.scope, who.settings.permissions, { id: r.accountId, platform: r.platform ?? "" }) ? "not_selected" : "not_allowed" })) };
+}
+
 /** spec 5: scheduled destinations through lane B's service, as the card next to the post list. */
 export async function scheduledStep(who: Who, v: V2, e: Entities, resolution: Resolution): Promise<{ cards: TaskCards; q: ScheduledQ; postIds: string[]; targetIds: string[] }> {
   const t0 = Date.now();
   const q: ScheduledQ = { refs: resolution.refs, platforms: e.platforms, contentType: contentTypeOf(e), from: e.range?.from ?? null, to: e.range?.to ?? null };
   // spec 11: a failed read is tried again, a bounded number of times (evaluate-core).
   const { value: page, attempts } = await withReadRetry("retrieve_scheduled", v.state ?? emptyTaskState(who.now), () =>
-    scheduledTargets({ ownerId: who.ownerId, scope: who.scope, accountIds: readyIds(resolution), platforms: e.platforms ?? undefined, contentType: contentTypeOf(e), from: q.from ? new Date(q.from) : null, to: q.to ? new Date(q.to) : null }, { now: who.now }),
+    scheduledTargets({ ownerId: who.ownerId, scope: who.scope, accountIds: readyIds(resolution), platforms: e.platforms ?? undefined, contentType: contentTypeOf(e), from: q.from ? new Date(q.from) : null, to: q.to ? new Date(q.to) : null }, { now: who.now }).then((p) => withReasons(who, p)),
   );
   const card = scheduledCard(page, resolution);
   await agentLog(who.ownerId, { correlationId: v.cid, stage: "service", actorId: who.actorId, summary: `Scheduled: ${page.total}.`, data: { name: "scheduledTargets", attempts, counts: { total: page.total, rows: page.rows.length, restricted: card.restricted.length, unlinked: card.unlinked } }, ms: Date.now() - t0 });
@@ -100,7 +107,7 @@ export async function scheduledPage(who: Who, q: ScheduledQ, cursor: string | nu
     return ok.success ? [ok.data] : [];
   });
   const resolution = await resolveAccountsFor(who, refs.length ? refs : [{ kind: "selected" }]);
-  const page = await scheduledTargets({ ownerId: who.ownerId, scope: who.scope, accountIds: readyIds(resolution), platforms: q.platforms ?? undefined, contentType: contentTypeOf({ format: q.contentType === "video" ? "video" : null }), from: q.from ? new Date(q.from) : null, to: q.to ? new Date(q.to) : null, cursor }, { now: who.now });
+  const page = withReasons(who, await scheduledTargets({ ownerId: who.ownerId, scope: who.scope, accountIds: readyIds(resolution), platforms: q.platforms ?? undefined, contentType: contentTypeOf({ format: q.contentType === "video" ? "video" : null }), from: q.from ? new Date(q.from) : null, to: q.to ? new Date(q.to) : null, cursor }, { now: who.now }));
   return scheduledCard(page, resolution);
 }
 

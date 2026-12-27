@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { toWebStream } from "@/lib/storage/web-stream";
 import { HttpError, route } from "@/lib/http";
 import { storage } from "@/lib/storage";
 import { imgKey } from "@/lib/profile-card-core";
@@ -16,7 +16,7 @@ export const GET = route<{ params: { name: string } }>(async (_req, { params }) 
   if (!key) throw new HttpError(404, "Not found");
   const obj = await storage.read(key).catch(() => null);
   if (!obj) throw new HttpError(404, "Not found");
-  return new Response(Readable.toWeb(obj.stream) as ReadableStream, {
+  return new Response(toWebStream(obj.stream), {
     headers: {
       "Content-Type": "image/jpeg",
       ...(obj.size ? { "Content-Length": String(obj.size) } : {}),

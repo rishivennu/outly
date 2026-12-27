@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, ListChecks, RotateCcw, ShieldCheck, Undo2 } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, ListChecks, RotateCcw, ShieldCheck, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Sheet } from "@/components/shared/Sheet";
@@ -13,6 +13,7 @@ import { useToast } from "@/components/shared/Toast";
 import { announcePostsChanged } from "@/lib/client/posts-changed";
 import { PLATFORMS, type Platform } from "@/lib/domain";
 import type { AccountCapsView, ChangeLine, OperationView, PostLine, TaskView } from "@/lib/agent/views";
+import { CAPTION_LANGUAGES, LANGUAGE_LABEL, languageSay, type CaptionLanguage } from "@/lib/agent/captions/caption-language-core";
 import { cn } from "@/lib/utils";
 import { agentApi, CARD, errText, SectionTitle, SMALL_BTN, StatusText, When } from "./bits";
 import { platformName, TONE_DOT, unwrap } from "./agent-core";
@@ -366,6 +367,7 @@ export function TaskCard({ task, disabled, canDecide, onTask, onSay, onScope, pi
       </SectionTitle>
       <p className="text-sm font-medium [overflow-wrap:anywhere]">{op.what}</p>
       <p className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{op.scope}</p>
+      {preview && task.captionLanguage && <LanguageSwitch value={task.captionLanguage} disabled={disabled || busy !== null || locked} onPick={(l) => say(languageSay(l))} />}
       {done && <p className="mt-2 text-[15px] font-semibold" data-agent-result-line>{done}</p>}
 
       {(kind === "progress" || kind === "paused") && (
@@ -915,6 +917,21 @@ function Changes({ taskId, stamp, preview, decide, busy = false, tz }: { taskId:
           {more ? "Loading…" : "Show more"}
         </button>
       )}
+    </div>
+  );
+}
+
+/** R1598: the language the preview's captions are in; another one asks the agent to write them again in it. */
+function LanguageSwitch({ value, disabled, onPick }: { value: CaptionLanguage; disabled: boolean; onPick: (l: CaptionLanguage) => void }) {
+  return (
+    <div role="group" aria-label="Caption language" className="mt-3 flex flex-wrap items-center gap-2" data-agent-language>
+      <span className="text-[13px] text-muted-foreground">Language</span>
+      {CAPTION_LANGUAGES.map((l) => (
+        <button key={l} type="button" aria-pressed={l === value} disabled={disabled && l !== value} className={cn(CHIP, "gap-1.5 aria-pressed:bg-lime/25 aria-pressed:font-semibold aria-pressed:text-foreground")} onClick={() => l !== value && onPick(l)}>
+          {l === value && <Check className="h-4 w-4" aria-hidden />}
+          {LANGUAGE_LABEL[l]}
+        </button>
+      ))}
     </div>
   );
 }

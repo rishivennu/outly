@@ -4,8 +4,10 @@ import { PLATFORMS } from "../../domain";
 import { HttpError } from "../../http";
 import { assertPostSchedulable } from "../../posts/guard-server";
 import { buildPreview } from "../bulk";
+import { CAPTION_LANGUAGES } from "../captions/caption-language-core";
 import { POST_STATUSES, type Action, type Entities, type StatusFilter } from "../intent-core";
-import { findPosts, getPost, lineOf, MAX_POSTS, queryOf, type Who } from "../posts";
+import { agentMayUse } from "../policy-core";
+import { accountNames, findPosts, getPost, lineOf, MAX_POSTS, queryOf, type Found, type Who } from "../posts";
 import { readEntities, type Risk } from "../task-core";
 import { assertToolPermission } from "./permission";
 
@@ -73,7 +75,9 @@ export const Line = z.object({ id: z.string(), title: z.string(), status: z.stri
  * R1588: `next` is the `offset` that reads the following lines, null on the last page. `total` counts every matching post (the engine reads
  * all pages itself), so a model that needs lines past the first page asks again with `offset: next` instead of guessing.
  */
-const ListOut = z.object({ lines: z.array(Line), total: z.number().int(), truncated: z.boolean(), notAllowed: z.number().int(), unknownAccounts: z.array(z.string()), next: z.number().int().nullable() });
+const HeldOut = z.object({ posts: z.number().int(), outside: z.boolean(), picked: z.array(z.string()), accounts: z.array(z.object({ name: z.string(), platform: z.string(), allowed: z.boolean() })), unlinked: z.object({ posts: z.number().int(), platforms: z.array(z.string()) }) });
+type Held = z.infer<typeof HeldOut>;
+const ListOut = z.object({ lines: z.array(Line), total: z.number().int(), truncated: z.boolean(), notAllowed: z.number().int(), unknownAccounts: z.array(z.string()), next: z.number().int().nullable(), held: HeldOut.optional() });
 type ListOut = z.infer<typeof ListOut>;
 const PreviewOut = z.object({
   /** Null when no post matched: there is nothing to approve. */
@@ -102,7 +106,32 @@ async function list(who: Who, e: Entities, offset = 0): Promise<ListOut> {
   const { query, unknownAccounts } = await queryOf(who, e);
   const found = await findPosts(who, query);
   const end = offset + LIST_LINES;
-  return { lines: found.posts.slice(offset, end).map(lineOf), total: found.total, truncated: found.truncated, notAllowed: found.notAllowed, unknownAccounts, next: end < found.posts.length ? end : null };
+  const held = found.posts.length ? null : await heldOf(who, found, query.platforms ?? null);
+  return { lines: found.posts.slice(offset, end).map(lineOf), total: found.total, truncated: found.truncated, notAllowed: found.notAllowed, unknownAccounts, next: end < found.posts.length ? end : null, ...(held ? { held } : {}) };
+}
+
+/**
+ * R1598: nothing listed, but posts matched: where they go, so the answer leads with them (never "found none").
+ * `outside` = they match once the chat's accounts are set aside; else they are on accounts the agent may not use.
+ */
+async function heldOf(who: Who, found: Found, platforms: string[] | null): Promise<Held | null> {
+  const src = found.outside ?? (found.notAllowed ? found : null);
+  if (!src) return null;
+  const all = [...src.posts, ...src.blocked];
+  const targets = all.flatMap((p) => p.targets.filter((t) => !platforms?.length || platforms.includes(t.platform)));
+  const names = await accountNames(who.ownerId, targets.map((t) => t.socialAccountId));
+  const pick = new Set(found.outside ? (who.pick ?? []) : []);
+  const accounts = new Map<string, { name: string; platform: string; allowed: boolean }>();
+  for (const t of targets) if (t.socialAccountId && !pick.has(t.socialAccountId) && names.get(t.socialAccountId)) accounts.set(t.socialAccountId, { name: names.get(t.socialAccountId)!, platform: t.platform, allowed: agentMayUse(who.scope, who.settings.permissions, { id: t.socialAccountId, platform: t.platform }) });
+  const unlinked = all.filter((p) => p.targets.some((t) => !t.socialAccountId && (!platforms?.length || platforms.includes(t.platform))));
+  const picked = found.outside ? [...(await accountNames(who.ownerId, who.pick ?? [])).values()].filter(Boolean) : [];
+  return {
+    posts: src.posts.length + src.notAllowed,
+    outside: !!found.outside,
+    picked,
+    accounts: [...accounts.values()].slice(0, 8),
+    unlinked: { posts: unlinked.length, platforms: [...new Set(unlinked.flatMap((p) => p.targets.filter((t) => !t.socialAccountId).map((t) => t.platform)))] },
+  };
 }
 
 /** R1588: a list reads later pages with `offset` (the `next` of the page before). */
@@ -209,7 +238,7 @@ export const opsTools: OpsTool<any, any>[] = [
   changer("bulk_move_posts_to_draft", "unschedule", "Takes the matching scheduled posts off the schedule and keeps them as drafts.", {}),
   changer("bulk_retry_failed_publish", "retry_failed", "Sends the failed destinations of the matching posts again.", {}, "high"),
   // R1568
-  changer("bulk_generate_captions", "generate_captions", "Writes a caption, a title where the platform has one, and hashtags for the matching posts that have no caption, in the creator's voice, from what each post already says about itself. One AI request per post.", {}),
+  changer("bulk_generate_captions", "generate_captions", "Writes a caption, a title where the platform has one, and hashtags for the matching posts that have no caption, in the creator's voice, from what each post already says about itself. One AI request per post. `language` (R1598) only when the creator named one.", { language: z.enum(CAPTION_LANGUAGES).nullish() }),
   // R1595
   changer("bulk_generate_hashtags", "generate_hashtags" as Action, "Writes hashtags for the matching posts from what each post says about itself (its transcript, analysis or description) and adds them after the hashtags already there; no tag is ever dropped. One AI request per post.", {}),
   changer("draft_best_post_for_platform", "repurpose_best", "Finds the published post with the best numbers and prepares it as ONE new draft for other connected accounts. Never publishes or schedules.", {}),

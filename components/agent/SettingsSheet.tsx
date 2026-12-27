@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { agentApi, errText, PracticeTag, SMALL_BTN, When } from "./bits";
 import { DAY_NAMES, forgetPatch, KNOWLEDGE_LABEL, MEMORY_EMPTY, memoryRows, platformName, settingsPatch, unwrap, validClock, type MemoryRow } from "./agent-core";
 import { accountName, Avatar } from "./AccountPicker";
+import { CAPTION_LANGUAGES, LANGUAGE_LABEL } from "@/lib/agent/captions/caption-language-core";
 
 /** Categories autopilot may answer. High-risk ones are never offered: they always come to the creator. */
 const AUTO_CATEGORIES: MessageCategory[] = ["greeting", "thanks", "faq", "question", "availability", "feedback"];
@@ -65,7 +66,10 @@ export function SettingsSheet({ open, onOpenChange, settings, accounts, canDecid
   useEffect(() => {
     const before = base.current;
     base.current = settings;
-    setDraft((d) => ({ ...settings, ...settingsPatch(before, d) }));
+    setDraft((d) => {
+      const { preferences, ...rest } = settingsPatch(before, d);
+      return { ...settings, ...rest, ...(preferences ? { preferences: { ...settings.preferences, ...preferences } } : {}) };
+    });
   }, [settings]);
   useEffect(() => {
     if (!open) return;
@@ -255,6 +259,19 @@ function AutomationTab({ draft, setDraft, off, autopilot }: Form) {
           ))}
         </div>
         <p className="mt-1 text-[12px] text-muted-foreground">How many posts one auto-run change may touch is in Limits and hours.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend className="text-[13px] font-semibold">Caption language</legend>
+        <div className="mt-2 grid grid-cols-1 gap-1">
+          {CAPTION_LANGUAGES.map((l) => (
+            <label key={l} className={RADIO}>
+              <input type="radio" name="agent-caption-language" className="mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--lime-ink))]" checked={(draft.preferences?.captionLanguage ?? "video") === l} disabled={off} onChange={() => setDraft((d) => ({ ...d, preferences: { ...d.preferences, captionLanguage: l } }))} />
+              <span className="font-medium">{LANGUAGE_LABEL[l]}</span>
+            </label>
+          ))}
+        </div>
+        <p className="mt-1 text-[12px] text-muted-foreground">You can still ask for another language in the chat.</p>
       </fieldset>
     </div>
   );

@@ -23,10 +23,13 @@ import { ownedPost, retryTarget } from "../services";
 import { republish } from "../vault/actions";
 import { agentGate } from "./access";
 import { agentEvent } from "./audit";
+import { agentMayUse } from "./policy-core";
 import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { needsCaption } from "../calendar/where";
 import { captionSources, writeCaptions } from "./captions";
-import { editedHere, keepSeriesTag, seriesTagOf } from "./captions/caption-state-core";
+import { editedHere, seriesCaption, seriesTagFrom, seriesTagOf } from "./captions/caption-state-core";
+import type { CaptionLanguage } from "./captions/caption-language-core";
+import { onAccount, outsidePickText, watchingText } from "./outcome/empty-core";
 import { editedTexts } from "./services/scheduled";
 import { addDays, atLocal, civilAt, civilKey, dayStart, timeAt, timeLabel } from "./dates-core";
 import type { Entities } from "./intent-core";
@@ -125,6 +128,12 @@ const parse = <T>(s: string | null | undefined, fallback: T): T => {
 };
 
 const listOf = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** R1598: the language this chat asked for, else the creator's saved default; null = their own language, as before. */
+export function captionLanguageOf(who: Pick<Who, "settings">, e: Pick<Entities, "language">): CaptionLanguage | null {
+  const l = e.language ?? who.settings.preferences.captionLanguage ?? null;
+  return l && l !== "video" ? l : null;
+}
 
 export function whatOf(e: Entities): string {
   const op = opOf(e);
@@ -575,7 +584,7 @@ const GEN_CONCURRENCY = 4;
 
 /** What a preview has to say beyond its counts. `say` replaces the usual preview line, `note` follows it, `ask` is a question to answer first. */
 type Said = { say?: string; note?: string; ask?: { question: string; chips: string[] } };
-type Built = Said & { rows: Row[]; what?: string; unknownAccounts?: string[]; accounts?: { id: string; platform: string; name: string }[]; schedule?: SpreadJson };
+type Built = Said & { rows: Row[]; what?: string; unknownAccounts?: string[]; accounts?: { id: string; platform: string; name: string }[]; schedule?: SpreadJson; watch?: string[] };
 const many = (c: number, one: string, more = `${one}s`) => `${c} ${c === 1 ? one : more}`;
 
 /** R1595: hashtags as tokens; a new list keeps every tag already there and adds the new ones once (case-insensitive). */
@@ -591,6 +600,15 @@ export function mergeHashtags(existing: string | null | undefined, added: string
   return out.join(" ");
 }
 
+/** R1598: the videos of these posts that have no analysis yet (most WATCH_MAX), to be watched before any caption is written. */
+const WATCH_MAX = 10;
+async function unwatched(ownerId: string, posts: FoundPost[]): Promise<string[]> {
+  const ids = [...new Set(posts.map((p) => p.mediaId).filter((x): x is string => !!x))];
+  if (!ids.length) return [];
+  const rows = await db.media.findMany({ where: { id: { in: ids }, userId: ownerId, deletedAt: null, mimeType: { startsWith: "video/" } }, select: { id: true, analysis: true } });
+  return rows.filter((m) => !m.analysis?.trim()).map((m) => m.id).slice(0, WATCH_MAX);
+}
+
 const NOTHING_TO_READ = "There is nothing I can read about this post (no transcript, video analysis or description), so I didn't guess. Add a few words about it in the editor, or analyse the video first.";
 
 /**
@@ -604,7 +622,7 @@ const NOTHING_TO_READ = "There is nothing I can read about this post (no transcr
  * destination, so the rest of the same post is still written. Words over a platform limit, or using a word the
  * creator asked the agent to avoid, are flagged and never saved.
  */
-async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags"): Promise<Built> {
+async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags", language: CaptionLanguage | null = null): Promise<Built> {
   const sources = await captionSources(who.ownerId, posts.map((p) => p.id));
   const edited = mode === "captions" ? await editedTexts(who.ownerId, posts.map((p) => p.id)) : new Map<string, string[]>();
   const byPost = new Map<string, Row[]>();
@@ -662,7 +680,7 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
     const off = byPost.get(p.id) ?? [];
     const targets = wanting(p);
     const platforms = PLATFORMS.filter((x) => targets.some((t) => t.platform === x));
-    const w = await writeCaptions(who, sources.get(p.id)!, platforms);
+    const w = await writeCaptions(who, sources.get(p.id)!, platforms, mode === "captions" ? language : null);
     if (!w.ok) {
       if (w.blocked) {
         state.blocked ??= w.blocked;
@@ -695,7 +713,7 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
           out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "skipped", reason: "The writer had nothing for this platform." });
           continue;
         }
-        set.push([f.body, keepSeriesTag(body, seriesTagOf(t[f.body]))]);
+        set.push([f.body, seriesCaption(body, seriesTagOf(t[f.body]) ?? seriesTagOf(t.caption) ?? seriesTagOf(t.description) ?? seriesTagFrom(p.title, p.batchName), language)]);
         if (f.title && c.title?.trim() && !(t.title ?? "").trim()) set.push(["title", c.title.trim()]);
         if (f.hashtags && c.hashtags?.trim() && !(t.hashtags ?? "").trim()) set.push(["hashtags", c.hashtags.trim()]);
       }
@@ -710,19 +728,24 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
   });
   const rows = [...posts, ...blockedPosts].flatMap((p) => byPost.get(p.id) ?? []);
   const ready = new Set(rows.filter((r) => r.status === "pending").map((r) => r.postId)).size;
+  // R1598: a video nobody has watched yet is watched first (lib/agent/engine.ts watchRun), never captioned from filler.
+  const unread = posts.filter((p) => rows.some((r) => r.postId === p.id && r.code === "cannot_analyze"));
+  const watch = mode === "captions" ? await unwatched(who.ownerId, unread) : [];
   const notes: string[] = [];
   const thing = mode === "hashtags" ? "hashtags" : "a caption";
   if (state.asked) notes.push(`Writing them used ${many(state.asked, "AI request")}.`);
   if (state.blocked) notes.push(state.blocked.message);
-  if (state.cannot && ready) notes.push(`${many(state.cannot, "post")} had nothing I could read, so I didn't guess ${mode === "hashtags" ? "hashtags" : "captions"} for ${state.cannot === 1 ? "it" : "them"}.`);
+  if (watch.length) notes.push(watchingText(watch.length));
+  else if (state.cannot && ready) notes.push(`${many(state.cannot, "post")} had nothing I could read, so I didn't guess ${mode === "hashtags" ? "hashtags" : "captions"} for ${state.cannot === 1 ? "it" : "them"}.`);
   if (state.left) notes.push(`${many(state.left, "more post")} still ${state.left === 1 ? "needs" : "need"} ${thing}${state.blocked ? "." : `: I write ${GEN_MAX} at a time. Approve these, then ask again for the rest.`}`);
-  const said: Said = notes.length ? { note: notes.join(" ") } : {};
+  const said: Said & { watch?: string[] } = { ...(notes.length ? { note: notes.join(" ") } : {}), ...(watch.length ? { watch } : {}) };
   // Nothing to approve: say why, in place of "none of them needs this change".
   if (!ready && state.blocked) return { rows, say: state.blocked.message };
   const open = rows.filter((r) => r.status !== "already");
   if (!ready && open.length && open.every((r) => r.status === "skipped") && !rows.some((r) => isBlocking(r.code))) {
     const first = open[0]!.reason ?? "";
     const lead = mode === "hashtags" ? `I found ${many(posts.length, "post")} for hashtags` : `I found ${many(posts.length, "post")} with no caption`;
+    if (watch.length && watch.length >= state.cannot) return { rows, watch, say: `${lead}. ${watchingText(watch.length)}` };
     return { rows, ...said, say: `${lead}, but couldn't write ${posts.length === 1 ? "it" : "any of them"}. ${open.every((r) => r.reason === first) ? first : "Open the list to see why for each post."}` };
   }
   return { rows, ...said };
@@ -775,7 +798,7 @@ async function bestDraftRows(who: Who, posts: FoundPost[], e: Entities): Promise
 
 /** `reapprove`: posts in this change that were already approved and will need approval again once their words change. */
 /** `blocked` and `needsInput` (R1574): posts the agent may not change yet, and posts waiting for a decision (a time that has passed). */
-export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number; schedule?: ScheduleSummary };
+export type PreviewResult = Said & { operationId: string | null; posts: number; toChange: number; reapprove: number; truncated: boolean; notAllowed: number; unknownAccounts: string[]; accounts: { id: string; platform: string; name: string }[]; blocked?: number; needsInput?: number; schedule?: ScheduleSummary; unlinked?: { posts: number; platforms: string[] }; restrictedNames?: string[]; watch?: string[] };
 
 /**
  * New words on a post that was approved send it back for approval (lib/review.ts: an approval only clears the
@@ -877,6 +900,38 @@ async function reuseWritten(who: Who, input: { taskId: string | null; conversati
   return db.agentOperation.findFirst({ where: { id: hit.id, ownerId: who.ownerId } });
 }
 
+/** R1598: blocked posts whose blocked destination has no connected account linked (nothing to grant: an account to pick). */
+function unlinkedOf(who: Who, posts: FoundPost[], q: Parameters<typeof blockedTargets>[2]): { posts: number; platforms: string[] } {
+  const platforms = new Set<string>();
+  let n = 0;
+  for (const p of posts) {
+    const off = blockedTargets(who, p, q).filter((t) => !t.socialAccountId);
+    if (!off.length) continue;
+    n++;
+    for (const t of off) platforms.add(t.platform);
+  }
+  return { posts: n, platforms: PLATFORMS.filter((x) => platforms.has(x)) };
+}
+
+/** R1598: "@cafetube (YouTube)" for each account a held row is on. */
+async function restrictedLabels(ownerId: string, restricted: Restricted): Promise<string[]> {
+  const names = await accountNames(ownerId, [...restricted.keys()]);
+  return [...restricted].flatMap(([id, r]) => (names.get(id) ? [onAccount({ name: names.get(id)!, platform: r.platform })] : [])).slice(0, 8);
+}
+
+/** R1598: the ask matched nothing on the chat's accounts but matches posts elsewhere: which, and why they were left alone. */
+async function outsideSay(who: Who, e: Entities, q: Parameters<typeof blockedTargets>[2], out: NonNullable<Awaited<ReturnType<typeof findPosts>>["outside"]>): Promise<string> {
+  const all = [...out.posts, ...out.blocked];
+  const inAsk = (p: FoundPost) => p.targets.filter((t) => !q.platforms?.length || (q.platforms as string[]).includes(t.platform));
+  const unlinkedPosts = all.filter((p) => inAsk(p).some((t) => !t.socialAccountId));
+  const platforms = PLATFORMS.filter((x) => unlinkedPosts.some((p) => inAsk(p).some((t) => !t.socialAccountId && t.platform === x)));
+  const [picked, there] = await Promise.all([accountNames(who.ownerId, who.pick ?? []), accountNames(who.ownerId, all.flatMap((p) => inAsk(p).map((t) => t.socialAccountId)))]);
+  const pickSet = new Set(who.pick ?? []);
+  const platformOf = new Map(all.flatMap((p) => p.targets.flatMap((t) => (t.socialAccountId ? [[t.socialAccountId, t.platform] as const] : []))));
+  const elsewhere = [...there].filter(([id, name]) => !pickSet.has(id) && !!name).map(([id, name]) => ({ label: onAccount({ name, platform: platformOf.get(id) ?? "" }), allowed: agentMayUse(who.scope, who.settings.permissions, { id, platform: platformOf.get(id) ?? "" }) }));
+  return outsidePickText(scopeLabel(e), { posts: out.posts.length + out.notAllowed, picked: [...picked.values()].filter(Boolean), elsewhere, unlinked: unlinkedPosts.length ? { posts: unlinkedPosts.length, platforms } : undefined });
+}
+
 /**
  * Finds the posts and stores the exact changes as an operation waiting for approval. Writes nothing to any post.
  * An earlier preview of the same task is superseded; the same request twice returns the first preview.
@@ -896,10 +951,11 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
   const flagOff = !!flag && who.settings.permissions[flag] === false;
   const matched = found.posts.length + blockedPosts.length;
   let none: PreviewResult = { operationId: null, posts: matched, toChange: 0, reapprove: 0, truncated: found.truncated, notAllowed: Math.max(0, found.notAllowed - blockedPosts.length), unknownAccounts: q0.unknownAccounts, accounts: q0.accounts };
+  if (!matched && e.action && found.outside) return { ...none, say: await outsideSay(who, e, query, found.outside) };
   if (!matched || !e.action) return none;
   // The agent settings are part of what the preview was made with: access granted since makes a fresh one.
   const perms = who.settings.permissions;
-  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules], e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
+  const hash = createHash("sha1").update(JSON.stringify([e, found.posts.map((p) => [p.id, p.updatedAt.getTime()]), blockedPosts.map((p) => p.id), [perms.accounts, perms.platforms, perms.editCaptions, perms.manageSchedules], e.action === "generate_captions" ? captionLanguageOf(who, e) : null, e.action === "redistribute" ? Math.floor(who.now.getTime() / 600_000) : 0])).digest("hex").slice(0, 24);
   // Written captions cost AI requests, so their key has no task in it: the same ask from two tabs is one writing.
   const idemKey = isGenKind(e.action) ? `gen:${hash}` : `prev:${input.taskId ?? "-"}:${hash}`;
   let claim: AgentOperation | null = null;
@@ -918,7 +974,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     : flagOff
     ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
     : isGenKind(e.action)
-      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags").catch(async (err: unknown) => {
+      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags", captionLanguageOf(who, e)).catch(async (err: unknown) => {
           if (claimed) await dropClaim(claimed);
           throw err;
         })
@@ -936,7 +992,10 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
                     : [],
           };
   const rows = built.rows;
-  none = { ...none, ...(built.say ? { say: built.say } : {}), ...(built.note ? { note: built.note } : {}), ...(built.ask ? { ask: built.ask } : {}), ...(built.schedule ? { schedule: summaryOf(built.schedule) } : {}), unknownAccounts: built.unknownAccounts ?? none.unknownAccounts, accounts: built.accounts ?? none.accounts };
+  // A post can have one allowed copy and one unlinked one: every post is checked, not only the fully blocked.
+  const unlinked = unlinkedOf(who, [...found.posts, ...blockedPosts], query);
+  const restrictedNames = unlinked.posts ? await restrictedLabels(who.ownerId, restricted) : [];
+  none = { ...none, ...(built.say ? { say: built.say } : {}), ...(built.note ? { note: built.note } : {}), ...(built.ask ? { ask: built.ask } : {}), ...(built.schedule ? { schedule: summaryOf(built.schedule) } : {}), ...(built.watch?.length ? { watch: built.watch } : {}), ...(unlinked.posts ? { unlinked, restrictedNames } : {}), unknownAccounts: built.unknownAccounts ?? none.unknownAccounts, accounts: built.accounts ?? none.accounts };
   if (!rows.length) {
     if (claimed) await dropClaim(claimed);
     return none;

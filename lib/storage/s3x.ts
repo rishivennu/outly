@@ -104,6 +104,30 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
   const base = cfg.endpoint.replace(/\/$/, "");
   const url = (key: string, q = "") => `${base}/${cfg.bucket}/${key.split("/").map(encodeURIComponent).join("/")}${q ? `?${q}` : ""}`;
 
+  /**
+   * R1598: every GET/HEAD goes to fetch with a signal of its own. Inside a Next request, fetch dedupes a GET that has
+   * no signal: it tee()s the body and keeps the unread branch, which buffers the WHOLE object in native memory (a
+   * 150 MB video read held 150 MB of RSS until the request scope died). aws4fetch passes a bare Request, so it can
+   * never opt out; sign here and call fetch the way put() does.
+   */
+  const fetchRead = async (target: string, method: "GET" | "HEAD" = "GET", headers: Record<string, string> = {}) => {
+    for (let attempt = 0; ; attempt++) {
+      const s = await new AwsV4Signer({
+        url: target,
+        method,
+        headers,
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+        region: cfg.region || "auto",
+        service: "s3",
+      }).sign();
+      const r = await fetch(s.url.toString(), { method, headers: s.headers, cache: "no-store", signal: new AbortController().signal });
+      if (attempt >= 2 || (r.status < 500 && r.status !== 429)) return r;
+      await r.body?.cancel().catch(() => {});
+      await new Promise((ok) => setTimeout(ok, 100 * 2 ** attempt));
+    }
+  };
+
   const presign = async (method: "GET" | "PUT", target: string, ttlSec: number, contentLength?: number) => {
     const u = new URL(target);
     u.searchParams.set("X-Amz-Expires", String(ttlSec));
@@ -180,7 +204,7 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
     presignPart: (key: string, uploadId: string, n: number, size: number, ttlSec = 3600) =>
       presign("PUT", url(key, `partNumber=${n}&uploadId=${encodeURIComponent(uploadId)}`), ttlSec, size),
     async head(key: string) {
-      const r = await aws.fetch(url(key), { method: "HEAD" });
+      const r = await fetchRead(url(key), "HEAD");
       if (r.status === 404) return null;
       if (!r.ok) await fail(r, "head");
       return { size: Number(r.headers.get("content-length") ?? 0), type: r.headers.get("content-type") ?? "" };
@@ -188,7 +212,7 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
     async get(key: string, range?: { start: number; end: number }) {
       const headers: Record<string, string> = {};
       if (range) headers.range = `bytes=${range.start}-${range.end}`;
-      const r = await aws.fetch(url(key), { headers });
+      const r = await fetchRead(url(key), "GET", headers);
       if (!r.ok || !r.body) await fail(r, "get");
       // R1506: a ranged read must come back as that range. A 200 here would stream the whole object into an upload
       // that promised a few MiB; only a range that is already the whole file may answer 200.
@@ -207,7 +231,7 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
     /** R1508: up to `max` objects under `prefix`, in key order, after the key `after` (ListObjectsV2 start-after). */
     async listPage(prefix: string, after = "", max = 1000) {
       const q = `list-type=2&max-keys=${Math.max(1, Math.min(1000, max))}&prefix=${encodeURIComponent(prefix)}${after ? `&start-after=${encodeURIComponent(after)}` : ""}`;
-      const r = await aws.fetch(`${base}/${cfg.bucket}?${q}`);
+      const r = await fetchRead(`${base}/${cfg.bucket}?${q}`);
       if (!r.ok) await fail(r, "list");
       return parseList(await r.text());
     },
@@ -223,7 +247,7 @@ export function makeS3(cfg: S3Config, opts: { pinLength?: boolean } = {}) {
       let marker: string | null = null;
       for (let page = 0; page < 20; page++) {
         const q = `uploadId=${encodeURIComponent(uploadId)}&max-parts=1000${marker ? `&part-number-marker=${encodeURIComponent(marker)}` : ""}`;
-        const r = await aws.fetch(url(key, q));
+        const r = await fetchRead(url(key, q));
         if (!r.ok) await fail(r, "list parts");
         const { parts, truncated, next } = parseParts(await r.text());
         all.push(...parts);

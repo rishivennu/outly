@@ -262,7 +262,8 @@ export interface ScheduledPage {
   total: number;
   nextCursor: string | null;
   /** Scheduled targets on accounts the agent may not use, by account. */
-  restricted: { accountId: string; handle: string; count: number }[];
+  /** R1598: `platform` tells the same handle on two platforms apart; `reason` = not picked for this chat vs not allowed by the agent settings. */
+  restricted: { accountId: string; handle: string; count: number; platform?: string; reason?: "not_selected" | "not_allowed" }[];
   /** Scheduled targets with no linked account. */
   unlinked: number;
 }

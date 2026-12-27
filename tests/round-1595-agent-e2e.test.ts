@@ -104,7 +104,7 @@ describe("R1595 E2E: retrieval", () => {
     expect(rows.length).toBe(15);
     expect(first.total).toBe(15);
     expect(sortedByTime(rows)).toBe(true);
-    expect(first.restricted).toEqual([{ accountId: S.acc.curious.id, handle: expect.stringContaining("brightpixel_studio"), count: 45 }]);
+    expect(first.restricted).toEqual([{ accountId: S.acc.curious.id, handle: expect.stringContaining("brightpixel_studio"), count: 45, platform: "instagram" }]);
     expect(first.unlinked).toBe(1);
     expect(new Set(rows.map((r) => r.targetId)).size).toBe(rows.length);
   });
@@ -316,7 +316,7 @@ describe("R1595 E2E: through engine.sendMessage (router v2)", () => {
     const conv = await convOf(t1.message.id);
     expect(t1.task?.action).toBe("list");
     expect(t1.task?.cards?.scheduled?.total).toBe(15);
-    expect(t1.task?.cards?.scheduled?.restricted).toEqual([{ accountId: S.acc.curious.id, handle: "@brightpixel_studio", count: 45 }]);
+    expect(t1.task?.cards?.scheduled?.restricted).toEqual([{ accountId: S.acc.curious.id, handle: "@brightpixel_studio", count: 45, platform: "instagram", reason: "not_allowed" }]);
     const t2 = await send(u1(), conv, "On Instagram");
     expect(t2.task?.cards?.scheduled?.rows.every((r) => r.platform === "instagram")).toBe(true);
     expect(t2.task?.cards?.scheduled?.total).toBe(14);

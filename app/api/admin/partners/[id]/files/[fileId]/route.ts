@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { toWebStream } from "@/lib/storage/web-stream";
 import { HttpError } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
 import { db } from "@/lib/db";
@@ -16,7 +16,7 @@ export const GET = adminRoute<{ params: { id: string; fileId: string } }>("partn
   if (!obj) throw new HttpError(404, "That file is missing from storage.", "NOT_FOUND");
   const type = (PARTNER_FILE_TYPES as readonly string[]).includes(file.mime) ? file.mime : "application/octet-stream";
   const name = file.name.replace(/[^\w.\- ]+/g, "_").slice(0, 120) || "attachment";
-  return new Response(Readable.toWeb(obj.stream) as ReadableStream, {
+  return new Response(toWebStream(obj.stream), {
     headers: {
       "Content-Type": type,
       ...(obj.size ? { "Content-Length": String(obj.size) } : {}),

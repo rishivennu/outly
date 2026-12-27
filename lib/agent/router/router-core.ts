@@ -11,7 +11,7 @@ import { z } from "zod";
 import { PLATFORMS, type Platform } from "../../domain";
 import type { DateOpts } from "../dates-core";
 import { matchHandle, normHandle, type AccountRow } from "../accounts/resolver-core";
-import { ACTIONS, CONTROLS, EMPTY, IntentModel, parseTurn, platformsIn, turnFromModel, type Action, type Entities, type Turn } from "../intent-core";
+import { ACTIONS, CONTROLS, EMPTY, IntentModel, isPartsQuery, parseTurn, platformsIn, turnFromModel, type Action, type Entities, type Turn } from "../intent-core";
 import { decide, isPreviewStatus, mergeEntities, missingOf, type Decision, type TaskCtx } from "../task-core";
 import { OBJECTIVES, PLANNER_OBJECTIVES, type AccountRef, type Objective, type RouteOut, type StatePatch, type TaskState } from "../contract";
 import { editDistance } from "../accounts/resolver-core";
@@ -276,11 +276,24 @@ const ACTION_OF: Partial<Record<Objective, Action>> = {
 };
 
 /** The model's answer as a Turn, with the objective deciding the action when the model's action disagrees with it. */
-export function turnFromRouter(m: RouterModelOut, o: DateOpts): { turn: Turn; objective: Objective | null } {
+/**
+ * R1598: an account name the model gives is kept only when the creator typed it. A model that turns "part 2" into
+ * account names from the connected list must never make the reply ask about accounts nobody named.
+ */
+export function typedAccount(name: string, text: string): boolean {
+  const k = normHandle(name);
+  if (k.length < 2) return false;
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}._@]+/u).map((w) => w.replace(/^@+/, "").replace(/[.]+$/, ""));
+  if (words.includes(k)) return true;
+  // "Ann Q Example" typed with its spaces is still that name.
+  return k.length >= 6 && normHandle(text).replace(/[^\p{L}\p{N}._]/gu, "").includes(k);
+}
+
+export function turnFromRouter(m: RouterModelOut, o: DateOpts, text?: string): { turn: Turn; objective: Objective | null } {
   const base = turnFromModel({ ...m, kind: m.kind === "other" && isOpsObjective(m.objective) ? "request" : m.kind }, o);
   // A model that names only the action (the older intent shape) still names an objective through it.
   const objective = m.objective ?? (base.kind === "request" ? objectiveOf({ action: base.action, statuses: base.entities.statuses ?? null }) : null);
-  const accountNames = m.accounts?.map((a) => a.replace(/^@+/, "").trim()).filter(Boolean) ?? [];
+  const accountNames = m.accounts?.map((a) => a.replace(/^@+/, "").trim()).filter((a) => !!a && (text === undefined || typedAccount(a, text))) ?? [];
   const extra: Partial<Entities> = { ...(accountNames.length ? { accountNames } : {}), ...(m.brief ? { brief: m.brief } : {}) };
   if (base.kind === "patch") return { turn: { ...base, patch: { ...base.patch, ...extra } }, objective };
   if (!isOpsObjective(objective)) return { turn: base.kind === "request" ? base : { kind: "none" }, objective };
@@ -305,7 +318,7 @@ export function stateEntities(state: TaskState | null): Entities | null {
   return e.action ? e : null;
 }
 
-const scopePatchOnly = (p: Partial<Entities>) => Object.keys(p).every((k) => ["range", "allDates", "platforms", "limit", "batch", "query", "statuses", "accountNames", "missingCaption", "format"].includes(k));
+const scopePatchOnly = (p: Partial<Entities>) => Object.keys(p).every((k) => ["range", "allDates", "platforms", "limit", "batch", "query", "statuses", "accountNames", "missingCaption", "format", "language"].includes(k));
 
 /** A platform-only refinement keeps named accounts only when they are on one of the new platforms. */
 function keepAccounts(base: Entities, platforms: Platform[], rows: readonly AccountRow[]): string[] | null {
@@ -339,12 +352,16 @@ export function asksConnections(text: string): boolean {
 
 const routeOf = (kind: RouteOut["kind"], objective: Objective | null, patch: StatePatch, source: RouteOut["source"], confidence = 1): RouteOut => ({ kind, ...(objective ? { objective } : {}), patch, confidence, source });
 
+const heldOn = (state: TaskState | null) => !!state?.resolved && (state.resolved.status !== "resolved" || state.resolved.accounts.some((a) => a.state !== "ready"));
+
 function refinePlan(patch: Partial<Entities>, ctx: TaskCtx, state: TaskState | null, rows: readonly AccountRow[], source: RouteOut["source"]): RoutePlan | null {
   const open = ctx.open && (ctx.open.status === "awaiting_clarification" || isPreviewStatus(ctx.open.status)) ? ctx.open : null;
   const base = open?.entities ?? stateEntities(state) ?? ctx.lastList;
   if (!base?.action) return null;
   const p: Partial<Entities> = { ...patch };
   if (p.platforms?.length && p.accountNames === undefined) p.accountNames = keepAccounts(base, p.platforms, rows);
+  // R1598: "part 2" answering a held account question names posts by their part; the held account no longer scopes it.
+  if (isPartsQuery(p.query) && p.accountNames === undefined && base.accountNames?.length && heldOn(state)) p.accountNames = null;
   const next = mergeEntities({ ...base, fromOperationId: open ? base.fromOperationId : null, excludeOperationId: open ? base.excludeOperationId : null }, p);
   const objective = objectiveOf(next);
   const sp: StatePatch = { ...(p.platforms ? { platforms: p.platforms } : {}), ...(p.accountNames ? { accountRefs: p.accountNames.map((t) => ({ kind: "handle" as const, text: t })) } : {}) };
@@ -395,6 +412,13 @@ export function routeRules(i: RulesInput): RulesOut {
     if (!open && scopePatchOnly(patch) && !turn.refs.previousPosts) {
       const plan = refinePlan(patch, i.ctx, i.state, i.rows, "rules");
       if (plan) return { plan, askModel: false, turn };
+      // R1598: "part 2" with nothing in play names posts by their part (title "Part 02"), never an account: it lists them.
+      if (Object.keys(patch).length === 1 && isPartsQuery(patch.query)) {
+        const t: Turn = { kind: "request", action: "list", entities: { query: patch.query!, allDates: true }, refs: {} };
+        const decision = decide(t, i.ctx, i.text);
+        const e = decision.do === "start" || decision.do === "update" ? decision.entities : null;
+        if (decision.do !== "pass") return { plan: { decision, objective: e ? objectiveOf(e) : null, route: routeOf("new", e ? objectiveOf(e) : null, statePatchOf(e), "rules") }, askModel: false, turn: t };
+      }
     }
     const decision = decide({ ...turn, patch }, i.ctx, i.text);
     const e = decision.do === "start" || decision.do === "update" ? decision.entities : null;
@@ -405,7 +429,9 @@ export function routeRules(i: RulesInput): RulesOut {
 
 /** The model's answer laid over the chat in the same way. Null = not about posts: the planner may take it. */
 export function routeModel(i: RulesInput, m: RouterModelOut): RoutePlan | null {
-  const { turn, objective } = turnFromRouter(m, i.o);
+  const { turn: t0, objective } = turnFromRouter(m, i.o, i.text);
+  // The model's own account guesses (its base turn reads them too) never stand in for words the creator typed.
+  const turn = withoutUntyped(t0, i.text);
   // A model that calls "make drafts from my best posts" analytics is overruled: making something is never a report.
   if (objective === "manage_connections" || (objective === "analytics" && !/\b(?:drafts?|repurpose|make|create|turn|reuse|write|generate|schedule)\b/i.test(i.text))) {
     const p = answerPlan(objective);
@@ -422,6 +448,18 @@ export function routeModel(i: RulesInput, m: RouterModelOut): RoutePlan | null {
   const e = decision.do === "start" || decision.do === "update" ? decision.entities : null;
   const obj = e ? objectiveOf(e) ?? objective : objective;
   return { decision, objective: obj, route: routeOf(turn.kind === "patch" ? "refine" : "new", obj, statePatchOf(e), "model", m.confidence) };
+}
+
+function withoutUntyped(t: Turn, text: string): Turn {
+  const strip = <T extends { accountNames?: string[] | null }>(e: T): T => {
+    const kept = (e.accountNames ?? []).filter((n) => typedAccount(n, text));
+    if (kept.length === e.accountNames?.length) return e;
+    const { accountNames: _drop, ...rest } = e;
+    return (kept.length ? { ...rest, accountNames: kept } : rest) as T;
+  };
+  if (t.kind === "request" && t.entities.accountNames?.length) return { ...t, entities: strip(t.entities) };
+  if (t.kind === "patch" && t.patch.accountNames?.length) return { ...t, patch: strip(t.patch) };
+  return t;
 }
 
 /** What a decision's entities say, as a TaskState patch (for the diagnostics and the stored state). */

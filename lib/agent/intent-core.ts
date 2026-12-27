@@ -10,6 +10,7 @@ import { z } from "zod";
 import { PLATFORMS, type Platform } from "../domain";
 import { parseTime, resolveDay, resolveRange, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
 import { parseTags } from "./caption-edit-core";
+import { languageIn, type CaptionLanguage } from "./captions/caption-language-core";
 import { anyDayAsk, keepTimeAsk, normalizeAsk, onlyConflictsAsk, parseFrequency, scheduleQuestion, wantsRedistribute, type Frequency } from "./schedule-core";
 
 export const ACTIONS = [
@@ -76,6 +77,8 @@ export type Entities = {
   keepTime: boolean;
   /** R1595: what the creator described instead of typing it ("a website CTA"). Never used as the text itself. */
   brief?: string | null;
+  /** R1598: the language to write captions in, as asked in this chat; null = the saved default (AgentPrefs.captionLanguage). */
+  language?: CaptionLanguage | null;
 };
 
 export const EMPTY: Entities = {
@@ -102,6 +105,7 @@ export const EMPTY: Entities = {
   onlyConflicts: false,
   keepTime: false,
   brief: null,
+  language: null,
 };
 
 /**
@@ -111,7 +115,7 @@ export const EMPTY: Entities = {
 export type Refs = { sameText?: boolean; remaining?: boolean; previousPosts?: boolean; myCta?: boolean; myTags?: boolean; myTime?: boolean };
 
 /** R1568: the things the agent can remember for a creator (AgentPrefs keys). */
-export const PREF_KEYS = ["cta", "hashtags", "times", "accounts"] as const;
+export const PREF_KEYS = ["cta", "hashtags", "times", "accounts", "language"] as const;
 export type PrefKey = (typeof PREF_KEYS)[number];
 /** R1568: "remember this CTA: ...", "forget my hashtags", "what do you remember". `value` is the words as typed, null when the message points at something earlier ("remember this CTA"). */
 export type MemoryTurn = { kind: "memory"; op: "remember" | "forget" | "show"; pref: PrefKey | null; value: string | null };
@@ -215,8 +219,8 @@ const CREATE = /\b(?:create|write|draft|make|compose|generate|prepare|upload|pos
 
 /* ---------- R1568: what the agent is asked to remember ---------- */
 
-const PREF_WORD = "(cta|call to action|hashtags?|tags|posting times?|post times?|times?|accounts?)";
-const prefKey = (w: string): PrefKey => (/cta|call/.test(w) ? "cta" : /tag/.test(w) ? "hashtags" : /time/.test(w) ? "times" : "accounts");
+const PREF_WORD = "(cta|call to action|hashtags?|tags|posting times?|post times?|times?|accounts?|caption language|captions? language|language)";
+const prefKey = (w: string): PrefKey => (/lang/.test(w) ? "language" : /cta|call/.test(w) ? "cta" : /tag/.test(w) ? "hashtags" : /time/.test(w) ? "times" : "accounts");
 const MY = "(?:usual |default |saved |preferred |regular |normal |standard )?";
 const MY_CTA = new RegExp(`\\b(?:my|our) ${MY}(?:cta|call to action)\\b`);
 const MY_TAGS = new RegExp(`\\b(?:my|our) ${MY}(?:hashtags?|tags)\\b`);
@@ -237,6 +241,9 @@ export function memoryTurn(text: string): MemoryTurn | null {
     bare.match(new RegExp(`^(?:please )?forget (?:my |our |the )?(?:saved |preferred |default |usual )?(?:${PREF_WORD}|(preferences|everything)(?: you (?:remember|saved|know))?)$`)) ??
     bare.match(new RegExp(`^(?:please )?(?:clear|delete|remove) (?:my |our |the )?(?:saved|remembered|preferred|default) (?:${PREF_WORD}|(preferences))$`));
   if (forget) return { kind: "memory", op: "forget", pref: forget[1] ? prefKey(forget[1]) : null, value: null };
+  // R1598: "always write captions in Telugu", "use Hindi for captions by default": the caption language to keep.
+  const lang = languageIn(bare);
+  if (lang && /\bcaptions?\b/.test(bare) && /\b(?:always|by default|from now on|every time|default|usually)\b/.test(bare)) return { kind: "memory", op: "remember", pref: "language", value: lang };
   const quoted = quotedIn(raw);
   const remember = raw.match(new RegExp(`^(?:please |can you |could you |pls )?remember (?:that )?(?:this |these |my |the |our |that |those )?(?:as (?:my|the|our) )?(?:preferred |default |usual |favou?rite )?${PREF_WORD}\\b\\s*(?:is|are|as|to be|=)?\\s*[:\\-–]?\\s*(.*)$`, "i"));
   if (remember) {
@@ -286,6 +293,29 @@ export function holdBatchNames(raw: string): { text: string; names: string[] } {
   });
   return { text, names };
 }
+
+/** R1598: caption verbs as they are typed, typos included ("wirte", "rewite"). */
+const CAP_VERB = "(?:generate|write|wirte|wrtie|writte|create|add|fill in|draft|re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
+const REWRITE_VERB = "(?:re-?write|rewite|rewirte|rewrtie|re-?do|regenerate|fix|improve)";
+const PART_WORDS = /\bparts?\s*0*\d{1,3}\b/gi;
+const LANG_FILLER = /\b(?:write|rewrite|redo|make|switch|change|turn|do|put|them|it|those|these|the|captions?|in|into|to|please|only|just|same|language|as|video|mixed|mix|and|with|plus|english|telugu|hindi|tamil)\b|[+&.,!?]/g;
+const LONE_PART = /^(?:(?:only|just) )?(?:the )?(?:posts? |one )?(?:titled |called |named )?(?:(?:all |every )(?:the )?parts|parts? ?\d{1,3}(?: ?(?:,|and|&|or) ?(?:parts? ?)?\d{1,3})*)(?: only| ones?| posts?)?$/;
+
+/** The series parts a message names: "part 1, part2" = [1, 2]. */
+export function partsIn(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/\bparts?\s*0*(\d{1,3})\b((?:\s*(?:,|and|&|or)\s*(?:parts?\s*)?0*\d{1,3}\b)*)/gi)) {
+    for (const d of [m[1]!, ...(m[2]?.match(/\d{1,3}/g) ?? [])]) {
+      const n = Number(d);
+      if (n > 0 && !out.includes(n)) out.push(n);
+    }
+  }
+  return out.slice(0, 20);
+}
+
+/** The search words for series parts (lib/agent/posts.ts partsOf reads them back): "Part 2", "Part 1, 2", "Part". */
+export const partsQuery = (parts: number[] | "any"): string => (parts === "any" || !parts.length ? "Part" : `Part ${parts.join(", ")}`);
+export const isPartsQuery = (q: string | null | undefined): boolean => !!q && /^Part(?: \d{1,3}(?:, \d{1,3})*)?$/.test(q);
 
 /** Filters named in the message, the same for a request and for a follow-up. `names` are the batch names held by holdBatchNames. */
 function scopeWith(raw0: string, o: DateOpts, rangeText0: string, names: string[]): Partial<Entities> {
@@ -373,6 +403,11 @@ function spreadEntities(rest: string, o: DateOpts, scopeOf: (r: string, opts: Da
  * Reads one message with rules only. "none" means the rules don't recognise it as work on existing posts or as a
  * follow-up: the caller may ask the model (IntentModel), and otherwise hands it to the content planner.
  */
+const langOf = (s: string): { language?: CaptionLanguage } => {
+  const l = languageIn(s);
+  return l ? { language: l } : {};
+};
+
 export function parseTurn(text: string, o: DateOpts): Turn {
   const typed = text.trim().replace(/\s+/g, " ");
   if (!typed) return { kind: "none" };
@@ -484,8 +519,18 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   }
 
   /* ---- captions for posts that have none ---- */
+  // R1598: "wirte captions for them", "there was no captions … write captions", "rewite them": typed fast, still a caption ask.
+  const capWrite = new RegExp(`\\b${CAP_VERB}\\b(?: (?:new|the|their|its|all|my|some|good|proper|real))? captions?\\b`).test(rs);
+  const parts = partsIn(rs);
+  // An edit that names its words, a find/replace, hashtags or a title is that edit, never "write captions".
+  const namedEdit = quoted.length > 0 || /\b(?:replace|swap|hashtags?|titles?)\b/.test(rs) || /#[\p{L}\p{N}_]/u.test(rs);
+  const capRewrite = (/\bcaptions?\b/.test(rs) || parts.length > 0) && new RegExp(`\\b${REWRITE_VERB}\\b (?:them|those|these|it|all|(?:the |their |its )?captions?)\\b`).test(rs);
+  if (!namedEdit && ((capWrite && (mentionsPosts || refs.previousPosts || parts.length > 0)) || (capRewrite && (mentionsPosts || parts.length > 0)))) {
+    const sc = scopeOf(rest.replace(PART_WORDS, " "), o);
+    return { kind: "request", action: "generate_captions", entities: { ...sc, ...(parts.length ? { query: partsQuery(parts) } : {}), ...langOf(rs), missingCaption: true }, refs };
+  }
   if (/\b(?:generate|write|create|add|fill in|draft)\b.*\bcaptions?\b.*\b(?:missing|no caption|without|empty|blank)\b/.test(rs) || /\b(?:generate|write|create|draft)\b (?:new )?captions? for (?:all|every|the|my)\b/.test(rs)) {
-    return { kind: "request", action: "generate_captions", entities: { ...scopeOf(rest, o), missingCaption: true }, refs };
+    return { kind: "request", action: "generate_captions", entities: { ...scopeOf(rest, o), ...langOf(rs), missingCaption: true }, refs };
   }
 
   /* ---- titles ---- */
@@ -537,9 +582,30 @@ export function parseTurn(text: string, o: DateOpts): Turn {
 
   /* ---- reading ---- */
   if (/^(?:please )?(?:show|list|find|get|search|display|give me|see|view|check|pull up|look up|which|what|how many|do i have|are there|any)\b/.test(rs) && (mentionsPosts || /\b(?:scheduled|upcoming|drafts?|failed|published|calendar)\b/.test(rs)) && !/\b(?:analytics|performance|best|top performing|views|likes|comments|followers|insights|stats|engagement)\b/.test(rs)) {
-    const sc = scopeOf(scopeText, o);
+    // R1598: "with part 1, part 2 in the title": the parts of a series, read as their own filter.
+    const ps = partsIn(rs);
+    const sc = scopeOf(ps.length ? scopeText.replace(PART_WORDS, " ") : scopeText, o);
+    if (ps.length) return { kind: "request", action: "list", entities: { ...sc, query: partsQuery(ps) }, refs };
     const q = quoted[0] ?? rest.match(/\b(?:about|containing|with the (?:word|text)|mentioning|that (?:say|mention|contain)s?)\s+["“']?([^"”']{2,80}?)["”']?\s*(?:$|[.?!]| in | on | from | this | next | last )/i)?.[1] ?? null;
     return { kind: "request", action: "list", entities: { ...sc, ...(q ? { query: q.trim() } : {}) }, refs };
+  }
+
+  /* ---- R1598: "in Telugu", "write them in Hindi", "Telugu + English": the language of the captions in play ---- */
+  const lang = languageIn(rs);
+  if (lang) {
+    // Only a language ("Hindi", "write them in Telugu"), or a language with the parts ("part 2 in Telugu"); any other words are another ask.
+    const left = rs.replace(LANG_FILLER, " ").replace(/\s+/g, " ").trim();
+    if (!left) return { kind: "patch", patch: { language: lang }, refs, negated };
+    if (LONE_PART.test(left)) {
+      const ps = partsIn(left);
+      return { kind: "patch", patch: { query: partsQuery(ps.length ? ps : "any"), language: lang }, refs, negated };
+    }
+  }
+
+  /* ---- R1598: "part 2", "only part 3 and 4": the posts of a series by their part, never an account's name ---- */
+  if (LONE_PART.test(rs.replace(/[.!?]+$/g, "").trim())) {
+    const ps = partsIn(rs);
+    return { kind: "patch", patch: { query: partsQuery(ps.length ? ps : "any") }, refs, negated };
   }
 
   /* ---- a short follow-up: only a scope, a time or a count ---- */

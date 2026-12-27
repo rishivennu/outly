@@ -121,7 +121,8 @@ describe("R1568 captions the agent writes", () => {
     const jobs0 = jobs.length;
 
     const r = await send(c, null, SAY);
-    expect(r.run).toBeNull();
+    // R1598: the post with nothing to read is watched first (one analyze step) while the others wait in the preview.
+    expect(r.run?.steps.map((x) => x.tool)).toEqual(["analyze_uploaded_video"]);
     const row = await taskRow(r.task!.id);
     expect(row.intent).toBe("generate_captions");
     expect(JSON.parse(row.plan!)).toEqual(["bulk_generate_captions", "approve", "apply", "verify"]);

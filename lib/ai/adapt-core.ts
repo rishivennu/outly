@@ -26,6 +26,19 @@ export const ADAPT_TONES: { id: Exclude<AdaptTone, "default">; label: string; li
 ];
 export const toneLine = (t: AdaptTone | undefined) => ADAPT_TONES.find((x) => x.id === t)?.line ?? "";
 
+/** R1598: the language captions are written in. "video" is the creator's own language, as before: no line is added. */
+export const CAPTION_LANGUAGES = ["video", "en", "te", "hi", "ta", "te-en"] as const;
+export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+export const isCaptionLanguage = (v: unknown): v is CaptionLanguage => typeof v === "string" && (CAPTION_LANGUAGES as readonly string[]).includes(v);
+const LANGUAGE_LINE: Record<Exclude<CaptionLanguage, "video">, string> = {
+  en: "Write every title, caption and description in English, whatever language the creator's words are in. Names, places and dishes keep their own names.",
+  te: "Write every title, caption and description in Telugu, in Telugu script, whatever language the creator's words are in. Names and brands may stay in English letters.",
+  hi: "Write every title, caption and description in Hindi, in Devanagari script, whatever language the creator's words are in. Names and brands may stay in English letters.",
+  ta: "Write every title, caption and description in Tamil, in Tamil script, whatever language the creator's words are in. Names and brands may stay in English letters.",
+  "te-en": "Write every title, caption and description in Telugu mixed with English, the way Telugu creators talk: Telugu words in Telugu script, English words in English letters, never transliterated.",
+};
+export const languageLine = (l: CaptionLanguage | null | undefined): string => (l && l !== "video" ? LANGUAGE_LINE[l] : "");
+
 export const CTA_PREFIX = "CTA: ";
 export const KEYWORDS_PREFIX = "Keywords: ";
 

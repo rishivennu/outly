@@ -165,7 +165,7 @@ export async function scheduledTargets(q: ScheduledQuery, opts: { now?: Date } =
       : Promise.resolve([] as Raw[]),
     q.accountIds.length ? db.postTarget.count({ where: mine }) : Promise.resolve(0),
     db.postTarget.count({ where: { ...base, socialAccountId: null } }),
-    db.postTarget.groupBy({ by: ["socialAccountId"], where: { ...base, AND: [{ socialAccountId: { not: null } }, { socialAccountId: { notIn: q.accountIds } }, ...(q.scope === null ? [] : [{ socialAccountId: { in: q.scope } }])] }, _count: { _all: true } }),
+    db.postTarget.groupBy({ by: ["socialAccountId", "platform"], where: { ...base, AND: [{ socialAccountId: { not: null } }, { socialAccountId: { notIn: q.accountIds } }, ...(q.scope === null ? [] : [{ socialAccountId: { in: q.scope } }])] }, _count: { _all: true } }),
   ]);
   const page = raws.slice(0, size);
   const last = page[page.length - 1];
@@ -176,7 +176,7 @@ export async function scheduledTargets(q: ScheduledQuery, opts: { now?: Date } =
     rows: await rowsOf(q.ownerId, page),
     total,
     nextCursor: raws.length > size && last ? encodeCursor(last.post.scheduledAt!, last.id) : null,
-    restricted: held.flatMap((g) => (g.socialAccountId && name.has(g.socialAccountId) ? [{ accountId: g.socialAccountId, handle: name.get(g.socialAccountId)!, count: g._count._all }] : [])).sort((a, b) => b.count - a.count),
+    restricted: held.flatMap((g) => (g.socialAccountId && name.has(g.socialAccountId) ? [{ accountId: g.socialAccountId, handle: name.get(g.socialAccountId)!, count: g._count._all, platform: g.platform }] : [])).sort((a, b) => b.count - a.count),
     unlinked,
   };
 }

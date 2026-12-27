@@ -1,7 +1,7 @@
 import "server-only";
 import { chargeAi, refundAi } from "../ai-quota";
 import { adaptCaptions } from "../ai/adapt";
-import { ADAPT_MAX, isLongForm } from "../ai/adapt-core";
+import { ADAPT_MAX, isLongForm, type CaptionLanguage } from "../ai/adapt-core";
 import type { PlatformCopy } from "../ai/creative";
 import { db } from "../db";
 import type { Platform } from "../domain";
@@ -128,7 +128,8 @@ export type Written =
   | { ok: false; blocked: HttpError | null };
 
 /** One post's captions for its platforms. One AI request, refunded when nothing usable came back. Never throws for a model failure. */
-export async function writeCaptions(who: { ownerId: string; now: Date }, src: CaptionSource, platforms: Platform[]): Promise<Written> {
+/** `language` (R1598): the language to write in; null = the creator's own, as before. */
+export async function writeCaptions(who: { ownerId: string; now: Date }, src: CaptionSource, platforms: Platform[], language: CaptionLanguage | null = null): Promise<Written> {
   let charged: { used: number };
   try {
     charged = await chargeAi(who.ownerId, "ai", who.now, undefined, "agent");
@@ -139,7 +140,7 @@ export async function writeCaptions(who: { ownerId: string; now: Date }, src: Ca
   const r = await (async () => {
     const w = await writerContext(who.ownerId, src.text, platforms);
     const out = await adaptCaptions(
-      { text: src.text, platforms, duration: src.duration, longForm: src.longForm, seen: src.seen ?? undefined },
+      { text: src.text, platforms, duration: src.duration, longForm: src.longForm, seen: src.seen ?? undefined, ...(language ? { language } : {}) },
       { voice: w.voice, meter: { feature: "agent", userId: who.ownerId }, timeoutMs: 20_000 },
     );
     return { out, banned: w.banned };
