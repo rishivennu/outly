@@ -940,7 +940,7 @@ export type StoreMetrics = {
 
 /**
  * The sales dashboard for the last `days` days in one store mode. Gross is everything charged (tax inclusive); net
- * takes off refunds, lost disputes and the tax Dodo collected. Dodo's own fees are not known here.
+ * takes off refunds, lost disputes and the tax on the money kept. Dodo's own fees are not known here.
  */
 export async function storeMetrics(days = 30, modeIn?: StoreMode): Promise<StoreMetrics> {
   const mode = modeIn ?? (await getConfig("store")).mode;
@@ -948,7 +948,7 @@ export async function storeMetrics(days = 30, modeIn?: StoreMode): Promise<Store
   const since = new Date(Date.now() - d * DAY);
   const [byStatus, pays, deliveries, downloads, stats, perProduct, products] = await Promise.all([
     db.digitalProductOrder.groupBy({ by: ["status", "currency"], where: { mode, createdAt: { gte: since } }, _count: { _all: true }, _sum: { amountMinor: true } }),
-    db.digitalProductPayment.groupBy({ by: ["currency"], where: { mode, createdAt: { gte: since } }, _sum: { refundedMinor: true, taxMinor: true } }),
+    db.digitalProductPayment.findMany({ where: { mode, createdAt: { gte: since } }, select: { currency: true, amountMinor: true, taxMinor: true, refundedMinor: true, order: { select: { status: true } } } }),
     db.digitalProductEmailDelivery.groupBy({ by: ["status"], where: { createdAt: { gte: since }, order: { mode } }, _count: { _all: true } }),
     db.digitalProductDownload.count({ where: { outcome: "ok", createdAt: { gte: since }, entitlement: { order: { mode } } } }),
     db.digitalProductStat.groupBy({ by: ["productId"], where: { day: { gte: istDay(since) } }, _sum: { views: true, checkouts: true } }),
@@ -960,9 +960,10 @@ export async function storeMetrics(days = 30, modeIn?: StoreMode): Promise<Store
   const moneyRows = currencies.map((cur) => {
     const gross = byStatus.filter((r) => r.currency === cur && EVER_PAID.includes(r.status)).reduce((s, r) => s + (r._sum.amountMinor ?? 0), 0);
     const lost = byStatus.filter((r) => r.currency === cur && r.status === "dispute_lost").reduce((s, r) => s + (r._sum.amountMinor ?? 0), 0);
-    const p = pays.find((x) => x.currency === cur);
-    const refunds = p?._sum.refundedMinor ?? 0;
-    const tax = p?._sum.taxMinor ?? 0;
+    const mine = pays.filter((x) => x.currency === cur);
+    const refunds = mine.reduce((s, x) => s + x.refundedMinor, 0);
+    // Tax is only owed on money kept: a refund returns its share of the tax, and a lost dispute returns all of it.
+    const tax = mine.reduce((s, x) => (x.order.status === "dispute_lost" || !x.amountMinor ? s : s + Math.round(((x.taxMinor ?? 0) * Math.max(0, x.amountMinor - x.refundedMinor)) / x.amountMinor)), 0);
     const net = Math.max(0, gross - refunds - lost - tax);
     return { currency: cur, gross: money(gross, cur), refunds: money(refunds, cur), disputesLost: money(lost, cur), tax: money(tax, cur), net: money(net, cur) };
   });

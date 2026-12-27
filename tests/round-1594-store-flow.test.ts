@@ -341,6 +341,11 @@ describe("R1594 failures, disputes and late changes", () => {
     expect(s).toHaveProperty("reconciled");
     const m = await orders.storeMetrics(30, "test");
     expect(m.sales).toBeGreaterThanOrEqual(2);
+    // Tax counts only on money kept: the fully refunded sale above gives its tax back too (every refund here is full).
+    const pays = await db.digitalProductPayment.findMany({ where: { mode: "test", currency: "INR" }, include: { order: { select: { status: true } } } });
+    expect(pays.some((p) => p.refundedMinor > 0 && (p.taxMinor ?? 0) > 0)).toBe(true);
+    const kept = pays.filter((p) => p.refundedMinor === 0 && p.order.status !== "dispute_lost").reduce((s, p) => s + (p.taxMinor ?? 0), 0);
+    expect(m.money.find((x) => x.currency === "INR")?.tax).toBe(core.money(kept, "INR"));
     const csv = await orders.ordersCsv({ mode: "test" });
     expect(csv.split("\n")[0]).toMatch(/Order|ref/i);
     expect(csv).not.toMatch(/\b4242\b|card_number|last4/i);
