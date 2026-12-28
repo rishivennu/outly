@@ -20,7 +20,7 @@ export const accountLabel = (a: ToolbarAccount) => {
  * search, filters, the view switch and the create actions. Phones get two rows, with search behind an icon until
  * it is opened. Applied filters sit under it as pills you can remove.
  */
-export function CalendarToolbar({ title, count, nav, views, actions, filters, onFilters, accounts, batches, onWantBatches, batchName }: {
+export function CalendarToolbar({ title, count, nav, views, actions, filters, onFilters, accounts, batches, onWantBatches, batchName, pickInBar = false }: {
   title: React.ReactNode;
   count: React.ReactNode;
   nav: React.ReactNode;
@@ -32,6 +32,8 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
   batches: CalBatch[] | null;
   onWantBatches: () => void;
   batchName: (id: string) => string | undefined;
+  /** R1612: the account selector under the toolbar already shows the platform and account pick, so no pills repeat it. */
+  pickInBar?: boolean;
 }) {
   const latest = useRef(filters);
   latest.current = filters;
@@ -50,9 +52,11 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
     return () => clearTimeout(t);
   }, [text, onFilters]);
   const set = (k: FilterKey, v: string | null) => onFilters({ ...latest.current, [k]: v || null, ...(k === "platform" && v ? { account: null } : {}) });
-  const pills = filterPills(filters, { account: (id) => { const a = accounts.find((x) => x.id === id); return a ? (a.name ?? accountLabel(a)) : undefined; }, batch: batchName });
+  const pills = filterPills(filters, { account: (id) => { const a = accounts.find((x) => x.id === id); return a ? (a.name ?? accountLabel(a)) : undefined; }, batch: batchName }).filter((p) => !pickInBar || (p.key !== "platform" && p.key !== "account"));
   const shownAccounts = filters.platform ? accounts.filter((a) => a.platform === filters.platform) : accounts;
   const n = filterCount(filters);
+  // The Filters button counts only what the bar below does not already show.
+  const lit = pickInBar ? filterCount({ ...filters, platform: null, account: null }) : n;
 
   return (
     <div data-cal-toolbar="" className="frame-bleed z-30 border-b border-border/60 bg-background/90 py-2 backdrop-blur-md supports-[backdrop-filter]:bg-background/75 lg:sticky lg:top-[calc(var(--va-h,0px)+var(--dtop-h,0px))]">
@@ -110,12 +114,12 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
                   onWantBatches();
                   onClick();
                 }}
-                aria-label={n ? `Filters, ${n} on` : "Filters"}
-                className={cn("inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary sm:px-4", n > 0 && "bg-[#B5FF00] text-[#173A24]", RING)}
+                aria-label={lit ? `Filters, ${lit} on` : "Filters"}
+                className={cn("inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary sm:px-4", lit > 0 && "bg-[#B5FF00] text-[#173A24]", RING)}
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                 <span className="max-sm:sr-only">Filters</span>
-                {n > 0 && <span className="tabular-nums" aria-hidden="true">{n}</span>}
+                {lit > 0 && <span className="tabular-nums" aria-hidden="true">{lit}</span>}
               </button>
             )}
             panelClassName="w-[min(20rem,calc(100vw-2.5rem))]"

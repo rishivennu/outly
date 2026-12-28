@@ -46,14 +46,29 @@ describe("R1611 every account and platform picker is a FitRow", () => {
   test("Calendar QuickBar: logos and photos (with the platform badge) on a phone", () => {
     const s = src("components/calendar/QuickBar.tsx");
     expect(s).toContain("const ROW = FIT_ROW;");
-    expect(s).toContain("<div ref={top} role=\"group\" aria-label=\"Platforms\" className={ROW}>");
-    expect(s).toContain("<div ref={under} role=\"group\"");
-    expect(s).toContain('<PlatformOrb platform={platform} size={14} ring className="absolute -bottom-0.5 -right-1" />');
-    expect(s).toContain("aria-label={`${PLATFORM_META[g.platform].name}, ${g.accounts.length}`}");
+    expect(s).toContain('<div ref={row} role="group" aria-label="Accounts" className={ROW}>');
+    expect(s).toContain('<PlatformOrb platform={g.platform} size={14} ring className="absolute -bottom-0.5 -right-1" />');
+    expect(s).toContain("aria-label={`${name}, ${g.accounts.length}`}");
     // Hooks run before the early return.
     expect(s.indexOf("useFitRow<HTMLDivElement>(picked")).toBeLessThan(s.indexOf("if (live.length < 2) return null;"));
-    // "Showing all N accounts" is read out on a phone but takes no row there.
-    expect(s).toContain('all && "max-sm:sr-only"');
+  });
+
+  test("R1612: the account selector is one quiet line; a picked platform opens in place, never a second row", () => {
+    const s = src("components/calendar/QuickBar.tsx");
+    // No card around it and no sentence under it: the pick is read out only.
+    expect(s).not.toContain("card-glass");
+    expect(s).not.toContain("ref={under}");
+    expect(s).toContain('<p role="status" aria-live="polite" className="sr-only">');
+    expect(s).not.toContain(">\n            Clear\n");
+    // The open platform is one capsule: its logo, a hairline, then its profile photos.
+    expect(s).toContain("if (open !== g.platform) return logo;");
+    expect(s).toContain('<div key={g.platform} role="group" aria-label={`${name} profiles`} className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary/70 p-0.5 hairline">');
+    // The Calendar toolbar no longer repeats the pick as pills, nor counts it on Filters.
+    const t = src("components/calendar/CalendarToolbar.tsx");
+    expect(t).toContain('.filter((p) => !pickInBar || (p.key !== "platform" && p.key !== "account"));');
+    expect(t).toContain("const lit = pickInBar ? filterCount({ ...filters, platform: null, account: null }) : n;");
+    expect(src("components/calendar/CalendarView.tsx")).toContain("pickInBar={selectable(accounts).length > 1}");
+    expect(s).toContain('!on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100"');
   });
 
   test("Calendar summary keeps its words while all four fit, else icon and count", () => {

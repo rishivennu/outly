@@ -20,7 +20,7 @@ import { FILTER_KEYS, NO_FILTERS, filterParams, sameFilters, withFilters, type C
 import type { CalendarAccount, CalendarPost } from "@/lib/calendar/load";
 import type { PostView } from "@/lib/services";
 import { dataView, defaultLayout, layoutKey, parseLayout, restoreScroll, switchLayout, switchSpan, type LayoutState } from "@/lib/calendar/layout-core";
-import { pickOf, samePick, withPick, type QuickPick } from "@/lib/calendar/quick-bar-core";
+import { pickOf, samePick, selectable, withPick, type QuickPick } from "@/lib/calendar/quick-bar-core";
 import { conflictMarks, groupSplits, itemConflict, type ConflictPrefs } from "@/lib/calendar/cards-core";
 import { carried, indexBefore, moveBody, movedLine, needsConfirm, planDay, planHour, planOrder, planProblem, planStep, toggle, type DragItem, type DryAnswer, type MovePlan } from "@/lib/calendar/dnd-core";
 import { PostCard, movable, titleOf } from "./PostCard";
@@ -794,6 +794,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         batches={batches}
         onWantBatches={wantBatches}
         batchName={batchName}
+        pickInBar={selectable(accounts).length > 1}
       />
 
       <div className="mt-3 min-w-0">
