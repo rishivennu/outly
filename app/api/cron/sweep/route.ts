@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { safeEqual } from "@/lib/crypto";
 import { requeueStuckTargets, sweepDirectUploads, sweepDuePosts } from "@/lib/queue/handlers";
-import { settle } from "@/lib/queue";
+import { inprocState, settle } from "@/lib/queue";
 import { lastSweepAt, recordSweep, SWEEP_DEDUPE_MS } from "@/lib/queue/health";
 import { runCleanups } from "@/lib/account-cleanup";
 import { sweepReminders } from "@/lib/retention/reminders";
@@ -143,12 +143,13 @@ async function sweep(req: NextRequest) {
   // Without Redis the jobs above are timers in this invocation: let them run before the response ends it
   // (1027). Budget = what is left of maxDuration minus 10 s of headroom; whatever is still running then is
   // held by waitUntil or picked up by the next sweep.
+  // R1604: only jobs due inside the budget are waited for; one booked for later no longer holds every sweep for 50 s.
   const running = await settle(Math.max(0, 50_000 - (Date.now() - startedAt)));
   // R1351: `mem` leads the body so scripts/cron-scheduler.mjs (which logs its first 160 characters) shows the heap each minute.
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats, queue: inprocState() }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

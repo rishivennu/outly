@@ -11,52 +11,130 @@ interface Backend {
   waiting?(queue: string, jobId: string): Promise<boolean | null>;
 }
 
-const g = globalThis as unknown as { __queueBackend?: Backend; __inproc?: { runner?: Runner; pending: Set<string>; live?: Set<Promise<void>> } };
+/** R1604: one in-process job: when it is due, and when it started (unset while it waits). */
+type InprocJob = { name: JobName; data: unknown; jobId?: string; due: number; started?: number; slow?: boolean };
+type Inproc = {
+  runner?: Runner;
+  /** Job ids waiting (parked, or holding a timer): the de-dupe, and what waiting() answers. */
+  pending: Set<string>;
+  /** Jobs holding a timer, or running. */
+  jobs?: Set<InprocJob>;
+  /** Jobs further out than timerMaxDelayMs: no timer yet; the park clock arms each once it comes within reach. */
+  parked?: Set<InprocJob>;
+  /** settle() calls waiting for the next job to finish. */
+  waiters?: Set<() => void>;
+  clock?: ReturnType<typeof setInterval>;
+};
+
+const g = globalThis as unknown as { __queueBackend?: Backend; __inproc?: Inproc };
 
 /** Jobs longer away than this aren't held open on serverless: the cron sweeper picks them up instead. */
 const HOLD_MAX_DELAY_MS = 45_000;
 
 /**
+ * R1604 (Render OOM 12-27): settle() raced Promise.allSettled over every job in the process each sweep, a post booked
+ * for next week included. That one never settled, so every sweep sat out its whole 50 s and left its reactions on the
+ * waiting job, each holding that sweep's request context: the heap grew a few hundred KB a minute until the server
+ * ran out. Now a job further out than timerMaxDelayMs holds no timer (and no request context) until it comes within
+ * reach, settle() waits only for jobs due inside its budget, through one waiter list that a finishing job empties, and
+ * it stops waiting for a job that has run longer than settleStaleRunMs. A restart still loses waiting jobs, as before:
+ * the sweeper hands due posts out again. Mutable for the tests.
+ */
+export const inprocLimits = {
+  /** Further out than this, a job is parked rather than given a timer. */
+  timerMaxDelayMs: 5 * 60_000,
+  /** How often the park clock looks for parked jobs coming within reach. */
+  parkTickMs: 30_000,
+  /** settle() stops waiting for a job that has been running this long (it carries on; it just no longer holds the sweep). */
+  settleStaleRunMs: 3 * 60_000,
+  /** settle() looks again at least this often, so a job going stale or new due work is noticed. */
+  settlePollMs: 5_000,
+};
+
+/**
  * Vercel freezes a function once its response is sent, which kills a plain setTimeout. Its request
  * context exposes waitUntil (what @vercel/functions wraps), so in-process jobs keep the function alive
- * until they finish, up to the route's maxDuration. Elsewhere this is a no-op.
+ * until they finish, up to the route's maxDuration. Elsewhere this returns nothing.
  */
-function holdOpen(p: Promise<void>) {
+function waitUntilFn(): ((p: Promise<unknown>) => void) | undefined {
   try {
     const ctx = (globalThis as Record<symbol, { get?: () => { waitUntil?: (p: Promise<unknown>) => void } | undefined } | undefined>)[Symbol.for("@vercel/request-context")]?.get?.();
-    ctx?.waitUntil?.(p);
+    const w = ctx?.waitUntil;
+    return w ? (p) => w(p) : undefined;
   } catch {
-    /* not on Vercel */
+    return undefined; // not on Vercel
   }
+}
+
+/** A finite, non-negative delay (setTimeout treats NaN and negatives as 0 anyway). */
+function clampDelay(ms: number | undefined) {
+  const d = Number(ms ?? 0);
+  return Number.isFinite(d) && d > 0 ? d : 0;
+}
+
+function wake(s: Inproc) {
+  if (s.waiters?.size) for (const done of [...s.waiters]) done();
+}
+
+async function run(s: Inproc, job: InprocJob) {
+  if (job.jobId) s.pending.delete(job.jobId);
+  job.started = Date.now();
+  try {
+    if (!s.runner) s.runner = (await import("./handlers")).runJob;
+    await (s.runner as (name: JobName, data: unknown) => Promise<void>)(job.name, job.data);
+  } catch (e) {
+    console.error(`[queue:inproc] ${job.name} crashed`, e);
+  } finally {
+    s.jobs?.delete(job);
+    wake(s);
+  }
+}
+
+/** Give a job its timer. `hold`: keep a serverless invocation open for it when it is due soon (never from the park clock). */
+function arm(s: Inproc, job: InprocJob, hold: boolean) {
+  const delay = Math.max(0, job.due - Date.now());
+  (s.jobs ??= new Set()).add(job);
+  const keep = hold && delay <= HOLD_MAX_DELAY_MS ? waitUntilFn() : undefined;
+  if (keep) keep(new Promise<void>((done) => setTimeout(() => void run(s, job).finally(done), delay)));
+  else setTimeout(() => void run(s, job), delay);
+}
+
+/** Parked jobs that have come within timerMaxDelayMs get their timer; the clock stops once none are left. */
+function armDue(s: Inproc, hold: boolean, now = Date.now()) {
+  const parked = s.parked;
+  if (parked) {
+    for (const job of parked) {
+      if (job.due - now > inprocLimits.timerMaxDelayMs) continue;
+      parked.delete(job);
+      arm(s, job, hold);
+    }
+  }
+  if (!parked?.size && s.clock) {
+    clearInterval(s.clock);
+    s.clock = undefined;
+  }
+}
+
+function park(s: Inproc, job: InprocJob) {
+  (s.parked ??= new Set()).add(job);
+  if (s.clock) return;
+  s.clock = setInterval(() => armDue(s, false), inprocLimits.parkTickMs);
+  s.clock.unref?.();
 }
 
 /** Dev backend: same contract as BullMQ, executed inside the Next.js server process. */
 function inProcess(): Backend {
   const state = (g.__inproc ??= { pending: new Set() });
-  const live = (state.live ??= new Set());
   return {
     async add(name, data, opts) {
       if (opts?.jobId) {
         if (state.pending.has(opts.jobId)) return; // de-dupe like BullMQ jobId
         state.pending.add(opts.jobId);
       }
-      const delay = opts?.delayMs ?? 0;
-      const job = new Promise<void>((resolve) =>
-        setTimeout(async () => {
-          if (opts?.jobId) state.pending.delete(opts.jobId);
-          try {
-            if (!state.runner) state.runner = (await import("./handlers")).runJob;
-            await state.runner(name, data);
-          } catch (e) {
-            console.error(`[queue:inproc] ${name} crashed`, e);
-          } finally {
-            resolve();
-          }
-        }, delay),
-      );
-      live.add(job);
-      void job.then(() => live.delete(job));
-      if (delay <= HOLD_MAX_DELAY_MS) holdOpen(job);
+      const delay = clampDelay(opts?.delayMs);
+      const job: InprocJob = { name, data, jobId: opts?.jobId, due: Date.now() + delay };
+      if (delay > inprocLimits.timerMaxDelayMs) park(state, job);
+      else arm(state, job, true);
     },
     async waiting(_queue, jobId) {
       return state.pending.has(jobId);
@@ -118,19 +196,75 @@ export async function scheduledJobState(postId: string, jobId: string): Promise<
   return b.waiting(queueFor("SCHEDULED_POST", { postId }), jobId);
 }
 
+/** Jobs settle() still owes a wait: due by the deadline and not started, or running for less than settleStaleRunMs. */
+function owed(s: Inproc, deadline: number, now: number) {
+  let n = 0;
+  for (const job of s.jobs ?? []) {
+    if (job.started === undefined) {
+      if (job.due <= deadline) n++;
+      continue;
+    }
+    if (now - job.started < inprocLimits.settleStaleRunMs) {
+      n++;
+      continue;
+    }
+    if (!job.slow) {
+      job.slow = true;
+      console.warn(`[queue:inproc] ${job.name} has run ${Math.round((now - job.started) / 1000)} s; the sweep no longer waits for it`);
+    }
+  }
+  return n;
+}
+
 /**
- * Wait (up to budgetMs) for in-process jobs to finish, including the ones they enqueue next. The cron
- * sweeper calls this so the work it hands out actually runs inside that invocation. Redis: no-op.
+ * Wait (up to budgetMs) for in-process jobs due inside the budget to finish, including the ones they enqueue next. The
+ * cron sweeper calls this so the work it hands out actually runs inside that invocation. Returns how many it was still
+ * waiting for when the budget ran out. Jobs due later are not waited for: the next sweep (or their timer) has them.
+ * Redis: no-op.
  */
 export async function settle(budgetMs: number) {
-  const live = g.__inproc?.live;
-  if (usingRedis() || !live) return 0;
-  const deadline = Date.now() + budgetMs;
-  while (live.size && Date.now() < deadline) {
-    const left = deadline - Date.now();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.allSettled([...live]), new Promise((r) => (timer = setTimeout(r, left)))]);
-    clearTimeout(timer);
+  const s = g.__inproc;
+  if (usingRedis() || !s) return 0;
+  armDue(s, true);
+  const deadline = Date.now() + Math.max(0, budgetMs);
+  for (;;) {
+    const now = Date.now();
+    const n = owed(s, deadline, now);
+    const left = deadline - now;
+    if (!n || left <= 0) return n;
+    await new Promise<void>((resolve) => {
+      const waiters = (s.waiters ??= new Set());
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.min(left, inprocLimits.settlePollMs));
+      waiters.add(done);
+    });
   }
-  return live.size;
 }
+
+/** R1604: the in-process queue for the sweep's answer: jobs holding a timer, jobs running, jobs parked. Redis: null. */
+export function inprocState() {
+  const s = g.__inproc;
+  if (usingRedis() || !s) return null;
+  let running = 0;
+  for (const job of s.jobs ?? []) if (job.started !== undefined) running++;
+  return { timers: (s.jobs?.size ?? 0) - running, running, parked: s.parked?.size ?? 0 };
+}
+
+/** Tests only: forget every in-process job and stop the park clock (timers already set still fire). */
+export const __inprocTest = {
+  reset() {
+    const s = g.__inproc;
+    if (!s) return;
+    if (s.clock) clearInterval(s.clock);
+    s.clock = undefined;
+    s.jobs?.clear();
+    s.parked?.clear();
+    s.pending.clear();
+    wake(s);
+  },
+  armDue: (now?: number) => g.__inproc && armDue(g.__inproc, false, now),
+};
