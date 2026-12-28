@@ -12,19 +12,20 @@ export const isPipAsk = (v: unknown): v is PipAsk => typeof v === "string" && (P
 
 /** What the model is told to do. Every ask keeps the facts: nothing about the video is ever made up. */
 export const PIP_ASK_RULE: Record<PipAsk, string> = {
-  hook: "Rewrite only the opening line so it stops the scroll: a sharper, more specific hook. Keep the rest of the caption as close to the current one as you can.",
+  // R1607d: the hook and CTA asks keep the creator's voice: a stronger line in their words, never a marketing formula.
+  hook: "Rewrite only the opening line so it makes someone stop: the most surprising or specific bit of this post, said the way the creator would say it to their followers. No marketing hook, no \"here's why\", no clickbait. Keep the rest of the caption as close to the current one as you can.",
   shorter: "Make it noticeably shorter (about half the length) while keeping the hook, the main point and the call to action.",
-  engaging: "Make it more engaging: a stronger hook, tighter rhythm, one clear reason to keep watching. Same meaning, same facts, same voice.",
+  engaging: "Make it more engaging: a livelier first line from what really happens, tighter rhythm, the way the creator talks. Same meaning, same facts, same voice, no marketing formula.",
   conversational: "Rewrite it the way the creator would say it out loud to one friend: plain words, short sentences, contractions. Same meaning and same facts, and no slang that is not already there.",
   professional: "Rewrite it for a professional audience: clear, measured, specific. No hype, no emoji, no exclamation marks. Keep every fact and the point exactly as they are.",
   voice: "Rewrite it in the creator's own voice, copying the rhythm, vocabulary and punctuation already in their words. Change the wording, never the meaning or the facts.",
-  cta: "Improve only the call to action at the end so it asks for one specific, easy action that fits this platform. Keep everything before it.",
+  cta: "Improve only the ending so it is a soft, natural ask a person would really make about this post (a question about the moment, or a light nudge), never a template like \"save this\", \"send this to a friend who\" or \"tag someone\". Keep everything before it.",
   hashtags: "Suggest 3 to 8 relevant hashtags for this caption and platform. Return the caption, title and description exactly as they are now.",
   adapt: "Adapt it fully to this platform's conventions: its length, structure, tone, line breaks and call to action. Same meaning, same facts.",
   ytmeta: "Write the YouTube title, description and keywords together: a title someone would really search for, a description whose first two lines earn the click, and keywords taken only from what is already said. Nothing invented.",
   lesson: "Lead with the lesson: open with what the reader can take away, then the part of the story that proves it, then the ask. LinkedIn's audience reads the first line and decides.",
   concise: "Say the whole point in one post that sits comfortably inside the limit: one idea, no wind-up, no filler. Do not add hashtags.",
-  rephrase: "Rephrase it: a sharper opening hook, clearer sentences that read easily, a more engaging rhythm, and a clearer call to action where one fits. Keep the creator's meaning, facts and context exactly as they are; add no claim, number, name or detail that is not already there. Keep any \"CTA:\" or \"Hashtags:\" line and its label. Also suggest 3 to 6 relevant hashtags taken only from what the words really say (none where the platform allows no hashtags).",
+  rephrase: "Rephrase it in the creator's voice: a stronger opening line in their words, clearer sentences that read easily, a natural rhythm, and a soft natural ask at the end where one fits. Keep the creator's meaning, facts and context exactly as they are; add no claim, number, name or detail that is not already there. Keep any \"CTA:\" or \"Hashtags:\" line and its label. Also suggest 3 to 6 relevant hashtags taken only from what the words really say (none where the platform allows no hashtags).",
 };
 
 /** The chips Pip shows. Step 2 talks about "my" caption; Step 3 about the place on screen. */
@@ -67,7 +68,7 @@ export const CAPTION_ASK_RULE: Record<CaptionAsk, string> = {
   conversational: PIP_ASK_RULE.conversational,
   professional: PIP_ASK_RULE.professional,
   voice: PIP_ASK_RULE.voice,
-  cta: "Improve only the call to action so it asks for one specific, easy action. If a line starts with \"CTA:\", improve that line and keep its label. Keep everything else exactly as it is.",
+  cta: "Improve only the ending so it is a soft, natural ask a person would really make about this post (a question about the moment, or a light nudge), never a template like \"save this\", \"send this to a friend who\" or \"tag someone\". If a line starts with \"CTA:\", improve that line and keep its label. Keep everything else exactly as it is.",
   hashtags: "Suggest 3 to 8 relevant hashtags taken only from what the caption really says: nothing off-topic, nothing trending for its own sake. Do not change the caption.",
   rephrase: PIP_ASK_RULE.rephrase,
 };

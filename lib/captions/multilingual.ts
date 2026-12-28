@@ -8,7 +8,7 @@ import { asTags, asText, gemini, type GeminiOpts } from "../ai/creative";
 import { guardVerdict } from "../ai/caption-guard-core";
 import type { Verdict } from "../ai/llm-core";
 import { CLICHE_RULE } from "../ai/cliche-core";
-import { NATURAL_VOICE, SPOKEN_REGISTER, TAGS_RULE, TRANSCRIPT_RULE } from "../ai/natural-voice";
+import { NATURAL_VOICE, SPOKEN_REGISTER, TAGS_RULE, TRANSCRIPT_RULE, transliterated } from "../ai/natural-voice";
 import { captionRules } from "../ai/engine-store";
 import { factsBlock, factsOf } from "../ai/grounding-core";
 import { redoPrompt, type Redo } from "../ai/redo-core";
@@ -97,7 +97,7 @@ ${CLICHE_RULE}`;
 
 /** R1607: how Tenglish is written, for every prompt that asks for it. */
 export const TENGLISH_RULE =
-  "Tenglish is Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example: 'Ee video chusthe meeru shock avtharu'). Telugu words are spelled the way people type them, English words stay English, no Telugu script, no accents or diacritics, never a word-for-word translation of an English caption.";
+  "Tenglish is Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example: 'ninna raatri chala late ayyindi ra'). Telugu words are spelled the way people type them, English words stay English, no Telugu script, no accents or diacritics, never a word-for-word translation of an English caption. Next to a Telugu-script version it is its own caption, with its own opening line and wording: never the Telugu one written out in English letters.";
 
 const scriptLine = (lang: string, script: "native" | "latin") => {
   const name = languageName(lang);
@@ -128,7 +128,7 @@ export function versionsPrompt(input: VersionsInput, write: string[]): string {
     heard ? `What is said in it, in order:\n"""\n${heard}\n"""` : "",
     seen ? `What the video shows: ${seen}` : "",
     story ? `The creator's caption for it:\n"""\n${story}\n"""` : "",
-    keep.length ? `Already written (do not rewrite these; the new versions say the same thing):\n${keep.map((v) => `[${v.lang}] ${fence(v.text)}`).join("\n")}` : "",
+    keep.length ? `Already written (do not rewrite these; the new versions react to the same moment in their own words, never these lines translated or written out in another script):\n${keep.map((v) => `[${v.lang}] ${fence(v.text)}`).join("\n")}` : "",
     factsBlock(factsOf([heard, story, ...keep.map((v) => v.text)])),
   ].filter(Boolean);
   return `${parts.join("\n\n")}${where}${merge}${redoPrompt(input.redo)}
@@ -213,7 +213,7 @@ export function readVersions(a: Record<string, unknown>): Version[] {
 }
 
 /** Why an answer can't be used: a version missing, too short or in the wrong script; then the cliche/grounding guard. */
-export function versionsVerdict(write: { lang: string; script: "native" | "latin" }[], sources: readonly (string | null | undefined)[], voice?: string, previous?: string) {
+export function versionsVerdict(write: { lang: string; script: "native" | "latin" }[], sources: readonly (string | null | undefined)[], voice?: string, previous?: string, kept: readonly Version[] = []) {
   return (a: Record<string, unknown>): Verdict => {
     const got = matchVersions(readVersions(a), write.map((w) => w.lang));
     for (const w of write) {
@@ -222,6 +222,12 @@ export function versionsVerdict(write: { lang: string; script: "native" | "latin
       const bad = versionProblem(w.lang, v.text, w.script);
       if (bad) return bad;
       if (previous && sameCaption(v.text, previous)) return { why: "same caption again", soft: true, keep: true };
+    }
+    // R1607d: a Tenglish version that is the Telugu one in English letters is the same caption twice, not two.
+    const all = [...kept.map((v) => ({ lang: base(v.lang), text: v.text, mine: false })), ...[...got.entries()].map(([lang, v]) => ({ lang, text: v.text, mine: true }))];
+    for (const l of all.filter((v) => isLatinKey(v.lang))) {
+      const n = all.find((v) => !isLatinKey(v.lang) && bare(v.lang) === bare(l.lang) && (v.mine || l.mine));
+      if (n && transliterated(n.text, l.text)) return { why: `the ${l.lang} caption is the ${n.lang} one in English letters`, soft: true, keep: true };
     }
     const own = sources.filter((s): s is string => !!s && !!s.trim());
     return guardVerdict([...got.values()].map((v) => v.text), { sources: own, voice, ground: own.length > 0 });
@@ -244,7 +250,7 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
   if (!write.length) return null;
   const want = write.map((lang) => ({ lang, script: lang === main ? (input.script ?? "native") : ("native" as const) }));
   const sources = [input.sources.transcript, input.sources.story, ...kept.map((v) => v.text)];
-  const valid = versionsVerdict(want, sources, input.voice, input.redo?.previous);
+  const valid = versionsVerdict(want, sources, input.voice, input.redo?.previous, kept);
   const began = Date.now();
   const left = (most: number) => Math.min(most, opts.timeoutMs ?? most, BUDGET_MS - (Date.now() - began));
   let model: string | null = null;

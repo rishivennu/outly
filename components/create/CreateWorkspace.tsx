@@ -216,6 +216,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
      the box without a tap. */
   const [watch, setWatch] = useState<WatchState>(NO_WATCH);
   const watchAbort = useRef<AbortController | null>(null);
+  /** R1607d: the frames last read for a video: Regenerate caption asks again without seeking through the file again. */
+  const framesRead = useRef<{ url: string; frames: string[]; duration: number } | null>(null);
   /** The video Pip last watched (or tried to), so a failed watch can be asked again. */
   const watchUrl = useRef<string | null>(null);
   /** 1190: the creator asked for this watch, so a long video is read too. Set just before the call, used once. */
@@ -546,7 +548,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     watchUrl.current = url;
     setWatch({ kind: "watching" });
     try {
-      let { frames, duration } = await readFrames(url, 4, ctrl.signal);
+      const began = performance.now();
+      const kept = framesRead.current?.url === url ? framesRead.current : null;
+      let { frames, duration } = kept ?? (await readFrames(url, 4, ctrl.signal));
       if (ctrl.signal.aborted) return;
       // R1607: a hidden tab pauses video decoding, so no frame could be read: read again once the tab is back.
       if (!frames.length && document.hidden) {
@@ -556,11 +560,14 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         if (ctrl.signal.aborted) return;
       }
       if (!frames.length) return setWatch({ kind: "failed" });
+      framesRead.current = { url, frames, duration };
+      const read = performance.now();
       // 1190: a long video takes longer to read, so Pip only watches it when the creator asks.
       if (!manual && duration > LONG_FORM_SEC) return setWatch(NO_WATCH);
       // R1607: without subtitles the watch gets the words the language probe heard, and the language to write in.
       const spoken = await mlRef.current.speech(SPEECH_WAIT_MS);
       if (ctrl.signal.aborted) return;
+      const heardAt = performance.now();
       const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || spoken.heard || undefined;
       const language = mlRef.current.ml.pick ? spoken.language : captionsRef.current?.lang || spoken.language;
       // R1209 A1: a watch the creator asked for (Generate or Regenerate caption) says why it stopped; an automatic one stays quiet.
@@ -586,6 +593,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
           return ask();
         });
       if (ctrl.signal.aborted) return;
+      // R1607d: where a watch's time goes, for the console (no words, no ids).
+      console.info(`[watch] frames ${Math.round(read - began)} ms${kept ? " (kept)" : ""}, speech wait ${Math.round(heardAt - read)} ms, caption ${Math.round(performance.now() - heardAt)} ms`);
       // A plan or quota stop stays quiet (the plan says so elsewhere); a busy AI is said out loud, with a retry (1174).
       // R1600: a caption that is only the file's name is no caption: the box stays empty, "Caption needed".
       const story = captionOrEmpty(r.story, fileRef.current?.name).trim();

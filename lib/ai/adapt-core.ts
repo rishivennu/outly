@@ -37,7 +37,7 @@ const LANGUAGE_LINE: Record<Exclude<CaptionLanguage, "video">, string> = {
   ta: "Write every title, caption and description in Tamil, in Tamil script, whatever language the creator's words are in. Names and brands may stay in English letters.",
   "te-en": "Write every title, caption and description in Telugu mixed with English, the way Telugu creators talk: Telugu words in Telugu script, English words in English letters, never transliterated.",
   // R1607: Tenglish, Telugu typed in English letters.
-  "te-Latn": "Write every title, caption and description in Tenglish: Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example 'Ee video chusthe meeru shock avtharu'). English words stay English. No Telugu script, no accents or diacritics.",
+  "te-Latn": "Write every title, caption and description in Tenglish: Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example 'ninna raatri chala late ayyindi ra'). English words stay English. No Telugu script, no accents or diacritics.",
 };
 export const languageLine = (l: CaptionLanguage | null | undefined): string => (l && l !== "video" ? LANGUAGE_LINE[l] : "");
 

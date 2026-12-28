@@ -68,6 +68,8 @@ const SOURCE_RULES = [
   "- Keep any line that starts with \"CTA:\", \"Keywords:\" or \"Hashtags:\" as a labelled line with its label.",
   "- Plain text only: no markdown, no quotes around it, no notes to the creator inside the caption.",
   "- No em dashes or en dashes: use a comma, a full stop or a colon instead.",
+  "- Whatever the request, it stays the creator's voice, never a playbook:",
+  NATURAL_VOICE.split("\n").map((l) => `  ${l}`).join("\n"),
 ].join("\n");
 
 /**

@@ -76,6 +76,7 @@ export const POST = route(
     }
     const lang = language && LANG_RE.test(language) ? language : null;
     let model: string | null = null;
+    const began = Date.now();
     const out = await generateVideoStory(picked, heard, { signal: req.signal, voice, cacheKey: uid, duration, language: lang, redo, onModel: (m) => (model = m), meter: { feature: "captions", userId: uid } }).catch(async (e) => {
       await refundAi(uid, charged, "ai", now); // an error is not a caption either
       throw e;
@@ -88,6 +89,8 @@ export const POST = route(
       if (auto) return json({ skipped: "busy" });
       throw new HttpError(503, "The assistant couldn't watch your video just now. Try again in a moment, or tell me about it yourself.", "AI_BUSY");
     }
+    // R1607d: how long the watch took and whether the words reached it (no words, no ids).
+    console.info(`[video-caption] ${model ?? "?"} in ${Date.now() - began} ms, ${heard ? `transcript ${heard.length} chars` : "no transcript"}${lang ? `, ${lang}` : ""}${redo ? ", redo" : ""}`);
     void recordGenerated(uid, { surface: "video", model, text: out.story, redo, postId: postId ?? null }); // R1544, never throws
     // R1600: the versions call that completes this caption in its other language(s) rides on this charge.
     return json({ story: out.story, ...(out.seen ? { seen: out.seen } : {}), ticket: captionTicket(uid, postId ?? "") });

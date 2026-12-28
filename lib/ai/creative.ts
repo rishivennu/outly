@@ -7,6 +7,7 @@ import { captionRules } from "./engine-store";
 import { ASK_KEYS, PIP_ASK_RULE, type PipAsk } from "./pip-asks";
 import { guardVerdict, type GuardContext } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
+import { NATURAL_VOICE } from "./natural-voice";
 import { factsBlock, factsOf } from "./grounding-core";
 
 export type Tone = "default" | "punchier" | "professional" | "genz";
@@ -452,7 +453,7 @@ export async function askPlatformCopy(
   const yt = platform === "youtube";
   type Item = { title?: unknown; caption?: unknown; description?: unknown; hashtags?: unknown; why?: unknown };
   const raw = await gemini<Item | { items: Item[] }>(
-    `${VOICE}${voice ?? ""}\n\n${enginePrompt(rules, [platform])}\n\nYou are editing ONE existing ${platform} caption on request. Never invent anything about the video that the creator's words do not say: no places, numbers, people or results that are not there.`,
+    `${VOICE}${voice ?? ""}\n\n${enginePrompt(rules, [platform])}\n\nYou are editing ONE existing ${platform} caption on request. Never invent anything about the video that the creator's words do not say: no places, numbers, people or results that are not there.\nThe formulas and hooks above are shapes, never words to copy; it stays the creator's voice:\n${NATURAL_VOICE}`,
     `Creator's own words about the video: """${story}"""\nCurrent ${platform} copy:\n${yt ? `title: """${current.title}"""\ndescription: """${current.description}"""` : `caption: """${current.caption}"""`}\nhashtags: """${current.hashtags}"""\nRequest: ${PIP_ASK_RULE[ask]}\nLimit: ${PLATFORM_META[platform].name} allows ${PLATFORM_META[platform].captionLimit} characters; keep the ${yt ? "description" : "caption"} and its hashtags within that.\nReturn JSON {${yt ? '"title","description"' : '"caption"'},"hashtags": "#a #b","why": one short sentence saying what you changed}`,
     {
       ...rest,

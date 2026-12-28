@@ -22,6 +22,9 @@ const STOP = new Set(
 /** One spelling for a word's forms, so "editing", "edits" and "edit" meet. */
 export function stem(w: string): string {
   let s = w.toLowerCase().replace(/['’]s$/, "");
+  // R1607d: Telugu, Hindi and the other Indian scripts put the ending on the word ("అయిపోయింది", "అయిపోయాయి"): the
+  // first five letters and signs stand for it, so a caption in fresh words still meets what was said.
+  if (/^[\u0900-\u0DFF]+$/.test(s)) return [...s].length > 5 ? [...s].slice(0, 5).join("") : s;
   if (!/^[a-z]+$/.test(s)) return s;
   if (s.length > 5 && s.endsWith("ies")) s = s.slice(0, -3) + "y";
   else if (s.length > 5 && s.endsWith("ing")) s = s.slice(0, -3);
@@ -57,9 +60,29 @@ const UNITS: Record<string, number> = {
  * Hindi number words that are everyday English words too ("what do you do", "teen", "char-grilled", "bees"): a
  * number only when an amount follows ("do hazaar", "teen sau rupaye", "das din").
  */
-const HINDI = new Set(["ek", "do", "teen", "char", "paanch", "das", "bees", "pachaas"]);
-const AMOUNT = new Set(["sau", "hazaar", "hazar", "lakh", "lac", "crore", "rupaye", "rupay", "rupees", "rupee", "rs", "din", "saal", "minute", "ghante", "log"]);
+/**
+ * R1607d: Telugu (in its script and typed in English letters) and Hindi in Devanagari, so a reel that says "ఆరు వేల
+ * నాలుగు వందలు" has 6400 and a caption may say ₹6400. Their small numbers are everyday words too ("ఒక" is "a",
+ * "दो" is "give", "edu" is not always seven), so like the Hindi ones above they count only before an amount.
+ */
+const INDIAN_UNITS: Record<string, number> = {
+  "ఒక": 1, "ఒకటి": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8, "తొమ్మిది": 9, "పది": 10,
+  "ఇరవై": 20, "ముప్పై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70, "ఎనభై": 80, "తొంభై": 90,
+  okka: 1, okati: 1, rendu: 2, moodu: 3, mudu: 3, nalugu: 4, naalugu: 4, aidu: 5, aidhu: 5, padhi: 10, aaru: 6, edu: 7, enimidi: 8, tommidi: 9, padi: 10, iravai: 20, muppai: 30, yabhai: 50,
+  "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50,
+};
+const INDIAN_SCALES: Record<string, number> = {
+  "వంద": 100, "వందల": 100, "వందలు": 100, "వెయ్యి": 1e3, "వేలు": 1e3, "వేల": 1e3, "లక్ష": 1e5, "లక్షల": 1e5, "లక్షలు": 1e5, "కోటి": 1e7, "కోట్లు": 1e7,
+  vanda: 100, vandala: 100, vandalu: 100, veyyi: 1e3, velu: 1e3, vela: 1e3, laksha: 1e5, lakshalu: 1e5, koti: 1e7,
+  "सौ": 100, "हज़ार": 1e3, "हजार": 1e3, "लाख": 1e5, "करोड़": 1e7, "करोड": 1e7,
+};
+const INDIAN_AMOUNT = ["రూపాయలు", "రూపాయి", "రూపాయల", "మంది", "రోజులు", "రోజుల", "rupayalu", "rupai", "mandi", "rojulu", "रुपये", "रुपए", "दिन", "लोग", "साल"];
+const nfc = (w: string) => w.normalize("NFC");
+const HINDI = new Set(["ek", "do", "teen", "char", "paanch", "das", "bees", "pachaas", ...Object.keys(INDIAN_UNITS).map(nfc)]);
+const AMOUNT = new Set(["sau", "hazaar", "hazar", "lakh", "lac", "crore", "rupaye", "rupay", "rupees", "rupee", "rs", "din", "saal", "minute", "ghante", "log", ...Object.keys(INDIAN_SCALES).map(nfc), ...INDIAN_AMOUNT.map(nfc)]);
+for (const [w, v] of Object.entries(INDIAN_UNITS)) UNITS[nfc(w)] = v;
 const SCALES: Record<string, number> = { hundred: 100, sau: 100, thousand: 1e3, hazaar: 1e3, hazar: 1e3, lakh: 1e5, lac: 1e5, million: 1e6, crore: 1e7 };
+for (const [w, v] of Object.entries(INDIAN_SCALES)) SCALES[nfc(w)] = v;
 /** What a short or spoken scale after digits multiplies by: "10k", "5 lakh", "2 thousand". */
 const SUFFIX: Record<string, number> = { k: 1e3, thousand: 1e3, hazaar: 1e3, hazar: 1e3, l: 1e5, lakh: 1e5, lac: 1e5, m: 1e6, million: 1e6, cr: 1e7, crore: 1e7 };
 const DIGITS = /\d[\d,]*(?:\.\d+)?\s*(k|m|l|lakh|lac|cr|crore|thousand|million|hazaar|hazar)?\b/gi;
@@ -88,7 +111,7 @@ function spelledNumbers(text: string, runs = false): string[] {
     cur = 0;
     open = false;
   };
-  const words = text.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const words = text.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}]+/u).filter(Boolean);
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (HINDI.has(w) && !AMOUNT.has(words[i + 1] ?? "")) {

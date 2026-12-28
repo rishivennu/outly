@@ -211,7 +211,8 @@ describe("1160 workspace", () => {
     expect(w).toContain("const look = o?.watch ?? (!same && submittedRef.current === null && !metaRef.current.original);");
     expect(w).toContain("if (look) void watchVideo(url);");
     // R1607: `let`, so a hidden tab's empty read can be read again once the tab is back.
-    expect(w).toContain("let { frames, duration } = await readFrames(url, 4, ctrl.signal);");
+    // R1607d: a Regenerate on the same video reuses the frames already read.
+    expect(w).toContain("let { frames, duration } = kept ?? (await readFrames(url, 4, ctrl.signal));");
     expect(w).toContain('api<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption"');
     // R1545: the body is built once so a Regenerate reason and the post id ride along.
     expect(w).toMatch(/transcript: heard,\s+auto: !manual,/);
