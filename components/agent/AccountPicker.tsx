@@ -73,25 +73,26 @@ export function AccountPicker({ accounts, picked, onChange, disabled, limits = n
       <Popover.Trigger asChild>
         <button
           type="button"
-          className={cn(BAR_PILL, "min-w-0 max-w-[16rem]")}
+          className={cn(BAR_PILL, "min-w-0 max-w-[16rem] max-sm:min-w-11 max-sm:justify-center max-sm:px-1")}
           disabled={disabled || accounts.length === 0}
           aria-label={`Accounts for this chat: ${label.long}`}
           title={label.long}
           data-agent-scope
         >
           {chosen.length === 1 ? (
-            <Avatar a={chosen[0]!} size="h-6 w-6" />
+            <Avatar a={chosen[0]!} size="h-6 w-6 max-sm:h-8 max-sm:w-8" />
           ) : (
-            <span aria-hidden className="flex shrink-0 -space-x-1">
+            <span aria-hidden className="flex shrink-0 -space-x-1 max-sm:-space-x-3">
               {glyphs.slice(0, 3).map((p) => (
-                <span key={p} className="grid h-5 w-5 place-items-center rounded-full bg-card hairline">
-                  <PlatformGlyph platform={p} className="h-3 w-3" />
+                <span key={p} className="grid h-5 w-5 place-items-center rounded-full bg-card hairline max-sm:h-7 max-sm:w-7">
+                  <PlatformGlyph platform={p} className="h-3 w-3 max-sm:h-4 max-sm:w-4" />
                 </span>
               ))}
             </span>
           )}
-          <span className="min-w-0 truncate">{label.text}</span>
-          <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-menu motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
+          {/* R1615: a phone shows the photo (or logos) alone; the handle is in the label and the title. */}
+          <span aria-hidden className="min-w-0 truncate max-sm:hidden">{label.text}</span>
+          <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-muted-foreground max-sm:hidden transition-transform duration-menu motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

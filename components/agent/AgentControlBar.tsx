@@ -16,6 +16,8 @@ const POP = "glass hairline z-[65] max-h-[min(30rem,70dvh,var(--radix-popover-co
 const OPTION = "flex min-h-11 w-full items-start gap-3 rounded-2xl px-2 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 [@media(hover:hover)]:enabled:hover:bg-secondary/60";
 /** Ticks in the popover land in one save, so a run of them is one PATCH (the route allows 30 a minute). */
 const SAVE_AFTER_MS = 500;
+/** R1615: on a phone a picture pill is a 44px round button around its logo or photo. */
+const ICON_ONLY = "max-sm:min-w-11 max-sm:justify-center max-sm:px-1";
 
 function Tick({ on }: { on: boolean }) {
   return (
@@ -95,16 +97,17 @@ export function AgentControlBar({ accounts, picked, onPicked, conversationId, se
       {connected.length > 1 && (
         <Popover.Root>
           <Popover.Trigger asChild>
-            <button type="button" className={BAR_PILL} disabled={disabled} aria-label={`Platforms: ${platformText(shownPlatforms)}`} data-agent-platforms>
-              <span aria-hidden className="flex shrink-0 -space-x-1">
+            <button type="button" className={cn(BAR_PILL, ICON_ONLY)} disabled={disabled} aria-label={`Platforms: ${platformText(shownPlatforms)}`} data-agent-platforms>
+              {/* R1615: on a phone the pill is its logos alone (the name is in the label), like the calendar's bar. */}
+              <span aria-hidden className="flex shrink-0 -space-x-1 max-sm:-space-x-3">
                 {(shownPlatforms.length ? shownPlatforms : connected).slice(0, 3).map((p) => (
-                  <span key={p} className="grid h-5 w-5 place-items-center rounded-full bg-card hairline">
-                    <PlatformGlyph platform={p} className="h-3 w-3" />
+                  <span key={p} className="grid h-5 w-5 place-items-center rounded-full bg-card hairline max-sm:h-7 max-sm:w-7">
+                    <PlatformGlyph platform={p} className="h-3 w-3 max-sm:h-4 max-sm:w-4" />
                   </span>
                 ))}
               </span>
-              <span className="max-w-[10rem] truncate">{platformText(shownPlatforms)}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span aria-hidden className="max-w-[10rem] truncate max-sm:hidden">{platformText(shownPlatforms)}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground max-sm:hidden" aria-hidden />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
@@ -186,7 +189,7 @@ function ModePill({ settings, canDecide, autopilot, onSaved, onSettings }: { set
           <span className="text-muted-foreground max-sm:hidden">Mode</span>
           <span>{MODE_LINE[saving ?? mode].label}</span>
           {saving && <span className="text-[12px] text-muted-foreground">Saving…</span>}
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground max-sm:hidden" aria-hidden />
         </button>
       </Popover.Trigger>
       <Popover.Portal>

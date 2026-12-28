@@ -85,6 +85,15 @@ function usePhone(): boolean | null {
  * (html[data-kb="open"], app/keyboard.css): the messages shrink, the composer sits on the keyboard, and closing it
  * hands back this same height, so nothing jumps and no keyboard math mixes page and screen coordinates.
  */
+/** R1615: the top of the phone's floating tab bar (web or installed app) when one is showing, else null. */
+function tabBarTop(): number | null {
+  for (const el of document.querySelectorAll<HTMLElement>("nav.mtab, nav.app-tabbar")) {
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.top > window.innerHeight / 2 && getComputedStyle(el).position === "fixed") return r.top;
+  }
+  return null;
+}
+
 function useFitHeight(ref: React.RefObject<HTMLElement | null>, on: boolean): number | null {
   const [h, setH] = useState<number | null>(null);
   const typing = useKeyboardOpen();
@@ -98,7 +107,10 @@ function useFitHeight(ref: React.RefObject<HTMLElement | null>, on: boolean): nu
       frame = requestAnimationFrame(() => {
         if (keyboardNow().open) return;
         const main = document.getElementById("main");
-        const bottomRoom = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
+        // R1615: on a phone the room below is where the floating tab bar really starts (plus a hair of air), not the
+        // page's reserved padding, which is taller and left the chat floating above an empty band.
+        const bar = tabBarTop();
+        const bottomRoom = bar !== null ? window.innerHeight - bar + 4 : main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
         const top = el.getBoundingClientRect().top + window.scrollY;
         setH(workspaceHeight({ viewport: window.innerHeight, top, bottomRoom }));
       });
@@ -106,6 +118,9 @@ function useFitHeight(ref: React.RefObject<HTMLElement | null>, on: boolean): nu
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(document.body);
+    // R1615: a banner or bar above that goes away moves the workspace up without resizing the body; main grows.
+    const main = document.getElementById("main");
+    if (main) ro.observe(main);
     window.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(frame);

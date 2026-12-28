@@ -73,6 +73,7 @@ import type { ClipperPulse, IntelligencePulse } from "@/lib/intelligence/pulse-c
 import { clipperSummary } from "@/lib/dashboard/home-core";
 import { EMPTY_INTEL, IntelPanel } from "@/components/dashboard/IntelPanel";
 import { ClipperSummary } from "@/components/dashboard/ClipperSummary";
+import { nextPostWhen } from "@/lib/home/next-post";
 
 const NEW_FOR_DAYS = 14;
 /**
@@ -227,7 +228,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
     : founding?.kind === "reserved" && !founding.seen ? { kind: "reserved", no: founding.no, pct: founding.pct }
     : null;
   const nextPost = next?.scheduledAt
-    ? { title: next.title ?? "Untitled post", when: new Intl.DateTimeFormat("en-US", { timeZone: user.timezone, weekday: "short", hour: "numeric", minute: "2-digit" }).format(next.scheduledAt) }
+    ? { title: next.title ?? "Untitled post", when: nextPostWhen(next.scheduledAt, user.timezone) }
     : null;
   const firstName = user.name.split(" ")[0];
   return (

@@ -29,10 +29,10 @@ export function PermissionIndicator({ accounts, owner, picked = [], limits = nul
   const label = n === 0 ? "All set" : n === 1 ? "1 account needs attention" : `${n} accounts need attention`;
   return (
     <>
-      <button type="button" className={BAR_PILL} aria-label={`${label}. Review accounts`} onClick={() => setOpen(true)} data-agent-permission>
+      <button type="button" className={cn(BAR_PILL, !n && "max-sm:min-w-11 max-sm:justify-center max-sm:px-1")} aria-label={`${label}. Review accounts`} onClick={() => setOpen(true)} data-agent-permission>
         {n ? <ShieldAlert className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden /> : <ShieldCheck className="h-4 w-4 shrink-0 text-success-ink" aria-hidden />}
         <span className="max-sm:hidden">{label}</span>
-        <span className="sm:hidden">{n ? `${n} to fix` : "All set"}</span>
+        {n > 0 && <span className="sm:hidden">{n} to fix</span>}
       </button>
       <Sheet open={open} onOpenChange={setOpen} title="Review accounts" description="What the agent can do on each account, and what it still needs.">
         {n > 0 && (

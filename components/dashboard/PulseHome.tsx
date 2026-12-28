@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { NextPostLine } from "./NextPostLine";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { api, cachedApi, peekCached } from "@/lib/client/api";
@@ -301,7 +302,7 @@ export function PulseHome({
         <div className="min-w-0 flex-1">
           <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground">
-            <span className="pulse-status min-w-0"><span className="pulse-status-dot" aria-hidden="true" /><span className="truncate">{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span></span>
+            <NextPostLine next={nextPost} />
             {focus && (
               <span className="inline-flex flex-wrap items-center gap-x-2">
                 <span>

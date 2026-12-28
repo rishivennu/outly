@@ -1,3 +1,6 @@
+import { NextPostLine } from "./NextPostLine";
+import type { NextPostLine as NextPost } from "@/lib/home/next-post";
+
 /**
  * Perf: what Home shows while its numbers stream in (app/(studio)/home/page.tsx, PULSE_MS). It repeats PulseHome's
  * own boxes with the same classes (header row, account bar row with the range switch, the four number cards, the
@@ -10,14 +13,14 @@ const LABELS = ["Views", "Interactions", "Engagement", "Posts sent"];
 
 const Bar = ({ className }: { className: string }) => <span aria-hidden="true" className={`skeleton block rounded-lg ${className}`} />;
 
-export function PulseSkeleton({ firstName, nextPost, bar = true }: { firstName: string; nextPost: { when: string } | null; bar?: boolean }) {
+export function PulseSkeleton({ firstName, nextPost, bar = true }: { firstName: string; nextPost: NextPost | null; bar?: boolean }) {
   return (
     <div className="page-frame pb-16 pt-6 lg:pt-8" aria-busy="true" aria-label="Loading your numbers" data-pulse-skeleton="">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1">
           <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground">
-            <span className="pulse-status"><span className="pulse-status-dot" aria-hidden="true" />{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span>
+            <NextPostLine next={nextPost} />
           </p>
         </div>
         <div className="flex items-center gap-2">
