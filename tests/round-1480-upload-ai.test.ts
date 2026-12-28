@@ -78,10 +78,11 @@ describe("caption language", () => {
   });
   test("the transcript's language is passed as a hint, English and bad tags add nothing", () => {
     expect(languageHint("ta")).toContain("Tamil");
-    expect(languageHint("hi")).toContain("in the script the transcript uses");
+    expect(languageHint("hi", "yaar ye dekho")).toContain("in the script the transcript uses");
     for (const c of ["en", "en-IN", "auto", "", null, undefined, "<b>"]) expect(languageHint(c)).toBe("");
     expect(videoPrompt(4, "Naan inniki oru vlog pannren", 30, "ta")).toContain("The speaker talks in Tamil");
-    expect(videoPrompt(4, null, 30, "ta")).not.toContain("Tamil");
+    // R1607: the creator's pick (or a sure detection) holds without a transcript too, in the language's own script.
+    expect(videoPrompt(4, null, 30, "ta")).toContain("write the caption in Tamil, in Tamil script");
     expect(videoPrompt(4, "hello there", 30)).not.toContain("The speaker talks");
   });
   test("the route takes the hint and ignores a bad one", () => {

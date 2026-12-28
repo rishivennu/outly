@@ -5,6 +5,7 @@ import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, wordsFromCues, wordsFromFunasr, type SubtitleRules, type Word } from "../captions/subtitle-engine";
 import { buildCues, checkChunkWords } from "../captions/timing";
 import { langCodeFromName, languageName, normalizeLang } from "../captions/languages";
+import { LOW_LOGPROB } from "../captions/multilingual-core";
 import { subtitleRules } from "./engine-store";
 import { assertPublicUrl } from "../net/assert-public";
 import { db } from "../db";
@@ -43,7 +44,8 @@ Timing: this audio is ${duration.toFixed(2)} seconds long. s and e are seconds (
 
 /** The line rules the editor needs to rebuild whole-video lines from the stitched words. */
 export type LineRules = Pick<SubtitleRules, "maxChars" | "maxWords" | "minCue" | "maxCue" | "pause">;
-export type Transcript = { cues: Cue[]; words: Word[]; language: string; engine: "gemini" | "funasr" | "whisper"; lines: LineRules };
+/** `logprob`: Whisper's mean avg_logprob for the language it named; under LOW_LOGPROB that name is a guess. */
+export type Transcript = { cues: Cue[]; words: Word[]; language: string; engine: "gemini" | "funasr" | "whisper"; lines: LineRules; logprob?: number };
 
 const lineRules = (r: SubtitleRules): LineRules => ({ maxChars: r.maxChars, maxWords: r.maxWords, minCue: r.minCue, maxCue: r.maxCue, pause: r.pause });
 
@@ -63,6 +65,56 @@ async function viaFunasr(url: string, wav: ArrayBuffer, offset: number, duration
 }
 
 const WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+
+export function meanLogprob(segments: unknown): number | undefined {
+  if (!Array.isArray(segments)) return undefined;
+  let sum = 0;
+  let len = 0;
+  for (const s of segments as { avg_logprob?: unknown; start?: unknown; end?: unknown }[]) {
+    const lp = Number(s?.avg_logprob);
+    if (!Number.isFinite(lp)) continue;
+    const d = Math.max(0.01, Number(s?.end) - Number(s?.start) || 0.01);
+    sum += lp * d;
+    len += d;
+  }
+  return len ? Math.round((sum / len) * 100) / 100 : undefined;
+}
+
+/** Whisper's own answer for the language: a code ("Telugu" -> "te") and how sure it was. */
+export function readIdentify(j: unknown): { language: string; logprob?: number } {
+  const x = (j ?? {}) as { language?: unknown; segments?: unknown };
+  return { language: normalizeLang(langCodeFromName(x.language)), logprob: meanLogprob(x.segments) };
+}
+
+/**
+ * R1607: turbo can't tell Telugu apart (it guessed Tamil and wrote an English translation), and large-v3 stops after
+ * the first few seconds of words. So with no language given, large-v3 names it and turbo transcribes with that name.
+ * null = no answer; the caller transcribes without a language and judges turbo's own guess.
+ */
+async function identifyWhisper(wav: ArrayBuffer, signal: AbortSignal): Promise<{ language: string; logprob?: number } | null> {
+  const form = new FormData();
+  form.append("file", new Blob([wav], { type: "audio/wav" }), "chunk.wav");
+  form.append("model", env.GROQ_PROBE_MODEL || "whisper-large-v3");
+  form.append("response_format", "verbose_json");
+  form.append("temperature", "0");
+  try {
+    const r = await fetch(WHISPER_URL, { method: "POST", headers: { authorization: `Bearer ${env.GROQ_API_KEY}` }, body: form, signal });
+    if (!r.ok) {
+      console.warn(`[transcribe] whisper language id ${r.status}`);
+      if (r.status === 429 || r.status >= 500) {
+        const after = Number(r.headers.get("retry-after"));
+        whisperBenchedUntil = Date.now() + (Number.isFinite(after) && after > 0 ? after * 1000 : 60_000);
+      }
+      return null;
+    }
+    const id = readIdentify(await r.json());
+    return id.language ? id : null;
+  } catch (e) {
+    if (signal.aborted && !(e as Error)?.name?.includes("Timeout")) throw e;
+    console.warn(`[transcribe] whisper language id: ${(e as Error).message}`);
+    return null;
+  }
+}
 /** Whisper answers a 30 s part in about half a second, so a slow one is a stuck one: Gemini gets the rest of the time. */
 const WHISPER_TIMEOUT_MS = 20_000;
 /** R1177: after a 429 or a 5xx, Groq is skipped until then. Parts arrive every few seconds, and each one
@@ -70,6 +122,33 @@ const WHISPER_TIMEOUT_MS = 20_000;
 let whisperBenchedUntil = 0;
 
 export const whisperBenched = (now = Date.now()) => now < whisperBenchedUntil;
+
+/**
+ * R1607 (M3): the spoken language is named once per run, not per 30 s part: the first sure name is kept for the run's
+ * other parts (and for Gemini if Groq says no), so a long Clipper job is not one naming call per part and its parts
+ * agree on the language. Parts sent at once wait for the naming already asked; an unsure answer is retried a few times.
+ */
+type RunName = { lang: string; tries: number; at: number; pending: Promise<string> | null };
+const runNames = new Map<string, RunName>();
+const NAME_TRIES = 3;
+const RUN_NAME_TTL_MS = 30 * 60_000;
+export const runLanguage = (key?: string, now = Date.now()) => {
+  const r = key ? runNames.get(key) : undefined;
+  return r && now - r.at < RUN_NAME_TTL_MS ? r.lang : "";
+};
+/** Tests only. */
+export const resetRunNames = () => runNames.clear();
+function runNameOf(key: string, now: number): RunName {
+  const had = runNames.get(key);
+  if (had && now - had.at < RUN_NAME_TTL_MS) return had;
+  if (runNames.size >= 2_000) {
+    for (const [k, v] of runNames) if (now - v.at >= RUN_NAME_TTL_MS) runNames.delete(k);
+    if (runNames.size >= 2_000) runNames.delete(runNames.keys().next().value!);
+  }
+  const r: RunName = { lang: "", tries: 0, at: now, pending: null };
+  runNames.set(key, r);
+  return r;
+}
 /** Tests only: forget a bench left by an earlier case. */
 export const resetWhisperBench = () => void (whisperBenchedUntil = 0);
 
@@ -78,14 +157,51 @@ export const resetWhisperBench = () => void (whisperBenchedUntil = 0);
  * part in 0.55 s with word timings from the model's own decoder, against 9.6 s on Gemini. Without a language hint
  * Hindi came back in Urdu script, so the creator's pick is always passed on. null = let Gemini answer this part.
  */
-async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, rules: SubtitleRules, lang: string, signal?: AbortSignal, deadline?: number): Promise<Transcript | null> {
-  const left = Math.min(WHISPER_TIMEOUT_MS, (deadline ?? Infinity) - Date.now() - 1_000);
+async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, rules: SubtitleRules, lang: string, signal?: AbortSignal, deadline?: number, runKey?: string, payer?: string): Promise<Transcript | null> {
+  let left = Math.min(WHISPER_TIMEOUT_MS, (deadline ?? Infinity) - Date.now() - 1_000);
   if (!(left > 1_000)) return null;
+  let named: { language: string; logprob?: number } | null = null;
+  const run = runKey ? runNameOf(runKey, Date.now()) : null;
+  if (!lang && run?.pending) {
+    // This part's own cancel ends its wait; the naming call itself belongs to the part that asked it.
+    lang = await Promise.race([run.pending, new Promise<string>((r) => (signal?.aborted ? r("") : signal?.addEventListener("abort", () => r(""), { once: true })))]);
+    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+    left = Math.min(WHISPER_TIMEOUT_MS, (deadline ?? Infinity) - Date.now() - 1_000);
+    if (!(left > 1_000)) return null;
+  }
+  if (!lang && (!run || run.tries < NAME_TRIES)) {
+    const idSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(Math.min(8_000, left))]) : AbortSignal.timeout(Math.min(8_000, left));
+    let done = (_l: string) => {};
+    if (run) {
+      run.tries++;
+      run.pending = new Promise<string>((r) => (done = r));
+    }
+    try {
+      named = await identifyWhisper(wav, idSignal);
+      // R1607 (LD2): Groq bills the naming call's audio (groq:whisper-large-v3-minute) on top of the transcription.
+      if (named && payer) await recordCost({ userId: payer, category: "transcription", units: duration / 60 });
+    } catch {
+      throw new DOMException("Cancelled", "AbortError");
+    } finally {
+      // A sure name is passed to turbo; an unsure one is only reported, so turbo is not forced into the wrong language.
+      lang = named && (named.logprob ?? 0) >= LOW_LOGPROB ? named.language : "";
+      if (run) {
+        if (lang) run.lang = lang;
+        run.pending = null;
+      }
+      done(lang);
+    }
+    // Groq said 429 or 5xx to the naming call: the same audio again would get the same answer.
+    if (whisperBenched()) return null;
+    left = Math.min(WHISPER_TIMEOUT_MS, (deadline ?? Infinity) - Date.now() - 1_000);
+    if (!(left > 1_000)) return null;
+  }
   const form = new FormData();
   form.append("file", new Blob([wav], { type: "audio/wav" }), "chunk.wav");
   form.append("model", env.GROQ_WHISPER_MODEL || "whisper-large-v3-turbo");
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
+  form.append("timestamp_granularities[]", "segment");
   form.append("temperature", "0");
   if (lang) form.append("language", lang.split("-")[0]);
   // Whisper reads the prompt as text said before this audio, which nudges it to spell these names the same way.
@@ -111,7 +227,7 @@ async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, ru
     }
     return null;
   }
-  let j: { text?: unknown; language?: unknown; words?: unknown };
+  let j: { text?: unknown; language?: unknown; words?: unknown; segments?: unknown };
   try {
     j = await r.json();
   } catch {
@@ -119,10 +235,13 @@ async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, ru
     console.warn(`[transcribe] whisper at ${offset}s: unreadable answer`);
     return null;
   }
-  const language = normalizeLang(langCodeFromName(j?.language)) || lang;
+  const own = readIdentify(j);
+  // With a name from large-v3, its name and certainty stand; turbo's own guess is only used without one.
+  const language = named ? named.language : own.language || lang;
+  const logprob = named ? named.logprob : own.logprob;
   const raw = Array.isArray(j?.words) ? j.words : [];
   // Silence (nothing said in this part) is a real answer, the same empty part Gemini gives back.
-  if (!raw.length && !String(j?.text ?? "").trim()) return { words: [], cues: [], language, engine: "whisper", lines: lineRules(rules) };
+  if (!raw.length && !String(j?.text ?? "").trim()) return { words: [], cues: [], language, engine: "whisper", lines: lineRules(rules), logprob };
   const t = checkChunkWords(raw, duration, offset);
   if (!t.ok) {
     console.warn(`[transcribe] whisper at ${offset}s: ${t.reason}`);
@@ -133,7 +252,7 @@ async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, ru
     console.warn(`[transcribe] whisper at ${offset}s: text but no word timings`);
     return null;
   }
-  return { words, cues: buildCues(words, rules, offset + duration), language, engine: "whisper", lines: lineRules(rules) };
+  return { words, cues: buildCues(words, rules, offset + duration), language, engine: "whisper", lines: lineRules(rules), logprob };
 }
 
 /** One model answer -> words on the video timeline, or the reason its times can't be trusted. */
@@ -209,7 +328,7 @@ async function viaGemini(wav: ArrayBuffer, offset: number, duration: number, rul
  * The FunASR worker is used when it is switched on (off by default). Otherwise Whisper on Groq answers when
  * GROQ_API_KEY is set (R1177), and Gemini takes any part Whisper could not, or every part without a Groq key.
  * `lang` is the creator's pick for the spoken language, sent as a hint; empty = detect it. */
-export async function transcribeWav(wav: ArrayBuffer, offset: number, duration: number, opts: { lang?: string; signal?: AbortSignal; deadline?: number } = {}): Promise<Transcript> {
+export async function transcribeWav(wav: ArrayBuffer, offset: number, duration: number, opts: { lang?: string; signal?: AbortSignal; deadline?: number; runKey?: string; payer?: string } = {}): Promise<Transcript> {
   const rules = await subtitleRules();
   const url = rules.workerUrl || env.FUNASR_URL;
   if (rules.provider === "funasr" && url) {
@@ -222,9 +341,9 @@ export async function transcribeWav(wav: ArrayBuffer, offset: number, duration: 
       console.warn("[transcribe] FunASR worker failed, using Gemini:", (e as Error).message);
     }
   }
-  const lang = normalizeLang(opts.lang);
+  const lang = normalizeLang(opts.lang) || runLanguage(opts.runKey);
   if (env.GROQ_API_KEY && !whisperBenched()) {
-    const t = await viaWhisper(wav, offset, duration, rules, lang, opts.signal, opts.deadline);
+    const t = await viaWhisper(wav, offset, duration, rules, lang, opts.signal, opts.deadline, opts.runKey, opts.payer);
     if (t) return t;
   }
   if (env.GROQ_API_KEY && !env.GEMINI_API_KEY) {

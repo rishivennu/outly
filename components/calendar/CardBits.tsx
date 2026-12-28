@@ -20,6 +20,8 @@ export type CardMenu = {
   onDuplicate: (p: CardItem) => void;
   onDetails: (p: CardItem) => void;
   onDelete: (p: CardItem) => void;
+  /** R1607: the Captions sheet (languages, preview, apply) for a draft or scheduled post. */
+  onCaptions?: (p: CardItem) => void;
 };
 export type TouchBind = {
   /** Holds the page still under a held card only; registered on the card from the start, so iOS honours it. */
@@ -104,6 +106,7 @@ const editable = (p: CardItem) => p.status === "draft" || p.status === "schedule
 export function PostMenu({ post, menu, title, dark, className }: { post: CardItem; menu: CardMenu; title: string; dark?: boolean; className?: string }) {
   const items: { key: string; label: string; run: (p: CardItem) => void; danger?: boolean }[] = [
     ...(editable(post) ? [{ key: "edit", label: "Edit", run: menu.onEdit }, { key: "move", label: post.status === "draft" && !post.scheduledAt ? "Schedule" : "Reschedule", run: menu.onReschedule }] : []),
+    ...(editable(post) && menu.onCaptions ? [{ key: "captions", label: "Captions", run: menu.onCaptions }] : []),
     { key: "copy", label: "Duplicate", run: menu.onDuplicate },
     { key: "details", label: "View details", run: menu.onDetails },
     { key: "delete", label: "Delete", run: menu.onDelete, danger: true },

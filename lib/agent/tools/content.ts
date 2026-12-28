@@ -17,7 +17,7 @@ import type { AgentTool, ToolCtx, ToolResult } from "../types";
 import { always, asCreator, chargedAi, depCaptions, depStory, fromError, idInput, platformsInput } from "./common";
 import { LANG_RE, languageName } from "../../captions/languages";
 import { knownLanguage, readPrefs } from "../../captions/multilingual";
-import { mainLanguage, needsPick, planVersions, type CaptionPlan } from "../../captions/multilingual-core";
+import { mainLanguage, needsPick, planVersions, speechOf, type CaptionPlan } from "../../captions/multilingual-core";
 import { resolveLanguages, writeVersionCopy } from "../../captions/post-captions";
 import { quickFields } from "../../posts/quick-edit";
 
@@ -132,11 +132,15 @@ const analyzeVideo: AgentTool<MediaInput> = {
       const client = ClientFrames.safeParse(ctx.client);
       if (!client.success) return framesNeeded(mediaId, "a few frames of the video");
       const c = client.data;
-      const voice = await voiceFor(ctx.ownerId, { about: c.transcript });
+      // R1607: what the file's language probe heard, and its language, when the tab sent no transcript.
+      const known = await knownLanguage(ctx.ownerId, mediaId).catch(() => null);
+      const spoken = speechOf(known?.corrected ? { pick: mainLanguage(known.det), det: known.det } : null, known?.det ?? null, known?.heard ?? "");
+      const transcript = c.transcript?.trim().slice(0, TRANSCRIPT_MAX) || spoken.heard.slice(0, TRANSCRIPT_MAX) || null;
+      const voice = await voiceFor(ctx.ownerId, { about: transcript ?? undefined });
       const duration = c.duration ?? media.duration ?? null;
       const { value, blocked } = await chargedAi(
         ctx,
-        () => generateVideoStory(frameImages(c.frames), c.transcript?.trim().slice(0, TRANSCRIPT_MAX) || null, { voice, duration, ...meter(ctx) }),
+        () => generateVideoStory(frameImages(c.frames), transcript, { voice, duration, language: spoken.language || null, ...meter(ctx) }),
         (v) => !!v.story.trim(),
       );
       if (blocked) return fromError(blocked, "The video could not be analysed.");
@@ -304,7 +308,8 @@ async function versionCopy(ctx: ToolCtx, text: string, platforms: Platform[], se
     }
   }
   if (languages.length < 2) return null;
-  const w = await writeVersionCopy(ctx.ownerId, { languages, sources: { seen: seen ?? null, story: text }, platforms, plan }, { chargeAs: "agent", now: ctx.now, timeoutMs: 30_000 });
+  // R1607: the "Both" places get the AI's one mixed caption, written in the same request.
+  const w = await writeVersionCopy(ctx.ownerId, { languages, sources: { seen: seen ?? null, story: text }, platforms, plan, merge: true }, { chargeAs: "agent", now: ctx.now, timeoutMs: 30_000 });
   if (ctx.runId) await db.agentRun.updateMany({ where: { id: ctx.runId, ownerId: ctx.ownerId }, data: { aiCalls: { increment: 1 } } }).catch(() => {});
   if (!w.ok) return w.blocked ? fromError(w.blocked, "The captions could not be written.") : null;
   const items = w.copies.map((c) => ({ platform: c.platform, title: null, caption: c.caption, description: quickFields(c.platform).body === "description" ? c.caption : null, hashtags: c.hashtags || null }));
@@ -313,7 +318,7 @@ async function versionCopy(ctx: ToolCtx, text: string, platforms: Platform[], se
   const names = platforms.map((p) => PLATFORM_META[p].name).join(", ");
   const langs = w.versions.map((v) => languageName(v.lang)).join(" and ");
   const warn = warnings.length ? ` Check before posting: it uses ${[...new Set(warnings.map((x) => `"${x.word}"`))].join(", ")}, which you asked to avoid.` : "";
-  return { outcome: "ok", output: { core: (w.versions[0]?.text ?? text).split("\n")[0]!.slice(0, 200), items, source: "ai", warnings, versions: w.versions }, message: `Wrote captions in ${langs} for ${names}.${warn}` };
+  return { outcome: "ok", output: { core: (w.versions[0]?.text ?? text).split("\n")[0]!.slice(0, 200), items, source: "ai", warnings, versions: w.versions, ...(w.merged ? { merged: w.merged.text } : {}) }, message: `Wrote captions in ${langs} for ${names}.${warn}` };
 }
 type CaptionInput = z.infer<typeof captionInput>;
 

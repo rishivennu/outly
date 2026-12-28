@@ -5,6 +5,7 @@ import { clarifyFor } from "@/lib/ai/adapt-core";
 import { chargeAi } from "@/lib/ai-quota";
 import { realUserId } from "@/lib/auth";
 import { voiceFor } from "@/lib/ai/voice";
+import { captionTicket } from "@/lib/captions/multilingual";
 
 /**
  * 1190 "Write once. Outlly adapts it everywhere." One message in, one caption per place out, streamed card by
@@ -13,7 +14,11 @@ import { voiceFor } from "@/lib/ai/voice";
  */
 export const POST = route(
   async (req, { user }) => {
-    const { fresh, noClarify, ...input } = adaptRequestSchema.parse(await req.json());
+    const raw = await req.json();
+    const { fresh, noClarify, ...input } = adaptRequestSchema.parse(raw);
+    // R1607: a batch row written from typed words asks for its other language(s) right after this paid answer: like the
+    // watch's (R1600), a ticket lets that one follow-up ride this charge, so the row is one AI request in all.
+    const pair = !!raw && typeof raw === "object" && (raw as { pair?: unknown }).pair === true;
     const clarify = noClarify ? null : clarifyFor(input.text);
     if (clarify) return json({ clarify });
     const uid = realUserId(user);
@@ -25,7 +30,7 @@ export const POST = route(
     if (!wantsStream(req)) {
       const out = await adaptCaptions(input, opts);
       remember(key, out);
-      return json(out);
+      return json(pair && out.source === "ai" ? { ...out, ticket: captionTicket(uid, "") } : out);
     }
     return ndjson(async (send) => {
       const out = await adaptCaptions(input, { ...opts, onEvent: (e) => send(e) });

@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { api, ApiError } from "@/lib/client/api";
 import { probeAudio } from "@/lib/client/captions";
-import { CAPTION_LANGUAGES, languageName } from "@/lib/captions/languages";
+import { languageName, VERSION_LANGUAGES } from "@/lib/captions/languages";
 import type { PlatformCopy } from "@/lib/ai/creative";
+import { withHashtags } from "@/lib/ai/adapt-core";
 import { PLATFORM_META, platformLength, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import {
@@ -20,19 +21,23 @@ import {
   detectLanguage,
   editVersion,
   emptyMulti,
+  freshMerged,
   isPlanMode,
   mainLanguage,
+  mainMismatch,
   needsPick,
   parseDetection,
   PLAN_LABEL,
   PLAN_MODES,
   planVersions,
   sourceFor,
+  speechOf,
   splitStory,
   takeVersion,
   VERSION_MAX,
   type CaptionPlan,
   type Detection,
+  type Merged,
   type MultiMeta,
   type PlanMode,
   type PublishChoice,
@@ -48,7 +53,7 @@ import {
 
 type Status = "writing" | "failed";
 type Prefs = { plan: CaptionPlan; saved: boolean };
-type VersionsAnswer = { versions?: Version[]; tags?: string[]; skipped?: string };
+type VersionsAnswer = { versions?: Version[]; tags?: string[]; skipped?: string; merged?: Merged };
 type LanguageAnswer = { detection?: unknown; heard?: string; skipped?: string };
 
 export interface MultilingualDeps {
@@ -63,6 +68,8 @@ export interface MultilingualDeps {
   mediaId: string | null;
   online: boolean;
   toast: (m: string, tone?: "info" | "ok") => void;
+  /** R1607: puts the main-language caption in the Story box when the watch wrote it in another language. */
+  replaceStory?: (story: string, wrong: string) => void;
 }
 
 const SEG = "inline-flex min-h-11 min-w-0 items-center justify-center rounded-full px-3 text-[13px] font-semibold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -82,6 +89,11 @@ export function useMultilingual(d: MultilingualDeps) {
   const [tab, setTab] = useState("main");
   const heard = useRef("");
   const hearCtl = useRef<AbortController | null>(null);
+  /** R1607: the probe's answer as soon as it lands (before the re-render), and a promise the watch can wait on. */
+  const heardDet = useRef<Detection | null>(null);
+  const hearDone = useRef<Promise<void>>(Promise.resolve());
+  const mlNow = useRef(ml);
+  mlNow.current = ml;
   const writeCtl = useRef<AbortController | null>(null);
   /** The watch's ticket: the first versions call after it is free. */
   const ticket = useRef<{ t: string; ref: string } | null>(null);
@@ -103,10 +115,14 @@ export function useMultilingual(d: MultilingualDeps) {
   const textDet = main.text.trim() ? detectLanguage([{ text: main.text, origin: "text" }]) : null;
   const det: Detection | null = ml.det ?? (hearing !== "hearing" ? textDet : null);
   const lang = mainLanguage(det, ml.pick);
+  // R1607: an English caption for a Telugu video is not the Telugu caption: it stays as what it is, and the Telugu is written.
+  const off = (ml.det?.origin !== "text" || !!ml.pick) && mainMismatch(lang, main.text);
+  const head = off ? (mainLanguage(textDet) !== lang ? mainLanguage(textDet) : "en") : lang;
   const plan = planOf(ml, prefs);
   const langs = planVersions(plan, lang);
-  const versions: Version[] = langs.map((l) => (l === lang ? { lang: l, text: main.text, tags: main.tags } : { lang: l, text: ml.versions[l]?.text ?? "", tags: ml.versions[l]?.tags ?? "" }));
-  const missing = langs.filter((l) => l !== lang && !ml.versions[l]?.text.trim());
+  const stored = (l: string): Version => ({ lang: l, text: ml.versions[l]?.text ?? "", tags: ml.versions[l]?.tags ?? "" });
+  const versions: Version[] = langs.map((l) => (l === head ? { lang: l, text: main.text, tags: main.tags } : stored(l)));
+  const missing = langs.filter((l) => l !== head && !ml.versions[l]?.text.trim());
   const ask = needsPick(det, ml.pick);
   const many = versions.filter((v) => v.text.trim()).length > 1;
 
@@ -116,21 +132,25 @@ export function useMultilingual(d: MultilingualDeps) {
       writeCtl.current?.abort();
       const ctl = new AbortController();
       writeCtl.current = ctl;
-      const which = o.regenerate ? [o.regenerate] : o.langs.filter((l) => l !== lang);
+      const which = o.regenerate ? [o.regenerate] : o.langs.filter((l) => l !== head);
       setStatus((s) => ({ ...s, ...Object.fromEntries(which.map((l) => [l, "writing" as const])) }));
       const t = o.regenerate ? null : ticket.current;
       if (t) ticket.current = null;
       const keep = versions.filter((v) => v.text.trim() && (o.regenerate ? v.lang !== o.regenerate : !which.includes(v.lang))).map((v) => ({ lang: v.lang, text: v.text.slice(0, VERSION_MAX), tags: v.tags ?? "" }));
+      if (off && !keep.some((v) => v.lang === head)) keep.unshift({ lang: head, text: main.text.slice(0, VERSION_MAX), tags: main.tags ?? "" });
+      const wrong = off ? d.story : "";
       const previous = o.regenerate ? ml.versions[o.regenerate]?.text ?? "" : "";
       const body = {
         action: o.regenerate ? "regenerate" : "generate",
-        languages: o.regenerate ? [o.regenerate] : [lang, ...which],
+        languages: o.regenerate ? [o.regenerate] : [head, ...which],
         ...(o.regenerate ? { version: o.regenerate, ...(previous.trim() ? { previous } : {}) } : {}),
         ...(det?.script === "latin" ? { script: "latin" } : {}),
         story: main.text.slice(0, 12_000),
         ...(d.seen.trim() ? { seen: d.seen.slice(0, 1200) } : {}),
         ...((d.transcript() || heard.current).trim() ? { transcript: (d.transcript() || heard.current).slice(0, 12_000) } : {}),
         keep,
+        // R1607: the mixed caption for Both is written in the same call (no extra charge).
+        ...(!o.regenerate && langs.length > 1 ? { merge: true } : {}),
         auto: !!o.auto,
         // The ticket is bound to the draft the watch was for, even when the draft was saved since.
         ...(t ? { ticket: t.t, ...(t.ref ? { postId: t.ref } : {}) } : d.postId() ? { postId: d.postId() } : {}),
@@ -145,6 +165,9 @@ export function useMultilingual(d: MultilingualDeps) {
         const got = r.versions;
         d.setMl((m) => {
           let next = m;
+          // The wrong-language caption is kept as the version it really is.
+          if (off) next = takeVersion(next, head, main.text, main.tags ?? "", true).meta;
+          if (r.merged?.text.trim()) next = { ...next, merged: r.merged };
           for (const v of got) {
             const out = takeVersion(next, v.lang, v.text, v.tags ?? "", false);
             if (out.offer) setOffers((x) => ({ ...x, [v.lang]: { text: v.text, tags: v.tags ?? "" } }));
@@ -152,6 +175,8 @@ export function useMultilingual(d: MultilingualDeps) {
           }
           return next;
         });
+        const own = off ? got.find((v) => v.lang === lang && v.text.trim()) : undefined;
+        if (own && d.replaceStory) d.replaceStory(own.tags?.trim() ? withHashtags(own.text.trim(), own.tags) : own.text.trim(), wrong);
         setStatus((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !which.includes(k))));
       } catch (e) {
         if (ctl.signal.aborted) return;
@@ -162,7 +187,7 @@ export function useMultilingual(d: MultilingualDeps) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [main.text, lang, JSON.stringify(versions), det?.script, d.seen],
+    [main.text, lang, head, off, JSON.stringify(versions), det?.script, d.seen],
   );
 
   // The missing versions are written once the caption is there and the language is known (or picked).
@@ -178,6 +203,7 @@ export function useMultilingual(d: MultilingualDeps) {
     hearCtl.current?.abort();
     writeCtl.current?.abort();
     heard.current = "";
+    heardDet.current = null;
     ticket.current = null;
     armed.current = false;
     setHearing("idle");
@@ -194,6 +220,8 @@ export function useMultilingual(d: MultilingualDeps) {
       const ctl = new AbortController();
       hearCtl.current = ctl;
       setHearing("hearing");
+      let done = () => {};
+      hearDone.current = new Promise<void>((ok) => (done = ok));
       try {
         const clip = await probeAudio(file, ctl.signal);
         if (ctl.signal.aborted) return;
@@ -203,10 +231,12 @@ export function useMultilingual(d: MultilingualDeps) {
         const got = res.ok ? parseDetection(j.detection) : null;
         if (ctl.signal.aborted || !got) return;
         heard.current = (j.heard ?? "").slice(0, 2000);
+        heardDet.current = got;
         d.setMl((m) => (m.pick ? m : { ...m, det: got }));
       } catch {
         /* the creator picks it */
       } finally {
+        done();
         if (hearCtl.current === ctl) {
           hearCtl.current = null;
           setHearing("done");
@@ -239,6 +269,17 @@ export function useMultilingual(d: MultilingualDeps) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.mediaId, ml.det?.language, ml.pick]);
+
+  /**
+   * R1607: what the watch needs from the probe: the words heard and the language to write in (the creator's pick, else
+   * a sure detection). Waits at most `ms` for a probe still running; the watch never waits longer than that.
+   */
+  const speech = useCallback(async (ms: number): Promise<{ heard: string; language: string }> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([hearDone.current, new Promise<void>((ok) => (timer = setTimeout(ok, ms)))]);
+    clearTimeout(timer);
+    return speechOf(mlNow.current, heardDet.current, heard.current);
+  }, []);
 
   /** The watch's caption landed: the other version(s) follow on the watch's ticket. */
   const afterWatch = useCallback((ticketIn: string | null | undefined, ref: string) => {
@@ -275,9 +316,31 @@ export function useMultilingual(d: MultilingualDeps) {
   const publish = (p: Platform, c: PublishChoice) => d.setMl((m) => ({ ...m, publish: { ...m.publish, [p]: c } }));
   const editCombined = (text: string) => d.setMl((m) => ({ ...m, combined: text.slice(0, VERSION_MAX * 2) }));
 
-  const choiceFor = (p: Platform): PublishChoice => (many ? (ml.publish[p] ?? defaultChoice(p, plan, versions)) : "original");
-  /** What a place is written from: the main caption, another version, or both combined (no model for the words). */
-  const sourceOf = (p: Platform): Source => sourceFor(p, choiceFor(p), versions, { text: d.story.trim(), lang });
+  /** R1607: the AI's mixed caption, when it is still for these versions. */
+  const merged = freshMerged(ml.merged, versions.filter((v) => v.text.trim()));
+  const [merging, setMerging] = useState<"idle" | "writing" | "failed">("idle");
+  /** Combine with AI: one charged request; on a failure the versions stay stacked, and the panel says so. */
+  const mergeNow = async () => {
+    const keep = versions.filter((v) => v.text.trim()).map((v) => ({ lang: v.lang, text: v.text.slice(0, VERSION_MAX), tags: v.tags ?? "" }));
+    if (keep.length < 2 || merging === "writing") return;
+    setMerging("writing");
+    try {
+      const r = await api<VersionsAnswer>("/api/ai/captions/multilingual", {
+        method: "POST",
+        json: { action: "merge", languages: keep.map((v) => v.lang), story: main.text.slice(0, 12_000), keep, ...(d.postId() ? { postId: d.postId() } : {}) },
+      });
+      if (!r.merged?.text.trim()) return setMerging("failed");
+      d.setMl((m) => ({ ...m, merged: r.merged, combined: "" }));
+      setMerging("idle");
+    } catch (e) {
+      setMerging("failed");
+      d.toast(e instanceof ApiError ? e.message : "Couldn't combine them just now. Both versions are shown one after the other.", "info");
+    }
+  };
+
+  const choiceFor = (p: Platform): PublishChoice => (many ? (ml.publish[p] ?? defaultChoice(p, plan, versions, ml.merged)) : "original");
+  /** What a place is written from: the main caption, another version, or both combined (the AI's mixed caption when there is one). */
+  const sourceOf = (p: Platform): Source => sourceFor(p, choiceFor(p), versions, { text: d.story.trim(), lang }, ml.merged);
   /** The words a place's copy is keyed by, so a changed version writes the places that use it again. */
   const keyText = (p: Platform) => {
     const s = sourceOf(p);
@@ -295,14 +358,14 @@ export function useMultilingual(d: MultilingualDeps) {
     return c.platform === "youtube" ? { ...c, description: text, hashtags: tags || c.hashtags, note } : { ...c, caption: text, hashtags: tags, note };
   };
 
-  return { ml, det, lang, plan, langs, versions, missing, ask, many, hearing, status, offers, tab, setTab, prefs, write, reset, hear, afterWatch, pick, choosePlan, saveDefault, edit, replace, dismiss, publish, editCombined, choiceFor, sourceOf, keyText, dress };
+  return { ml, det, lang, plan, langs, versions, missing, ask, many, hearing, status, offers, tab, setTab, prefs, write, reset, hear, speech, afterWatch, pick, choosePlan, saveDefault, edit, replace, dismiss, publish, editCombined, choiceFor, sourceOf, keyText, dress, merged, merging, mergeNow };
 }
 
 export type Multilingual = ReturnType<typeof useMultilingual>;
 
 /* ---------------- the pieces on Your caption ---------------- */
 
-const CHOICES = CAPTION_LANGUAGES.map((l) => ({ code: l.code, name: l.name }));
+const CHOICES = VERSION_LANGUAGES.map((l) => ({ code: l.code, name: l.name }));
 
 function LanguageSelect({ value, onChange, label, exclude }: { value: string; onChange: (c: string) => void; label: string; exclude?: string }) {
   return (
@@ -505,14 +568,26 @@ export function VersionPanel({ m, lang }: { m: Multilingual; lang: string }) {
 /** Both versions in one caption, as Instagram would take it; editable and copyable. */
 export function CombinedPanel({ m }: { m: Multilingual }) {
   const c = combine(m.versions, "instagram");
-  const auto = combinedText(c);
+  const auto = m.merged ? combinedText(m.merged) : combinedText(c);
   const value = m.ml.combined || auto;
+  const note = !m.many
+    ? "Write the other version first."
+    : m.merging === "failed"
+      ? "Couldn't combine them with AI, so both versions are shown one after the other."
+      : m.merged
+        ? "One caption in both languages. Places set to Both publish this, fitted to each one's limit."
+        : (c.why ?? "Both versions one after the other. Places set to Both publish this, fitted to each one's limit.");
   return (
     <div role="tabpanel" aria-labelledby="ml-tab-both" data-testid="ml-panel-both">
       <Textarea aria-label="Combined caption" rows={8} value={value} maxLength={VERSION_MAX * 2} onChange={(e) => m.editCombined(e.target.value === auto ? "" : e.target.value)} placeholder="Both captions appear here once they are written." className="min-h-[180px] text-[15px]" />
-      <p className="mt-1 text-xs text-muted-foreground">{m.many ? (c.why ?? "Places set to Both publish this, fitted to each one's limit.") : "Write the other version first."}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{note}</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <CopyButton text={value} what="combined" />
+        {m.many && !m.merged && (
+          <Button type="button" variant="outline" size="sm" className="min-h-11 rounded-full px-3.5" disabled={m.merging === "writing"} aria-busy={m.merging === "writing"} onClick={() => void m.mergeNow()}>
+            {m.merging === "writing" ? "Combining..." : "Combine with AI"}
+          </Button>
+        )}
         {m.ml.combined && (
           <Button type="button" variant="ghost" size="sm" className="min-h-11 rounded-full px-3.5" onClick={() => m.editCombined("")}>
             Reset

@@ -26,6 +26,8 @@ export const SEED_PRICES: readonly SeedPrice[] = [
   { provider: "nvidia", sku: "nemotron-3.5-super-vl-120b-a12b:input", unit: "token", price: 0, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://build.nvidia.com/", note: "NIM developer tier: free." },
   { provider: "nvidia", sku: "nemotron-3.5-super-vl-120b-a12b:output", unit: "token", price: 0, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://build.nvidia.com/", note: "NIM developer tier: free." },
   { provider: "groq", sku: "groq:whisper-large-v3-turbo-minute", unit: "minute", price: 0.04 / 60, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://groq.com/pricing", note: "$0.04 per audio hour, per minute." },
+  // R1607: the call that names the spoken language (up to three parts per run) on whisper-large-v3.
+  { provider: "groq", sku: "groq:whisper-large-v3-minute", unit: "minute", price: 0.111 / 60, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://groq.com/pricing", note: "$0.111 per audio hour, per minute." },
   { provider: "resend", sku: "resend:email", unit: "email", price: 20 / 50000, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://resend.com/pricing", note: "Pro plan $20 for 50k emails, spread per email. Free tier covers 3k/month." },
   { provider: "vercel", sku: "vercel:bandwidth-gb", unit: "gb", price: 0.15, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://vercel.com/pricing", note: "Fast Data Transfer beyond the plan's included 1 TB." },
   { provider: "render", sku: "render:bandwidth-gb", unit: "gb", price: 0.15, currency: "USD", effectiveFrom: "2025-01-01", sourceUrl: "https://render.com/pricing", note: "Beyond 5 GB included on Hobby." },

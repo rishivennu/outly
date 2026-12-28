@@ -7,11 +7,13 @@ import { CAPTION_LANGUAGES, isCaptionLanguage, type CaptionLanguage } from "../.
  */
 export { CAPTION_LANGUAGES, isCaptionLanguage, type CaptionLanguage };
 
-export const LANGUAGE_LABEL: Record<CaptionLanguage, string> = { video: "Same as the video", en: "English", te: "Telugu", hi: "Hindi", ta: "Tamil", "te-en": "Telugu + English" };
+export const LANGUAGE_LABEL: Record<CaptionLanguage, string> = { video: "Same as the video", en: "English", te: "Telugu", hi: "Hindi", ta: "Tamil", "te-en": "Telugu + English", "te-Latn": "Tenglish" };
 
 const NAME = "(telugu|telgu|hindi|tamil|english)";
 const CODE: Record<string, CaptionLanguage> = { telugu: "te", telgu: "te", hindi: "hi", tamil: "ta", english: "en" };
-const MIXED = /\b(?:telu?gu ?(?:\+|and|&|with|-|\/)? ?english|english ?(?:\+|and|&|with|-|\/) ?telu?gu|tenglish|telu?gu mix(?:ed)?|mix(?:ed)? (?:of )?telu?gu(?: and english)?)\b/;
+const MIXED = /\b(?:telu?gu ?(?:\+|and|&|with|-|\/)? ?english|english ?(?:\+|and|&|with|-|\/) ?telu?gu|telu?gu mix(?:ed)?|mix(?:ed)? (?:of )?telu?gu(?: and english)?)\b/;
+/** R1607: Tenglish is Telugu typed in English letters, a language of its own (not Telugu script mixed with English). */
+const TENGLISH = /\b(?:tenglish|telugu in english (?:letters|script)|roman(?:ised|ized)? telugu|telugu (?:in )?roman(?:ised|ized)?)\b/;
 const SAME = /\b(?:same (?:language )?as (?:the |my |their )?(?:videos?|reels?|clips?)|(?:the )?video'?s (?:own )?language|language (?:of|in|spoken in) the videos?|original language)\b/;
 const SINGLE = [
   new RegExp(`\\b(?:in|into|to) ${NAME}\\b`),
@@ -25,6 +27,7 @@ const SINGLE = [
 /** The caption language a message names, or null. Hashtags ("#telugu") never count. */
 export function languageIn(text: string): CaptionLanguage | null {
   const s = text.toLowerCase().replace(/#[\p{L}\p{N}_]+/gu, " ").replace(/\s+/g, " ");
+  if (TENGLISH.test(s)) return "te-Latn";
   if (MIXED.test(s)) return "te-en";
   if (SAME.test(s)) return "video";
   for (const re of SINGLE) {
@@ -36,7 +39,7 @@ export function languageIn(text: string): CaptionLanguage | null {
 
 /** What a language button on the preview card says in the chat; languageIn reads it back. */
 export function languageSay(l: CaptionLanguage): string {
-  return l === "video" ? "Write them in the same language as the video" : l === "te-en" ? "Write them in Telugu and English mixed" : `Write them in ${LANGUAGE_LABEL[l]}`;
+  return l === "video" ? "Write them in the same language as the video" : l === "te-en" ? "Write them in Telugu and English mixed" : l === "te-Latn" ? "Write them in Tenglish" : `Write them in ${LANGUAGE_LABEL[l]}`;
 }
 
 /** "Telugu" for the preview's lead line; nothing for the default. */
@@ -48,6 +51,7 @@ const POINTER: Partial<Record<CaptionLanguage, Pointer>> = {
   te: { next: (n) => `Part ${n} తర్వాత వస్తుంది. మిస్ అవ్వకుండా Follow చేయండి.`, last: "ఇదే చివరి Part. Profile లో Part 1 నుంచి చూడండి." },
   hi: { next: (n) => `Part ${n} आगे आएगा। मिस न करें, Follow करें।`, last: "यह आख़िरी Part है। Profile पर Part 1 से देखें।" },
   ta: { next: (n) => `Part ${n} அடுத்து வரும். தவறவிடாமல் Follow செய்யுங்கள்.`, last: "இதுதான் கடைசி Part. Profile-ல் Part 1-இலிருந்து பாருங்கள்." },
+  "te-Latn": { next: (n) => `Part ${n} next vasthundi. Miss avvakunda Follow cheyandi.`, last: "Idhe last Part. Profile lo Part 1 nunchi chudandi." },
 };
 const EN: Pointer = { next: (n) => `Part ${n} is next. Follow so you don't miss it.`, last: "That's the last part. Start from Part 1 on the profile." };
 export const seriesPointer = (l: CaptionLanguage | null | undefined): Pointer => POINTER[l === "te-en" ? "te" : (l ?? "video")] ?? EN;

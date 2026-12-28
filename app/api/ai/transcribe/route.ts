@@ -76,7 +76,7 @@ export const POST = route(
         // 1147: billed to the monthly cost budget as transcription minutes; Phase 3: one AI request per run,
         // plus one per CHUNKS_PER_CAPTION_VIDEO distinct chunks of audio.
         await chargeRun(uid, ref, run, duration, new Date(), h);
-        return await transcribeWav(buf, offset, duration, { lang, signal: ctl.signal, deadline });
+        return await transcribeWav(buf, offset, duration, { lang, signal: ctl.signal, deadline, payer: uid, ...(run ? { runKey: `${uid}|${ref}|${run}` } : {}) });
       } catch (e) {
         // Over the daily AI cap, or the model failed: the creator got no captions, so the slot goes back (1027).
         await slot.release().catch((err) => console.error("[transcribe] release", err));

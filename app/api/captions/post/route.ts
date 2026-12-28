@@ -18,6 +18,8 @@ const schema = z
     apply: z.boolean().optional(),
     replace: z.boolean().optional(),
     regenerate: z.boolean().optional(),
+    /** R1607: Combine with AI (one mixed caption from the versions). */
+    merge: z.boolean().optional(),
   })
   .refine((b) => b.plan?.mode !== "custom" || !!b.plan.custom, { message: "Pick the language for Custom.", path: ["plan", "custom"] });
 

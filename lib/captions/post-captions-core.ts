@@ -1,12 +1,13 @@
 import type { Platform } from "../domain";
-import { captionRoom, cleanTags, combinedText, defaultChoice, fitTags, sentenceFit, sourceFor, type CaptionPlan, type MultiMeta, type PublishChoice, type Version } from "./multilingual-core";
+import { langKey, TENGLISH } from "./languages";
+import { captionRoom, cleanTags, combinedText, defaultChoice, fitTags, sentenceFit, sourceFor, type CaptionPlan, type Merged, type MultiMeta, type PublishChoice, type Version } from "./multilingual-core";
 
 /**
  * R1602: the pure half of lib/captions/post-captions.ts, the one place every surface (Batch, Clipper, Editor,
  * scheduled posts, the planner, the Agent) turns a post's caption versions into each destination's words.
  */
 
-const base = (c: string | null | undefined) => (c ?? "").trim().toLowerCase().split("-")[0] ?? "";
+const base = (c: string | null | undefined) => langKey(c ?? "");
 
 export interface PlaceCopy {
   platform: Platform;
@@ -17,28 +18,39 @@ export interface PlaceCopy {
   langs: string[];
   /** Why the place fell back to one version, when it did. */
   why?: string;
+  /** R1607: the words are the AI's one mixed caption. */
+  merged?: boolean;
 }
 
 /** One destination's words from the versions: its saved choice, else the default for the plan. Main version first in `versions`. */
-export function copyFor(p: Platform, versions: readonly Version[], plan: CaptionPlan | null | undefined, saved?: PublishChoice): PlaceCopy | null {
+export function copyFor(p: Platform, versions: readonly Version[], plan: CaptionPlan | null | undefined, saved?: PublishChoice, merged?: Merged | null): PlaceCopy | null {
   const vs = versions.filter((v) => v.text.trim());
   const main = vs[0];
   if (!main) return null;
-  const choice = saved ?? defaultChoice(p, plan, vs);
-  const src = sourceFor(p, choice, vs, { text: main.text, lang: base(main.lang) });
+  const choice = saved ?? defaultChoice(p, plan, vs, merged);
+  const src = sourceFor(p, choice, vs, { text: main.text, lang: base(main.lang) }, merged);
   if (src.combined) {
     const c = src.combined;
     // X keeps its tags inside the words (no hashtag field).
-    return { platform: p, choice, caption: p === "x" ? combinedText(c) : c.text, hashtags: p === "x" ? "" : c.tags, langs: c.langs, ...(c.why ? { why: c.why } : {}) };
+    return { platform: p, choice, caption: p === "x" ? combinedText(c) : c.text, hashtags: p === "x" ? "" : c.tags, langs: c.langs, ...(c.why ? { why: c.why } : {}), ...(c.merged ? { merged: true } : {}) };
   }
   const v = vs.find((x) => base(x.lang) === src.lang) ?? main;
   const text = sentenceFit(p, v.text, captionRoom(p));
   return { platform: p, choice, caption: text, hashtags: p === "x" ? "" : fitTags(p, cleanTags(v.tags ?? "")).join(" "), langs: [base(v.lang)] };
 }
 
+/**
+ * R1607: the room the one mixed caption is written for: the shortest place it goes (X aside: 280 rarely holds two
+ * languages, so X falls back to one version as before), at most 1000 characters.
+ */
+export function mergeRoomFor(platforms: readonly Platform[]): number {
+  const rooms = platforms.filter((p) => p !== "x").map(captionRoom);
+  return Math.max(140, Math.min(1000, ...(rooms.length ? rooms : [600])));
+}
+
 /** Every place's words, and the choice each one used (saved in storyMeta "ml" so the next edit starts from it). */
-export function copiesFor(platforms: readonly Platform[], versions: readonly Version[], plan: CaptionPlan | null | undefined, publish: MultiMeta["publish"] = {}): PlaceCopy[] {
-  return platforms.map((p) => copyFor(p, versions, plan, publish[p])).filter((c): c is PlaceCopy => !!c);
+export function copiesFor(platforms: readonly Platform[], versions: readonly Version[], plan: CaptionPlan | null | undefined, publish: MultiMeta["publish"] = {}, merged?: Merged | null): PlaceCopy[] {
+  return platforms.map((p) => copyFor(p, versions, plan, publish[p], merged)).filter((c): c is PlaceCopy => !!c);
 }
 
 /**
@@ -65,14 +77,16 @@ export function creatorWords(o: { realWords: boolean; editedHere: boolean; hasMe
   return o.realWords && (o.editedHere || !o.hasMeta || o.ownMode);
 }
 
-const LANG_WORD: Record<string, string> = { telugu: "te", telgu: "te", hindi: "hi", tamil: "ta", english: "en", kannada: "kn", malayalam: "ml", marathi: "mr", bengali: "bn", gujarati: "gu", punjabi: "pa", urdu: "ur", spanish: "es", french: "fr", arabic: "ar" };
+// R1607: "tenglish" is a language of its own (Telugu in English letters), so "Tenglish and English" is a pair.
+const LANG_WORD: Record<string, string> = { telugu: "te", telgu: "te", tenglish: TENGLISH, hindi: "hi", tamil: "ta", english: "en", kannada: "kn", malayalam: "ml", marathi: "mr", bengali: "bn", gujarati: "gu", punjabi: "pa", urdu: "ur", spanish: "es", french: "fr", arabic: "ar" };
 export const LANG_WORDS = Object.keys(LANG_WORD).join("|");
 const PAIR = new RegExp(`\\b(${LANG_WORDS})\\s*(?:,|\\+|&|and|/)\\s*(${LANG_WORDS})(?:\\s*(?:,|\\+|&|and|/)\\s*(${LANG_WORDS}))?\\b`);
-const MIXED = /\b(?:mix(?:ed)?|tenglish|hinglish|tanglish|in one|single|same line)\b/;
+const MIXED = /\b(?:mix(?:ed)?|hinglish|tanglish|in one|single|same line)\b/;
 
 /**
  * "Telugu and English captions" = two versions, each in its own language (R1600's bilingual caption). Wording that asks
- * for ONE caption mixing both ("Telugu mixed with English", "Tenglish") is not this: it stays R1598's mixed language.
+ * for ONE caption mixing both ("Telugu mixed with English") is not this: it stays R1598's mixed language. R1607:
+ * "Tenglish" (Telugu in English letters) is its own language: "Telugu and Tenglish", "Tenglish and English" are pairs.
  * "bilingual captions" alone is the video's own language plus English ("video" stands for the detected one).
  */
 export function languagesIn(text: string): string[] | null {

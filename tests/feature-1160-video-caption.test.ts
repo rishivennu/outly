@@ -29,7 +29,8 @@ describe("1160 prompt", () => {
   });
   test("a very long transcript is cut, never dropped", () => {
     const p = videoPrompt(3, "x".repeat(TRANSCRIPT_MAX * 3), 10);
-    expect(p.length).toBeLessThan(TRANSCRIPT_MAX + 1200);
+    // R1607: +300 for the story-specific and language lines (P0-5).
+    expect(p.length).toBeLessThan(TRANSCRIPT_MAX + 1500);
     expect(p).toContain("x".repeat(100));
   });
 });
@@ -209,7 +210,8 @@ describe("1160 workspace", () => {
     // R1209 A1: once per video, and only while the story is still to be told.
     expect(w).toContain("const look = o?.watch ?? (!same && submittedRef.current === null && !metaRef.current.original);");
     expect(w).toContain("if (look) void watchVideo(url);");
-    expect(w).toContain("const { frames, duration } = await readFrames(url, 4, ctrl.signal);");
+    // R1607: `let`, so a hidden tab's empty read can be read again once the tab is back.
+    expect(w).toContain("let { frames, duration } = await readFrames(url, 4, ctrl.signal);");
     expect(w).toContain('api<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption"');
     // R1545: the body is built once so a Regenerate reason and the post id ride along.
     expect(w).toMatch(/transcript: heard,\s+auto: !manual,/);

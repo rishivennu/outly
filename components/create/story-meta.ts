@@ -105,7 +105,7 @@ export function serializeMeta(m: StoryMeta, caption: string): string {
   // Least needed first: the combined caption and version tags (both made again from the versions), the rewrite
   // history, Outlly's untouched copy, then the other-language versions. Both boxes always fit (ADAPT_MAX each).
   const shrink: ((o: Record<string, unknown> & { ml?: MultiMeta }) => object)[] = [
-    (o) => (o.ml ? { ...o, ml: { ...o.ml, combined: "" } } : o),
+    (o) => (o.ml ? { ...o, ml: { ...o.ml, combined: "", merged: undefined, ticket: undefined } } : o),
     (o) => (o.ml ? { ...o, ml: { ...o.ml, versions: Object.fromEntries(Object.entries(o.ml.versions).map(([k, v]) => [k, { ...v, tags: "" }])) } } : o),
     ...(["accepted", "before", "original", "seen"] as const).map((drop) => (o: object) => ({ ...o, [drop]: "" })),
     (o) => (o.ml ? { ...o, ml: { ...o.ml, versions: {} } } : o),

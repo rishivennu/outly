@@ -73,20 +73,24 @@ describe("R1177 Whisper on Groq", () => {
     stub(() => groqWords([{ word: "hi", start: 0.1, end: 0.3 }]));
     await transcribe.transcribeWav(wav, 0, 30, { lang: "hi" });
     await transcribe.transcribeWav(wav, 0, 30, {});
-    expect(sent.length).toBe(2);
-    const [hinted, detect] = sent;
+    // R1607: with no hint, large-v3 names the language first and turbo transcribes in it.
+    expect(sent.length).toBe(3);
+    const [hinted, named, detect] = sent;
+    expect((named.init?.body as FormData).get("model")).toBe("whisper-large-v3");
+    expect((named.init?.body as FormData).has("language")).toBe(false);
     expect(hinted.url).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
     expect(new Headers(hinted.init?.headers).get("authorization")).toBe("Bearer test");
     const f = hinted.init?.body as FormData;
     expect(f.get("model")).toBe(env.GROQ_WHISPER_MODEL);
     expect(f.get("response_format")).toBe("verbose_json");
-    expect(f.getAll("timestamp_granularities[]")).toEqual(["word"]);
+    expect(f.getAll("timestamp_granularities[]")).toEqual(["word", "segment"]);
     expect(f.get("temperature")).toBe("0");
     expect(f.get("language")).toBe("hi");
     const file = f.get("file") as File;
     expect(file.name).toBe("chunk.wav");
     expect(file.type).toBe("audio/wav");
-    expect((detect.init?.body as FormData).has("language")).toBe(false);
+    expect((detect.init?.body as FormData).get("model")).toBe(env.GROQ_WHISPER_MODEL);
+    expect((detect.init?.body as FormData).get("language")).toBe("en");
   });
 
   test("hotwords become the spelling prompt, capped at 200 characters; none = no prompt", async () => {
@@ -98,14 +102,15 @@ describe("R1177 Whisper on Groq", () => {
       const hot = ["Outlly", "Rishi", ...Array.from({ length: 30 }, (_, i) => `Name${i}`)];
       const saved = await store.saveSubtitleRules({ ...DEFAULT_SUBTITLE_RULES, hotwords: hot });
       await transcribe.transcribeWav(wav, 0, 30, {});
-      const prompt = String((sent[0].init?.body as FormData).get("prompt"));
+      const turbo = () => sent.find((x) => (x.init?.body as FormData).get("model") === env.GROQ_WHISPER_MODEL)!;
+      const prompt = String((turbo().init?.body as FormData).get("prompt"));
       expect(prompt).toBe(saved.hotwords.join(", ").slice(0, 200));
       expect(prompt.startsWith("Outlly, Rishi")).toBe(true);
       expect(prompt.length).toBeLessThanOrEqual(200);
       await store.saveSubtitleRules({ ...DEFAULT_SUBTITLE_RULES, hotwords: [] });
       sent = [];
       await transcribe.transcribeWav(wav, 0, 30, {});
-      expect((sent[0].init?.body as FormData).has("prompt")).toBe(false);
+      expect((turbo().init?.body as FormData).has("prompt")).toBe(false);
     } finally {
       await store.saveSubtitleRules(DEFAULT_SUBTITLE_RULES);
     }
@@ -187,7 +192,8 @@ describe("R1177 Whisper on Groq", () => {
     // Ten words on one instant: the same "many words share one time" refusal Gemini answers get.
     stub(() => groqWords(Array.from({ length: 10 }, (_, i) => ({ word: `w${i}`, start: 3, end: 3.2 }))));
     const t = await transcribe.transcribeWav(wav, 0, 10, {});
-    expect(groqCalls()).toBe(1);
+    // R1607: the naming call, then the transcription that was refused.
+    expect(groqCalls()).toBe(2);
     expect(t.engine).toBe("gemini");
   });
 

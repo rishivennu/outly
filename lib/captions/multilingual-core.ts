@@ -6,7 +6,7 @@
  */
 import { PLATFORM_META, platformCut, platformLength, PLATFORMS, type Platform } from "../domain";
 import { DEFAULT_RULES, type EngineRules } from "../ai/caption-engine";
-import { languageName, LANG_RE, normalizeLang } from "./languages";
+import { isLatinKey, langKey, languageName, LANG_RE, TENGLISH } from "./languages";
 
 /* ---------------- scripts ---------------- */
 
@@ -81,7 +81,10 @@ const CYRILLIC = new Set(["ru", "uk", "bg", "sr", "kk", "be", "mk", "ky", "mn"])
 /** Languages normally written in Latin letters. A Latin transcript tagged with anything else is romanised speech. */
 export const LATIN_LANGS = new Set(["en", "es", "fr", "de", "pt", "it", "id", "ms", "nl", "pl", "tr", "vi", "tl", "sw", "ro", "cs", "sv", "da", "no", "nb", "fi", "hu", "ca", "hr", "sk", "sl", "lt", "lv", "et", "af", "eu", "gl", "is", "ga", "cy", "sq", "az", "uz", "so", "ha", "yo", "ig", "zu", "xh", "mt", "jw", "su"]);
 
-const base = (code: string | null | undefined) => normalizeLang(code ?? "").split("-")[0] ?? "";
+/** R1607: a version's key, "te" or "te-Latn" (Tenglish); regions dropped. */
+const base = (code: string | null | undefined) => langKey(code ?? "");
+/** The language alone, without "-Latn". */
+const bare = (code: string | null | undefined) => base(code).split("-")[0] ?? "";
 
 function langForScript(s: Script, engine: string): string {
   if (s === "Devanagari") return DEVANAGARI.has(engine) ? engine : "hi";
@@ -96,6 +99,7 @@ function langForScript(s: Script, engine: string): string {
 export function nativeScript(lang: string): Script | null {
   const b = base(lang);
   if (!b) return null;
+  if (isLatinKey(b)) return "Latin";
   if (LATIN_LANGS.has(b)) return "Latin";
   if (DEVANAGARI.has(b)) return "Devanagari";
   if (ARABIC.has(b)) return "Arabic";
@@ -104,6 +108,60 @@ export function nativeScript(lang: string): Script | null {
   for (const [s, l] of Object.entries(SCRIPT_LANG)) if (l === b) return s as Script;
   return null;
 }
+
+/* ---------------- Tenglish: Telugu typed in English letters ---------------- */
+
+/**
+ * R1607: everyday Telugu words as Telugu creators type them in English letters. None of them is an English word, so a
+ * caption or transcript with enough of them is Tenglish, not English. Two-letter words are left out (too easy to hit), apart from "ee" (this).
+ */
+const TENGLISH_WORDS = new Set(
+  (
+    "ee chusthe chusi chusindi chudandi choodandi chudu chusara chustha chusthunnaru meeru meeku memu manam mana manaki maaku nenu naaku naku " +
+    "nuvvu neeku vaadu vaallu vallu aame idhi idi adhi adi ivi avi enti emiti enduku endhuku ela elaa ekkada eppudu ippudu appudu ledu ledhu " +
+    "undi undhi unnaru unnadi unnadhi untundi untadi kaadu kadu kaani kani kuda kooda chala chaala baga bagundi bagunnara bagundhi avtharu " +
+    "avutharu avuthundi avthundi ayindi aindi ayyindi chesanu chesam chesindi chesaru cheyandi cheyyandi cheyali chestha chesthe chesthunna " +
+    "cheskondi chesukondi vachindi vacharu vasthe vasthundi vasthunna velli vellandi randi cheppandi cheppu cheppanu telusa telidu telusu " +
+    "anni antha inka inkaa kosam ante akka amma nanna babu bava mawa entha intha okka oka rendu pani roju asalu nijanga nijam " +
+    "kottha kotha padandi thinandi tinte thappakunda tappakunda  vinandi vintunnara matladu matladandi ivvandi ivvu " +
+    "chinna pedda manchi chetha cheyadam ayipoyindi poyindi raledu ochindi osthundi andaru andariki meeku evaru evariki " +
+    "intlo intlone chesukunte chesukundam anukunnaru anukunnam anukunna velu rupayalu kharchu dabbulu andaram vellali migulutayi"
+  ).split(/\s+/),
+);
+
+/** How many words of the text are Tenglish words, and out of how many Latin words. */
+export function tenglishHits(text: string): { hits: number; words: number } {
+  let hits = 0;
+  let words = 0;
+  for (const raw of (text ?? "").toLowerCase().replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ").split(/[^a-z]+/)) {
+    if (!raw) continue;
+    words++;
+    if ((raw.length > 2 || raw === "ee") && TENGLISH_WORDS.has(raw)) hits++;
+  }
+  return { hits, words };
+}
+
+/** Enough Telugu words in English letters to call it Tenglish: two or more, and at least a fifth of the words. */
+export function looksTenglish(text: string): boolean {
+  const { hits, words } = tenglishHits(text);
+  return hits >= 2 && hits / Math.max(1, words) >= 0.2;
+}
+
+const ENGLISH_WORDS = new Set("the a an and or but of to in on at for with by from is are was were be been will would can could should this that these those it its we you they he she i my our your their his her what when where why how who all not no so if then than there here have has had do does did make made take get go come about just".split(" "));
+
+/** R1607: Latin text that reads as plain English (a translation when the engine named Tamil or Telugu). */
+export function looksEnglish(text: string): boolean {
+  const words = text.toLowerCase().split(/[^a-z']+/).filter(Boolean);
+  if (words.length < 4) return false;
+  const hits = words.filter((w) => ENGLISH_WORDS.has(w)).length;
+  return hits / words.length >= 0.25;
+}
+
+/** Whisper's avg_logprob under this: the language it named is a guess. Measured on a 30 s Telugu reel: large-v3
+ * named it Telugu at -0.11, turbo said "Tamil" at -0.78 and wrote an English translation. */
+export const LOW_LOGPROB = -0.5;
+/** A guess never counts as sure. */
+const GUESS_MAX = 0.5;
 
 /* ---------------- detection ---------------- */
 
@@ -126,6 +184,8 @@ export interface DetectSource {
   /** What the transcription engine said this part was in. */
   language?: string | null;
   origin?: DetectOrigin;
+  /** Whisper's avg_logprob for that language, when it gave one. */
+  logprob?: number;
 }
 
 /** Fewer words than this is not speech to judge a language by. */
@@ -183,9 +243,20 @@ export function detectLanguage(sources: readonly DetectSource[]): Detection {
     else if (engine === "en") confidence *= 0.9;
   } else if (engine && !LATIN_LANGS.has(engine) && nativeScript(engine)) {
     // Romanised speech: Hindi or Telugu written in English letters. Only the engine knows, so it is less sure.
+    const all = sources.map((s) => s.text).join(" ");
     language = engine;
     script = "latin";
     confidence = 0.4 + 0.3 * engineShare;
+    // R1607: Telugu words in the text itself back the engine up.
+    if (engine === "te" && looksTenglish(all)) confidence = Math.max(confidence, 0.8);
+    // R1607: a Tamil or Telugu label on plain English is a translation, not romanised speech: the creator picks.
+    else if (looksEnglish(all)) confidence = Math.min(confidence, 0.4);
+  } else if (looksTenglish(sources.map((s) => s.text).join(" "))) {
+    // R1607: typed Tenglish ("Ee video chusthe meeru shock avtharu") has no tag to go by: its Telugu words decide.
+    const t = tenglishHits(sources.map((s) => s.text).join(" "));
+    language = "te";
+    script = "latin";
+    confidence = Math.min(0.95, 0.45 + (t.hits / Math.max(1, t.words)) * 1.2) * (engine && engine !== "te" && engine !== "en" ? 0.8 : 1);
   } else {
     language = engine && LATIN_LANGS.has(engine) ? engine : "en";
     confidence = latin * (engine ? (engine === language ? 0.8 + 0.2 * engineShare : 0.6) : 0.75);
@@ -197,20 +268,29 @@ export function detectLanguage(sources: readonly DetectSource[]): Detection {
     const l = s === "Latin" ? (script === "latin" ? "" : "en") : langForScript(s, engine);
     if (l && l !== language) mixed.add(l);
   }
+  // R1607: Whisper unsure of its own language (turbo on Telugu: "Tamil" at -0.78) is never a confident answer.
+  const lps = sources.map((s) => s.logprob).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (lps.length && Math.min(...lps) < LOW_LOGPROB) confidence = Math.min(confidence, GUESS_MAX);
   const status: DetectStatus = words < SURE_WORDS || confidence < CONFIDENT ? "uncertain" : "ok";
   return { language, confidence: round2(confidence), status, mixed: [...mixed], script, words, origin };
 }
 
 /** The creator picked the language themselves: that is certain. */
-export const creatorDetection = (code: string, was?: Detection | null): Detection => ({
-  language: base(code) || code,
-  confidence: 1,
-  status: "ok",
-  mixed: was?.language === base(code) ? was.mixed : [],
-  script: was?.language === base(code) ? was.script : "native",
-  words: was?.words ?? 0,
-  origin: "creator",
-});
+export const creatorDetection = (code: string, was?: Detection | null): Detection => {
+  // R1607: "te-Latn" (Tenglish) is Telugu in English letters; "te" picked over a Tenglish guess is Telugu script.
+  const k = base(code);
+  const lang = bare(code);
+  const same = was?.language === lang;
+  return {
+    language: lang || code,
+    confidence: 1,
+    status: "ok",
+    mixed: same ? was!.mixed : [],
+    script: isLatinKey(k) ? "latin" : lang === "te" ? "native" : same ? was!.script : "native",
+    words: was?.words ?? 0,
+    origin: "creator",
+  };
+};
 
 /** A saved detection back (Media.analysis, storyMeta), or null when unreadable. */
 export function parseDetection(raw: unknown): Detection | null {
@@ -235,7 +315,7 @@ export function parseDetection(raw: unknown): Detection | null {
 export function detectionLabel(d: Detection | null | undefined): string {
   if (!d || !d.language) return "";
   const name = languageName(d.language);
-  if (d.script === "latin") return `${name} (in English letters)`;
+  if (d.script === "latin") return bare(d.language) === "te" ? languageName(TENGLISH) : `${name} (in English letters)`;
   return d.mixed.length ? `${name} with ${d.mixed.map(languageName).join(", ")}` : name;
 }
 
@@ -256,8 +336,27 @@ export const isPlanMode = (v: unknown): v is PlanMode => typeof v === "string" &
 /** The language the main caption is in: the creator's pick, else a confident detection, else English. */
 export function mainLanguage(d: Detection | null | undefined, pick?: string | null): string {
   if (pick && base(pick)) return base(pick);
-  if (d && d.language && d.status !== "no_speech") return base(d.language) || "en";
+  // R1607: speech in English letters (Tenglish) is its own version, "te-Latn".
+  if (d && d.language && d.status !== "no_speech") return (d.script === "latin" && bare(d.language) !== "en" ? langKey(`${bare(d.language)}-Latn`) : base(d.language)) || "en";
   return "en";
+}
+
+/** R1607: what the watch is told: the words the probe heard, and the creator's pick or a sure (heard) detection. */
+export function speechOf(ml: { pick?: string; det?: Detection | null } | null | undefined, probed: Detection | null, heard: string): { heard: string; language: string } {
+  const det = ml?.det ?? probed;
+  const sure = !!det && det.status === "ok" && det.origin !== "text";
+  return { heard: heard.replace(/\s+/g, " ").trim(), language: ml?.pick ? mainLanguage(det, ml.pick) : sure ? mainLanguage(det) : "" };
+}
+
+/**
+ * R1607: the main caption is not in the main language (the watch wrote English for a Telugu reel). Then that
+ * language's version is written for real instead of the English being labelled as it. English is never flagged here.
+ */
+export function mainMismatch(lang: string, text: string): boolean {
+  const k = base(lang);
+  if (!k || k === "en" || !text.trim()) return false;
+  const bad = versionProblem(k, text, isLatinKey(k) ? "latin" : "native");
+  return !!bad && !/only \d+ chars|^no /.test(bad);
 }
 
 /** The caption versions to write, main language first, no repeats. */
@@ -288,12 +387,19 @@ export function versionProblem(lang: string, text: string, script: "native" | "l
   if (!t) return `no ${lang} caption`;
   if ([...t].length < VERSION_MIN) return `${lang} caption only ${[...t].length} chars`;
   const shares = letterShares(t);
-  const want = script === "latin" ? "Latin" : nativeScript(lang);
+  const latinKey = isLatinKey(base(lang));
+  const want = script === "latin" || latinKey ? "Latin" : nativeScript(lang);
   if (!want) return null;
   const have = shares[want] ?? 0;
   if (want === "Latin") {
     const other = Object.entries(shares).filter(([s]) => s !== "Latin").reduce((a, [, v]) => a + (v ?? 0), 0);
-    return have >= 0.85 && other <= 0.05 ? null : `${lang} caption not in ${script === "latin" ? "English letters" : "English"}`;
+    if (!(have >= 0.85 && other <= 0.05)) return `${lang} caption not in ${script === "latin" || latinKey ? "English letters" : "English"}`;
+    // R1607: Tenglish is plain English letters (no diacritics), and really Telugu, not an English caption.
+    if (bare(lang) === "te" && (script === "latin" || latinKey)) {
+      if (/[\u00c0-\u024f\u1e00-\u1eff]/u.test(t.normalize("NFC"))) return `${lang} caption has accented letters`;
+      if (tenglishHits(t).hits < 2) return `${lang} caption reads as English, not Telugu`;
+    }
+    return null;
   }
   return have >= 0.45 ? null : `${lang} caption not in ${want} script`;
 }
@@ -435,6 +541,52 @@ export interface Combined {
   langs: string[];
   /** Why it fell back to one version, in plain words. */
   why?: string;
+  /** R1607: true when this is the AI-written mixed caption, not the versions one after the other. */
+  merged?: boolean;
+}
+
+/** R1607: the AI's one mixed caption for these versions (both languages in one natural caption), kept on the post. */
+export interface Merged {
+  text: string;
+  /** "#a #b", once each. */
+  tags: string;
+  /** mergeKey of the versions it was written from: another key = the versions changed since, so it is stale. */
+  key: string;
+}
+export const MERGED_MAX = 4000;
+
+/** FNV-1a of the versions (language and words, in order), base 36: the same versions, the same key. */
+export function mergeKey(versions: readonly Pick<Version, "lang" | "text">[]): string {
+  // R1607: a "Hashtags: ..." line is not part of the words, so the Story box and a split story give the same key.
+  const words = (t: string) => t.split("\n").filter((l) => !TAGS_LINE.test(l)).join("\n").trim();
+  const s = versions.filter((v) => words(v.text)).map((v) => `${base(v.lang)}:${words(v.text)}`).join("\n");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** The merged caption when it was written from exactly these versions, else null. */
+export const freshMerged = (m: Merged | null | undefined, versions: readonly Pick<Version, "lang" | "text">[]): Merged | null =>
+  m && m.text.trim() && m.key === mergeKey(versions) ? m : null;
+
+/** The merged caption fitted to a place (tags first to go), or null when even its words don't fit. */
+export function mergedFor(p: Platform, m: Merged, langs: string[], rules: EngineRules = DEFAULT_RULES): Combined | null {
+  const room = captionRoom(p);
+  const text = m.text.trim();
+  if (!text || platformLength(p, text) > room) return null;
+  let tags = fitTags(p, cleanTags(m.tags, rules), rules);
+  while (tags.length && platformLength(p, composed(p, text, tags.join(" "))) > room) tags = tags.slice(0, -1);
+  return { ok: true, text, tags: tags.join(" "), langs, merged: true };
+}
+
+/** Why a "Both" place shows the versions one after the other instead of the mixed caption. */
+export function stackedWhy(m: Merged | null | undefined, versions: readonly Pick<Version, "lang" | "text">[], p: Platform): string | undefined {
+  if (!m?.text.trim()) return undefined;
+  if (!freshMerged(m, versions)) return "The versions changed since they were combined, so both are shown one after the other.";
+  return `The mixed caption doesn't fit ${PLATFORM_META[p].name}, so both versions are shown one after the other.`;
 }
 
 /**
@@ -513,11 +665,13 @@ export function isPublishChoice(v: unknown): v is PublishChoice {
 }
 
 /** The default for a place: English only when asked, both where they fit, else the video's language. */
-export function defaultChoice(p: Platform, plan: CaptionPlan | null | undefined, versions: readonly Version[]): PublishChoice {
+export function defaultChoice(p: Platform, plan: CaptionPlan | null | undefined, versions: readonly Version[], merged?: Merged | null): PublishChoice {
   const mode = plan?.mode ?? DEFAULT_PLAN.mode;
   if (versions.filter((v) => v.text.trim()).length < 2) return mode === "english" ? "english" : "original";
   if (mode === "english") return "english";
   if (mode === "original") return "original";
+  const m = freshMerged(merged, versions);
+  if (m && mergedFor(p, m, [])) return "combined";
   return combine(versions, p).ok ? "combined" : "original";
 }
 
@@ -539,10 +693,18 @@ export interface Source {
  * What one destination is written from. The main caption (the Story box) is the main language's version; a version
  * that is not written yet falls back to the main caption, so a place is never left without words.
  */
-export function sourceFor(p: Platform, choice: PublishChoice | undefined, versions: readonly Version[], main: { text: string; lang: string }): Source {
+export function sourceFor(p: Platform, choice: PublishChoice | undefined, versions: readonly Version[], main: { text: string; lang: string }, merged?: Merged | null): Source {
   const c = choice ?? "original";
   const all = versions.map((v) => (v.lang === main.lang ? { ...v, text: main.text } : v)).filter((v) => v.text.trim());
-  if (c === "combined" && all.length > 1) return { text: main.text, combined: combine(all, p), lang: main.lang };
+  if (c === "combined" && all.length > 1) {
+    // R1607: the AI's mixed caption when it was written from these versions and fits; else the versions stacked, with why.
+    const m = freshMerged(merged, all);
+    const fit = m ? mergedFor(p, m, all.map((v) => v.lang)) : null;
+    if (fit) return { text: main.text, combined: fit, lang: main.lang };
+    const stack = combine(all, p);
+    const why = stack.why ?? stackedWhy(merged, all, p);
+    return { text: main.text, combined: why ? { ...stack, why } : stack, lang: main.lang };
+  }
   const lang = choiceLang(c, main.lang);
   if (!lang || lang === main.lang) return { text: main.text, lang: main.lang };
   const v = all.find((x) => x.lang === lang);
@@ -569,6 +731,10 @@ export interface MultiMeta {
   publish: Partial<Record<Platform, PublishChoice>>;
   /** The combined caption as the creator edited it, "" when untouched. */
   combined: string;
+  /** R1607: the AI's one mixed caption from the versions (absent until written; stale when the versions changed). */
+  merged?: Merged;
+  /** R1607: a batch row's unused watch ticket, so a language picked later rides it. Never saved (parseMulti drops it). */
+  ticket?: string;
 }
 export const VERSION_MAX = 4000;
 export const emptyMulti = (): MultiMeta => ({ det: null, pick: "", mode: "", custom: "", versions: {}, publish: {}, combined: "" });
@@ -595,14 +761,31 @@ export function parseMulti(raw: unknown): MultiMeta | null {
   const str = (v: unknown, max = 20) => (typeof v === "string" ? v.slice(0, max) : "");
   const pick = str(x.pick);
   const custom = str(x.custom);
+  const det = parseDetection(x.det);
+  // R1607: a romanised row saved before "-Latn" keys (R1602) kept its version under the bare code ("te"); it is now
+  // read as "te-Latn", so the post keeps the words it holds instead of paying to write them again. Only words really in
+  // English letters move: a plan that asks for Telugu itself keeps its Telugu-script version where it is.
+  const latn = pick && LANG_RE.test(pick) ? "" : mainLanguage(det);
+  if (isLatinKey(latn)) {
+    const b = bare(latn);
+    const asked = x.mode === "custom" && langKey(custom) === b;
+    if (versions[b] && !versions[latn] && !asked && (letterShares(versions[b]!.text).Latin ?? 0) >= 0.85) {
+      versions[latn] = versions[b]!;
+      delete versions[b];
+      for (const p of PLATFORMS) if (publish[p] === b) publish[p] = latn;
+    }
+  }
+  const mg = x.merged && typeof x.merged === "object" && !Array.isArray(x.merged) ? (x.merged as Record<string, unknown>) : null;
+  const merged: Merged | null = mg && typeof mg.text === "string" && mg.text.trim() && typeof mg.key === "string" && /^[0-9a-z]{1,8}$/.test(mg.key) ? { text: mg.text.slice(0, MERGED_MAX), tags: typeof mg.tags === "string" ? mg.tags.slice(0, 600) : "", key: mg.key } : null;
   return {
-    det: parseDetection(x.det),
+    det,
     pick: LANG_RE.test(pick) ? pick : "",
     mode: isPlanMode(x.mode) ? x.mode : "",
     custom: LANG_RE.test(custom) ? custom : "",
     versions,
     publish,
     combined: str(x.combined, VERSION_MAX * 2 + 1200),
+    ...(merged ? { merged } : {}),
   };
 }
 

@@ -110,6 +110,21 @@ type Meta = { duration: number; width: number; height: number };
 const ASSISTANT_PANEL = "create-assistant-panel";
 /** R1540: how long a busy watch waits before its one automatic retry. */
 const WATCH_RETRY_MS = 4000;
+/** R1607: the watch waits this long at most for the language probe (a 30 s probe answers in 1 to 3 s). */
+const SPEECH_WAIT_MS = 4000;
+/** Resolves once the tab is visible again (or the watch is cancelled). */
+const untilVisible = (signal: AbortSignal) =>
+  new Promise<void>((ok) => {
+    if (!document.hidden || signal.aborted) return ok();
+    const done = () => {
+      document.removeEventListener("visibilitychange", on);
+      signal.removeEventListener("abort", done);
+      ok();
+    };
+    const on = () => !document.hidden && done();
+    document.addEventListener("visibilitychange", on);
+    signal.addEventListener("abort", done);
+  });
 const LIVE = ["publishing", "published", "partial", "failed"];
 /** The older version's drafts are offered once per tab, not on every visit to Create. */
 let legacyOffered = false;
@@ -513,6 +528,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     mediaId: media?.id ?? null,
     online: online !== false,
     toast,
+    replaceStory: (text) => watched.current(text, metaRef.current.seen || undefined),
   });
   const mlRef = useRef(ml);
   mlRef.current = ml;
@@ -529,19 +545,30 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     watchUrl.current = url;
     setWatch({ kind: "watching" });
     try {
-      const { frames, duration } = await readFrames(url, 4, ctrl.signal);
+      let { frames, duration } = await readFrames(url, 4, ctrl.signal);
       if (ctrl.signal.aborted) return;
-      if (!frames.length) return setWatch(NO_WATCH);
+      // R1607: a hidden tab pauses video decoding, so no frame could be read: read again once the tab is back.
+      if (!frames.length && document.hidden) {
+        await untilVisible(ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        ({ frames, duration } = await readFrames(url, 4, ctrl.signal));
+        if (ctrl.signal.aborted) return;
+      }
+      if (!frames.length) return setWatch({ kind: "failed" });
       // 1190: a long video takes longer to read, so Pip only watches it when the creator asks.
       if (!manual && duration > LONG_FORM_SEC) return setWatch(NO_WATCH);
-      const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || undefined;
+      // R1607: without subtitles the watch gets the words the language probe heard, and the language to write in.
+      const spoken = await mlRef.current.speech(SPEECH_WAIT_MS);
+      if (ctrl.signal.aborted) return;
+      const heard = captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") || spoken.heard || undefined;
+      const language = mlRef.current.ml.pick ? spoken.language : captionsRef.current?.lang || spoken.language;
       // R1209 A1: a watch the creator asked for (Generate or Regenerate caption) says why it stopped; an automatic one stays quiet.
       const body = {
         frames,
         duration,
         transcript: heard,
         auto: !manual,
-        ...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {}),
+        ...(language ? { language } : {}),
         ...(redo ? { redo } : {}),
         ...(postIdRef.current ? { postId: postIdRef.current } : {}),
       };

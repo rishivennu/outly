@@ -1,8 +1,9 @@
 import { ApiError } from "./api";
 import { PLATFORM_META, platformLength, type Platform } from "../domain";
 import type { BulkPlatformCopy } from "../posts/bulk";
-import { detectLanguage, emptyMulti, mainLanguage, needsPick, planVersions, splitStory, VERSION_MAX, type CaptionPlan, type Detection, type MultiMeta, type Version } from "../captions/multilingual-core";
-import { copyFor } from "../captions/post-captions-core";
+import { creatorDetection, detectLanguage, emptyMulti, mainLanguage, mainMismatch, needsPick, planVersions, speechOf, splitStory, VERSION_MAX, type CaptionPlan, type Detection, type Merged, type MultiMeta, type Version } from "../captions/multilingual-core";
+import { copyFor, mergeRoomFor } from "../captions/post-captions-core";
+import { langKey } from "../captions/languages";
 
 /**
  * R1557: captions for a video batch, written the way Create writes one post's: the assistant watches each video
@@ -193,6 +194,8 @@ export interface GenInput {
   longForm?: boolean;
   /** R1602: the caption preference for this post (Original / English / Bilingual / Custom); absent = English only, as before. */
   plan?: CaptionPlan | null;
+  /** R1607: the row's language, picked by the creator ("te", "te-Latn"); the watch writes in it. */
+  pick?: string | null;
 }
 /** R1602: what is known of one video's spoken language (/api/ai/language: the file's cache, else a short probe). */
 export interface HeardLanguage {
@@ -222,6 +225,8 @@ export interface GenResult {
 
 /** R1602: how long a row's caption waits for its language; past it, the plan's language from the words is used (the lookup is never charged). */
 export const HEARD_WAIT_MS = 20_000;
+/** R1607: how long the watch waits for the words the probe heard (it writes from them, in their language). */
+export const WATCH_HEARD_WAIT_MS = 8_000;
 export function withinTime<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([p, new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)))]).finally(() => clearTimeout(timer));
@@ -239,8 +244,10 @@ export async function writeVideoCopy(input: GenInput, deps: GenDeps, signal: Abo
   let from: GenResult["from"] = "video";
   let duration = input.duration ?? undefined;
   let ticket: string | undefined;
+  // R1607 (L2): words typed by the creator have no watch, so the writer's own paid answer hands the ticket on.
+  const pair = !!input.plan;
   // R1602: the language is found beside the watch, never in its way; a failed lookup is only "not known".
-  const heardP = input.plan && deps.language ? deps.language(signal).catch(() => null) : Promise.resolve(null);
+  const heardP = deps.language ? deps.language(signal).catch(() => null) : Promise.resolve(null);
   if (!story && words) {
     story = words;
     from = "words";
@@ -250,11 +257,15 @@ export async function writeVideoCopy(input: GenInput, deps: GenDeps, signal: Abo
     if (!read.frames.length) throw new NoFramesError();
     if (read.duration > 0) duration = read.duration;
     const redo = input.ask === "redo" && input.story?.trim() ? { previous: input.story.trim().slice(0, 2000) } : undefined;
+    // R1607: the watch writes from what was said, in the row's language (a pick, else a sure detection).
+    const h = await withinTime(heardP, WATCH_HEARD_WAIT_MS);
+    const spoken = speechOf(input.pick ? { pick: input.pick, det: h?.det ?? null } : null, h?.det ?? null, h?.heard ?? "");
+    const said = { ...(spoken.heard ? { transcript: spoken.heard.slice(0, 6000) } : {}), ...(spoken.language ? { language: spoken.language } : {}) };
     const r = await withRetries(
       () =>
         timedCall(
           (s) =>
-            deps.post<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption", { frames: read.frames, ...(duration ? { duration } : {}), ...(redo ? { redo } : {}) }, s).then((x) => {
+            deps.post<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption", { frames: read.frames, ...(duration ? { duration } : {}), ...said, ...(redo ? { redo } : {}) }, s).then((x) => {
               if (!x.story?.trim()) throw new BusyError();
               return x;
             }),
@@ -274,9 +285,9 @@ export async function writeVideoCopy(input: GenInput, deps: GenDeps, signal: Abo
       timedCall(
         (s) =>
           deps
-            .post<{ core?: string; items?: AdaptItem[]; source?: string; clarify?: string }>(
+            .post<{ core?: string; items?: AdaptItem[]; source?: string; clarify?: string; ticket?: string }>(
               "/api/ai/adapt",
-              { text: story!.slice(0, 4000), platforms: places, ...(input.longForm ? { longForm: true } : {}), ...(duration ? { duration } : {}), ...(seen ? { seen: seen.slice(0, 1500) } : {}), noClarify: true, ...(fresh ? { fresh: true } : {}) },
+              { text: story!.slice(0, 4000), platforms: places, ...(input.longForm ? { longForm: true } : {}), ...(duration ? { duration } : {}), ...(seen ? { seen: seen.slice(0, 1500) } : {}), noClarify: true, ...(fresh ? { fresh: true } : {}), ...(pair && !ticket ? { pair: true } : {}) },
               s,
             )
             .then((x) => {
@@ -290,7 +301,8 @@ export async function writeVideoCopy(input: GenInput, deps: GenDeps, signal: Abo
     retry,
   );
   const copy = editCopyOf(a.items!, places);
-  const ml = input.plan ? await versionsFor({ plan: input.plan, story: story!, seen, ticket, heard: await withinTime(heardP, HEARD_WAIT_MS), places, copy }, deps, signal, retry) : undefined;
+  if (!ticket && a.ticket) ticket = a.ticket;
+  const ml = input.plan ? await versionsFor({ plan: input.plan, story: story!, seen, ticket, heard: await withinTime(heardP, HEARD_WAIT_MS), places, copy, ...(input.pick ? { pick: input.pick } : {}) }, deps, signal, retry) : undefined;
   return { story: story!, ...(seen ? { seen } : {}), from, copy, ...(a.core?.trim() ? { core: a.core.trim() } : {}), ...(ml ? { ml } : {}) };
 }
 
@@ -301,34 +313,43 @@ export async function writeVideoCopy(input: GenInput, deps: GenDeps, signal: Abo
  * Unsure of the language, or English only: nothing more is written. A failed call leaves the copy as it was.
  */
 async function versionsFor(
-  o: { plan: CaptionPlan; story: string; seen?: string; ticket?: string; heard: HeardLanguage | null; places: readonly Platform[]; copy: CopyMap },
+  o: { plan: CaptionPlan; story: string; seen?: string; ticket?: string; heard: HeardLanguage | null; places: readonly Platform[]; copy: CopyMap; pick?: string },
   deps: GenDeps,
   signal: AbortSignal,
   retry: { signal: AbortSignal; wait?: (ms: number, signal?: AbortSignal) => Promise<void> },
 ): Promise<MultiMeta> {
   const main = splitStory(o.story);
-  const det = o.heard?.det ?? (main.text ? detectLanguage([{ text: main.text, origin: "text" }]) : null);
-  const ml: MultiMeta = { ...emptyMulti(), det, mode: o.plan.mode, custom: o.plan.custom ?? "" };
-  if (needsPick(det, null)) return ml;
-  const lang = mainLanguage(det, null);
+  const textDet = main.text ? detectLanguage([{ text: main.text, origin: "text" }]) : null;
+  const heardDet = o.heard?.det ?? textDet;
+  const det = o.pick ? creatorDetection(o.pick, heardDet) : heardDet;
+  const ml: MultiMeta = { ...emptyMulti(), det, pick: o.pick ?? "", mode: o.plan.mode, custom: o.plan.custom ?? "" };
+  // R1607 (L3): unsure = nothing is written in a language; the row asks, and its unused ticket waits for the pick.
+  if (needsPick(det, o.pick)) return o.ticket ? { ...ml, ticket: o.ticket } : ml;
+  const lang = mainLanguage(det, o.pick);
   const langs = planVersions(o.plan, lang);
+  // The words are the main version only when they are in its language (a picked language they are not in is written too).
+  const wordsLang = textDet && textDet.status !== "no_speech" ? mainLanguage(textDet) : "";
   const mainV: Version = { lang, text: main.text.slice(0, VERSION_MAX), tags: main.tags };
-  ml.versions[lang] = { text: mainV.text, tags: mainV.tags ?? "", edited: false };
-  if (langs.length < 2 || !mainV.text) return ml;
+  // R1607 (P0-3): a sure Telugu video whose watch wrote English must not store that English as the Telugu version.
+  const fits = !mainMismatch(lang, mainV.text) && (!o.pick || !wordsLang || wordsLang === lang);
+  if (fits) ml.versions[lang] = { text: mainV.text, tags: mainV.tags ?? "", edited: false };
+  if ((fits && langs.length < 2) || !mainV.text) return ml;
   const got = await withRetries(
     (attempt) =>
       timedCall(
         (s) =>
           deps
-            .post<{ versions?: Version[]; skipped?: string }>(
+            .post<{ versions?: Version[]; merged?: Merged; skipped?: string }>(
               "/api/ai/captions/multilingual",
               {
                 languages: langs,
-                ...(det?.script === "latin" && det.language === lang ? { script: "latin" } : {}),
+                ...(det?.script === "latin" && langKey(det.language) === lang ? { script: "latin" } : {}),
                 ...(o.heard?.heard ? { transcript: o.heard.heard.slice(0, 6000) } : {}),
                 ...(o.seen ? { seen: o.seen.slice(0, 1200) } : {}),
                 story: o.story.slice(0, 6000),
-                keep: [{ lang, text: mainV.text, tags: mainV.tags ?? "" }],
+                keep: fits ? [{ lang, text: mainV.text, tags: mainV.tags ?? "" }] : [],
+                // R1607: the "Both" places get one AI-mixed caption, written in this same request.
+                ...(langs.length > 1 ? { merge: true, room: mergeRoomFor(o.places) } : {}),
                 // The ticket is good once: a retry after it was spent is charged like any other ask.
                 ...(o.ticket && attempt === 0 ? { ticket: o.ticket } : {}),
               },
@@ -336,7 +357,7 @@ async function versionsFor(
             )
             .then((x) => {
               if (!x.versions?.length) throw new BusyError();
-              return x.versions;
+              return x;
             }),
         signal,
         deps.callMs,
@@ -344,19 +365,41 @@ async function versionsFor(
     retry,
   ).catch((e) => {
     if (signal.aborted) throw e;
-    return [] as Version[];
+    return { versions: [] as Version[], merged: undefined };
   });
-  const versions: Version[] = [mainV, ...langs.slice(1).map((l) => got.find((v) => v.lang === l)).filter((v): v is Version => !!v?.text.trim())];
-  for (const v of versions.slice(1)) ml.versions[v.lang] = { text: v.text.slice(0, VERSION_MAX), tags: v.tags ?? "", edited: false };
-  if (versions.length < 2) return ml;
+  const written = (l: string) => got.versions?.find((v) => langKey(v.lang) === l);
+  const head = fits ? mainV : written(lang);
+  const versions: Version[] = [...(head?.text.trim() ? [{ ...head, lang }] : []), ...langs.slice(1).map((l) => written(l)).filter((v): v is Version => !!v?.text.trim())];
+  for (const v of versions) ml.versions[langKey(v.lang)] = { text: v.text.slice(0, VERSION_MAX), tags: v.tags ?? "", edited: false };
+  if (got.merged?.text) ml.merged = got.merged;
+  if (!versions.length || (fits && versions.length < 2)) return ml;
   for (const p of o.places) {
-    const c = copyFor(p, versions, o.plan);
+    const c = copyFor(p, versions, o.plan, undefined, ml.merged);
     if (!c) continue;
     ml.publish[p] = c.choice;
-    if (c.choice === "original") continue;
+    if (c.choice === "original" && fits) continue;
     o.copy[p] = { title: o.copy[p]?.title ?? "", caption: c.caption, hashtags: c.hashtags };
   }
   return ml;
+}
+
+/**
+ * R1607 (L3): a batch row's language picked (or corrected) by the creator, and its caption plan: the versions are
+ * written again for it, in ONE call, on the row's unused ticket when it still has one (free), else one AI request.
+ * The places' words follow the new versions; titles stay. A failed call leaves the row's words as they were.
+ */
+export async function rowVersions(
+  o: { pick: string; plan: CaptionPlan; story: string; seen?: string; ml?: MultiMeta | null; places: readonly Platform[]; copy: CopyMap | undefined },
+  deps: Pick<GenDeps, "post" | "wait" | "callMs">,
+  signal: AbortSignal,
+): Promise<{ ml: MultiMeta; copy: CopyMap }> {
+  const copy: CopyMap = { ...(o.copy ?? {}) };
+  const heard = o.ml?.det ? { det: o.ml.det, heard: "" } : null;
+  const ml = await versionsFor({ plan: o.plan, story: o.story, seen: o.seen, ticket: o.ml?.ticket, heard, places: o.places, copy, pick: o.pick }, deps as GenDeps, signal, { signal, ...(deps.wait ? { wait: deps.wait } : {}) });
+  // R1607 (M2): a failed versions call must not replace the row's versions with fewer; the row keeps what it had.
+  const langs = planVersions(o.plan, mainLanguage(ml.det, o.pick));
+  if (langs.some((l) => !ml.versions[l]?.text.trim())) throw new Error("The captions didn't come out right. Try again.");
+  return { ml, copy };
 }
 
 /** Where the batch's captions stand, for the progress line. */

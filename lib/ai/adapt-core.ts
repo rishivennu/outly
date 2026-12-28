@@ -27,7 +27,7 @@ export const ADAPT_TONES: { id: Exclude<AdaptTone, "default">; label: string; li
 export const toneLine = (t: AdaptTone | undefined) => ADAPT_TONES.find((x) => x.id === t)?.line ?? "";
 
 /** R1598: the language captions are written in. "video" is the creator's own language, as before: no line is added. */
-export const CAPTION_LANGUAGES = ["video", "en", "te", "hi", "ta", "te-en"] as const;
+export const CAPTION_LANGUAGES = ["video", "en", "te", "hi", "ta", "te-en", "te-Latn"] as const;
 export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
 export const isCaptionLanguage = (v: unknown): v is CaptionLanguage => typeof v === "string" && (CAPTION_LANGUAGES as readonly string[]).includes(v);
 const LANGUAGE_LINE: Record<Exclude<CaptionLanguage, "video">, string> = {
@@ -36,6 +36,8 @@ const LANGUAGE_LINE: Record<Exclude<CaptionLanguage, "video">, string> = {
   hi: "Write every title, caption and description in Hindi, in Devanagari script, whatever language the creator's words are in. Names and brands may stay in English letters.",
   ta: "Write every title, caption and description in Tamil, in Tamil script, whatever language the creator's words are in. Names and brands may stay in English letters.",
   "te-en": "Write every title, caption and description in Telugu mixed with English, the way Telugu creators talk: Telugu words in Telugu script, English words in English letters, never transliterated.",
+  // R1607: Tenglish, Telugu typed in English letters.
+  "te-Latn": "Write every title, caption and description in Tenglish: Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example 'Ee video chusthe meeru shock avtharu'). English words stay English. No Telugu script, no accents or diacritics.",
 };
 export const languageLine = (l: CaptionLanguage | null | undefined): string => (l && l !== "video" ? LANGUAGE_LINE[l] : "");
 

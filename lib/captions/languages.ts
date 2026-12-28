@@ -40,10 +40,42 @@ export function normalizeLang(v: unknown): string {
   if (!s) return "";
   const byName = CAPTION_LANGUAGES.find((l) => l.name.toLowerCase() === s.toLowerCase());
   if (byName) return byName.code;
+  if (/^tenglish$/i.test(s)) return "te-Latn";
   const [base, region] = s.replace("_", "-").split("-");
-  const tag = region ? `${base.toLowerCase()}-${region.toUpperCase()}` : base.toLowerCase();
+  // A 4-letter subtag is a script ("te-Latn", Tenglish), written title case; a region is upper case ("pt-BR").
+  const sub = region ? (region.length === 4 ? region[0].toUpperCase() + region.slice(1).toLowerCase() : region.toUpperCase()) : "";
+  const tag = sub ? `${base.toLowerCase()}-${sub}` : base.toLowerCase();
   return LANG_RE.test(tag) ? tag : "";
 }
+
+/**
+ * R1607: Telugu written in English letters, the way Telugu creators type on Instagram and YouTube. A caption version in
+ * its own right ("te" and "te-Latn" can sit side by side); older clients send "te" with script "latin" for the same.
+ */
+export const TENGLISH = "te-Latn";
+
+/** Languages normally written in other scripts: "<code>-Latn" is that language typed in English letters. */
+const NON_LATIN = new Set(["te", "hi", "ta", "kn", "ml", "bn", "mr", "gu", "pa", "ur", "or", "as", "ne", "si", "ar", "ru", "ja", "ko", "zh", "th", "fa", "sa", "kok", "mai", "bho"]);
+const LATIN_NAMES: Record<string, string> = { te: "Tenglish", hi: "Hinglish", ta: "Tanglish" };
+
+/**
+ * R1607: a caption version's key. The base language, with "-Latn" kept when a language written in another script is
+ * typed in English letters (Tenglish = "te-Latn"); regions are dropped ("pt-BR" -> "pt"). "" when it is not a language.
+ */
+export function langKey(code: unknown): string {
+  const s = String(code ?? "").trim();
+  if (/^tenglish$/i.test(s)) return TENGLISH;
+  const n = normalizeLang(s);
+  const [b, sub] = n.split("-");
+  if (!b) return "";
+  return sub === "Latn" && NON_LATIN.has(b) ? `${b}-Latn` : b;
+}
+
+/** True for a key typed in English letters ("te-Latn"). */
+export const isLatinKey = (code: string) => /-Latn$/i.test(code);
+
+/** The caption-version pickers: the spoken languages, with Tenglish right after Telugu. Subtitles keep CAPTION_LANGUAGES. */
+export const VERSION_LANGUAGES: CaptionLanguage[] = CAPTION_LANGUAGES.flatMap((l) => (l.code === "te" ? [l, { code: TENGLISH, name: "Tenglish" }] : [l]));
 
 /** R1177: Whisper names the language in lower-case English ("english", "hindi"); these are the ones it knows
  * beyond CAPTION_LANGUAGES. Names only, so a code passes through normalizeLang unchanged. */
@@ -64,8 +96,11 @@ export function langCodeFromName(name: unknown): string {
 /** "te" -> "Telugu"; an unknown tag is shown as it is. */
 export function languageName(code: string): string {
   if (!code) return "";
-  const base = code.split("-")[0].toLowerCase();
-  return CAPTION_LANGUAGES.find((l) => l.code === base)?.name ?? code;
+  const [b, sub] = code.split("-");
+  const base = b.toLowerCase();
+  const name = CAPTION_LANGUAGES.find((l) => l.code === base)?.name;
+  if (name && sub && sub.toLowerCase() === "latn" && NON_LATIN.has(base)) return LATIN_NAMES[base] ?? `${name} in English letters`;
+  return name ?? code;
 }
 
 export const isEnglish = (code: string) => code.split("-")[0].toLowerCase() === "en";

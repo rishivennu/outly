@@ -3,7 +3,8 @@ import { asTags, gemini, type GeminiOpts } from "./creative";
 import type { Verdict } from "./llm-core";
 import { withHashtags } from "./adapt-core";
 import { captionRules } from "./engine-store";
-import { isEnglish, LANG_RE, languageName } from "../captions/languages";
+import { isEnglish, isLatinKey, langKey, LANG_RE, languageName } from "../captions/languages";
+import { versionProblem } from "../captions/multilingual-core";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
 import { factsBlock, factsOf } from "./grounding-core";
@@ -44,11 +45,27 @@ ${CLICHE_RULE}`;
 /** The transcript is the creator's own words, so it is kept whole up to this many characters. */
 export const TRANSCRIPT_MAX = 6000;
 
-/** R1480: the spoken language the transcript was read in, as a hint. English, "auto" or a bad tag adds nothing. */
-export function languageHint(code: string | null | undefined) {
+/** R1480: the spoken language the transcript was read in, as a hint. English, "auto" or a bad tag adds nothing.
+ * R1607: the creator's pick or a sure detection; Tenglish ("te-Latn") is Telugu written in English letters. */
+export function languageHint(code: string | null | undefined, transcript?: string | null) {
   const c = (code ?? "").trim();
   if (!c || !LANG_RE.test(c) || isEnglish(c)) return "";
-  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}, in the script the transcript uses.`;
+  const k = langKey(c);
+  if (isLatinKey(k)) {
+    const spoken = languageName(k.split("-")[0]);
+    return ` The speaker talks in ${spoken}: write the caption in ${languageName(k)}, ${spoken} words written in plain English letters (no ${spoken} script, no accents), with the English words they use kept in English. Never write it as an English caption.`;
+  }
+  // Romanised speech in the transcript ("Naan inniki oru vlog") keeps its letters; with nothing heard, the language's own script.
+  const script = transcript?.trim() ? "in the script the transcript uses" : `in ${languageName(c)} script`;
+  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}, ${script}, with the English words they use kept in English. Never write it as an English caption or translate it.`;
+}
+
+/** R1607: a caption meant for this language that is in another one (an English caption for a Telugu reel). */
+export function captionLanguageProblem(caption: string, language: string | null | undefined): string | null {
+  const c = (language ?? "").trim();
+  if (!c || !LANG_RE.test(c) || isEnglish(c)) return null;
+  const bad = versionProblem(langKey(c), caption, isLatinKey(langKey(c)) ? "latin" : "native");
+  return bad && !/only \d+ chars/.test(bad) ? bad : null;
 }
 
 const ANSWER = `Answer in JSON only:
@@ -56,7 +73,7 @@ const ANSWER = `Answer in JSON only:
 
 export function videoPrompt(frames: number, transcript: string | null, duration?: number | null, language?: string | null) {
   const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
-  const lang = transcript ? languageHint(language) : "";
+  const lang = languageHint(language, transcript);
   const heard = transcript ? `\nWhat is said in it, in order:\n"""\n${transcript.slice(0, TRANSCRIPT_MAX)}\n"""${factsBlock(factsOf([transcript]))}` : "\nThere is no transcript: go by what the frames show.";
   return `These are ${frames} frame${frames === 1 ? "" : "s"} from one video, in order from start to end.${len}${lang}${heard}
 ${ANSWER}
@@ -67,7 +84,7 @@ ${FIELDS}`;
 /** R1540: no model could look at the frames, so the caption is written from what is said in the video. */
 export function heardPrompt(transcript: string, duration?: number | null, language?: string | null) {
   const len = duration && duration > 0 ? ` It is ${Math.round(duration)} seconds long.` : "";
-  return `The frames of this video could not be looked at, so go by what is said in it, in order from start to end.${len}${languageHint(language)}
+  return `The frames of this video could not be looked at, so go by what is said in it, in order from start to end.${len}${languageHint(language, transcript)}
 """
 ${transcript.slice(0, TRANSCRIPT_MAX)}
 """${factsBlock(factsOf([transcript]))}
@@ -78,6 +95,7 @@ ${FIELDS}`;
 
 const FIELDS = `- point: one sentence on what the video is really about for a viewer: the joke, payoff or takeaway. Not a summary of events.
 - caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise speaking to the viewer). A first line under 10 words that stops the scroll and teases the payoff without giving it away, then one or two short lines of why it matters, then one natural call to action (save it, send it to a friend who..., or a question to answer; never "link in bio" unless the video says it). 120 to 300 characters, a line break between the parts, at most one emoji, no hashtags.
+- With speech, the caption tells THIS video's story: the names, the twist and the numbers or money said. Never a tip that fits any video ("stop X, here's why"). Use capital letters where the script has them.
 - hashtags: 3 to 6 hashtags as "#a #b", niche and specific to what is shown or said, nothing off-topic.`;
 
 /** A frame-by-frame report instead of a caption: "A scene shows...", "The final scene...", "In this video we see...". */
@@ -121,12 +139,15 @@ export function videoAnswerProblem(a: Record<string, unknown>): string | null {
  * transcript (the frames themselves can't be read here, so without one only cliches are checked). A redo also has to
  * differ from the caption the creator turned down.
  */
-export function videoVerdict(transcript: string | null, voice?: string, previous?: string) {
+export function videoVerdict(transcript: string | null, voice?: string, previous?: string, language?: string | null) {
   return (a: Record<string, unknown>): Verdict => {
     const bad = videoAnswerProblem(a);
     if (bad) return bad;
     const c = tidy(asText(a.caption) || asText(a.story));
     if (previous && sameCaption(c, previous)) return { why: "same caption again", soft: true, keep: true };
+    // R1607: the next model is asked; when none writes it in the language, the caller writes that version itself.
+    const wrong = captionLanguageProblem(c, language);
+    if (wrong) return { why: wrong, soft: true, keep: true };
     // Only what the creator said is a source: the model's own "seen" and "point" would vouch for a number it made up.
     return guardVerdict([c], { sources: [transcript], voice, ground: !!transcript });
   };
@@ -152,7 +173,7 @@ export async function generateVideoStory(
   // R1545: a caption the creator turned down (Regenerate caption, with or without a reason) is shown to the model, so
   // the new one is really new and fixes what they said was wrong; it also keeps the 10-minute memory from replaying it.
   const redoText = redoPrompt(redo);
-  const valid = videoVerdict(transcript, voice, redo?.previous);
+  const valid = videoVerdict(transcript, voice, redo?.previous, language);
   const began = Date.now();
   const left = (most: number) => Math.min(most, rest.timeoutMs ?? most, BUDGET_MS - (Date.now() - began));
   /** Enough time left for one more ask (a caller's own short timeout counts as enough). */

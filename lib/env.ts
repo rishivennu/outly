@@ -133,6 +133,8 @@ const schema = z.object({
   /** Groq key (R1177): Whisper large-v3 transcription for video captions, 15-20x faster than Gemini on the same chunk. Gemini stays as the fallback. */
   GROQ_API_KEY: z.string().optional().default(""),
   GROQ_WHISPER_MODEL: z.string().optional().default("whisper-large-v3-turbo"),
+  /** R1607: names the spoken language before turbo transcribes it (turbo heard a Telugu reel as "Tamil" and translated it). */
+  GROQ_PROBE_MODEL: z.string().optional().default("whisper-large-v3"),
   /** R1540: Groq as a fourth answer provider behind NVIDIA and Gemini (same key). Empty = Groq only transcribes. */
   GROQ_TEXT_MODEL: z.string().optional().default("openai/gpt-oss-120b"),
   GROQ_VISION_MODEL: z.string().optional().default("qwen/qwen3.8-27b"),

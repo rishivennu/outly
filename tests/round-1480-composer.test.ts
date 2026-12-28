@@ -137,6 +137,8 @@ describe("R1480 use your caption on all platforms", () => {
 describe("R1480 caption language hint", () => {
   test("Pip's video caption call sends the spoken language when the captions know it, and nothing otherwise", () => {
     const ws = src("components/create/CreateWorkspace.tsx");
-    expect(ws).toContain("...(captionsRef.current?.lang ? { language: captionsRef.current.lang } : {})");
+    // R1607: a language picked in the Languages card wins over the captions' guess.
+    expect(ws).toContain("const language = mlRef.current.ml.pick ? spoken.language : captionsRef.current?.lang || spoken.language;");
+    expect(ws).toContain("...(language ? { language } : {}),");
   });
 });

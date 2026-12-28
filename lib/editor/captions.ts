@@ -121,7 +121,7 @@ async function hear(who: Who, l: Loaded, index: number, o: { run: string; lang: 
   const slot = await assertCaptionVideo(who.ownerId, ref, now, o.run ? `${o.run}:${chunk.index}:${h}` : "");
   try {
     await chargeRun(who.actorId, ref, o.run, chunk.duration, now, h);
-    const t = await (deps.transcribe ?? transcribeWav)(wav, chunk.offset, chunk.duration, { lang: o.lang, signal: o.signal, deadline: Math.min(Date.now() + PART_BUDGET_MS, o.deadline ?? Infinity) });
+    const t = await (deps.transcribe ?? transcribeWav)(wav, chunk.offset, chunk.duration, { lang: o.lang, signal: o.signal, payer: who.actorId, deadline: Math.min(Date.now() + PART_BUDGET_MS, o.deadline ?? Infinity), ...(o.run ? { runKey: `${who.ownerId}|${ref}|${o.run}` } : {}) });
     return { ...base, words: t.words, language: t.language, lines: t.lines, silent: false };
   } catch (e) {
     // Over a cap, or the model failed: no captions came back, so the slot goes back.

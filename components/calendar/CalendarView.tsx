@@ -31,6 +31,7 @@ import { MonthView } from "./MonthView";
 import { StackView } from "./StackView";
 import { QuickBar } from "./QuickBar";
 import { MovePlanSheet, type Proposal } from "./MovePlanSheet";
+import { PostCaptionsSheet } from "./PostCaptionsSheet";
 import { CardContext, type CardExtras, type CardItem, type CardMenu } from "./CardBits";
 import { dropKeyOf, useTouchDrag, type DropAt } from "./useTouchDrag";
 import { DraftsTray } from "./DraftsTray";
@@ -602,6 +603,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     setOpen(known.current.get(p.id) ?? p);
   }, []);
   const [moveParts, setMoveParts] = useState<{ id: string; at: string | null }[] | undefined>(undefined);
+  const [captionsFor, setCaptionsFor] = useState<{ id: string; title: string } | null>(null);
   const movePost = useCallback((p: CardItem) => {
     setMoveParts(p.parts?.map((x) => ({ id: x.id, at: x.at })));
     setMoving({ post: known.current.get(p.id) ?? p, at: null });
@@ -618,6 +620,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         .catch((e) => toast(e instanceof ApiError ? e.message : "Couldn't copy it. Check your connection and try again.", "error")),
     onDetails: openPost,
     onDelete: (p) => (setOpenView("remove"), setOpen(real(p))),
+    onCaptions: (p) => setCaptionsFor({ id: p.id, title: nameOf(p.id) }),
   };
   const extras: CardExtras = {
     accounts,
@@ -917,6 +920,15 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       )}
 
       <MovePlanSheet proposal={proposal} titleOf={nameOf} tz={tz} busy={planBusy} onConfirm={(days) => proposal && void commit(proposal.plan, days)} onCancel={() => setProposal(null)} />
+      <PostCaptionsSheet
+        post={captionsFor}
+        onClose={() => setCaptionsFor(null)}
+        onApplied={(n, left) => {
+          const done = n ? `Captions updated on ${n} ${n === 1 ? "place" : "places"}.` : left ? "" : "Nothing needed changing.";
+          toast([done, left ? `${left} ${left === 1 ? "place" : "places"} changed since, left as it is.` : ""].filter(Boolean).join(" "), "ok");
+          void refresh();
+        }}
+      />
 
       <PostSheet
         post={open}

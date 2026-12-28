@@ -17,19 +17,25 @@ import { entitlements } from "../billing/entitlements";
 import { activeAiGrant } from "../ai/entitlements";
 import { assertBudget, recordCost } from "../subscriptions/costs";
 import { utcDay } from "../ai-quota";
-import { languageName, LANG_RE } from "./languages";
+import { isLatinKey, langKey, languageName, LANG_RE } from "./languages";
 import {
   cleanTags,
   DEFAULT_PLAN,
   detectLanguage,
   isPlanMode,
+  letterShares,
+  MERGED_MAX,
+  mergeKey,
   mergeTags,
   nativeScript,
   parseDetection,
   splitStory,
+  tenglishHits,
   versionProblem,
+  VERSION_MIN,
   type CaptionPlan,
   type Detection,
+  type Merged,
   type Version,
 } from "./multilingual-core";
 
@@ -39,7 +45,9 @@ import {
  * the planner and the Agent call the same code in R1602. The pure half is ./multilingual-core.ts.
  */
 
-const base = (c: string | null | undefined) => (c ?? "").trim().toLowerCase().split("-")[0] ?? "";
+/** R1607: a version's key ("te", "te-Latn" for Tenglish). */
+const base = (c: string | null | undefined) => langKey(c ?? "");
+const bare = (c: string | null | undefined) => base(c).split("-")[0] ?? "";
 const tidy = (s: string) => s.replace(/\s*[\u2014\u2013]\s*/g, ", ").replace(/[ \t]+\n/g, "\n").trim();
 
 /* ---------------- writing the versions ---------------- */
@@ -57,12 +65,16 @@ export interface VersionsInput {
   /** Regenerate: the version the creator turned down, and why. */
   redo?: Redo | null;
   voice?: string;
+  /** R1607: also write the one mixed caption from all the versions, in the same answer (no second request). */
+  merge?: { room?: number } | null;
 }
 export interface VersionsResult {
   versions: Version[];
   /** Every version's tags merged, repeats across languages counted once. */
   tags: string[];
   model: string | null;
+  /** R1607: the one mixed caption, when asked for and it came out right (else absent: the versions stand). */
+  merged?: Merged;
 }
 
 export const SOURCE_MAX = 6000;
@@ -77,10 +89,15 @@ Use only what is really said or shown. Never invent names, relationships, places
 No em dashes. No hashtags inside a caption: each version has its own hashtags field with 3 to 6 topic tags for its audience, regional tags in that language's script for the video's language, English topic tags for English. Never generic reach tags like #viral #trending #fyp #foryou #explore #reels.
 ${CLICHE_RULE}`;
 
+/** R1607: how Tenglish is written, for every prompt that asks for it. */
+export const TENGLISH_RULE =
+  "Tenglish is Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example: 'Ee video chusthe meeru shock avtharu'). Telugu words are spelled the way people type them, English words stay English, no Telugu script, no accents or diacritics, never a word-for-word translation of an English caption.";
+
 const scriptLine = (lang: string, script: "native" | "latin") => {
   const name = languageName(lang);
-  if (base(lang) === "en") return `"${lang}": English`;
-  if (script === "latin") return `"${lang}": ${name}, written in English letters the way the speaker types it`;
+  if (bare(lang) === "en") return `"${lang}": English`;
+  if (bare(lang) === "te" && (script === "latin" || isLatinKey(lang))) return `"${lang}": Tenglish (Telugu in English letters, no Telugu script)`;
+  if (script === "latin" || isLatinKey(lang)) return `"${lang}": ${languageName(bare(lang))}, written in English letters the way the speaker types it`;
   return `"${lang}": ${name}${nativeScript(lang) ? `, in ${nativeScript(lang)} script` : ""}`;
 };
 
@@ -95,18 +112,83 @@ export function versionsPrompt(input: VersionsInput, write: string[]): string {
   const seen = (s.seen ?? "").trim().slice(0, 600);
   const keep = (input.keep ?? []).filter((v) => v.text.trim());
   const where = input.platform ? `\nIt is for ${PLATFORM_META[input.platform].name}: keep each caption well under ${PLATFORM_META[input.platform].captionLimit} characters.` : "\nKeep each caption between 120 and 300 characters.";
+  const all = [...new Set([...input.languages.map(base), ...write.map(base)])];
+  const tenglish = all.some((l) => bare(l) === "te" && (isLatinKey(l) || (l === base(main) && input.script === "latin")));
+  const merge = input.merge
+    ? `\nAlso write "merged": ONE caption that mixes ${all.map((l) => languageName(l)).join(" and ")} naturally, the way a bilingual creator posts it (not one version after the other, not a translation pair), in the same voice, under ${mergeRoom(input.merge.room)} characters, no hashtags inside it, and its own "hashtags" field (3 to 6 tags, each once).`
+    : "";
   const parts = [
-    `The video is in ${languageName(main)}. Write these caption versions:\n${write.map((l) => "- " + scriptLine(l, base(l) === base(main) ? (input.script ?? "native") : "native")).join("\n")}`,
+    `The video is in ${languageName(main)}. Write these caption versions:\n${write.map((l) => "- " + scriptLine(l, base(l) === base(main) ? (input.script ?? "native") : "native")).join("\n")}${tenglish ? `\n${TENGLISH_RULE}` : ""}`,
     heard ? `What is said in it, in order:\n"""\n${heard}\n"""` : "",
     seen ? `What the video shows: ${seen}` : "",
     story ? `The creator's caption for it:\n"""\n${story}\n"""` : "",
     keep.length ? `Already written (do not rewrite these; the new versions say the same thing):\n${keep.map((v) => `[${v.lang}] ${fence(v.text)}`).join("\n")}` : "",
     factsBlock(factsOf([heard, story, ...keep.map((v) => v.text)])),
   ].filter(Boolean);
-  return `${parts.join("\n\n")}${where}${redoPrompt(input.redo)}
+  return `${parts.join("\n\n")}${where}${merge}${redoPrompt(input.redo)}
 
-Answer in JSON only:
-{"versions": [{"lang": string, "caption": string, "hashtags": string}]}`;
+Answer in JSON only, "lang" exactly as listed above:
+{"versions": [{"lang": string, "caption": string, "hashtags": string}]${input.merge ? `, "merged": {"caption": string, "hashtags": string}` : ""}}`;
+}
+
+/** R1607: the room a mixed caption is written for: the shortest place it goes, never more than 1000 characters. */
+const mergeRoom = (room?: number) => Math.max(140, Math.min(1000, room ?? 600));
+
+/**
+ * R1607: the versions an answer holds for the keys asked: the exact key first, then a version in the same language
+ * the answer named without the script ("te" for "te-Latn"), when that one was not asked for itself.
+ */
+export function matchVersions(got: readonly Version[], keys: readonly string[]): Map<string, Version> {
+  const out = new Map<string, Version>();
+  const used = new Set<Version>();
+  for (const k of keys) {
+    const v = got.find((x) => x.lang === base(k));
+    if (v) out.set(base(k), v), used.add(v);
+  }
+  for (const k of keys) {
+    if (out.has(base(k))) continue;
+    const v = got.find((x) => !used.has(x) && bare(x.lang) === bare(k) && !keys.some((o) => base(o) === x.lang));
+    if (v) out.set(base(k), { ...v, lang: base(k) }), used.add(v);
+  }
+  return out;
+}
+
+/** The mixed caption in an answer: {"merged": {"caption", "hashtags"}} or {"merged": "text"}. */
+export function readMerged(a: Record<string, unknown>): { text: string; tags: string } | null {
+  const m = a.merged;
+  const o = typeof m === "string" ? { caption: m } : m && typeof m === "object" && !Array.isArray(m) ? (m as Record<string, unknown>) : null;
+  if (!o) return null;
+  const split = splitStory(asText(o.caption) || asText(o.text));
+  const text = tidy(split.text).replace(/(^|\s)#[\p{L}\p{N}\p{M}_]+/gu, "$1").replace(/[ \t]{2,}/g, " ").trim();
+  return text ? { text, tags: [asTags(o.hashtags), split.tags].filter(Boolean).join(" ") } : null;
+}
+
+/**
+ * R1607: why a mixed caption can't be used, or null. It must be really mixed: every script the versions are written in
+ * is in it (Telugu letters and English letters), Tenglish words when a Tenglish version went in, and it is not just
+ * one of the versions or the versions stacked.
+ */
+export function mergedProblem(text: string, versions: readonly Version[], room?: number): string | null {
+  const t = (text ?? "").trim();
+  if ([...t].length < VERSION_MIN) return "merged caption too short";
+  if ([...t].length > mergeRoom(room) + 40) return "merged caption too long";
+  const shares = letterShares(t);
+  for (const v of versions) {
+    const s = isLatinKey(base(v.lang)) ? "Latin" : nativeScript(v.lang);
+    if (s && (shares[s] ?? 0) < 0.1) return `merged caption has no ${languageName(v.lang)}`;
+    if (bare(v.lang) === "te" && isLatinKey(base(v.lang)) && tenglishHits(t).hits < 1) return "merged caption has no Tenglish";
+  }
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  if (versions.some((v) => flat(v.text) === flat(t))) return "merged caption is one version";
+  if (versions.length > 1 && versions.every((v) => flat(t).includes(flat(v.text)))) return "merged caption is the versions stacked";
+  return null;
+}
+
+function mergedOf(a: Record<string, unknown> | null, versions: readonly Version[], room: number | undefined, rules: Awaited<ReturnType<typeof captionRules>>): Merged | undefined {
+  const m = a ? readMerged(a) : null;
+  if (!m || mergedProblem(m.text, versions, room)) return undefined;
+  const tags = mergeTags([m.tags, ...versions.map((v) => v.tags ?? "")], rules).slice(0, 8).join(" ");
+  return { text: m.text.slice(0, MERGED_MAX), tags, key: mergeKey(versions) };
 }
 
 /** The versions in a model answer: {"versions": [...]}, a bare array, or {"te": {...}}. */
@@ -127,16 +209,16 @@ export function readVersions(a: Record<string, unknown>): Version[] {
 /** Why an answer can't be used: a version missing, too short or in the wrong script; then the cliche/grounding guard. */
 export function versionsVerdict(write: { lang: string; script: "native" | "latin" }[], sources: readonly (string | null | undefined)[], voice?: string, previous?: string) {
   return (a: Record<string, unknown>): Verdict => {
-    const got = readVersions(a);
+    const got = matchVersions(readVersions(a), write.map((w) => w.lang));
     for (const w of write) {
-      const v = got.find((x) => x.lang === base(w.lang));
+      const v = got.get(base(w.lang));
       if (!v) return `no ${w.lang} caption`;
       const bad = versionProblem(w.lang, v.text, w.script);
       if (bad) return bad;
       if (previous && sameCaption(v.text, previous)) return { why: "same caption again", soft: true, keep: true };
     }
     const own = sources.filter((s): s is string => !!s && !!s.trim());
-    return guardVerdict(got.map((v) => v.text), { sources: own, voice, ground: own.length > 0 });
+    return guardVerdict([...got.values()].map((v) => v.text), { sources: own, voice, ground: own.length > 0 });
   };
 }
 
@@ -174,15 +256,71 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
   let a = await ask(false);
   if (!a && !opts.signal?.aborted && left(25_000) >= 8_000) a = await ask(true);
   if (!a) return null;
-  const got = readVersions(a);
-  if (write.some((l) => !got.some((v) => v.lang === l))) return null;
+  const got = matchVersions(readVersions(a), write);
+  if (write.some((l) => !got.has(l))) return null;
   const rules = await captionRules();
   const versions = write.map((l) => {
-    const v = got.find((x) => x.lang === l)!;
+    const v = got.get(l)!;
     return { lang: l, text: v.text, tags: cleanTags(v.tags ?? "", rules).slice(0, 8).join(" ") };
   });
   const ordered = langs.map((l) => versions.find((v) => v.lang === l) ?? kept.find((v) => base(v.lang) === l)).filter((v): v is Version => !!v);
-  return { versions, tags: mergeTags(ordered.map((v) => v.tags ?? ""), rules), model };
+  // R1607: the mixed caption rode in the same answer; a bad one is dropped and the versions still stand.
+  const merged = input.merge && ordered.length > 1 ? mergedOf(a, ordered, input.merge.room, rules) : undefined;
+  return { versions, tags: mergeTags(ordered.map((v) => v.tags ?? ""), rules), model, ...(merged ? { merged } : {}) };
+}
+
+/* ---------------- R1607: Combine = one AI-written mixed caption ---------------- */
+
+const MERGE_SYSTEM = `You write the ONE caption a bilingual short-form video creator posts with their video, mixing their languages the way they really talk and type.
+Never put one version after the other and never pair a sentence with its translation: one natural caption where both languages flow together, each line reading well to someone who speaks both.
+Keep the meaning, the point and the tone of the versions given. Use only what is in them or in what is said in the video: never invent names, places, numbers, prices, dates, products or claims, and never promise a link, a discount or a giveaway.
+No em dashes. No hashtags inside the caption: put 3 to 6 topic tags in the hashtags field, each once, regional and English, never generic reach tags like #viral #trending #fyp #foryou #explore #reels.
+${CLICHE_RULE}`;
+
+export function mergePrompt(versions: readonly Version[], sources: VersionsInput["sources"], room?: number): string {
+  const heard = fence(sources.transcript).slice(0, SOURCE_MAX);
+  const tenglish = versions.some((v) => bare(v.lang) === "te" && isLatinKey(base(v.lang)));
+  return [
+    `Mix these caption versions into one caption (${versions.map((v) => languageName(v.lang)).join(" + ")}):\n${versions.map((v) => `[${base(v.lang)}: ${scriptLine(v.lang, "native").replace(/^"[^"]+": /, "")}]\n"""\n${fence(v.text)}\n"""`).join("\n")}`,
+    tenglish ? TENGLISH_RULE : "",
+    heard ? `What is said in the video:\n"""\n${heard}\n"""` : "",
+    factsBlock(factsOf([heard, ...versions.map((v) => v.text)])),
+    `Keep it under ${mergeRoom(room)} characters.\n\nAnswer in JSON only:\n{"merged": {"caption": string, "hashtags": string}}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * R1607: Combine. ONE model call turns the versions into one natural mixed caption (the creator's voice and rules in
+ * `voice`), turned down inside the race when it is not really mixed, too long, or a stack. Null when nothing usable came.
+ */
+export async function mergeVersions(input: { versions: Version[]; sources?: VersionsInput["sources"]; voice?: string; room?: number }, opts: GeminiOpts = {}): Promise<Merged | null> {
+  const vs = input.versions.filter((v) => v.text.trim()).map((v) => ({ ...v, lang: base(v.lang) }));
+  if (vs.length < 2) return null;
+  const sources = input.sources ?? {};
+  const own = [sources.transcript, sources.story, ...vs.map((v) => v.text)].filter((s): s is string => !!s && !!s.trim());
+  const valid = (a: Record<string, unknown>): Verdict => {
+    const m = readMerged(a);
+    if (!m) return "no merged caption";
+    const bad = mergedProblem(m.text, vs, input.room);
+    if (bad) return bad;
+    return guardVerdict([m.text], { sources: own, voice: input.voice, ground: true });
+  };
+  const began = Date.now();
+  const left = () => Math.min(25_000, opts.timeoutMs ?? 25_000, BUDGET_MS - (Date.now() - began));
+  const ask = (again: boolean) =>
+    gemini<Record<string, unknown>>(MERGE_SYSTEM + (input.voice ?? ""), mergePrompt(vs, sources, input.room) + (again ? "\nBoth languages must be in the one caption, mixed, not stacked." : ""), {
+      temperature: 0.7,
+      ...opts,
+      timeoutMs: left(),
+      valid,
+      ...(again ? { cacheKey: undefined } : {}),
+    });
+  let a = await ask(false);
+  if (!a && !opts.signal?.aborted && left() >= 8_000) a = await ask(true);
+  if (!a) return null;
+  return mergedOf(a, vs, input.room, await captionRules()) ?? null;
 }
 
 /** Rewrites ONE version, the others given as context so the meaning stays the same. */
@@ -350,10 +488,10 @@ export async function probeLanguage(userId: string, wav: ArrayBuffer, duration: 
     await db.featureUse.create({ data: { userId, feature: PROBE_FEATURE, period, ref: h } }).catch(() => {});
   }
   const secs = Math.max(0.1, Math.min(PROBE_MAX_S, duration));
-  const t = await transcribeWav(wav, 0, secs, { signal: opts.signal, deadline: Date.now() + 40_000 });
+  const t = await transcribeWav(wav, 0, secs, { signal: opts.signal, deadline: Date.now() + 40_000, payer: userId });
   await recordCost({ userId, category: "transcription", units: secs / 60, now }).catch(() => null);
   const heard = t.cues.map((c) => c.text).join(" ").replace(/\s+/g, " ").trim().slice(0, HEARD_MAX);
-  const out = { det: detectLanguage([{ text: heard, language: t.language, origin: "probe" }]), heard };
+  const out = { det: detectLanguage([{ text: heard, language: t.language, origin: "probe", logprob: t.logprob }]), heard };
   memo.set(key, { at: now.getTime(), out });
   if (memo.size > 500) memo.delete(memo.keys().next().value!);
   return out;

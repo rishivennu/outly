@@ -42,6 +42,8 @@ import { BatchBoard, type BoardCard, type Timing } from "@/components/schedule/B
 import { rhythmLabel, unitTimes, type PlaceTime } from "@/lib/schedule/preview-core";
 import { keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { bulkChecking, bulkIssues, type BulkRowView } from "./bulk-validation";
+// R1607 (L3): the row's spoken language, with a per-row override.
+import { RowLanguage } from "./captions/RowLanguage";
 
 /** R1558: videos read in the browser (length, size, poster) three at a time. Thirty dropped together used to start
  * thirty decoders at once, and the browser gave up on some, leaving those rows without a poster. */
@@ -880,6 +882,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
                           onRedo={() => redoGen([r.key])}
                           onWrite={() => (setAiStop(null), patch(r.key, { gen: "queued", genAsk: "all", genWords: !!r.caption.trim(), genError: undefined }))}
                         />
+                        {/* R1607 (L3) */}
+                        <RowLanguage n={i + 1} ml={r.ml} plan={planRef.current} story={r.story ?? ""} seen={r.seen} places={destOf(r)} copy={r.copy} busy={r.gen === "queued" || r.gen === "working"} keepCopy={!!r.handEdited} onChange={(ml, copy) => patch(r.key, { ml, copy })} />
                         {r.line !== undefined && (
                           <p className="text-xs text-muted-foreground">
                             Line {r.line} of your file{r.platforms ? ` · To ${r.platforms.map((p) => PLATFORM_META[p].name).join(", ")}` : ""}
