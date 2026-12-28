@@ -1,17 +1,21 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CalendarCheck2, CalendarClock, CalendarSearch, Loader2 } from "lucide-react";
+import { AlertTriangle, CalendarCheck2, CalendarClock, CalendarSearch, Clock3, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/shared/Sheet";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { api } from "@/lib/client/api";
 import { CalendarLegend, CalendarPreview } from "./CalendarPreview";
-import { clockOf, conflictDayKeys, longDay, moveToDay, rhythmLabel, slotMap, withClock, type PlanViewJson } from "@/lib/schedule/preview-core";
-import type { Policy } from "@/lib/schedule/calendar-core";
+import { clockOf, conflictDayKeys, firstChoice, gapLabel, GAP_CHOICES, hmText, longDay, moveToDay, rhythmLabel, slotMap, withClock, type PlanViewJson } from "@/lib/schedule/preview-core";
+import { DEFAULT_INTERVAL_MIN, DEFAULT_RANGE, type Policy, type TimesAlternative } from "@/lib/schedule/calendar-core";
+import { dayKey } from "@/lib/client/tz";
 import { cn } from "@/lib/utils";
 
 export type ConflictChoice = { policy: Policy; times: Record<string, string>; confirmedDays: string[]; holdId: string | null };
-export type PreviewAsk = { policy: Policy; at?: Record<string, string>; hold?: boolean; holdId?: string | null };
+export type TimeRangeText = { from: string; to: string };
+/** R1601: rules tried in the dialog (not sent = the saved ones). */
+export type RulesTry = { intervalMin?: number | null; range?: TimeRangeText | null; maxPerDay?: number | null };
+export type PreviewAsk = { policy: Policy; at?: Record<string, string>; hold?: boolean; holdId?: string | null } & RulesTry;
 
 type Props = {
   open: boolean;
@@ -37,14 +41,24 @@ const OPTION = "flex w-full items-start gap-3 rounded-2xl p-3 text-left transiti
 const FIELD = "h-11 rounded-xl bg-secondary px-2 text-sm tabular-nums hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
 
 /**
- * R1589: one dialog for every conflict a batch meets. Nothing on the calendar moves here. Three ways on:
- *  - Find available dates (recommended): the new items go to days with room, in order, at the chosen rhythm.
- *  - Keep selected dates: book them as they are, after confirming the days that go over the limit.
+ * R1589: one dialog for every conflict a batch meets. Nothing on the calendar moves here. R1601: four ways on, and
+ * none is taken for the creator:
+ *  - Keep dates, adjust times: the same days, at free times under the time rules (gap, hours, posts a day). Picked
+ *    first when every new item fits; when some don't, the reason and the ways out (a shorter gap, wider hours...).
+ *  - Find available dates: the new items go to days with room, in order, at the chosen rhythm.
+ *  - Keep original schedule: book them as they are, after confirming the days that go over the limit.
  *  - Customize schedule: pick each item's day on the calendar (or its date and time), checked as you go.
- * The free days found are held for 30 minutes so another tab or the Agent doesn't take them meanwhile.
+ * The times or days offered are held for 30 minutes so another tab or the Agent doesn't take them meanwhile.
  */
 export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, current, changed, preview, onConfirm, busy }: Props) {
-  const [choice, setChoice] = useState<Policy>("find");
+  const [choice, setChoice] = useState<Policy>("times");
+  const [adjusted, setAdjusted] = useState<PlanViewJson | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [rules, setRules] = useState<RulesTry>({});
+  const [savingRules, setSavingRules] = useState(false);
+  const [rulesNote, setRulesNote] = useState<string | null>(null);
+  const touched = useRef(false);
   const [found, setFound] = useState<PlanViewJson | null>(null);
   const [finding, setFinding] = useState(false);
   const [findError, setFindError] = useState<string | null>(null);
@@ -60,11 +74,16 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
   const nameOf = useMemo(() => new Map(items.map((i) => [i.id, i.title])), [items]);
   const titleOf = (id: string) => nameOf.get(id) ?? id;
 
-  // Each opening starts from the times as they are, and looks for free days (held while the dialog is open).
+  // Each opening starts from the times as they are, and looks both ways: free times on the same days (held while the
+  // dialog is open, and picked first when everything fits) and free days.
   useEffect(() => {
     if (!open) return;
     kept.current = false;
-    setChoice("find");
+    touched.current = false;
+    setChoice("times");
+    setRules({});
+    setRulesNote(null);
+    setAdjusted(null);
     setAckKeep(false);
     setAckMine(false);
     setMine(times);
@@ -73,10 +92,9 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
     setFindError(null);
     let alive = true;
     setFinding(true);
-    preview({ policy: "find", hold: true, holdId: hold.current })
+    preview({ policy: "find" })
       .then((p) => {
         if (!alive) return;
-        hold.current = p.holdId ?? null;
         setFound(p);
       })
       .catch(() => {
@@ -90,6 +108,51 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const rulesKey = JSON.stringify(rules);
+  // Keep dates, adjust times: asked again (and held) whenever a rule is tried.
+  useEffect(() => {
+    if (!open || choice !== "times") return;
+    let alive = true;
+    setAdjusting(true);
+    setAdjustError(null);
+    const t = setTimeout(() => {
+      preview({ policy: "times", at: times, hold: true, holdId: hold.current, ...rules })
+        .then((p) => {
+          if (!alive) return;
+          hold.current = p.holdId ?? hold.current;
+          setAdjusted(p);
+          if (!touched.current && firstChoice(p) === "find") setChoice("find");
+        })
+        .catch(() => alive && setAdjustError("Couldn't look for free times just now. Try again, or pick another way."))
+        .finally(() => alive && setAdjusting(false));
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, choice, rulesKey]);
+
+  // Find available dates: held when it is the choice (the hold moves from the times to these days).
+  useEffect(() => {
+    if (!open || choice !== "find") return;
+    let alive = true;
+    setFinding(true);
+    preview({ policy: "find", hold: true, holdId: hold.current })
+      .then((p) => {
+        if (!alive) return;
+        hold.current = p.holdId ?? hold.current;
+        setFound(p);
+        setFindError(null);
+      })
+      .catch(() => alive && !found && setFindError("Couldn't look for free days just now. Try again, or pick dates yourself."))
+      .finally(() => alive && setFinding(false));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, choice]);
 
   // Customize: every change is checked against the calendar (a short pause first, so typing a time is one check).
   useEffect(() => {
@@ -122,9 +185,54 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
   const rhythm = rhythmLabel(found?.frequency ?? current?.frequency ?? null, noun);
   const foundAt = slotMap(found);
   const noRoom = !!found && found.noSlot.length > 0;
+  const adjustedAt = slotMap(adjusted);
+  const unfit = adjusted?.times?.unfit ?? [];
+  const fits = !!adjusted && !adjusting && !unfit.length && !adjusted.noSlot.length;
+  const tried = Object.keys(rules).length > 0;
+  const recommended: Policy | null = adjusted ? firstChoice(adjusted) : null;
+  const saved = adjusted?.prefs;
+  const gapNow = rules.intervalMin !== undefined ? rules.intervalMin : (saved?.intervalMin ?? null);
+  const rangeNow: TimeRangeText = rules.range ?? (saved?.range ? { from: hmText(saved.range.from), to: hmText(saved.range.to) } : { from: hmText(DEFAULT_RANGE.from), to: hmText(DEFAULT_RANGE.to) });
+  const maxNow = rules.maxPerDay !== undefined ? rules.maxPerDay : null;
+  const pick = (p: Policy) => {
+    touched.current = true;
+    setChoice(p);
+  };
+  const tryRules = (r: RulesTry) => {
+    touched.current = true;
+    setRulesNote(null);
+    setRules((cur) => Object.fromEntries(Object.entries({ ...cur, ...r }).filter(([, v]) => v !== undefined)) as RulesTry);
+  };
+  const takeAlternative = (a: TimesAlternative) => {
+    if (a.kind === "find") pick("find");
+    else if (a.kind === "keep") pick("keep");
+    else if (a.kind === "interval") tryRules({ intervalMin: a.minutes });
+    else if (a.kind === "range") tryRules({ range: { from: a.from, to: a.to } });
+    else tryRules({ maxPerDay: a.perDay });
+  };
+  // The gap and the hours become the creator's own rules (Settings > Scheduling); posts a day stays this batch's.
+  const saveRules = async () => {
+    setSavingRules(true);
+    try {
+      await api("/api/schedule/prefs", { method: "PATCH", json: { intervalMin: gapNow, range: rangeNow } });
+      setRules((r) => (r.maxPerDay !== undefined ? { maxPerDay: r.maxPerDay } : {}));
+      setRulesNote("Saved as your scheduling rules.");
+    } catch (e) {
+      setRulesNote(e instanceof Error ? e.message : "Couldn't save the rules.");
+    } finally {
+      setSavingRules(false);
+    }
+  };
 
   const confirm = () => {
-    if (choice === "find" && found) {
+    if (choice === "times" && adjusted) {
+      kept.current = true;
+      const at = Object.fromEntries(items.map((i) => [i.id, adjustedAt.get(i.id) ?? times[i.id]!]));
+      // Rules tried here but not saved: the server checks by the saved ones, so these times go as chosen, their days
+      // confirmed (the creator saw every one of them above).
+      if (tried) onConfirm({ policy: "custom", times: at, confirmedDays: [...new Set(Object.values(at).map((t) => dayKey(new Date(t), tz)))], holdId: hold.current });
+      else onConfirm({ policy: "times", times: at, confirmedDays: [], holdId: hold.current });
+    } else if (choice === "find" && found) {
       kept.current = true;
       onConfirm({ policy: "find", times: Object.fromEntries(items.map((i) => [i.id, foundAt.get(i.id) ?? times[i.id]!])), confirmedDays: [], holdId: hold.current });
     } else if (choice === "keep") {
@@ -133,8 +241,9 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
       onConfirm({ policy: "custom", times: mine, confirmedDays: conflictDayKeys(mineView?.conflicts), holdId: null });
     }
   };
-  const ready = choice === "find" ? !!found && !finding && !noRoom : choice === "keep" ? ackKeep : !checking && (!mineConflicts.length || ackMine);
-  const label = busy ? "Booking…" : choice === "find" ? "Use these dates" : choice === "keep" ? "Keep my dates" : "Save this schedule";
+  const ready = choice === "times" ? fits : choice === "find" ? !!found && !finding && !noRoom : choice === "keep" ? ackKeep : !checking && (!mineConflicts.length || ackMine);
+  const label = busy ? "Booking…" : choice === "times" ? "Use these times" : choice === "find" ? "Use these dates" : choice === "keep" ? "Keep my schedule" : "Save this schedule";
+  const badge = <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-semibold text-background">Recommended</span>;
 
   const pickDay = (day: string) => {
     if (!active || !mine[active]) return;
@@ -164,12 +273,33 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
       <fieldset className="space-y-2">
         <legend className="sr-only">How to schedule this batch</legend>
 
+        <label className={cn(OPTION, choice === "times" ? "bg-[hsl(var(--lime)/0.12)] ring-1 ring-inset ring-[hsl(var(--lime)/0.6)]" : "hover:bg-secondary/60")}>
+          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "times"} onChange={() => pick("times")} />
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              <Clock3 className="h-4 w-4" aria-hidden /> Keep dates, adjust times
+              {recommended === "times" && badge}
+            </span>
+            <span className="mt-1 block text-sm text-muted-foreground">
+              {adjusting && !adjusted
+                ? "Finding free times on your dates…"
+                : adjustError
+                  ? adjustError
+                  : adjusted
+                    ? unfit.length
+                      ? (adjusted.times?.message ?? `${unfit.length} of ${items.length} don't fit on their day.`)
+                      : `Same days, at free times at least ${gapLabel(gapNow ?? DEFAULT_INTERVAL_MIN)} apart.`
+                    : ""}
+            </span>
+          </span>
+        </label>
+
         <label className={cn(OPTION, choice === "find" ? "bg-[hsl(var(--lime)/0.12)] ring-1 ring-inset ring-[hsl(var(--lime)/0.6)]" : "hover:bg-secondary/60")}>
-          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "find"} onChange={() => setChoice("find")} />
+          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "find"} onChange={() => pick("find")} />
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
               <CalendarSearch className="h-4 w-4" aria-hidden /> Find available dates
-              <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-semibold text-background">Recommended</span>
+              {recommended === "find" && badge}
             </span>
             <span className="mt-1 block text-sm text-muted-foreground">
               {finding
@@ -186,17 +316,17 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
         </label>
 
         <label className={cn(OPTION, choice === "keep" ? "bg-secondary ring-1 ring-inset ring-foreground/30" : "hover:bg-secondary/60")}>
-          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "keep"} onChange={() => setChoice("keep")} />
+          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "keep"} onChange={() => pick("keep")} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2 text-sm font-semibold">
-              <CalendarCheck2 className="h-4 w-4" aria-hidden /> Keep selected dates
+              <CalendarCheck2 className="h-4 w-4" aria-hidden /> Keep original schedule
             </span>
             <span className="mt-1 block text-sm text-muted-foreground">Book them as they are, with more than one on {plural(conflictDays.length, "day")}.</span>
           </span>
         </label>
 
         <label className={cn(OPTION, choice === "custom" ? "bg-secondary ring-1 ring-inset ring-foreground/30" : "hover:bg-secondary/60")}>
-          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "custom"} onChange={() => setChoice("custom")} />
+          <input type="radio" name="conflict-choice" className="mt-1 h-4 w-4 accent-[hsl(var(--lime))]" checked={choice === "custom"} onChange={() => pick("custom")} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2 text-sm font-semibold">
               <CalendarClock className="h-4 w-4" aria-hidden /> Customize schedule
@@ -207,6 +337,89 @@ export function ScheduleConflictDialog({ open, onClose, tz, noun, items, times, 
       </fieldset>
 
       <div className="mt-5" aria-live="polite">
+        {choice === "times" && (
+          <div className="space-y-4">
+            {adjusted && !adjusting && (
+              <>
+                <ol className="space-y-1" aria-label="New times">
+                  {items.map((it) => {
+                    const at = adjustedAt.get(it.id);
+                    const out = unfit.includes(it.id) || !at;
+                    return (
+                      <li key={it.id} className="flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm hairline">
+                        {out && <AlertTriangle className="h-4 w-4 shrink-0 text-[hsl(0_72%_38%)] dark:text-destructive" aria-label="Doesn't fit" />}
+                        <span className="min-w-0 flex-1 truncate font-medium">{it.title}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{out ? "No free time that day" : when(at)}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+                {unfit.length > 0 && !!adjusted.times?.alternatives.length && (
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Ways to fit them">
+                    {adjusted.times.alternatives.map((a) => (
+                      <Button key={`${a.kind}-${a.label}`} variant="outline" className="min-h-11" onClick={() => takeAlternative(a)}>
+                        {a.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <CalendarPreview grid={adjusted.grid} entries={adjusted.entries} tz={tz} titleOf={titleOf} atOf={(id) => adjustedAt.get(id) ?? null} label="Calendar with the new times" />
+              </>
+            )}
+            {adjusting && (
+              <p className="flex items-center gap-2 text-sm" role="status">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Checking…
+              </p>
+            )}
+            <fieldset className="grid grid-cols-2 gap-3 rounded-2xl p-3 hairline sm:grid-cols-4">
+              <legend className="px-1 text-sm font-semibold">Time rules</legend>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Gap between posts
+                <select className={FIELD} value={String(gapNow ?? DEFAULT_INTERVAL_MIN)} onChange={(e) => tryRules({ intervalMin: Number(e.target.value) })}>
+                  {[...new Set([...GAP_CHOICES, gapNow ?? DEFAULT_INTERVAL_MIN])].sort((a, b) => a - b).map((m) => (
+                    <option key={m} value={m}>
+                      {gapLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                From
+                <input type="time" step={900} className={FIELD} value={rangeNow.from} onChange={(e) => e.target.value && tryRules({ range: { ...rangeNow, from: e.target.value } })} />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Until
+                <input type="time" step={900} className={FIELD} value={rangeNow.to} onChange={(e) => e.target.value && tryRules({ range: { ...rangeNow, to: e.target.value } })} />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                Posts a day
+                <select className={FIELD} value={maxNow === null ? "" : String(maxNow)} onChange={(e) => tryRules({ maxPerDay: e.target.value ? Number(e.target.value) : undefined })}>
+                  <option value="">Your limit</option>
+                  {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {(rules.intervalMin !== undefined || rules.range !== undefined || rulesNote) && (
+                <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-4">
+                  {(rules.intervalMin !== undefined || rules.range !== undefined) && (
+                    <Button variant="outline" className="min-h-11" onClick={saveRules} disabled={savingRules}>
+                      {savingRules && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Save gap and hours as my rules
+                    </Button>
+                  )}
+                  {rulesNote && (
+                    <p className="text-sm" role="status">
+                      {rulesNote}
+                    </p>
+                  )}
+                </div>
+              )}
+            </fieldset>
+          </div>
+        )}
+
         {choice === "find" && found && !finding && (
           <div className="space-y-3">
             <p className="text-sm font-semibold">Where they would go</p>

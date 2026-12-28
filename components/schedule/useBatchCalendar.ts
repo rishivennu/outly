@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
-import { batchConflictOf, freqBody, freqParams, hmText, placementBody, type PlanViewJson } from "@/lib/schedule/preview-core";
-import type { Frequency, HM, Policy } from "@/lib/schedule/calendar-core";
+import { batchConflictOf, batchUnits, freqBody, freqParams, hmText, placementBody, type PlaceTime, type PlanViewJson } from "@/lib/schedule/preview-core";
+import type { Frequency, HM, Policy, SchedulePrefs } from "@/lib/schedule/calendar-core";
 import type { PreviewAsk } from "./ScheduleConflictDialog";
 
 /** GET /api/posts/bulk: the suggested times and, R1589, the calendar they were found on. */
@@ -15,12 +15,20 @@ export interface BulkPlan {
   planName: string;
   period?: "week" | "month";
   calendar?: PlanViewJson;
-  prefs?: { limit: Frequency | null; scope: "workspace" | "account"; time: HM | null };
+  /** R1601: the batch at its own rhythm from its first day, before any busy day is looked at; null past a year. */
+  wanted?: (string | null)[];
+  /** R1601: `wanted` checked on the calendar as it is (its conflicts open the dialog). */
+  asked?: PlanViewJson;
+  prefs?: Omit<SchedulePrefs, "time"> & { time: HM | null };
 }
+
+/** R1601: the times a batch starts on: its own rhythm (`wanted`), found free days only where that runs out. */
+export const suggestedTimes = (p: BulkPlan): string[] => (p.wanted ? p.wanted.map((w, i) => w ?? p.slots[i] ?? "").filter(Boolean) : p.slots);
 /** How a batch is placed when booked (the conflict dialog's choice). */
 export type Placement = { policy: Policy; confirmedDays: string[]; holdId: string | null; times?: Record<string, string> };
+/** `parts`: R1601, a time per place when the post goes out at its own time on each. */
 export type Clash = { current: PlanViewJson | null; changed: { message: string; plan: PlanViewJson | null } | null };
-export type BatchItem = { title: string; at: string | null; pinned: boolean };
+export type BatchItem = { title: string; at: string | null; pinned: boolean; parts?: readonly PlaceTime[] | null };
 
 /** The item id the calendar knows a batch row by: its place in the batch, from 1 (Part 01 is "1"). */
 export const itemId = (i: number) => String(i + 1);
@@ -31,7 +39,7 @@ export const itemId = (i: number) => String(i + 1);
  * are; booking sends how it was placed so the server checks it again inside its lock, and a refusal there (the
  * calendar changed) opens the one conflict dialog with fresh free days. Nothing on the calendar already moves.
  */
-export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: readonly string[] | null; items: readonly BatchItem[]; format?: "video" | "photo" | "text"; onReplan?: () => void; enabled?: boolean }) {
+export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: readonly string[] | null; items: readonly BatchItem[]; format?: "video" | "photo" | "text"; onReplan?: () => void; enabled?: boolean; timing?: "same" | "separate"; nameOf?: (platform: string) => string }) {
   const count = o.items.length;
   const enabled = o.enabled ?? true;
   const [freq, setFreqRaw] = useState<Frequency | null | undefined>(undefined);
@@ -72,7 +80,10 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
   }, [enabled, count, platformKey, acctKey, freqKey, clock, start]);
 
   const pinned = o.items.filter((i) => i.pinned).length;
-  const timesKey = o.items.map((i) => i.at ?? "").join("|");
+  const timing = o.timing ?? "same";
+  const unitsOf = (items: readonly BatchItem[]) => batchUnits(timing === "separate" ? items : items.map((i) => ({ ...i, parts: null })), latest.current.nameOf);
+  const units = unitsOf(o.items);
+  const timesKey = units.map((u) => `${u.id}=${u.at ?? ""}`).join("|");
   const batchFreq: Frequency | null = freq !== undefined ? freq : (plan?.calendar?.frequency ?? plan?.prefs?.limit ?? null);
 
   /** POST /api/schedule/preview for the batch as it stands now (or with the times given). */
@@ -83,13 +94,16 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
       json: {
         platforms: cur.platforms,
         ...(cur.accountIds?.length ? { accountIds: cur.accountIds } : {}),
-        items: cur.items.map((r, i) => ({ id: itemId(i), title: r.title.trim().slice(0, 200) || null, at: ask.policy === "find" ? null : (ask.at?.[itemId(i)] ?? r.at) })),
+        items: unitsOf(cur.items).map((u) => ({ id: u.id, title: u.title.trim().slice(0, 200) || null, at: ask.policy === "find" ? null : (ask.at?.[u.id] ?? u.at), ...(u.platforms ? { platforms: u.platforms } : {}) })),
         policy: ask.policy,
         frequency: freqBody(batchFreq),
         ...(clock ? { time: clock } : {}),
         ...(start ? { start } : {}),
         ...(ask.hold ? { hold: true } : {}),
         ...(ask.holdId ? { holdId: ask.holdId } : {}),
+        ...(ask.intervalMin !== undefined ? { intervalMin: ask.intervalMin } : {}),
+        ...(ask.range !== undefined ? { range: ask.range } : {}),
+        ...(ask.maxPerDay !== undefined ? { maxPerDay: ask.maxPerDay } : {}),
       },
     });
   };
@@ -112,7 +126,7 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, timesKey, pinned, count, platformKey, acctKey, freqKey]);
 
-  const view = pinned ? handView : (plan?.calendar ?? null);
+  const view = pinned ? handView : (plan?.asked ?? plan?.calendar ?? null);
   const replan = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     latest.current.onReplan?.();
@@ -129,11 +143,12 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
     view,
     checking: handChecking || (enabled && !plan && count > 0),
     pinned,
+    units,
     previewAsk,
     clash,
     closeClash: () => setClash(null),
     /** The `schedule` field of the booking request. */
-    placement: (placed?: Placement) => placementBody({ policy: placed?.policy ?? (pinned ? "custom" : "find"), freq: batchFreq, confirmedDays: placed?.confirmedDays, holdId: placed?.holdId }),
+    placement: (placed?: Placement) => placementBody({ policy: placed?.policy ?? (pinned ? "custom" : "keep"), freq: batchFreq, confirmedDays: placed?.confirmedDays, holdId: placed?.holdId, timing }),
     /** True (and the dialog opens) when the batch meets the calendar and nobody has chosen what to do yet. */
     needsChoice: (placed?: Placement) => {
       if (placed || !view?.conflicts.days.length) return false;

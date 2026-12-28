@@ -46,6 +46,8 @@ import { autosaveLine, choicesOn, destinationKey, destinationName, destinationPl
 import { CaptionBurner } from "./CaptionBurner";
 import { CaptionRunProvider, useCaptionBurning, useCaptionRunLine, useCaptionTranscribing, useCaptionWorkspace } from "./captions/CaptionRun";
 import { PendingBurnNotice } from "./captions/PendingBurnNotice";
+import { LanguageBar, PlanControl, PublishPick, useMultilingual, versionAlt, VersionTabs } from "./captions/Multilingual";
+import { captionOrEmpty, emptyMulti, type MultiMeta } from "@/lib/captions/multilingual-core";
 import { DraftForecast } from "./DraftForecast";
 import { readFrames, readVideo } from "./frame";
 import { primeGroove } from "./Groove";
@@ -495,6 +497,26 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
   /** R1209: the main caption from Your Story. Everywhere opens on it, and every platform's caption is written from it. */
   const caption = story.trim();
 
+  /* ================= R1600: the caption in more than one language ================= */
+  const setMl = useCallback((f: (m: MultiMeta) => MultiMeta) => {
+    const next = f(metaRef.current.ml ?? emptyMulti());
+    metaRef.current = { ...metaRef.current, ml: next };
+    setStoryMeta((m) => ({ ...m, ml: next }));
+  }, []);
+  const ml = useMultilingual({
+    ml: storyMeta.ml,
+    setMl,
+    story,
+    seen: storyMeta.seen || (watch.kind === "ready" ? (watch.seen ?? "") : ""),
+    transcript: () => captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") ?? "",
+    postId: () => postIdRef.current,
+    mediaId: media?.id ?? null,
+    online: online !== false,
+    toast,
+  });
+  const mlRef = useRef(ml);
+  mlRef.current = ml;
+
   /* ================= Pip watches the video (1160) ================= */
   const watchVideo = useCallback(async (url: string) => {
     const manual = manualWatch.current;
@@ -523,7 +545,8 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         ...(redo ? { redo } : {}),
         ...(postIdRef.current ? { postId: postIdRef.current } : {}),
       };
-      const ask = () => api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption", { method: "POST", json: body, signal: ctrl.signal });
+      const ticketRef = postIdRef.current ?? "";
+      const ask = () => api<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption", { method: "POST", json: body, signal: ctrl.signal });
       // R1540: a busy assistant gets one more try on its own after a short wait (the server gives the allowance back when it fails).
       const BUSY = new Error("busy");
       const r = await ask()
@@ -536,11 +559,13 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         });
       if (ctrl.signal.aborted) return;
       // A plan or quota stop stays quiet (the plan says so elsewhere); a busy AI is said out loud, with a retry (1174).
-      const story = r.story?.trim();
+      // R1600: a caption that is only the file's name is no caption: the box stays empty, "Caption needed".
+      const story = captionOrEmpty(r.story, fileRef.current?.name).trim();
       if (r.skipped === "busy" || (!r.skipped && !story)) return setWatch({ kind: "failed" });
       if (r.skipped || !story) return setWatch(NO_WATCH);
       setWatch({ kind: "ready", story, ...(r.seen?.trim() ? { seen: r.seen.trim() } : {}) });
       watched.current(story, r.seen);
+      mlRef.current.afterWatch(r.ticket, ticketRef);
     } catch (e) {
       // the creator can always tell the story themselves
       if (!ctrl.signal.aborted) setWatch({ kind: "failed", ...(e instanceof ApiError && e.status !== 503 ? { why: e.message } : {}) });
@@ -584,6 +609,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
         const look = o?.watch ?? (!same && submittedRef.current === null && !metaRef.current.original);
         if (look) void watchVideo(url);
         else if (!same) stopWatching();
+        // R1600: the spoken language is heard in the background, beside the watch and the upload, never before them.
+        if (look) mlRef.current.reset();
+        if (look || (!same && !metaRef.current.ml?.det)) void mlRef.current.hear(file);
       }
 
       if (!resume) readVideo(url)
@@ -1145,12 +1173,25 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     const ctrl = new AbortController();
     adaptAbort.current = ctrl;
     const left = new Set(platforms);
-    const fromKey = captionKey(text);
+    // R1600: each place is written from the version it publishes (Telugu, English, or both combined).
+    const mlNow = mlRef.current;
+    const fromKey = Object.fromEntries(platforms.map((pl) => [pl, captionKey(mlNow.keyText(pl))])) as Record<Platform, string>;
+    const groups: { text: string; language?: "en"; platforms: Platform[] }[] = [];
+    for (const pl of platforms) {
+      const src = mlNow.sourceOf(pl);
+      const t = src.combined ? text : src.text.trim() || text;
+      const language = src.combined ? undefined : src.language;
+      const g = groups.find((x) => x.text === t && x.language === language);
+      if (g) g.platforms.push(pl);
+      else groups.push({ text: t, language, platforms: [pl] });
+    }
+    groups.sort((a, b) => Number(b.text === text && !b.language) - Number(a.text === text && !a.language));
     setAdapting(true);
     setAdaptWriting(platforms);
     if (!o.direct) setAdaptTone(o.tone ?? null);
-    const take = (c: PlatformCopy | undefined) => {
-      if (!c || !left.has(c.platform)) return;
+    const take = (raw: PlatformCopy | undefined) => {
+      if (!raw || !left.has(raw.platform)) return;
+      const c = mlNow.dress(raw);
       left.delete(c.platform);
       setAdaptWriting((w) => w.filter((x) => x !== c.platform));
       // R1198: written straight in only where the words are still Pip's or there are none; an edit gets a suggestion.
@@ -1159,30 +1200,36 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       setAdapted((a) => ({ ...a, [c.platform]: c }));
       adaptedRef.current = { ...adaptedRef.current, [c.platform]: c };
       // R1209 A2: this place now holds words written from this caption, so a Stop part way never has it written again.
-      metaRef.current = { ...metaRef.current, from: { ...metaRef.current.from, [c.platform]: fromKey } };
-      setStoryMeta((m) => ({ ...m, from: { ...m.from, [c.platform]: fromKey } }));
+      metaRef.current = { ...metaRef.current, from: { ...metaRef.current.from, [c.platform]: fromKey[c.platform] } };
+      setStoryMeta((m) => ({ ...m, from: { ...m.from, [c.platform]: fromKey[c.platform] } }));
       if (fill) fillAdapted(c);
       else applyCopy([c]);
     };
     const transcript = longForm ? timedTranscript(captionsRef.current?.cues) : "";
     try {
-      const r = await streamApi<{ core?: string; items?: PlatformCopy[]; clarify?: string }>(
-        "/api/ai/adapt",
-        { text, platforms, longForm, duration: meta.duration, seen: metaRef.current.seen || (watch.kind === "ready" ? watch.seen : undefined) || undefined, transcript: transcript || undefined, tone: o.tone, fresh: o.fresh, noClarify: true },
-        (ev) => {
-          if (ctrl.signal.aborted) return;
-          // The message in one line stands in as the draft's hook, so Everywhere and Launch open as they always did.
-          if (ev.t === "core" && typeof ev.core === "string" && ev.core.trim()) setHook(ev.core.trim());
-          else if (ev.t === "item") take(ev.item as PlatformCopy | undefined);
-        },
-        { signal: ctrl.signal, timeoutMs: 45_000 },
-      );
-      if (ctrl.signal.aborted) return;
-      // R1209: Your Story has no question card any more, so the writer is asked to write; a question is only a note.
-      if (r.clarify) return toast(r.clarify, "info");
+      const r: { core?: string; items: PlatformCopy[] } = { items: [] };
+      for (const [gi, g] of groups.entries()) {
+        const part = await streamApi<{ core?: string; items?: PlatformCopy[]; clarify?: string }>(
+          "/api/ai/adapt",
+          { text: g.text, platforms: g.platforms, longForm, duration: meta.duration, seen: metaRef.current.seen || (watch.kind === "ready" ? watch.seen : undefined) || undefined, transcript: transcript || undefined, tone: o.tone, fresh: o.fresh, noClarify: true, ...(g.language ? { language: g.language } : {}) },
+          (ev) => {
+            if (ctrl.signal.aborted) return;
+            // The message in one line stands in as the draft's hook, so Everywhere and Launch open as they always did.
+            if (ev.t === "core" && gi === 0 && typeof ev.core === "string" && ev.core.trim()) setHook(ev.core.trim());
+            else if (ev.t === "item") take(ev.item as PlatformCopy | undefined);
+          },
+          { signal: ctrl.signal, timeoutMs: 45_000 },
+        );
+        if (ctrl.signal.aborted) return;
+        // R1209: Your Story has no question card any more, so the writer is asked to write; a question is only a note.
+        if (part.clarify) return toast(part.clarify, "info");
+        r.items.push(...(part.items ?? []));
+        if (gi === 0 && part.core) r.core = part.core;
+      }
       (r.items ?? []).forEach(take);
       // R1510: a place that streamed in without hashtags takes the ones the final answer filled in, while it is still Pip's.
       for (const c of r.items ?? []) {
+        if (mlNow.sourceOf(c.platform).combined) continue;
         const was = adaptedRef.current[c.platform];
         if (!was || (was.hashtags ?? "").trim() || !(c.hashtags ?? "").trim()) continue;
         const keep = untouched(c.platform);
@@ -1375,6 +1422,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
      failure waits for Regenerate instead of looping. */
   const adaptTried = useRef("");
   const placesKey = adaptPlaces.join(",");
+  const mlKeys = adaptPlaces.map((pl) => captionKey(ml.keyText(pl))).join(",");
   useEffect(() => {
     if (step !== "everywhere" || phase !== "edit") {
       adaptTried.current = "";
@@ -1386,15 +1434,15 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     // R1209 A2: each place remembers the caption it was written from. After a Stop part way, or a reload, only the
     // places still on an older caption are written again; the others keep their words and their approvals.
     const from = metaRef.current.from;
-    const todo = staleFor(from, adaptPlaces, caption, (pl) => changed || (!hasCopy(draftsRef.current[pl]) && !adaptedRef.current[pl]));
+    const todo = staleFor(from, adaptPlaces, ml.keyText, (pl) => changed || (!hasCopy(draftsRef.current[pl]) && !adaptedRef.current[pl]));
     if (!todo.length) return;
-    const key = `${caption}|${todo.join(",")}`;
+    const key = `${mlKeys}|${todo.join(",")}`;
     if (adaptTried.current === key) return;
     adaptTried.current = key;
     const again = todo.some((pl) => !!from[pl] || hasCopy(draftsRef.current[pl]) || !!adaptedRef.current[pl]);
     void adapt(todo, { direct: !again && someAdapted, update: again && todo.length < adaptPlaces.length, tone: adaptTone ?? undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, phase, caption, online, adapting, placesKey, asking, captionAsk]);
+  }, [step, phase, caption, online, adapting, placesKey, asking, captionAsk, mlKeys]);
 
   /** R1209: typing marks a caption Edited, or takes its approval back; Pip's own writes and Approve say so themselves. */
   const onDraft = (p: Platform, patch: Partial<Draft>) => {
@@ -2298,6 +2346,16 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   onApply={() => takeSuggestion(true)}
                   onEditSuggestion={() => takeSuggestion(false)}
                   onSkip={() => setCaptionProposal(null)}
+                  top={
+                    hasMedia ? (
+                      <>
+                        <LanguageBar m={ml} />
+                        <PlanControl m={ml} />
+                      </>
+                    ) : undefined
+                  }
+                  tabs={<VersionTabs m={ml} />}
+                  alt={versionAlt(ml)}
                 />
                 {/* R1533: the subtitles come after Your caption (they came first from R1206): the spoken words on the video,
                     kept a separate thing from each platform's social caption. The editor is one component that returns its
@@ -2377,6 +2435,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
                   onEditSource={() => goTo("story", () => toast("Your caption is the one place it's written. Change it here, then ask Pip again.", "info"))}
                   open={deckOpen}
                   top={deckTop}
+                  publishPick={(pl) => <PublishPick m={ml} platform={pl} />}
                 />
               </motion.section>
             )}

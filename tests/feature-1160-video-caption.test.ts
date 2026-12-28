@@ -170,7 +170,8 @@ describe("1160 route", () => {
     stub();
     const r = await ask({ frames: [frame("a"), frame("b")], transcript: "Three days, two thousand rupees.", duration: 58.2, auto: true });
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ story: "Three days in Hampi on a ₹2,000 budget, and where the money really went." });
+    // R1600: plus the ticket that makes the other-language follow-up part of this charge.
+    expect(await r.json()).toEqual({ story: "Three days in Hampi on a ₹2,000 budget, and where the money really went.", ticket: expect.any(String) });
     const parts = sent[0].body.contents[0].parts;
     expect(parts).toHaveLength(3);
     expect(parts[0].inline_data.mime_type).toBe("image/jpeg");
@@ -209,7 +210,7 @@ describe("1160 workspace", () => {
     expect(w).toContain("const look = o?.watch ?? (!same && submittedRef.current === null && !metaRef.current.original);");
     expect(w).toContain("if (look) void watchVideo(url);");
     expect(w).toContain("const { frames, duration } = await readFrames(url, 4, ctrl.signal);");
-    expect(w).toContain('api<{ story?: string; seen?: string; skipped?: string }>("/api/ai/video-caption"');
+    expect(w).toContain('api<{ story?: string; seen?: string; skipped?: string; ticket?: string }>("/api/ai/video-caption"');
     // R1545: the body is built once so a Regenerate reason and the post id ride along.
     expect(w).toMatch(/transcript: heard,\s+auto: !manual,/);
     expect(w).toContain("...(redo ? { redo } : {}),");

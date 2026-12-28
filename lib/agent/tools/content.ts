@@ -92,7 +92,16 @@ async function photoBytes(key: string, signal?: AbortSignal): Promise<Buffer | "
 }
 
 async function storeAnalysis(ctx: ToolCtx, mediaId: string, a: Analysis) {
-  await db.media.updateMany({ where: { id: mediaId, userId: ctx.ownerId }, data: { analysis: JSON.stringify(a) } });
+  // R1600: merged, so what else is kept on the file (its spoken language) survives a new watch.
+  const m = await db.media.findFirst({ where: { id: mediaId, userId: ctx.ownerId }, select: { analysis: true } });
+  let was: Record<string, unknown> = {};
+  try {
+    const v = m?.analysis ? JSON.parse(m.analysis) : null;
+    if (v && typeof v === "object" && !Array.isArray(v)) was = v;
+  } catch {
+    /* unreadable: replaced */
+  }
+  await db.media.updateMany({ where: { id: mediaId, userId: ctx.ownerId }, data: { analysis: JSON.stringify({ ...was, ...a }) } });
 }
 
 const analyzeVideo: AgentTool<MediaInput> = {

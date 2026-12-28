@@ -1,5 +1,6 @@
 import { PLATFORMS, type Platform } from "@/lib/domain";
 import { ADAPT_MAX } from "@/lib/ai/adapt-core";
+import { parseMulti, type MultiMeta } from "@/lib/captions/multilingual-core";
 
 /**
  * R1209 A1: Your Story asks one question, "who writes my caption, Outlly or me?". The open mode's box IS the main
@@ -26,6 +27,8 @@ export interface StoryMeta {
   seen: string;
   /** Per platform: the key of the main caption its caption was last written from (captionKey, never the words). */
   from: Partial<Record<Platform, string>>;
+  /** R1600: the caption in more than one language (versions, detected language, plan, each place's choice). Absent on older drafts. */
+  ml?: MultiMeta;
 }
 
 /** The server's cap on the saved string (lib/validation storyMeta). */
@@ -76,6 +79,7 @@ export function parseMeta(raw: unknown): StoryMeta | null {
       if (typeof v === "string" && KEY.test(v)) from[p] = v;
     }
   }
+  const ml = parseMulti(x.ml);
   return {
     mode: x.mode === "own" ? "own" : "generate",
     generated: str(x.generated),
@@ -85,6 +89,7 @@ export function parseMeta(raw: unknown): StoryMeta | null {
     accepted: str(x.accepted),
     seen: str(x.seen, SEEN_MAX),
     from,
+    ...(ml ? { ml } : {}),
   };
 }
 
@@ -97,10 +102,17 @@ export function withCaption(m: StoryMeta, caption: string): StoryMeta {
 export function serializeMeta(m: StoryMeta, caption: string): string {
   const out = withCaption(m, caption);
   let s = JSON.stringify(out);
-  // Least needed first: the rewrite history, then Outlly's untouched copy. Both boxes always fit (ADAPT_MAX each).
-  for (const drop of ["accepted", "before", "original", "seen"] as const) {
+  // Least needed first: the combined caption and version tags (both made again from the versions), the rewrite
+  // history, Outlly's untouched copy, then the other-language versions. Both boxes always fit (ADAPT_MAX each).
+  const shrink: ((o: Record<string, unknown> & { ml?: MultiMeta }) => object)[] = [
+    (o) => (o.ml ? { ...o, ml: { ...o.ml, combined: "" } } : o),
+    (o) => (o.ml ? { ...o, ml: { ...o.ml, versions: Object.fromEntries(Object.entries(o.ml.versions).map(([k, v]) => [k, { ...v, tags: "" }])) } } : o),
+    ...(["accepted", "before", "original", "seen"] as const).map((drop) => (o: object) => ({ ...o, [drop]: "" })),
+    (o) => (o.ml ? { ...o, ml: { ...o.ml, versions: {} } } : o),
+  ];
+  for (const step of shrink) {
     if (s.length <= META_MAX) break;
-    s = JSON.stringify({ ...JSON.parse(s), [drop]: "" });
+    s = JSON.stringify(step(JSON.parse(s)));
   }
   return s;
 }
@@ -131,8 +143,11 @@ export function acceptRewrite(m: StoryMeta, from: string, text: string): StoryMe
   return { ...m, before: from, accepted: text };
 }
 
-/** Each place whose caption was written from an older main caption (a Stop part way included) is written again; the rest keep their words and approvals. */
-export function staleFor(from: Partial<Record<Platform, string>>, places: readonly Platform[], caption: string, fallback: (p: Platform) => boolean): Platform[] {
-  const key = captionKey(caption);
-  return places.filter((p) => (from[p] ? from[p] !== key : fallback(p)));
+/**
+ * Each place whose caption was written from an older main caption (a Stop part way included) is written again; the rest
+ * keep their words and approvals. `caption` is per place when places are written from different versions (R1600).
+ */
+export function staleFor(from: Partial<Record<Platform, string>>, places: readonly Platform[], caption: string | ((p: Platform) => string), fallback: (p: Platform) => boolean): Platform[] {
+  const one = typeof caption === "string" ? captionKey(caption) : null;
+  return places.filter((p) => (from[p] ? from[p] !== (one ?? captionKey((caption as (p: Platform) => string)(p))) : fallback(p)));
 }

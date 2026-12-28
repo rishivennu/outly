@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Check, Eye, Hash, Megaphone, PenLine, RotateCcw, Sparkles, Undo2, Wand2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -50,6 +50,12 @@ interface Props {
   onEditSuggestion?: () => void;
   onSkip?: () => void;
   className?: string;
+  /** R1600: the detected language and the caption plan, under the title. */
+  top?: ReactNode;
+  /** R1600: one tab per caption version, under the mode switch. */
+  tabs?: ReactNode;
+  /** R1600: another version's panel, shown instead of the main caption box while its tab is open. */
+  alt?: ReactNode;
 }
 
 /** R1198: the one writing box on Your Story (Write my own). */
@@ -160,6 +166,7 @@ export function StoryComposer(p: Props) {
         </h2>
         <Counter value={p.story.length} max={ADAPT_MAX} />
       </div>
+      {p.top}
 
       {/* R1209 A1: one question first, who writes it. Only the way picked shows; both boxes are kept. */}
       <div role="tablist" aria-label="Who writes your caption" className="gseg mt-3 grid grid-cols-2 gap-1 rounded-full bg-secondary/70 p-1 hairline">
@@ -191,7 +198,9 @@ export function StoryComposer(p: Props) {
         })}
       </div>
 
-      <div id="caption-mode-panel" role="tabpanel" aria-labelledby={`caption-mode-${p.mode}`} className="mt-3" data-caption-mode={p.mode}>
+      {p.tabs}
+      {p.alt && <div className="mt-3">{p.alt}</div>}
+      <div id="caption-mode-panel" role="tabpanel" aria-labelledby={`caption-mode-${p.mode}`} className="mt-3" data-caption-mode={p.mode} hidden={!!p.alt}>
         <p className="max-w-[60ch] text-pretty text-[13px] leading-relaxed text-muted-foreground">{lead}</p>
         <Textarea
           id="story-box"
@@ -292,6 +301,11 @@ export function StoryComposer(p: Props) {
                 </p>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
+                  {failed && (
+                    <p className="w-full text-[13px] font-semibold" data-testid="caption-needed">
+                      Caption needed
+                    </p>
+                  )}
                   <Button type="button" variant="lime" size="sm" className="min-h-11 rounded-full px-4" disabled={offline} onClick={() => p.onGenerate()}>
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                     {failed ? "Try again" : "Generate caption"}

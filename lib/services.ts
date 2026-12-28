@@ -151,6 +151,8 @@ export async function postView(p: Post & { targets: PostTarget[]; media: Media |
     /** R1558: the batch it was booked in (Create > Batch), null for a post made on its own. */
     batchId: p.batchId ?? null,
     batchName: p.batchName ?? null,
+    /** R1601: set on the parts one batch item was split into (separate times per platform): they are one post. */
+    splitGroup: p.splitGroup ?? null,
     scheduledAt: p.scheduledAt?.toISOString() ?? null,
     publishedAt: p.publishedAt?.toISOString() ?? null,
     createdAt: p.createdAt.toISOString(),

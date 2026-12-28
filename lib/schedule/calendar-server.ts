@@ -22,8 +22,16 @@ import {
   frequencyLabel,
   frequencyOf,
   hmOf,
+  intervalConflicts,
+  intervalOf,
+  mergeConflicts,
   nextFree,
+  platformTimesOf,
   prefsOf,
+  rangeOf,
+  suggestTimes,
+  timesConflicts,
+  PREFS_VERSION,
   type BatchSummary,
   type CalEntry,
   type ConflictSummary,
@@ -35,6 +43,8 @@ import {
   type Policy,
   type Proposal,
   type SchedulePrefs,
+  type TimeRules,
+  type TimesResult,
 } from "./calendar-core";
 
 /**
@@ -57,15 +67,19 @@ export async function readSchedulePrefs(ownerId: string): Promise<SchedulePrefs>
   }
 }
 
-/** Only the fields sent change; `limit: null` takes the limit off. */
-export async function saveSchedulePrefs(ownerId: string, patch: { limit?: unknown; scope?: unknown; time?: unknown }): Promise<SchedulePrefs> {
+/** Only the fields sent change; `limit: null` takes the limit off (R1601: the same for intervalMin, range, platformTimes). */
+export async function saveSchedulePrefs(ownerId: string, patch: { limit?: unknown; scope?: unknown; time?: unknown; intervalMin?: unknown; range?: unknown; platformTimes?: unknown }): Promise<SchedulePrefs> {
   const cur = await readSchedulePrefs(ownerId);
   const next: SchedulePrefs = {
     limit: "limit" in patch ? frequencyOf(patch.limit) : cur.limit,
-    scope: "scope" in patch ? (patch.scope === "account" ? "account" : "workspace") : cur.scope,
+    scope: "scope" in patch ? (patch.scope === "workspace" ? "workspace" : "account") : cur.scope,
     time: "time" in patch ? hmOf(patch.time) : cur.time,
+    intervalMin: "intervalMin" in patch ? intervalOf(patch.intervalMin) : cur.intervalMin,
+    range: "range" in patch ? rangeOf(patch.range) : cur.range,
+    platformTimes: "platformTimes" in patch ? platformTimesOf(patch.platformTimes) : cur.platformTimes,
   };
-  const value = JSON.stringify(next);
+  // R1601: versioned, so an explicit "workspace" saved from now on is told apart from the old default.
+  const value = JSON.stringify({ v: PREFS_VERSION, ...next });
   await db.setting.upsert({ where: { key: prefsKey(ownerId) }, create: { key: prefsKey(ownerId), value }, update: { value } });
   return next;
 }
@@ -250,7 +264,7 @@ export function preferredTimes(time: HM | null | undefined, peakHours: readonly 
   return out;
 }
 
-export type PlanItem = { id: string; title?: string | null; at?: Date | null; accounts?: readonly string[] };
+export type PlanItem = { id: string; title?: string | null; at?: Date | null; accounts?: readonly string[]; platforms?: readonly string[] };
 export type PlanInput = {
   ownerId: string;
   tz: string;
@@ -271,7 +285,15 @@ export type PlanInput = {
   excludeHold?: string | null;
   excludePosts?: readonly string[];
   gridDays?: number;
+  /** R1601: the time rules "times" plans by (and checks at commit). */
+  rules?: TimeRules | null;
+  /** R1601: the creator's own minimum gap, when set: checked on kept and custom times too. */
+  interval?: number | null;
+  /** R1601: where the items go (for platform posting times); the batch's platforms when an item doesn't say. */
+  platforms?: readonly string[];
 };
+/** R1601: "times" in words: what didn't fit, why, and the ways out. */
+export type TimesView = Omit<TimesResult, "slots" | "days"> & { days: { day: string; asked: number; fit: number; blocks: string[] }[] };
 export type PlanView = {
   tz: string;
   policy: Policy;
@@ -288,6 +310,8 @@ export type PlanView = {
   grid: GridDay[];
   gridFrom: string;
   entries: Record<string, EntryInfo>;
+  /** R1601: set on a "times" plan. */
+  times?: TimesView | null;
 };
 
 /** The items as proposals: each with its own accounts, or the batch's. */
@@ -306,17 +330,37 @@ export async function planSchedule(input: PlanInput): Promise<PlanView> {
 /** planSchedule on a calendar already loaded (commit re-plans on the one it read inside the lock). */
 export function planOn(cal: CalendarSnapshot, input: PlanInput, now: Date): PlanView {
   const o = { freq: input.freq, scope: input.limitScope, tz: input.tz };
+  const withGap = (c: ConflictSummary, list: readonly Proposal[]) => (input.interval ? mergeConflicts(c, intervalConflicts(cal.entries, list, { minutes: input.interval, tz: input.tz })) : c);
   const given = proposalsOf(input.items, input.accounts, (it) => it.at ?? null);
-  const requested = given.length ? batchConflicts(cal.entries, given, o) : null;
+  const requested = given.length ? withGap(batchConflicts(cal.entries, given, o), given) : null;
   let proposed: Proposal[];
   let noSlot: string[] = [];
-  if (input.policy === "find" || given.length < input.items.length) {
+  let times: TimesView | null = null;
+  let conflicts: ConflictSummary;
+  if (input.policy === "times" && input.rules) {
+    // Keep each item's date (its own, else the batch's rhythm on an empty calendar: the dates asked for), new times that day.
+    const wanted = wantedTimes(input.items.filter((it) => !it.at), { ...input, now });
+    const dayOf = (it: PlanItem) => it.at ?? wanted.get(it.id) ?? null;
+    const items = input.items.flatMap((it) => {
+      const d = dayOf(it);
+      return d ? [{ id: it.id, day: civilAt(d, input.tz), accounts: [...(it.accounts ?? input.accounts)], platforms: it.platforms ?? input.platforms ?? [] }] : [];
+    });
+    const r = suggestTimes({ existing: cal.entries, items, rules: input.rules, scope: input.limitScope, tz: input.tz, now });
+    const at = new Map(r.slots.map((x) => [x.id, x.at]));
+    proposed = proposalsOf(input.items, input.accounts, (it) => at.get(it.id) ?? dayOf(it));
+    noSlot = input.items.filter((it) => !dayOf(it)).map((it) => it.id);
+    times = { unfit: r.unfit, message: r.message, alternatives: r.alternatives, days: r.days.map((d) => ({ day: d.day, asked: d.asked, fit: d.fit, blocks: d.blocks })) };
+    conflicts = timesConflicts(cal.entries, proposed, { rules: input.rules, scope: input.limitScope, tz: input.tz });
+  } else if (input.policy === "find" || given.length < input.items.length) {
     const found = findAvailable({ existing: cal.entries, items: input.items.map((it) => ({ id: it.id, accounts: [...(it.accounts ?? input.accounts)] })), freq: input.freq, scope: input.limitScope, tz: input.tz, now, start: input.start ?? null, times: input.times });
     const at = new Map(found.slots.map((s) => [s.id, s.at]));
     noSlot = found.noSlot;
     proposed = input.policy === "find" ? proposalsOf(input.items, input.accounts, (it) => at.get(it.id) ?? null) : proposalsOf(input.items, input.accounts, (it) => it.at ?? at.get(it.id) ?? null);
-  } else proposed = given;
-  const conflicts = batchConflicts(cal.entries, proposed, o);
+    conflicts = withGap(batchConflicts(cal.entries, proposed, o), proposed);
+  } else {
+    proposed = given;
+    conflicts = withGap(batchConflicts(cal.entries, proposed, o), proposed);
+  }
   const days = proposed.map((p) => civilAt(p.at, input.tz));
   const today = civilAt(now, input.tz);
   const gridFrom = input.start && daysBetween(today, input.start) > 0 ? input.start : today;
@@ -345,7 +389,18 @@ export function planOn(cal: CalendarSnapshot, input: PlanInput, now: Date): Plan
     grid,
     gridFrom: civilKey(gridFrom),
     entries,
+    times,
   };
+}
+
+/**
+ * R1601: the times a batch asks for before the calendar has a say: its rhythm from its first day at its preferred
+ * times, on an empty calendar (never in the past). "Keep dates" keeps these dates; the conflicts are checked on them.
+ */
+export function wantedTimes(items: readonly PlanItem[], input: Pick<PlanInput, "accounts" | "freq" | "limitScope" | "tz" | "start" | "times"> & { now: Date }): Map<string, Date> {
+  if (!items.length) return new Map();
+  const r = findAvailable({ existing: [], items: items.map((it) => ({ id: it.id, accounts: [...(it.accounts ?? input.accounts)] })), freq: input.freq, scope: input.limitScope, tz: input.tz, now: input.now, start: input.start ?? null, times: input.times });
+  return new Map(r.slots.map((x) => [x.id, x.at]));
 }
 
 /* ---------- the lock ---------- */
@@ -410,10 +465,12 @@ export async function assertCommit(input: CommitInput): Promise<{ conflicts: Con
   const now = input.now ?? new Date();
   const snapshot = await loadCalendar(input.ownerId, { tz: input.tz, now, scope: input.scope, excludeHold: input.excludeHold, excludePosts: input.excludePosts });
   const proposed = proposalsOf(input.items, input.accounts, (it) => it.at ?? null);
-  const r = commitCheck(snapshot.entries, proposed, { freq: input.freq, scope: input.limitScope, tz: input.tz, policy: input.policy, confirmed: input.confirmed });
+  const r = commitCheck(snapshot.entries, proposed, { freq: input.freq, scope: input.limitScope, tz: input.tz, policy: input.policy, confirmed: input.confirmed, rules: input.rules, interval: input.interval });
   if (!r.ok) {
-    const fresh = planOn(snapshot, { ...input, policy: "find", items: input.items.map((it) => ({ ...it, at: null })) }, now);
-    const changed = input.policy === "find";
+    // R1601: a "times" booking that met a change gets fresh times on the same dates; the rest get fresh free days.
+    const keepDays = input.policy === "times" && !!input.rules;
+    const fresh = planOn(snapshot, { ...input, policy: keepDays ? "times" : "find", items: input.items.map((it) => ({ ...it, at: keepDays ? it.at : null })) }, now);
+    const changed = input.policy === "find" || input.policy === "times";
     throw new HttpError(
       409,
       changed ? "Your calendar changed while you were looking, so some of these days are no longer free. Check the new dates, then book again." : `${conflictLine(r.conflicts, proposed.length, input.freq)} Confirm those days, or pick free ones.`,

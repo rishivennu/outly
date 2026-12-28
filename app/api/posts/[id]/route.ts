@@ -75,6 +75,10 @@ async function patchPost(user: SessionUser, post: Awaited<ReturnType<typeof owne
       if (words || (body.baseUpdatedAt && body.targets?.length)) {
         const n = await tx.post.updateMany({ where: { id: post.id, ...(body.baseUpdatedAt ? { updatedAt: post.updatedAt } : {}) }, data: words ? { title: body.title, story: body.story, storyMeta: body.storyMeta, hook: body.hook } : { updatedAt: new Date() } });
         if (!n.count) throw new StaleDraftError();
+        // R1601: the parts of one batch item split by place share its working title and story (each keeps its own
+        // place's words), so renaming one renames the item instead of leaving the parts looking unrelated.
+        if (post.splitGroup && (body.title !== undefined || body.story !== undefined))
+          await tx.post.updateMany({ where: { userId: post.userId, splitGroup: post.splitGroup, id: { not: post.id }, status: { in: ["draft", "scheduled"] } }, data: { title: body.title, story: body.story } });
       }
       for (const t of targets ?? []) {
         await tx.postTarget.updateMany({

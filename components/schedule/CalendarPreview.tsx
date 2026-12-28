@@ -98,6 +98,7 @@ export function CalendarPreview({ grid, entries, tz, titleOf, atOf, onPickDay, f
             <li key={g.key}>
               <button
                 type="button"
+                data-day={g.key}
                 aria-label={dayAria(g)}
                 aria-pressed={pressed}
                 onClick={() => {

@@ -3,7 +3,7 @@ import { db } from "../db";
 import { HttpError } from "../http";
 import { isPlatform, PLATFORM_META, REMOVAL, STOPPABLE, type Platform } from "../domain";
 import { confirmGone, markDeleted, removeEverywhere } from "../social/remove";
-import { periodKey, postUsage } from "../billing/entitlements";
+import { periodKey, postUsage, splitRef } from "../billing/entitlements";
 import { refundCredit } from "../billing/topups";
 import { syncPost } from "../queue/handlers";
 import { storage } from "../storage";
@@ -50,8 +50,11 @@ export function deletePost(user: { id: string; role?: string | null }, postId: s
  * Phase 2, `booked`: a booked post taken off the schedule before anything went out gives back the slot its
  * booking was charged to, which is the period it was booked in (spendPost), even when that has ended.
  */
-export async function releasePostSlot(userId: string, postId: string, now = new Date(), opts: { booked?: boolean } = {}) {
-  const where = { userId, feature: "post", ref: postId.slice(0, 120) };
+export async function releasePostSlot(userId: string, postId: string, now = new Date(), opts: { booked?: boolean; splitGroup?: string | null } = {}) {
+  // R1601: parts of one split item share one slot (spendPost): it goes back with the last part still booked or sent.
+  const group = opts.splitGroup !== undefined ? opts.splitGroup : (await db.post.findUnique({ where: { id: postId }, select: { splitGroup: true } }))?.splitGroup;
+  if (group && (await db.post.count({ where: { userId, splitGroup: group, id: { not: postId }, status: { not: "draft" } } }))) return 0;
+  const where = { userId, feature: "post", ref: (group ? splitRef(group) : postId).slice(0, 120) };
   const rows = opts.booked
     ? await db.featureUse.findMany({ where, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, topUpId: true } })
     : await db.featureUse.findMany({ where: { ...where, period: { in: [periodKey("week", now), periodKey("month", now)] } }, select: { id: true, topUpId: true } });
@@ -137,7 +140,7 @@ async function run(user: { id: string; role?: string | null }, postId: string, o
   // deleteMany: a second, racing delete finds nothing and is still a success.
   const gone = await db.post.deleteMany({ where: { id: postId, userId: user.id } });
   if (post.coverKey) await storage.remove(post.coverKey).catch(() => {});
-  const freed = gone.count ? await releasePostSlot(user.id, postId).catch((e) => (console.error("[delete] slot", e), 0)) : 0;
+  const freed = gone.count ? await releasePostSlot(user.id, postId, new Date(), { splitGroup: post.splitGroup }).catch((e) => (console.error("[delete] slot", e), 0)) : 0;
   invalidate(`insights:${user.id}:${postId}`);
   invalidate(`pulse:${user.id}:`);
   invalidate(`intel:posts:${user.id}:`); // R1236: a deleted post leaves the intelligence read model with it

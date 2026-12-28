@@ -85,7 +85,7 @@ export function ContentTable({
                     <span title={title} className="line-clamp-2 font-medium text-foreground">
                       {title}
                     </span>
-                    {p.batchName && <span className="block truncate text-xs text-muted-foreground">{p.batchName}</span>}
+                    {p.batchName && <span className="block truncate text-xs text-muted-foreground">{p.splitGroup ? `${p.batchName} · own time per place` : p.batchName}</span>}
                   </button>
                 </td>
                 <td className="px-3 py-2 text-muted-foreground max-sm:hidden">{formatLabel(p.format)}</td>

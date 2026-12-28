@@ -72,6 +72,8 @@ interface Props {
   onStopWriting?: () => void;
   /** R1533: what needs the creator first (a reconnect, the last post's accounts), above the platform cards. */
   top?: ReactNode;
+  /** R1600: which caption version this place is written from (Telugu / English / Both), above its editor. */
+  publishPick?: (p: Platform) => ReactNode;
 }
 
 /** R1484: one publish switch look for the platform cards and the editor. */
@@ -209,6 +211,7 @@ export function PlatformDeck(p: Props) {
         className="bento-grid scroll-mt-24"
       >
         <div className="glass bento-card b-7" data-testid="bento-editor-form">
+          {p.publishPick?.(active)}
           <PlatformStage
             {...p}
             platform={active}

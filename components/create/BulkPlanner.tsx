@@ -33,8 +33,9 @@ import { InlineScheduleEditor } from "@/components/shared/validation/InlineSched
 import { barView, type Issue, type IssueGroup } from "@/lib/client/validation-core";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
-import { itemId, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
-import { rhythmLabel } from "@/lib/schedule/preview-core";
+import { itemId, suggestedTimes, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
+import { BatchBoard, type BoardCard, type Timing } from "@/components/schedule/BatchBoard";
+import { rhythmLabel, unitTimes, type PlaceTime } from "@/lib/schedule/preview-core";
 import { keyForPayload, newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { bulkChecking, bulkIssues, type BulkRowView } from "./bulk-validation";
 
@@ -58,6 +59,8 @@ interface Row {
   at: string | null;
   /** The creator picked this time themselves, so a new plan leaves it alone. */
   pinned: boolean;
+  /** R1601: with "Own time per place", a place's own time (a place not listed goes at `at`). */
+  times?: Partial<Record<Platform, string>>;
   /** R1422: the CSV line this video came from; its own places and hashtags when the file gave them. */
   line?: number;
   platforms?: Platform[];
@@ -445,15 +448,26 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const count = rows.length;
   // R1589: the shared calendar (lib/schedule): times found on the whole calendar at the batch's rhythm, hand-picked
   // times checked as they are, and the one conflict dialog. A new rhythm, time or first day re-spaces every video.
-  const cal = useBatchCalendar({ platforms, accountIds: multi ? acctIds : null, items: rows, format: "video", onReplan: () => setRows((rs) => rs.map((r) => ({ ...r, pinned: false }))) });
+  const [timing, setTiming] = useState<Timing>("same");
+  const partsOf = (r: Row): PlaceTime[] | null => (timing === "separate" && r.at ? destOf(r).map((p) => ({ platform: p, at: r.times?.[p] ?? r.at! })) : null);
+  const cal = useBatchCalendar({
+    platforms,
+    accountIds: multi ? acctIds : null,
+    items: rows.map((r) => ({ title: r.title, at: r.at, pinned: r.pinned, parts: partsOf(r) })),
+    format: "video",
+    timing,
+    nameOf: (p) => PLATFORM_META[p as Platform]?.name ?? p,
+    onReplan: () => setRows((rs) => rs.map((r) => ({ ...r, pinned: false }))),
+  });
   const plan: Plan | null = cal.plan;
 
-  // Unpinned rows take the suggested slots in order; pinned ones keep the creator's pick.
+  // Unpinned rows take the batch's own rhythm in order (R1601: busy days are the dialog's, never a silent move);
+  // pinned ones keep the creator's pick.
   useEffect(() => {
     if (!plan) return;
     setRows((rs) => {
       const pinned = new Set(rs.filter((r) => r.pinned && r.at).map((r) => r.at));
-      const free = plan.slots.filter((s) => !pinned.has(s));
+      const free = suggestedTimes(plan).filter((s) => !pinned.has(s));
       let i = 0;
       return rs.map((r) => (r.pinned ? r : { ...r, at: free[i++] ?? r.at }));
     });
@@ -554,16 +568,19 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   };
 
   /** One video as booked: each place's reviewed words (the batch's hashtags added), the title, and what was seen. */
-  const bookItem = (x: Row, places: Platform[], at: string | null = x.at) => {
+  const bookItem = (x: Row, places: Platform[], at: string | null = x.at, parts: PlaceTime[] | null = null) => {
     const tags = x.hashtags || hashtags;
     const copy = copyPayload(x.copy, places, tags);
     const title = x.title.trim() || titleFromText(copy?.[0]?.caption || x.caption || "");
-    return { mediaId: x.media!.id, title, caption: x.caption, hashtags: tags, scheduledAt: at, ...(copy ? { copy } : {}), ...(x.story && x.storyFrom === "video" ? { story: x.story.slice(0, 4000) } : {}) };
+    const own = parts?.filter((t) => places.includes(t.platform as Platform)) ?? [];
+    return { mediaId: x.media!.id, title, caption: x.caption, hashtags: tags, scheduledAt: at, ...(own.length ? { times: own.map((t) => ({ platform: t.platform, scheduledAt: t.at })) } : {}), ...(copy ? { copy } : {}), ...(x.story && x.storyFrom === "video" ? { story: x.story.slice(0, 4000) } : {}) };
   };
 
   /** `placed`: the conflict dialog's choice (how, the days confirmed, the held days, the times it settled on). */
   const book = async (placed?: Placement) => {
-    const atOf = (i: number) => placed?.times?.[itemId(i)] ?? rows[i]!.at;
+    const back = placed?.times ? unitTimes(cal.units, placed.times, rows.length) : null;
+    const atOf = (i: number) => back?.[i]?.at ?? rows[i]!.at;
+    const placeTimes = (i: number) => (back?.[i] ? back[i]!.parts : partsOf(rows[i]!));
     // R1589: a batch never lands on a busy calendar silently. Conflicts open the one dialog first.
     if (cal.needsChoice(placed)) return;
     const late = firstTooSoon(rows.map((_, i) => atOf(i)), Date.now());
@@ -584,7 +601,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
     const schedule = cal.placement(placed);
     try {
       for (const [gi, g] of groups.entries()) {
-        const json = { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: g.indexes.map((i) => bookItem(rows[i]!, g.platforms, atOf(i))), batch: { id: batchId, name: batchName.trim().slice(0, 80) || defaultBatchName(rows.length) }, schedule };
+        const json = { platforms: g.platforms, ...(multi ? { accountIds: acctsFor(g.platforms).map((a) => a.id) } : {}), items: g.indexes.map((i) => bookItem(rows[i]!, g.platforms, atOf(i), placeTimes(i))), batch: { id: batchId, name: batchName.trim().slice(0, 80) || defaultBatchName(rows.length) }, schedule };
         // One key per exact request: a retry after a lost answer gets the first booking back, never a second one.
         const key = keyForPayload(bookKeys.current.get(gi) ?? null, JSON.stringify(json), newIdempotencyKey);
         bookKeys.current.set(gi, key);
@@ -594,7 +611,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
         } catch (e) {
           // The calendar changed since the preview, or a day wasn't confirmed: nothing of this group was written.
           // Before anything is booked, that is the dialog again with the fresh free days; later, a skipped group.
-          if (!answers.length && (await cal.refused(e, Object.fromEntries(rows.map((_, i) => [itemId(i), atOf(i) ?? ""]))))) {
+          if (!answers.length && (await cal.refused(e, Object.fromEntries(cal.units.map((u) => [u.id, placed?.times?.[u.id] ?? u.at ?? ""]))))) {
             bookKeys.current.delete(gi);
             return;
           }
@@ -793,7 +810,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
             <p className="mt-6 flex items-start gap-2 text-sm text-muted-foreground" aria-live="polite">
               <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>
-                Spaced over the days ahead at {rhythmLabel(cal.freq, "video").toLowerCase()}, skipping days your calendar already fills. {plan.reason}
+                Spaced over the days ahead at {rhythmLabel(cal.freq, "video").toLowerCase()}, from your first day. A day that already has posts asks you first. {plan.reason}
               </span>
             </p>
           )}
@@ -881,6 +898,33 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
             </AnimatePresence>
           </ol>
 
+          {/* R1601: the batch as cards to reorder or move before booking */}
+          {rows.length > 1 && (
+            <BatchBoard
+              cards={rows.map((r, i): BoardCard => ({
+                id: itemId(i),
+                title: rowTitle(i),
+                thumb: r.poster ?? null,
+                places: destOf(r),
+                placesLabel: multi ? placesText : joinAnd(destOf(r).map((p) => PLATFORM_META[p].name)),
+                at: r.at,
+                pinned: r.pinned,
+                caption: r.gen === "queued" || r.gen === "working" ? "writing" : r.caption.trim() || r.copy ? "ready" : "missing",
+                times: r.times,
+              }))}
+              tz={tz}
+              noun="video"
+              conflicts={cal.view?.conflicts.items ?? []}
+              preview={(at) => cal.previewAsk({ policy: "custom", at })}
+              onApply={(next) => setRows((rs) => next.order.map((id) => ({ ...rs[Number(id) - 1]!, at: next.at[id] ?? null, pinned: !!next.pinned[id] })))}
+              timing={timing}
+              onTiming={platforms.length > 1 || rows.some((r) => destOf(r).length > 1) ? setTiming : undefined}
+              onPlaceTime={(id, p, iso) => setRows((rs) => rs.map((r, i) => (itemId(i) === id ? { ...r, times: { ...r.times, [p]: iso }, pinned: true } : r)))}
+              peakHours={plan?.peakHours}
+              disabled={busy}
+            />
+          )}
+
           {/* R1589: the batch on the calendar, before anything is booked */}
           {rows.length > 0 && (
             <BatchPreview
@@ -942,14 +986,15 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
             onClose={cal.closeClash}
             tz={tz}
             noun="video"
-            items={rows.map((_, i) => ({ id: itemId(i), title: rowTitle(i) }))}
-            times={Object.fromEntries(rows.map((r, i) => [itemId(i), r.at ?? ""]))}
+            items={cal.units.map((u) => ({ id: u.id, title: u.platforms ? `${rowTitle(u.index)} · ${u.platforms.map((p) => PLATFORM_META[p as Platform]?.name ?? p).join(", ")}` : rowTitle(u.index) }))}
+            times={Object.fromEntries(cal.units.map((u) => [u.id, u.at ?? ""]))}
             current={cal.clash?.current ?? null}
             changed={cal.clash?.changed ?? null}
             preview={cal.previewAsk}
             busy={busy}
             onConfirm={(c: ConflictChoice) => {
-              setRows((rs) => rs.map((r, i) => (c.times[itemId(i)] ? { ...r, at: c.times[itemId(i)]!, pinned: c.policy !== "find" || r.pinned } : r)));
+              const back = unitTimes(cal.units, c.times, rows.length);
+              setRows((rs) => rs.map((r, i) => (back[i]?.at ? { ...r, at: back[i]!.at!, times: back[i]!.parts ? Object.fromEntries(back[i]!.parts!.map((t) => [t.platform, t.at])) : r.times, pinned: c.policy !== "find" || r.pinned } : r)));
               cal.closeClash();
               void book({ policy: c.policy, confirmedDays: c.confirmedDays, holdId: c.holdId, times: c.times });
             }}

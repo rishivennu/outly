@@ -409,6 +409,9 @@ model Post {
   /// Null for a post made on its own. Never used to publish; only to find, filter and manage a batch together.
   batchId     String?
   batchName   String?
+  /// R1601: the posts one batch item was split into, to go out at separate times per platform, share this id. They
+  /// count as ONE post for plan limits (lib/billing/entitlements) and Calendar and Content show them together. Null = not split.
+  splitGroup  String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -431,6 +434,7 @@ model Post {
   @@index([userId, updatedAt])
   @@index([userId, archivedAt])
   @@index([userId, batchId])
+  @@index([userId, splitGroup])
   @@unique([userId, clientKey])
 }
 

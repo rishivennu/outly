@@ -5,12 +5,15 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
-import type { Frequency, HM, LimitScope } from "@/lib/schedule/calendar-core";
-import { clockLabel, FREQ_PRESETS, freqBody, hmText, presetId, rhythmLabel, TIME_CHOICES } from "@/lib/schedule/preview-core";
+import { DEFAULT_INTERVAL_MIN, DEFAULT_RANGE, type Frequency, type HM, type LimitScope } from "@/lib/schedule/calendar-core";
+import { clockLabel, FREQ_PRESETS, freqBody, gapLabel, GAP_CHOICES, hmText, presetId, rhythmLabel, TIME_CHOICES } from "@/lib/schedule/preview-core";
+import { PLATFORM_META, PLATFORMS } from "@/lib/domain";
 
-type Prefs = { limit: Frequency | null; scope: LimitScope; time: HM | null };
+type Prefs = { limit: Frequency | null; scope: LimitScope; time: HM | null; intervalMin: number | null; range: { from: HM; to: HM } | null; platformTimes: Record<string, HM[]> };
 type Answer = { prefs: Prefs; label: string | null; canEdit: boolean };
-type Change = { limit?: Partial<Frequency> | null; scope?: LimitScope; time?: string | null };
+type Change = { limit?: Partial<Frequency> | null; scope?: LimitScope; time?: string | null; intervalMin?: number | null; range?: { from: string; to: string } | null; platformTimes?: Record<string, string[]> };
+
+const SCOPE_NAME: Record<LimitScope, string> = { workspace: "across the workspace", account: "per account" };
 
 const SELECT = "h-12 w-full rounded-2xl bg-secondary/60 px-4 text-base text-foreground hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60";
 
@@ -55,6 +58,17 @@ export function PostingLimitCard() {
   const picked = limit ? presetId(limit) : "off";
   const time = data?.prefs.time ? hmText(data.prefs.time) : "";
   const locked = busy || !data?.canEdit;
+  const gap = data?.prefs.intervalMin ?? DEFAULT_INTERVAL_MIN;
+  const range = data?.prefs.range ?? DEFAULT_RANGE;
+  const from = hmText(range.from);
+  const to = hmText(range.to);
+  const placeTimes = data?.prefs.platformTimes ?? {};
+  const setPlaceTime = (p: string, t: string) => {
+    const next: Record<string, string[]> = Object.fromEntries(Object.entries(placeTimes).map(([k, v]) => [k, v.map(hmText)]));
+    if (t) next[p] = [t];
+    else delete next[p];
+    void save({ platformTimes: next }, t ? `${PLATFORM_META[p as keyof typeof PLATFORM_META]?.name ?? p} posts suggest ${clockLabel(t)}.` : "That place uses your usual times.");
+  };
 
   const pickLimit = (v: string) => {
     if (v === "off") return void save({ limit: null }, "No posting limit.");
@@ -71,7 +85,7 @@ export function PostingLimitCard() {
         <div>
           <h2 id={`${id}-h`} className="text-2xl font-semibold tracking-tight">Posting limit</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            The most you post. Batches, Clipper series, Create, the Calendar and the Agent all keep to it, and skip days that are already full. Posts you have booked never move.
+            The most you post. Batches, Clipper series, Create, the Calendar and the Agent all keep to it. A day that is already full asks you first, and posts you have booked never move.
           </p>
         </div>
       </div>
@@ -106,6 +120,10 @@ export function PostingLimitCard() {
             </div>
           </div>
 
+          <p className="mt-4 text-sm" role="status">
+            {limit ? `Now: ${rhythmLabel(limit).toLowerCase()}, counted ${SCOPE_NAME[data.prefs.scope]}.` : `Now: no limit. A limit would count ${SCOPE_NAME[data.prefs.scope]}.`}
+          </p>
+
           {limit && (
             <fieldset className="mt-5" disabled={locked}>
               <legend className="text-sm font-medium">Count posts</legend>
@@ -127,6 +145,51 @@ export function PostingLimitCard() {
               </div>
             </fieldset>
           )}
+
+          <fieldset className="mt-6" disabled={locked}>
+            <legend className="text-sm font-medium">Time rules</legend>
+            <div className="mt-2 grid gap-4 sm:grid-cols-3">
+              <div>
+                <Label htmlFor={`${id}-gap`}>Gap between posts</Label>
+                <select id={`${id}-gap`} value={String(gap)} onChange={(e) => void save({ intervalMin: Number(e.target.value) }, `At least ${gapLabel(Number(e.target.value))} between posts.`)} className={SELECT}>
+                  {[...new Set([...GAP_CHOICES, gap])].sort((a, b) => a - b).map((m) => (
+                    <option key={m} value={m}>{gapLabel(m)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor={`${id}-from`}>Post from</Label>
+                <select id={`${id}-from`} value={from} onChange={(e) => void save({ range: { from: e.target.value, to } }, `Posts go out from ${clockLabel(e.target.value)}.`)} className={SELECT}>
+                  {[...new Set([...TIME_CHOICES.filter(Boolean), from])].sort().filter((t) => t < to).map((t) => (
+                    <option key={t} value={t}>{clockLabel(t)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor={`${id}-to`}>Until</Label>
+                <select id={`${id}-to`} value={to} onChange={(e) => void save({ range: { from, to: e.target.value } }, `Posts go out until ${clockLabel(e.target.value)}.`)} className={SELECT}>
+                  {[...new Set([...TIME_CHOICES.filter(Boolean), "23:30", to])].sort().filter((t) => t > from).map((t) => (
+                    <option key={t} value={t}>{clockLabel(t)}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <details className="mt-4 rounded-2xl p-3 hairline">
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">Time for each place</summary>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                {PLATFORMS.map((p) => (
+                  <div key={p}>
+                    <Label htmlFor={`${id}-pt-${p}`}>{PLATFORM_META[p].name}</Label>
+                    <select id={`${id}-pt-${p}`} value={placeTimes[p]?.[0] ? hmText(placeTimes[p]![0]!) : ""} onChange={(e) => setPlaceTime(p, e.target.value)} className={SELECT}>
+                      {TIME_CHOICES.map((t) => (
+                        <option key={t || "usual"} value={t}>{t ? clockLabel(t) : "Usual time"}</option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </details>
+          </fieldset>
 
           {!data.canEdit && <p className="mt-4 text-sm text-muted-foreground">Only the owner or a manager can change these.</p>}
           {error && <p role="alert" className="mt-3 text-sm text-[hsl(0_72%_42%)] dark:text-destructive">{error}</p>}

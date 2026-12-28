@@ -17,8 +17,8 @@ import { bookingIssues, throwGuard } from "./guard-server";
 import { lineageAfterCreate } from "../intelligence/lineage";
 import { assertPlatformsOpen } from "../social/switch";
 import { BULK_UNCERTAIN } from "./bulk-submit";
-import { assertCommit, destinationKeys, planSchedule, preferredTimes, readSchedulePrefs, releaseHold, verifyScheduled, withScheduleLock, type PlanView } from "../schedule/calendar-server";
-import { frequencyOf, type Frequency, type HM } from "../schedule/calendar-core";
+import { assertCommit, destinationKeys, planSchedule, preferredTimes, readSchedulePrefs, releaseHold, verifyScheduled, wantedTimes, withScheduleLock, type PlanView } from "../schedule/calendar-server";
+import { frequencyOf, rulesOf, type Frequency, type HM } from "../schedule/calendar-core";
 import type { Civil } from "../agent/dates-core";
 
 /**
@@ -26,29 +26,29 @@ import type { Civil } from "../agent/dates-core";
  * reservation on the workspace's calendar uses up its day (8 AM and 10 PM on one date are one day), and the new
  * posts go in order onto the next days with room under the rhythm (the creator's posting limit, else one a day),
  * at their chosen time or best hours. `calendar` is the full preview (conflicts, days, summary) for the screens;
- * `slots` stays as it was for older apps.
+ * `slots` stays as it was for older apps. R1601: nothing moves by itself any more: `wanted` is the batch's own rhythm
+ * from its first day (what the creator asked for) and `asked` those times checked on the calendar as they are, so a
+ * busy day is a choice in the conflict dialog (adjust times, find free days, keep, customize), never a silent move.
  */
 export async function planBatch(userId: string, platforms: Platform[], count: number, tz: string, o: { accountIds?: string[]; freq?: Frequency | null; time?: HM | null; start?: Civil | null } = {}) {
   const n = Math.min(BULK_MAX, Math.max(1, Math.floor(count) || 1));
   const scope = await requestScope(userId);
   const [best, usage, prefs, accounts] = await Promise.all([getBestTimes(userId, platforms, tz), postUsage(userId), readSchedulePrefs(userId), destinationKeys(userId, { platforms, accountIds: o.accountIds, scope })]);
   const freq = o.freq !== undefined ? o.freq : prefs.limit;
-  const calendar: PlanView = await planSchedule({
-    ownerId: userId,
-    tz,
-    scope,
-    items: Array.from({ length: n }, (_, i) => ({ id: String(i + 1) })),
-    accounts,
-    freq,
-    limitScope: prefs.scope,
-    times: preferredTimes(o.time ?? prefs.time, best.peakHours),
-    start: o.start ?? null,
-    policy: "find",
-  });
+  const items = Array.from({ length: n }, (_, i) => ({ id: String(i + 1) }));
+  const times = preferredTimes(o.time ?? prefs.time, best.peakHours);
+  const base = { ownerId: userId, tz, scope, accounts, freq, limitScope: prefs.scope, times, start: o.start ?? null, interval: prefs.intervalMin, platforms };
+  const now = new Date();
+  const want = wantedTimes(items, { ...base, now });
+  const wanted = items.map((it) => want.get(it.id)?.toISOString() ?? null);
+  const [calendar, asked]: PlanView[] = await Promise.all([
+    planSchedule({ ...base, now, items, policy: "find" }),
+    planSchedule({ ...base, now, items: items.map((it) => ({ ...it, at: want.get(it.id) ?? null })), policy: "keep", rules: rulesOf({ ...prefs, limit: freq }) }),
+  ]);
   const slots = calendar.slots.map((s) => s.at);
   // Only past a year of full days: the rest gets the old spread so a batch always has a time for every post.
   if (slots.length < n) slots.push(...spreadSlots({ count: n - slots.length, peakHours: best.peakHours, tz, taken: slots, now: new Date(slots[slots.length - 1] ?? Date.now()) }));
-  return { slots, peakHours: best.peakHours, source: best.source, reason: best.reason, left: Number.isFinite(usage.left) ? usage.left : null, planName: usage.planName, period: usage.postPeriod, calendar, prefs };
+  return { slots, wanted, asked, peakHours: best.peakHours, source: best.source, reason: best.reason, left: Number.isFinite(usage.left) ? usage.left : null, planName: usage.planName, period: usage.postPeriod, calendar, prefs };
 }
 
 /** How a batch names its posts in messages ("Photo 2: ..."). */
@@ -91,6 +91,7 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
     throw new HttpError(400, format === "text" ? `${name} needs a photo or a video. ${TEXT_WHERE}` : `${name} can't take a ${FORMAT_LABEL[format].toLowerCase()} from Outlly yet. Switch it off for this batch.`, "FORMAT_UNSUPPORTED");
   }
   await assertPlatformsOpen(userId, rounds.flat().map((r) => r.platform));
+  // R1601: one item split into one post per place (separate times) is still ONE post for the plan and the batch size.
   const total = body.items.length * rounds.length;
   if (total > BULK_POSTS_MAX) throw new HttpError(400, `That's ${total} posts in one go (${body.items.length} x ${rounds.length} accounts). A batch is up to ${BULK_POSTS_MAX}: pick fewer accounts or split the videos.`);
   // R1558: every post of the booking carries the batch, so Calendar and Content can find and manage it together.
@@ -109,10 +110,9 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
       { feature: "posts", upgrade: "/billing" },
     );
 
+  const units = bookingUnits(body, rounds);
   const soon = Date.now() + 60_000;
-  body.items.forEach((it, i) => {
-    if (new Date(it.scheduledAt).getTime() < soon) throw new HttpError(400, `${noun} ${i + 1}: pick a time at least a minute from now.`);
-  });
+  for (const u of units) if (u.at.getTime() < soon) throw new HttpError(400, `${noun} ${u.index + 1}: pick a time at least a minute from now.`);
   const owned = await Promise.all(
     body.items.map(async (it, i) => {
       if (format === "text") return null;
@@ -145,29 +145,34 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
     // Phase 2: the same booking checks as one post (same media on the same account within 10 minutes, platform
     // rules, Instagram's publishing cap counting the rest of the batch), before anything is created.
     const batch: { accountId: string; at: Date }[] = [];
-    /** R1589: every destination each item goes to (all rounds): one content item on the calendar. */
-    const itemKeys: string[][] = body.items.map(() => []);
+    /** R1589: every destination an item goes to at one time (all rounds): one content item on the calendar. */
+    const placedAt = new Map<string, { id: string; at: Date; accounts: string[]; title: string | null; platforms: string[] }>();
     // R1425: same words near a post already booked on that account: worth a look, never a block.
     const warnings: { index: number; message: string }[] = [];
-    for (const [index, it] of body.items.entries()) {
-      const at = new Date(it.scheduledAt);
-      const media = owned[index];
-      for (const round of rounds) {
-        const copy = bulkTargets(it, round.map((r) => r.platform), { exact });
-        const targets = round.map((r, i) => ({ ...copy[i], platform: r.platform, account: accountForTarget({ platform: r.platform, socialAccountId: r.accountId }, accounts.all, scope) }));
-        const r = await bookingIssues({ userId, postId: null, mediaId: it.mediaId ?? null, media, format, ...(format === "photo" && media ? { slides: [media] } : {}), at, targets, alsoBooked: batch });
-        throwGuard(r, `${noun} ${index + 1}: `);
-        for (const w of r.warnings) if (!warnings.some((x) => x.index === index && x.message === w.message)) warnings.push({ index, message: w.message });
-        for (const t of targets) if (t.account) batch.push({ accountId: t.account.id, at });
-        for (const t of targets) itemKeys[index]!.push(t.account?.id ?? `platform:${t.platform}`);
-      }
+    for (const u of units) {
+      const it = body.items[u.index]!;
+      const media = owned[u.index];
+      const copy = bulkTargets(it, u.round.map((r) => r.platform), { exact });
+      const targets = u.round.map((r, i) => ({ ...copy[i], platform: r.platform, account: accountForTarget({ platform: r.platform, socialAccountId: r.accountId }, accounts.all, scope) }));
+      const r = await bookingIssues({ userId, postId: null, mediaId: it.mediaId ?? null, media, format, ...(format === "photo" && media ? { slides: [media] } : {}), at: u.at, targets, alsoBooked: batch });
+      throwGuard(r, `${noun} ${u.index + 1}: `);
+      for (const w of r.warnings) if (!warnings.some((x) => x.index === u.index && x.message === w.message)) warnings.push({ index: u.index, message: w.message });
+      for (const t of targets) if (t.account) batch.push({ accountId: t.account.id, at: u.at });
+      const key = `${u.index}|${u.at.getTime()}`;
+      const same = [...placedAt.values()].filter((p) => p.id.split(".")[0] === String(u.index + 1)).length;
+      const p = placedAt.get(key) ?? { id: same ? `${u.index + 1}.${same + 1}` : String(u.index + 1), at: u.at, accounts: [], title: it.title ?? null, platforms: [] };
+      for (const t of targets) p.accounts.push(t.account?.id ?? `platform:${t.platform}`);
+      p.platforms.push(...u.round.map((x) => x.platform));
+      placedAt.set(key, p);
     }
 
     // R1589: the calendar read again inside the lock, right before the first write. A day that filled up since the
     // preview (or an unconfirmed conflict) is a 409 calendar_conflict with a fresh plan, and nothing is written.
-    const placed = body.items.map((it, i) => ({ id: String(i + 1), at: new Date(it.scheduledAt), accounts: [...new Set(itemKeys[i])], title: it.title ?? null }));
+    // R1601: "times" is checked by the time rules it was planned with; the creator's own gap applies to every policy.
+    const placed = [...placedAt.values()].map((p) => ({ ...p, accounts: [...new Set(p.accounts)], platforms: [...new Set(p.platforms)] }));
+    const policy = placement?.policy ?? "keep";
     const check = onCalendar
-      ? await assertCommit({ ownerId: userId, tz, scope, items: placed, accounts: [], freq, limitScope: placement?.scope ?? prefs.scope, times: [], policy: placement?.policy ?? "keep", confirmed: placement?.confirmedDays ?? [], excludeHold: placement?.holdId ?? null })
+      ? await assertCommit({ ownerId: userId, tz, scope, items: placed, accounts: [], freq, limitScope: placement?.scope ?? prefs.scope, times: [], policy, confirmed: placement?.confirmedDays ?? [], excludeHold: placement?.holdId ?? null, rules: policy === "times" ? rulesOf({ ...prefs, limit: freq }) : null, interval: prefs.intervalMin })
       : null;
 
     const posts: PostView[] = [];
@@ -176,8 +181,9 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
     // From here on posts are being written: whatever goes wrong may leave part of the batch booked, so it is never
     // answered as a plain refusal (a 4xx the planner reads as "nothing was booked").
     try {
-      for (const [index, it] of body.items.entries()) {
-        for (const round of rounds) {
+      for (const { index, round, at, group } of units) {
+        const it = body.items[index]!;
+        {
           const pin = new Map(round.map((r) => [r.platform, r.accountId]));
           const mediaId = format === "text" ? null : it.mediaId!;
           const post = await db.post.create({
@@ -188,6 +194,7 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
               title: it.title?.trim() || null,
               batchId,
               batchName,
+              splitGroup: group,
               // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
               ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
               targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
@@ -198,8 +205,8 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
           // R1234: every booked post gets its Content Memory item.
           await lineageAfterCreate(userId, post.id);
           try {
-            await launchPost(userId, post.id, "schedule", new Date(it.scheduledAt), "realistic");
-            booked.push({ index, postId: post.id, at: new Date(it.scheduledAt) });
+            await launchPost(userId, post.id, "schedule", at, "realistic");
+            booked.push({ index, postId: post.id, at });
           } catch (e) {
             failed.push({ index, postId: post.id, message: e instanceof HttpError ? e.message : "Something got in the way. It's saved as a draft." });
           }
@@ -217,6 +224,36 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
       if (!failed.some((f) => f.postId === p.postId)) failed.push({ index: b.index, postId: p.postId, message: p.message });
     }
     await releaseHold(userId, placement?.holdId);
-    return { posts, failed, warnings, batchId, verified: v.verified.length, conflicts: check?.conflicts.items.length ?? 0, conflictDays: check?.conflicts.days.map((d) => d.day) ?? [] };
+    return { posts, failed, warnings, batchId, verified: v.verified.length, conflicts: check?.conflicts.items.length ?? 0, conflictDays: check?.conflicts.days.map((d) => d.day) ?? [], split: new Set(units.map((u) => u.group).filter(Boolean)).size };
   });
+}
+
+type Round = { platform: Platform; accountId: string | null }[];
+export type BookingUnit = { index: number; round: Round; at: Date; group: string | null };
+
+/**
+ * R1601: the posts a booking makes, in order. One per item per round (the same time everywhere), or with
+ * schedule.timing "separate" one per place of a round when its places have different times: those parts share a
+ * group id (Post.splitGroup), so plan limits, Calendar and Content treat them as the one item they are.
+ */
+export function bookingUnits(body: Pick<z.infer<typeof bulkScheduleSchema>, "items" | "schedule">, rounds: readonly Round[], newGroup: () => string = newBatchId): BookingUnit[] {
+  const separate = body.schedule?.timing === "separate";
+  const out: BookingUnit[] = [];
+  body.items.forEach((it, index) => {
+    const base = new Date(it.scheduledAt);
+    for (const round of rounds) {
+      const own = (p: Platform) => {
+        const t = separate ? it.times?.find((x) => x.platform === p) : undefined;
+        return t ? new Date(t.scheduledAt) : base;
+      };
+      const ats = round.map((r) => own(r.platform));
+      if (round.length < 2 || ats.every((a) => a.getTime() === ats[0]!.getTime())) {
+        out.push({ index, round: [...round], at: ats[0] ?? base, group: null });
+        continue;
+      }
+      const group = newGroup();
+      round.forEach((r, i) => out.push({ index, round: [r], at: ats[i]!, group }));
+    }
+  });
+  return out;
 }

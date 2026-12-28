@@ -8,6 +8,7 @@ import type { Redo } from "@/lib/ai/redo-core";
 import { LANG_RE } from "@/lib/captions/languages";
 import { REDO_IDS, REDO_MAX } from "@/lib/ai/redo-core";
 import { recordGenerated } from "@/lib/ai/signals";
+import { captionTicket } from "@/lib/captions/multilingual";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,7 +87,8 @@ export const POST = route(
       throw new HttpError(503, "The assistant couldn't watch your video just now. Try again in a moment, or tell me about it yourself.", "AI_BUSY");
     }
     void recordGenerated(uid, { surface: "video", model, text: out.story, redo, postId: postId ?? null }); // R1544, never throws
-    return json({ story: out.story, ...(out.seen ? { seen: out.seen } : {}) });
+    // R1600: the versions call that completes this caption in its other language(s) rides on this charge.
+    return json({ story: out.story, ...(out.seen ? { seen: out.seen } : {}), ticket: captionTicket(uid, postId ?? "") });
   },
   { limit: [20, 60_000] },
 );

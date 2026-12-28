@@ -82,14 +82,16 @@ async function openAudio(blob: Blob): Promise<AudioReader | null> {
  * R1596: the soundtrack as 16 kHz mono, read from the file a range at a time (BlobSource slices it), so a long
  * video never sits in memory whole. Null when this browser can't decode it that way; the caller reads it whole.
  */
-export async function rangedMono(blob: Blob, signal?: AbortSignal, open: (b: Blob) => Promise<AudioReader | null> = openAudio): Promise<Float32Array | null> {
+export async function rangedMono(blob: Blob, signal?: AbortSignal, open: (b: Blob) => Promise<AudioReader | null> = openAudio, until = Infinity): Promise<Float32Array | null> {
   const r = await open(blob).catch(() => null);
   if (!r) return null;
   try {
     if (!(r.duration > 0)) return null;
-    const out = new Float32Array(Math.ceil(r.duration * RATE));
+    const out = new Float32Array(Math.ceil(Math.min(r.duration, until) * RATE));
     for await (const { buffer: b, timestamp } of r.buffers()) {
       if (signal?.aborted) throw new DOMException("The read was stopped.", "AbortError");
+      // R1600: a language probe needs the first seconds only; the rest of the file is never decoded.
+      if (timestamp >= until) break;
       const step = b.sampleRate / RATE;
       const chans = Array.from({ length: b.numberOfChannels }, (_, c) => b.getChannelData(c));
       const from = Math.max(0, Math.round(Math.max(0, timestamp) * RATE));
@@ -107,6 +109,19 @@ export async function rangedMono(blob: Blob, signal?: AbortSignal, open: (b: Blo
   } finally {
     r.close();
   }
+}
+
+/** R1600: how much of the soundtrack the language probe hears. */
+export const PROBE_SECONDS = 30;
+
+/**
+ * R1600: the first PROBE_SECONDS of a file's sound as one WAV, for /api/ai/language. Null when this browser can't read
+ * it in ranges or the part is silent: the creator then picks the language, nothing waits on it.
+ */
+export async function probeAudio(blob: Blob, signal?: AbortSignal, open: (b: Blob) => Promise<AudioReader | null> = openAudio): Promise<{ wav: Blob; seconds: number } | null> {
+  const mono = await rangedMono(blob, signal, open, PROBE_SECONDS);
+  if (!mono || !mono.length || peakOf(mono) < SILENT_PEAK) return null;
+  return { wav: wav(mono), seconds: mono.length / RATE };
 }
 
 async function wholeMono(data: ArrayBuffer): Promise<Float32Array> {

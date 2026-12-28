@@ -36,6 +36,9 @@ export function NoCaption({ className, dark }: { className?: string; dark?: bool
 }
 
 /** R1558: the batch a post was booked in; a tap shows only that batch. */
+/** R1601: one batch item booked at its own time on each place (its parts share Post.splitGroup). */
+export const SPLIT_LABEL = "own time per place";
+
 export function BatchPill({ post, onBatch, className }: { post: Pick<CalendarPost, "batchId" | "batchName">; onBatch: (id: string, name: string | null) => void; className?: string }) {
   if (!post.batchId) return null;
   const name = post.batchName?.trim() || "Batch";
@@ -100,7 +103,7 @@ function PostCardImpl(props: Props) {
   const badge = notBooked ? "Not scheduled" : undefined;
   const bare = captionless(p);
   const batch = p.batchId ? p.batchName?.trim() || "Batch" : null;
-  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${notBooked ? "Draft, not scheduled" : DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}${bare ? ", no caption" : ""}${batch ? `, batch ${batch}` : ""}`;
+  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${notBooked ? "Draft, not scheduled" : DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}${bare ? ", no caption" : ""}${batch ? `, batch ${batch}` : ""}${p.splitGroup ? `, ${SPLIT_LABEL}` : ""}`;
 
   if (variant === "chip")
     return (
@@ -167,7 +170,7 @@ function PostCardImpl(props: Props) {
                 {batch && (
                   <span className="inline-flex min-w-0 max-w-[12rem] items-center gap-1 text-xs text-muted-foreground">
                     <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{batch}</span>
+                    <span className="truncate">{p.splitGroup ? `${batch} · ${SPLIT_LABEL}` : batch}</span>
                   </span>
                 )}
               </span>

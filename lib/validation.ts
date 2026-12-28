@@ -4,6 +4,7 @@ import { PLATFORM_META, PLATFORMS, type Platform } from "./domain";
 import { MAX_SLIDES, POST_FORMATS } from "./formats";
 import { DISPOSABLE_MESSAGE, isDisposableEmail } from "./disposable-email";
 import { optionsSchema } from "./target-options";
+import { CAPTION_LANGUAGES } from "./ai/adapt-core";
 
 export const platformSchema = z.enum(PLATFORMS);
 
@@ -172,7 +173,8 @@ export const frequencySchema = z.object({
   perWeek: z.number().int().min(1).max(21).nullable().optional(),
   days: z.enum(["weekdays", "weekends"]).nullable().optional(),
 });
-export const schedulePolicySchema = z.enum(["find", "keep", "custom"]);
+/** R1601: "times" = keep the dates, pick free times on them (lib/schedule/calendar-core suggestTimes). */
+export const schedulePolicySchema = z.enum(["times", "find", "keep", "custom"]);
 export const limitScopeSchema = z.enum(["workspace", "account"]);
 /** How a batch was placed on the calendar, so the server checks it the same way again right before it books. */
 export const batchPlacementSchema = z.object({
@@ -184,13 +186,29 @@ export const batchPlacementSchema = z.object({
   /** The preview's reservation: booked or let go with this request. */
   holdId: holdIdSchema.nullable().optional(),
   scope: limitScopeSchema.optional(),
+  /** R1601: "separate" = each place of an item has its own time (items[].times), "same" (default) = one time for all. */
+  timing: z.enum(["same", "separate"]).optional(),
 });
+/** R1601: the rules "keep dates, adjust times" works by (Settings > Scheduling and the conflict dialog). */
+const timeRangeSchema = z.object({ from: timeOfDay, to: timeOfDay }).refine((r) => {
+  const m = (t: string) => Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
+  return m(r.to) - m(r.from) >= 30;
+}, "Leave at least 30 minutes between the start and the end.");
+const platformTimesSchema = z.record(z.string().regex(/^[a-z]{1,20}$/), z.array(timeOfDay).max(6, "Six times per place, please."));
 /** POST /api/schedule/preview: where new items would go, and what is already on those days. */
 export const schedulePreviewSchema = z.object({
   platforms: z.array(platformSchema).max(PLATFORMS.length).optional(),
   accountIds: z.array(z.string().cuid()).max(10).optional(),
   items: z
-    .array(z.object({ id: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/), title: z.string().max(200).nullable().optional(), at: z.string().datetime().nullable().optional() }))
+    .array(
+      z.object({
+        id: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/),
+        title: z.string().max(200).nullable().optional(),
+        at: z.string().datetime().nullable().optional(),
+        /** R1601: this item goes only to these places (a "separate times" part); not sent = every place of the batch. */
+        platforms: z.array(platformSchema).max(PLATFORMS.length).optional(),
+      }),
+    )
     .min(1, "Add at least one post.")
     .max(120, "120 posts at a time, please."),
   policy: schedulePolicySchema,
@@ -202,13 +220,31 @@ export const schedulePreviewSchema = z.object({
   hold: z.boolean().optional(),
   holdId: holdIdSchema.nullable().optional(),
   gridDays: z.number().int().min(7).max(120).optional(),
+  /** R1601: rules tried in the dialog before they are saved; not sent = the saved ones. */
+  intervalMin: z.number().int().min(15).max(720).nullable().optional(),
+  range: timeRangeSchema.nullable().optional(),
+  maxPerDay: z.number().int().min(1).max(10).nullable().optional(),
 });
 /** PATCH /api/schedule/prefs. A field not sent keeps its value; limit null = no limit. */
 export const schedulePrefsSchema = z.object({
   limit: frequencySchema.nullable().optional(),
   scope: limitScopeSchema.optional(),
   time: timeOfDay.nullable().optional(),
+  /** R1601: minimum gap between posts on one account, minutes. Null = the default when suggesting times. */
+  intervalMin: z.number().int().min(15, "At least 15 minutes between posts.").max(720, "Up to 12 hours between posts.").nullable().optional(),
+  range: timeRangeSchema.nullable().optional(),
+  platformTimes: platformTimesSchema.optional(),
 });
+/** POST /api/schedule/move: booked posts moved to new times together (Calendar drag and drop, a batch's board). */
+export const rescheduleSchema = z.object({
+  moves: z
+    .array(z.object({ postId: z.string().cuid(), scheduledAt: z.string().datetime(), expectedUpdatedAt: z.string().datetime().optional() }))
+    .min(1, "Pick a post to move.")
+    .max(60, "Sixty posts at a time, please."),
+  /** Days over the posting limit or gap the person saw and said yes to (YYYY-MM-DD in their time zone). */
+  confirmedDays: z.array(civilDay).max(120).optional(),
+});
+export const undoMoveSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{8,40}$/) });
 
 /** Bulk scheduling: up to 10 posts of one kind, the same destinations, each with its own time. */
 export const BULK_FORMATS = ["video", "photo", "text"] as const;
@@ -230,6 +266,12 @@ export const bulkScheduleSchema = z
           caption: z.string().max(5000).optional().nullable(),
           hashtags: z.string().max(1000).optional().nullable(),
           scheduledAt: z.string().datetime(),
+          /** R1601: with schedule.timing "separate", each place's own time (a place not listed uses scheduledAt). */
+          times: z
+            .array(z.object({ platform: platformSchema, scheduledAt: z.string().datetime() }))
+            .max(PLATFORMS.length)
+            .optional()
+            .nullable(),
           /** R1557: words written for each place (the batch's AI captions, as reviewed). A place listed here uses these instead of the shared caption. */
           copy: z
             .array(
@@ -343,6 +385,8 @@ export const adaptRequestSchema = z.object({
   fresh: z.boolean().optional(),
   /** The creator chose to go ahead with a short message after Pip asked for more. */
   noClarify: z.boolean().optional(),
+  /** R1600: the language these places are written in (a place set to publish the English version: "en"). */
+  language: z.enum(CAPTION_LANGUAGES).optional(),
 });
 
 export const replySuggestRequestSchema = z.object({

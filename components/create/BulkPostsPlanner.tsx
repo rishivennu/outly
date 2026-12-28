@@ -23,8 +23,9 @@ import { cn } from "@/lib/utils";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
-import { itemId, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
-import { rhythmLabel } from "@/lib/schedule/preview-core";
+import { itemId, suggestedTimes, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
+import { BatchBoard, type BoardCard, type Timing } from "@/components/schedule/BatchBoard";
+import { rhythmLabel, unitTimes, type PlaceTime } from "@/lib/schedule/preview-core";
 import type { AccountView, PostView } from "./types";
 
 export type BulkKind = "photo" | "text";
@@ -42,6 +43,8 @@ interface Row {
   at: string | null;
   /** The creator picked this time themselves, so a new plan leaves it alone. */
   pinned: boolean;
+  /** R1601: with "Own time per place", a place's own time (a place not listed goes at `at`). */
+  times?: Partial<Record<Platform, string>>;
 }
 type Plan = BulkPlan;
 type Done = { posts: PostView[]; failed: { index: number; postId: string; message: string }[]; warnings?: { index: number; message: string }[] };
@@ -137,14 +140,16 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     return (kind === "text" ? titleFromText(r.caption) : r.title.trim()) || `${word.one[0].toUpperCase() + word.one.slice(1)} ${i + 1}`;
   };
   const respace = () => setRows((rs) => rs.map((r) => ({ ...r, pinned: false })));
-  const cal = useBatchCalendar({ platforms, accountIds: sendIds, items: rows.map((r, i) => ({ title: rowTitle(i), at: r.at, pinned: r.pinned })), format: kind, onReplan: respace });
+  const [timing, setTiming] = useState<Timing>("same");
+  const partsOf = (r: Row): PlaceTime[] | null => (timing === "separate" && r.at ? platforms.map((p) => ({ platform: p, at: r.times?.[p] ?? r.at! })) : null);
+  const cal = useBatchCalendar({ platforms, accountIds: sendIds, items: rows.map((r, i) => ({ title: rowTitle(i), at: r.at, pinned: r.pinned, parts: partsOf(r) })), format: kind, onReplan: respace, timing, nameOf: (p) => PLATFORM_META[p as Platform]?.name ?? p });
   const plan: Plan | null = cal.plan;
   const placesText = multi ? `${acctIds.length} account${acctIds.length === 1 ? "" : "s"}` : joinAnd(platforms.map((p) => PLATFORM_META[p].name));
   useEffect(() => {
     if (!plan) return;
     setRows((rs) => {
       const pinned = new Set(rs.filter((r) => r.pinned && r.at).map((r) => r.at));
-      const free = plan.slots.filter((s) => !pinned.has(s));
+      const free = suggestedTimes(plan).filter((s) => !pinned.has(s));
       let i = 0;
       return rs.map((r) => (r.pinned ? r : { ...r, at: free[i++] ?? r.at }));
     });
@@ -182,7 +187,9 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
   /** `placed`: the conflict dialog's choice (how, the days confirmed, the held days, the times it settled on). */
   const book = async (placed?: Placement) => {
     if (inFlight.current) return;
-    const atOf = (i: number) => placed?.times?.[itemId(i)] ?? rows[i]!.at;
+    const back = placed?.times ? unitTimes(cal.units, placed.times, rows.length) : null;
+    const atOf = (i: number) => back?.[i]?.at ?? rows[i]!.at;
+    const partsAt = (i: number) => (back?.[i] ? back[i]!.parts : partsOf(rows[i]!));
     // R1589: a batch never lands on a busy calendar silently. Conflicts open the one dialog first.
     if (cal.needsChoice(placed)) return;
     const late = firstTooSoon(rows.map((_, i) => atOf(i)), Date.now());
@@ -195,7 +202,7 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     document.getElementById("bulk-status")?.focus();
     setBusy(true);
     setBookError(null);
-    const items = rows.map((x, i) => ({ ...(kind === "photo" ? { mediaId: x.media!.id } : {}), title: kind === "text" ? titleFromText(x.caption) : x.title, caption: x.caption, hashtags: tags || null, scheduledAt: atOf(i)! }));
+    const items = rows.map((x, i) => ({ ...(kind === "photo" ? { mediaId: x.media!.id } : {}), title: kind === "text" ? titleFromText(x.caption) : x.title, caption: x.caption, hashtags: tags || null, scheduledAt: atOf(i)!, ...(partsAt(i)?.length ? { times: partsAt(i)!.map((t) => ({ platform: t.platform, scheduledAt: t.at })) } : {}) }));
     const n = items.length;
     const batch = { id: batchId, name: `Batch · ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${n} ${kind === "photo" ? "photo" : "text post"}${n === 1 ? "" : "s"}` };
     // R1589: how it was placed goes with it, so the server checks the calendar the same way inside its lock.
@@ -211,7 +218,7 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
     } catch (e) {
       // The calendar changed since the preview, or a day wasn't confirmed: nothing was written. That is the one
       // conflict dialog again, with the fresh free days, and a new key for whatever is sent next.
-      if (await cal.refused(e, Object.fromEntries(items.map((x, i) => [itemId(i), x.scheduledAt])))) {
+      if (await cal.refused(e, Object.fromEntries(cal.units.map((u) => [u.id, placed?.times?.[u.id] ?? u.at ?? ""])))) {
         lastKey.current = null;
         return;
       }
@@ -371,7 +378,7 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
               <p className="mt-6 flex items-start gap-2 text-sm text-muted-foreground" aria-live="polite">
                 <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                 <span>
-                  Spaced over the days ahead at {rhythmLabel(cal.freq, word.one).toLowerCase()}, skipping days your calendar already fills. {plan.reason}
+                  Spaced over the days ahead at {rhythmLabel(cal.freq, word.one).toLowerCase()}, from your first day. A day that already has posts asks you first. {plan.reason}
                 </span>
               </p>
             )}
@@ -451,6 +458,33 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
               })}
             </ol>
 
+            {/* R1601: the batch as cards to reorder or move before booking */}
+            {rows.length > 1 && (
+              <BatchBoard
+                cards={rows.map((r, i): BoardCard => ({
+                  id: itemId(i),
+                  title: rowTitle(i),
+                  thumb: r.preview ?? null,
+                  places: platforms,
+                  placesLabel: placesText,
+                  at: r.at,
+                  pinned: r.pinned,
+                  caption: r.caption.trim() ? "ready" : "missing",
+                  times: r.times,
+                }))}
+                tz={tz}
+                noun={word.one}
+                conflicts={cal.view?.conflicts.items ?? []}
+                preview={(at) => cal.previewAsk({ policy: "custom", at })}
+                onApply={(next) => setRows((rs) => next.order.map((id) => ({ ...rs[Number(id) - 1]!, at: next.at[id] ?? null, pinned: !!next.pinned[id] })))}
+                timing={timing}
+                onTiming={platforms.length > 1 ? setTiming : undefined}
+                onPlaceTime={(id, p, iso) => setRows((rs) => rs.map((r, i) => (itemId(i) === id ? { ...r, times: { ...r.times, [p]: iso }, pinned: true } : r)))}
+                peakHours={plan?.peakHours}
+                disabled={busy}
+              />
+            )}
+
             {/* R1589: the batch on the calendar, before anything is booked */}
             {rows.length > 0 && (
               <BatchPreview
@@ -505,14 +539,15 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
             onClose={cal.closeClash}
             tz={tz}
             noun={word.one}
-            items={rows.map((_, i) => ({ id: itemId(i), title: rowTitle(i) }))}
-            times={Object.fromEntries(rows.map((r, i) => [itemId(i), r.at ?? ""]))}
+            items={cal.units.map((u) => ({ id: u.id, title: u.title }))}
+            times={Object.fromEntries(cal.units.map((u) => [u.id, u.at ?? ""]))}
             current={cal.clash?.current ?? null}
             changed={cal.clash?.changed ?? null}
             preview={cal.previewAsk}
             busy={busy}
             onConfirm={(c: ConflictChoice) => {
-              setRows((rs) => rs.map((r, i) => (c.times[itemId(i)] ? { ...r, at: c.times[itemId(i)]!, pinned: c.policy !== "find" || r.pinned } : r)));
+              const back = unitTimes(cal.units, c.times, rows.length);
+              setRows((rs) => rs.map((r, i) => (back[i]?.at ? { ...r, at: back[i]!.at!, times: back[i]!.parts ? Object.fromEntries(back[i]!.parts!.map((t) => [t.platform, t.at])) : r.times, pinned: c.policy !== "find" || r.pinned } : r)));
               cal.closeClash();
               void book({ policy: c.policy, confirmedDays: c.confirmedDays, holdId: c.holdId, times: c.times });
             }}

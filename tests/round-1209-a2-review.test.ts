@@ -38,7 +38,7 @@ describe("R1209 A2: the Step 3 entry write", () => {
     expect(gate).toBeLessThan(effect.indexOf("adaptTried.current = key"));
   });
   test("re-runs when that ask ends", () => {
-    expect(effect).toContain("[step, phase, caption, online, adapting, placesKey, asking, captionAsk]");
+    expect(effect).toContain("[step, phase, caption, online, adapting, placesKey, asking, captionAsk, mlKeys]");
   });
 });
 

@@ -115,11 +115,14 @@ export async function postUsage(userId: string, now = new Date()) {
   // launchedAt is when the post was sent or booked; older rows only have createdAt.
   // Spent slots (FeatureUse "post"); the post count covers posts sent before slots existed. 1142: deleting a post
   // through Outlly (lib/posts/delete.ts) gives its slot back; a row removed any other way does not.
-  const [spent, legacy] = await Promise.all([
+  // R1601: the posts one batch item was split into (separate times per platform) are one post: one per group.
+  const launched = { userId, status: { not: "draft" }, OR: [{ launchedAt: { gte: from } }, { launchedAt: null, createdAt: { gte: from } }] };
+  const [spent, legacy, groups] = await Promise.all([
     e.postLimit > 0 ? db.featureUse.count({ where: { userId, feature: "post", period: periodKey(e.postPeriod, now) } }) : 0,
-    db.post.count({ where: { userId, status: { not: "draft" }, OR: [{ launchedAt: { gte: from } }, { launchedAt: null, createdAt: { gte: from } }] } }),
+    db.post.count({ where: { ...launched, splitGroup: null } }),
+    db.post.findMany({ where: { ...launched, splitGroup: { not: null } }, distinct: ["splitGroup"], select: { splitGroup: true } }),
   ]);
-  const used = Math.max(spent, legacy);
+  const used = Math.max(spent, legacy + groups.length);
   return { ...e, used, left: e.postLimit > 0 ? Math.max(0, e.postLimit - used) : Infinity };
 }
 
@@ -186,7 +189,7 @@ async function reserve(userId: string, feature: string, period: string, ref: str
  * 1142: deleting the post in Outlly gives the slot back (releasePostSlot). Returns release() to call if the launch then fails.
  */
 export async function spendPost(userId: string, postId: string, now = new Date()) {
-  const u = await postUsage(userId, now);
+  const [u, ref] = await Promise.all([postUsage(userId, now), postSlotRef(postId)]);
   if (u.postLimit <= 0) {
     // 1096: "unlimited" plans with a fair-use line never block; crossing it once a period tells the admin.
     if (fairUseCrossed(u.fairUsePosts, u.used, u.used + 1)) {
@@ -199,7 +202,14 @@ export async function spendPost(userId: string, postId: string, now = new Date()
   const full = () => limit(`You've used all ${u.postLimit} posts on ${u.planName} ${thisPeriod(p)}. Upgrade to post more, or ${resetHint(p)}.`, "posts");
   // Posts sent before slots existed still count (legacy), so the room left is postLimit minus those.
   const legacyOnly = Math.max(0, u.used - (await db.featureUse.count({ where: { userId, feature: "post", period: periodKey(p, now) } })));
-  return reserve(userId, "post", periodKey(p, now), postId, Math.max(0, u.postLimit - legacyOnly), full);
+  return reserve(userId, "post", periodKey(p, now), ref, Math.max(0, u.postLimit - legacyOnly), full);
+}
+
+/** R1601: what a post's slot is spent on: the post, or the group it was split into (its parts share one slot). */
+export const splitRef = (group: string) => `split:${group}`;
+export async function postSlotRef(postId: string): Promise<string> {
+  const g = (await db.post.findUnique({ where: { id: postId }, select: { splitGroup: true } }).catch(() => null))?.splitGroup;
+  return g ? splitRef(g) : postId;
 }
 
 /** R1591: "no limit" for one file. Plain JSON number, so the client reads it as it reads any limit. */

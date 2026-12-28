@@ -21,7 +21,7 @@ import { useToast } from "@/components/shared/Toast";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
-import { itemId, useBatchCalendar, type Placement } from "@/components/schedule/useBatchCalendar";
+import { itemId, useBatchCalendar, type Placement, suggestedTimes } from "@/components/schedule/useBatchCalendar";
 import { cn } from "@/lib/utils";
 import { Switch } from "./SetupFlow";
 
@@ -116,7 +116,7 @@ export function SeriesScheduler({
     if (!plan) return;
     setTimes((t) => {
       const pinnedAt = new Set(batch.filter((c) => t[c.id]?.pinned && t[c.id]?.at).map((c) => t[c.id]!.at));
-      const free = inOrder(plan.slots.filter((s) => !pinnedAt.has(s)), batch.length);
+      const free = inOrder(suggestedTimes(plan).filter((s) => !pinnedAt.has(s)), batch.length);
       let i = 0;
       return Object.fromEntries(batch.map((c) => [c.id, t[c.id]?.pinned ? t[c.id]! : { at: free[i++] ?? t[c.id]?.at ?? null, pinned: false }]));
     });

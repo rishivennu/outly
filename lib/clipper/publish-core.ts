@@ -1,6 +1,7 @@
 import { PLATFORM_META, type Platform } from "../domain";
 import type { MetricKey } from "../insights/post-core";
 import { availabilityOf, type Availability } from "../intelligence/core";
+import { captionOrEmpty } from "../captions/multilingual-core";
 
 /**
  * R1323: the pure side of posting a clip and reading how it did. What the composer is handed, what the clip screen
@@ -20,7 +21,8 @@ export interface ClipPrefill {
 export function clipPrefill(clip: { id: string; title: string; hook: string | null; caption: string | null; hashtags: string | null }, platforms: readonly Platform[]): ClipPrefill {
   const caption = (clip.caption ?? "").trim();
   const tags = (clip.hashtags ?? "").trim();
-  const story = [caption, tags].filter(Boolean).join("\n\n") || clip.title;
+  // R1600: a clip with no caption opens with its title only when the title is words, never a file name.
+  const story = [caption, tags].filter(Boolean).join("\n\n") || captionOrEmpty(clip.title);
   return { story: story.slice(0, 4000), hook: clip.hook?.trim() || null, title: clip.title.slice(0, 200), platforms: [...platforms], clipId: clip.id };
 }
 

@@ -30,8 +30,22 @@ export const PROPOSE_LEAD_MS = 15 * 60_000;
  * and a single post is checked only for exact clashes and platform caps, as before R1589. `time` is the preferred
  * time of day for new batches (null = the account's best times).
  */
-export type SchedulePrefs = { limit: Frequency | null; scope: LimitScope; time: HM | null };
-export const DEFAULT_SCHEDULE_PREFS: SchedulePrefs = { limit: null, scope: "workspace", time: null };
+export type TimeRange = { from: HM; to: HM };
+/**
+ * R1601 adds the creator's time rules (all optional, read back-compatibly): the minimum gap between two posts on one
+ * account (null = DEFAULT_INTERVAL_MIN for suggestions, enforced only once set), the hours posts may go out in (null =
+ * DEFAULT_RANGE), and posting times of their own per platform. The most a day takes is `limit.perDay`.
+ */
+export type SchedulePrefs = { limit: Frequency | null; scope: LimitScope; time: HM | null; intervalMin: number | null; range: TimeRange | null; platformTimes: Record<string, HM[]> };
+/** R1601: conflicts are counted per account by default; the workspace-wide count is the creator's choice. */
+export const DEFAULT_SCHEDULE_PREFS: SchedulePrefs = { limit: null, scope: "account", time: null, intervalMin: null, range: null, platformTimes: {} };
+/** Rows saved from R1601 on carry this; older rows always stored the old "workspace" default, so theirs reads as unset. */
+export const PREFS_VERSION = 2;
+export const DEFAULT_INTERVAL_MIN = 180;
+export const INTERVAL_MIN = 15;
+export const INTERVAL_MAX = 720;
+export const DEFAULT_RANGE: TimeRange = { from: { h: 10, min: 0 }, to: { h: 22, min: 0 } };
+export const PLATFORM_TIMES_MAX = 6;
 
 const int = (v: unknown, lo: number, hi: number): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
@@ -69,9 +83,44 @@ export function hmOf(v: unknown): HM | null {
 }
 export const hmKey = (t: HM) => `${String(t.h).padStart(2, "0")}:${String(t.min).padStart(2, "0")}`;
 
+const minuteOf = (t: HM) => t.h * 60 + t.min;
+const hmAt = (m: number): HM => ({ h: Math.floor(m / 60), min: m % 60 });
+
+/** A gap in minutes (15 min to 12 h), or null. */
+export const intervalOf = (v: unknown): number | null => int(v, INTERVAL_MIN, INTERVAL_MAX);
+
+/** {from, to} as "HH:MM" or {h, min}; at least 30 minutes long, else null. */
+export function rangeOf(v: unknown): TimeRange | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const from = hmOf(o.from);
+  const to = hmOf(o.to);
+  return from && to && minuteOf(to) - minuteOf(from) >= 30 ? { from, to } : null;
+}
+
+/** {instagram: ["16:00", "22:00"]} cleaned: known-looking platform keys, up to PLATFORM_TIMES_MAX times each, in clock order. */
+export function platformTimesOf(v: unknown): Record<string, HM[]> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, HM[]> = {};
+  for (const [k, xs] of Object.entries(v as Record<string, unknown>).slice(0, 16)) {
+    if (!/^[a-z]{1,20}$/.test(k) || !Array.isArray(xs)) continue;
+    const times = [...new Map(xs.map(hmOf).filter((t): t is HM => !!t).map((t) => [hmKey(t), t])).values()].sort((a, b) => minuteOf(a) - minuteOf(b)).slice(0, PLATFORM_TIMES_MAX);
+    if (times.length) out[k] = times;
+  }
+  return out;
+}
+
 export function prefsOf(v: unknown): SchedulePrefs {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  return { limit: frequencyOf(o.limit), scope: o.scope === "account" ? "account" : "workspace", time: hmOf(o.time) };
+  const versioned = typeof o.v === "number" && o.v >= PREFS_VERSION;
+  return {
+    limit: frequencyOf(o.limit),
+    scope: o.scope === "workspace" && versioned ? "workspace" : "account",
+    time: hmOf(o.time),
+    intervalMin: intervalOf(o.intervalMin),
+    range: rangeOf(o.range),
+    platformTimes: platformTimesOf(o.platformTimes),
+  };
 }
 
 /** The keys a booking is counted on: every account it goes to, and the whole workspace when the limit is workspace-wide. */
@@ -88,7 +137,8 @@ export type CalEntry = { id: string; at: Date; accounts: string[]; kind: EntryKi
 /** A new item and where it would go. */
 export type Proposal = { id: string; at: Date; accounts: string[]; title?: string | null };
 
-export type ConflictKind = ViolationKind;
+/** R1601 "interval": two posts on one account closer than the creator's minimum gap. */
+export type ConflictKind = ViolationKind | "interval";
 export type DayConflict = { day: string; civil: Civil; kinds: ConflictKind[]; existing: string[]; proposed: string[] };
 export type ConflictSummary = {
   days: DayConflict[];
@@ -99,7 +149,7 @@ export type ConflictSummary = {
 };
 export const NO_CONFLICTS: ConflictSummary = { days: [], items: [], withExisting: 0 };
 
-const KIND_ORDER: ConflictKind[] = ["frequency", "week", "gap", "exact"];
+const KIND_ORDER: ConflictKind[] = ["frequency", "week", "gap", "interval", "exact"];
 
 /**
  * Where the new items break the rhythm, by day. Only conflicts that involve a new item are reported: the
@@ -314,8 +364,9 @@ export function batchSummary(proposed: readonly Proposal[], conflicts: ConflictS
 
 /* ---------- committing ---------- */
 
-export type Policy = "find" | "keep" | "custom";
-export const POLICIES: readonly Policy[] = ["find", "keep", "custom"];
+/** R1601 "times": keep each new item's date and give it a free time that day (suggestTimes). */
+export type Policy = "find" | "keep" | "custom" | "times";
+export const POLICIES: readonly Policy[] = ["times", "find", "keep", "custom"];
 export type CommitCheck = { ok: true; conflicts: ConflictSummary } | { ok: false; conflicts: ConflictSummary; unconfirmed: string[] };
 
 /**
@@ -323,10 +374,14 @@ export type CommitCheck = { ok: true; conflicts: ConflictSummary } | { ok: false
  * free days, so any conflict means the calendar changed since the preview (another tab, the Agent): refuse and
  * plan again. "keep" and "custom" write conflicts only on the days the creator confirmed (`confirmed` day keys).
  */
-export function commitCheck(existing: readonly CalEntry[], proposed: readonly Proposal[], o: { freq: Frequency | null; scope: LimitScope; tz: string; policy: Policy; confirmed?: readonly string[] }): CommitCheck {
-  const conflicts = batchConflicts(existing, proposed, o);
+export function commitCheck(existing: readonly CalEntry[], proposed: readonly Proposal[], o: { freq: Frequency | null; scope: LimitScope; tz: string; policy: Policy; confirmed?: readonly string[]; rules?: TimeRules | null; interval?: number | null }): CommitCheck {
+  // "times" promised free times on the kept dates: checked by the time rules, never by the batch's rhythm.
+  const conflicts =
+    o.policy === "times" && o.rules
+      ? timesConflicts(existing, proposed, { rules: o.rules, scope: o.scope, tz: o.tz })
+      : mergeConflicts(batchConflicts(existing, proposed, o), o.interval ? intervalConflicts(existing, proposed, { minutes: o.interval, tz: o.tz }) : NO_CONFLICTS);
   if (!conflicts.days.length) return { ok: true, conflicts };
-  const ok = new Set(o.policy === "find" ? [] : (o.confirmed ?? []));
+  const ok = new Set(o.policy === "find" || o.policy === "times" ? [] : (o.confirmed ?? []));
   const unconfirmed = conflicts.days.map((d) => d.day).filter((d) => !ok.has(d));
   return unconfirmed.length ? { ok: false, conflicts, unconfirmed } : { ok: true, conflicts };
 }
@@ -345,3 +400,270 @@ export const conflictDays = (c: ConflictSummary) => c.days.map((d) => d.day);
 
 /** Two times within EXACT_MS on one account read as the same slot; exported for the screens' warnings. */
 export { EXACT_MS };
+
+/* ---------- R1601: keep the dates, adjust the times ---------- */
+
+export type TimeRules = { intervalMin: number; range: TimeRange; maxPerDay: number | null; platformTimes: Record<string, HM[]> };
+
+/** The rules suggestTimes works by, from the creator's prefs (defaults filled in). */
+export function rulesOf(p: Pick<SchedulePrefs, "limit" | "intervalMin" | "range" | "platformTimes">): TimeRules {
+  return { intervalMin: p.intervalMin ?? DEFAULT_INTERVAL_MIN, range: p.range ?? DEFAULT_RANGE, maxPerDay: p.limit ? effective(p.limit).perDay : null, platformTimes: p.platformTimes ?? {} };
+}
+
+export type TimesItem = { id: string; day: Civil; accounts: string[]; platforms?: readonly string[] };
+export type TimesBlock = "max" | "interval" | "range" | "past";
+export type TimesAlternative =
+  | { kind: "find"; label: string }
+  | { kind: "interval"; minutes: number; label: string }
+  | { kind: "range"; from: string; to: string; label: string }
+  | { kind: "max"; perDay: number; label: string }
+  | { kind: "keep"; label: string };
+export type TimesDay = { day: string; civil: Civil; asked: number; fit: number; blocks: TimesBlock[] };
+export type TimesResult = { slots: { id: string; at: Date }[]; unfit: string[]; days: TimesDay[]; message: string | null; alternatives: TimesAlternative[] };
+
+const durLabel = (m: number) => (m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} minutes`);
+const round5 = (m: number) => Math.round(m / 5) * 5;
+
+/** k times spread evenly over the range (one = its middle), on 5-minute marks. */
+export function gridTimes(range: TimeRange, k: number): HM[] {
+  const a = minuteOf(range.from);
+  const b = minuteOf(range.to);
+  if (k <= 1) return [hmAt(round5((a + b) / 2))];
+  return [...new Set(Array.from({ length: k }, (_, j) => Math.min(b, round5(a + (j * (b - a)) / (k - 1)))))].map(hmAt);
+}
+
+type Book = { ms: number[]; day: Map<string, number> };
+
+class TimesLedger {
+  private keys = new Map<string, Book>();
+  constructor(private readonly tz: string) {}
+  private of(k: string) {
+    let b = this.keys.get(k);
+    if (!b) this.keys.set(k, (b = { ms: [], day: new Map() }));
+    return b;
+  }
+  add(keys: readonly string[], at: Date, day?: string) {
+    const d = day ?? civilKey(civilAt(at, this.tz));
+    for (const k of new Set(keys)) {
+      const b = this.of(k);
+      b.ms.push(at.getTime());
+      b.day.set(d, (b.day.get(d) ?? 0) + 1);
+    }
+  }
+  count(k: string, day: string) {
+    return this.keys.get(k)?.day.get(day) ?? 0;
+  }
+  /** Why `at` doesn't fit for these keys, or null when it does. The workspace key counts the day, never the minutes. */
+  block(keys: readonly string[], at: Date, day: string, rules: Pick<TimeRules, "intervalMin" | "maxPerDay">): TimesBlock | null {
+    const ms = at.getTime();
+    const gap = Math.max(rules.intervalMin * 60_000, EXACT_MS);
+    for (const k of keys) {
+      const b = this.keys.get(k);
+      if (!b) continue;
+      if (rules.maxPerDay !== null && (b.day.get(day) ?? 0) >= rules.maxPerDay) return "max";
+      if (k !== WORKSPACE_KEY && b.ms.some((x) => Math.abs(x - ms) < gap)) return "interval";
+    }
+    return null;
+  }
+  clone() {
+    const c = new TimesLedger(this.tz);
+    for (const [k, b] of this.keys) c.keys.set(k, { ms: [...b.ms], day: new Map(b.day) });
+    return c;
+  }
+}
+
+/**
+ * One day's items, in order, at the widest even spacing that fits: the range split into k points (k = n, n + 1, ...);
+ * each item takes its platform's own posting times first, else the next point after the item before it that keeps
+ * the interval from every post on each of its accounts (existing and new), stays under the day's maximum and is not
+ * about to pass. The first k that places every item wins; otherwise the k that places the most.
+ */
+/** A day's clock times as instants, worked out once (the zone lookup is the slow part). Null = not on that day (a DST gap). */
+const dayClock = (c: Civil, tz: string) => {
+  const day = civilKey(c);
+  const memo = new Map<number, Date | null>();
+  return (t: HM) => {
+    const m = minuteOf(t);
+    if (!memo.has(m)) {
+      const at = atLocal(c, t, tz);
+      memo.set(m, civilKey(civilAt(at, tz)) === day ? at : null);
+    }
+    return memo.get(m)!;
+  };
+};
+
+function placeDay(ledger: TimesLedger, items: readonly (TimesItem & { keys: string[] })[], c: Civil, rules: TimeRules, tz: string, lead: number, clock = dayClock(c, tz)) {
+  const day = civilKey(c);
+  const span = minuteOf(rules.range.to) - minuteOf(rules.range.from);
+  const maxK = Math.min(items.length + 16, Math.floor(span / 5) + 1);
+  let best: { placed: { id: string; at: Date }[]; ledger: TimesLedger } | null = null;
+  // From one point up: a day that can't take every item keeps the widest spacing for the ones it can.
+  for (let k = 1; k <= Math.max(maxK, items.length); k++) {
+    const grid = gridTimes(rules.range, k);
+    const l = ledger.clone();
+    const placed: { id: string; at: Date }[] = [];
+    let prev = -Infinity;
+    for (const it of items) {
+      const own = (it.platforms ?? []).flatMap((p) => rules.platformTimes[p] ?? []).sort((a, b) => minuteOf(a) - minuteOf(b));
+      let pick: Date | null = null;
+      for (const t of [...own, ...grid]) {
+        const at = clock(t);
+        if (at && at.getTime() > lead && at.getTime() > prev && !l.block(it.keys, at, day, rules)) {
+          pick = at;
+          break;
+        }
+      }
+      if (!pick) continue;
+      l.add(it.keys, pick, day);
+      placed.push({ id: it.id, at: pick });
+      prev = pick.getTime();
+    }
+    if (!best || placed.length > best.placed.length) best = { placed, ledger: l };
+    if (placed.length === items.length) break;
+  }
+  return best!;
+}
+
+/**
+ * "Keep dates, adjust times": every new item stays on its date and gets a free time that day, per destination, in the
+ * creator's zone, never in the past, by the creator's rules. Existing posts never move. Items the rules can't fit are
+ * listed with the reason in plain words and concrete ways out (later dates, a shorter gap, wider hours, a higher daily
+ * maximum, or keeping them anyway after confirming). Spec example: an Instagram reel at 8:00 and two new ones the same
+ * day, hours 10:00 to 22:00, 3 hours apart: 16:00 and 22:00.
+ */
+export function suggestTimes(input: { existing: readonly CalEntry[]; items: readonly TimesItem[]; rules: TimeRules; scope: LimitScope; tz: string; now: Date; noun?: string }): TimesResult {
+  const { rules, tz } = input;
+  const noun = input.noun ?? "post";
+  const lead = input.now.getTime() + PROPOSE_LEAD_MS;
+  const fresh = new Set(input.items.map((i) => i.id));
+  const ledger = new TimesLedger(tz);
+  for (const e of input.existing) if (!fresh.has(e.id)) ledger.add(keysFor(e.accounts, input.scope), e.at);
+  const keyed = input.items.map((it) => ({ ...it, keys: keysFor(it.accounts, input.scope) }));
+  const byDay = new Map<string, typeof keyed>();
+  for (const it of keyed) byDay.set(civilKey(it.day), [...(byDay.get(civilKey(it.day)) ?? []), it]);
+  const days = [...byDay.keys()].sort();
+  const slots: { id: string; at: Date }[] = [];
+  const unfit: string[] = [];
+  const problems: TimesDay[] = [];
+  const alt = { interval: Infinity, from: rules.range.from, to: rules.range.to, wider: false, perDay: 0 };
+  for (const key of days) {
+    const items = byDay.get(key)!;
+    const c = items[0]!.day;
+    const before = ledger.clone();
+    const clock = dayClock(c, tz);
+    const r = placeDay(ledger, items, c, rules, tz, lead, clock);
+    for (const p of r.placed) {
+      slots.push(p);
+      ledger.add(items.find((i) => i.id === p.id)!.keys, p.at, key);
+    }
+    if (r.placed.length === items.length) continue;
+    const left = items.filter((i) => !r.placed.some((p) => p.id === i.id));
+    unfit.push(...left.map((i) => i.id));
+    const fits = (o: Partial<TimeRules>, from = lead) => placeDay(before, items, c, { ...rules, ...o }, tz, from, clock).placed.length === items.length;
+    const blocks: TimesBlock[] = [];
+    if (atLocal(c, rules.range.from, tz).getTime() <= lead && fits({}, -Infinity)) blocks.push("past");
+    // The day maximum is plain arithmetic; the gap and the hours are tried with it lifted when it is what binds.
+    const need = Math.max(...items.flatMap((i) => i.keys.filter((k) => k !== WORKSPACE_KEY || input.scope === "workspace").map((k) => before.count(k, key) + items.filter((x) => x.keys.includes(k)).length)));
+    const relax: Partial<TimeRules> = {};
+    if (rules.maxPerDay !== null && need > rules.maxPerDay) {
+      blocks.push("max");
+      alt.perDay = Math.max(alt.perDay, Math.min(PER_DAY_MAX, need));
+      relax.maxPerDay = null;
+    }
+    if (!fits(relax)) {
+      for (let m = rules.intervalMin - 15; m >= INTERVAL_MIN; m -= 15) {
+        if (fits({ ...relax, intervalMin: m })) {
+          blocks.push("interval");
+          alt.interval = Math.min(alt.interval, m);
+          break;
+        }
+      }
+      for (const w of [{ from: { h: 8, min: 0 }, to: { h: 23, min: 0 } }, { from: { h: 6, min: 0 }, to: { h: 23, min: 55 } }]) {
+        const range = { from: minuteOf(w.from) < minuteOf(rules.range.from) ? w.from : rules.range.from, to: minuteOf(w.to) > minuteOf(rules.range.to) ? w.to : rules.range.to };
+        if (minuteOf(range.from) === minuteOf(rules.range.from) && minuteOf(range.to) === minuteOf(rules.range.to)) continue;
+        if (fits({ ...relax, range })) {
+          blocks.push("range");
+          if (minuteOf(range.from) < minuteOf(alt.from)) alt.from = range.from;
+          if (minuteOf(range.to) > minuteOf(alt.to)) alt.to = range.to;
+          alt.wider = true;
+          break;
+        }
+      }
+      if (!blocks.includes("interval") && !blocks.includes("range") && !blocks.includes("past")) blocks.push("interval");
+    }
+    problems.push({ day: key, civil: c, asked: items.length, fit: r.placed.length, blocks });
+  }
+  if (!problems.length) return { slots, unfit, days: [], message: null, alternatives: [] };
+  const first = problems[0]!;
+  const range = `${timeLabel(rules.range.from)} to ${timeLabel(rules.range.to)}`;
+  const why: string[] = [];
+  if (first.blocks.includes("past")) why.push("most of that day's posting hours have already passed");
+  if (first.blocks.includes("max")) why.push(`your limit is ${rules.maxPerDay} post${rules.maxPerDay === 1 ? "" : "s"} a day on each account`);
+  if (first.blocks.includes("interval") || first.blocks.includes("range")) why.push(`posts need ${durLabel(rules.intervalMin)} between them inside ${range}`);
+  const n = (x: number) => `${x} new ${noun}${x === 1 ? "" : "s"}`;
+  const more = problems.length > 1 ? ` ${problems.length - 1} more day${problems.length === 2 ? " has" : "s have"} the same problem.` : "";
+  const message = `Only ${first.fit} of ${n(first.asked)} fit${first.fit === 1 ? "s" : ""} on ${dayLabel(first.civil)}: ${why.join(", and ")}.${more}`;
+  const alternatives: TimesAlternative[] = [{ kind: "find", label: `Find later dates for the ${unfit.length === 1 ? "one that doesn't fit" : `${unfit.length} that don't fit`}` }];
+  if (Number.isFinite(alt.interval)) alternatives.push({ kind: "interval", minutes: alt.interval, label: `Allow ${durLabel(alt.interval)} between posts` });
+  if (alt.wider) alternatives.push({ kind: "range", from: hmKey(alt.from), to: hmKey(alt.to), label: `Post between ${timeLabel(alt.from)} and ${timeLabel(alt.to)}` });
+  if (alt.perDay > (rules.maxPerDay ?? 0)) alternatives.push({ kind: "max", perDay: alt.perDay, label: `Allow ${alt.perDay} posts a day` });
+  alternatives.push({ kind: "keep", label: "Keep the times anyway, after confirming" });
+  return { slots, unfit, days: problems, message, alternatives };
+}
+
+/** Where new items break the time rules (day maximum, minimum gap, same minute) against the calendar and each other. */
+export function timesConflicts(existing: readonly CalEntry[], proposed: readonly Proposal[], o: { rules: TimeRules; scope: LimitScope; tz: string }): ConflictSummary {
+  const fresh = new Set(proposed.map((p) => p.id));
+  const ledger = new TimesLedger(o.tz);
+  for (const e of existing) if (!fresh.has(e.id)) ledger.add(keysFor(e.accounts, o.scope), e.at);
+  const byDay = new Map<string, DayConflict>();
+  const sorted = [...proposed].sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
+  const owners = new Map<string, { id: string; at: number; fresh: boolean }[]>();
+  for (const e of existing) if (!fresh.has(e.id)) for (const k of keysFor(e.accounts, o.scope)) owners.set(k, [...(owners.get(k) ?? []), { id: e.id, at: e.at.getTime(), fresh: false }]);
+  for (const p of sorted) {
+    const keys = keysFor(p.accounts, o.scope);
+    const c = civilAt(p.at, o.tz);
+    const day = civilKey(c);
+    const b = ledger.block(keys, p.at, day, o.rules);
+    if (b) {
+      const d = byDay.get(day) ?? { day, civil: c, kinds: [], existing: [], proposed: [] };
+      const kind: ConflictKind = b === "max" ? "frequency" : "interval";
+      if (!d.kinds.includes(kind)) d.kinds.push(kind);
+      if (!d.proposed.includes(p.id)) d.proposed.push(p.id);
+      const gap = Math.max(o.rules.intervalMin * 60_000, EXACT_MS);
+      for (const k of keys)
+        for (const x of owners.get(k) ?? [])
+          if (!x.fresh && (b === "max" ? civilKey(civilAt(new Date(x.at), o.tz)) === day : Math.abs(x.at - p.at.getTime()) < gap) && !d.existing.includes(x.id)) d.existing.push(x.id);
+      byDay.set(day, d);
+    }
+    ledger.add(keys, p.at);
+    for (const k of keys) owners.set(k, [...(owners.get(k) ?? []), { id: p.id, at: p.at.getTime(), fresh: true }]);
+  }
+  const days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+  for (const d of days) d.kinds.sort((a, b) => KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b));
+  return { days, items: [...new Set(days.flatMap((d) => d.proposed))], withExisting: days.filter((d) => d.existing.length > 0).length };
+}
+
+/** Only the minimum gap (the creator set one): two posts on one account closer than `minutes`. */
+export function intervalConflicts(existing: readonly CalEntry[], proposed: readonly Proposal[], o: { minutes: number; tz: string }): ConflictSummary {
+  return timesConflicts(existing, proposed, { rules: { intervalMin: o.minutes, range: DEFAULT_RANGE, maxPerDay: null, platformTimes: {} }, scope: "account", tz: o.tz });
+}
+
+/** Two conflict summaries as one (day by day, kinds and ids merged). */
+export function mergeConflicts(a: ConflictSummary, b: ConflictSummary): ConflictSummary {
+  if (!b.days.length) return a;
+  if (!a.days.length) return b;
+  const byDay = new Map<string, DayConflict>(a.days.map((d) => [d.day, { ...d, kinds: [...d.kinds], existing: [...d.existing], proposed: [...d.proposed] }]));
+  for (const d of b.days) {
+    const x = byDay.get(d.day);
+    if (!x) byDay.set(d.day, { ...d });
+    else {
+      for (const k of d.kinds) if (!x.kinds.includes(k)) x.kinds.push(k);
+      for (const id of d.existing) if (!x.existing.includes(id)) x.existing.push(id);
+      for (const id of d.proposed) if (!x.proposed.includes(id)) x.proposed.push(id);
+    }
+  }
+  const days = [...byDay.values()].sort((p, q) => p.day.localeCompare(q.day));
+  for (const d of days) d.kinds.sort((p, q) => KIND_ORDER.indexOf(p) - KIND_ORDER.indexOf(q));
+  return { days, items: [...new Set(days.flatMap((d) => d.proposed))], withExisting: days.filter((d) => d.existing.length > 0).length };
+}

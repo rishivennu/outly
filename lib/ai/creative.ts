@@ -495,7 +495,8 @@ export function asText(v: unknown): string {
 export function asTags(v: unknown): string {
   return asText(v)
     .split(/[\s,]+/)
-    .map((t) => t.replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, ""))
+    // \p{M}: Indic vowel signs are part of the word (#తెలుగు, #हिंदी), never stripped.
+    .map((t) => t.replace(/^#+/, "").replace(/[^\p{L}\p{M}\p{N}_]/gu, ""))
     .filter(Boolean)
     .map((t) => `#${t}`)
     .slice(0, 30)

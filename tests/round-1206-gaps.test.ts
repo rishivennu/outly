@@ -140,7 +140,7 @@ describe("gap 6: the caption changed after Pip wrote the platforms", () => {
     expect(fx).toContain('if (step !== "everywhere" || phase !== "edit") {');
     expect(fx).toContain("const changed = submittedStory != null && caption !== submittedStory.trim();");
     // R1209 A2: each place remembers the caption it was written from, so only the stale ones are written again.
-    expect(fx).toContain("const todo = staleFor(from, adaptPlaces, caption, (pl) => changed || (!hasCopy(draftsRef.current[pl]) && !adaptedRef.current[pl]));");
+    expect(fx).toContain("const todo = staleFor(from, adaptPlaces, ml.keyText, (pl) => changed || (!hasCopy(draftsRef.current[pl]) && !adaptedRef.current[pl]));");
     expect(fx).toContain("if (adaptTried.current === key) return;");
     expect(fx).toContain("void adapt(todo, { direct: !again && someAdapted, update: again && todo.length < adaptPlaces.length, tone: adaptTone ?? undefined });");
   });

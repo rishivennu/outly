@@ -1,5 +1,5 @@
 import "server-only";
-import { isPlatform, type Platform } from "../domain";
+import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { HttpError } from "../http";
 import { formatIssues, isPostFormat, type PostFormat } from "../formats";
 import { accountAuth, accountForTarget, connectedAccounts, destinationName, ownedPost } from "../services";
@@ -10,6 +10,7 @@ import { firstSwitchedOff, switchedOffRefusal } from "../social/switch";
 import { missingPublishScope } from "./destinations-core";
 import { checkPostSchedule } from "./guard-server";
 import { copyLimitIssues, type TargetCopy } from "./limits";
+import { looksLikeFilename } from "../captions/multilingual-core";
 
 /**
  * R1571: the authoritative "can this go now?" for one saved post, run before it is approved, booked or sent. It never
@@ -18,6 +19,8 @@ import { copyLimitIssues, type TargetCopy } from "./limits";
  * the platform's rules, a team approval where one is required and, for a booking, the time (lib/posts/guard-server).
  * `revision` is the post's updatedAt: a launch that names it is refused if the post changed since (see assertRevision).
  */
+const PLATFORM_NAME = (p: Platform) => PLATFORM_META[p].name;
+
 export type ReadinessArea = "copy" | "media" | "account" | "schedule" | "destinations" | "approval" | "post";
 export interface ReadinessIssue {
   code: string;
@@ -63,6 +66,9 @@ export async function launchReadiness(userId: string, postId: string, mode: "now
       if (auth.needsReauth) block({ code: "token_expired", area: "account", platform, accountId: account.id, message: `${who} signed Outlly out. Reconnect it to post here.` });
       else if (missingPublishScope(platform, auth.scopes)) block({ code: "missing_permission", area: "account", platform, accountId: account.id, message: `${who} didn't give Outlly permission to post. Reconnect it and allow posting.` });
     }
+    // R1600: a failed caption never goes out as the video's file name ("IMG_2031", "reel final v2.mp4").
+    const words = [t.caption, t.description, platform === "youtube" ? t.title : null];
+    if (words.some((w) => looksLikeFilename(w, post.media?.originalFilename))) block({ code: "caption_needed", area: "copy", platform, accountId: account?.id ?? null, message: `Caption needed: the ${PLATFORM_NAME(platform)} caption is only the video's file name.` });
     // Schedule mode gets the words and media checks from checkPostSchedule below, with the time ones.
     if (mode === "schedule" && at) continue;
     for (const l of copyLimitIssues(t as unknown as TargetCopy, format)) block({ code: "platform_limit", area: "copy", platform, accountId: account?.id ?? null, message: l.message });

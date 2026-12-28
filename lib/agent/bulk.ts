@@ -604,13 +604,23 @@ export function mergeHashtags(existing: string | null | undefined, added: string
   return out.join(" ");
 }
 
+/** R1600: an analysis that only holds the file's spoken language (lib/captions/multilingual) is not a watch yet. */
+function hasStory(raw: string | null | undefined): boolean {
+  try {
+    const v = raw ? JSON.parse(raw) : null;
+    return !!v && typeof v === "object" && typeof v.story === "string" && !!v.story.trim();
+  } catch {
+    return false;
+  }
+}
+
 /** R1598: the videos of these posts that have no analysis yet (most WATCH_MAX), to be watched before any caption is written. */
 const WATCH_MAX = 10;
 async function unwatched(ownerId: string, posts: FoundPost[]): Promise<string[]> {
   const ids = [...new Set(posts.map((p) => p.mediaId).filter((x): x is string => !!x))];
   if (!ids.length) return [];
   const rows = await db.media.findMany({ where: { id: { in: ids }, userId: ownerId, deletedAt: null, mimeType: { startsWith: "video/" } }, select: { id: true, analysis: true } });
-  return rows.filter((m) => !m.analysis?.trim()).map((m) => m.id).slice(0, WATCH_MAX);
+  return rows.filter((m) => !hasStory(m.analysis)).map((m) => m.id).slice(0, WATCH_MAX);
 }
 
 const NOTHING_TO_READ = "There is nothing I can read about this post (no transcript, video analysis or description), so I didn't guess. Add a few words about it in the editor, or analyse the video first.";

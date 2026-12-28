@@ -203,7 +203,7 @@ describe("1190 Step 2: one box, then a card for every place", () => {
 
   test("the page streams from the new route and the message stands in as the hook", () => {
     expect(w).toContain('"/api/ai/adapt"');
-    expect(w).toContain('if (ev.t === "core" && typeof ev.core === "string" && ev.core.trim()) setHook(ev.core.trim());');
+    expect(w).toContain('if (ev.t === "core" && gi === 0 && typeof ev.core === "string" && ev.core.trim()) setHook(ev.core.trim());');
     expect(w).toContain("<StoryComposer");
     expect(w).not.toContain("<AdaptedCaptions");
     expect(deck).toContain("<CaptionCards");

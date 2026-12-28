@@ -5,7 +5,7 @@
  */
 import { frequencyLabel, ONE_PER_DAY, type Frequency } from "../agent/schedule-core";
 import { addDaysKey, fromTzParts, partsInTz } from "../client/tz";
-import type { BatchSummary, ConflictSummary, DayState, GridDay, Policy } from "./calendar-core";
+import type { BatchSummary, ConflictSummary, DayState, GridDay, Policy, TimesAlternative } from "./calendar-core";
 
 /** The JSON a preview answers (lib/schedule/calendar-server PlanView), as the screens read it. */
 export type EntryInfoJson = { at: string; kind: "scheduled" | "publishing" | "published" | "hold"; title: string | null; platforms: string[]; posts: number };
@@ -25,7 +25,12 @@ export type PlanViewJson = {
   gridFrom: string;
   entries: Record<string, EntryInfoJson>;
   holdId?: string | null;
+  /** R1601: on a "times" plan: what didn't fit on its day, why, and the ways out. */
+  times?: TimesViewJson | null;
+  /** POST /api/schedule/preview also answers the saved rules, so the dialog starts from them. */
+  prefs?: { limit: Frequency | null; intervalMin: number | null; range: { from: { h: number; min: number }; to: { h: number; min: number } } | null };
 };
+export type TimesViewJson = { unfit: string[]; message: string | null; alternatives: TimesAlternative[]; days: { day: string; asked: number; fit: number; blocks: string[] }[] };
 
 /* ---------- rhythm ---------- */
 
@@ -171,9 +176,16 @@ export const slotMap = (plan: Pick<PlanViewJson, "slots"> | null | undefined) =>
  * The body field a batch booking sends (bulkScheduleSchema.schedule): how it was placed, so the server checks it the
  * same way again right before it writes.
  */
-export function placementBody(o: { policy: Policy; freq: Frequency | null; confirmedDays?: readonly string[]; holdId?: string | null }) {
-  return { policy: o.policy, frequency: freqBody(o.freq), ...(o.confirmedDays?.length ? { confirmedDays: [...o.confirmedDays] } : {}), ...(o.holdId ? { holdId: o.holdId } : {}) };
+export function placementBody(o: { policy: Policy; freq: Frequency | null; confirmedDays?: readonly string[]; holdId?: string | null; timing?: "same" | "separate" }) {
+  return { policy: o.policy, frequency: freqBody(o.freq), ...(o.confirmedDays?.length ? { confirmedDays: [...o.confirmedDays] } : {}), ...(o.holdId ? { holdId: o.holdId } : {}), ...(o.timing === "separate" ? { timing: o.timing } : {}) };
 }
+
+/** R1601: the option the conflict dialog starts on: adjusting times when that fits every post, else free days. */
+export const firstChoice = (times: Pick<PlanViewJson, "times" | "noSlot"> | null | undefined): Policy => (times?.times && !times.times.unfit.length && !times.noSlot.length ? "times" : "find");
+
+/** R1601: "2 hours" / "90 minutes" for a gap. */
+export const gapLabel = (m: number) => (m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : m > 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} minutes`);
+export const GAP_CHOICES: readonly number[] = [30, 60, 90, 120, 180, 240, 360];
 
 /** The single-post 409 (calendar_conflict with single: true) as a screen reads it. */
 export type RoomConflict = { message: string; next: string | null; limit: Frequency | null };
@@ -192,4 +204,46 @@ export function batchConflictOf(e: unknown): BatchConflict | null {
   if (x.status !== 409 || x.code !== "calendar_conflict" || x.data?.single) return null;
   const plan = x.data?.plan && typeof x.data.plan === "object" ? (x.data.plan as PlanViewJson) : null;
   return { message: x.message ?? "Your calendar changed.", plan, unconfirmed: Array.isArray(x.data?.unconfirmed) ? (x.data!.unconfirmed as string[]) : [] };
+}
+
+/* ---------- R1601: own time per place ---------- */
+
+export type PlaceTime = { platform: string; at: string };
+export type BatchUnit = { id: string; index: number; title: string; at: string | null; platforms?: string[] };
+
+/**
+ * What the calendar sees of a batch: one item per post, or, when a post has its own time per place, one item per
+ * distinct time (places sharing a time are one item, as the server books them). The item at the post's own time keeps
+ * the post's id; the others are "<id>:<places>".
+ */
+export function batchUnits(items: readonly { title: string; at: string | null; parts?: readonly PlaceTime[] | null }[], nameOf: (platform: string) => string = (p) => p): BatchUnit[] {
+  const out: BatchUnit[] = [];
+  items.forEach((it, index) => {
+    const id = String(index + 1);
+    const parts = it.parts?.filter((p) => p.at) ?? [];
+    if (!parts.length || parts.every((p) => p.at === parts[0]!.at)) {
+      out.push({ id, index, title: it.title, at: parts[0]?.at ?? it.at });
+      return;
+    }
+    const byTime = new Map<string, string[]>();
+    for (const p of parts) byTime.set(p.at, [...(byTime.get(p.at) ?? []), p.platform]);
+    for (const [at, platforms] of [...byTime].sort((a, b) => Date.parse(a[0]) - Date.parse(b[0]))) {
+      const own = at === it.at;
+      out.push({ id: own ? id : `${id}:${platforms.join("_")}`, index, title: `${it.title} · ${platforms.map(nameOf).join(", ")}`, at, platforms });
+    }
+  });
+  return out;
+}
+
+/** Times chosen per unit back onto each post: its own time and, when it has parts, the time per place. */
+export function unitTimes(units: readonly BatchUnit[], times: Readonly<Record<string, string>>, count: number): { at: string | null; parts: PlaceTime[] | null }[] {
+  return Array.from({ length: count }, (_, index) => {
+    const mine = units.filter((u) => u.index === index);
+    const at = (u: BatchUnit) => times[u.id] ?? u.at;
+    if (!mine.some((u) => u.platforms)) return { at: mine[0] ? at(mine[0]) : null, parts: null };
+    const parts = mine.flatMap((u) => (u.platforms ?? []).map((platform) => ({ platform, at: at(u) ?? "" }))).filter((p) => p.at);
+    const first = [...parts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]?.at ?? null;
+    const own = mine.find((u) => u.id === String(index + 1));
+    return { at: own ? at(own) : first, parts };
+  });
 }

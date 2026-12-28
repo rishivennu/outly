@@ -174,7 +174,8 @@ describe("parsing", () => {
     expect(frequencyOf({ days: "weekends" })).toEqual({ perDay: 1, everyDays: null, perWeek: null, days: "weekends" });
     expect(hmOf("18:30")).toEqual({ h: 18, min: 30 });
     expect(hmOf("25:00")).toBeNull();
-    expect(prefsOf({ limit: { perDay: 1 }, scope: "nope", time: "07:05" })).toEqual({ limit: { perDay: 1, everyDays: null, perWeek: null, days: null }, scope: "workspace", time: { h: 7, min: 5 } });
+    // R1601: counted per account unless saved as workspace-wide since (prefs v2), and the time rules empty.
+    expect(prefsOf({ limit: { perDay: 1 }, scope: "nope", time: "07:05" })).toEqual({ limit: { perDay: 1, everyDays: null, perWeek: null, days: null }, scope: "account", time: { h: 7, min: 5 }, intervalMin: null, range: null, platformTimes: {} });
     expect(keysFor(["a", "a", "b"], "workspace")).toEqual([WORKSPACE_KEY, "a", "b"]);
     expect(keysFor(["a", WORKSPACE_KEY], "account")).toEqual(["a"]);
   });
