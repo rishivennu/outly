@@ -4,7 +4,6 @@ import { FactsFeed, FactsHere, FactsStage } from "./FactsLiveFx";
 import { Dot } from "@/components/shared/LiveCount";
 import { PlatformGlyph } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
-import { ACCESS_LIMITED_LINE, LIMITED_EXTRA } from "@/lib/marketing/product";
 import { FACT_TILES, feedRows, landDots } from "@/lib/marketing/facts-live";
 import { MAP_COLS, MAP_ROWS } from "@/lib/marketing/facts-map";
 import s from "./facts-live.module.css";
@@ -44,7 +43,6 @@ const names = (xs: readonly Platform[]) => {
 export function FactsLive({ live, keyed }: { live: readonly Platform[]; keyed: readonly Platform[] }) {
   const rows = feedRows(live, keyed);
   const dots = landDots();
-  const limitedShown = LIMITED_EXTRA.some((p) => !live.includes(p));
   const xPaid = live.includes("x");
   return (
     <section id="facts" className="scroll-mt-24 py-16 sm:py-20" aria-labelledby="facts-title">
@@ -97,8 +95,7 @@ export function FactsLive({ live, keyed }: { live: readonly Platform[]; keyed: r
               ))}
             </ul>
             <p className={s.foot}>
-              {xPaid && <>X publishing is on paid plans. </>}
-              {limitedShown && ACCESS_LIMITED_LINE}
+              {xPaid && <>X publishing is on paid plans.</>}
             </p>
           </FactsStage>
         </Reveal>

@@ -9,7 +9,7 @@ import { Av, Bars, Bolt, Graph, Rings } from "./bento/Art";
 import { LimeCta } from "./bento/LimeCta";
 import { PLATFORM_PITCH } from "@/lib/marketing/content";
 import { liveNow } from "@/lib/social/registry";
-import { ACCESS_LIMITED_LINE, LIMITED_EXTRA, publicLive, TIKTOK_PENDING } from "@/lib/marketing/product";
+import { publicLive, TIKTOK_PENDING } from "@/lib/marketing/product";
 import type { Platform } from "@/lib/domain";
 
 const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"];
@@ -23,7 +23,6 @@ const WORD = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eigh
 export async function Platforms({ showCompare = true, live: forced }: { showCompare?: boolean; live?: Platform[] } = {}) {
   const live = forced ?? publicLive(await liveNow());
   const on = PLATFORM_PITCH.filter((p) => live.includes(p.id));
-  const hasLimited = LIMITED_EXTRA.some((p) => !live.includes(p));
   const tikTokPending = !live.includes("tiktok");
   const n = on.length;
   const count = WORD[n] ?? String(n);
@@ -95,9 +94,8 @@ export async function Platforms({ showCompare = true, live: forced }: { showComp
               <div className="bx-copy">
                 <h3 className="bx-title">Every place, one list</h3>
                 <p className="bx-sub">
-                  {hasLimited && <>{ACCESS_LIMITED_LINE} </>}
                   {tikTokPending && TIKTOK_PENDING}
-                  {!hasLimited && !tikTokPending && "Check integrations for account types and formats."}
+                  {!tikTokPending && "Check integrations for account types and formats."}
                 </p>
               </div>
             </div>

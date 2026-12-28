@@ -92,7 +92,7 @@ Plan prices and plan limits are never typed into copy. Pages read the live plan 
 | X (text, video posts, up to 4 photos) | Supported on paid plans | Always offered; monthly cap per plan; no X analytics |
 | LinkedIn profiles (text, video, photos) | Supported | In `CONFIRMED_EXTRA` in `product.ts`; posting runs on LinkedIn's self-serve product |
 | LinkedIn company Pages | Not claimed as open | A second LinkedIn app (R1401) needs LinkedIn's own approval; saved keys switch the picker on but do not prove approval. Copy uses `LINKEDIN_PAGES_NOTE` |
-| Threads, Facebook Pages (text, video, photos, carousels) | Access may be limited | In `LIMITED_EXTRA` (R1469): publishing works, but Meta's reviews of the Outlly app are open, so not every account can connect. Facebook comments are a separate permission and stay off the public list. Move to `CONFIRMED_EXTRA` when the review is approved |
+| Threads, Facebook Pages (text, video, photos, carousels) | Supported | In `CONFIRMED_EXTRA` (R1599): Meta gave the Page permissions Advanced access on 27 December 2026 and the Threads app was published on 28 December. Facebook comments are a separate permission that is not approved, so they stay off the public list. Personal Facebook profiles cannot be published to |
 | TikTok | Waiting for approval | The publishing code exists and the admin can switch it on; TikTok's review asked for changes. Add it to `CONFIRMED_EXTRA` in `product.ts` once approved |
 
 ## 5. What the site does not claim
@@ -113,9 +113,9 @@ These are deliberate. Each was checked against the code and found missing, unapp
 
 ## 6. Open points for the owner
 
-1. Threads and Facebook: R1374 (4 December) recorded the owner saying they were open; R1469 (12 December) reads the
-   providers' review status (Meta reviews still open, Threads app unpublished, Page permissions at Standard access)
-   and describes them as "access may be limited". Move them to `CONFIRMED_EXTRA` once Meta approves.
+1. Threads and Facebook: R1469 (12 December) described them as "access may be limited" while Meta's reviews were
+   open. R1599 (28 December): Meta approved the Page permissions and the Threads app is published, so both are in
+   `CONFIRMED_EXTRA`. Facebook Page comments are still not approved and are not claimed.
 2. Instagram direct messages are described as available, because Meta approved the messaging permission in November 2026. If they should not be advertised, turn the DM switch off in Admin, Social platforms, and the copy goes back to comments only.
 3. "Multiple workspaces" and "Shared media library" on the Studio plan card: built in R1373 (4 December 2026), so the
    card is true. A plan with its own perk list (Agency) gets them only when they are ticked in Admin, Pricing.

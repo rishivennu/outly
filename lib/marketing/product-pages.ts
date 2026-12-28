@@ -1,4 +1,4 @@
-import { ACCESS_LIMITED_LINE, CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE, PUBLISH_NAMES, featureById, type PillarId } from "./product";
+import { CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE, PUBLISH_NAMES, featureById, type PillarId } from "./product";
 
 /*
  * R1368: the public feature pages (/features/<slug>) and solution pages (/for/<slug>). One distinct search each,
@@ -249,7 +249,7 @@ const PUBLISHING: ProductPage[] = [
       {
         heading: "What the scheduler does not do",
         paragraphs: [
-          `It schedules text posts to X, Threads, Facebook and LinkedIn; Instagram and YouTube need a photo or a video, so a post there carries one. It schedules only to the destinations Outlly supports: Instagram on a Business or Creator account, YouTube Shorts, X and a LinkedIn profile. ${ACCESS_LIMITED_LINE} Photos and carousels go to all of them except YouTube. X is on paid plans, with a monthly number of X posts.`,
+          `It schedules text posts to X, Threads, Facebook and LinkedIn; Instagram and YouTube need a photo or a video, so a post there carries one. It schedules only to the destinations Outlly supports: Instagram on a Business or Creator account, YouTube Shorts, X, Threads, a Facebook Page and a LinkedIn profile. Photos and carousels go to all of them except YouTube. X is on paid plans, with a monthly number of X posts.`,
         ],
       },
     ],
@@ -284,9 +284,9 @@ const PUBLISHING: ProductPage[] = [
     name: "Multi-platform publishing",
     description: "Upload once and publish to Instagram, YouTube, X, Threads, Facebook and LinkedIn through official APIs, with copy for each and a status per destination.",
     keywords: ["post to multiple platforms at once", "multi platform publishing", "cross post reels and shorts", "publish video to instagram youtube and x"],
-    answer: `Outlly publishes one uploaded video to ${CORE_DESTINATIONS} at the same time, each with its own caption. ${ACCESS_LIMITED_LINE} Every destination posts through that platform's official API and has its own status, and if one fails you retry only that one.`,
+    answer: `Outlly publishes one uploaded video to ${CORE_DESTINATIONS} at the same time, each with its own caption. Every destination posts through that platform's official API and has its own status, and if one fails you retry only that one.`,
     intro: [
-      `Posting the same video to several platforms usually means an upload, a caption and an app for each. In Outlly you upload once, tick the destinations, review a version of the copy for each, and publish or schedule. ${PUBLISH_NAMES} are the supported destinations today. ${ACCESS_LIMITED_LINE} TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.`,
+      `Posting the same video to several platforms usually means an upload, a caption and an app for each. In Outlly you upload once, tick the destinations, review a version of the copy for each, and publish or schedule. ${PUBLISH_NAMES} are the supported destinations today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.`,
     ],
     sections: [
       {
@@ -335,11 +335,10 @@ const PUBLISHING: ProductPage[] = [
       "Automatic retries stop after three attempts; after that you start the retry yourself.",
       "Personal Instagram accounts cannot be published to through Meta's API.",
       "X is not on the free plan.",
-      ACCESS_LIMITED_LINE,
       LINKEDIN_PAGES_NOTE,
     ],
     faq: [
-      { q: "Can I post the same video to Reels, Shorts, X, Threads, Facebook and LinkedIn in one go?", a: `Yes. Upload it once in Create, tick the destinations you want and publish or schedule. Each destination gets its own copy and reports its own result. ${ACCESS_LIMITED_LINE}` },
+      { q: "Can I post the same video to Reels, Shorts, X, Threads, Facebook and LinkedIn in one go?", a: "Yes. Upload it once in Create, tick the destinations you want and publish or schedule. Each destination gets its own copy and reports its own result." },
       { q: "What happens if one platform rejects my post?", a: "The others stay published. The destination that failed shows the platform's own error in plain words, and you retry just that one once the problem is fixed." },
       { q: "Can I publish photos and carousels with Outlly?", a: "Yes. A single photo or a carousel of 2 to 20 slides goes to Instagram, Threads, Facebook, LinkedIn and X, all from one post. Outlly sends up to 4 photos in one X post, and Facebook, LinkedIn and X can't mix a video into a post with several photos. Stories are for Instagram only, and YouTube takes video." },
       { q: "Do I need an X developer account to post to X?", a: "No. X connects through Outlly's own app when you sign in with X. Posting to X is on paid plans, with a monthly number of X posts." },
@@ -679,7 +678,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "What Outlly does not do for creators",
         paragraphs: [
-          `It does not make the video for you, and it does not promise followers or reach; its estimates are built from your own history. It publishes to ${PUBLISH_NAMES} today, with TikTok waiting on TikTok's approval, and Instagram needs a Business or Creator account, which is free to switch to. ${ACCESS_LIMITED_LINE} The clipper needs the video file itself, not a link.`,
+          `It does not make the video for you, and it does not promise followers or reach; its estimates are built from your own history. It publishes to ${PUBLISH_NAMES} today, with TikTok waiting on TikTok's approval, and Instagram needs a Business or Creator account, which is free to switch to. The clipper needs the video file itself, not a link.`,
         ],
       },
     ],
@@ -736,7 +735,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "Where Outlly is not the right fit",
         paragraphs: [
-          `Outlly suits small teams. Approval is one step, not a chain of reviewers. A workspace groups one client's accounts inside your Outlly account. It is not a separate account with its own billing or team, and there is no white-label branding. Publishing covers ${PUBLISH_NAMES}, with TikTok waiting on TikTok's approval, so a client who needs another network today needs another tool for that one. ${ACCESS_LIMITED_LINE} LinkedIn posts go to a personal profile. ${LINKEDIN_PAGES_NOTE} X and LinkedIn return no post numbers, so client reports cover Instagram, YouTube, Facebook and Threads.`,
+          `Outlly suits small teams. Approval is one step, not a chain of reviewers. A workspace groups one client's accounts inside your Outlly account. It is not a separate account with its own billing or team, and there is no white-label branding. Publishing covers ${PUBLISH_NAMES}, with TikTok waiting on TikTok's approval, so a client who needs another network today needs another tool for that one. LinkedIn posts go to a personal profile. ${LINKEDIN_PAGES_NOTE} X and LinkedIn return no post numbers, so client reports cover Instagram, YouTube, Facebook and Threads.`,
         ],
       },
     ],
@@ -787,7 +786,7 @@ export const SOLUTION_PAGES: readonly ProductPage[] = [
       {
         heading: "What Outlly does not do for a business",
         paragraphs: [
-          `It does not run ads or boost posts; it publishes and measures organic posts. Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. Instagram has to be a professional account, Business or Creator. ${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE} The interface is in English, and Outlly does not make the video or the product photos for you.`,
+          `It does not run ads or boost posts; it publishes and measures organic posts. Text posts go to X, Threads, Facebook and LinkedIn. Instagram and YouTube need a photo or a video. Instagram has to be a professional account, Business or Creator. ${LINKEDIN_PAGES_NOTE} The interface is in English, and Outlly does not make the video or the product photos for you.`,
         ],
       },
     ],

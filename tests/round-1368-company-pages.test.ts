@@ -167,7 +167,7 @@ describe("R1368 /integrations: grouped from the live list", () => {
     // R1469: the label is "Waiting for approval" and the card gives the platform's own reason (PLATFORM_NOTE).
     expect(card("tiktok")).toContain("Waiting for approval");
     expect(card("tiktok")).toContain(realProduct.PLATFORM_NOTE.tiktok!);
-    expect(card("threads")).toContain(realProduct.PLATFORM_NOTE.threads!);
+    expect(card("threads")).toContain(STATUS_NOTE["not-open"]); // R1599: no Meta reason left in PLATFORM_NOTE
     expect(card("facebook")).not.toContain(STATUS_NOTE.supported);
     for (const k of ["Supported", "Publishes", "You need", "How you connect", "Comments in the inbox", "Analytics", "Business or Creator"]) expect(card("instagram")).toContain(k);
     expect(card("x")).toContain("paid Outlly plan");

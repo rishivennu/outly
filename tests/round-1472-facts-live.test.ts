@@ -49,18 +49,18 @@ describe("R1472 every number comes from the product", () => {
     expect(src).not.toMatch(/value:\s*\d/); // no typed-in numbers
   });
 
-  test("feed: supported platforms first, Meta's two only when keyed and marked, never TikTok", () => {
-    const live = ["instagram", "youtube", "x", "linkedin"] as const;
-    const all = feedRows([...live], [...live, "threads", "facebook", "tiktok"]);
-    expect(all.map((r) => r.platform)).toEqual(["instagram", "youtube", "x", "linkedin", "threads", "facebook"]);
-    expect(all.filter((r) => r.note).map((r) => r.platform)).toEqual(["threads", "facebook"]);
-    expect(all.every((r) => !r.note || r.note === "Access may be limited")).toBe(true);
+  test("feed: supported platforms only, none marked since Meta approved Threads and Facebook (R1599), never TikTok", () => {
+    const live = ["instagram", "youtube", "x", "threads", "facebook", "linkedin"] as const;
+    const all = feedRows([...live], [...live, "tiktok"]);
+    expect(all.map((r) => r.platform)).toEqual([...live]);
+    expect(all.filter((r) => r.note).map((r) => r.platform)).toEqual([]);
+    expect(feedRows(["instagram", "youtube", "x", "linkedin"], ["instagram", "youtube", "x", "linkedin", "threads", "facebook"]).map((r) => r.platform)).toEqual(["instagram", "youtube", "x", "linkedin"]);
     expect(feedRows([...live], [...live]).map((r) => r.platform)).toEqual([...live]);
     expect(feedRows(["instagram", "youtube", "x"], ["instagram", "youtube", "x", "tiktok"]).map((r) => r.platform)).toEqual(["instagram", "youtube", "x"]);
   });
 
   test("feed facts carry the platform limits from lib/domain.ts, and X says paid plans", () => {
-    const rows = feedRows(["instagram", "youtube", "x", "linkedin"], ["threads", "facebook"]);
+    const rows = feedRows(["instagram", "youtube", "x", "threads", "facebook", "linkedin"], []);
     const by = Object.fromEntries(rows.map((r) => [r.platform, r]));
     const fmt = (n: number) => n.toLocaleString("en-US");
     expect(by.instagram.fact).toContain(fmt(PLATFORM_META.instagram.captionLimit));
@@ -118,12 +118,12 @@ describe("R1472 honest by construction", () => {
     expect(client).toContain("Intl.DateTimeFormat().resolvedOptions().timeZone");
     expect(client).not.toMatch(/fetch\(|sendBeacon|XMLHttpRequest|localStorage|document\.cookie/);
   });
-  test("plain copy: no em dashes, no unlimited, the Meta line comes from product.ts", () => {
+  test("plain copy: no em dashes, no unlimited, no Meta access line (R1599)", () => {
     for (const p of ["components/marketing/FactsLive.tsx", "components/marketing/FactsLiveFx.tsx", "lib/marketing/facts-live.ts", "lib/marketing/facts-map.ts"]) {
       expect(read(p)).not.toContain("\u2014");
       expect(read(p).toLowerCase()).not.toContain("unlimited");
     }
-    expect(server).toContain("ACCESS_LIMITED_LINE");
+    expect(server).not.toContain("ACCESS_LIMITED_LINE");
     expect(server).toContain("X publishing is on paid plans.");
   });
 });

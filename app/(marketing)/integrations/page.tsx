@@ -27,6 +27,7 @@ import { siteUrl } from "@/lib/site-url";
  * out or not open yet shows its status note and nothing that reads as available.
  * R1374: the description names the open platforms from PUBLISH_NAMES, so this file names no extra platform itself.
  * R1469: a platform whose review is open ("limited") still shows what it publishes, under its own heading and reason.
+ * R1599: PUBLISH_NAMES grew by two names, so the description's second sentence is shorter to stay within 160.
  */
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export const dynamic = "force-dynamic";
 const PATH = "/integrations";
 const TITLE = "Integrations: Instagram, YouTube, X and more";
 const LEAD = "Where Outlly publishes today, what each platform needs from you, and how a connection works. Every connection goes through the platform's official API.";
-const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API. See what each needs, how to connect and which are still waiting.`;
+const DESCRIPTION = `Outlly publishes to ${PUBLISH_NAMES} through each platform's official API. See what each needs and which are still waiting.`;
 
 export const metadata: Metadata = pageMeta({ title: TITLE, description: DESCRIPTION, path: PATH });
 

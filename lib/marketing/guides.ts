@@ -1,4 +1,4 @@
-import { ACCESS_LIMITED_LINE, CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE } from "./product";
+import { CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE } from "./product";
 
 /*
  * R1355: how-to guides. People type "how to ..." into Google when they want to get something done, so each guide
@@ -42,6 +42,8 @@ const UPDATED = "2026-12-03";
 const REVISED = "2026-12-04";
 /** R1469: Meta's review is still open, so the live-platforms answer says Threads and Facebook access may be limited. */
 const REVISED_1469 = "2026-12-12";
+/** R1599: Meta approved the Page permissions and the Threads app is published, so that answer names both as live. */
+const REVISED_1599 = "2026-12-28";
 
 export const GUIDES: Guide[] = [
   {
@@ -91,11 +93,11 @@ export const GUIDES: Guide[] = [
     faq: [
       { q: "Does every platform get the same caption?", a: "No. Each gets its own text drafted for that platform. You can make them identical if you prefer, but the default is one version per destination." },
       { q: "What if one platform fails?", a: "Only that destination shows an error and is retried. The others are not touched, and nothing is posted twice." },
-      { q: "Which platforms are live?", a: `${CORE_DESTINATIONS} today. ${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE} TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open.` },
+      { q: "Which platforms are live?", a: `${CORE_DESTINATIONS} today. ${LINKEDIN_PAGES_NOTE} TikTok is built and switches on once TikTok approves the Outlly app; the integrations page shows what is open.` },
     ],
     related: ["repurpose-one-video-for-every-platform", "schedule-instagram-reels", "schedule-youtube-shorts"],
     needsX: true,
-    updated: REVISED_1469,
+    updated: REVISED_1599,
   },
   {
     slug: "ai-captions-hooks-hashtags",

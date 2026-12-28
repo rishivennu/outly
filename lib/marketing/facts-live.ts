@@ -48,8 +48,9 @@ function rowFor(p: Platform): Omit<FeedRow, "note"> | null {
 }
 
 /**
- * The feed: every platform a visitor can use today (`live`, lib/marketing/product.ts publicLive), then the ones Meta is
- * still reviewing, with that said on the row, when the admin has saved their keys (`keyed`, liveNow()).
+ * The feed: every platform a visitor can use today (`live`, lib/marketing/product.ts publicLive), then any LIMITED_EXTRA
+ * platform still in review, with that said on the row, when the admin has saved its keys (`keyed`, liveNow()).
+ * R1599: LIMITED_EXTRA is empty since Meta approved Threads and Facebook, so no row carries the note today.
  */
 export function feedRows(live: readonly Platform[], keyed: readonly Platform[]): FeedRow[] {
   const limited = LIMITED_EXTRA.filter((p) => keyed.includes(p) && !live.includes(p));

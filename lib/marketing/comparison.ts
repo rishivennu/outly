@@ -34,6 +34,8 @@
  * old row quoted, split in two. The free plan connects any three platforms except X.
  * R1469 (2026-12-12): Meta's reviews of the Outlly app are still open, so Outlly's cell on that row is Partly: LinkedIn
  * is open to every account, Threads and Facebook publish but access may be limited.
+ * R1599 (2026-12-28): Meta approved the Page permissions and the Threads app is published, so the Meta clause is gone;
+ * the cell stays Partly because LinkedIn company Pages need LinkedIn's separate approval.
  *
  * Research notes and quotes: docs/COMPETITORS.md
  */
@@ -183,7 +185,7 @@ export const ROWS: Row[] = [
   {
     feature: "Publishes to Threads, Facebook and LinkedIn",
     detail: "The same upload, posted to each of the three.",
-    outly: { value: "partial", note: "LinkedIn posts from your personal profile on every account; company Pages need LinkedIn's separate approval. Threads posts and Reels on a Facebook Page publish too, but access may be limited while Meta reviews the Outlly app." },
+    outly: { value: "partial", note: "LinkedIn posts from your personal profile on every account; company Pages need LinkedIn's separate approval. Threads posts and Reels on a Facebook Page publish too." },
     cells: {
       buffer: { value: "yes", note: "Facebook, LinkedIn and Threads are among Buffer's channels." },
       metricool: { value: "yes", note: "LinkedIn, Facebook and Threads are among the networks it lists; LinkedIn is not on the free plan." },
@@ -383,7 +385,7 @@ export const CLIP_ROWS: Row[] = [
   },
   {
     feature: "Publishes to Threads, Facebook and LinkedIn",
-    outly: { value: "partial", note: "A clip posts to your LinkedIn profile like any other video, and to Threads or a Facebook Page where access allows while Meta reviews the Outlly app." },
+    outly: { value: "partial", note: "A clip posts to your LinkedIn profile like any other video, and to Threads or a Facebook Page." },
     cells: {
       opusclip: { value: "unknown", note: "Threads, Facebook and LinkedIn are not named in the pricing lines we could read." },
     },

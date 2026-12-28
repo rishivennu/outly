@@ -1,4 +1,4 @@
-import { ACCESS_LIMITED_LINE, LINKEDIN_PAGES_NOTE } from "./product";
+import { LINKEDIN_PAGES_NOTE } from "./product";
 import { CELL_LABEL, CLIP_ROWS, CLIP_ROW_GROUPS, COMPETITORS, PAGE_ONLY_COMPETITORS, ROWS, ROW_GROUPS, type Cell, type Competitor, type Row } from "./comparison";
 
 /*
@@ -30,6 +30,8 @@ import { CELL_LABEL, CLIP_ROWS, CLIP_ROW_GROUPS, COMPETITORS, PAGE_ONLY_COMPETIT
  * networks a competitor has and Outlly lacks are now TikTok, Pinterest and the rest of that row.
  * R1469: Meta's review of the Outlly app is still open, so the paragraph about Outlly on each page says Threads and
  * Facebook access may be limited, and that LinkedIn company Pages need LinkedIn's separate approval.
+ * R1599: Meta approved the Page permissions on 12-27 and the Threads app was published on 12-28, so only the LinkedIn
+ * line is left.
  *
  * When comparison.ts is re-checked, read the words below against the new rows. tests/round-1358 fails if a page
  * names a network the competitor's row does not list, or if the hand-written verdicts disagree with the cells.
@@ -59,7 +61,7 @@ export type ComparePage = {
   faq: CompareFaq[];
 };
 
-const OUTLLY_ACCESS = `${ACCESS_LIMITED_LINE} ${LINKEDIN_PAGES_NOTE}`;
+const OUTLLY_ACCESS = LINKEDIN_PAGES_NOTE;
 
 export const COMPARE_PAGES: ComparePage[] = [
   {
@@ -220,7 +222,7 @@ export const COMPARE_PAGES: ComparePage[] = [
     lead: "OpusClip is the deeper clipping tool: it imports from a link, gives clips a virality score and animates captions with emoji and keyword highlights. Outlly finds the moments in a video you upload, frames and captions them, and posts the clip to Reels, Shorts, X, Threads, Facebook and LinkedIn from the same place.",
     answer: [
       "OpusClip does more of the clipping itself. It takes a local file of up to 10 GB (30 GB on Pro), a public MP4 link on Pro, or a YouTube import. It finds clips with ClipAnything, topic search or a prompt, gives each clip a virality score from its Starter plan, and animates captions in more than 20 languages with emoji and keyword highlights. Its editor, from Starter up, adds B-roll and removes filler words and silences. It also posts to TikTok, which Outlly does not reach until TikTok approves the Outlly app.",
-      `Outlly is a publishing tool with a clipper in it. You upload a video, it proposes moments, each with the reason it was picked, and frames each clip on the faces it finds, or as a crop, a blurred pillarbox or a split screen. You trim, reframe and edit the subtitle lines, then the clip opens in Create, where the caption, hook and hashtags are written per destination and it posts to Reels, Shorts, X, Threads, Facebook and LinkedIn. Comments come back to one inbox, with Instagram direct messages next to them. The free plan finds the moments and exports clips from the browser tab; clips made on Outlly's servers are on paid plans, and X is on Outlly's paid plans too. ${ACCESS_LIMITED_LINE}`,
+      `Outlly is a publishing tool with a clipper in it. You upload a video, it proposes moments, each with the reason it was picked, and frames each clip on the faces it finds, or as a crop, a blurred pillarbox or a split screen. You trim, reframe and edit the subtitle lines, then the clip opens in Create, where the caption, hook and hashtags are written per destination and it posts to Reels, Shorts, X, Threads, Facebook and LinkedIn. Comments come back to one inbox, with Instagram direct messages next to them. The free plan finds the moments and exports clips from the browser tab; clips made on Outlly's servers are on paid plans, and X is on Outlly's paid plans too.`,
     ],
     pickThem: [
       "You start from a YouTube link or a file hosted somewhere else. OpusClip imports from a link; Outlly needs the video uploaded.",

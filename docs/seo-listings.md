@@ -36,7 +36,7 @@ Outlly is an AI-powered content growth platform that helps creators, businesses 
 Outlly is the content growth engine for creators, businesses and agencies: AI captions, clips from long videos, scheduling, publishing and analytics.
 
 **Second paragraph (401 characters), where there is room:**
-You upload a video once. Outlly drafts the caption, hook and hashtags, adapts them for each platform, cuts short clips from long videos, and schedules and publishes to Instagram Reels, YouTube Shorts, X and LinkedIn. Threads and Facebook Pages publish too, but access may be limited while Meta reviews the Outlly app. Afterwards it shows how each post performed, where the platform shares the numbers.
+You upload a video once. Outlly drafts the caption, hook and hashtags, adapts them for each platform, cuts short clips from long videos, and schedules and publishes to Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn. Afterwards it shows how each post performed, where the platform shares the numbers.
 
 **Pages to link:** https://www.outlly.com/features, https://www.outlly.com/integrations,
 https://www.outlly.com/pricing, https://www.outlly.com/about, https://www.outlly.com/compare (six comparisons:
@@ -69,9 +69,7 @@ Everything below matches the product as it was on the live site on 16 December 2
 edit, and read https://www.outlly.com/integrations first, because the platform list changes:
 
 - Supported for publishing: Instagram (Reels, photos, carousels, Stories; Business or Creator accounts), YouTube
-  Shorts, X, and LinkedIn (personal profiles).
-- Threads and Facebook Pages publish too, but access may be limited while Meta reviews the Outlly app. Always say
-  so when you name them.
+  Shorts, X, Threads, Facebook Pages (not personal profiles) and LinkedIn (personal profiles).
 - TikTok is waiting for TikTok's approval. Never list it as supported. Pinterest is not supported.
 - The inbox has comments from Instagram, YouTube, X and Threads, and direct messages for Instagram only.
 - The free plan connects any three platforms except X. X is on paid plans. Burned-in subtitles and server-made
@@ -110,8 +108,8 @@ forms want a line that says what the product does instead (Product Hunt, SaaSHub
 **Action tagline (59 characters):**
 Upload a video once: AI captions, clips and scheduled posts
 
-**Action one line (131 characters):**
-Outlly turns one video upload into posts for Instagram Reels, YouTube Shorts, X and LinkedIn, each with its own AI-drafted caption.
+**Action one line (150 characters):**
+Outlly turns one video upload into posts for Instagram Reels, YouTube Shorts, X, Threads, Facebook and LinkedIn, each with its own AI-drafted caption.
 
 **Action short description (235 characters):**
 Upload a video once. Outlly drafts the caption, hook and hashtags for each platform, cuts clips from long videos, schedules and publishes to Instagram Reels, YouTube Shorts, X and LinkedIn, and lets you retry only the post that failed.
@@ -120,14 +118,14 @@ Upload a video once. Outlly drafts the caption, hook and hashtags for each platf
 
 Outlly is the content growth engine for creators, businesses and agencies. You upload a video once and it prepares a post for each place you publish. The caption, hook and hashtags are drafted by AI from the video itself (still frames and the transcript) and shaped to each platform's own fields: an Instagram caption with hashtags, a YouTube title and description, a short X post. Long recordings can be cut into short clips: Outlly suggests up to 12 moments with a reason for each, and you trim, reframe and add subtitles before posting.
 
-Publishing goes through each platform's official API. Supported: Instagram (Reels, photos, carousels and Stories, on Business or Creator accounts), YouTube Shorts, X and LinkedIn personal profiles. Threads and Facebook Pages publish too, but access may be limited while Meta reviews the Outlly app. You schedule from one calendar, and each destination reports its own result, so if one fails you retry only that one.
+Publishing goes through each platform's official API. Supported: Instagram (Reels, photos, carousels and Stories, on Business or Creator accounts), YouTube Shorts, X, Threads, Facebook Pages and LinkedIn personal profiles. You schedule from one calendar, and each destination reports its own result, so if one fails you retry only that one.
 
 After publishing, Outlly shows views and engagement per post where the platform shares them, and brings comments from Instagram, YouTube, X and Threads into one inbox, with direct messages for Instagram. There is also a link in bio page, tracked short links, and team seats with approvals on the higher plans.
 
 Limits worth knowing: the free plan connects any three platforms except X. X, burned-in subtitles and server-made clips are on paid plans. TikTok is not available yet (the connection waits for TikTok's approval), and Outlly does not publish to Pinterest. It does not generate images or videos.
 
 **Features (pick five where a form asks):**
-- One upload to Instagram Reels, YouTube Shorts, X and LinkedIn
+- One upload to Instagram Reels, YouTube Shorts, X, Threads, Facebook and LinkedIn
 - AI captions, hooks and hashtags drafted from the video, adapted for each platform
 - Short clips cut from long videos, with subtitles
 - Subtitle translation into eight languages (English and seven Indian languages)
@@ -248,7 +246,7 @@ The form shows a counter: check on the form.
 
   > I make short videos, and getting one out meant writing a caption for each app, a separate Shorts title, and then checking each app to see if it went up. Outlly is the tool I wanted: upload once, it drafts the caption for each platform from the video itself, posts them and tells me which ones went through, so I retry only the one that failed. It also cuts short clips from long recordings.
   >
-  > It publishes to Instagram, YouTube Shorts, X and LinkedIn. Threads and Facebook Pages work too, but access may be limited while Meta reviews the app. TikTok is not open yet, and X is on the paid plans, not the free one. If TikTok is your main channel today, Buffer or Later will suit you better, and the comparison pages on the site say so. I would like to hear what breaks for you.
+  > It publishes to Instagram, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn. TikTok is not open yet, and X is on the paid plans, not the free one. If TikTok is your main channel today, Buffer or Later will suit you better, and the comparison pages on the site say so. I would like to hear what breaks for you.
 
 ### G2 (sell.g2.com/create-a-profile, free profile)
 How it works, from G2's own pages read on 16 December 2026: you send a request form, G2's research team checks the
@@ -268,7 +266,7 @@ Fields:
   **HQ location:** Vizianagaram, Andhra Pradesh, India. **Company size:** whichever is true.
   **X handle:** leave empty until the account exists.
 - **Product description (909 characters; limit not published, check on the form):**
-  Outlly is a social media publishing workspace for businesses, agencies and creators who post short video. A team uploads a video once, and Outlly drafts the caption, hook and hashtags for each platform, cuts short clips from long recordings, and schedules and publishes through each platform's official API to Instagram, YouTube Shorts, X and LinkedIn. Threads and Facebook Pages publish too, but access may be limited while Meta reviews the Outlly app. Each destination reports its own result, so a failed post is retried on its own. Comments from Instagram, YouTube, X and Threads arrive in one inbox, and analytics show how each post performed where the platform shares the numbers. Higher plans add team seats, multiple workspaces, approvals, review links and client reports. An API, webhooks and an MCP server are on paid plans. TikTok is not available yet, and Outlly does not generate images or videos.
+  Outlly is a social media publishing workspace for businesses, agencies and creators who post short video. A team uploads a video once, and Outlly drafts the caption, hook and hashtags for each platform, cuts short clips from long recordings, and schedules and publishes through each platform's official API to Instagram, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn. Each destination reports its own result, so a failed post is retried on its own. Comments from Instagram, YouTube, X and Threads arrive in one inbox, and analytics show how each post performed where the platform shares the numbers. Higher plans add team seats, multiple workspaces, approvals, review links and client reports. An API, webhooks and an MCP server are on paid plans. TikTok is not available yet, and Outlly does not generate images or videos.
 - **Seller description:** the one line above.
 - **Software type:** Hosted (cloud, web-based): Yes. On-premise: No. **Licensing:** Proprietary.
   **Languages:** English.
@@ -293,8 +291,8 @@ the vendor link at the foot of capterra.com (not confirmed: the site blocks auto
 
 G2 asks for a different description on each marketplace, in English, so this one is not a copy of the G2 one.
 - **Product name:** Outlly
-- **Description (824 characters; limit not confirmed, check on the form):**
-  Outlly helps small marketing teams, agencies and creators get short videos published without rewriting the same post for every network. Upload one video and Outlly writes a first draft of the caption, hook and hashtags for each platform, which you edit before anything goes out. Pick a time on the calendar or post now. Outlly publishes to Instagram, YouTube Shorts, X and LinkedIn, and to Threads and Facebook Pages where access is open (Meta is still reviewing the Outlly app). If one destination fails, you see which one and retry only that one. The clipper turns a long recording into short clips with subtitles. One inbox collects comments, and reports show results per post where the platform shares them. Agencies get multiple workspaces, approvals and client reports on the higher plans. TikTok is not supported yet.
+- **Description (752 characters; limit not confirmed, check on the form):**
+  Outlly helps small marketing teams, agencies and creators get short videos published without rewriting the same post for every network. Upload one video and Outlly writes a first draft of the caption, hook and hashtags for each platform, which you edit before anything goes out. Pick a time on the calendar or post now. Outlly publishes to Instagram, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn. If one destination fails, you see which one and retry only that one. The clipper turns a long recording into short clips with subtitles. One inbox collects comments, and reports show results per post where the platform shares them. Agencies get multiple workspaces, approvals and client reports on the higher plans. TikTok is not supported yet.
 - **Short description, if the form has one:** the short description above (149 characters).
 - **Features (tick only these; names differ by category, check on the form):** post scheduling, automated
   publishing, multi-account management, content calendar, content management, AI text drafting, video clipping,

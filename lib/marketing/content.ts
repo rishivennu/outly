@@ -1,13 +1,13 @@
 /**
  * Landing-page copy, kept out of the components so claims are easy to audit in one place.
  * Rule for this file: nothing aspirational stated as shipped. The supported destinations are Instagram Reels,
- * YouTube Shorts, X and LinkedIn (R1469). Threads and Facebook Pages publish but are named with "access may be
- * limited" while Meta's review is open. TikTok is built and waits on TikTok's approval of the Outlly app, so it is
+ * YouTube Shorts, X, Threads, Facebook Pages and LinkedIn (R1469; R1599: Meta approved the Page permissions on 12-27
+ * and the Threads app was published on 12-28). TikTok is built and waits on TikTok's approval of the Outlly app, so it is
  * only ever described as waiting.
  */
 import type { Platform } from "@/lib/domain";
 import type { IconName } from "@/components/brand/Icon3D";
-import { ACCESS_LIMITED_LINE, CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE, PRODUCT_QA, TAGLINE, TIKTOK_PENDING } from "./product";
+import { CORE_DESTINATIONS, LINKEDIN_PAGES_NOTE, PRODUCT_QA, TAGLINE, TIKTOK_PENDING } from "./product";
 
 export const HERO = {
   // R1367: the positioning line (lib/marketing/product.ts TAGLINE), so the first words a visitor and a crawler read
@@ -57,7 +57,7 @@ export interface Feature {
 export const FEATURES: Feature[] = [
   {
     title: "One upload, every place you post",
-    body: "Instagram Reels, YouTube Shorts, X and LinkedIn share a single source file, and so do Threads and Facebook where Meta's review allows. No re-exporting, no re-uploading, no extra copy of the same video on your desktop.",
+    body: "Instagram Reels, YouTube Shorts, X and LinkedIn share a single source file, and so do Threads and Facebook. No re-exporting, no re-uploading, no extra copy of the same video on your desktop.",
     icon: "content-queue",
   },
   {
@@ -192,13 +192,13 @@ export const GROWTH_BLOCKS: GrowthBlock[] = [
     id: "adapt",
     name: "Smart Content Adaptation",
     title: "One idea. Multiple ways to connect.",
-    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts go to Instagram, LinkedIn and X, and to Threads and Facebook where access allows.",
+    body: "Adapt one video into platform-ready posts with AI captions for each destination. Photo and carousel posts go to Instagram, LinkedIn and X, and to Threads and Facebook.",
     icon: "auto-format",
     bullets: [
       { label: "Video adaptations" },
       { label: "Image posts", note: "Every platform but YouTube" },
       { label: "Carousel content", note: "Every platform but YouTube" },
-      { label: "Text posts", note: "X and LinkedIn, plus Threads and Facebook where access allows" },
+      { label: "Text posts", note: "X and LinkedIn, plus Threads and Facebook" },
       { label: "Platform-specific variations" },
     ],
   },
@@ -279,7 +279,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Threads",
     format: "Posts",
     blurb: "A conversational post with the video attached, written to start replies.",
-    needs: "Needs a Threads profile. You sign in on Threads itself. Access may be limited while Meta reviews the Outlly app.",
+    needs: "Needs a Threads profile. You sign in on Threads itself.",
     specs: ["Video attached", "500-char post", "Up to 5 minutes"],
   },
   {
@@ -287,7 +287,7 @@ export const PLATFORM_PITCH: PlatformPitch[] = [
     name: "Facebook",
     format: "Reels",
     blurb: "Published as a Reel on the Facebook Page you manage, with its own description.",
-    needs: "Needs a Facebook Page you manage. You sign in with Facebook and pick the Page. Access may be limited while Meta reviews the Outlly app.",
+    needs: "Needs a Facebook Page you manage. You sign in with Facebook and pick the Page.",
     specs: ["9:16 vertical", "Up to 90 seconds", "Pages only"],
   },
   {
@@ -327,7 +327,9 @@ export const SIZE_FAQ_A = "Yes. Every plan has a size limit for one file and a l
 export const PUBLISH_FAQ_A_1367 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts and X are supported today. Other platforms open as each one approves the Outlly app, and the integrations page shows what is open.";
 /** R1469: the R1374 wording of PUBLISH_FAQ_A, kept so lib/support/faq.ts can move saved help-centre rows on. */
 export const PUBLISH_FAQ_A_1374 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts, X, Threads, Facebook Pages and LinkedIn are supported today. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.";
-export const PUBLISH_FAQ_A = `It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. ${CORE_DESTINATIONS} are supported today. ${ACCESS_LIMITED_LINE} ${TIKTOK_PENDING.replace(/\.$/, "")}, and the integrations page shows what is open.`;
+/** R1599: the R1469 wording of PUBLISH_FAQ_A, kept so lib/support/faq.ts can move saved help-centre rows on. */
+export const PUBLISH_FAQ_A_1469 = "It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. Instagram Reels, YouTube Shorts, X and LinkedIn are supported today. Threads and Facebook Pages publish too, but access may be limited while Meta reviews the Outlly app. TikTok is built and switches on once TikTok approves the Outlly app, and the integrations page shows what is open.";
+export const PUBLISH_FAQ_A = `It publishes for you, through each platform's official API. You connect an account once by signing in on the platform's own page; after that a post goes out at the time you picked, with your laptop closed. ${CORE_DESTINATIONS} are supported today. ${TIKTOK_PENDING.replace(/\.$/, "")}, and the integrations page shows what is open.`;
 export const INSTAGRAM_FAQ_A = "A professional Instagram account: Business or Creator. Switching is free in Instagram's settings. You connect it by signing in with Instagram, and no Facebook Page is needed. Meta's API does not publish to personal profiles, so a personal account cannot be a destination.";
 /** R1425: the wording before text posts, kept so lib/support/faq.ts can move saved help-centre rows on. */
 export const X_FAQ_A_1374 = "X is on paid plans, with a monthly number of X posts that the pricing page shows for each plan. You connect by signing in with X. A post to X carries a video of up to 140 seconds or up to 4 photos, and X gives Outlly no post numbers, so X posts show no analytics.";

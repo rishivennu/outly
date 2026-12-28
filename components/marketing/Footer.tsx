@@ -15,7 +15,6 @@ import { FooterWordmark } from "./FooterWordmark";
 import { Reveal } from "./Reveal";
 import { useBeta } from "./BetaContext";
 import { StoreBadges } from "./StoreBadges";
-import { ACCESS_LIMITED_LINE } from "@/lib/marketing/product";
 
 /**
  * R1303: short groups instead of two long columns, so the lists sit side by side at about the same height and
@@ -91,7 +90,7 @@ const PLATFORMS = [
 
 /**
  * Footer as one rounded card: a short pitch with the right next step (Dashboard when signed
- * in), five short link groups side by side, the supported destinations (R1374) with the Meta access line (R1469), and the wordmark set huge as a sign-off.
+ * in), five short link groups side by side, the supported destinations (R1374; R1599 dropped the R1469 Meta access line), and the wordmark set huge as a sign-off.
  * Every item is a real link; nothing points at "#".
  *
  * `hide` (R1358): the sections and pages the admin switched off, read on the server by the marketing layout, the
@@ -184,7 +183,6 @@ export function MarketingFooter({ hide }: { hide?: readonly string[] } = {}) {
                 </li>
               ))}
             </ul>
-            <p className="text-[13px] text-foreground/70">{ACCESS_LIMITED_LINE}</p>
           </div>
           <a href="#main" className="ft-top inline-flex h-11 items-center gap-2 self-start rounded-full px-4 text-[14px] font-semibold text-foreground/80 ring-1 ring-foreground/15 transition-colors hover:bg-foreground hover:text-background sm:self-auto">
             Back to top <ArrowUp className="h-4 w-4" aria-hidden="true" />

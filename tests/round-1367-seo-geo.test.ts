@@ -209,19 +209,19 @@ describe("/llms.txt and /llms-full.txt", () => {
   test("platforms by status: the supported ones are named as supported, the rest never are", () => {
     expect(product.platformsLine(CORE3).startsWith("Supported for publishing: Instagram, YouTube and X.")).toBe(true);
     const seven = product.platformsLine(ALL7);
-    // R1469: LinkedIn is confirmed; Threads and Facebook are limited while Meta reviews; TikTok still waits on TikTok.
-    expect(seven.startsWith("Supported for publishing: Instagram, YouTube, X and LinkedIn.")).toBe(true);
+    // R1599: LinkedIn, Threads and Facebook are confirmed; TikTok still waits on TikTok.
+    expect(seven.startsWith("Supported for publishing: Instagram, YouTube, X, Threads, Facebook and LinkedIn.")).toBe(true);
     expect(seven).toMatch(/TikTok/);
     expect(seven.split(".")[0]).not.toMatch(/TikTok/);
     expect(product.integrationStatus("tiktok" as never, ALL7)).toBe("rolling-out");
     expect(product.integrationStatus("tiktok" as never, CORE3)).toBe("not-open");
     expect(product.integrationStatus("tiktok" as never, ALL7, ["tiktok"] as never)).toBe("supported");
     expect(product.integrationStatus("x" as never, [])).toBe("supported");
-    expect(product.CONFIRMED_EXTRA).toEqual(["linkedin"]);
+    expect(product.CONFIRMED_EXTRA).toEqual(["linkedin", "threads", "facebook"]);
   });
   test("the home page, the help assistant and the trust count call a platform live by the same rule as the pages", () => {
     // Saved app keys alone do not make a platform live in public: only the supported ones count.
-    expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "linkedin"] as never); // R1469
+    expect(product.publicLive(ALL7 as never)).toEqual(["instagram", "youtube", "x", "threads", "facebook", "linkedin"] as never); // R1599
     expect(product.publicLive(ALL7 as never, ["tiktok"] as never)).toContain("tiktok");
     expect(product.publicLive([] as never)).toEqual([]);
     expect(read("components/marketing/Platforms.tsx")).toContain("const live = forced ?? publicLive(await liveNow());");

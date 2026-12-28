@@ -120,6 +120,7 @@ describe("R1358 comparison pages: the words are held to the rows", () => {
     // R1374: a row "Publishes to Threads, Facebook and LinkedIn" was added to both lists. Every scheduler says yes, as
     // Outlly does, so it is one more "same" for each; OpusClip's pricing lines do not name them, so it is unverified there.
     // R1469: Outlly's answer on that row is Partly while Meta's reviews are open, so each scheduler does more there.
+    // R1599: Meta approved; the row stays Partly because LinkedIn company Pages need LinkedIn's separate approval.
     expect(got).toEqual({ buffer: [15, 6, 7, 1, 1], metricool: [15, 9, 5, 0, 1], later: [15, 8, 2, 3, 2], hootsuite: [15, 7, 6, 1, 1], publer: [15, 9, 3, 1, 2], opusclip: [13, 3, 3, 3, 4] });
     for (const p of COMPARE_PAGES) {
       const t = tally(p.id);

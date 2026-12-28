@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { cached, invalidate } from "../cache";
-import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, PUBLISH_FAQ_A_1374, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
+import { FAQS, INSTAGRAM_FAQ_A, PUBLISH_FAQ_A, PUBLISH_FAQ_A_1367, PUBLISH_FAQ_A_1374, PUBLISH_FAQ_A_1469, SIZE_FAQ_A, X_FAQ_A, X_FAQ_A_1374 } from "../marketing/content";
 import { CLIP_FAQ_Q, clipAnswer, sizeAnswer } from "../marketing/plan-copy";
 import { copyPlans } from "../billing/plans";
 import { viewingNow } from "../view-as-guard";
@@ -154,6 +154,18 @@ async function fixPlatformAnswers1469() {
 }
 
 /**
+ * R1599: Meta approved the Page permissions on 12-27 and the Threads app was published on 12-28, so the R1469 answer's
+ * "access may be limited" is no longer true. A row still holding that exact wording gets today's, once.
+ */
+export const OLD_PLATFORM_ANSWERS_1599: readonly { old: string; answer: string }[] = [{ old: PUBLISH_FAQ_A_1469, answer: PUBLISH_FAQ_A }];
+async function fixPlatformAnswers1599() {
+  if (await db.setting.findUnique({ where: { key: "migrate:faq-platforms-1599" }, select: { key: true } })) return;
+  const won = await db.setting.create({ data: { key: "migrate:faq-platforms-1599", value: new Date().toISOString() } }).then(() => true, () => false);
+  if (!won) return;
+  for (const f of OLD_PLATFORM_ANSWERS_1599) await db.faqItem.updateMany({ where: { answer: f.old }, data: { answer: f.answer } });
+}
+
+/**
  * R1425: a post to X can be text alone now. A row still holding the R1374 X answer gets today's, once; an answer an
  * admin wrote stays. Rows on the older wording were moved by fixConnectAnswers, which writes today's answer directly.
  */
@@ -192,6 +204,7 @@ export async function ensureFaq() {
     await fixPlatformAnswers();
     await fixXTextAnswer();
     await fixPlatformAnswers1469();
+    await fixPlatformAnswers1599();
     await addMusicFaq();
     await fixInvoiceAnswer();
     return fixDeleteAnswer1016();
