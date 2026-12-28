@@ -55,8 +55,10 @@ describe("R1559 Quick Edit wiring", () => {
 describe("R1559 Week view on narrow screens", () => {
   const src = read("components/calendar/CalendarView.tsx").replace(/\r\n/g, "\n");
   test("under md each post is a compact row (with Reschedule); from md up the picture tile", () => {
-    const at = src.indexOf('{view === "week" && (');
-    const week = src.slice(at, src.indexOf('{view === "day" &&', at));
+    // R1603: the week grid is the Calendar layout's week.
+    const at = src.indexOf('{lay.layout === "calendar" && view === "week" && (');
+    expect(at).toBeGreaterThan(-1);
+    const week = src.slice(at, src.indexOf('{lay.layout === "calendar" && view === "day" &&', at));
     expect(week).toContain('<div className="md:hidden">');
     expect(week).toContain('variant="row" onOpen={openPost} onMove={movePost}');
     expect(week).toContain('<div className="hidden md:block">');

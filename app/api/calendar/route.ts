@@ -3,7 +3,7 @@ import { HttpError, json, route } from "@/lib/http";
 import { PLATFORMS } from "@/lib/domain";
 import { accountStates, loadBatches, loadRangePage, loadSearch, loadSummary, loadUnscheduled, loadUpcoming, SEARCH_CURSOR } from "@/lib/calendar/load";
 import { DRAFTS_PAGE, UPCOMING_PAGE, validRange } from "@/lib/calendar/range";
-import { ACCOUNT_ID, BATCH_ID, CAL_Q_MAX, CAL_STATUSES, SEARCH_PAGE, cleanQ, type CalFilters } from "@/lib/calendar/filters";
+import { ACCOUNT_LIST, BATCH_ID, CAL_Q_MAX, CAL_STATUSES, SEARCH_PAGE, accountIdsOf, accountParam, cleanQ, type CalFilters } from "@/lib/calendar/filters";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +12,7 @@ const cursor = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/).nullish();
 const filters = {
   q: z.string().max(CAL_Q_MAX).optional(),
   platform: z.enum(PLATFORMS).optional(),
-  account: z.string().regex(ACCOUNT_ID).optional(),
+  account: z.string().regex(ACCOUNT_LIST).optional(),
   batch: z.string().regex(BATCH_ID).optional(),
   status: z.enum(CAL_STATUSES).optional(),
 };
@@ -25,7 +25,7 @@ const query = z.discriminatedUnion("list", [
   z.object({ list: z.literal("summary") }),
 ]);
 type F = { q?: string; platform?: CalFilters["platform"]; account?: string; batch?: string; status?: CalFilters["status"] };
-const filtersOf = (q: F): CalFilters => ({ q: cleanQ(q.q), platform: q.platform ?? null, account: q.account ?? null, batch: q.batch ?? null, status: q.status ?? null });
+const filtersOf = (q: F): CalFilters => ({ q: cleanQ(q.q), platform: q.platform ?? null, account: q.account ? accountParam(accountIdsOf(q.account)) : null, batch: q.batch ?? null, status: q.status ?? null });
 
 /**
  * P2: the calendar's reads, one visible window at a time. range = the days on screen (at most a 6-week month grid);

@@ -59,7 +59,7 @@ interface Props {
   /** R1488: account names by target id, from the Post Performance answer (a PostView carries none). */
   accounts?: Record<string, string>;
   /** R1558: open straight on Quick Edit (a card's Edit button) instead of the details. */
-  initialView?: "edit";
+  initialView?: "edit" | "remove";
 }
 
 
@@ -83,7 +83,7 @@ export function PostSheet({ post, onClose, onChange, onRemove, onDuplicate, onRe
 
   useEffect(() => {
     const canEdit = post?.status === "draft" || post?.status === "scheduled";
-    setView(initialView === "edit" && canEdit ? "edit" : "detail");
+    setView(initialView === "edit" && canEdit ? "edit" : initialView === "remove" ? "remove" : "detail");
     editDirty.current = false;
     setConfirm(null);
     setTakedownId(null);

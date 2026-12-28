@@ -16,6 +16,10 @@ export type CardHandlers = {
   onOpen: (p: CalendarPost) => void;
   onMove: (p: CalendarPost) => void;
   onBatch?: (id: string, name: string | null) => void;
+  /** R1603: Grid and Stack cards drag too. */
+  dragId?: string | null;
+  onDragStart?: (id: string) => void;
+  onDragEnd?: () => void;
 };
 
 type DropProps = React.HTMLAttributes<HTMLElement> & { "data-drop"?: boolean };

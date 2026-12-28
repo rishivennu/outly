@@ -227,7 +227,8 @@ describe("1099 phone top bar and touch targets", () => {
     expect(a).toContain('<span className="sm:hidden">More</span>');
     expect(a).toContain('aria-label="More history"');
     // P2: "Plan a batch" moved from the calendar header into the quick actions bar (components/calendar/QuickActions.tsx, min-h-11), so Today is the one left here.
-    expect(src("components/calendar/CalendarView.tsx").match(/max-lg:h-11/g)?.length).toBe(1);
+    // R1603: plus the Select / Done toggle and the selection bar's "Move to a day", both 44px on phones too.
+    expect(src("components/calendar/CalendarView.tsx").match(/max-lg:h-11/g)?.length).toBe(3);
     expect(src("components/calendar/QuickActions.tsx")).toContain("min-h-11");
   });
 });

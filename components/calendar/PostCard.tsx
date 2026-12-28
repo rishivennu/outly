@@ -15,6 +15,7 @@ import { timeAction, unbooked } from "@/lib/calendar/booking";
 import { captionless } from "@/lib/calendar/filters";
 import { cn } from "@/lib/utils";
 import type { CalendarPost } from "@/lib/calendar/load";
+import { Avatars, ConflictMark, PartsLine, PostMenu, SelectTick, partsLabel, useCardExtras, type CardItem } from "./CardBits";
 
 /** Can be dragged or moved: a booked post, or a draft that already has a time saved with it. */
 export const movable = (p: Pick<CalendarPost, "status" | "scheduledAt">) => p.status === "scheduled" || (p.status === "draft" && !!p.scheduledAt);
@@ -60,7 +61,7 @@ export const titleOf = (p: CalendarPost) => p.title ?? p.hook?.split("\n")[0] ??
 const platformsLabel = (p: CalendarPost) => [...new Set(p.targets.map((t) => PLATFORM_META[t.platform]?.name ?? t.platform))].join(", ");
 
 type Props = {
-  post: CalendarPost;
+  post: CardItem;
   status: DisplayStatus;
   tz: string;
   variant: "tile" | "row" | "chip";
@@ -74,9 +75,14 @@ type Props = {
 };
 
 function Draggable({ post, dragging, onDragStart, onDragEnd, className, children }: Pick<Props, "post" | "dragging" | "onDragStart" | "onDragEnd"> & { className?: string; children: React.ReactNode }) {
-  const can = movable(post) && !!onDragStart;
+  const x = useCardExtras();
+  const can = movable(post) && !!onDragStart && !x?.selecting;
+  // R1603: a long press drags on touch screens too (a swipe still scrolls); the mouse keeps the HTML drag.
+  const touch = can ? x?.touch(post) : undefined;
   return (
     <div
+      {...touch}
+      data-card={post.id}
       draggable={can}
       onDragStart={(e) => {
         e.dataTransfer.setData("text/x-outlly-post", post.id);
@@ -84,7 +90,7 @@ function Draggable({ post, dragging, onDragStart, onDragEnd, className, children
         onDragStart?.(post.id);
       }}
       onDragEnd={() => onDragEnd?.()}
-      className={cn(can && "cursor-grab active:cursor-grabbing", dragging && "opacity-50", className)}
+      className={cn(can && "cursor-grab active:cursor-grabbing", touch && "touch-pan-y select-none [-webkit-touch-callout:none]", dragging && "opacity-50", className)}
     >
       {children}
     </div>
@@ -94,6 +100,12 @@ function Draggable({ post, dragging, onDragStart, onDragEnd, className, children
 function PostCardImpl(props: Props) {
   const { post: p, status, tz, variant, onOpen, onMove, onBatch } = props;
   const { workspace } = useUser();
+  const x = useCardExtras();
+  const selecting = !!x?.selecting;
+  const picked = selecting && x!.isSelected(p.id);
+  const tap = () => (selecting ? x!.onSelect(p) : onOpen(p));
+  const clash = x?.conflictOf(p);
+  const parts = partsLabel(p, tz);
   // R1558: a missing or broken picture shows a labelled tile and is captured again where it can be.
   const thumb = useThumbRecovery<HTMLDivElement>(p.format === "text" ? null : p.media);
   const when = placedAt(p);
@@ -103,15 +115,16 @@ function PostCardImpl(props: Props) {
   const badge = notBooked ? "Not scheduled" : undefined;
   const bare = captionless(p);
   const batch = p.batchId ? p.batchName?.trim() || "Batch" : null;
-  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${notBooked ? "Draft, not scheduled" : DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}${bare ? ", no caption" : ""}${batch ? `, batch ${batch}` : ""}${p.splitGroup ? `, ${SPLIT_LABEL}` : ""}`;
+  const label = `${titleOf(p)}, ${when ? fmt(when, tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}, ${notBooked ? "Draft, not scheduled" : DISPLAY_LABEL[status]}${p.targets.length ? `, ${platformsLabel(p)}` : ""}${bare ? ", no caption" : ""}${batch ? `, batch ${batch}` : ""}${parts ? `, ${SPLIT_LABEL}: ${parts}` : p.splitGroup ? `, ${SPLIT_LABEL}` : ""}${clash ? `, ${clash.includes("interval") && clash.length === 1 ? "too close to another post" : "over your posting limit"}` : ""}${selecting ? (picked ? ", selected" : ", not selected") : ""}`;
 
   if (variant === "chip")
     return (
       <Draggable {...props}>
         <button
           type="button"
-          onClick={() => onOpen(p)}
+          onClick={tap}
           aria-label={label}
+          aria-pressed={selecting ? picked : undefined}
           className={cn(
             "flex min-h-11 w-full items-center gap-1.5 rounded-xl px-1.5 text-left text-xs transition-colors duration-200 [@media(hover:hover)]:hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             status === "attention" || status === "failed" ? "bg-warning/10" : "bg-secondary/50",
@@ -119,8 +132,9 @@ function PostCardImpl(props: Props) {
         >
           <span className={cn("h-2 w-2 shrink-0 rounded-full", DOT[status])} aria-hidden="true" />
           {time && <span className="tabular-nums shrink-0 font-semibold">{time}</span>}
-          {bare && <AlertTriangle className="h-3 w-3 shrink-0 text-warning-ink" aria-hidden="true" />}
+          {(bare || clash) && <AlertTriangle className="h-3 w-3 shrink-0 text-warning-ink" aria-hidden="true" />}
           <span className="min-w-0 truncate text-muted-foreground">{titleOf(p)}</span>
+          {picked && <SelectTick on />}
         </button>
       </Draggable>
     );
@@ -131,10 +145,12 @@ function PostCardImpl(props: Props) {
       <Draggable {...props} className="flex min-w-0 items-stretch gap-2">
         <button
           type="button"
-          onClick={() => onOpen(p)}
+          onClick={tap}
           aria-label={label}
-          className="group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl bg-card/60 p-2.5 text-left hairline transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-pressed={selecting ? picked : undefined}
+          className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl bg-card/60 p-2.5 text-left hairline transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", picked && "ring-2 ring-inset ring-[#B5FF00]")}
         >
+          {selecting && <SelectTick on={picked} />}
           <span className="relative aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-xl bg-secondary hairline">
             {p.format === "text" ? (
               <TextTile text={postText(p)} className="absolute inset-0" />
@@ -166,15 +182,18 @@ function PostCardImpl(props: Props) {
                     ))}
                   </span>
                 )}
+                {x && <Avatars post={p} accounts={x.accounts} size="h-5 w-5" />}
                 {bare && <NoCaption />}
+                <ConflictMark kinds={clash} />
                 {batch && (
                   <span className="inline-flex min-w-0 max-w-[12rem] items-center gap-1 text-xs text-muted-foreground">
                     <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{p.splitGroup ? `${batch} · ${SPLIT_LABEL}` : batch}</span>
+                    <span className="truncate">{p.splitGroup && !parts ? `${batch} · ${SPLIT_LABEL}` : batch}</span>
                   </span>
                 )}
               </span>
             )}
+            <PartsLine post={p} tz={tz} />
           </span>
         </button>
         {onBatch && p.batchId && (
@@ -187,7 +206,9 @@ function PostCardImpl(props: Props) {
             <Layers className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
-        {onMove && (p.status === "scheduled" || p.status === "draft") ? (
+        {x?.menu && !selecting ? (
+          <PostMenu post={p} menu={x.menu} title={titleOf(p)} className="shrink-0 self-center" />
+        ) : onMove && !selecting && (p.status === "scheduled" || p.status === "draft") ? (
           <button
             type="button"
             onClick={() => onMove(p)}
@@ -205,37 +226,54 @@ function PostCardImpl(props: Props) {
   // R1425: a text post's tile already shows its words, so the caption line under the title would repeat them.
   const caption = text ? "" : captionOf(p);
   return (
-    <Draggable {...props}>
+    <Draggable {...props} className="relative">
+      {/* R1603 QA: the words flow in rows (time, title, split line) and the tile grows past its shape rather than
+          stack them; the picture layer clips itself so the tile need not. */}
       <motion.button
         layout
         type="button"
-        onClick={() => onOpen(p)}
-        whileHover={{ y: -2, rotate: -0.6 }}
-        className={cn("group relative block aspect-[4/5] w-full overflow-hidden rounded-2xl text-left hairline md:aspect-[4/3]", text && "bg-muted", p.status === "published" && "opacity-75 [@media(hover:hover)]:hover:opacity-100")}
+        onClick={tap}
+        className={cn("group relative flex aspect-[4/5] w-full flex-col rounded-2xl p-2 text-left text-white hairline md:aspect-[4/3]", p.status === "published" && "opacity-75 [@media(hover:hover)]:hover:opacity-100", picked && "ring-2 ring-[#B5FF00]")}
         aria-label={label}
+        aria-pressed={selecting ? picked : undefined}
       >
-        {text ? (
-          <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-8" />
-        ) : (
-          <div ref={thumb.ref} className="absolute inset-0 transition-transform duration-500 motion-reduce:transition-none [@media(hover:hover)]:group-hover:scale-105">
-            <Thumb src={thumb.url} reason={thumb.reason} alt="" playOnHover={false} className="h-full w-full" />
-          </div>
-        )}
-        <div className={cn("absolute inset-0 bg-gradient-to-t", text ? "from-black/90 via-black/25 to-transparent" : "from-black/90 via-black/20 to-black/40")} />
-        {time && <span className="tabular-nums absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur">{time}</span>}
-        <div className="absolute inset-x-0 bottom-0 p-2.5 text-white">
-          <p className="line-clamp-2 text-[13px] font-semibold leading-tight">{titleOf(p)}</p>
-          {caption && <p className="mt-1 line-clamp-1 text-xs leading-snug text-white/80 max-md:hidden">{caption}</p>}
+        <span data-tile-art="" className="absolute inset-0 overflow-hidden rounded-2xl bg-muted">
+          {text ? (
+            <TextTile text={postText(p)} className="absolute inset-x-0 bottom-0 top-8" />
+          ) : (
+            <div ref={thumb.ref} className="absolute inset-0 transition-transform duration-500 motion-reduce:transition-none [@media(hover:hover)]:group-hover:scale-105 [&_[data-thumb-state]>*]:hidden">
+              <Thumb src={thumb.url} reason={thumb.reason} alt="" playOnHover={false} className="h-full w-full" />
+            </div>
+          )}
+          <span className={cn("absolute inset-0 bg-gradient-to-t", text ? "from-black/90 via-black/25 to-transparent" : "from-black/90 via-black/30 to-black/40")} />
+        </span>
+        <span className="relative flex min-h-8 min-w-0 items-center pr-9">
+          {time && <span className="tabular-nums truncate rounded-full bg-black/55 px-2 py-0.5 text-xs font-semibold backdrop-blur">{time}</span>}
+        </span>
+        {status !== "scheduled" && <StatusBadge status={status} label={badge} className="relative mt-1 max-w-full self-start overflow-hidden whitespace-nowrap" />}
+        <span className="relative mt-auto block min-w-0 pt-1.5">
+          <span className="line-clamp-2 text-[13px] font-semibold leading-tight">{titleOf(p)}</span>
+          {caption && <span className="mt-1 line-clamp-1 text-xs leading-snug text-white/80 max-md:hidden">{caption}</span>}
           {bare && <NoCaption dark className="mt-1" />}
-          {batch && <p className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-white/80"><Layers className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{batch}</span></p>}
-          <span className="mt-1.5 flex -space-x-1.5">
-            {p.targets.map((t) => (
-              <PlatformOrb key={t.id} platform={t.platform} size={18} ring surface="dark" />
-            ))}
+          <ConflictMark kinds={clash} dark className="mt-1 max-w-full" />
+          {parts && <span className="mt-1 block"><PartsLine post={p} tz={tz} dark /></span>}
+          {batch && <span className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-white/80"><Layers className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{batch}</span></span>}
+          <span className="mt-1.5 flex items-center gap-2">
+            <span className="flex -space-x-1.5">
+              {p.targets.map((t) => (
+                <PlatformOrb key={t.id} platform={t.platform} size={18} ring surface="dark" />
+              ))}
+            </span>
+            {x && <Avatars post={p} accounts={x.accounts} size="h-5 w-5" dark />}
           </span>
-        </div>
-        {status !== "scheduled" && <StatusBadge status={status} label={badge} className="absolute left-2 top-8 max-w-[calc(100%-1rem)] overflow-hidden whitespace-nowrap md:left-auto md:right-2 md:top-2" />}
+        </span>
+        {selecting && (
+          <span className="absolute right-2 top-2">
+            <SelectTick on={picked} dark />
+          </span>
+        )}
       </motion.button>
+      {x?.menu && !selecting && <PostMenu post={p} menu={x.menu} title={titleOf(p)} dark className="!absolute right-2 top-2" />}
     </Draggable>
   );
 }

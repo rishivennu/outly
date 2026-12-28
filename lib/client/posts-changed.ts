@@ -12,8 +12,11 @@ export type PostsChange = { removed?: string };
 /** Writes that can change what a Calendar shows: posts and their launches, batches, the queue, repeats, and Pip's and the agent's tools. */
 const TOUCHES = /^\/api\/(?:posts|targets|queue|repeats?|recycle|campaign|calendar|agent|pip)(?:[/?]|$)/;
 const DELETE_ONE = /^\/api\/posts\/([^/?#]+)\/?(?:\?|$)/;
-/** The Agent tab's progress poll (every 3 s while a run works): a run that books posts is caught by the Calendar's own refresh on focus. */
-const POLL_ONLY = /^\/api\/agent\/runs\/[^/?#]+\/advance(?:[/?]|$)/;
+/**
+ * The Agent tab's progress poll (every 3 s while a run works): a run that books posts is caught by the Calendar's own refresh on focus.
+ * R1603: the Calendar quick bar remembering its pick changes no post.
+ */
+const POLL_ONLY = /^\/api\/(?:agent\/runs\/[^/?#]+\/advance|calendar\/prefs)(?:[/?]|$)/;
 
 /** What a write to `url` with `method` tells a Calendar, or null when it does not touch posts. */
 export function changeOf(url: string, method: string): PostsChange | null {

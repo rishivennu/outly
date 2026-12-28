@@ -11,6 +11,7 @@ import { newIdempotencyKey } from "@/lib/posts/bulk-submit";
 import { beginTurn } from "@/components/glass/turn";
 import { RoomNotice } from "@/components/schedule/RoomConflict";
 import { roomConflictOf, type RoomConflict } from "@/lib/schedule/preview-core";
+import { announcePostsChanged } from "@/lib/client/posts-changed";
 import type { PostView } from "@/lib/services";
 
 type Issue = { code: string; message: string; platform?: string };
@@ -35,8 +36,10 @@ export function moveError(e: unknown, verb = "move"): { message: string; conflic
  * R1499: for a draft, saving books it (the launch route, the same checks as Schedule in the composer), so it is
  * scheduled and goes out at that time. Saving only the time, which keeps it a draft, is the second choice, and the
  * only one for an editor, who can't book posts.
+ * R1603: a booked post's move saves through POST /api/schedule/move (the Calendar's one move path: lock, limit and
+ * gap, audit, an undo token for `onSaved`). `parts`: the other parts of a split item, which shift by the same time.
  */
-export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false }: { post: MovePost; initial: Date; onSaved: (p: PostView) => void; onCancel: () => void; checkFirst?: boolean }) {
+export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false, parts }: { post: MovePost; initial: Date; onSaved: (p: PostView, undoToken?: string | null) => void; onCancel: () => void; checkFirst?: boolean; parts?: { id: string; at: string | null }[] }) {
   const { timezone: tz, workspace } = useUser();
   const action = timeAction(post.status, workspace?.role);
   const [when, setWhen] = useState(initial);
@@ -96,13 +99,23 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
         const r = await api<{ post: PostView }>(`/api/posts/${post.id}/launch`, { method: "POST", json: { ...scheduleBody(when), ...(anyway ? { allowConflicts: true } : {}) }, headers: { "idempotency-key": bookKey.current.key } });
         bookKey.current = null;
         await turn(() => onSaved(r.post));
+      } else if (action === "move" && post.scheduledAt) {
+        const delta = +when - +new Date(post.scheduledAt);
+        const others = (parts ?? []).filter((x) => x.id !== post.id && x.at).map((x) => ({ postId: x.id, scheduledAt: new Date(+new Date(x.at!) + delta).toISOString() }));
+        const moves = [{ postId: post.id, scheduledAt: when.toISOString() }, ...others];
+        // "Anyway": the days this move would break the limit on, asked for first, are the ones confirmed.
+        const days = anyway ? ((await api<{ unconfirmed?: string[] }>("/api/schedule/move", { method: "POST", json: { moves, dryRun: true } })).unconfirmed ?? []) : [];
+        const r = await api<{ token: string | null }>("/api/schedule/move", { method: "POST", json: { moves, ...(days.length ? { confirmedDays: days } : {}) } });
+        announcePostsChanged();
+        const fresh = await api<{ post: PostView }>(`/api/posts/${post.id}`);
+        onSaved(fresh.post, r.token);
       } else {
         const r = await api<{ post: PostView }>(`/api/posts/${post.id}`, { method: "PATCH", json: { scheduledAt: when.toISOString(), ...(anyway ? { allowConflicts: true } : {}) } });
         onSaved(r.post);
       }
     } catch (e) {
       // R1589: the day filled up since the check (another tab, the Agent): the same choice as the check's.
-      const full = roomConflictOf(e);
+      const full = roomConflictOf(e) ?? (e instanceof ApiError && e.status === 409 && e.code === "calendar_conflict" ? { message: e.message, next: null, limit: null } : null);
       if (full) {
         bookKey.current = null;
         setRoom(full);
@@ -201,7 +214,7 @@ export function MovePanel({ post, initial, onSaved, onCancel, checkFirst = false
 }
 
 /** The calendar's own Move sheet. `at` set: a drop, so it opens on the check for that time. */
-export function MoveDialog({ post, at, onClose, onMoved }: { post: MovePost | null; at: Date | null; onClose: () => void; onMoved: (p: PostView) => void }) {
+export function MoveDialog({ post, at, onClose, onMoved, parts }: { post: MovePost | null; at: Date | null; onClose: () => void; onMoved: (p: PostView, undoToken?: string | null) => void; parts?: { id: string; at: string | null }[] }) {
   const { timezone: tz, workspace } = useUser();
   const verb = post && timeAction(post.status, workspace?.role) === "schedule" ? "Schedule" : "Move";
   const id = post?.id;
@@ -209,7 +222,7 @@ export function MoveDialog({ post, at, onClose, onMoved }: { post: MovePost | nu
   const start = useMemo(() => (id ? (at ?? (booked ? new Date(booked) : defaultSchedule(tz))) : null), [id, at, booked, tz]);
   return (
     <Sheet open={!!post} onOpenChange={(o) => !o && onClose()} title={post ? `${verb} \u201c${post.title ?? post.hook?.split("\n")[0] ?? "Untitled"}\u201d` : ""} description={`Times are in ${tzShort(tz)}.`}>
-      {post && start && <MovePanel key={`${post.id}:${+start}`} post={post} initial={start} checkFirst={!!at} onSaved={onMoved} onCancel={onClose} />}
+      {post && start && <MovePanel key={`${post.id}:${+start}`} post={post} initial={start} checkFirst={!!at} onSaved={onMoved} onCancel={onClose} parts={parts} />}
     </Sheet>
   );
 }

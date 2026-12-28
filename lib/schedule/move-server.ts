@@ -21,7 +21,7 @@ import { loadCalendar, postKeys, readSchedulePrefs, verifyScheduled, withSchedul
 export type MoveRequest = { postId: string; at: Date; expectedUpdatedAt?: Date | null };
 export type MoveActor = { userId: string; role?: string | null; name?: string | null; member?: boolean };
 export type Moved = { postId: string; from: string | null; to: string };
-export type MoveResult = { moved: Moved[]; unchanged: string[]; token: string | null; conflicts: ConflictSummary; problems: { postId: string; message: string }[] };
+export type MoveResult = { moved: Moved[]; unchanged: string[]; token: string | null; conflicts: ConflictSummary; problems: { postId: string; message: string }[]; dryRun?: boolean; unconfirmed?: string[] };
 export type UndoResult = { restored: Moved[]; skipped: { postId: string; reason: string }[]; problems: { postId: string; message: string }[] };
 
 export const UNDO_TTL_MS = 24 * 3_600_000;
@@ -85,7 +85,7 @@ async function calendarCheck(ownerId: string, steps: readonly Step[], o: { tz: s
  * Move posts to new times. A conflict with the creator's limit or gap is a 409 calendar_conflict listing the days,
  * unless those days are in `confirmedDays` (the person saw the proposed times and said yes).
  */
-export async function rescheduleMany(ownerId: string, moves: readonly MoveRequest[], o: { tz: string; scope: Scope; actor: MoveActor; confirmedDays?: readonly string[]; now?: Date }): Promise<MoveResult> {
+export async function rescheduleMany(ownerId: string, moves: readonly MoveRequest[], o: { tz: string; scope: Scope; actor: MoveActor; confirmedDays?: readonly string[]; now?: Date; dryRun?: boolean }): Promise<MoveResult> {
   const ids = moves.map((m) => m.postId);
   if (new Set(ids).size !== ids.length) throw new HttpError(400, "The same post is in the list twice.");
   const now = o.now ?? new Date();
@@ -104,7 +104,7 @@ export async function rescheduleMany(ownerId: string, moves: readonly MoveReques
       if (row.scheduledAt?.getTime() === m.at.getTime()) unchanged.push(row.id);
       else steps.push({ row, to: m.at });
     }
-    if (!steps.length) return { moved: [], unchanged, token: null, conflicts: NO_CONFLICTS, problems: [] };
+    if (!steps.length) return { moved: [], unchanged, token: null, conflicts: NO_CONFLICTS, problems: [], ...(o.dryRun ? { dryRun: true, unconfirmed: [] } : {}) };
     // The same checks as booking one post (reach, connections, same file on the same account within 10 minutes,
     // platform caps, platforms switched off). The limit is checked once below, for all of them together.
     for (const s of steps) {
@@ -116,6 +116,8 @@ export async function rescheduleMany(ownerId: string, moves: readonly MoveReques
     const conflicts = await calendarCheck(ownerId, steps, { tz: o.tz, scope: o.scope, now });
     const ok = new Set(o.confirmedDays ?? []);
     const unconfirmed = conflicts.days.map((d) => d.day).filter((d) => !ok.has(d));
+    // R1603: a dry run (the Calendar's proposal before a drop is saved) answers what the real call would, writes nothing.
+    if (o.dryRun) return { moved: steps.map((s) => ({ postId: s.row.id, from: s.row.scheduledAt?.toISOString() ?? null, to: s.to.toISOString() })), unchanged, token: null, conflicts, problems: [], dryRun: true, unconfirmed };
     if (unconfirmed.length) throw new HttpError(409, `${conflictLine(conflicts, steps.length, null)} Confirm those days to move them anyway.`, "calendar_conflict", { conflicts, unconfirmed });
     const { moved, problems } = await writeSteps(steps, o.actor, "schedule.move", o.tz);
     const token = randomBytes(12).toString("base64url");

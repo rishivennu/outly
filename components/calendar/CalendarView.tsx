@@ -1,30 +1,38 @@
 "use client";
 import { ease } from "@/lib/motion/tokens";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fmt, tzShort, useUser, useUserKey } from "@/components/shell/UserContext";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { dayKey } from "@/lib/client/tz";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError, cachedApi, forgetCached } from "@/lib/client/api";
-import { onPostsChanged } from "@/lib/client/posts-changed";
+import { announcePostsChanged, onPostsChanged } from "@/lib/client/posts-changed";
 import { cn } from "@/lib/utils";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { attentionFor, displayStatus, type DisplayStatus } from "@/lib/posts/attention";
-import { covered, groupByDay, isDayKey, isUnscheduledDraft, isView, mergeWindow, onPage, rangeOf, sameTimeOn, shiftAnchor, upcomingOf, upsertAll, visibleDays, type CalView } from "@/lib/calendar/range";
-import { FILTER_KEYS, NO_FILTERS, atHour, defaultView, filterParams, hasFilters, sameFilters, withFilters, type CalBatch, type CalFilters, type CalSummary } from "@/lib/calendar/filters";
+import { covered, groupByDay, isDayKey, isUnscheduledDraft, mergeWindow, onPage, rangeOf, shiftAnchor, upcomingOf, upsertAll, visibleDays, type CalView } from "@/lib/calendar/range";
+import { FILTER_KEYS, NO_FILTERS, filterParams, sameFilters, withFilters, type CalBatch, type CalFilters, type CalSummary } from "@/lib/calendar/filters";
 import type { CalendarAccount, CalendarPost } from "@/lib/calendar/load";
 import type { PostView } from "@/lib/services";
-import { PostCard, movable } from "./PostCard";
-import { ViewSwitch } from "./ViewSwitch";
+import { dataView, defaultLayout, layoutKey, parseLayout, restoreScroll, switchLayout, switchSpan, type LayoutState } from "@/lib/calendar/layout-core";
+import { pickOf, samePick, withPick, type QuickPick } from "@/lib/calendar/quick-bar-core";
+import { conflictMarks, groupSplits, itemConflict, type ConflictPrefs } from "@/lib/calendar/cards-core";
+import { carried, indexBefore, moveBody, movedLine, needsConfirm, planDay, planHour, planOrder, planProblem, planStep, toggle, type DragItem, type DryAnswer, type MovePlan } from "@/lib/calendar/dnd-core";
+import { PostCard, movable, titleOf } from "./PostCard";
+import { LayoutSwitch } from "./LayoutSwitch";
 import { QuickActions } from "./QuickActions";
 import { DayView } from "./DayView";
 import { MonthView } from "./MonthView";
-import { UpcomingList } from "./UpcomingList";
+import { StackView } from "./StackView";
+import { QuickBar } from "./QuickBar";
+import { MovePlanSheet, type Proposal } from "./MovePlanSheet";
+import { CardContext, type CardExtras, type CardItem, type CardMenu } from "./CardBits";
+import { dropKeyOf, useTouchDrag, type DropAt } from "./useTouchDrag";
 import { DraftsTray } from "./DraftsTray";
 import { GalleryView } from "./GalleryView";
 import { CalendarToolbar, RING } from "./CalendarToolbar";
@@ -47,6 +55,9 @@ const STALE_MS = 60_000;
 /** R1557: at most one refresh this often (a draft autosaving while typing announces every second or two). */
 const REFRESH_GAP_MS = 5_000;
 const UNIT: Record<CalView, string> = { day: "day", week: "week", month: "month", upcoming: "page", gallery: "month" };
+type MoveAnswer = DryAnswer & { token: string | null; problems?: { postId: string; message: string }[] };
+const toDrag = (p: CardItem): DragItem => ({ id: p.id, at: p.scheduledAt!, title: p.title, parts: p.parts?.map((x) => ({ id: x.id, at: x.at })) });
+const canDrag = (p: CardItem) => movable(p) && !!p.scheduledAt;
 
 interface Props {
   initial: CalendarPost[];
@@ -93,18 +104,19 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
   fRef.current = filters;
   const fqRef = useRef(fq);
   fqRef.current = fq;
-  const filtered = hasFilters(filters);
   const today = dayKey(new Date(), tz);
   // 1114: the day you were on comes back with you from another tab (at most a year either way). P2: so does the view.
   const week = useTabMemory("calendar", (v) => (isDayKey(v) && Math.abs(+keyDate(v) - +keyDate(today)) < 366 * 864e5 ? v : null));
-  const viewMem = useTabMemory("calendar:view", (v) => (isView(v) ? v : null));
+  // R1603: the layout (Calendar, Grid, Stack) and its dates; a view saved before (day, gallery...) maps over.
+  const viewMem = useTabMemory("calendar:view", (v) => (parseLayout(v) ? (v as string) : null));
   const [anchor, setAnchor] = useState(() => start ?? week.saved ?? today);
-  const [view, setView] = useState<CalView>(() => (start ? "day" : (viewMem.saved ?? "week")));
+  const [lay, setLay] = useState<LayoutState>(() => (start ? { layout: "calendar", span: "day" } : (parseLayout(viewMem.saved) ?? { layout: "calendar", span: "week" })));
+  const view = dataView(lay);
   const { save: saveWeek } = week;
   const { save: saveView } = viewMem;
   useEffect(() => saveWeek(anchor), [anchor, saveWeek]);
   // The view you like is kept on this device too (a full reload starts on it after hydration).
-  // R1558: with nothing kept, a phone starts on Upcoming and anything wider on Week.
+  // R1558: with nothing kept, a phone starts on Upcoming and anything wider on Week. R1603: a phone on the Stack.
   const restored = useRef(viewMem.saved !== null || start !== null);
   useEffect(() => {
     if (restored.current || !who) return;
@@ -115,18 +127,19 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     } catch {
       /* storage blocked: the default view */
     }
-    const v = defaultView(window.innerWidth, saved);
-    if (v !== "week") setView(v);
+    const v = defaultLayout(window.innerWidth, saved);
+    if (layoutKey(v) !== "calendar:week") setLay(v);
   }, [who]);
+  const lk = layoutKey(lay);
   useEffect(() => {
-    saveView(view);
+    saveView(lk);
     if (!who) return;
     try {
-      localStorage.setItem(prefKey(who), view);
+      localStorage.setItem(prefKey(who), lk);
     } catch {
       /* storage blocked or full */
     }
-  }, [view, who, saveView]);
+  }, [lk, who, saveView]);
 
   // R1558: the search and filters live in the address (a reload or a shared link keeps them); no navigation, no scroll.
   useEffect(() => {
@@ -149,7 +162,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     if (day && isDayKey(day)) {
       restored.current = true; // the saved view must not replace the day view asked for
       setAnchor(day);
-      setView("day");
+      setLay({ layout: "calendar", span: "day" });
     }
     // R1558: only the deep link goes; the search and filters stay in the address.
     q.delete("day");
@@ -243,8 +256,9 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     if (view === "upcoming" && !up.loaded && !upBusy && !upError) void loadUpcoming(null);
   }, [view, up.loaded, upBusy, upError, loadUpcoming]);
 
-  // R1558: Gallery with a search or a filter on looks across every date, not only the month on screen.
-  const searching = view === "gallery" && filtered;
+  // R1558: Gallery with a search looks across every date, not only the dates on screen. R1603: only a text search;
+  // a quick bar pick or another filter keeps the date range.
+  const searching = lay.layout === "grid" && !!filters.q;
   const loadFound = useCallback(async (cursor: string | null) => {
     const mine = fqRef.current;
     setFound((s) => ({ ...s, busy: true, error: null }));
@@ -429,47 +443,207 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     return () => clearTimeout(t);
   }, [nextDue, refresh, dueTick]);
 
-  /** A drop: nothing saves until the Move sheet's check and confirm. */
-  const dropAt = (id: string, next: (p: CalendarPost & { scheduledAt: string }) => Date | null) => {
-    const p = posts.find((x) => x.id === id);
-    if (!p?.scheduledAt || !movable(p)) return;
-    const at = next(p as CalendarPost & { scheduledAt: string });
-    if (!at || +at === +new Date(p.scheduledAt)) return;
-    if (at.getTime() < Date.now() + 60_000) return toast("That time has already passed. Pick a later day.", "info");
-    setMoving({ post: p, at });
+  /*
+   * R1603: split parts are one card (cards-core), and every move on the Calendar is a plan (dnd-core) saved through
+   * POST /api/schedule/move: a dry run first, then one booked post with nothing in the way saves at once with Undo;
+   * more posts, or a day over the creator's limit or gap, shows the proposal (MovePlanSheet) and waits for a yes.
+   */
+  const items = useMemo(() => groupSplits(posts), [posts]);
+  const foundItems = useMemo(() => groupSplits(found.posts), [found.posts]);
+  const [rules, setRules] = useState<ConflictPrefs | null>(null);
+  useEffect(() => {
+    cachedApi<{ prefs: ConflictPrefs }>("/api/schedule/prefs", 60_000)
+      .then((r) => setRules({ limit: r.prefs.limit, scope: r.prefs.scope, intervalMin: r.prefs.intervalMin }))
+      .catch(() => {});
+  }, []);
+  const marks = useMemo(() => conflictMarks(posts, rules, tz), [posts, rules, tz]);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
+  const lookup = (id: string): CardItem | undefined => items.find((x) => x.id === id || x.parts?.some((p) => p.id === id)) ?? foundItems.find((x) => x.id === id);
+  const nameOf = (id: string) => {
+    const p = known.current.get(id) ?? lookup(id);
+    return p ? titleOf(p) : "A post";
   };
-  /** A drop on a day: same time of day there. */
-  const dropOn = (id: string, key: string) => dropAt(id, (p) => (dayKey(new Date(p.scheduledAt), tz) === key ? null : sameTimeOn(p.scheduledAt, key, tz)));
-  const slotDrop = (slot: string, past: boolean, land: (id: string) => void) => ({
-    onDragOver: (e: React.DragEvent<HTMLElement>) => {
-      if (!dragId || past) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      if (dropKey !== slot) setDropKey(slot);
+  const stampOf = (id: string) => known.current.get(id)?.updatedAt;
+
+  const applyMoved = useCallback((moved: { postId: string; to: string }[]) => {
+    const at = new Map(moved.map((m) => [m.postId, m.to]));
+    const fix = <P extends CalendarPost>(list: P[]) => (list.some((p) => at.has(p.id)) ? list.map((p) => (at.has(p.id) ? { ...p, scheduledAt: at.get(p.id)! } : p)) : list);
+    setPosts(fix);
+    setFound((s) => ({ ...s, posts: fix(s.posts) }));
+  }, []);
+  const undoToken = useCallback(
+    async (token: string) => {
+      try {
+        const r = await api<{ restored: { postId: string; to: string }[]; skipped: { postId: string; reason: string }[] }>("/api/schedule/move/undo", { method: "POST", json: { token } });
+        applyMoved(r.restored);
+        announcePostsChanged();
+        if (r.skipped.length) toast(r.restored.length ? `Moved ${r.restored.length} back. ${r.skipped[0]!.reason}` : r.skipped[0]!.reason, "info");
+        else toast("Moved back.", "ok");
+      } catch (e) {
+        toast(e instanceof ApiError ? e.message : "Couldn't move it back. Open the post to pick its time again.", "error");
+      }
     },
-    onDragLeave: (e: React.DragEvent<HTMLElement>) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey((k) => (k === slot ? null : k));
-    },
-    onDrop: (e: React.DragEvent<HTMLElement>) => {
-      e.preventDefault();
-      const id = e.dataTransfer.getData("text/x-outlly-post") || dragId;
-      setDragId(null);
-      setDropKey(null);
-      if (id) land(id);
-    },
-    "data-drop": dropKey === slot,
-  });
-  const dropFor = (d: string, past: boolean) => slotDrop(d, past, (id) => dropOn(id, d));
+    [applyMoved, toast],
+  );
+  const commit = async (plan: MovePlan, confirmedDays: string[]) => {
+    setPlanBusy(true);
+    try {
+      const r = await api<MoveAnswer>("/api/schedule/move", { method: "POST", json: moveBody(plan, { confirmedDays, updatedAt: stampOf }) });
+      applyMoved(r.moved);
+      setProposal(null);
+      setSelected(new Set());
+      announcePostsChanged();
+      const first = r.moved[0];
+      const when = r.moved.length === 1 && first ? `${fmt(first.to, tz, { weekday: "long", hour: "numeric", minute: "2-digit" })} ${tzShort(tz)}` : null;
+      toast(movedLine(r.moved.length, when), "ok", r.token ? { action: { label: "Undo", onClick: () => void undoToken(r.token!) } } : undefined);
+      if (r.problems?.length) toast(r.problems[0]!.message, "info");
+    } catch (e) {
+      const data = e instanceof ApiError && e.code === "calendar_conflict" ? e.data : undefined;
+      const days = (data?.conflicts as DryAnswer["conflicts"] & { days: Proposal["conflicts"] }) ?? null;
+      const message = e instanceof ApiError ? e.message : "Couldn't move it. Check your connection and try again.";
+      // The calendar changed since the proposal (another tab, the Agent): show it again with the days as they are now.
+      if (data) setProposal({ plan, conflicts: days?.days ?? [], unconfirmed: Array.isArray(data.unconfirmed) ? (data.unconfirmed as string[]) : [], error: null });
+      else if (proposal) setProposal({ ...proposal, error: message });
+      else toast(message, "error");
+      if (!data) void refresh();
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+  const runPlan = async (plan: MovePlan) => {
+    if (!plan.moves.length) return;
+    const bad = planProblem(plan);
+    if (bad) return toast(bad, "info");
+    setPlanBusy(true);
+    let dry: (DryAnswer & { conflicts?: { days: Proposal["conflicts"] } }) | null = null;
+    try {
+      dry = await api<DryAnswer & { conflicts: { days: Proposal["conflicts"] } }>("/api/schedule/move", { method: "POST", json: moveBody(plan, { dryRun: true, updatedAt: stampOf }) });
+    } catch (e) {
+      setPlanBusy(false);
+      toast(e instanceof ApiError ? e.message : "Couldn't check this move. Check your connection and try again.", "error");
+      if (e instanceof ApiError && e.status === 409) void refresh();
+      return;
+    }
+    setPlanBusy(false);
+    if (!needsConfirm(plan, dry)) return void commit(plan, []);
+    setProposal({ plan, conflicts: dry.conflicts?.days ?? [], unconfirmed: dry.unconfirmed ?? [], error: null });
+  };
+  /** A drop anywhere: the card (and the selection it belongs to) lands on a day, an hour, or between the cards of its day. */
+  const landOn = (id: string, at: DropAt) => {
+    const item = lookup(id);
+    if (!item || !canDrag(item) || at.before === id) return;
+    const carry = carried(item, selected, [...items, ...foundItems]).filter(canDrag);
+    const lead = toDrag(item);
+    const sameDay = dayKey(new Date(item.scheduledAt!), tz) === at.day;
+    // A draft on its own still opens the Move sheet, which books it (or saves only its time) with every check.
+    if (item.status === "draft" && carry.length === 1 && !item.parts) {
+      if (at.before !== undefined && sameDay) return;
+      const plan = at.hour !== null ? planHour(lead, [lead], at.day, at.hour, tz) : planDay(lead, [lead], at.day, tz);
+      const to = plan.moves[0]?.to;
+      if (!to) return;
+      if (planProblem(plan)) return toast("That time has already passed. Pick a later day.", "info");
+      return setMoving({ post: known.current.get(item.id) ?? item, at: new Date(to) });
+    }
+    const drags = carry.map(toDrag);
+    if (at.hour !== null) return void runPlan(planHour(lead, drags, at.day, at.hour, tz));
+    if (at.before !== undefined && sameDay && carry.length === 1) {
+      const day = (byDay.get(at.day) ?? []).filter(canDrag).map(toDrag);
+      return void runPlan(planOrder(day, id, indexBefore(day, at.before, id)));
+    }
+    void runPlan(planDay(lead, drags, at.day, tz));
+  };
+  const stepIn = (day: string, id: string, dir: -1 | 1) => void runPlan(planStep((byDay.get(day) ?? []).filter(canDrag).map(toDrag), id, dir));
+  const zone = (t: DropAt, past: boolean) => {
+    const key = dropKeyOf(t);
+    return {
+      "data-drop-day": t.day,
+      ...(t.hour !== null ? { "data-drop-hour": String(t.hour) } : {}),
+      ...(t.before !== undefined ? { "data-drop-before": t.before ?? "" } : {}),
+      ...(past ? { "data-drop-past": "1" } : {}),
+      onDragOver: (e: React.DragEvent<HTMLElement>) => {
+        if (!dragId || past) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        if (dropKey !== key) setDropKey(key);
+      },
+      onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey((k) => (k === key ? null : k));
+      },
+      onDrop: (e: React.DragEvent<HTMLElement>) => {
+        if (past) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const id = e.dataTransfer.getData("text/x-outlly-post") || dragId;
+        setDragId(null);
+        setDropKey(null);
+        if (id) landOn(id, t);
+      },
+      "data-drop": dropKey === key,
+    };
+  };
+  const dropFor = (d: string, past: boolean) => zone({ day: d, hour: null, before: undefined }, past);
   // R1558: a drop on an hour row of the Day timeline: that hour, keeping the minutes.
-  const dropForHour = (hour: number) => slotDrop(`${anchor}@${hour}`, anchor < today, (id) => dropAt(id, (p) => atHour(p.scheduledAt, anchor, hour, tz)));
+  const dropForHour = (hour: number) => zone({ day: anchor, hour, before: undefined }, anchor < today);
+  const dropBefore = (day: string, before: string | null, past: boolean) => zone({ day, hour: null, before }, past);
   const dragStart = useCallback((id: string) => setDragId(id), []);
   const dragEnd = useCallback(() => {
     setDragId(null);
     setDropKey(null);
   }, []);
-  const openPost = useCallback((p: CalendarPost) => setOpen(p), []);
-  const movePost = useCallback((p: CalendarPost) => setMoving({ post: p, at: null }), []);
-  const cards = { tz, statusOf, onOpen: openPost, onMove: movePost, onBatch };
+  const touchDrag = useTouchDrag({ onStart: dragStart, onOver: setDropKey, onEnd: dragEnd, onDrop: (id, at) => landOn(id, at) });
+  const [openView, setOpenView] = useState<"edit" | "remove" | undefined>(undefined);
+  const real = (p: CalendarPost) => known.current.get(p.id) ?? p;
+  const openPost = useCallback((p: CalendarPost) => {
+    setOpenView(undefined);
+    setOpen(known.current.get(p.id) ?? p);
+  }, []);
+  const [moveParts, setMoveParts] = useState<{ id: string; at: string | null }[] | undefined>(undefined);
+  const movePost = useCallback((p: CardItem) => {
+    setMoveParts(p.parts?.map((x) => ({ id: x.id, at: x.at })));
+    setMoving({ post: known.current.get(p.id) ?? p, at: null });
+  }, []);
+  const menu: CardMenu = {
+    onEdit: (p) => (setOpenView("edit"), setOpen(real(p))),
+    onReschedule: movePost,
+    onDuplicate: (p) =>
+      void api<{ post: PostView }>(`/api/posts/${p.id}/duplicate`, { method: "POST" })
+        .then((r) => {
+          upsert(r.post);
+          toast("Made a copy. It's in your drafts.", "ok");
+        })
+        .catch((e) => toast(e instanceof ApiError ? e.message : "Couldn't copy it. Check your connection and try again.", "error")),
+    onDetails: openPost,
+    onDelete: (p) => (setOpenView("remove"), setOpen(real(p))),
+  };
+  const extras: CardExtras = {
+    accounts,
+    conflictOf: (p) => itemConflict(marks, p),
+    menu,
+    selecting,
+    isSelected: (id) => selected.has(id),
+    onSelect: (p) => setSelected((s) => toggle(s, p.id)),
+    touch: (p) => (canDrag(p) ? touchDrag.bind(p.id) : undefined),
+  };
+  const cards = { tz, statusOf, onOpen: openPost, onMove: movePost, onBatch, dragId, onDragStart: dragStart, onDragEnd: dragEnd };
+  const endSelect = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  const dayPicker = useRef<HTMLInputElement | null>(null);
+  // Older iOS Safari has no showPicker: the date field is shown as it is instead of a button opening a hidden one.
+  const [canShowPicker, setCanShowPicker] = useState(true);
+  useEffect(() => setCanShowPicker("showPicker" in HTMLInputElement.prototype), []);
+  const moveSelectedTo = (day: string) => {
+    if (!isDayKey(day)) return;
+    const chosen = [...items, ...foundItems].filter((p) => selected.has(p.id) && canDrag(p));
+    const lead = chosen.sort((a, b) => +new Date(a.scheduledAt!) - +new Date(b.scheduledAt!))[0];
+    if (!lead) return toast("Pick booked posts to move. Drafts without a time and sent posts stay where they are.", "info");
+    void runPlan(planDay(toDrag(lead), chosen.map(toDrag), day, tz));
+  };
 
   /** R1558: a move can be taken back from its toast: the post goes back to the time it had. */
   const undoMove = useCallback(
@@ -492,18 +666,38 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     [upsert, toast],
   );
 
-  const byDay = useMemo(() => groupByDay(posts, tz), [posts, tz]);
-  const upcoming = useMemo(() => upcomingOf(posts, Date.now(), up.horizon), [posts, up.horizon]);
-  const monthPosts = useMemo(() => (view === "gallery" ? days.flatMap((d) => byDay.get(d) ?? []) : []), [view, days, byDay]);
+  const byDay = useMemo(() => groupByDay(items, tz), [items, tz]);
+  const upcoming = useMemo(() => upcomingOf(items, Date.now(), up.horizon), [items, up.horizon]);
+  // R1603: Grid and Stack over a day, a week or a month: the same loaded posts, in time order.
+  const rangePosts = useMemo(() => (lay.layout !== "calendar" && view !== "upcoming" ? days.flatMap((d) => byDay.get(d) ?? []) : []), [lay.layout, view, days, byDay]);
   const weekCount = view === "upcoming" ? upcoming.filter((p) => p.status === "scheduled").length : days.reduce((n, d) => n + (byDay.get(d)?.filter((p) => p.status === "scheduled").length ?? 0), 0);
   const go = (n: number) => {
     setDir(n);
     setAnchor((a) => shiftAnchor(view, a, n));
   };
-  const pickView = (v: CalView) => {
+  // R1603: a switch keeps the place on the page (the new layout mounts after the old one fades out).
+  const keepScroll = useRef<number | null>(null);
+  const pickLayout = (next: LayoutState) => {
+    if (layoutKey(next) === lk) return;
+    keepScroll.current = window.scrollY;
     setDir(0);
-    setView(v);
+    setLay(next);
   };
+  const backToPlace = () => {
+    const y = keepScroll.current;
+    keepScroll.current = null;
+    if (y === null) return;
+    requestAnimationFrame(() => window.scrollTo({ top: restoreScroll(y, document.documentElement.scrollHeight, window.innerHeight) }));
+  };
+  const pick = useMemo(() => pickOf(filters, accounts), [filters, accounts]);
+  const onPick = useCallback((p: QuickPick) => applyFilters(withPick(fRef.current, p)), [applyFilters]);
+  // The pick is remembered however it changed (the bar, the Filters panel, Clear all), so a reload opens on it.
+  const pickSeen = useRef(pick);
+  useEffect(() => {
+    if (samePick(pickSeen.current, pick)) return;
+    pickSeen.current = pick;
+    void api("/api/calendar/prefs", { method: "PUT", json: { platform: pick.platform, accounts: pick.accounts } }).catch(() => {});
+  }, [pick]);
   const jump = (key: string) => {
     if (!isDayKey(key)) return;
     setDir(0);
@@ -526,9 +720,9 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
   const pickSummary = (k: SummaryPick) => {
     if (k === "attention") return applyFilters({ ...filters, status: filters.status === "attention" ? null : "attention" });
     setDir(0);
-    if (k === "upcoming") return setView("upcoming");
+    if (k === "upcoming") return setLay((l) => (l.layout === "calendar" ? { layout: "stack", span: "upcoming" } : { layout: l.layout, span: "upcoming" }));
     setAnchor(today);
-    setView(k === "today" ? "day" : "week");
+    setLay((l) => switchSpan(l, k === "today" ? "day" : "week"));
   };
 
   const short = (k: string) => fmt(keyDate(k), "UTC", { month: "short", day: "numeric" });
@@ -582,8 +776,15 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
             </div>
           )
         }
-        views={<ViewSwitch value={view} onChange={pickView} />}
-        actions={<QuickActions />}
+        views={
+          <LayoutSwitch value={lay} onLayout={(l) => pickLayout(switchLayout(lay, l))} onSpan={(s) => pickLayout(switchSpan(lay, s))}>
+            <Button variant={selecting ? "lime" : "subtle"} size="sm" className="max-lg:h-11" aria-pressed={selecting} onClick={() => (selecting ? endSelect() : setSelecting(true))}>
+              {selecting ? "Done" : "Select"}
+            </Button>
+            <QuickActions />
+          </LayoutSwitch>
+        }
+        actions={null}
         filters={filters}
         onFilters={applyFilters}
         accounts={accounts}
@@ -591,6 +792,10 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         onWantBatches={wantBatches}
         batchName={batchName}
       />
+
+      <div className="mt-3 min-w-0">
+        <QuickBar accounts={accounts} pick={pick} onPick={onPick} />
+      </div>
 
       <div className="mt-3">
         <SummaryChips summary={summary} active={picked} onPick={pickSummary} />
@@ -611,9 +816,10 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         </p>
       )}
 
-      <AnimatePresence mode="wait" initial={false}>
+      <CardContext.Provider value={extras}>
+      <AnimatePresence mode="wait" initial={false} onExitComplete={backToPlace}>
         <motion.div
-          key={`${view}:${searching ? "found" : (days[0] ?? "up")}`}
+          key={`${lk}:${searching ? "found" : (days[0] ?? "up")}`}
           initial={{ opacity: 0, x: dir * 32, y: dir ? 0 : 8 }}
           animate={{ opacity: 1, x: 0, y: 0 }}
           exit={{ opacity: 0, x: dir * -32, y: 0 }}
@@ -621,7 +827,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
           className="mt-4 motion-reduce:!transform-none"
           aria-busy={loading && !ready}
         >
-          {view === "week" && (
+          {lay.layout === "calendar" && view === "week" && (
             <ol className="grid grid-cols-1 gap-2 md:grid-cols-7" data-guide="cal-grid">
               {days.map((d) => {
                 const items = byDay.get(d) ?? [];
@@ -640,16 +846,20 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
                     </div>
                     <div className="flex flex-1 flex-col gap-2 md:max-h-[560px] md:overflow-y-auto md:[scrollbar-width:thin]">
                       {/* R1559: stacked days (under md) list compact rows; a full-width picture tile made each post a screen tall. */}
-                      {items.map((p) => (
-                        <Fragment key={p.id}>
-                          <div className="md:hidden">
-                            <PostCard post={p} status={statusOf(p)} tz={tz} variant="row" onOpen={openPost} onMove={movePost} onBatch={onBatch} />
+                      {items.map((p) => {
+                        // R1603: a card is also a drop spot: a post of the same day let go on it goes before it.
+                        const { "data-drop": over, ...spot } = dropBefore(d, p.id, past);
+                        return (
+                          <div key={p.id} {...spot} className={cn("rounded-2xl", over && "shadow-[0_-3px_0_0_#B5FF00]")}>
+                            <div className="md:hidden">
+                              <PostCard post={p} status={statusOf(p)} tz={tz} variant="row" onOpen={openPost} onMove={movePost} onBatch={onBatch} dragging={dragId === p.id} onDragStart={dragStart} onDragEnd={dragEnd} />
+                            </div>
+                            <div className="hidden md:block">
+                              <PostCard post={p} status={statusOf(p)} tz={tz} variant="tile" onOpen={openPost} onBatch={onBatch} dragging={dragId === p.id} onDragStart={dragStart} onDragEnd={dragEnd} />
+                            </div>
                           </div>
-                          <div className="hidden md:block">
-                            <PostCard post={p} status={statusOf(p)} tz={tz} variant="tile" onOpen={openPost} onBatch={onBatch} dragging={dragId === p.id} onDragStart={dragStart} onDragEnd={dragEnd} />
-                          </div>
-                        </Fragment>
-                      ))}
+                        );
+                      })}
                       {!past && items.length === 0 && ready && (
                         <Link href="/create" className={cn("group mt-auto flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-dashed border-border text-xs text-muted-foreground transition-colors [@media(hover:hover)]:hover:border-foreground/30 [@media(hover:hover)]:hover:text-foreground md:flex-1", RING)}>
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Plan something
@@ -661,26 +871,58 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
               })}
             </ol>
           )}
-          {view === "day" && <DayView {...cards} posts={byDay.get(anchor) ?? []} past={anchor < today} loading={!ready} isToday={anchor === today} dropForHour={dropForHour} dragId={dragId} onDragStart={dragStart} onDragEnd={dragEnd} />}
-          {view === "month" && <MonthView {...cards} days={days} month={anchor.slice(0, 7)} today={today} byDay={byDay} dropFor={dropFor} dragId={dragId} onDragStart={dragStart} onDragEnd={dragEnd} onPickDay={(d) => (setDir(0), setAnchor(d), setView("day"))} />}
-          {view === "gallery" &&
+          {lay.layout === "calendar" && view === "day" && <DayView {...cards} posts={byDay.get(anchor) ?? []} past={anchor < today} loading={!ready} isToday={anchor === today} dropForHour={dropForHour} />}
+          {lay.layout === "calendar" && view === "month" && <MonthView {...cards} days={days} month={anchor.slice(0, 7)} today={today} byDay={byDay} dropFor={dropFor} dragId={dragId} onDragStart={dragStart} onDragEnd={dragEnd} onPickDay={(d) => (setDir(0), setAnchor(d), setLay({ layout: "calendar", span: "day" }))} />}
+          {lay.layout === "grid" &&
             (searching ? (
-              <GalleryView {...cards} posts={found.posts} loading={found.busy || !found.loaded} error={found.error} hasMore={!!found.nextCursor} onMore={() => void loadFound(found.error && !found.loaded ? null : found.nextCursor)} empty="No posts match. Try other words or clear a filter." />
+              <GalleryView {...cards} posts={foundItems} loading={found.busy || !found.loaded} error={found.error} hasMore={!!found.nextCursor} onMore={() => void loadFound(found.error && !found.loaded ? null : found.nextCursor)} empty="No posts match. Try other words or clear a filter." />
+            ) : view === "upcoming" ? (
+              <GalleryView {...cards} posts={upcoming} hasMore={!!up.nextCursor} loading={upBusy || (!up.loaded && !upError)} error={upError} onMore={() => loadUpcoming(upError && !up.loaded ? null : up.nextCursor)} empty="Nothing is booked from now on." />
             ) : (
-              <GalleryView {...cards} posts={monthPosts} loading={!ready} empty="Nothing planned this month yet." />
+              <GalleryView {...cards} posts={rangePosts} loading={!ready} empty={`Nothing planned ${suffix} yet.`} />
             ))}
-          {view === "upcoming" && <UpcomingList {...cards} posts={upcoming} hasMore={!!up.nextCursor} loading={upBusy || (!up.loaded && !upError)} error={upError} onMore={() => loadUpcoming(upError && !up.loaded ? null : up.nextCursor)} />}
+          {lay.layout === "stack" &&
+            (view === "upcoming" ? (
+              <StackView {...cards} posts={upcoming} today={today} onStep={stepIn} dropBefore={dropBefore} hasMore={!!up.nextCursor} loading={upBusy || (!up.loaded && !upError)} error={upError} onMore={() => loadUpcoming(upError && !up.loaded ? null : up.nextCursor)} empty="Nothing is booked from now on." />
+            ) : (
+              <StackView {...cards} posts={rangePosts} today={today} onStep={stepIn} dropBefore={dropBefore} loading={!ready} empty={`Nothing planned ${suffix} yet.`} />
+            ))}
         </motion.div>
       </AnimatePresence>
 
-      {(view === "week" || view === "month" || view === "day") && weekCount > 0 && <p className="mt-3 hidden text-xs text-muted-foreground md:block">{view === "day" ? "Drag a booked post to another hour to move it. It keeps its minutes, and you confirm before anything saves." : "Drag a booked post to another day to move it. It keeps its time, and you confirm before anything saves."}</p>}
+      {lay.layout === "calendar" && weekCount > 0 && <p className="mt-3 hidden text-xs text-muted-foreground md:block">{view === "day" ? "Drag a booked post to another hour to move it. It keeps its minutes." : "Drag a booked post to another day to move it, or onto another post of its day to change their order. Each keeps its time of day."}</p>}
 
       <DraftsTray {...cards} posts={drafts.posts} hasMore={!!drafts.nextCursor} loading={draftBusy} onMore={moreDrafts} />
+      </CardContext.Provider>
+
+      {selecting && (
+        <div role="region" aria-label="Selected posts" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-50 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-[22px] p-2 pl-4 shadow-xl card-glass bg-card/90 hairline lg:bottom-6">
+          <span className="tabular-nums mr-auto text-sm font-semibold" aria-live="polite">
+            {selected.size ? `${selected.size} selected` : "Tap posts to select them"}
+          </span>
+          {canShowPicker ? (
+            <>
+              <Button variant="lime" size="sm" className="max-lg:h-11" disabled={!selected.size || planBusy} onClick={() => dayPicker.current?.showPicker()}>
+                <CalendarClock className="h-4 w-4" aria-hidden="true" /> Move to a day
+              </Button>
+              <input ref={dayPicker} type="date" tabIndex={-1} aria-hidden="true" className="sr-only" min={today} onChange={(e) => (moveSelectedTo(e.target.value), (e.target.value = ""))} />
+            </>
+          ) : (
+            <input type="date" aria-label="Move to a day" disabled={!selected.size || planBusy} className="h-11 min-w-0 rounded-full border border-border bg-background px-4 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" min={today} onChange={(e) => (moveSelectedTo(e.target.value), (e.target.value = ""))} />
+          )}
+          <Button variant="ghost" size="icon" aria-label="Stop selecting" onClick={endSelect}>
+            <X className="h-5 w-5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      <MovePlanSheet proposal={proposal} titleOf={nameOf} tz={tz} busy={planBusy} onConfirm={(days) => proposal && void commit(proposal.plan, days)} onCancel={() => setProposal(null)} />
 
       <PostSheet
         post={open}
+        initialView={openView}
         attention={open ? attentionFor(open, accounts) : undefined}
-        onClose={() => setOpen(null)}
+        onClose={() => (setOpen(null), setOpenView(undefined))}
         onChange={(np) => setOpen(upsert(np))}
         onRemove={removeLocal}
         onRestore={(p) => void upsert(p)}
@@ -689,14 +931,17 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       <MoveDialog
         post={moving?.post ?? null}
         at={moving?.at ?? null}
-        onClose={() => setMoving(null)}
-        onMoved={(np) => {
+        parts={moveParts}
+        onClose={() => (setMoving(null), setMoveParts(undefined))}
+        onMoved={(np, token) => {
           const before = moving?.post.status ?? np.status;
           const was = moving?.post.scheduledAt ?? null;
           const full = upsert(np);
           setMoving(null);
+          setMoveParts(undefined);
           if (open?.id === full.id) setOpen(full);
-          const undo = was && was !== full.scheduledAt ? { action: { label: "Undo", onClick: () => void undoMove(full.id, was, full.scheduledAt ?? null) } } : undefined;
+          // R1603: a booked post moved through the move service is taken back by its token; a draft as before.
+          const undo = token ? { action: { label: "Undo", onClick: () => void undoToken(token) } } : was && was !== full.scheduledAt ? { action: { label: "Undo", onClick: () => void undoMove(full.id, was, full.scheduledAt ?? null) } } : undefined;
           toast(timeSavedLine(before, full, full.scheduledAt ? `${fmt(full.scheduledAt, tz, { weekday: "long", hour: "numeric", minute: "2-digit" })} ${tzShort(tz)}` : null), "ok", undo);
         }}
       />

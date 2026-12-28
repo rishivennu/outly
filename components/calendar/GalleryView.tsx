@@ -12,8 +12,10 @@ import { captionless } from "@/lib/calendar/filters";
 import type { CalendarPost } from "@/lib/calendar/load";
 import { Thumb } from "@/components/shared/Thumb";
 import { useThumbRecovery } from "@/components/shared/useThumbRecovery";
-import { BatchPill, NoCaption, titleOf } from "./PostCard";
+import { BatchPill, NoCaption, movable, titleOf } from "./PostCard";
 import type { CardHandlers } from "./DayView";
+import { Avatars, ConflictMark, PartsLine, PostMenu, SelectTick, useCardExtras, type CardItem } from "./CardBits";
+import { cn } from "@/lib/utils";
 
 function GalleryThumb({ post }: { post: CalendarPost }) {
   const t = useThumbRecovery<HTMLDivElement>(post.media);
@@ -27,15 +29,18 @@ function GalleryThumb({ post }: { post: CalendarPost }) {
 /**
  * R1558: Gallery, for creators who book videos in batches: 9:16 thumbnails in time order with the facts under the
  * picture (never on it): when, where, status and batch. As many columns as the width holds.
+ * R1603: the Calendar's Grid layout, over any range: account avatars, the conflict mark, a split item's times, the
+ * overflow menu and select mode; booked cards drag onto the calendar like the others.
  */
 export function GalleryView({ posts, loading, error, hasMore, onMore, empty, ...h }: CardHandlers & {
-  posts: CalendarPost[];
+  posts: CardItem[];
   loading: boolean;
   error?: string | null;
   hasMore?: boolean;
   onMore?: () => void;
   empty: string;
 }) {
+  const x = useCardExtras();
   if (loading && !posts.length)
     return (
       <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr))]" aria-busy="true" aria-label="Loading posts">
@@ -55,21 +60,43 @@ export function GalleryView({ posts, loading, error, hasMore, onMore, empty, ...
     );
   return (
     <div className="space-y-4">
-      <ol data-cal-gallery="" className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(10.5rem,1fr))]">
+      <ol data-cal-gallery="" className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(10.5rem,calc(50%-0.375rem)),1fr))]">
         {posts.map((p) => {
           const when = placedAt(p);
           const status = h.statusOf(p);
           const notBooked = status === "draft" && unbooked(p);
+          const selecting = !!x?.selecting;
+          const picked = selecting && x!.isSelected(p.id);
+          const touch = movable(p) && !selecting ? x?.touch(p) : undefined;
           return (
-            <li key={p.id} className="flex min-w-0 flex-col gap-2">
+            <li
+              key={p.id}
+              {...touch}
+              data-card={p.id}
+              draggable={movable(p) && !selecting && !!h.onDragStart}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/x-outlly-post", p.id);
+                e.dataTransfer.effectAllowed = "move";
+                h.onDragStart?.(p.id);
+              }}
+              onDragEnd={() => h.onDragEnd?.()}
+              className={cn("relative flex min-w-0 flex-col gap-2", touch && "touch-pan-y select-none [-webkit-touch-callout:none]", h.dragId === p.id && "opacity-50")}
+            >
               <button
                 type="button"
-                onClick={() => h.onOpen(p)}
-                aria-label={`${titleOf(p)}, ${when ? fmt(when, h.tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}`}
-                className="group relative block aspect-[9/16] w-full overflow-hidden rounded-2xl bg-secondary text-left hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => (selecting ? x!.onSelect(p) : h.onOpen(p))}
+                aria-pressed={selecting ? picked : undefined}
+                aria-label={`${titleOf(p)}, ${when ? fmt(when, h.tz, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "no date"}${selecting ? (picked ? ", selected" : ", not selected") : ""}`}
+                className={cn("group relative block aspect-[9/16] w-full overflow-hidden rounded-2xl bg-secondary text-left hairline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", picked && "ring-2 ring-[#B5FF00]")}
               >
                 {p.format === "text" ? <TextTile text={postText(p)} className="absolute inset-0" /> : <GalleryThumb post={p} />}
+                {selecting && (
+                  <span className="absolute right-2 top-2">
+                    <SelectTick on={picked} dark />
+                  </span>
+                )}
               </button>
+              {x?.menu && !selecting && <PostMenu post={p} menu={x.menu} title={titleOf(p)} dark className="!absolute right-1 top-1" />}
               <div className="min-w-0 space-y-1 px-0.5">
                 <p className="tabular-nums text-xs font-semibold">
                   {when ? (
@@ -89,9 +116,12 @@ export function GalleryView({ posts, loading, error, hasMore, onMore, empty, ...
                       ))}
                     </span>
                   )}
+                  {x && <Avatars post={p} accounts={x.accounts} size="h-5 w-5" />}
                   <StatusBadge status={status} label={notBooked ? "Not scheduled" : undefined} className="py-0.5" />
                 </div>
+                <PartsLine post={p} tz={h.tz} />
                 {captionless(p) && <NoCaption />}
+                <ConflictMark kinds={x?.conflictOf(p)} className="max-w-full" />
                 {h.onBatch && <BatchPill post={p} onBatch={h.onBatch} />}
               </div>
             </li>

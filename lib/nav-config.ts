@@ -41,6 +41,18 @@ export interface UiPrefs {
   glassTried?: boolean;
   /** R1501: the "Try Liquid Glass" card's outcome for one GLASS_INTRO_VERSION. */
   glassIntro?: { v: number; state: GlassIntroState; at: string };
+  /** R1603: the Calendar quick bar's last platform and profiles, per workspace (owner id), newest last, at most CAL_PICKS_MAX. */
+  calPick?: CalPick[];
+}
+export type CalPick = { owner: string; platform: string | null; accounts: string[] };
+export const CAL_PICKS_MAX = 5;
+const PICK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export function calPickOf(v: unknown): CalPick | null {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || typeof o.owner !== "string" || !PICK_ID.test(o.owner)) return null;
+  const platform = typeof o.platform === "string" && /^[a-z]{1,20}$/.test(o.platform) ? o.platform : null;
+  const accounts = Array.isArray(o.accounts) ? [...new Set(o.accounts.filter((x): x is string => typeof x === "string" && PICK_ID.test(x)))].slice(0, 20) : [];
+  return { owner: o.owner, platform, accounts };
 }
 export const UI_PREFS_EMPTY: UiPrefs = { v: 1 };
 
@@ -63,6 +75,10 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
     const g = o.glassIntro as Record<string, unknown> | undefined;
     if (g && typeof g === "object" && typeof g.v === "number" && (g.state === "dismissed" || g.state === "tried"))
       out.glassIntro = { v: g.v, state: g.state, at: typeof g.at === "string" ? g.at : "" };
+    if (Array.isArray(o.calPick)) {
+      const picks = o.calPick.map(calPickOf).filter((x): x is CalPick => !!x).slice(-CAL_PICKS_MAX);
+      if (picks.length) out.calPick = picks;
+    }
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

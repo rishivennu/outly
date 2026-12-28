@@ -13,6 +13,14 @@ export const SEARCH_PAGE = 50;
 export const BATCHES_MAX = 50;
 export const BATCH_ID = /^[A-Za-z0-9_-]{8,40}$/;
 export const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** R1603: the quick bar picks several profiles: `account` may carry up to ACCOUNTS_MAX ids, comma separated (one id stays valid). */
+export const ACCOUNTS_MAX = 20;
+export const ACCOUNT_LIST = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,19}$/;
+export const accountIdsOf = (account: string | null | undefined): string[] => (account ? [...new Set(account.split(",").filter((s) => ACCOUNT_ID.test(s)))].slice(0, ACCOUNTS_MAX) : []);
+export const accountParam = (ids: readonly string[]): string | null => {
+  const clean = [...new Set(ids.filter((s) => ACCOUNT_ID.test(s)))].slice(0, ACCOUNTS_MAX);
+  return clean.length ? clean.join(",") : null;
+};
 
 /** Post.status values, plus "attention": failed, partly published, or booked with no caption anywhere. */
 export const CAL_STATUSES = ["scheduled", "draft", "publishing", "published", "partial", "failed", "attention"] as const;
@@ -50,7 +58,7 @@ export function parseFilters(s: Source): CalFilters {
   return {
     q: cleanQ(one(s, "q")),
     platform: isPlatform(platform) ? platform : null,
-    account: account && ACCOUNT_ID.test(account) ? account : null,
+    account: account && ACCOUNT_LIST.test(account) ? accountParam(accountIdsOf(account)) : null,
     batch: batch && BATCH_ID.test(batch) ? batch : null,
     status: isCalStatus(status) ? status : null,
   };
@@ -76,7 +84,10 @@ export function filterPills(f: CalFilters, names: { account?: (id: string) => st
   const out: FilterPill[] = [];
   if (f.q) out.push({ key: "q", label: `Search: ${f.q}` });
   if (f.platform) out.push({ key: "platform", label: PLATFORM_META[f.platform]?.name ?? f.platform });
-  if (f.account) out.push({ key: "account", label: `Account: ${names.account?.(f.account) ?? "selected account"}` });
+  if (f.account) {
+    const ids = accountIdsOf(f.account);
+    out.push({ key: "account", label: ids.length > 1 ? `${ids.length} accounts` : `Account: ${names.account?.(f.account) ?? "selected account"}` });
+  }
   if (f.batch) out.push({ key: "batch", label: `Batch: ${names.batch?.(f.batch) ?? "selected batch"}` });
   if (f.status) out.push({ key: "status", label: CAL_STATUS_LABEL[f.status] });
   return out;

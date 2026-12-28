@@ -143,7 +143,8 @@ describe("calendar deep link", () => {
   });
   test("the view starts on that day from the first render, so nothing swaps after hydration", () => {
     expect(view).toContain("useState(() => start ?? week.saved ?? today);");
-    expect(view).toContain('useState<CalView>(() => (start ? "day" : (viewMem.saved ?? "week")));');
+    // R1603: the view is a layout + range now; a deep link still starts on the day's calendar.
+    expect(view).toContain('useState<LayoutState>(() => (start ? { layout: "calendar", span: "day" } : (parseLayout(viewMem.saved) ?? { layout: "calendar", span: "week" })));');
     expect(view).toContain("const restored = useRef(viewMem.saved !== null || start !== null);");
   });
   test("a day view loads one day; a bad ?day= is ignored", () => {

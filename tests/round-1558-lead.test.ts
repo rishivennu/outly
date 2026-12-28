@@ -105,7 +105,8 @@ describe("Quick Edit in Post Details", () => {
   const q = src("components/posts/QuickEdit.tsx");
   test("Edit post opens it in place; a card can open straight on it", () => {
     expect(s).toContain('acts.push({ key: "edit", label: "Edit post", icon: PenLine, onClick: () => { setError(null); setView("edit"); } });');
-    expect(s).toContain('setView(initialView === "edit" && canEdit ? "edit" : "detail");');
+    // R1603: the Calendar card menu's Delete opens straight on the remove step too.
+    expect(s).toContain('setView(initialView === "edit" && canEdit ? "edit" : initialView === "remove" ? "remove" : "detail");');
     expect(s).toContain('window.confirm("Discard the changes you haven\'t saved?")');
   });
   test("saves on its base copy, reloads on a conflict, keeps the full editor a link away", () => {

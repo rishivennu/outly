@@ -243,6 +243,8 @@ export const rescheduleSchema = z.object({
     .max(60, "Sixty posts at a time, please."),
   /** Days over the posting limit or gap the person saw and said yes to (YYYY-MM-DD in their time zone). */
   confirmedDays: z.array(civilDay).max(120).optional(),
+  /** R1603: check everything, write nothing (the Calendar shows the proposed times and any conflict first). */
+  dryRun: z.boolean().optional(),
 });
 export const undoMoveSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{8,40}$/) });
 

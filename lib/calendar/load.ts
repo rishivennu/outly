@@ -35,17 +35,17 @@ async function scoped(user: U, extra: Prisma.PostWhereInput, f?: CalFilters | nu
 }
 
 /** R1558: the account filter names them. */
-export type CalendarAccount = AccountState & { name: string };
+export type CalendarAccount = AccountState & { name: string; avatar?: string | null; displayName?: string | null };
 
 /** The accounts a post can go out on, without tokens: enough to tell whether it still can. A scoped member sees only theirs. */
 export async function accountStates(userId: string, scope: Scope = null): Promise<CalendarAccount[]> {
   const rows = await db.socialAccount.findMany({
     where: { userId },
-    select: { id: true, platform: true, status: true, tokenExpiresAt: true, refreshToken: true, username: true },
+    select: { id: true, platform: true, status: true, tokenExpiresAt: true, refreshToken: true, username: true, displayName: true, avatar: true },
     orderBy: { createdAt: "asc" },
   });
   // Same rule as profileOnline: an account with a refresh token renews itself, so its expiry is not a deadline.
-  return rows.filter((a) => inScope(scope, a.id)).map((a) => ({ id: a.id, platform: a.platform, status: a.status, expiresAt: a.refreshToken || !a.tokenExpiresAt ? null : a.tokenExpiresAt.toISOString(), name: a.username ?? "" }));
+  return rows.filter((a) => inScope(scope, a.id)).map((a) => ({ id: a.id, platform: a.platform, status: a.status, expiresAt: a.refreshToken || !a.tokenExpiresAt ? null : a.tokenExpiresAt.toISOString(), name: a.username ?? "", avatar: a.avatar ?? null, displayName: a.displayName ?? null }));
 }
 
 /** Most posts one range returns. A month of a very busy studio still fits; past this the grid would be unreadable anyway. */

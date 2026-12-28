@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { searchWhere } from "@/lib/posts/library";
 import { captionState } from "@/lib/agent/captions/caption-state-core";
 import { isPlatform } from "@/lib/domain";
-import type { CalFilters } from "./filters";
+import { accountIdsOf, type CalFilters } from "./filters";
 
 /**
  * R1558: a destination with words to post (an empty string counts as none, like a null).
@@ -21,7 +21,11 @@ export function filterWhere(f?: CalFilters | null): Prisma.PostWhereInput[] {
   if (!f) return [];
   const out: Prisma.PostWhereInput[] = [...searchWhere(f.q)];
   if (f.platform) out.push({ targets: { some: { platform: f.platform } } });
-  if (f.account) out.push({ targets: { some: { socialAccountId: f.account } } });
+  if (f.account) {
+    // R1603: one id or several (the quick bar's profiles): a post on any of them.
+    const ids = accountIdsOf(f.account);
+    out.push({ targets: { some: ids.length > 1 ? { socialAccountId: { in: ids } } : { socialAccountId: ids[0] ?? f.account } } });
+  }
   if (f.batch) out.push({ batchId: f.batch });
   if (f.status) out.push(f.status === "attention" ? ATTENTION_WHERE : { status: f.status });
   return out;

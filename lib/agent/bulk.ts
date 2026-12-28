@@ -14,7 +14,9 @@ import { noticeScheduleChange } from "../notify-events";
 import { releasePostSlot } from "../posts/delete";
 import { ACTIVE_WHERE } from "../posts/library";
 import { assertPostSchedulable } from "../posts/guard-server";
-import { withScheduleLock } from "../schedule/calendar-server";
+import { loadCalendar, postKeys, readSchedulePrefs, withScheduleLock } from "../schedule/calendar-server";
+import { intervalConflicts, rulesOf, suggestTimes } from "../schedule/calendar-core";
+import { requestScope } from "../profiles";
 import { copyLimitIssues } from "../posts/limits";
 import { quickFields } from "../posts/quick-edit";
 import { enqueue } from "../queue";
@@ -243,24 +245,75 @@ async function moveRows(who: Who, posts: FoundPost[], e: Entities, restricted: R
     else {
       // The same checks the Calendar runs before a move: a clash on the same account, a platform rule.
       // R1589: and the creator's posting limit, through the shared calendar service.
-      const problem = await assertPostSchedulable(who.ownerId, p.id, at, undefined, { tz: who.tz }).then(
+      let clash: string | null = null;
+      let problem = await assertPostSchedulable(who.ownerId, p.id, at, undefined, { tz: who.tz }).then(
         () => null,
-        (err: unknown) => (err instanceof HttpError ? err.message : "This time couldn't be checked. Try again."),
+        (err: unknown) => {
+          if (err instanceof HttpError && (err.code === "schedule_conflict" || err.code === "calendar_conflict")) clash = err.code;
+          return err instanceof HttpError ? err.message : "This time couldn't be checked. Try again.";
+        },
       );
-      rows.push(problem ? { ...row, status: "flagged", code: "validation_failed", reason: problem } : { ...row, status: "pending" });
+      // R1603 (L4, spec 8 "times"): the gap the creator set in Settings > Scheduling counts for the agent too.
+      if (!problem && (problem = await gapProblem(who, p.id, at))) clash = "interval";
+      // R1603 (L4): a clash or a full day gets the first free time that same day as a suggestion in the preview,
+      // for this post only. Nothing is applied until the creator asks for it; no other booked post moves.
+      const hint = problem && clash ? await sameDayHint(who, p.id, at, clash) : null;
+      rows.push(problem ? { ...row, status: "flagged", code: "validation_failed", reason: hint ? `${problem} ${hint}` : problem } : { ...row, status: "pending" });
     }
   }
   return rows;
 }
 
+/** The first time on the same day the creator's rules (limit, gap, hours) leave free for this post, or null. */
+export async function sameDaySlot(who: Pick<Who, "ownerId" | "tz" | "now">, postId: string, at: Date): Promise<Date | null> {
+  const [prefs, scope, { keys }, targets] = await Promise.all([
+    readSchedulePrefs(who.ownerId),
+    requestScope(who.ownerId),
+    postKeys(who.ownerId, postId),
+    db.postTarget.findMany({ where: { postId }, select: { platform: true } }),
+  ]);
+  if (!keys.length) return null;
+  const cal = await loadCalendar(who.ownerId, { tz: who.tz, now: who.now, scope, excludePosts: [postId] });
+  const day = civilAt(at, who.tz);
+  const r = suggestTimes({ existing: cal.entries, items: [{ id: postId, day, accounts: keys, platforms: targets.map((t) => t.platform) }], rules: rulesOf(prefs), scope: prefs.scope, tz: who.tz, now: who.now });
+  const slot = r.slots.find((s) => s.id === postId)?.at;
+  if (!slot || civilKey(civilAt(slot, who.tz)) !== civilKey(day) || slot.getTime() === at.getTime()) return null;
+  const free = await assertPostSchedulable(who.ownerId, postId, slot, undefined, { tz: who.tz }).then(() => true, () => false);
+  return free ? slot : null;
+}
+
+/** A time closer to another post on the same account than the gap the creator set, in words, or null. */
+export async function gapProblem(who: Pick<Who, "ownerId" | "tz" | "now">, postId: string, at: Date): Promise<string | null> {
+  const prefs = await readSchedulePrefs(who.ownerId);
+  const m = prefs.intervalMin;
+  if (!m) return null;
+  const [scope, { keys }] = await Promise.all([requestScope(who.ownerId), postKeys(who.ownerId, postId)]);
+  if (!keys.length) return null;
+  const cal = await loadCalendar(who.ownerId, { tz: who.tz, now: who.now, scope, excludePosts: [postId] });
+  if (!intervalConflicts(cal.entries, [{ id: postId, at, accounts: keys }], { minutes: m, tz: who.tz }).days.length) return null;
+  const gap = m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} minutes`;
+  return `That is less than your gap of ${gap} from another post on the same account.`;
+}
+
+/** sameDaySlot in words for the preview row, saying why (the limit, or the gap) and that nothing changes until asked. */
+export async function sameDayHint(who: Pick<Who, "ownerId" | "tz" | "now">, postId: string, at: Date, code: string): Promise<string | null> {
+  const slot = await sameDaySlot(who, postId, at);
+  if (!slot) return null;
+  const why = code === "calendar_conflict" ? "your posting limit" : code === "interval" ? "the gap between posts" : "not clashing with another post on the same account";
+  const time = timeLabel(timeAt(slot, who.tz));
+  return `Keeping to ${why}, ${time} that day is free. Ask me to move it to ${time} to use it.`;
+}
+
 /* ---- R1588: spreading posts over days ---- */
 
 /** The time a spread uses: the one asked for, else the saved posting time, else each post keeps its own time of day. */
-export function spreadTime(who: Pick<Who, "settings">, e: Pick<Entities, "toTime" | "keepTime">): { time: HM | null; source: ScheduleSummary["timeSource"] } {
+export function spreadTime(who: Pick<Who, "settings">, e: Pick<Entities, "toTime" | "keepTime">, scheduleTime: HM | null = null): { time: HM | null; source: ScheduleSummary["timeSource"] } {
   if (e.keepTime) return { time: null, source: "kept" };
   if (e.toTime) return { time: { h: e.toTime.h, min: e.toTime.min }, source: "asked" };
   const saved = who.settings.preferences?.times?.[0]?.match(/^(\d{2}):(\d{2})$/);
   if (saved) return { time: { h: Number(saved[1]), min: Number(saved[2]) }, source: "saved" };
+  // R1603 (L4): the posting time saved in Settings > Scheduling.
+  if (scheduleTime) return { time: { h: scheduleTime.h, min: scheduleTime.min }, source: "saved" };
   return { time: null, source: "kept" };
 }
 
@@ -350,7 +403,7 @@ async function redistributeRows(who: Who, posts: FoundPost[], blockedPosts: Foun
     const a = keysIn(o.targets, acctSet);
     return at && a.length ? [{ id: o.id, at, accounts: a }] : [];
   });
-  const { time, source } = spreadTime(who, e);
+  const { time, source } = spreadTime(who, e, (await readSchedulePrefs(who.ownerId)).time);
   const start = e.toDay ? { y: e.toDay.y, m: e.toDay.m, d: e.toDay.d } : civilAt(who.now, tz);
   const byId = new Map(movable.map((p) => [p.id, p]));
   const flag = (p: FoundPost, reason: string, code = "validation_failed"): Row => ({ ...base(p), after: base(p).before, status: "flagged", code, reason });

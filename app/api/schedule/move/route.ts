@@ -13,7 +13,7 @@ export const POST = route(
     const r = await rescheduleMany(
       user.id,
       body.moves.map((m) => ({ postId: m.postId, at: new Date(m.scheduledAt), expectedUpdatedAt: m.expectedUpdatedAt ? new Date(m.expectedUpdatedAt) : null })),
-      { tz: user.timezone || "UTC", scope: await requestScope(user.id), confirmedDays: body.confirmedDays, actor: { userId: realUserId(user), role: user.role, name: user.actor?.name ?? null, member: !!user.actor } },
+      { tz: user.timezone || "UTC", scope: await requestScope(user.id), confirmedDays: body.confirmedDays, dryRun: body.dryRun === true, actor: { userId: realUserId(user), role: user.role, name: user.actor?.name ?? null, member: !!user.actor } },
     );
     return json(r);
   },
