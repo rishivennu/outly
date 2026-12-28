@@ -5,7 +5,7 @@ import { normalizeCues, type Cue } from "../captions/cues";
 import { cleanWords, cuesFromWords, wordsFromCues, wordsFromFunasr, type SubtitleRules, type Word } from "../captions/subtitle-engine";
 import { buildCues, checkChunkWords } from "../captions/timing";
 import { langCodeFromName, languageName, normalizeLang } from "../captions/languages";
-import { LOW_LOGPROB } from "../captions/multilingual-core";
+import { LATIN_LANGS, LOW_LOGPROB } from "../captions/multilingual-core";
 import { subtitleRules } from "./engine-store";
 import { assertPublicUrl } from "../net/assert-public";
 import { db } from "../db";
@@ -124,6 +124,13 @@ let whisperBenchedUntil = 0;
 export const whisperBenched = (now = Date.now()) => now < whisperBenchedUntil;
 
 /**
+ * R1607b: the hotword prompt (English names like "Outlly") reads to Whisper as text said before the audio, so for
+ * Telugu it flips turbo into writing an English translation, even with language=te (measured on Groq: 0 Telugu
+ * letters). It is sent only for a language written in English letters; unknown or any other script, never.
+ */
+export const hotwordsFit = (lang: string) => LATIN_LANGS.has((lang.split("-")[0] ?? "").toLowerCase());
+
+/**
  * R1607 (M3): the spoken language is named once per run, not per 30 s part: the first sure name is kept for the run's
  * other parts (and for Gemini if Groq says no), so a long Clipper job is not one naming call per part and its parts
  * agree on the language. Parts sent at once wait for the naming already asked; an unsure answer is retried a few times.
@@ -205,7 +212,7 @@ async function viaWhisper(wav: ArrayBuffer, offset: number, duration: number, ru
   form.append("temperature", "0");
   if (lang) form.append("language", lang.split("-")[0]);
   // Whisper reads the prompt as text said before this audio, which nudges it to spell these names the same way.
-  if (rules.hotwords.length) form.append("prompt", rules.hotwords.join(", ").slice(0, 200));
+  if (rules.hotwords.length && hotwordsFit(lang)) form.append("prompt", rules.hotwords.join(", ").slice(0, 200));
   let r: Response;
   try {
     r = await fetch(WHISPER_URL, {

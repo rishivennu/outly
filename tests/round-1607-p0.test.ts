@@ -230,10 +230,11 @@ describe("P0-2 the watch gets the speech and the language", () => {
     expect(vc.videoPrompt(4, null, 82, "en")).not.toContain("The speaker talks");
   });
 
-  test("an English caption for Telugu is turned down softly (the next model is asked, none is lost)", () => {
+  test("an English caption for Telugu is turned down: the next model is asked, and it is never used after all (R1607b)", () => {
     const valid = vc.videoVerdict(TE_TEXT, undefined, undefined, "te");
     const en = valid({ caption: "The street fair ran out of sweets by evening and nobody minded. Tag the friend who ate the most.", hashtags: "" });
-    expect(en).toMatchObject({ soft: true, keep: true });
+    expect(en).toMatchObject({ soft: true });
+    expect((en as { keep?: boolean }).keep).toBeFalsy();
     expect(String((en as { why: string }).why)).toContain("Telugu script");
     expect(vc.captionLanguageProblem("మా వీధి జాతరలో సాయంత్రానికి మిఠాయిలు అయిపోయాయి. ఒక్కొక్కరు 40 రూపాయలు ఇచ్చారు", "te")).toBeNull();
     expect(vc.captionLanguageProblem("Any caption at all in English", "en")).toBeNull();

@@ -78,7 +78,8 @@ describe("caption language", () => {
   });
   test("the transcript's language is passed as a hint, English and bad tags add nothing", () => {
     expect(languageHint("ta")).toContain("Tamil");
-    expect(languageHint("hi", "yaar ye dekho")).toContain("in the script the transcript uses");
+    // R1607b: Hindi asks for Devanagari, as the verdict checks; romanised Hindi is its own key ("hi-Latn").
+    expect(languageHint("hi", "yaar ye dekho")).toContain("in Hindi script");
     for (const c of ["en", "en-IN", "auto", "", null, undefined, "<b>"]) expect(languageHint(c)).toBe("");
     expect(videoPrompt(4, "Naan inniki oru vlog pannren", 30, "ta")).toContain("The speaker talks in Tamil");
     // R1607: the creator's pick (or a sure detection) holds without a transcript too, in the language's own script.

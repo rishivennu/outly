@@ -359,6 +359,18 @@ export function mainMismatch(lang: string, text: string): boolean {
   return !!bad && !/only \d+ chars|^no /.test(bad);
 }
 
+/**
+ * R1607b: words "heard" in English letters for a language written in its own script are a translation (Whisper
+ * translating), not what was said, so they are dropped (""). Romanised keys ("te-Latn") and English-letter
+ * languages keep theirs.
+ */
+export function heardFor(lang: string | null | undefined, heard: string | null | undefined): string {
+  const t = (heard ?? "").trim();
+  const k = base(lang);
+  if (!t || !k || isLatinKey(k) || LATIN_LANGS.has(k) || !nativeScript(k)) return t;
+  return (letterShares(t).Latin ?? 0) >= 0.85 ? "" : t;
+}
+
 /** The caption versions to write, main language first, no repeats. */
 export function planVersions(plan: CaptionPlan | null | undefined, main: string): string[] {
   const p = plan && isPlanMode(plan.mode) ? plan : DEFAULT_PLAN;

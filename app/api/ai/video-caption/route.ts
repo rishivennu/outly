@@ -6,6 +6,7 @@ import { voiceFor } from "@/lib/ai/voice";
 import { generateVideoStory, TRANSCRIPT_MAX } from "@/lib/ai/video-caption";
 import type { Redo } from "@/lib/ai/redo-core";
 import { LANG_RE } from "@/lib/captions/languages";
+import { heardFor } from "@/lib/captions/multilingual-core";
 import { REDO_IDS, REDO_MAX } from "@/lib/ai/redo-core";
 import { recordGenerated } from "@/lib/ai/signals";
 import { captionTicket } from "@/lib/captions/multilingual";
@@ -62,7 +63,8 @@ export const POST = route(
 
     const uid = realUserId(user);
     // R1540: read before the charge, so nothing between the charge and the refund below can throw.
-    const heard = transcript?.trim() ? transcript.trim().slice(0, TRANSCRIPT_MAX) : null;
+    // R1607b: an English translation "heard" for a Telugu video is not what was said: the watch goes by the frames.
+    const heard = heardFor(language && LANG_RE.test(language) ? language : null, transcript).slice(0, TRANSCRIPT_MAX) || null;
     const voice = await voiceFor(uid, { about: heard });
     const now = new Date();
     let charged: { used: number };

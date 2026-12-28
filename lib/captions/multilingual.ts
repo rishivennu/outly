@@ -22,8 +22,10 @@ import {
   cleanTags,
   DEFAULT_PLAN,
   detectLanguage,
+  heardFor,
   isPlanMode,
   letterShares,
+  mainLanguage,
   MERGED_MAX,
   mergeKey,
   mergeTags,
@@ -231,6 +233,8 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
   const langs = [...new Set(input.languages.map(base).filter(Boolean))];
   if (!langs.length) return null;
   const main = langs[0]!;
+  // R1607b: an English translation "heard" for a Telugu video is not what was said: the writers never see it.
+  input = { ...input, sources: { ...input.sources, transcript: heardFor(main, input.sources.transcript) } };
   const kept = (input.keep ?? []).filter((v) => v.text.trim() && langs.includes(base(v.lang)));
   const write = langs.filter((l) => !kept.some((v) => base(v.lang) === l));
   if (!write.length) return null;
@@ -298,7 +302,7 @@ export function mergePrompt(versions: readonly Version[], sources: VersionsInput
 export async function mergeVersions(input: { versions: Version[]; sources?: VersionsInput["sources"]; voice?: string; room?: number }, opts: GeminiOpts = {}): Promise<Merged | null> {
   const vs = input.versions.filter((v) => v.text.trim()).map((v) => ({ ...v, lang: base(v.lang) }));
   if (vs.length < 2) return null;
-  const sources = input.sources ?? {};
+  const sources = { ...(input.sources ?? {}), transcript: heardFor(vs[0]!.lang, input.sources?.transcript) };
   const own = [sources.transcript, sources.story, ...vs.map((v) => v.text)].filter((s): s is string => !!s && !!s.trim());
   const valid = (a: Record<string, unknown>): Verdict => {
     const m = readMerged(a);
@@ -374,6 +378,10 @@ export interface LanguageEntry {
   heard: string;
   at: string;
   corrected?: boolean;
+  /** R1607b: the saved words were a translation (dropped from `heard`): the audio probe hears the file again, once. */
+  stale?: boolean;
+  /** R1607b: heard again after a stale entry, so it is never re-heard a second time. */
+  reheard?: boolean;
 }
 export const HEARD_MAX = 2000;
 
@@ -390,15 +398,18 @@ export function languageEntry(analysis: string | null | undefined): LanguageEntr
   const l = readJson(analysis).language as Record<string, unknown> | undefined;
   const det = parseDetection(l?.det);
   if (!l || !det) return null;
-  return { det, heard: typeof l.heard === "string" ? l.heard.slice(0, HEARD_MAX) : "", at: typeof l.at === "string" ? l.at : "", ...(l.corrected === true ? { corrected: true } : {}) };
+  const raw = typeof l.heard === "string" ? l.heard.slice(0, HEARD_MAX) : "";
+  const heard = heardFor(mainLanguage(det), raw);
+  const stale = !!raw.trim() && !heard && l.reheard !== true;
+  return { det, heard, at: typeof l.at === "string" ? l.at : "", ...(l.corrected === true ? { corrected: true } : {}), ...(stale ? { stale: true } : {}), ...(l.reheard === true ? { reheard: true } : {}) };
 }
 
 /** Saves the language beside whatever else the analysis holds (the agent's story, seen): merged, never overwritten. */
-export async function saveLanguage(ownerId: string, mediaId: string, det: Detection, heard: string, corrected = false) {
+export async function saveLanguage(ownerId: string, mediaId: string, det: Detection, heard: string, corrected = false, reheard = false) {
   const m = await db.media.findFirst({ where: { id: mediaId, userId: ownerId }, select: { analysis: true } });
   if (!m) return null;
   const was = readJson(m.analysis);
-  const entry: LanguageEntry = { det, heard: heard.slice(0, HEARD_MAX), at: new Date().toISOString(), ...(corrected ? { corrected: true } : {}) };
+  const entry: LanguageEntry = { det, heard: heard.slice(0, HEARD_MAX), at: new Date().toISOString(), ...(corrected ? { corrected: true } : {}), ...(reheard ? { reheard: true } : {}) };
   await db.media.updateMany({ where: { id: mediaId, userId: ownerId }, data: { analysis: JSON.stringify({ ...was, language: entry }) } });
   return entry;
 }
@@ -422,6 +433,8 @@ export async function knownLanguage(ownerId: string, mediaId: string): Promise<L
     return null;
   }
   const det = detectLanguage([{ text, language: clip.language, origin: "clip" }]);
+  // R1607b: a clipper transcript that is a translation is not kept: the probe hears the file itself.
+  if (text.trim() && !heardFor(mainLanguage(det), text)) return { det, heard: "", at: "", stale: true };
   return saveLanguage(ownerId, mediaId, det, text);
 }
 

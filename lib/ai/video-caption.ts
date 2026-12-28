@@ -4,7 +4,7 @@ import type { Verdict } from "./llm-core";
 import { withHashtags } from "./adapt-core";
 import { captionRules } from "./engine-store";
 import { isEnglish, isLatinKey, langKey, LANG_RE, languageName } from "../captions/languages";
-import { versionProblem } from "../captions/multilingual-core";
+import { nativeScript, versionProblem } from "../captions/multilingual-core";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
 import { factsBlock, factsOf } from "./grounding-core";
@@ -47,7 +47,7 @@ export const TRANSCRIPT_MAX = 6000;
 
 /** R1480: the spoken language the transcript was read in, as a hint. English, "auto" or a bad tag adds nothing.
  * R1607: the creator's pick or a sure detection; Tenglish ("te-Latn") is Telugu written in English letters. */
-export function languageHint(code: string | null | undefined, transcript?: string | null) {
+export function languageHint(code: string | null | undefined, _transcript?: string | null) {
   const c = (code ?? "").trim();
   if (!c || !LANG_RE.test(c) || isEnglish(c)) return "";
   const k = langKey(c);
@@ -55,10 +55,12 @@ export function languageHint(code: string | null | undefined, transcript?: strin
     const spoken = languageName(k.split("-")[0]);
     return ` The speaker talks in ${spoken}: write the caption in ${languageName(k)}, ${spoken} words written in plain English letters (no ${spoken} script, no accents), with the English words they use kept in English. Never write it as an English caption.`;
   }
-  // Romanised speech in the transcript ("Naan inniki oru vlog") keeps its letters; with nothing heard, the language's own script.
-  const script = transcript?.trim() ? "in the script the transcript uses" : `in ${languageName(c)} script`;
-  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}, ${script}, with the English words they use kept in English. Never write it as an English caption or translate it.`;
+  // R1607b: always the language's own script, as the verdict checks; romanised speech is its own key ("te-Latn").
+  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}${(nativeScript(k) ?? "Latin") !== "Latin" ? `, in ${languageName(c)} script` : ""}, with the English words they use kept in English. Never write it as an English caption or translate it.`;
 }
+
+/** R1607b: the first line is a tip that fits any video ("Stop splitting the bill, here's why"). */
+export const tipOpener = (caption: string) => /^\s*(stop|quit)\b[^\n]{0,80}?,?\s*here'?s (why|how)\b/i.test(caption.split("\n").find((l) => l.trim()) ?? "");
 
 /** R1607: a caption meant for this language that is in another one (an English caption for a Telugu reel). */
 export function captionLanguageProblem(caption: string, language: string | null | undefined): string | null {
@@ -145,9 +147,11 @@ export function videoVerdict(transcript: string | null, voice?: string, previous
     if (bad) return bad;
     const c = tidy(asText(a.caption) || asText(a.story));
     if (previous && sameCaption(c, previous)) return { why: "same caption again", soft: true, keep: true };
-    // R1607: the next model is asked; when none writes it in the language, the caller writes that version itself.
+    // R1607b: the next model is asked, and a caption in the wrong language is never used after all: the language is the
+    // creator's pick or a sure one, so no caption (Try again) beats an English one labelled Telugu.
     const wrong = captionLanguageProblem(c, language);
-    if (wrong) return { why: wrong, soft: true, keep: true };
+    if (wrong) return { why: wrong, soft: true };
+    if (tipOpener(c)) return { why: "a tip that fits any video", soft: true };
     // Only what the creator said is a source: the model's own "seen" and "point" would vouch for a number it made up.
     return guardVerdict([c], { sources: [transcript], voice, ground: !!transcript });
   };

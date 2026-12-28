@@ -12,10 +12,16 @@ import type { HeardLanguage } from "./bulk-captions";
  */
 export async function heardLanguage(o: { mediaId: string | null; file: File | null }, signal: AbortSignal): Promise<HeardLanguage | null> {
   if (o.mediaId) {
-    const known = await api<{ detection?: unknown; heard?: string }>("/api/ai/language", { method: "POST", json: { mediaId: o.mediaId }, signal, upsell: false }).catch(() => null);
+    const known = await api<{ detection?: unknown; heard?: string; stale?: boolean }>("/api/ai/language", { method: "POST", json: { mediaId: o.mediaId }, signal, upsell: false }).catch(() => null);
     const det = parseDetection(known?.detection);
-    if (det) return { det, heard: known?.heard ?? "" };
+    // R1607b: stale = the saved words were a translation; the file is heard again (the server keeps a creator's pick).
+    if (det && !known?.stale) return { det, heard: known?.heard ?? "" };
+    if (det) return (await probeFile(o, signal)) ?? { det, heard: "" };
   }
+  return probeFile(o, signal);
+}
+
+async function probeFile(o: { mediaId: string | null; file: File | null }, signal: AbortSignal): Promise<HeardLanguage | null> {
   if (!o.file || signal.aborted) return null;
   const clip = await probeAudio(o.file, signal).catch(() => null);
   if (!clip) return null;

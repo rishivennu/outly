@@ -3,7 +3,7 @@ import { HttpError, json, route } from "@/lib/http";
 import { realUserId } from "@/lib/auth";
 import { ownedMedia } from "@/lib/services";
 import { LANG_RE } from "@/lib/captions/languages";
-import { creatorDetection, parseDetection } from "@/lib/captions/multilingual-core";
+import { creatorDetection, heardFor, mainLanguage, parseDetection, type Detection } from "@/lib/captions/multilingual-core";
 import { knownLanguage, languageEntry, PROBE_MAX_S, probeLanguage, saveLanguage } from "@/lib/captions/multilingual";
 
 export const runtime = "nodejs";
@@ -46,16 +46,19 @@ export const POST = route(
         return json({ detection: saved?.det ?? null, heard: saved?.heard ?? "" });
       }
       const known = was ?? (await knownLanguage(user.id, mediaId));
-      return json({ detection: known?.det ?? null, heard: known?.heard ?? "" });
+      return json({ detection: known?.det ?? null, heard: known?.heard ?? "", ...(known?.stale ? { stale: true } : {}) });
     }
     if (!type.startsWith("audio/wav")) throw new HttpError(415, "Send the audio as WAV.", "BAD_TYPE");
     const q = req.nextUrl.searchParams;
     const auto = q.get("auto") === "1";
     const mediaId = (q.get("mediaId") ?? "").slice(0, 40);
+    let stale: { det: Detection; corrected: boolean } | null = null;
     if (mediaId) {
       const media = await ownedMedia(user.id, mediaId);
       const known = languageEntry(media.analysis) ?? (await knownLanguage(user.id, mediaId));
-      if (known) return json({ detection: known.det, heard: known.heard, cached: true });
+      // R1607b: saved words that were a translation: the file is heard again, once, keeping a creator's own pick.
+      if (known?.stale) stale = { det: known.det, corrected: !!known.corrected || known.det.origin === "creator" };
+      else if (known) return json({ detection: known.det, heard: known.heard, cached: true });
     }
     const buf = await req.arrayBuffer();
     if (buf.byteLength > MAX) throw new HttpError(413, "Send at most 45 seconds of audio.", "TOO_LARGE");
@@ -63,10 +66,17 @@ export const POST = route(
     const duration = Math.max(0.1, Math.min(PROBE_MAX_S, Number(q.get("duration")) || PROBE_MAX_S));
     try {
       const out = await probeLanguage(realUserId(user), buf, duration, { signal: req.signal });
-      if (mediaId) await saveLanguage(user.id, mediaId, out.det, out.heard);
+      if (stale?.corrected) {
+        const heard = heardFor(mainLanguage(stale.det), out.heard);
+        await saveLanguage(user.id, mediaId, stale.det, heard, true, true);
+        return json({ detection: stale.det, heard });
+      }
+      if (mediaId) await saveLanguage(user.id, mediaId, out.det, out.heard, false, !!stale);
       return json({ detection: out.det, heard: out.heard });
     } catch (e) {
       if (req.signal.aborted) throw e;
+      // A stale entry whose re-hearing failed still knows the language; only its words are gone.
+      if (stale) return json({ detection: stale.det, heard: "", cached: true });
       // The creator picks the language themselves: a probe never stands in the way of the caption.
       if (auto) return json({ skipped: e instanceof HttpError ? (e.code ?? "limit") : "busy" });
       if (e instanceof HttpError) throw e;
