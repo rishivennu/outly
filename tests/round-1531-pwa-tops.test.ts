@@ -34,7 +34,7 @@ describe("R1531 Home in the app", () => {
     expect(f).toContain("pwa:min-h-[102px]");
   });
   test("the header New post goes (the bottom bar + is there)", () => {
-    expect(src("components/dashboard/PulseHome.tsx")).toContain('className="lime-glow pwa:hidden inline-flex h-11');
+    expect(src("components/dashboard/PulseHome.tsx")).toContain('className="pwa:hidden inline-flex h-11'); // R1606: lime, no glow
   });
 });
 

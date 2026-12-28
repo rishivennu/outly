@@ -63,6 +63,16 @@ import { HomeRefresh } from "@/components/home/HomeRefresh";
 import { timingContent } from "@/lib/server-timing";
 import type { Pulse } from "@/lib/dashboard/pulse-core";
 import { homeCached } from "@/lib/home-cache";
+import { accountStates, type CalendarAccount } from "@/lib/calendar/load";
+import { selectable } from "@/lib/calendar/quick-bar-core";
+import { hasIntelligence } from "@/lib/intelligence/entitlements";
+import { HOME_PICK_COOKIE, parsePick, type HomePick } from "@/lib/dashboard/home-pick-core";
+import { homeStart } from "@/lib/dashboard/scope";
+import { clipperPulse } from "@/lib/intelligence/pulse";
+import type { ClipperPulse, IntelligencePulse } from "@/lib/intelligence/pulse-core";
+import { clipperSummary } from "@/lib/dashboard/home-core";
+import { EMPTY_INTEL, IntelPanel } from "@/components/dashboard/IntelPanel";
+import { ClipperSummary } from "@/components/dashboard/ClipperSummary";
 
 const NEW_FOR_DAYS = 14;
 /**
@@ -120,6 +130,10 @@ const welcomeCard = (user: HomeUser) => (user.actor || user.viewAs ? Promise.res
 const foundingCard = (user: HomeUser) => homeCached(user, "founding", () => myFounding(user.id));
 const onboardingCard = (user: HomeUser) => homeCached(user, user.viewAs ? "onboarding:va" : "onboarding", () => onboardingFor(user));
 const intelCard = (user: HomeUser) => homeCached(user, "intel", () => intelligencePulse(user.id));
+/** R1606: the Analytics Home's panel shows no Clipper part (ClipperSummary has it), so its read skips clipperPulse. */
+const intelPanelCard = (user: HomeUser) => homeCached(user, "intel:panel", () => intelligencePulse(user.id, { clipper: false }));
+/** R1606: the Clipper's queue for the Analytics Home's summary (owners; the queue is workspace-wide). */
+const clipperCard = (user: HomeUser) => homeCached(user, "clipper", () => clipperPulse(user.id));
 /** R1480: day one already brings the setup flow and checklist, so the plan pitch waits until setup is done or a post went out. */
 const pitchReady = (onboarding: { finished: boolean } | null, published: number) => !onboarding || onboarding.finished || published > 0;
 /** R1507: the founding popup offers the free trial too when the admin's switch is on and this account can start one. */
@@ -128,9 +142,13 @@ const promoTrial = (founding: FoundingMine, welcome: { trial: TrialView | null }
 /** Perf (CLS): what the setup checklist cookies say, so it renders in the first HTML (lib/onboarding-core.ts). */
 type Setup = { hidden: boolean; deviceOpen: boolean | null };
 
-/** Perf: the dashboard numbers, streamed after the first cards. Out of time or failed: the classic cards, as before. */
-async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; focus: { platform: string; username: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode> }) {
-  const { d, ms } = await p.data;
+/**
+ * Perf: the dashboard numbers, streamed after the first cards. Out of time or failed: the classic cards, as before.
+ * R1606: the Intelligence pulse and the Clipper queue each stream into their own Suspense slot inside the grid (own
+ * CARD_MS clock, started with the numbers), so the numbers and chart never wait on them.
+ */
+async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; focus: { platform: string; username: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode>; accounts: Promise<CalendarAccount[]>; pick: Promise<HomePick | null>; owner: string; hasIntel: Promise<boolean>; intel: Promise<IntelligencePulse | null>; clipper: Promise<ClipperPulse | null> }) {
+  const [{ d, ms }, accounts, pick, hasIntel] = await Promise.all([p.data, p.accounts, p.pick.catch(() => null), p.hasIntel]);
   if (!d) {
     try {
       return await p.fallback();
@@ -142,10 +160,34 @@ async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; f
     <>
       <meta name="x-timing" content={timingContent({ pulse: ms })} />
       {/* R1494: a new pick (or none) starts the dashboard over, so a range loaded under the old one never shows. */}
-      <PulseHome key={p.focus ? `${p.focus.platform}:${p.focus.username}` : "all"} initial={d} firstName={p.firstName} canSwitch={p.canSwitch} nextPost={p.nextPost} focus={p.focus} emptyArt={<PeepSpot name="numbers" height={88} />} />
+      <PulseHome
+        key={p.focus ? `${p.focus.platform}:${p.focus.username}` : "all"}
+        initial={d}
+        firstName={p.firstName}
+        canSwitch={p.canSwitch}
+        nextPost={p.nextPost}
+        focus={p.focus}
+        emptyArt={<PeepSpot name="numbers" height={88} />}
+        accounts={accounts}
+        initialPick={pick}
+        owner={p.owner}
+        hasIntel={hasIntel}
+        intel={hasIntel ? <Suspense fallback={null}><IntelSlot p={p.intel} /></Suspense> : null}
+        clipper={<Suspense fallback={null}><ClipperSlot p={p.clipper} /></Suspense>}
+      />
       <HomeContentMark nonce={p.nonce} />
     </>
   );
+}
+
+async function IntelSlot({ p }: { p: Promise<IntelligencePulse | null> }) {
+  // Rendered only when hasIntel: the column is already there, so an empty read is the panel's own "nothing yet".
+  const x = await p.catch(() => null);
+  return <IntelPanel p={x ?? EMPTY_INTEL} />;
+}
+async function ClipperSlot({ p }: { p: Promise<ClipperPulse | null> }) {
+  const s = clipperSummary(await p.catch(() => null));
+  return s ? <ClipperSummary s={s} /> : null;
 }
 
 /**
@@ -156,19 +198,30 @@ async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; f
  */
 async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce: string | undefined, classic: () => Promise<React.ReactNode>) {
   const t0 = performance.now();
-  const [scope, accountIds] = await Promise.all([postFilter(user), analyticsScope(user)]);
-  const data = soft(getPulse(user.id, 7, accountIds), PULSE_MS, null, "home analytics").then((d) => ({ d, ms: performance.now() - t0 }));
-  const [, next, welcome, founding, onboarding, intel, published] = await Promise.all([
+  const [scope, accountIds, jar] = await Promise.all([postFilter(user), analyticsScope(user), cookies()]);
+  // R1606: the view remembered on this browser (range, platform, profiles) is the first paint; none = 7 days, all.
+  const saved = scope.active ? null : parsePick(jar.get(HOME_PICK_COOKIE)?.value, user.id);
+  const start = saved ? homeStart(user, saved, accountIds).catch(() => null) : Promise.resolve(null);
+  const data = soft(start.then((s) => getPulse(user.id, s?.days ?? 7, s ? s.ids : accountIds)), PULSE_MS, null, "home analytics").then((d) => ({ d, ms: performance.now() - t0 }));
+  const pick = start.then((s): HomePick | null => (s ? { range: s.days, platform: s.pick.platform, accounts: s.pick.accounts } : null));
+  const accounts = accountStates(user.id, user.scope).catch((): CalendarAccount[] => []);
+  // R1326 review: the Intelligence pulse on the pulse-style Home as well (owners only, never fatal). R1606: streamed;
+  // the perk check (one plan read) decides the grid's shape before the panel itself arrives.
+  const hasIntel = user.actor ? Promise.resolve(false) : soft(hasIntelligence(user.id), CARD_MS, false, "home intelligence perk");
+  const intel = user.actor ? Promise.resolve(null) : soft(intelPanelCard(user), CARD_MS, null, "home intelligence");
+  const clipper = user.actor ? Promise.resolve(null) : soft(clipperCard(user), CARD_MS, null, "home clipper");
+  const [, next, welcome, founding, onboarding, published, accountList] = await Promise.all([
     loadKeys(),
     db.post.findFirst({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, select: { title: true, scheduledAt: true }, orderBy: { scheduledAt: "asc" } }),
     soft(welcomeCard(user), CARD_MS, null, "home welcome"),
     user.actor ? null : soft(foundingCard(user), CARD_MS, null, "home founding"),
     soft(onboardingCard(user), CARD_MS, null, "home onboarding"),
-    // R1326 review: the Intelligence pulse on the pulse-style Home as well (owners only, never fatal).
-    user.actor ? null : soft(intelCard(user), CARD_MS, null, "home intelligence"),
     db.post.count({ where: { userId: user.id, status: { in: ["published", "partial"] } } }),
+    accounts,
   ]);
   const tCards = performance.now();
+  // R1606 review: the skeleton keeps the account bar's row only when QuickBar will draw it (2+ live accounts, no pick).
+  const barRow = !scope.active && selectable(accountList).length >= 2;
   const promo: FoundingPromo | null =
     founding?.kind === "offer" && !founding.seen ? { kind: "offer", left: founding.left, limit: founding.limit, pct: founding.pct, proven: founding.proven }
     : founding?.kind === "reserved" && !founding.seen ? { kind: "reserved", no: founding.no, pct: founding.pct }
@@ -189,10 +242,9 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
           welcome && <WelcomeSubscribe firstName={firstName} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
         ))}
       </div>
-      <Suspense fallback={<PulseSkeleton firstName={firstName} nextPost={nextPost} />}>
-        <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} focus={scope.active ? { platform: scope.active.platform, username: scope.active.username } : null} nonce={nonce} fallback={classic} />
+      <Suspense fallback={<PulseSkeleton firstName={firstName} nextPost={nextPost} bar={barRow} />}>
+        <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} focus={scope.active ? { platform: scope.active.platform, username: scope.active.username } : null} nonce={nonce} fallback={classic} accounts={accounts} pick={pick} owner={user.id} hasIntel={hasIntel} intel={intel} clipper={clipper} />
       </Suspense>
-      {intel && <div className="mt-4"><IntelligencePulseCard p={intel} /></div>}
       {/* 1114: may open from the background preload; brings itself up to date when that copy is 90 s old. */}
       <PageFresh renderedAt={Date.now()} maxAge={90_000} />
     </div>

@@ -25,7 +25,51 @@ export interface Pulse {
   /** 1154: how much of each period the sync covered, "all" and per platform, so a change is only shown when fair. */
   cov?: Record<string, Coverage>;
   periods?: Periods;
+  /**
+   * R1606: the days each scope ("all" and per platform) has real numbers for, as day keys: from when Outlly first
+   * saw the account or a number, to the newest sync or row. Days outside it are unknown, never drawn as 0.
+   */
+  known?: Record<string, KnownDays>;
+  /** R1606: per platform, how its connections stand, so "no activity" is never confused with "can't read numbers". */
+  health?: Record<string, PlatformHealth>;
 }
+
+export type KnownDays = { from: string | null; to: string | null };
+export type PlatformHealth = {
+  accounts: number;
+  /** Accounts that need reconnecting (status, an expired token without a refresh token, or a sync told so). */
+  expired: number;
+  /** A sync error other than an expired login (FORBIDDEN, FETCH_FAILED...), newest account first; null when fine. */
+  error: string | null;
+  lastSync: number | null;
+};
+
+/** The known span from its parts: earliest of first row and account connection, newest of sync and row. */
+export function knownDays(starts: (number | null | undefined)[], ends: (number | null | undefined)[]): KnownDays {
+  const s = starts.filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+  const e = ends.filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+  return { from: s.length ? dayKey(Math.min(...s)) : null, to: e.length ? dayKey(Math.max(...e)) : null };
+}
+
+/** "all" is known on a day when any platform is. */
+export function unionKnown(list: KnownDays[]): KnownDays {
+  const f = list.map((k) => k.from).filter((x): x is string => !!x).sort();
+  const t = list.map((k) => k.to).filter((x): x is string => !!x).sort();
+  return { from: f[0] ?? null, to: t[t.length - 1] ?? null };
+}
+
+/**
+ * Per day: true when the number shown is a real one. Without `k` (an older server) every day counts as known, as
+ * before. With no start or no end every day is unknown: the scope has never been read.
+ */
+export function knownMask(dates: readonly string[], k: KnownDays | null | undefined): boolean[] {
+  if (!k) return dates.map(() => true);
+  if (!k.from || !k.to) return dates.map(() => false);
+  return dates.map((d) => d >= k.from! && d <= k.to!);
+}
+
+/** The previous period's day keys, aligned with `dates`. */
+export const prevDates = (dates: readonly string[], days: number) => dates.map((d) => dayKey(Date.parse(`${d}T00:00:00Z`) - days * 864e5));
 
 export const dayKey = (t: number) => new Date(t).toISOString().slice(0, 10);
 

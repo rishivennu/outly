@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { compact, niceMax, resample } from "@/lib/dashboard/pulse-core";
+import { axisTicks } from "@/lib/dashboard/home-core";
 import { clamp01, easeInOut, prefersReduced, useCalm } from "./motion";
 
 const N = 60; // every range is drawn with the same number of points, so ranges morph point for point
@@ -17,8 +18,19 @@ const fmtLong = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString
  * Views over time (1080). This period as a lime line over a rising area, the period before as a dashed line.
  * A new range or platform morphs the old shapes into the new ones in one rAF loop that writes the path `d`
  * directly. Pointer or arrow keys move a crosshair with a glass tooltip; the summary is the accessible name.
+ * R1606: `known` / `prevKnown` mark the days with real numbers; any other day is a gap in the line, never a 0.
  */
-export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; prev: number[]; dates: string[]; days: number; label: string }) {
+/** A resampled point is drawn only when both days it sits between are known. */
+export function resampleKnown(mask: readonly boolean[] | undefined, n: number): boolean[] {
+  if (!mask || !mask.length) return Array(n).fill(true);
+  if (mask.length === 1) return Array(n).fill(mask[0]);
+  return Array.from({ length: n }, (_, i) => {
+    const x = (i / (n - 1)) * (mask.length - 1);
+    return !!mask[Math.floor(x)] && !!mask[Math.min(mask.length - 1, Math.ceil(x))];
+  });
+}
+
+export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, label, known, prevKnown }: { cur: number[]; prev: number[]; dates: string[]; days: number; label: string; known?: boolean[]; prevKnown?: boolean[] }) {
   const id = useId().replace(/:/g, "");
   const wrap = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -52,11 +64,27 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
   const xAt = (i: number, n: number) => PAD_L + (n <= 1 ? 0 : (i / (n - 1)) * plotW);
   const yAt = (v: number, max: number) => PAD_T + plotH - (v / max) * plotH;
 
+  const kc = resampleKnown(known, N);
+  const kp = resampleKnown(prevKnown, N);
+  const maskKey = `${kc.map(Number).join("")}|${kp.map(Number).join("")}`;
+  // One run of known points is one stretch of line (and one area under it); unknown points break it.
+  const runs = (vals: number[], mask: boolean[], max: number) => {
+    const out: string[][] = [];
+    let run: string[] | null = null;
+    vals.forEach((v, i) => {
+      if (!mask[i]) return void (run = null);
+      if (!run) out.push((run = []));
+      run.push(`${xAt(i, N).toFixed(1)} ${yAt(v, max).toFixed(1)}`);
+    });
+    return out;
+  };
   const paths = (c: number[], p: number[], max: number) => {
-    const ln = c.map((v, i) => `${i ? "L" : "M"}${xAt(i, N).toFixed(1)} ${yAt(v, max).toFixed(1)}`).join(" ");
-    const pv = p.map((v, i) => `${i ? "L" : "M"}${xAt(i, N).toFixed(1)} ${yAt(v, max).toFixed(1)}`).join(" ");
     const base = (PAD_T + plotH).toFixed(1);
-    return { ln, pv, ar: `${ln} L${xAt(N - 1, N).toFixed(1)} ${base} L${PAD_L} ${base} Z` };
+    const rc = runs(c, kc, max);
+    const ln = rc.map((r) => `M${r.join(" L")}`).join(" ");
+    const ar = rc.filter((r) => r.length > 1).map((r) => `M${r.join(" L")} L${r[r.length - 1].split(" ")[0]} ${base} L${r[0].split(" ")[0]} ${base} Z`).join(" ");
+    const pv = runs(p, kp, max).map((r) => `M${r.join(" L")}`).join(" ");
+    return { ln, pv, ar };
   };
   const writeTicks = (max: number) => [0, 0.5, 1].forEach((f, i) => { const t = ticks.current[i]; if (t) t.textContent = compact(max * f); });
 
@@ -66,7 +94,7 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
     // R1485: the area fills down to the zero line, never past it, whatever a day's total is.
     const c1 = resample(cur.map((v) => Math.max(0, v)), N);
     const p1 = resample(prev.map((v) => Math.max(0, v)), N);
-    const max1 = niceMax(Math.max(...c1, ...p1, 1));
+    const max1 = niceMax(Math.max(...c1.filter((_, i) => kc[i]), ...p1.filter((_, i) => kp[i]), 1));
     const from = shown.current;
     const reduced = prefersReduced();
     cancelAnimationFrame(raf.current);
@@ -110,7 +138,7 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
     raf.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur.join(","), prev.join(","), mw]);
+  }, [cur.join(","), prev.join(","), mw, maskKey]);
 
   // Crosshair + tooltip on a real data index (not a resampled point).
   const showAt = (i: number) => {
@@ -120,7 +148,9 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
     focusIdx.current = i;
     const x = xAt(i, n);
     const max = shown.current.max;
-    const y = yAt(cur[i], max);
+    const isK = !known || known[i] !== false;
+    const wasK = !prevKnown || prevKnown[i] !== false;
+    const y = yAt(isK ? cur[i] : 0, max);
     const g = cross.current;
     if (g) {
       g.style.opacity = "1";
@@ -129,15 +159,16 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
       const dot = g.querySelector("circle");
       dot?.setAttribute("cx", String(x));
       dot?.setAttribute("cy", String(y));
+      dot?.setAttribute("visibility", isK ? "visible" : "hidden");
     }
     const t = tip.current;
     if (t) {
       const was = prev[i] ?? 0;
-      const ch = was ? Math.round(((cur[i] - was) / was) * 100) : null;
+      const ch = was && isK && wasK ? Math.round(((cur[i] - was) / was) * 100) : null;
       t.innerHTML = "";
       const a = document.createElement("p"); a.className = "pulse-tip-date"; a.textContent = fmtLong(dates[i]);
-      const b = document.createElement("p"); b.className = "pulse-tip-row"; b.innerHTML = `<span class="pulse-key pulse-key-cur"></span>This period<b></b>`; b.querySelector("b")!.textContent = cur[i].toLocaleString("en-US");
-      const c = document.createElement("p"); c.className = "pulse-tip-row"; c.innerHTML = `<span class="pulse-key pulse-key-prev"></span>Before<b></b>`; c.querySelector("b")!.textContent = was.toLocaleString("en-US");
+      const b = document.createElement("p"); b.className = "pulse-tip-row"; b.innerHTML = `<span class="pulse-key pulse-key-cur"></span>This period<b></b>`; b.querySelector("b")!.textContent = isK ? cur[i].toLocaleString("en-US") : "Not synced";
+      const c = document.createElement("p"); c.className = "pulse-tip-row"; c.innerHTML = `<span class="pulse-key pulse-key-prev"></span>Before<b></b>`; c.querySelector("b")!.textContent = wasK ? was.toLocaleString("en-US") : "Not synced";
       t.append(a, b, c);
       if (ch !== null) { const d = document.createElement("p"); d.className = ch >= 0 ? "pulse-tip-delta is-up" : "pulse-tip-delta is-down"; d.textContent = `${ch >= 0 ? "+" : ""}${ch}% on the period before`; t.append(d); }
       t.style.opacity = "1";
@@ -145,7 +176,7 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
       const left = Math.min(w - tw - 4, Math.max(4, x + 14 > w - tw - 4 ? x - tw - 14 : x + 14));
       t.style.transform = `translate3d(${left}px, ${Math.max(4, Math.min(H - t.offsetHeight - 30, y - t.offsetHeight / 2))}px, 0)`;
     }
-    if (live.current) live.current.textContent = `${fmtLong(dates[i])}: ${cur[i].toLocaleString("en-US")} views, ${(prev[i] ?? 0).toLocaleString("en-US")} the period before.`;
+    if (live.current) live.current.textContent = `${fmtLong(dates[i])}: ${isK ? `${cur[i].toLocaleString("en-US")} views` : "not synced yet"}, ${wasK ? (prev[i] ?? 0).toLocaleString("en-US") : "not synced"} the period before.`;
   };
   const hide = () => {
     if (cross.current) cross.current.style.opacity = "0";
@@ -157,7 +188,7 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
     return Math.round(((x - PAD_L) / plotW) * (cur.length - 1));
   };
 
-  const labelsAt = days <= 7 ? dates.map((_, i) => i) : [0, 1, 2, 3, 4, 5].map((k) => Math.round((k / 5) * (dates.length - 1)));
+  const labelsAt = axisTicks(dates.length, days, plotW);
   const total = cur.reduce((a, b) => a + b, 0);
   const before = prev.reduce((a, b) => a + b, 0);
 
@@ -214,4 +245,4 @@ export function ViewsChart({ cur, prev, dates, days, label }: { cur: number[]; p
       <p ref={live} aria-live="polite" className="sr-only" />
     </div>
   );
-}
+});

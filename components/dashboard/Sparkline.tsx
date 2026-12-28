@@ -6,7 +6,7 @@ import { drawIn, easeInOut, useCalm } from "./motion";
  * KPI trend line (1080). Drawn left to right by widening a clip rectangle (a dash trick would break with
  * the non-scaling stroke). Decorative: the card's number and change carry the meaning.
  */
-export function Sparkline({ data, tone = "up", delay = 0 }: { data: number[]; tone?: "up" | "down" | "flat"; delay?: number }) {
+export function Sparkline({ data, tone = "up", delay = 0, size = "h-10" }: { data: number[]; tone?: "up" | "down" | "flat"; delay?: number; size?: string }) {
   const clip = useRef<SVGRectElement>(null);
   const id = useId().replace(/:/g, "");
   const max = Math.max(1, ...data);
@@ -28,7 +28,7 @@ export function Sparkline({ data, tone = "up", delay = 0 }: { data: number[]; to
   }, [key, delay]);
 
   return (
-    <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" className={`pulse-spark pulse-${tone} h-10 w-full`}>
+    <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" className={`pulse-spark pulse-${tone} ${size} w-full`}>
       <defs>
         <clipPath id={`c${id}`}><rect ref={clip} x="0" y="0" width="100" height="32" /></clipPath>
         <linearGradient id={`g${id}`} x1="0" y1="0" x2="0" y2="1">

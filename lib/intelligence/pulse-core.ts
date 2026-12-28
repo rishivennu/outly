@@ -1,5 +1,7 @@
 import { PLATFORM_META, type Platform } from "../domain";
 import { type Level } from "./profile-core";
+import type { Evidence } from "./core";
+import { personalEvidenceLine } from "./personal-reco-core";
 
 /**
  * R1325 (Phase 7): the one-glance "Intelligence pulse" that Home, Pip and the Monday email share. A pure summary of
@@ -36,6 +38,8 @@ export interface PulseRecommendation {
   reason?: string;
   platform: string;
   confidence: string;
+  /** R1606: both sides of the comparison with their samples, for the Home panel's supporting numbers. */
+  evidence?: Evidence;
 }
 
 export interface ClipperPulse {
@@ -125,6 +129,21 @@ export function clipperLine(c: ClipperPulse | null): string | null {
   if (c.failed) parts.push(`${plural(c.failed, "job")} failed`);
   if (!parts.length) return c.published ? `${plural(c.published, "clip")} published so far; nothing in the queue.` : "Nothing in the clipper queue.";
   return `${parts.join(", ")}${c.published ? `; ${plural(c.published, "clip")} published so far` : ""}.`;
+}
+
+/** R1606: the Analytics Home's recommendation, in observed-pattern words (never a promise). */
+export type RecoView = { action: string; platform: string; confidence: string; support: string | null; sample: string | null; caveat: string };
+export function recoView(r: PulseRecommendation): RecoView {
+  const c = (r.confidence || "low").toLowerCase();
+  const e = r.evidence;
+  return {
+    action: r.title,
+    platform: platformName(r.platform),
+    confidence: `${c.charAt(0).toUpperCase()}${c.slice(1)} confidence`,
+    support: e ? personalEvidenceLine(e) : (r.reason ?? null),
+    sample: e ? `${plural(e.n + e.baselineN, "post")} of yours compared (${e.n} vs ${e.baselineN})` : null,
+    caveat: c === "low" ? "An early pattern in your past posts. Worth testing, not a guarantee." : "A pattern in your past posts, not a guarantee of future results.",
+  };
 }
 
 /** Plain lines for a chat answer or an email paragraph; the Home card's facts plus the accuracy words it leaves out. */

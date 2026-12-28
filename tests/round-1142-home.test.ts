@@ -35,7 +35,8 @@ describe("1142 Home budgets and motion", () => {
   test("optional cards wait 1.5 s at most; the numbers keep their own budget", () => {
     const s = readFileSync("app/(studio)/home/page.tsx", "utf8");
     expect(s).toContain("const CARD_MS = 1500;");
-    expect(s).toContain("soft(getPulse(user.id, 7, accountIds), PULSE_MS");
+    // R1606: the read follows the saved range and accounts, still under its own budget.
+    expect(s).toContain("soft(start.then((s) => getPulse(user.id, s?.days ?? 7, s ? s.ids : accountIds)), PULSE_MS");
     expect(readFileSync("lib/dashboard/pulse.ts", "utf8")).toContain("cachedStale(");
   });
   test("every card has settled by about 0.6 s, however many there are", () => {

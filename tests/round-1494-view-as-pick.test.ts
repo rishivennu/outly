@@ -79,14 +79,13 @@ describe("R1494 Analytics Home says when one account is picked", () => {
   const page = read("app/(studio)/home/page.tsx");
   test("the page passes the pick and starts the dashboard over when it changes", () => {
     expect(page).toContain("focus={scope.active ? { platform: scope.active.platform, username: scope.active.username } : null}");
-    expect(page).toContain('<PulseHome key={p.focus ? `${p.focus.platform}:${p.focus.username}` : "all"}');
+    expect(page).toContain('key={p.focus ? `${p.focus.platform}:${p.focus.username}` : "all"}'); // R1606: props one per line
   });
   test("it names the account instead of claiming all platforms, and drops the repeat tab and the one-card split", () => {
-    expect(home).toContain('const tabs = focus ? ["all"] : ["all", ...p.platforms];');
+    // R1606: the tabs and split cards gave way to the shared QuickBar, which a picked account hides.
     expect(home).toContain('const allLabel = focus ? fmtHandle(focus.username) : "All platforms";');
     expect(home).toContain('const scopeLabel = key === "all" ? allLabel : pname(key);');
-    expect(home).toContain("{t === \"all\" ? allLabel : pname(t)}");
-    expect(home).toContain("{split.length > 0 && !focus && (");
+    expect(home).toContain('{!focus && <QuickBar accounts={accounts}');
     expect(home).toContain('Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>');
   });
   test("Show all accounts clears the pick the way the switcher does, then refreshes in place", () => {

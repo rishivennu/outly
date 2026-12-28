@@ -159,7 +159,7 @@ describe("1114 wiring", () => {
     expect(src("components/analytics/AnalyticsView.tsx")).toContain("isStale(renderedAt, 30_000, lastWriteAt())");
     // Views that copy their props into state follow a newer render.
     expect(src("components/calendar/CalendarView.tsx")).toMatch(/if \(from !== initial\) \{\s*setFrom\(initial\);\s*setPosts\(initial\);/);
-    expect(src("components/dashboard/PulseHome.tsx")).toContain("setData((x) => ({ ...x, [initial.days]: initial }));");
+    expect(src("components/dashboard/PulseHome.tsx")).toContain("setData((x) => ({ ...x, [slotOf(initial.days, initIds)]: initial }));");
     expect(src("components/content/ContentLibrary.tsx")).toContain("setPosts((ps) => mergeFresh(initial, ps));");
     const api = src("lib/client/api.ts");
     expect(api).toContain("if (writes) (memo.clear(), (wroteAt = Date.now()));");

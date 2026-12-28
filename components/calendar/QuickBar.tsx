@@ -18,7 +18,7 @@ const ROW = "scrollbar-none -m-1 flex min-w-0 snap-x gap-2 overflow-x-auto p-1";
  * its profiles under it (a tap narrows to that profile, more taps add or take one away). Every layout and date range
  * shows what is picked; the pick is remembered for this workspace. Disconnected accounts are never offered.
  */
-export function QuickBar({ accounts, pick, onPick }: { accounts: readonly CalendarAccount[]; pick: QuickPick; onPick: (p: QuickPick) => void }) {
+export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: { accounts: readonly CalendarAccount[]; pick: QuickPick; onPick: (p: QuickPick) => void; allLabel?: string }) {
   const live = selectable(accounts);
   if (live.length < 2) return null;
   const groups = barGroups(accounts);
@@ -31,7 +31,7 @@ export function QuickBar({ accounts, pick, onPick }: { accounts: readonly Calend
       {groups.length > 1 && (
         <div role="group" aria-label="Platforms" className={ROW}>
           <button type="button" aria-pressed={all} onClick={() => onPick(NO_PICK)} className={cn(PILL, "px-4", all ? ON : OFF)}>
-            All accounts
+            {allLabel}
             <span className={cn("tabular-nums text-[13px]", all ? "text-[#173A24]/80" : "text-muted-foreground")}>{live.length}</span>
           </button>
           {groups.map((g) => {
@@ -50,7 +50,7 @@ export function QuickBar({ accounts, pick, onPick }: { accounts: readonly Calend
         <div role="group" aria-label={`${PLATFORM_META[platform].name} profiles`} className={ROW}>
           {one && (
             <button type="button" aria-pressed={all} onClick={() => onPick(NO_PICK)} className={cn(PILL, "px-4", all ? ON : OFF)}>
-              All accounts
+              {allLabel}
             </button>
           )}
           {!one && (

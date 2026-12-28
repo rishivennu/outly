@@ -1,19 +1,21 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { api, cachedApi, peekCached } from "@/lib/client/api";
 import { fmtHandle } from "@/lib/handle";
 import { useToast } from "@/components/shared/Toast";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { cn } from "@/lib/utils";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
-import { compact, isPulseRange, rate, total, type Pulse, type PulseRange } from "@/lib/dashboard/pulse-core";
-import { pointsTrend, trend, TREND_LONG, TREND_SHORT, type Trend } from "@/lib/analytics/trend";
-import { useEdgeFade } from "@/lib/client/edge-fade";
+import { PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
+import { compact, isPulseRange, knownMask, prevDates, rate, total, type Pulse, type PulseRange } from "@/lib/dashboard/pulse-core";
+import { deltaView, fromFirstKnown, platformRows, type DeltaView, type KpiKey } from "@/lib/dashboard/home-core";
+import { HOME_PICK_COOKIE, accountsParam, serializePick } from "@/lib/dashboard/home-pick-core";
+import { cleanPick, samePick, NO_PICK, type QuickPick } from "@/lib/calendar/quick-bar-core";
+import type { CalendarAccount } from "@/lib/calendar/load";
+import { pointsTrend, trend, TREND_LONG, type Trend } from "@/lib/analytics/trend";
 import { AnimIcon, useIconPlay } from "@/components/icons/animated";
-import { PlatformOrb } from "@/components/shared/PlatformIcon";
-import { Thumb } from "@/components/shared/Thumb";
+import { QuickBar } from "@/components/calendar/QuickBar";
 import { CalmEnter, useEnter } from "./motion";
 import { notePlayed, playedRecently } from "@/lib/client/home-motion";
 import { useUserKey } from "@/components/shell/UserContext";
@@ -21,73 +23,99 @@ import { useSlider } from "./useSlider";
 import { RollingNumber } from "./RollingNumber";
 import { Sparkline } from "./Sparkline";
 import { ViewsChart } from "./ViewsChart";
+import { TopPosts } from "./TopPosts";
+import { PlatformTable } from "./PlatformTable";
 import { DashboardSwitch } from "@/components/home/DashboardSwitch";
 
 const RANGES: PulseRange[] = [7, 30, 90];
 const pname = (p: string) => PLATFORM_META[p as Platform]?.name ?? p;
-const pcolor = (p: string) => `hsl(var(${PLATFORM_META[p as Platform]?.colorVar ?? "--lime"}))`;
 const fmtRange = (dates: string[]) => {
   const f = (iso: string, y = false) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y ? { year: "numeric" } : {}), timeZone: "UTC" });
   return dates.length ? `${f(dates[0])} to ${f(dates[dates.length - 1], true)}` : "";
 };
 
-type Kpi = { key: string; icon: string; label: string; value: string; trend: Trend; zero: boolean; unit: "%" | "pts"; spark: number[]; hint: string };
+type Kpi = { key: KpiKey; icon: string; label: string; value: string; d: DeltaView; spark: number[]; hint: string };
 
 /**
- * 1154: the comparison chip says only what the numbers can back. A period the platforms never synced, or one
- * Outlly wasn't counting yet, gets its reason in words (TREND_SHORT) instead of a fake -100%; a count that
- * truly fell to nothing says "None yet" rather than a percentage of nothing.
+ * 1154: the comparison chip says only what the numbers can back (TREND_SHORT words for an unfair or missing
+ * comparison). R1606: coloured by meaning (deltaView): a rise in views is good, a fall bad, a tiny move or Posts
+ * sent neutral; the arrow and the words always say the direction, so colour is never alone.
  */
-function Delta({ t, unit, zero }: { t: Trend; unit: "%" | "pts"; zero: boolean }) {
-  if (t.kind !== "change" || (zero && unit === "%")) {
-    const word = t.kind === "change" ? "None yet" : TREND_SHORT[t.kind];
-    const long = t.kind === "change" ? "Nothing in this period yet." : TREND_LONG[t.kind];
-    return <span className="pulse-delta is-flat" title={long}><span aria-hidden="true">{word}</span><span className="sr-only">{long}</span></span>;
-  }
-  const r = Math.round(t.pct * 10) / 10;
-  const up = r > 0;
-  const flat = r === 0;
-  const txt = `${up ? "+" : ""}${r.toFixed(1)}${unit === "%" ? "%" : " pts"}`;
+function Delta({ d }: { d: DeltaView }) {
+  const cls = d.dir === null || d.dir === "flat" ? "is-flat" : d.tone === "good" ? "is-up" : d.tone === "bad" ? "is-down" : "is-neutral";
   return (
-    <span className={cn("pulse-delta", flat ? "is-flat" : up ? "is-up" : "is-down")}>
-      {!flat && (
-        <svg viewBox="0 0 12 12" aria-hidden="true" className="h-3 w-3"><path d={up ? "M3 9 9 3M4.5 3H9v4.5" : "M3 3l6 6M9 4.5V9H4.5"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    <span className={cn("pulse-delta", cls)} title={d.long}>
+      {(d.dir === "up" || d.dir === "down") && (
+        <svg viewBox="0 0 12 12" aria-hidden="true" className="h-3 w-3"><path d={d.dir === "up" ? "M3 9 9 3M4.5 3H9v4.5" : "M3 3l6 6M9 4.5V9H4.5"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       )}
-      <span className="sr-only">{flat ? "No change" : up ? "Up" : "Down"} </span>
-      {flat ? "No change" : txt}
+      <span aria-hidden="true">{d.text}</span>
+      <span className="sr-only">{d.long}</span>
     </span>
   );
 }
 
-function KpiCard({ k, i }: { k: Kpi; i: number }) {
+const KpiCard = memo(function KpiCard({ k, i }: { k: Kpi; i: number }) {
   const ic = useIconPlay();
   return (
-    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col gap-3 p-4 sm:p-5" aria-label={`${k.label}: ${k.value}`}>
-      <p className="flex items-center gap-2.5 text-[14px] font-medium text-muted-foreground">
-        <span className="pulse-ico"><AnimIcon name={k.icon} size={16} iconRef={ic.ref} /></span>
-        <span className="truncate">{k.label}</span>
+    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col gap-2 p-3.5 sm:p-4" aria-label={`${k.label}: ${k.value}`} data-kpi={k.key}>
+      <p className="flex items-center gap-2 text-[13px] font-medium leading-tight text-muted-foreground">
+        <span className="pulse-ico"><AnimIcon name={k.icon} size={15} iconRef={ic.ref} /></span>
+        <span className="min-w-0">{k.label}</span>
       </p>
-      {/* 1154: two cards a row on a phone, so the line sits under the number there and beside it from sm up. */}
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-3">
+      <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-3">
         <div className="min-w-0">
-          <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display block text-[26px] font-bold tracking-tight tabular-nums min-[400px]:text-[30px] sm:text-[32px]" />
-          <div className="mt-2 whitespace-nowrap"><Delta t={k.trend} unit={k.unit} zero={k.zero} /></div>
+          <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display block text-[24px] font-bold leading-tight tracking-tight tabular-nums min-[400px]:text-[26px] sm:text-[28px]" />
+          <div className="mt-1 whitespace-nowrap"><Delta d={k.d} /></div>
         </div>
-        <div className="w-full shrink-0 sm:w-[44%] sm:max-w-[120px]">
-          <Sparkline data={k.spark} tone={k.trend.kind !== "change" || k.zero || Math.abs(k.trend.pct) < 0.05 ? "flat" : k.trend.pct > 0 ? "up" : "down"} delay={i * 0.045} />
+        <div className="w-full shrink-0 sm:w-[42%] sm:max-w-[112px]">
+          <Sparkline data={k.spark} size="h-8" tone={k.d.tone === "good" ? "up" : k.d.tone === "bad" ? "down" : "flat"} delay={i * 0.045} />
         </div>
       </div>
       <p className="sr-only">{k.hint}</p>
     </article>
   );
-}
+});
 
 const rangeUrl = (r: number) => `/api/dashboard?days=${r}`;
+/** R1606: one entry per range and profile set; the whole-scope numbers keep their old key (the range). */
+const slotOf = (r: number, ids: readonly string[]) => (ids.length ? `${r}|${accountsParam(ids)}` : String(r));
+const urlOf = (r: number, ids: readonly string[]) => (ids.length ? `${rangeUrl(r)}&accounts=${accountsParam(ids)}` : rangeUrl(r));
 
 /** R1494: the one account picked in Classic Home's profile switcher, when there is one. Home's numbers cover only it. */
 export type PulseFocus = { platform: string; username: string };
+type View = { range: PulseRange; pick: QuickPick };
 
-export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = null, focus = null }: { initial: Pulse; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; emptyArt?: ReactNode; focus?: PulseFocus | null }) {
+export function PulseHome({
+  initial,
+  firstName,
+  canSwitch,
+  nextPost,
+  emptyArt = null,
+  focus = null,
+  accounts = [],
+  initialPick = null,
+  owner = "",
+  intel = null,
+  hasIntel = false,
+  clipper = null,
+}: {
+  initial: Pulse;
+  firstName: string;
+  canSwitch: boolean;
+  nextPost: { when: string; title: string } | null;
+  emptyArt?: ReactNode;
+  focus?: PulseFocus | null;
+  /** R1606: the accounts the bar offers (already scoped to what this person may see). */
+  accounts?: CalendarAccount[];
+  /** R1606: the remembered pick the server already rendered `initial` for. */
+  initialPick?: QuickPick | null;
+  owner?: string;
+  /** R1606: server-rendered panels streamed into the grid (Intelligence pulse, Clipper summary). */
+  intel?: ReactNode;
+  /** The Intelligence column is there (owner with the perk), so the table keeps its width while the panel streams in. */
+  hasIntel?: boolean;
+  clipper?: ReactNode;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [switching, startSwitch] = useTransition();
@@ -100,94 +128,138 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
       toast(e instanceof Error ? e.message : "Couldn't switch to all accounts.", "error");
     }
   };
-  // 1114: the range and platform tab you left Home on come back with you from another tab. A kept range shows at
-  // once when its numbers are still remembered from this visit's session, else it loads like a click on it.
+  // 1114: the range and platform you left Home on come back with you from another tab. R1606: the cookie the server
+  // read comes first (initialPick); this tab's memory only fills in when there was none.
   const kept = useTabMemory<{ range: PulseRange; tab: string }>("home:pulse", (v) => {
     const o = v as { range?: unknown; tab?: unknown } | null;
     return o && typeof o.range === "number" && isPulseRange(o.range) && typeof o.tab === "string" && o.tab.length < 40 ? (o as { range: PulseRange; tab: string }) : null;
   });
-  const keptRange = kept.saved?.range ?? null;
-  const [data, setData] = useState<Record<number, Pulse>>(() => {
-    const hit = keptRange && keptRange !== initial.days ? peekCached<Pulse>(rangeUrl(keptRange)) : undefined;
-    return hit ? { [initial.days]: initial, [keptRange as number]: hit } : { [initial.days]: initial };
+  const initIds = useMemo(() => (focus ? [] : (initialPick?.accounts ?? [])), [focus, initialPick]);
+  const startView = useMemo<View>(() => {
+    if (focus) return { range: initial.days, pick: NO_PICK };
+    if (initialPick) return { range: initial.days, pick: cleanPick(initialPick, accounts) };
+    const t = kept.saved?.tab;
+    return { range: kept.saved?.range ?? initial.days, pick: t && t !== "all" && isPlatform(t) ? { platform: t, accounts: [] } : NO_PICK };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once per mount
+  }, []);
+  const [data, setData] = useState<Record<string, Pulse>>(() => {
+    const out: Record<string, Pulse> = { [slotOf(initial.days, initIds)]: initial };
+    const s = slotOf(startView.range, startView.pick.accounts);
+    const hit = out[s] ? undefined : peekCached<Pulse>(urlOf(startView.range, startView.pick.accounts));
+    if (hit) out[s] = hit;
+    return out;
   });
-  const [range, setRange] = useState<PulseRange>(() => (keptRange && data[keptRange] ? keptRange : initial.days));
+  // `want` is what the controls show at once; `shown` is what the numbers are for (it follows once they are loaded).
+  const [want, setWant] = useState<View>(startView);
+  const [shown, setShown] = useState<View>(() => (data[slotOf(startView.range, startView.pick.accounts)] ? startView : { range: initial.days, pick: initialPick && !focus ? cleanPick(initialPick, accounts) : NO_PICK }));
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [tab, setTab] = useState(kept.saved?.tab ?? "all");
   // A newer server render (the page bringing a preloaded copy up to date) replaces its range's numbers.
   const [from, setFrom] = useState(initial);
   if (from !== initial) {
     setFrom(initial);
-    setData((x) => ({ ...x, [initial.days]: initial }));
+    setData((x) => ({ ...x, [slotOf(initial.days, initIds)]: initial }));
   }
+  const range = shown.range;
+  const shownKey = slotOf(shown.range, shown.pick.accounts);
+  const p = data[shownKey] ?? initial;
   const { save } = kept;
+  const tab = shown.pick.platform ?? "all";
   useEffect(() => save({ range, tab }), [range, tab, save]);
+  // R1606: remembered for this workspace on this browser, so the next visit paints the same view first.
+  useEffect(() => {
+    if (focus || !owner) return;
+    try {
+      document.cookie = `${HOME_PICK_COOKIE}=${encodeURIComponent(serializePick(owner, { range: shown.range, platform: shown.pick.platform, accounts: shown.pick.accounts }))}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      /* cookies blocked: the tab memory still keeps it */
+    }
+  }, [shown, owner, focus]);
   // R1555: played once in this tab for this account: coming back shows it settled (lib/client/home-motion.ts).
   // Decided once per mount; it only changes what the effects do, never the markup, so hydration matches.
   const who = useUserKey();
   const [calm] = useState(() => typeof window !== "undefined" && playedRecently(who));
   useEffect(() => notePlayed(who), [who]);
-  const { root, replay } = useEnter<HTMLDivElement>(calm);
-  const replayIc = useIconPlay();
+  const { root } = useEnter<HTMLDivElement>(calm);
   const newIc = useIconPlay();
-  const p = data[range] ?? data[initial.days];
 
-  const pickRange = async (r: PulseRange) => {
-    setRange(r);
-    if (data[r]) return;
-    setLoading(true);
+  // Only what changed is fetched: a platform pick reads the numbers already here, a profile pick or a new range
+  // loads that one slot (shared with every other caller through cachedApi).
+  // R1606 review: only the newest pick may land. A slow profile fetch that resolves after a later pick (one already
+  // loaded, so shown at once) keeps its numbers in `data` but never brings its view back over the newer one.
+  const seq = useRef(0);
+  const go = useCallback(async (next: View) => {
+    const my = ++seq.current;
+    setWant(next);
     setFailed(false);
+    const s = slotOf(next.range, next.pick.accounts);
+    if (data[s]) {
+      setLoading(false);
+      return setShown(next);
+    }
+    setLoading(true);
     try {
       // 1114: remembered for a minute, so coming back to Home on this range paints it in its first frame.
-      const d = await cachedApi<Pulse>(rangeUrl(r));
-      setData((x) => ({ ...x, [r]: d }));
+      const d = await cachedApi<Pulse>(urlOf(next.range, next.pick.accounts));
+      setData((x) => ({ ...x, [s]: d }));
+      if (my !== seq.current) return;
+      setShown(next);
     } catch {
+      if (my !== seq.current) return;
       setFailed(true);
-      setRange(range);
+      setWant(shown);
     } finally {
-      setLoading(false);
+      if (my === seq.current) setLoading(false);
     }
-  };
-  // A kept range that wasn't remembered any more loads the way picking it does.
+  }, [data, shown]);
+  // A kept view that wasn't remembered any more loads the way picking it does.
   useEffect(() => {
-    if (keptRange && keptRange !== range) void pickRange(keptRange);
+    if (!samePick(want.pick, shown.pick) || want.range !== shown.range) void go(want);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const pickRange = (r: PulseRange) => void go({ range: r, pick: want.pick });
+  const onPick = useCallback((pk: QuickPick) => void go({ range: want.range, pick: pk }), [go, want.range]);
+  const selectPlatform = useCallback((pl: string) => {
+    if (!isPlatform(pl)) return;
+    void go({ range: want.range, pick: shown.pick.platform === pl && !shown.pick.accounts.length ? NO_PICK : { platform: pl, accounts: [] } });
+  }, [go, want.range, shown.pick]);
 
-  // R1494: one picked account is one platform, so its own tab would repeat the first one.
-  const tabs = focus ? ["all"] : ["all", ...p.platforms];
   const allLabel = focus ? fmtHandle(focus.username) : "All platforms";
-  const key = tabs.includes(tab) ? tab : "all";
+  const pickKey = shown.pick.platform ?? "all";
+  const key = p.cur[pickKey] ? pickKey : "all";
   const c = p.cur[key];
   const v = p.prev[key];
+  const kn = p.known?.[key];
+  const curMask = useMemo(() => knownMask(p.dates, kn), [p.dates, kn]);
+  const prevMask = useMemo(() => knownMask(prevDates(p.dates, p.days), kn), [p.dates, p.days, kn]);
+  // R1606: a scope never read (no account sync and no row yet) says so instead of drawing zeros.
+  const unread = !!p.known && !curMask.some(Boolean) && !prevMask.some(Boolean);
   const kpis: Kpi[] = useMemo(() => {
     const views = total(c.views), pViews = total(v.views);
     const inter = total(c.interactions), pInter = total(v.interactions);
     const posts = total(c.posts), pPosts = total(v.posts);
     const er = rate(inter, views), pEr = rate(pInter, pViews);
-    const engSpark = c.views.map((x, i) => rate(c.interactions[i], x));
+    const sp = (s: number[]) => fromFirstKnown(s, curMask);
+    const engSpark = sp(c.views.map((x, i) => rate(c.interactions[i], x)));
     // 1154: platform numbers compare only when both periods were tracked (cov); posts are Outlly's own count.
     const cov = p.cov?.[key] ?? null;
     const per = p.periods ?? { curStart: Date.parse(`${p.dates[0]}T00:00:00Z`), prevStart: Date.parse(`${p.dates[0]}T00:00:00Z`) - p.days * 864e5 };
-    const vt = trend(views, pViews, per, cov);
+    const vt: Trend = trend(views, pViews, per, cov);
     // Only state the earlier number when it is a fair one to compare with.
     const vHint = vt.kind === "change" || vt.kind === "new" ? `${pViews.toLocaleString("en-US")} the period before.` : TREND_LONG[vt.kind];
+    const dash = "\u2013";
     return [
-      { key: "views", icon: "views", label: "Views", value: compact(views), trend: vt, zero: views === 0, unit: "%", spark: c.views, hint: vHint },
-      { key: "inter", icon: "interactions", label: "Interactions", value: compact(inter), trend: trend(inter, pInter, per, cov), zero: inter === 0, unit: "%", spark: c.interactions, hint: "Likes, comments and shares." },
-      { key: "eng", icon: "engagement", label: "Engagement", value: views ? `${er.toFixed(1)}%` : "0%", trend: pointsTrend(er, pEr, views, pViews, per, cov), zero: views === 0, unit: "pts", spark: engSpark, hint: "Interactions per hundred views." },
-      { key: "posts", icon: "posts", label: "Posts sent", value: String(posts), trend: trend(posts, pPosts, per), zero: posts === 0, unit: "%", spark: c.posts, hint: `${pPosts} the period before.` },
+      { key: "views", icon: "views", label: "Views", value: unread ? dash : compact(views), d: deltaView("views", vt, views, pViews), spark: sp(c.views), hint: vHint },
+      { key: "inter", icon: "interactions", label: "Interactions", value: unread ? dash : compact(inter), d: deltaView("inter", trend(inter, pInter, per, cov), inter, pInter), spark: sp(c.interactions), hint: "Likes, comments and shares." },
+      { key: "eng", icon: "engagement", label: "Engagement", value: unread || !views ? dash : `${er.toFixed(1)}%`, d: deltaView("eng", pointsTrend(er, pEr, views, pViews, per, cov), er, pEr), spark: engSpark, hint: "Interactions per hundred views." },
+      { key: "posts", icon: "posts", label: "Posts sent", value: String(posts), d: deltaView("posts", trend(posts, pPosts, per), posts, pPosts), spark: sp(c.posts), hint: `${pPosts} the period before.` },
     ];
-  }, [c, v, p, key]);
+  }, [c, v, p, key, unread, curMask]);
 
-  const tabsS = useSlider<HTMLDivElement>(`${key}|${tabs.join()}`);
-  useEdgeFade(key, tabsS.box);
-  const rangeS = useSlider<HTMLDivElement>(range);
+  const rangeS = useSlider<HTMLDivElement>(want.range);
   const top = p.top[key] ?? [];
-  const topMax = Math.max(1, ...top.map((t) => t.views));
-  const split = p.platforms.map((pl) => ({ pl, views: total(p.cur[pl].views), posts: total(p.cur[pl].posts), inter: total(p.cur[pl].interactions) }));
-  const splitAll = Math.max(1, split.reduce((a, s) => a + s.views, 0));
+  const rows = useMemo(() => platformRows(p), [p]);
+  const health = key === "all" ? null : p.health?.[key];
 
   // Bars grow from zero each time their list changes (or the dashboard replays).
   const bars = useRef<HTMLDivElement>(null);
@@ -209,34 +281,27 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
     r?.addEventListener("pulse:enter", grow);
     return () => r?.removeEventListener("pulse:enter", grow);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calm only decides the first run
-  }, [key, range, root]);
+  }, [key, shownKey, root]);
 
-  const onTabKey = (e: React.KeyboardEvent) => {
-    const i = tabs.indexOf(key);
-    const to = e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i - 1 + tabs.length) % tabs.length : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    setTab(tabs[to]);
-    (e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[to])?.focus();
-  };
   const onRangeKey = (e: React.KeyboardEvent) => {
-    const i = RANGES.indexOf(range);
+    const i = RANGES.indexOf(want.range);
     const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % 3 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + 2) % 3 : -1;
     if (to < 0) return;
     e.preventDefault();
-    void pickRange(RANGES[to]);
+    pickRange(RANGES[to]);
     (e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[to])?.focus();
   };
   const scopeLabel = key === "all" ? allLabel : pname(key);
+  const showTable = rows.length > 0 && !focus;
 
   return (
     <CalmEnter.Provider value={calm}>
-    <div ref={root} data-enter-root className="page-frame pb-16 pt-6 lg:pt-8">
-      <header data-enter className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
-        <div className="min-w-0">
+    <div ref={root} data-enter-root data-pulse-home="" className="page-frame pb-16 pt-6 lg:pt-8">
+      <header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-1">
           <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
-          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground sm:mt-1">
-            <span className="pulse-status"><span className="pulse-status-dot" aria-hidden="true" />{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span>
+          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground">
+            <span className="pulse-status min-w-0"><span className="pulse-status-dot" aria-hidden="true" /><span className="truncate">{nextPost ? `Next post ${nextPost.when}` : "Nothing booked yet"}</span></span>
             {focus && (
               <span className="inline-flex flex-wrap items-center gap-x-2">
                 <span>
@@ -250,51 +315,41 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 max-sm:w-full">
           {canSwitch && <DashboardSwitch current="pulse" className="min-w-0 flex-1 sm:flex-none" />}
-          {/* The replay is a flourish; on a phone the row keeps its room for the two things you came to do. */}
-          <button type="button" onClick={replay} {...replayIc.handlers} className="gbtn-icon ripple-host pulse-icon-btn max-sm:!hidden" aria-label="Replay the dashboard animation" title="Replay">
-            <AnimIcon name="replay" size={18} iconRef={replayIc.ref} />
-          </button>
-          <Link data-press="" href="/create" {...newIc.handlers} className="lime-glow pwa:hidden inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] [@media(hover:hover)]:hover:-translate-y-px">
+          <Link data-press="" href="/create" {...newIc.handlers} className="pwa:hidden inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             <AnimIcon name="plus" size={18} iconRef={newIc.ref} /> New post
           </Link>
         </div>
       </header>
 
-      <div data-enter className="mt-4 flex flex-col-reverse gap-2 border-b border-border/70 sm:mt-6 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
-        <div ref={tabsS.box} role="tablist" aria-label="Platform" onKeyDown={onTabKey} className="edge-fade relative -mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {tabs.map((t) => (
-            <button key={t} type="button" role="tab" id={`pt-${t}`} aria-selected={t === key} aria-controls="pulse-panel" tabIndex={t === key ? 0 : -1} onClick={() => setTab(t)} className={cn("relative flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl px-3.5 text-[14px] font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", t === key ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
-              {(t !== "all" || focus) && <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: pcolor(t === "all" && focus ? focus.platform : t) }} />}
-              {t === "all" ? allLabel : pname(t)}
-            </button>
-          ))}
-          <span ref={tabsS.bar} aria-hidden="true" className="pulse-underline" />
+      <div data-enter className="mt-4 grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
+        <div className="min-w-0">
+          {!focus && <QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" />}
         </div>
-        <div className="flex items-center justify-between gap-3 sm:justify-start sm:pb-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end">
           <div ref={rangeS.box} role="radiogroup" aria-label="Date range" onKeyDown={onRangeKey} className="pulse-seg gseg relative">
             <span ref={rangeS.bar} aria-hidden="true" className="pulse-seg-pill gseg-pane" />
             {RANGES.map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={r === range} tabIndex={r === range ? 0 : -1} onClick={() => void pickRange(r)} className={cn("relative z-[1] h-11 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+              <button key={r} type="button" role="radio" aria-checked={r === want.range} tabIndex={r === want.range ? 0 : -1} onClick={() => pickRange(r)} className={cn("relative z-[1] h-11 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === want.range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
                 {r}D
               </button>
             ))}
           </div>
-          <p className="truncate text-right text-[13px] tabular-nums text-muted-foreground sm:text-left" aria-live="polite">{loading ? "Loading..." : fmtRange(p.dates)}</p>
+          <p className="ml-auto whitespace-nowrap text-right text-[13px] tabular-nums text-muted-foreground" aria-live="polite">{loading ? "Loading..." : fmtRange(p.dates)}</p>
         </div>
       </div>
-      {failed && <p role="alert" className="mt-3 text-[14px] text-destructive">Couldn&apos;t load that range. Showing the last one; try again in a moment.</p>}
+      {failed && <p role="alert" className="mt-3 text-[14px] text-destructive">Couldn&apos;t load that view. Showing the last one; try again in a moment.</p>}
 
-      <div id="pulse-panel" role="tabpanel" aria-labelledby={`pt-${key}`} className={cn("transition-opacity duration-300", loading && "opacity-60")}>
-        <section aria-label="Key numbers" className="mt-4 grid grid-cols-2 gap-3 sm:mt-5 lg:grid-cols-4 lg:gap-4">
+      <div id="pulse-panel" aria-label={`Numbers for ${scopeLabel}`} aria-busy={loading || undefined} className={cn("transition-opacity duration-300 motion-reduce:transition-none", loading && "opacity-60")}>
+        <section aria-label="Key numbers" className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           {kpis.map((k, i) => <KpiCard key={k.key} k={k} i={i} />)}
         </section>
 
-        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-          <section data-enter aria-labelledby="vot-h" className="pulse-card min-w-0 p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+        <div className="pulse-row mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4">
+          <section data-enter aria-labelledby="vot-h" className="pulse-card flex min-w-0 flex-col p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+              <div className="min-w-0">
                 <h2 id="vot-h" className="text-[16px] font-semibold tracking-tight">Views over time</h2>
                 <p className="mt-0.5 text-[13px] text-muted-foreground">{scopeLabel}, compared with the {range} days before</p>
               </div>
@@ -303,9 +358,9 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
                 <span className="flex items-center gap-1.5"><span className="pulse-key pulse-key-prev" />Before</span>
               </p>
             </div>
-            <div className="relative mt-4">
-              <ViewsChart cur={c.views} prev={v.views} dates={p.dates} days={range} label={`Views over time, ${scopeLabel}`} />
-              {!p.hasData && (
+            <div className="relative mt-3">
+              <ViewsChart cur={c.views} prev={v.views} dates={p.dates} days={range} label={`Views over time, ${scopeLabel}`} known={curMask} prevKnown={prevMask} />
+              {!p.hasData ? (
                 <div className="absolute inset-0 grid place-items-center">
                   <div className={`pulse-empty max-w-sm ${emptyArt ? "flex items-center gap-4 text-left" : "max-w-xs text-center"}`}>
                     {emptyArt}
@@ -316,68 +371,51 @@ export function PulseHome({ initial, firstName, canSwitch, nextPost, emptyArt = 
                     </div>
                   </div>
                 </div>
-              )}
+              ) : unread ? (
+                <div className="absolute inset-0 grid place-items-center" data-chart-state="unavailable">
+                  <div className="pulse-empty max-w-xs text-center">
+                    <p className="text-[15px] font-semibold">No numbers for {scopeLabel} yet</p>
+                    {health && health.expired > 0 ? (
+                      <>
+                        <p className="mt-1 text-[13px] text-muted-foreground">The connection needs renewing before its numbers can sync.</p>
+                        <Link href="/accounts" className="mt-3 inline-flex h-11 items-center rounded-2xl bg-secondary px-4 text-[14px] font-semibold hairline hover:bg-secondary/70">Reconnect</Link>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-[13px] text-muted-foreground">They show up after the first sync, a few hours after a post goes live.</p>
+                    )}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </section>
 
-          <section data-enter aria-labelledby="tp-h" className="pulse-card min-w-0 p-4 sm:p-5">
-            <h2 id="tp-h" className="text-[16px] font-semibold tracking-tight">Top posts</h2>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">By views in this period</p>
+          <section data-enter aria-labelledby="tp-h" className="pulse-card flex min-w-0 flex-col p-4 sm:p-5">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="tp-h" className="text-[16px] font-semibold tracking-tight">Top posts</h2>
+              <p className="text-[13px] text-muted-foreground">By views</p>
+            </div>
             <div ref={bars}>
-              {top.length === 0 ? (
-                <p className="mt-6 rounded-2xl bg-secondary/40 p-4 text-[14px] text-muted-foreground">No views yet {key === "all" ? "in this range" : `on ${pname(key)} in this range`}.</p>
-              ) : (
-                <ol className="mt-3 flex flex-col gap-1">
-                  {top.map((t) => (
-                    <li key={`${t.postId}-${t.platform}`}>
-                      <Link href={`/content?post=${t.postId}`} className="flex min-h-[56px] items-center gap-3 rounded-2xl p-2 transition-colors duration-200 hover:bg-foreground/[0.04]">
-                        <span className="relative shrink-0">
-                          <Thumb src={t.thumbnailUrl} alt="" className="h-11 w-11 rounded-xl" playOnHover={false} />
-                          <span className="absolute -bottom-1 -right-1"><PlatformOrb platform={t.platform as Platform} size={18} ring /></span>
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-semibold">{t.title}</span>
-                          <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]">
-                            <span data-bar className="pulse-bar block h-full origin-left rounded-full" style={{ width: `${Math.max(4, (t.views / topMax) * 100)}%` }} />
-                          </span>
-                        </span>
-                        <span className="shrink-0 text-right">
-                          <span className="block text-[14px] font-bold tabular-nums">{compact(t.views)}</span>
-                          <span className="block text-xs text-muted-foreground">views</span>
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ol>
-              )}
+              <TopPosts top={top} empty={`No views yet ${key === "all" ? "in this range" : `on ${pname(key)} in this range`}.`} />
             </div>
           </section>
         </div>
 
-        {split.length > 0 && !focus && (
-          <section aria-label="By platform" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4">
-            {split.map((s) => {
-              const share = Math.round((s.views / splitAll) * 100);
-              return (
-                <button key={s.pl} type="button" data-enter onClick={() => setTab(s.pl)} aria-pressed={key === s.pl} className={cn("pulse-card group flex flex-col gap-3 p-4 text-left outline-none transition-shadow duration-200 focus-visible:ring-2 focus-visible:ring-ring sm:p-5", key === s.pl && "ring-1 ring-foreground/25")}>
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2.5 text-[15px] font-semibold"><PlatformOrb platform={s.pl as Platform} size={28} square />{pname(s.pl)}</span>
-                    <span className="text-[20px] font-bold tabular-nums">{share}%</span>
-                  </span>
-                  <span className="block h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]">
-                    <span className="block h-full rounded-full transition-[width] duration-700 ease-out motion-reduce:transition-none" style={{ width: `${share}%`, background: pcolor(s.pl) }} />
-                  </span>
-                  <span className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted-foreground">
-                    <span>Views<b className="block text-[14px] font-semibold text-foreground tabular-nums">{compact(s.views)}</b></span>
-                    <span>Posts<b className="block text-[14px] font-semibold text-foreground tabular-nums">{s.posts}</b></span>
-                    <span>Engagement<b className="block text-[14px] font-semibold text-foreground tabular-nums">{rate(s.inter, s.views).toFixed(1)}%</b></span>
-                  </span>
-                </button>
-              );
-            })}
-          </section>
+        {(showTable || hasIntel) && (
+          <div className="pulse-row mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4">
+            {showTable && (
+              <section data-enter aria-labelledby="pp-h" className={cn("pulse-card min-w-0 p-4 sm:p-5", !hasIntel && "lg:col-span-2")}>
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 id="pp-h" className="text-[16px] font-semibold tracking-tight">Platform performance</h2>
+                  <p className="text-[13px] text-muted-foreground">This period</p>
+                </div>
+                <PlatformTable rows={rows} selected={key} onSelect={selectPlatform} />
+              </section>
+            )}
+            {hasIntel && <div className={cn("min-w-0", !showTable && "lg:col-span-2")}>{intel}</div>}
+          </div>
         )}
       </div>
+      {clipper && <div className="mt-3 lg:mt-4">{clipper}</div>}
     </div>
     </CalmEnter.Provider>
   );

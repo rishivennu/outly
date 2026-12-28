@@ -49,7 +49,9 @@ describe("R1555 Home cards cache", () => {
 
   test("Home reads its optional cards through the cache; writes and new connections clear it", () => {
     const page = readFileSync("app/(studio)/home/page.tsx", "utf8");
-    for (const c of ["welcomeCard", "foundingCard", "onboardingCard", "intelCard"]) expect(page.split(`soft(${c}(user)`).length - 1).toBe(2);
+    for (const c of ["welcomeCard", "foundingCard", "onboardingCard"]) expect(page.split(`soft(${c}(user)`).length - 1).toBe(2);
+    // R1606: the Analytics view reads its panel through its own cached card (no Clipper part); classic keeps intelCard.
+    for (const c of ["intelCard", "intelPanelCard"]) expect(page.split(`soft(${c}(user)`).length - 1).toBe(1);
     // Nothing on Home calls the slow readers directly any more.
     expect(page).not.toContain("soft(welcomeOffer(user)");
     expect(page).not.toContain("soft(onboardingFor(user)");
@@ -99,7 +101,7 @@ describe("R1555 calm return", () => {
     const home = readFileSync("components/dashboard/PulseHome.tsx", "utf8");
     expect(home).toContain('const [calm] = useState(() => typeof window !== "undefined" && playedRecently(who));');
     expect(home).toContain("<CalmEnter.Provider value={calm}>");
-    expect(home).toContain("const { root, replay } = useEnter<HTMLDivElement>(calm);");
+    expect(home).toContain("const { root } = useEnter<HTMLDivElement>(calm);"); // R1606: the Replay button is gone from the Home header
     expect(home).toContain("if (!skip) grow();");
     const motion = readFileSync("components/dashboard/motion.ts", "utf8");
     expect(motion).toContain('if (calm) root.current?.setAttribute("data-enter-js", "");');

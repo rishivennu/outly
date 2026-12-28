@@ -144,9 +144,10 @@ describe("phone screens (source)", () => {
   });
   test("Home: badges in words, two cards a row, the tab row fades and follows", () => {
     expect(pulse).not.toMatch(/\bdelta\(/);
-    expect(pulse).toContain("TREND_SHORT[t.kind]");
+    // R1606: the chip words live in deltaView; the range and account picker is the shared QuickBar.
+    expect(pulse).toContain("deltaView(");
+    expect(src("lib/dashboard/home-core.ts")).toContain("TREND_SHORT[t.kind]");
     expect(pulse).toContain("grid grid-cols-2 gap-3");
-    expect(pulse).toContain("useEdgeFade(key, tabsS.box)");
     expect(css).toContain('.edge-fade[data-fade="end"]');
   });
   test("Classic / Analytics shows the pick at once and swaps without a page load", () => {

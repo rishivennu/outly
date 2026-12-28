@@ -3,7 +3,7 @@ import { db } from "../db";
 import { cachedStale } from "../cache";
 import { fromApp, previewUrl } from "../media/preview";
 import { PLATFORMS } from "../domain";
-import { bucket, type Pulse, type PulseRange, type TopPost } from "./pulse-core";
+import { bucket, knownDays, unionKnown, type KnownDays, type PlatformHealth, type Pulse, type PulseRange, type TopPost } from "./pulse-core";
 import type { Coverage } from "../analytics/trend";
 
 /**
@@ -33,7 +33,7 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
       where: { publishedAt: { gte: since }, platformStatus: "published", practice: false, post: { userId }, ...acct },
       select: { publishedAt: true, platform: true },
     }),
-    db.socialAccount.findMany({ where: { userId, status: { not: "disconnected" }, ...(accountIds ? { id: { in: accountIds } } : {}) }, select: { platform: true, syncState: { select: { lastSyncAt: true } } } }),
+    db.socialAccount.findMany({ where: { userId, status: { not: "disconnected" }, ...(accountIds ? { id: { in: accountIds } } : {}) }, select: { platform: true, status: true, createdAt: true, tokenExpiresAt: true, refreshToken: true, syncState: { select: { lastSyncAt: true, lastError: true } } } }),
   ]);
   const seen = new Set<string>([...accounts.map((a) => a.platform), ...metrics.map((m) => m.target.platform)]);
   const platforms = PLATFORMS.filter((p) => seen.has(p));
@@ -70,6 +70,26 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
     };
   });
 
+  // R1606: the days with real numbers per scope, and how each platform's connections stand.
+  const newest = (pl?: string) => {
+    const ts = metrics.filter((m) => !pl || m.target.platform === pl).map((m) => m.capturedAt.getTime());
+    return ts.length ? Math.max(...ts) : null;
+  };
+  const known: Record<string, KnownDays> = {};
+  platforms.forEach((pl, i) => {
+    const mine = accounts.filter((a) => a.platform === pl);
+    known[pl] = knownDays([firsts[i + 1], ...mine.map((a) => a.createdAt.getTime())], [newest(pl), ...mine.map((a) => a.syncState?.lastSyncAt?.getTime() ?? null)]);
+  });
+  known.all = platforms.length ? unionKnown(platforms.map((pl) => known[pl])) : knownDays([firsts[0]], [newest()]);
+  const health: Record<string, PlatformHealth> = {};
+  for (const pl of platforms) {
+    const mine = accounts.filter((a) => a.platform === pl);
+    const expired = mine.filter((a) => a.status === "needs_reconnect" || a.syncState?.lastError === "AUTH_EXPIRED" || (!a.refreshToken && a.tokenExpiresAt !== null && a.tokenExpiresAt.getTime() <= now)).length;
+    const err = mine.map((a) => a.syncState?.lastError).find((e) => e && e !== "AUTH_EXPIRED" && e !== "PARTIAL" && e !== "RATE_LIMITED") ?? null;
+    const syncs = mine.map((a) => a.syncState?.lastSyncAt?.getTime() ?? 0).filter(Boolean);
+    health[pl] = { accounts: mine.length, expired, error: err, lastSync: syncs.length ? Math.max(...syncs) : null };
+  }
+
   // Top five overall and per platform; one query and one signing batch for every post that made a list.
   const lists: Record<string, typeof b.ranked> = { all: b.ranked.slice(0, 5) };
   for (const p of platforms) lists[p] = b.ranked.filter((r) => r.platform === p).slice(0, 5);
@@ -90,5 +110,5 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
   for (const [k, rs] of Object.entries(lists))
     top[k] = rs.filter((r) => byId.has(r.postId)).map((r) => ({ postId: r.postId, platform: r.platform, views: r.views, title: byId.get(r.postId)!.title ?? byId.get(r.postId)!.hook ?? "Untitled", thumbnailUrl: thumbs.get(r.postId) ?? null }));
 
-  return { days, dates: b.dates, platforms, cur: b.cur, prev: b.prev, top, hasData: metrics.length > 0 || sent.length > 0, cov, periods: { curStart, prevStart } };
+  return { days, dates: b.dates, platforms, cur: b.cur, prev: b.prev, top, hasData: metrics.length > 0 || sent.length > 0, cov, periods: { curStart, prevStart }, known, health };
 }

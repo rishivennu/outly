@@ -131,7 +131,7 @@ describe("A9 home numbers stream behind a same-shape skeleton", () => {
   test("the pulse read is started, not awaited, before the shell", () => {
     const line = h.split("\n").find((x) => x.includes("getPulse(user.id")) ?? "";
     expect(line).not.toMatch(/await\s/);
-    expect(line).toContain("const data = soft(getPulse(");
+    expect(line).toContain("const data = soft(start.then((s) => getPulse(");
   });
   test("skeleton repeats PulseHome's boxes", () => {
     const k = src("components/dashboard/PulseSkeleton.tsx");

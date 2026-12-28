@@ -66,7 +66,7 @@ export async function intelligencePulse(ownerId: string, opts: { now?: number; s
   if (!platforms.length && !clipper) return null;
   return {
     platforms,
-    recommendation: r ? { id: r.id, title: r.title, why: r.why, reason: personalShort(r.evidence), platform: r.platform, confidence: r.confidence } : null,
+    recommendation: r ? { id: r.id, title: r.title, why: r.why, reason: personalShort(r.evidence), platform: r.platform, confidence: r.confidence, evidence: r.evidence } : null,
     clipper,
     computedAt: new Date(now).toISOString(),
   };
