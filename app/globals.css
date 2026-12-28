@@ -3531,6 +3531,14 @@ html[data-contrast="more"] .fw-ring:has(:is(input, textarea):focus) { box-shadow
 .pulse-status-dot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; opacity: 0; }
 @media (prefers-reduced-motion: no-preference) { .pulse-status-dot::after { animation: pulse-ping 2.4s ease-out infinite; } }
 @keyframes pulse-ping { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
+/* R1616: the next-post line steps through the day's posts: the one leaving lifts and fades, the next rises in on the
+   site's ease-out. Transform, opacity and a 2px blur only; nothing around it moves. Reduce Motion never rotates
+   (components/dashboard/NextPostLine.tsx), and this is the fallback if a step is ever drawn. */
+.nextline-in { animation: nextline-in .42s var(--m-ease-out) both; }
+.nextline-out { animation: nextline-out .26s var(--m-ease-out) both; pointer-events: none; }
+@keyframes nextline-in { from { opacity: 0; transform: translateY(.45em); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes nextline-out { from { opacity: 1; transform: none; filter: none; } to { opacity: 0; transform: translateY(-.45em); filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .nextline-in, .nextline-out { animation: none; } .nextline-out { opacity: 0; } }
 
 /* sliding indicators: JS sets --x / --w (left offset + width) */
 .pulse-underline { position: absolute; left: 0; bottom: 0; height: 2px; width: var(--w, 0px); transform: translateX(var(--x, 0px)); border-radius: 2px; background: hsl(var(--lime-ink)); }

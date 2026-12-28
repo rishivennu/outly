@@ -14,6 +14,7 @@ import { deltaView, fromFirstKnown, platformRows, type DeltaView, type KpiKey } 
 import { HOME_PICK_COOKIE, accountsParam, serializePick } from "@/lib/dashboard/home-pick-core";
 import { cleanPick, samePick, NO_PICK, type QuickPick } from "@/lib/calendar/quick-bar-core";
 import type { CalendarAccount } from "@/lib/calendar/load";
+import type { NextPostLine as NextPost } from "@/lib/home/next-post";
 import { pointsTrend, trend, TREND_LONG, type Trend } from "@/lib/analytics/trend";
 import { AnimIcon, useIconPlay } from "@/components/icons/animated";
 import { QuickBar } from "@/components/calendar/QuickBar";
@@ -103,7 +104,7 @@ export function PulseHome({
   initial: Pulse;
   firstName: string;
   canSwitch: boolean;
-  nextPost: { when: string; title: string } | null;
+  nextPost: NextPost | null;
   emptyArt?: ReactNode;
   focus?: PulseFocus | null;
   /** R1606: the accounts the bar offers (already scoped to what this person may see). */

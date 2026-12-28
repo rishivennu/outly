@@ -16,8 +16,10 @@ describe("R1615 next post line", () => {
     expect(nextPostWhen(new Date("2026-12-28T19:00:00Z"), tz, now)).toBe("tomorrow at 12:30 AM");
   });
   test("a sentence, the title, and a tap that goes somewhere useful", () => {
-    expect(nextPostCopy({ when: "tomorrow at 8:00 AM", title: "Reel 2" })).toEqual({ lead: "Your next post goes live tomorrow at 8:00 AM", detail: "Reel 2", href: "/calendar", label: "Your next post goes live tomorrow at 8:00 AM: Reel 2. Open the calendar" });
-    expect(nextPostCopy({ when: "today at 9:00 PM", title: "  " }).detail).toBe("Untitled post");
+    // R1616: the line also carries the day's posts; one post still reads as the R1615 sentence.
+    const one = { when: "tomorrow at 8:00 AM", title: "Reel 2", day: "tomorrow", dayKey: "2026-12-29", total: 1, items: [{ platform: "", handle: "", time: "8:00 AM", title: "Reel 2" }] };
+    expect(nextPostCopy(one)).toMatchObject({ lead: "Your next post goes live tomorrow at 8:00 AM", detail: "Reel 2", href: "/calendar?day=2026-12-29", label: "Your next post goes live tomorrow at 8:00 AM: Reel 2. Open the calendar" });
+    expect(nextPostCopy({ ...one, title: "  ", items: [] }).detail).toBe("Untitled post");
     expect(nextPostCopy(null)).toMatchObject({ lead: "No posts scheduled", detail: "Schedule one", href: "/create" });
   });
   test("Home and its skeleton draw the same line; the old bare wording is gone", () => {
@@ -25,7 +27,7 @@ describe("R1615 next post line", () => {
       expect(read(f)).toContain("<NextPostLine next={nextPost} />");
       expect(read(f)).not.toContain("`Next post ${nextPost.when}`");
     }
-    expect(read("app/(studio)/home/page.tsx")).toContain("when: nextPostWhen(next.scheduledAt, user.timezone) }");
+    expect(read("app/(studio)/home/page.tsx")).toContain("const nextPost = nextPostLine(next, user.timezone, scope.accountIds);");
   });
 });
 
@@ -49,8 +51,8 @@ describe("R1615 agent on a phone", () => {
   test("Home line on a phone: the title drops to its own line under the sentence instead of a lone dot", () => {
     const line = read("components/dashboard/NextPostLine.tsx");
     expect(line).toContain("max-sm:flex-wrap");
-    expect(line).toContain('className="min-w-0 truncate max-sm:basis-full max-sm:pl-4"');
-    expect(line).toContain('<span className="max-sm:hidden">{"\\u00b7 "}</span>');
+    expect(line).toContain('max-sm:basis-full max-sm:pl-4" data-next-roll');
+    expect(line).toContain('<span aria-hidden="true" className="shrink-0 max-sm:hidden">{"\\u00b7"}</span>');
   });
   test("the whole bar fits one phone row: tighter logo stacks, no mode chevron, All set as its shield", () => {
     const review = read("components/agent/ReviewAccounts.tsx");

@@ -73,7 +73,7 @@ import type { ClipperPulse, IntelligencePulse } from "@/lib/intelligence/pulse-c
 import { clipperSummary } from "@/lib/dashboard/home-core";
 import { EMPTY_INTEL, IntelPanel } from "@/components/dashboard/IntelPanel";
 import { ClipperSummary } from "@/components/dashboard/ClipperSummary";
-import { nextPostWhen } from "@/lib/home/next-post";
+import { nextPostLine, type NextPostLine } from "@/lib/home/next-post";
 
 const NEW_FOR_DAYS = 14;
 /**
@@ -148,7 +148,7 @@ type Setup = { hidden: boolean; deviceOpen: boolean | null };
  * R1606: the Intelligence pulse and the Clipper queue each stream into their own Suspense slot inside the grid (own
  * CARD_MS clock, started with the numbers), so the numbers and chart never wait on them.
  */
-async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: { when: string; title: string } | null; focus: { platform: string; username: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode>; accounts: Promise<CalendarAccount[]>; pick: Promise<HomePick | null>; owner: string; hasIntel: Promise<boolean>; intel: Promise<IntelligencePulse | null>; clipper: Promise<ClipperPulse | null> }) {
+async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; firstName: string; canSwitch: boolean; nextPost: NextPostLine | null; focus: { platform: string; username: string } | null; nonce?: string; fallback: () => Promise<React.ReactNode>; accounts: Promise<CalendarAccount[]>; pick: Promise<HomePick | null>; owner: string; hasIntel: Promise<boolean>; intel: Promise<IntelligencePulse | null>; clipper: Promise<ClipperPulse | null> }) {
   const [{ d, ms }, accounts, pick, hasIntel] = await Promise.all([p.data, p.accounts, p.pick.catch(() => null), p.hasIntel]);
   if (!d) {
     try {
@@ -213,7 +213,8 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
   const clipper = user.actor ? Promise.resolve(null) : soft(clipperCard(user), CARD_MS, null, "home clipper");
   const [, next, welcome, founding, onboarding, published, accountList] = await Promise.all([
     loadKeys(),
-    db.post.findFirst({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, select: { title: true, scheduledAt: true }, orderBy: { scheduledAt: "asc" } }),
+    // R1616: the soonest 24, enough to hold the next post's whole day (the line counts that day, per account).
+    db.post.findMany({ where: { userId: user.id, status: "scheduled", scheduledAt: { gte: new Date() }, ...scope.where }, select: { title: true, scheduledAt: true, targets: { select: { platform: true, socialAccountId: true, socialAccount: { select: { username: true } } } } }, orderBy: { scheduledAt: "asc" }, take: 24 }),
     soft(welcomeCard(user), CARD_MS, null, "home welcome"),
     user.actor ? null : soft(foundingCard(user), CARD_MS, null, "home founding"),
     soft(onboardingCard(user), CARD_MS, null, "home onboarding"),
@@ -227,9 +228,7 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
     founding?.kind === "offer" && !founding.seen ? { kind: "offer", left: founding.left, limit: founding.limit, pct: founding.pct, proven: founding.proven }
     : founding?.kind === "reserved" && !founding.seen ? { kind: "reserved", no: founding.no, pct: founding.pct }
     : null;
-  const nextPost = next?.scheduledAt
-    ? { title: next.title ?? "Untitled post", when: nextPostWhen(next.scheduledAt, user.timezone) }
-    : null;
+  const nextPost = nextPostLine(next, user.timezone, scope.accountIds);
   const firstName = user.name.split(" ")[0];
   return (
     <div className="relative">
