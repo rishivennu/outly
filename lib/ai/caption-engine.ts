@@ -34,6 +34,10 @@ export interface EngineRules {
   checklist: string[];
 }
 
+const IG_SHARE_RULE = "Hook, then 1-2 short lines. End with something people want to share or answer (a question about the moment), never a template ask like \"send this to a friend who...\" or \"save this\".";
+const PROVOCATION_HOOK = "Provocation: \"You're doing [X] wrong\" / \"Nobody talks about [X]\"";
+const VALUE_HOOK = "Value: \"[N] things I wish I knew before [X]\"";
+
 export const DEFAULT_RULES: EngineRules = {
   version: ENGINE_VERSION,
   platforms: {
@@ -44,7 +48,7 @@ export const DEFAULT_RULES: EngineRules = {
       signal: "DM shares, then saves",
       rules: [
         "Hook in the first 125 characters; it stops the scroll in 5-10 words (conflict, transformation, curiosity gap, bold statement or a striking number).",
-        "Hook, then 1-2 sentences, then ONE call to action that asks for a DM share (\"send this to a friend who...\") or a save.",
+        IG_SHARE_RULE,
         "Primary keyword in the first 2 sentences. No emoji in the first line.",
       ],
     },
@@ -152,9 +156,9 @@ export const DEFAULT_RULES: EngineRules = {
     "Series: \"Day [1/N] of [topic]. Follow for the rest\"",
   ],
   hooks: [
-    "Provocation: \"Stop [doing X], here's why\" / \"You're doing [X] wrong\"",
+    PROVOCATION_HOOK,
     "Curiosity: \"Here's what no one tells you about [topic]\" / \"I tested [N] methods. These [N] won\"",
-    "Value: \"Save this for when [situation]\" / \"[N] things I wish I knew before [X]\"",
+    VALUE_HOOK,
     "Emotion: \"Honest truth about [topic]\" / \"One change flipped everything\"",
     "Short-video: \"Stop scrolling if you [situation]\" / \"POV: you just discovered [thing]\"",
   ],
@@ -181,6 +185,14 @@ export const DEFAULT_RULES: EngineRules = {
 const LEGACY_POWER_WORDS = "2-3 power words at most (proven, tested, honest, behind-the-scenes, unlock...).";
 const POWER_WORDS = "2-3 power words at most (proven, tested, honest, behind-the-scenes...).";
 
+/** R1607c: the old lines taught template copy ("send this to a friend who...", "here's why", "Save this for when"). */
+const LEGACY_LINES: Record<string, string> = {
+  "Hook, then 1-2 sentences, then ONE call to action that asks for a DM share (\"send this to a friend who...\") or a save.": IG_SHARE_RULE,
+  "Provocation: \"Stop [doing X], here's why\" / \"You're doing [X] wrong\"": PROVOCATION_HOOK,
+  "Value: \"Save this for when [situation]\" / \"[N] things I wish I knew before [X]\"": VALUE_HOOK,
+};
+const current = (x: string) => LEGACY_LINES[x] ?? x;
+
 /** Stored rules can be old or hand-edited: keep any valid parts, fill the rest from the defaults. */
 export function mergeRules(stored: unknown): EngineRules {
   if (!stored || typeof stored !== "object") return DEFAULT_RULES;
@@ -197,7 +209,7 @@ export function mergeRules(stored: unknown): EngineRules {
         ...d,
         label: typeof r.label === "string" && r.label ? r.label : d.label,
         signal: typeof r.signal === "string" && r.signal ? r.signal : d.signal,
-        rules: list(r.rules, d.rules),
+        rules: list(r.rules, d.rules).map(current),
         length: tuple(r.length, d.length),
         tags: tuple(r.tags, d.tags),
         ...(d.title ? { title: tuple(r.title, d.title) } : {}),
@@ -210,7 +222,7 @@ export function mergeRules(stored: unknown): EngineRules {
     version: typeof s.version === "string" && s.version ? s.version : DEFAULT_RULES.version,
     platforms,
     formulas: list(s.formulas, DEFAULT_RULES.formulas),
-    hooks: list(s.hooks, DEFAULT_RULES.hooks),
+    hooks: list(s.hooks, DEFAULT_RULES.hooks).map(current),
     bannedTags: list(s.bannedTags, DEFAULT_RULES.bannedTags),
     bait: list(s.bait, DEFAULT_RULES.bait),
     fbTriggers: triggers,

@@ -8,6 +8,7 @@ import { asTags, asText, gemini, type GeminiOpts } from "../ai/creative";
 import { guardVerdict } from "../ai/caption-guard-core";
 import type { Verdict } from "../ai/llm-core";
 import { CLICHE_RULE } from "../ai/cliche-core";
+import { NATURAL_VOICE, SPOKEN_REGISTER, TAGS_RULE, TRANSCRIPT_RULE } from "../ai/natural-voice";
 import { captionRules } from "../ai/engine-store";
 import { factsBlock, factsOf } from "../ai/grounding-core";
 import { redoPrompt, type Redo } from "../ai/redo-core";
@@ -83,12 +84,15 @@ export const SOURCE_MAX = 6000;
 const BUDGET_MS = 50_000;
 
 const SYSTEM = `You write the caption a short-form video creator posts with their video, in more than one language.
-Write every version natively, the way a creator who speaks that language would post it. Never translate word for word.
+Write every version fresh from what is said and shown, the way a creator who speaks that language would post it. Never translate one version from another, word for word or line by line, and that includes the English one.
 The video's own language keeps the way the speaker talks: English words they mix in stay, and it is written in that language's script (or in English letters when asked).
-The English version says the same thing with the same meaning, context and tone, written for people who scroll in English, never a literal translation.
-Sell the point of the video (the joke, the twist, the lesson or the feeling); never retell the plot or describe frames or scenes.
+The English version reacts to the same moment with the same meaning and tone, written for people who scroll in English.
+${SPOKEN_REGISTER}
+${TRANSCRIPT_RULE}
+React to the point of the video (the joke, the twist, the surprise or the feeling); never retell the plot or describe frames or scenes.
 Use only what is really said or shown. Never invent names, relationships, places, numbers, prices, dates, products or claims, and never promise a link, a discount or a giveaway.
-No em dashes. No hashtags inside a caption: each version has its own hashtags field with 3 to 6 topic tags for its audience, regional tags in that language's script for the video's language, English topic tags for English. Never generic reach tags like #viral #trending #fyp #foryou #explore #reels.
+No em dashes. No hashtags inside a caption: each version has its own hashtags field. ${TAGS_RULE}
+${NATURAL_VOICE}
 ${CLICHE_RULE}`;
 
 /** R1607: how Tenglish is written, for every prompt that asks for it. */
@@ -113,7 +117,7 @@ export function versionsPrompt(input: VersionsInput, write: string[]): string {
   const story = fence(s.story).slice(0, SOURCE_MAX);
   const seen = (s.seen ?? "").trim().slice(0, 600);
   const keep = (input.keep ?? []).filter((v) => v.text.trim());
-  const where = input.platform ? `\nIt is for ${PLATFORM_META[input.platform].name}: keep each caption well under ${PLATFORM_META[input.platform].captionLimit} characters.` : "\nKeep each caption between 120 and 300 characters.";
+  const where = input.platform ? `\nIt is for ${PLATFORM_META[input.platform].name}: keep each caption well under ${PLATFORM_META[input.platform].captionLimit} characters.` : "\nKeep each caption short and natural, about 40 to 220 characters.";
   const all = [...new Set([...input.languages.map(base), ...write.map(base)])];
   const tenglish = all.some((l) => bare(l) === "te" && (isLatinKey(l) || (l === base(main) && input.script === "latin")));
   const merge = input.merge
@@ -278,7 +282,8 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
 const MERGE_SYSTEM = `You write the ONE caption a bilingual short-form video creator posts with their video, mixing their languages the way they really talk and type.
 Never put one version after the other and never pair a sentence with its translation: one natural caption where both languages flow together, each line reading well to someone who speaks both.
 Keep the meaning, the point and the tone of the versions given. Use only what is in them or in what is said in the video: never invent names, places, numbers, prices, dates, products or claims, and never promise a link, a discount or a giveaway.
-No em dashes. No hashtags inside the caption: put 3 to 6 topic tags in the hashtags field, each once, regional and English, never generic reach tags like #viral #trending #fyp #foryou #explore #reels.
+No em dashes. No hashtags inside the caption: put the tags in the hashtags field, each once. ${TAGS_RULE}
+${NATURAL_VOICE}
 ${CLICHE_RULE}`;
 
 export function mergePrompt(versions: readonly Version[], sources: VersionsInput["sources"], room?: number): string {

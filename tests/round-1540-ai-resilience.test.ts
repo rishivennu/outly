@@ -88,7 +88,7 @@ function fake(route: (s: Seen, nth: number) => Reply) {
 }
 
 const SAFETY = '{"status":503,"title":"Service Unavailable","detail":"content safety screening is temporarily unavailable"}';
-const GOOD = JSON.stringify({ seen: "A screen recording of a scheduling app.", point: "One upload, every platform.", caption: "I used to post the same reel five times\n\nNow it goes everywhere from one upload\n\nSend this to the friend still copy-pasting captions" });
+const GOOD = JSON.stringify({ seen: "A screen recording of a scheduling app.", point: "One upload, every platform.", caption: "I used to post the same reel five times\n\nNow it goes everywhere from one upload\n\nStill copy-pasting captions?" });
 const CUT = '{"seen": "A screen recording of a scheduling app.", "point": "One upload';
 const frames = (n: number) => Array.from({ length: n }, (_, i) => ({ mime: "image/jpeg", data: Buffer.from(`frame-${i}`).toString("base64") }));
 

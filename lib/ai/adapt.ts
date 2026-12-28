@@ -4,6 +4,7 @@ import { partialArray, partialString, type Verdict } from "./llm-core";
 import { gemini, asTags, asText, guardedCopy, type GeminiOpts, type PlatformCopy } from "./creative";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
+import { NATURAL_VOICE } from "./natural-voice";
 import { enginePrompt, polish, type EngineRules } from "./caption-engine";
 import { captionRules } from "./engine-store";
 import { ADAPT_MAX, cleanChapters, firstSentence, hasHashtags, tagLines, longFormRules, offlineAdapt, languageLine, splitStory, toneLine, withHashtags, type AdaptTone, type CaptionLanguage } from "./adapt-core";
@@ -48,10 +49,12 @@ const FAITHFUL = [
   "- The creator's text is the only source of truth. Keep its meaning, claims, numbers, names, products and places exactly. Never add a fact, number, result, promise, event, quote or detail that is not in it.",
   "- Write in the language the creator wrote in. Keep their tone unless a direction below asks for another.",
   "- You may reorder, tighten, split into lines, and build the opening line from their own words. A formula or hook type is only a shape; never fill it with something they did not say.",
-  "- If the creator gave a CTA, use it (adapted to the platform) and no other offer. If not, end with a soft platform-native CTA that promises nothing.",
+  "- If the creator gave a CTA, use it (adapted to the platform) and no other offer. If not, end with a question or a nudge only where a real person would ask one, never a template call to action and never a promise.",
   "- Hashtags come from the creator's keywords first, then from words that are really in the text. Nothing off-topic, nothing trending for its own sake.",
   "- Each platform reads differently: never paste the same caption everywhere.",
   `- ${CLICHE_RULE}`,
+  "- Every caption sounds like the creator, never like a playbook; the formulas and hooks above are shapes, never words to copy. Where a place needs more (a YouTube description, a LinkedIn post), its length wins over \"1 to 3 short lines\":",
+  NATURAL_VOICE.split("\n").map((l) => `  ${l}`).join("\n"),
 ].join("\n");
 
 /* ---------------- R1206: Pip's asks on the creator's own caption ---------------- */

@@ -17,7 +17,7 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     id: "scheduler-demo",
     source: "I used to post the same reel to Instagram, YouTube and LinkedIn one by one every Sunday night. Now I upload it once, write one caption, and it goes out to all three at 7pm.",
-    good: "Sunday nights used to be me pasting one reel into three apps.\nNow it's one upload, one caption, out at 7pm everywhere.\nSend this to the friend still doing it by hand.",
+    good: "Sunday nights used to be me pasting one reel into three apps.\nNow it's one upload, one caption, out at 7pm everywhere.\nStill doing it by hand?",
     generic: [
       "Ready to level up your content game? 🚀\nThis tool is a total game-changer for creators.\nSave this for later!",
       "Zero chaos, all content. Stop wasting time and unlock your full potential today.",
@@ -35,7 +35,7 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     id: "gym-mistake",
     source: "Most people at my gym bend their back on the deadlift. Keep the bar touching your shins, push the floor away, and stand up tall at the top.",
-    good: "If the bar leaves your shins, your back pays for it.\nPush the floor away and stand tall at the top.\nSave this for your next pull day.",
+    good: "If the bar leaves your shins, your back pays for it.\nPush the floor away and stand tall at the top.\nYour back will thank you on the next pull day.",
     generic: [
       "Supercharge your workouts with this one simple trick! Transform your body like a pro 💪",
       "Unleash your strength and skyrocket your gains. Don't miss out!",
@@ -59,7 +59,7 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     id: "travel-tip",
     source: "Hampi at sunrise from Matanga Hill. Start the climb at 5:15, carry a torch, and the boulders glow orange by six.",
-    good: "Matanga Hill at 5:15, torch in hand.\nBy six the boulders of Hampi glow orange.\nTag the friend who'd wake up for this.",
+    good: "Matanga Hill at 5:15, torch in hand.\nBy six the boulders of Hampi glow orange.\nWho'd wake up for this?",
     generic: ["Embark on a journey you'll never forget. Look no further for your next adventure! ✈️"],
   },
 ];

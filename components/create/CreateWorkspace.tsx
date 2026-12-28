@@ -526,6 +526,7 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
     transcript: () => captionsRef.current?.cues.map((c) => c.text.trim()).filter(Boolean).join("\n") ?? "",
     postId: () => postIdRef.current,
     mediaId: media?.id ?? null,
+    mediaUrl: media?.url || null,
     online: online !== false,
     toast,
     replaceStory: (text) => watched.current(text, metaRef.current.seen || undefined),

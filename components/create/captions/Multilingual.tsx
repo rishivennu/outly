@@ -4,7 +4,7 @@ import { Check, Copy, Languages, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { api, ApiError } from "@/lib/client/api";
-import { probeAudio } from "@/lib/client/captions";
+import { probeAudio, probeAudioAt } from "@/lib/client/captions";
 import { languageName, VERSION_LANGUAGES } from "@/lib/captions/languages";
 import type { PlatformCopy } from "@/lib/ai/creative";
 import { withHashtags } from "@/lib/ai/adapt-core";
@@ -54,7 +54,7 @@ import {
 type Status = "writing" | "failed";
 type Prefs = { plan: CaptionPlan; saved: boolean };
 type VersionsAnswer = { versions?: Version[]; tags?: string[]; skipped?: string; merged?: Merged };
-type LanguageAnswer = { detection?: unknown; heard?: string; skipped?: string };
+type LanguageAnswer = { detection?: unknown; heard?: string; skipped?: string; stale?: boolean };
 
 export interface MultilingualDeps {
   ml: MultiMeta | undefined;
@@ -66,6 +66,8 @@ export interface MultilingualDeps {
   transcript: () => string;
   postId: () => string | null;
   mediaId: string | null;
+  /** R1607c: the link of that file, so a file on Outlly can be heard again when what is saved about it is stale. */
+  mediaUrl?: string | null;
   online: boolean;
   toast: (m: string, tone?: "info" | "ok") => void;
   /** R1607: puts the main-language caption in the Story box when the watch wrote it in another language. */
@@ -91,6 +93,10 @@ export function useMultilingual(d: MultilingualDeps) {
   const hearCtl = useRef<AbortController | null>(null);
   /** R1607: the probe's answer as soon as it lands (before the re-render), and a promise the watch can wait on. */
   const heardDet = useRef<Detection | null>(null);
+  /** R1607c: the file on Outlly last heard again from its link, so it is heard once. */
+  const hearHeard = useRef<string | null>(null);
+  /** R1607c: the detection the server sent for the file: never saved back to it (that would wipe a stale entry's flag). */
+  const served = useRef<Detection | null>(null);
   const hearDone = useRef<Promise<void>>(Promise.resolve());
   const mlNow = useRef(ml);
   mlNow.current = ml;
@@ -213,9 +219,12 @@ export function useMultilingual(d: MultilingualDeps) {
     d.setMl((m) => ({ ...emptyMulti(), mode: m.mode, custom: m.custom }));
   }, [d]);
 
-  /** Hears the first seconds of the file in the background. Any failure leaves the language to the creator. */
+  /**
+   * Hears the first seconds of the file in the background. Any failure leaves the language to the creator.
+   * R1607c: a file on Outlly is read from its link and heard with its id, so the server saves what it heard.
+   */
   const hear = useCallback(
-    async (file: Blob) => {
+    async (file: Blob | { url: string; mediaId: string }) => {
       hearCtl.current?.abort();
       const ctl = new AbortController();
       hearCtl.current = ctl;
@@ -223,10 +232,11 @@ export function useMultilingual(d: MultilingualDeps) {
       let done = () => {};
       hearDone.current = new Promise<void>((ok) => (done = ok));
       try {
-        const clip = await probeAudio(file, ctl.signal);
+        const clip = file instanceof Blob ? await probeAudio(file, ctl.signal) : await probeAudioAt(file.url, ctl.signal);
         if (ctl.signal.aborted) return;
         if (!clip) return;
-        const res = await fetch(`/api/ai/language?auto=1&duration=${clip.seconds.toFixed(1)}`, { method: "POST", body: clip.wav, headers: { "content-type": "audio/wav" }, credentials: "same-origin", signal: ctl.signal });
+        const on = file instanceof Blob ? "" : `&mediaId=${encodeURIComponent(file.mediaId)}`;
+        const res = await fetch(`/api/ai/language?auto=1&duration=${clip.seconds.toFixed(1)}${on}`, { method: "POST", body: clip.wav, headers: { "content-type": "audio/wav" }, credentials: "same-origin", signal: ctl.signal });
         const j = (await res.json().catch(() => ({}))) as LanguageAnswer;
         const got = res.ok ? parseDetection(j.detection) : null;
         if (ctl.signal.aborted || !got) return;
@@ -251,19 +261,34 @@ export function useMultilingual(d: MultilingualDeps) {
     if (!d.mediaId) return;
     const id = d.mediaId;
     if (ml.det && ml.det.origin !== "text") {
+      if (!ml.pick && ml.det === served.current) return;
       void api("/api/ai/language", { method: "POST", json: { mediaId: id, ...(ml.pick ? { pick: ml.pick } : { detection: ml.det, heard: heard.current }) }, upsell: false }).catch(() => {});
       return;
     }
     if (hearing === "hearing") return;
     let live = true;
+    const url = d.mediaUrl;
+    const fresh = hearing === "idle";
+    // R1607c: the watch waits on the lookup too, and on the hearing it may start.
+    let done = () => {};
+    hearDone.current = new Promise<void>((ok) => (done = ok));
     api<LanguageAnswer>("/api/ai/language", { method: "POST", json: { mediaId: id }, upsell: false })
-      .then((r) => {
+      .then(async (r) => {
         const got = parseDetection(r.detection);
-        if (!live || !got) return;
-        heard.current = r.heard ?? heard.current;
-        d.setMl((m) => (m.det || m.pick ? m : { ...m, det: got }));
+        if (!live) return;
+        if (got) {
+          served.current = got;
+          heard.current = r.heard ?? heard.current;
+          d.setMl((m) => (m.det || m.pick ? m : { ...m, det: got }));
+        }
+        // R1607c: saved words that were a translation (stale), or a file nobody heard yet: heard once, from its link.
+        if ((r.stale || (!got && fresh)) && url && hearHeard.current !== id) {
+          hearHeard.current = id;
+          await hear({ url, mediaId: id });
+        }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(done);
     return () => {
       live = false;
     };

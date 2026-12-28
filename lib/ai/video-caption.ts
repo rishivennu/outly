@@ -7,6 +7,7 @@ import { isEnglish, isLatinKey, langKey, LANG_RE, languageName } from "../captio
 import { nativeScript, versionProblem } from "../captions/multilingual-core";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
+import { NATURAL_VOICE, SPOKEN_REGISTER, TRANSCRIPT_RULE } from "./natural-voice";
 import { factsBlock, factsOf } from "./grounding-core";
 import { redoPrompt, type Redo } from "./redo-core";
 
@@ -34,12 +35,15 @@ export type VideoStory = { story: string; seen?: string };
 const asText = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 const SYSTEM = `You are the social media manager for a short-form video creator. You watch their video (still frames in order, and sometimes what is said in it) and write the caption they post with it.
-First work out the point: the joke, the twist, the lesson or the feeling a viewer leaves with. A caption sells that point; it never retells the plot.
+First work out the point: the joke, the twist, the surprise or the feeling a viewer leaves with. The caption reacts to that moment; it never retells the plot.
 Words burned into the frames are usually subtitles of what is said: read them to understand the video, never copy them line after line.
+${TRANSCRIPT_RULE}
 Never describe the frames or narrate scenes: no "scene", "frame", "shows", "we see", "in this video", "the video", "the final shot".
 Write the caption in the language and script the speaker uses (or the words on screen when nothing is said). Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
+${SPOKEN_REGISTER}
 Use only what is really shown or said. Never invent names, relationships (my kid, my boss), places, numbers, prices, dates, products or claims; when a brand or app appears, call it exactly what the video calls it. Never promise a link, a discount or a giveaway the video does not mention.
 No em dashes. No hashtags inside the caption: they go in their own field.
+${NATURAL_VOICE}
 ${CLICHE_RULE}`;
 
 /** The transcript is the creator's own words, so it is kept whole up to this many characters. */
@@ -47,7 +51,7 @@ export const TRANSCRIPT_MAX = 6000;
 
 /** R1480: the spoken language the transcript was read in, as a hint. English, "auto" or a bad tag adds nothing.
  * R1607: the creator's pick or a sure detection; Tenglish ("te-Latn") is Telugu written in English letters. */
-export function languageHint(code: string | null | undefined, _transcript?: string | null) {
+export function languageHint(code: string | null | undefined, transcript?: string | null) {
   const c = (code ?? "").trim();
   if (!c || !LANG_RE.test(c) || isEnglish(c)) return "";
   const k = langKey(c);
@@ -56,11 +60,21 @@ export function languageHint(code: string | null | undefined, _transcript?: stri
     return ` The speaker talks in ${spoken}: write the caption in ${languageName(k)}, ${spoken} words written in plain English letters (no ${spoken} script, no accents), with the English words they use kept in English. Never write it as an English caption.`;
   }
   // R1607b: always the language's own script, as the verdict checks; romanised speech is its own key ("te-Latn").
-  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}${(nativeScript(k) ?? "Latin") !== "Latin" ? `, in ${languageName(c)} script` : ""}, with the English words they use kept in English. Never write it as an English caption or translate it.`;
+  const script = (nativeScript(k) ?? "Latin") !== "Latin";
+  // R1607c: with nothing heard the models fell back to English letters; the frames tell the story, the script stays.
+  const unheard = script && !transcript?.trim() ? ` Nothing said in it was heard, so the frames tell the story, but the caption is still written in ${languageName(c)} script, never in English letters.` : "";
+  return ` The speaker talks in ${languageName(c)}: write the caption in ${languageName(c)}${script ? `, in ${languageName(c)} script` : ""}, with the English words they use kept in English. Never write it as an English caption or translate it.${unheard}`;
+}
+
+/** R1607c: the ask again after every answer came in the wrong script: the race cannot say why, so this does. */
+export function scriptAgain(code: string | null | undefined): string {
+  const c = (code ?? "").trim();
+  if (!c || !LANG_RE.test(c) || isEnglish(c) || isLatinKey(langKey(c)) || (nativeScript(langKey(c)) ?? "Latin") === "Latin") return "";
+  return `\nYour last answer was not in ${languageName(c)} script. Write the caption in ${languageName(c)}, in ${languageName(c)} script (English words they use may stay in English letters), the way the creator would type it.`;
 }
 
 /** R1607b: the first line is a tip that fits any video ("Stop splitting the bill, here's why"). */
-export const tipOpener = (caption: string) => /^\s*(stop|quit)\b[^\n]{0,80}?,?\s*here'?s (why|how)\b/i.test(caption.split("\n").find((l) => l.trim()) ?? "");
+export const tipOpener = (caption: string) => /^\s*(stop|quit)\b[^\n]{0,80}?,?\s*here['\u2019]?s (why|how)\b/i.test(caption.split("\n").find((l) => l.trim()) ?? "");
 
 /** R1607: a caption meant for this language that is in another one (an English caption for a Telugu reel). */
 export function captionLanguageProblem(caption: string, language: string | null | undefined): string | null {
@@ -95,10 +109,10 @@ ${ANSWER}
 ${FIELDS}`;
 }
 
-const FIELDS = `- point: one sentence on what the video is really about for a viewer: the joke, payoff or takeaway. Not a summary of events.
-- caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise speaking to the viewer). A first line under 10 words that stops the scroll and teases the payoff without giving it away, then one or two short lines of why it matters, then one natural call to action (save it, send it to a friend who..., or a question to answer; never "link in bio" unless the video says it). 120 to 300 characters, a line break between the parts, at most one emoji, no hashtags.
+const FIELDS = `- point: one sentence on what the video is really about for a viewer: the joke, the payoff or the feeling. Not a summary of events.
+- caption: the caption this creator posts with the video, in their own voice (first person when they speak to camera, otherwise talking to the viewer), the way they would type it. 1 to 3 short lines that react to the moment; the first line makes someone stop without giving the payoff away. A question at the end only when a person would really ask it; never "link in bio" unless the video says it. About 40 to 220 characters, up to 2 emoji, no hashtags.
 - With speech, the caption tells THIS video's story: the names, the twist and the numbers or money said. Never a tip that fits any video ("stop X, here's why"). Use capital letters where the script has them.
-- hashtags: 3 to 6 hashtags as "#a #b", niche and specific to what is shown or said, nothing off-topic.`;
+- hashtags: 3 to 6 hashtags as "#a #b", niche and specific to what is shown or said, nothing off-topic, in English letters even when the caption is in another script (at most one tag in that script).`;
 
 /** A frame-by-frame report instead of a caption: "A scene shows...", "The final scene...", "In this video we see...". */
 export function narrates(text: string): boolean {
@@ -106,7 +120,7 @@ export function narrates(text: string): boolean {
   return (hits?.length ?? 0) >= 2 || /^\s*(a|an|the)\b[^.\n]{0,80}\b(scene|frame|shot)\b/i.test(text);
 }
 
-const AGAIN = `\nYour last answer described the frames instead of writing a caption. Write the caption a creator would really post: the hook line, why it matters, one call to action.`;
+const AGAIN = `\nYour last answer described the frames instead of writing a caption. Write the caption a creator would really post: a short, natural reaction to the moment, the way they would type it.`;
 
 const tidy = (s: string) =>
   s
@@ -125,7 +139,7 @@ async function videoTags(v: unknown): Promise<string> {
   return all.filter((t) => !banned.has(t.slice(1).toLowerCase())).slice(0, 6).join(" ");
 }
 
-/** R1540: shorter than this is a cut-off or empty reply, never a caption (the prompt asks for 120 to 300 characters). */
+/** R1540: shorter than this is a cut-off or empty reply, never a caption (the prompt asks for about 40 to 220 characters). */
 export const CAPTION_MIN = 30;
 
 /** R1540: why a video answer can't go in the caption box, or null. Checked inside the model race, so the next model is asked. */
@@ -196,6 +210,9 @@ export async function generateVideoStory(
   // R1540: no model could look at the frames. The text models (more of them, and up far more often) write it from what is said.
   const fromWords = !g && !!transcript && !rest.signal?.aborted && room(20_000);
   if (fromWords) g = await gemini<Answer>(SYSTEM + (voice ?? ""), heardPrompt(transcript!, duration, language) + redoText, { temperature: redo ? 0.9 : 0.7, ...rest, timeoutMs: left(20_000), valid, images: undefined });
+  // R1607c: every model wrote it in the wrong script (often a silent or unheard video): asked once more, saying so.
+  const nudge = !g && !fromWords && !rest.signal?.aborted ? scriptAgain(language) : "";
+  if (nudge && room(20_000)) g = await ask(nudge);
   let story = tidy(asText(g?.caption) || asText(g?.story));
   // Asking again means looking at the frames again: not when no model could look at them.
   if (g && story && !fromWords && narrates(story) && !rest.signal?.aborted && room(30_000)) {

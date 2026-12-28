@@ -7,6 +7,7 @@
 import type { Verdict } from "./llm-core";
 import { avoidFrom, clicheHits } from "./cliche-core";
 import { groundingProblem } from "./grounding-core";
+import { brokenSpeech, templateHits } from "./natural-voice";
 
 export interface GuardContext {
   /** The creator's own words for this post (story, transcript, their edit): the facts, and phrases that are theirs. */
@@ -22,8 +23,13 @@ export function copyProblem(copy: readonly (string | null | undefined)[], ctx: G
   const text = copy.filter((s): s is string => !!s && !!s.trim());
   if (!text.length) return null;
   const own = (ctx.sources ?? []).filter((s): s is string => !!s);
+  // R1607c: never "theirs" even when it is in the transcript: that is exactly where the junk comes from.
+  if (text.some(brokenSpeech)) return "copies garbled speech";
   const hits = clicheHits(text.join("\n"), avoidFrom(ctx.voice), own);
   if (hits.length) return `cliche: ${hits.slice(0, 3).join(", ")}`;
+  // R1607c: a marketing template ("here's why", "send this to a friend who") reads robotic in any language.
+  const shaped = templateHits(text.join("\n"), own);
+  if (shaped.length) return `reads like a template, not the creator: ${shaped.slice(0, 3).join(", ")}`;
   return ctx.ground === false ? null : groundingProblem(text, own);
 }
 

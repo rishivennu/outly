@@ -2,6 +2,7 @@ import "server-only";
 import { gemini, type GeminiOpts } from "./creative";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
+import { NATURAL_VOICE } from "./natural-voice";
 
 /**
  * 1133: the assistant looks at the photos of a photo post or carousel (and reads any words in them: signs,
@@ -16,6 +17,7 @@ const asText = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 const SYSTEM = `You write social media captions for a creator, from their photos. Look closely at every photo and read any text in it (signs, menus, posters, slides, product labels, screenshots, price tags) and use those facts. Be specific to what is really there. Never invent names, places, prices, dates or claims you can't see. Sound like a friendly person, not a brand: short lines, plain words, at most one emoji per line, no hashtags inside the caption.
 Write the caption in the language and script the creator uses: their own captions below when there are any, else the words written in the photos. Hindi and English mixed in Latin letters stays that way. Never translate it to English unless asked.
+${NATURAL_VOICE}
 ${CLICHE_RULE}`;
 
 /** Hashtags as "#a #b", at most `max`, each one word. */

@@ -40,7 +40,7 @@ describe("R1180 a caption, not a frame report", () => {
     expect(narrates("A South Park style scene shows a board meeting with a sign that says HQ BOARD MEETING. Characters stand behind boxes labeled TYLER INC and PRIYA INC while captions say transitioned its like fired and investors are furious. A phone screen shows captions on the video being transcribed. The final scene shows one character raising a hand with the caption Post it First decision as CEO.")).toBe(true);
     expect(narrates("In this video we see me at the market. The next scene is the stall.")).toBe(true);
     for (const ok of [
-      "Two hours of drama, four seconds of content\n\nWhen your farewell speech becomes a clip\n\nSend this to someone who overthinks every post",
+      "Two hours of drama, four seconds of content\n\nWhen your farewell speech becomes a clip\n\nWho else overthinks every post?",
       "Even aliens need help posting content\n\nStop juggling platforms and start creating.\n\nTag a creator who posts everywhere",
       "I open the shop at 5 AM and show what the first hour really looks like.",
     ])
@@ -111,7 +111,7 @@ describe("1160 frames reach Gemini", () => {
     const { generateVideoStory } = await import("../lib/ai/video-caption");
     keys();
     const report = JSON.stringify({ seen: "Kids at a snow fort.", caption: "A scene shows a board meeting. The final scene shows a raised hand." });
-    const real = JSON.stringify({ seen: "Kids at a snow fort.", caption: "Two hours of drama, four seconds of content\n\nSend this to someone who overthinks every post" });
+    const real = JSON.stringify({ seen: "Kids at a snow fort.", caption: "Two hours of drama, four seconds of content\n\nWho else overthinks every post?" });
     let calls = 0;
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       if (!String(url).includes("generativelanguage")) return realFetch(url, init);
@@ -122,7 +122,7 @@ describe("1160 frames reach Gemini", () => {
     }) as typeof fetch;
     const out = await generateVideoStory([{ mime: "image/jpeg", data: "QQ==" }], null, { timeoutMs: 5000 });
     expect(calls).toBe(2);
-    expect(out).toEqual({ story: "Two hours of drama, four seconds of content\n\nSend this to someone who overthinks every post", seen: "Kids at a snow fort." });
+    expect(out).toEqual({ story: "Two hours of drama, four seconds of content\n\nWho else overthinks every post?", seen: "Kids at a snow fort." });
   });
 });
 

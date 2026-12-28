@@ -10,6 +10,7 @@ import { captionFont, captionTracking, clampSize } from "@/lib/captions/size";
 import { CHUNK_STEP, planChunks, type ChunkPlan } from "@/lib/captions/timing";
 import { ChunkFailure } from "@/lib/captions/run";
 import { throttledProgress } from "./progress";
+import type { Source } from "mediabunny";
 import type { Word } from "@/lib/captions/subtitle-engine";
 import type { LineRules } from "@/lib/ai/transcribe";
 import { directSrc } from "@/lib/client/media-src";
@@ -63,9 +64,9 @@ export type AudioReader = {
   close(): void;
 };
 
-async function openAudio(blob: Blob): Promise<AudioReader | null> {
+async function openAudioFrom(source: (mb: typeof import("mediabunny")) => Source): Promise<AudioReader | null> {
   const mb = await import("mediabunny");
-  const input = new mb.Input({ source: new mb.BlobSource(blob), formats: mb.ALL_FORMATS });
+  const input = new mb.Input({ source: source(mb), formats: mb.ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track || !(await track.canDecode())) throw new Error("no decodable audio");
@@ -77,6 +78,8 @@ async function openAudio(blob: Blob): Promise<AudioReader | null> {
     return null;
   }
 }
+
+const openAudio = (blob: Blob) => openAudioFrom((mb) => new mb.BlobSource(blob));
 
 /**
  * R1596: the soundtrack as 16 kHz mono, read from the file a range at a time (BlobSource slices it), so a long
@@ -123,6 +126,9 @@ export async function probeAudio(blob: Blob, signal?: AbortSignal, open: (b: Blo
   if (!mono || !mono.length || peakOf(mono) < SILENT_PEAK) return null;
   return { wav: wav(mono), seconds: mono.length / RATE };
 }
+
+/** R1607c: probeAudio for a file already on Outlly, read from its link in ranges: only the first seconds are fetched. */
+export const probeAudioAt = (url: string, signal?: AbortSignal) => probeAudio(new Blob(), signal, () => openAudioFrom((mb) => new mb.UrlSource(url)));
 
 async function wholeMono(data: ArrayBuffer): Promise<Float32Array> {
   const Ctx = window.AudioContext || (window as any).webkitAudioContext;
