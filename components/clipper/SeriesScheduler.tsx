@@ -20,6 +20,7 @@ import { Sheet } from "@/components/shared/Sheet";
 import { useToast } from "@/components/shared/Toast";
 import { fmt, tzShort } from "@/components/shell/UserContext";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
+import { AccountSchedule } from "@/components/schedule/AccountSchedule";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
 import { itemId, useBatchCalendar, type Placement, suggestedTimes } from "@/components/schedule/useBatchCalendar";
 import { cn } from "@/lib/utils";
@@ -286,6 +287,7 @@ export function SeriesScheduler({
                   </div>
                 </>
               )}
+              <AccountSchedule className="mt-3" availability={cal.availability} tz={tz} />
             </section>
 
             {batch.length > 0 && connected.length > 0 && (
@@ -306,6 +308,13 @@ export function SeriesScheduler({
                 pinned={cal.pinned}
                 onRespace={respace}
                 disabled={busy}
+                availability={cal.availability}
+                proposals={cal.proposals}
+                stacked
+                onMove={(id, iso) => {
+                  const c = batch[Number(id) - 1];
+                  if (c) setTimes((x) => ({ ...x, [c.id]: { at: iso, pinned: true } }));
+                }}
               />
             )}
 

@@ -34,6 +34,8 @@ import { BatchErrorResolver, type BatchAction } from "@/components/shared/valida
 import { InlineScheduleEditor } from "@/components/shared/validation/InlineScheduleEditor";
 import { barView, type Issue, type IssueGroup } from "@/lib/client/validation-core";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
+import { AccountSchedule } from "@/components/schedule/AccountSchedule";
+import { moveRowTo } from "@/lib/schedule/availability-core";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
 import { itemId, suggestedTimes, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
 import { BatchBoard, type BoardCard, type Timing } from "@/components/schedule/BatchBoard";
@@ -732,6 +734,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
               })}
             </div>
             )}
+            <AccountSchedule className="mt-3" availability={cal.availability} tz={tz} inline={rows.length === 0} />
           </section>
 
           {/* Drop */}
@@ -966,6 +969,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
               pinned={cal.pinned}
               onRespace={respace}
               disabled={busy}
+              availability={cal.availability}
+              proposals={cal.proposals}
+              onMove={(id, iso) => setRows((rs) => moveRowTo(rs, id, iso))}
+              timing={platforms.length > 1 ? timing : undefined}
             />
           )}
 

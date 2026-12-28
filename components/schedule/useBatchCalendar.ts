@@ -4,6 +4,8 @@ import { api } from "@/lib/client/api";
 import { batchConflictOf, batchUnits, freqBody, freqParams, hmText, placementBody, type PlaceTime, type PlanViewJson } from "@/lib/schedule/preview-core";
 import type { Frequency, HM, Policy, SchedulePrefs } from "@/lib/schedule/calendar-core";
 import type { PreviewAsk } from "./ScheduleConflictDialog";
+import { useAvailability } from "./useAvailability";
+import { unitAccounts, type AvProposal } from "@/lib/schedule/availability-core";
 
 /** GET /api/posts/bulk: the suggested times and, R1589, the calendar they were found on. */
 export interface BulkPlan {
@@ -44,6 +46,7 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
   const enabled = o.enabled ?? true;
   const [freq, setFreqRaw] = useState<Frequency | null | undefined>(undefined);
   const [clock, setClockRaw] = useState<string | null>(null);
+  const [holdId, setHoldId] = useState<string | null>(null);
   const [start, setStartRaw] = useState("");
   const [plan, setPlan] = useState<BulkPlan | null>(null);
   const [handView, setHandView] = useState<PlanViewJson | null>(null);
@@ -105,6 +108,10 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
         ...(ask.range !== undefined ? { range: ask.range } : {}),
         ...(ask.maxPerDay !== undefined ? { maxPerDay: ask.maxPerDay } : {}),
       },
+    }).then((v) => {
+      // R1605: the dialog's own hold is this tab's, never "another tab" on the availability view.
+      if (v.holdId) setHoldId(v.holdId);
+      return v;
     });
   };
 
@@ -127,6 +134,11 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
   }, [enabled, timesKey, pinned, count, platformKey, acctKey, freqKey]);
 
   const view = pinned ? handView : (plan?.asked ?? plan?.calendar ?? null);
+  // R1605: the selected accounts' real schedule, from the moment accounts are picked (rows or not).
+  const availability = useAvailability({ accountIds: o.accountIds, platforms: o.platforms, start, freq, clock: clock ?? "", orderKey: timesKey, holdId, enabled: o.enabled ?? true });
+  const avAccounts = availability.data?.accounts ?? [];
+  /** The batch's new posts with their own accounts (a part with its own time goes only to its places). */
+  const proposals: AvProposal[] = units.map((u) => ({ id: u.id, at: u.at ?? view?.slots.find((s) => s.id === u.id)?.at ?? null, accounts: unitAccounts(avAccounts, u.platforms) }));
   const replan = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     latest.current.onReplan?.();
@@ -144,6 +156,9 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
     checking: handChecking || (enabled && !plan && count > 0),
     pinned,
     units,
+    availability,
+    proposals,
+    timing,
     previewAsk,
     clash,
     closeClash: () => setClash(null),
@@ -162,6 +177,7 @@ export function useBatchCalendar(o: { platforms: readonly string[]; accountIds: 
     refused: async (e: unknown, times: Record<string, string>) => {
       const c = batchConflictOf(e);
       if (!c) return false;
+      availability.refresh();
       const current = await previewAsk({ policy: "custom", at: times }).catch(() => null);
       setClash({ current, changed: { message: c.message, plan: c.plan } });
       return true;

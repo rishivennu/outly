@@ -22,6 +22,8 @@ import { bookingFailure, isBookingAnswer, keyForPayload, newIdempotencyKey } fro
 import { cn } from "@/lib/utils";
 import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { BatchPreview } from "@/components/schedule/BatchPreview";
+import { AccountSchedule } from "@/components/schedule/AccountSchedule";
+import { moveRowTo } from "@/lib/schedule/availability-core";
 import { ScheduleConflictDialog, type ConflictChoice } from "@/components/schedule/ScheduleConflictDialog";
 import { itemId, suggestedTimes, useBatchCalendar, type BulkPlan, type Placement } from "@/components/schedule/useBatchCalendar";
 import { BatchBoard, type BoardCard, type Timing } from "@/components/schedule/BatchBoard";
@@ -315,6 +317,7 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
                   {xOff && `X isn't on ${noX}.`}
                 </p>
               )}
+              <AccountSchedule className="mt-3" availability={cal.availability} tz={tz} inline={rows.length === 0} />
             </section>
 
             {kind === "photo" ? (
@@ -505,6 +508,10 @@ export function BulkPostsPlanner({ kind, accounts, tz, noX }: { kind: BulkKind; 
                 pinned={cal.pinned}
                 onRespace={respace}
                 disabled={busy}
+                availability={cal.availability}
+                proposals={cal.proposals}
+                onMove={(id, iso) => setRows((rs) => moveRowTo(rs, id, iso))}
+                timing={platforms.length > 1 ? timing : undefined}
               />
             )}
 

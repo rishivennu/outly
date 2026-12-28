@@ -112,7 +112,7 @@ export async function releaseHold(ownerId: string, id: string | null | undefined
   await db.setting.deleteMany({ where: { key: holdKey(ownerId, id) } }).catch(() => {});
 }
 
-async function readHolds(ownerId: string, now: Date, exclude: string | null | undefined): Promise<CalEntry[]> {
+export async function readHolds(ownerId: string, now: Date, exclude: string | null | undefined): Promise<CalEntry[]> {
   const rows = await db.setting.findMany({ where: { key: { startsWith: `${HOLD_PREFIX}${ownerId}:` } }, take: 50 }).catch(() => []);
   const out: CalEntry[] = [];
   const stale: string[] = [];
