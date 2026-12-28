@@ -258,10 +258,10 @@ describe("phone layout", () => {
   const main = read("components/content/vault/ContentVault.tsx");
   const det = read("components/content/vault/VaultDetail.tsx");
 
-  test("the switcher is a row of pills a phone swipes sideways, wrapping from 640px; one tap back to every account", () => {
+  test("the switcher is one line of pills (R1611 FitRow: names while they fit, else logos and photos); one tap back to every account", () => {
     expect(sw).not.toContain("Popover");
     expect(sw).not.toContain("<Sheet");
-    expect(sw).toContain('const ROW = "scrollbar-none -m-1 flex gap-2 overflow-x-auto p-1 sm:flex-wrap sm:overflow-visible";');
+    expect(sw).toContain("const ROW = FIT_ROW;");
     expect(sw).toContain(">\n            Show all accounts\n");
   });
 

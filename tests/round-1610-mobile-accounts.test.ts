@@ -18,19 +18,18 @@ const stack = src("components/calendar/StackView.tsx");
 const toolbar = src("components/calendar/CalendarToolbar.tsx");
 
 describe("R1610 account pickers on a phone", () => {
-  test("Analytics: each account is its own pill on a wrapping row, never one pill around them all", () => {
+  test("Analytics: each account is its own pill, never one pill around them all (R1611: on one FitRow line)", () => {
     expect(accounts).toContain('role="radiogroup"');
-    expect(accounts).toContain('className="flex min-w-0 max-w-full flex-wrap gap-2">');
+    expect(accounts).toContain("className={cn(FIT_ROW, \"max-w-full\")}>");
     expect(accounts).not.toContain("rounded-full bg-secondary/60 p-1 hairline");
-    expect(accounts).toContain("min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full");
-    expect(accounts).toContain('<span className="min-w-0 truncate">{fmtHandle(a.username)}</span>');
+    expect(accounts).toContain("min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full");
+    expect(accounts).toContain('<span className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>');
     expect(accounts).toContain('layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[#B5FF00]"');
   });
 
-  test("QuickBar: platform and profile rows wrap, so no pill is cut at the screen edge", () => {
-    expect(bar).toContain('const ROW = "flex min-w-0 flex-wrap gap-2";');
-    expect(bar).not.toContain("overflow-x-auto");
-    expect(bar).toContain('cn(PILL, "min-w-0 pl-1.5 pr-4 sm:max-w-[16rem]"');
+  test("QuickBar: no pill is cut at the edge with no hint (R1611: one FitRow line that swipes and fades)", () => {
+    expect(bar).toContain("const ROW = FIT_ROW;");
+    expect(bar).toContain('cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON');
   });
 
   test("the account filter chip names the profile, not the platform again, and fits a phone", () => {

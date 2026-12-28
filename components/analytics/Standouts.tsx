@@ -10,6 +10,7 @@ import { cn, compact } from "@/lib/utils";
 import { T, ease } from "@/lib/motion/tokens";
 import { ranksFor, rankStandouts, vsAverage, type RankKey, type StandoutPost } from "@/lib/analytics/core";
 import { FoldBody, FoldChevron, FoldTitle, useFold } from "./Fold";
+import { FIT_ICON, FIT_LABEL, useFitRow } from "@/lib/client/fit-row";
 
 /**
  * 1140 "Your standout content": the posts that did best in the chosen range, ranked by what you care about
@@ -28,6 +29,7 @@ export function Standouts({ posts, avgViews, className }: { posts: StandoutPost[
   const ranks = useMemo(() => ranksFor(platforms), [platforms]);
   const shown = useMemo(() => rankStandouts(only ? posts.filter((p) => p.platform === only) : posts, ranks.some((r) => r.k === by) ? by : "views").slice(0, 10), [posts, only, by, ranks]);
   const fold = useFold("content.top");
+  const plats = useFitRow<HTMLDivElement>(only, `${fold.open}|${platforms.join()}`);
   if (!posts.length) return null;
   const pill = "relative h-9 touch:h-11 rounded-full px-3 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
@@ -39,16 +41,17 @@ export function Standouts({ posts, avgViews, className }: { posts: StandoutPost[
         </FoldTitle>
         {fold.open && <div className="relative z-[1] flex flex-wrap items-center gap-2">
           {platforms.length > 1 && (
-            <div role="radiogroup" aria-label="Filter by platform" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1">
+            <div ref={plats} role="radiogroup" aria-label="Filter by platform" className="gseg group/fit edge-fade scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1">
               <button type="button" role="radio" aria-checked={only === null} onClick={() => setOnly(null)} className={cn(pill, only === null ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
                 {only === null && <motion.span layoutId="so-plat" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
                 <span className="relative">All</span>
               </button>
               {platforms.map((p) => (
-                <button key={p} type="button" role="radio" aria-checked={only === p} onClick={() => setOnly(p)} className={cn(pill, "px-2.5", only === p ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                <button key={p} type="button" role="radio" aria-checked={only === p} aria-label={PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => setOnly(p)} className={cn(pill, "shrink-0 px-2.5", FIT_ICON, only === p ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
                   {only === p && <motion.span layoutId="so-plat" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
                   <span className="relative flex items-center gap-1.5">
-                    <PlatformOrb platform={p} size={16} /> {PLATFORM_META[p].name}
+                    <PlatformOrb platform={p} size={16} />
+                    <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{PLATFORM_META[p].name}</span>
                   </span>
                 </button>
               ))}

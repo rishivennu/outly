@@ -8,6 +8,7 @@ import { ScrollX } from "@/components/ui/scroll-x";
 import { compareValue } from "@/lib/analytics/core";
 import type { AnalyticsSummary } from "@/lib/analytics";
 import { FoldBody, FoldChevron, FoldTitle, useFold } from "./Fold";
+import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 type Acct = AnalyticsSummary["byAccount"][number];
 
@@ -27,6 +28,7 @@ export function Compare({ accounts, className }: { accounts: Acct[]; className?:
   const [picked, setPicked] = useState<string[]>(() => accounts.slice(0, 2).map((a) => a.accountId));
   // R1514: the Advanced analytics group opens closed; the card itself folds on its own inside it.
   const fold = useFold("adv.compare");
+  const row = useFitRow<HTMLDivElement>(picked.join(), `${fold.open}|${accounts.map((a) => a.accountId).join()}`);
   if (accounts.length < 2) return null;
   const rows = picked.map((id) => accounts.find((a) => a.accountId === id)).filter((a): a is Acct => !!a);
   const base = rows[0];
@@ -46,7 +48,8 @@ export function Compare({ accounts, className }: { accounts: Acct[]; className?:
       </div>
       <FoldBody fold={fold}>
       <div className="pt-4">
-      <div className="flex flex-wrap gap-2">
+      {/* R1611: one line (FitRow auto layout): handles while they fit, else the photos with their platform badge. */}
+      <div ref={row} role="group" aria-label="Accounts to compare" className={FIT_ROW}>
         {accounts.map((a) => {
           const on = picked.includes(a.accountId);
           return (
@@ -54,15 +57,25 @@ export function Compare({ accounts, className }: { accounts: Acct[]; className?:
               key={a.accountId}
               type="button"
               aria-pressed={on}
+              aria-label={`${fmtHandle(a.username)} on ${PLATFORM_META[a.platform].name}`}
+              title={fmtHandle(a.username)}
               onClick={() => toggle(a.accountId)}
               className={cn(
-                "inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                FIT_ICON,
+                "inline-flex min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full pl-1.5 pr-3 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 on ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70",
               )}
             >
-              <PlatformOrb platform={a.platform} size={18} />
-              <span className="truncate">{fmtHandle(a.username)}</span>
-              <span className="sr-only"> on {PLATFORM_META[a.platform].name}</span>
+              <span className="relative shrink-0" aria-hidden="true">
+                {a.avatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={a.avatar} alt="" width={32} height={32} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />
+                ) : (
+                  <PlatformOrb platform={a.platform} size={32} />
+                )}
+                {a.avatar && <PlatformOrb platform={a.platform} size={14} ring className="absolute -bottom-0.5 -right-1" />}
+              </span>
+              <span aria-hidden="true" className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>
             </button>
           );
         })}

@@ -88,7 +88,7 @@ describe("the switcher is pills", () => {
   });
 
   test("platforms on top, that platform's profiles under them; one platform is a single row", () => {
-    expect(sw).toContain('<div role="group" aria-label="Platforms" className={ROW}>');
+    expect(sw).toContain('<div ref={tops} role="group" aria-label="Platforms" className={ROW}>'); // R1611: FitRow
     expect(sw).toContain('const shown = sc ? accounts.filter((a) => a.platform === sc) : groups.flatMap((g) => g.accounts);');
     expect(sw).toContain("{groups.length < 2 && allPill}");
     expect(sw).toContain("if (accounts.length < 2) return null;");

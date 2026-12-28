@@ -72,12 +72,13 @@ describe("R1530 Inbox filters in the PWA", () => {
     expect(list).toContain("<select value={current} onChange={(e) => pick(e.target.value)}");
   });
   test("All instead of All platforms, platforms as logos only", () => {
-    expect(list).toContain('<span className="hidden pwa:inline">All</span>');
-    expect(list).toContain('className="hidden min-[400px]:inline pwa:hidden"');
+    // R1611: the same short forms also show whenever the FitRow goes compact (a phone, or names that would not fit).
+    expect(list).toContain('<span aria-hidden="true" className="hidden pwa:inline group-data-[fit=compact]/fit:inline">All</span>');
+    expect(list).toContain('<span aria-hidden="true" className={cn("whitespace-nowrap pwa:hidden", FIT_LABEL)}>');
   });
   test("one count, on the Comments or Messages tab: the view pill and the chips repeat none (screen readers still hear them)", () => {
     expect(list).toContain('tabular-nums leading-[17px] pwa:hidden"');
-    expect(list).toContain('className={cn(chip(platform === p), "pwa:px-0")}');
+    expect(list).toContain('className={cn(chip(platform === p), "pwa:px-0", FIT_ICON)}');
     expect(list).toContain("aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting`");
     const pill = list.slice(list.indexOf('<span className="sr-only">Which to show</span>'), list.indexOf("<select value={current}"));
     expect(pill).not.toContain("on.count");

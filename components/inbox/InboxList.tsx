@@ -4,6 +4,7 @@ import { ChevronDown, Users } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 /**
  * 1093: the pieces both inbox tabs share. A mail-client layout: a dense list on the left, the open item on the right,
@@ -265,8 +266,12 @@ export function ScopeBar({
   );
 }
 
-/** Phase 2: "All" plus one chip per platform. Below 400px a chip is the platform's mark only, still named for a screen reader. */
+/**
+ * Phase 2: "All" plus one chip per platform. R1611: one line (FitRow auto layout): names while they fit, the
+ * platform's mark only on a phone or when they would not, still named for a screen reader.
+ */
 export function PlatformChips({ platforms, platform, onPlatform, counts }: { platforms: readonly Platform[]; platform: Platform | "all"; onPlatform: (p: Platform | "all") => void; counts?: Partial<Record<Platform | "all", number>> }) {
+  const row = useFitRow<HTMLDivElement>(platform, platforms.join());
   const chip = (on: boolean) =>
     cn(
       "gchip relative inline-flex min-h-11 min-w-11 shrink-0 snap-start items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
@@ -280,17 +285,17 @@ export function PlatformChips({ platforms, platform, onPlatform, counts }: { pla
       </span>
     ) : null;
   return (
-    <div role="group" aria-label="Platform" className="-my-1 flex min-w-0 flex-1 snap-x items-center gap-1.5 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-20px),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <button type="button" aria-pressed={platform === "all"} aria-label={count("all") ? `All platforms, ${count("all")} waiting` : undefined} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
+    <div ref={row} role="group" aria-label="Platform" className={cn(FIT_ROW, "flex-1 gap-1.5")}>
+      <button type="button" aria-pressed={platform === "all"} aria-label={count("all") ? `All platforms, ${count("all")} waiting` : "All platforms"} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
         {/* R1530: "All" in the Home Screen app, and every platform chip is its logo only there. */}
-        <span className="pwa:hidden">All platforms</span>
-        <span className="hidden pwa:inline">All</span>
+        <span aria-hidden="true" className={cn("whitespace-nowrap pwa:hidden", FIT_LABEL)}>All platforms</span>
+        <span aria-hidden="true" className="hidden pwa:inline group-data-[fit=compact]/fit:inline">All</span>
         {badge("all", platform === "all")}
       </button>
       {platforms.map((p) => (
-        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={cn(chip(platform === p), "pwa:px-0")}>
+        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={cn(chip(platform === p), "pwa:px-0", FIT_ICON)}>
           <PlatformOrb platform={p} size={16} surface={platform === p ? "inverse" : undefined} />
-          <span aria-hidden="true" className="hidden min-[400px]:inline pwa:hidden">
+          <span aria-hidden="true" className={cn("whitespace-nowrap pwa:hidden", FIT_LABEL)}>
             {PLATFORM_META[p].name}
           </span>
           {badge(p, platform === p)}

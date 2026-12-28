@@ -41,6 +41,7 @@ import type { ReconcileSummary } from "@/lib/posts/reconcile";
 import { T } from "@/lib/motion/tokens";
 import { flipCapture, flipPlay, loadFlip, type FlipSnapshot } from "@/lib/motion/flip";
 import { onIdle } from "@/lib/client/when-idle";
+import { useFitRow } from "@/lib/client/fit-row";
 
 const useIso = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -249,6 +250,8 @@ export function ContentLibrary({
     return () => clearTimeout(t);
   }, [query]);
   const searchRef = useRef<HTMLInputElement>(null);
+  // R1611: the status tabs are one line that fades the edge with more and keeps the open tab in view.
+  const tabsRow = useFitRow<HTMLDivElement>(filter);
   const allLoaded = cursors.all === null;
   type Found = { key: string; posts: PostView[]; next: string | null; loading: boolean; err: string | null };
   const [found, setFound] = useState<Found | null>(null);
@@ -565,7 +568,7 @@ export function ContentLibrary({
         }
       />
 
-      <div role="tablist" aria-label="Filter by status" className="scrollbar-none -mx-1 mt-5 flex gap-2 overflow-x-auto px-1 pb-1">
+      <div ref={tabsRow} role="tablist" aria-label="Filter by status" className="edge-fade scrollbar-none -mx-1 mt-5 flex gap-2 overflow-x-auto px-1 pb-1">
         {FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (
           <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => {
               if (f.id !== filter) snapGrid();
@@ -582,8 +585,9 @@ export function ContentLibrary({
 
       {/* R1558: search, sort, filters and view stay in reach while the grid scrolls (from a laptop up; a phone keeps its top bar). */}
       <div data-content-tools className="z-20 -mx-2 mt-3 grid gap-2 rounded-[22px] px-2 py-2 lg:sticky lg:top-[var(--dtop-h,0px)] lg:bg-background/85 lg:backdrop-blur">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative min-w-0 flex-1 basis-60">
+      {/* R1611: on a phone search, Select and Sync share one line; the two buttons are their icons there. */}
+      <div className="flex items-center gap-2 sm:flex-wrap">
+        <label className="relative min-w-0 flex-1 sm:basis-60">
           <span className="sr-only">Search your content</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <input
@@ -603,13 +607,13 @@ export function ContentLibrary({
           )}
         </label>
         {list.length > 0 && (
-          <Button variant={picking ? "primary" : "subtle"} className="min-h-[44px]" aria-pressed={picking} onClick={() => (picking ? clearSelection() : setSelecting(true))}>
-            <ListChecks className="h-4 w-4" aria-hidden="true" /> {picking ? "Done" : "Select"}
+          <Button variant={picking ? "primary" : "subtle"} className="min-h-[44px] shrink-0 max-sm:min-w-11 max-sm:px-0" aria-pressed={picking} aria-label={picking ? "Done selecting" : "Select posts"} title={picking ? "Done" : "Select"} onClick={() => (picking ? clearSelection() : setSelecting(true))}>
+            <ListChecks className="h-4 w-4" aria-hidden="true" /> <span aria-hidden="true" className={cn(!picking && "max-sm:sr-only")}>{picking ? "Done" : "Select"}</span>
           </Button>
         )}
         {counts.published + counts.needs_verification > 0 && (
-          <Button variant="subtle" className="min-h-[44px]" onClick={() => void syncNow()} disabled={syncing} aria-label="Sync now: check with the platforms whether your live posts are still there">
-            <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin")} aria-hidden="true" /> {syncing ? "Checking…" : "Sync now"}
+          <Button variant="subtle" className="min-h-[44px] shrink-0 max-sm:min-w-11 max-sm:px-0" onClick={() => void syncNow()} disabled={syncing} title="Sync now" aria-label="Sync now: check with the platforms whether your live posts are still there">
+            <RefreshCw className={cn("h-4 w-4", syncing && "animate-spin")} aria-hidden="true" /> <span className="max-sm:sr-only">{syncing ? "Checking…" : "Sync now"}</span>
           </Button>
         )}
       </div>

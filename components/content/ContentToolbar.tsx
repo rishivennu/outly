@@ -3,9 +3,10 @@ import { LayoutGrid, List, Rows3, X } from "lucide-react";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { batchLabel, CONTENT_VIEWS, DENSITIES, DENSITY_LABEL, LIBRARY_SORTS, SORT_LABEL, VIEW_LABEL, type ContentView, type Density, type LibraryBatch, type LibrarySort } from "@/components/content/content-view";
 import { cn } from "@/lib/utils";
+import { useFitRow } from "@/lib/client/fit-row";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
-const SELECT = cn("h-11 min-w-0 max-w-[14rem] rounded-full bg-secondary/60 px-3.5 text-sm text-foreground hairline", FOCUS);
+const SELECT = cn("h-11 min-w-0 max-w-[14rem] shrink-0 rounded-full max-sm:max-w-[11rem] bg-secondary/60 px-3.5 text-sm text-foreground hairline", FOCUS);
 const VIEW_ICON = { gallery: LayoutGrid, list: List, compact: Rows3 } as const;
 
 /**
@@ -40,8 +41,10 @@ export function ContentToolbar({
   onDensity: (d: Density) => void;
 }) {
   const chosen = batch ? batches.find((b) => b.id === batch) : null;
+  // R1611: on a phone the tools are one line that swipes (FitRow), so they never stack four rows deep.
+  const row = useFitRow<HTMLDivElement>(view, `${batches.length > 0 || !!batch}|${view}`, true, false);
   return (
-    <div data-content-toolbar className="flex flex-wrap items-center gap-2">
+    <div ref={row} data-content-toolbar className="edge-fade scrollbar-none -m-1 flex items-center gap-2 overflow-x-auto p-1 sm:m-0 sm:flex-wrap sm:overflow-visible sm:p-0">
       <label className="contents">
         <span className="sr-only">Sort</span>
         <select value={sort} onChange={(e) => onSort(e.target.value as LibrarySort)} className={SELECT}>
@@ -77,7 +80,7 @@ export function ContentToolbar({
           </select>
         </label>
       )}
-      <div className="ml-auto flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 sm:ml-auto sm:flex-wrap">
         <div role="group" aria-label="View" className="flex gap-0.5 rounded-full bg-secondary/60 p-0.5 hairline">
           {CONTENT_VIEWS.map((v) => {
             const Icon = VIEW_ICON[v];

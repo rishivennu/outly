@@ -8,6 +8,7 @@ import { useToast } from "@/components/shared/Toast";
 import { api } from "@/lib/client/api";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 import { matchProfile } from "@/lib/profiles-core";
 import type { ProfileView } from "@/lib/profiles";
 
@@ -30,6 +31,8 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
   const platforms = useMemo(() => [...new Set(profiles.map((p) => p.platform))], [profiles]);
   const shown = profiles.filter((p) => (!only || p.platform === only) && matchProfile(p, q));
   const current = profiles.find((p) => p.id === picked) ?? null;
+  const platRow = useFitRow<HTMLDivElement>(only, platforms.join());
+  const photoRow = useFitRow<HTMLUListElement>(picked, `${only}|${shown.map((p) => p.id).join()}`);
 
   const choose = async (id: string | null) => {
     if (id === picked) return;
@@ -56,7 +59,7 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
             {children}
           </div>
           {profiles.length > 4 && (
-            <label className="relative block w-full sm:w-64">
+            <label className="relative block w-full max-sm:hidden sm:w-64">
               <span className="sr-only">Search profiles</span>
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" className="h-11 w-full rounded-full bg-secondary/60 pl-10 pr-4 text-[15px] hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
@@ -65,19 +68,44 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
         </div>
 
         {platforms.length > 1 && (
-          <div role="group" aria-label="Filter by platform" className="mt-4 flex flex-wrap gap-2">
-            <button type="button" aria-pressed={only === null} onClick={() => setOnly(null)} className={cn("gchip h-11 rounded-full px-4 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === null ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
-              Every platform
+          <div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "mt-3")}>
+            <button type="button" aria-pressed={only === null} aria-label="Every platform" onClick={() => setOnly(null)} className={cn("gchip h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === null ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
+              <span aria-hidden="true" className={FIT_LABEL}>Every platform</span>
+              <span aria-hidden="true" className="hidden group-data-[fit=compact]/fit:inline">All</span>
             </button>
             {platforms.map((p) => (
-              <button key={p} type="button" aria-pressed={only === p} onClick={() => setOnly(only === p ? null : p)} className={cn("gchip flex h-11 items-center gap-2 rounded-full pl-2 pr-4 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === p ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
-                <PlatformOrb platform={p} size={26} /> {PLATFORM_META[p].name}
+              <button key={p} type="button" aria-pressed={only === p} aria-label={PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => setOnly(only === p ? null : p)} className={cn("gchip flex h-11 shrink-0 items-center gap-2 rounded-full pl-2 pr-4 text-sm font-medium hairline", FIT_ICON, " focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === p ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
+                <PlatformOrb platform={p} size={26} />
+                <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{PLATFORM_META[p].name}</span>
               </button>
             ))}
           </div>
         )}
 
-        <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-busy={pending}>
+        {/* R1611: on a phone every profile is its photo with the platform badge, in one line (FitRow), not a tile each. */}
+        <ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "mt-3 sm:hidden")}>
+          <li className="shrink-0">
+            <button type="button" aria-pressed={picked === null} aria-label="All profiles, everything combined" disabled={pending} onClick={() => choose(null)} className={cn("grid h-12 w-12 place-items-center rounded-full hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === null ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
+              <Layers className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </li>
+          {shown.map((p) => (
+            <li key={p.id} className="shrink-0">
+              <button type="button" aria-pressed={picked === p.id} aria-label={`${fmtHandle(p.username)} on ${PLATFORM_META[p.platform].name}, ${p.online ? "connected" : p.status === "expired" ? "needs reconnecting" : "offline"}${p.scheduled > 0 ? `, ${p.scheduled} scheduled` : ""}`} title={fmtHandle(p.username)} disabled={pending} onClick={() => choose(p.id)} className={cn("relative grid h-12 w-12 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === p.id ? "ring-2 ring-[hsl(var(--lime))] ring-offset-2 ring-offset-background" : "")}>
+                {p.avatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={p.avatar} alt="" width={44} height={44} loading="lazy" decoding="async" className="h-11 w-11 rounded-full object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <span className="grid h-11 w-11 place-items-center rounded-full bg-secondary font-semibold" aria-hidden="true">{p.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
+                )}
+                <span className="absolute -bottom-0.5 -right-0.5"><PlatformOrb platform={p.platform} size={18} ring /></span>
+                {!p.online && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-warning ring-2 ring-background" aria-hidden="true" />}
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        <ul className="mt-4 grid gap-2 max-sm:hidden sm:grid-cols-2 lg:grid-cols-3" aria-busy={pending}>
           <li>
             <button type="button" aria-pressed={picked === null} disabled={pending} onClick={() => choose(null)} className={cn(tile, picked === null ? on : "hover:bg-secondary/70")}>
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-secondary" aria-hidden="true"><Layers className="h-5 w-5" /></span>

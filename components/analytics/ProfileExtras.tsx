@@ -9,6 +9,7 @@ import { freshness } from "@/lib/analytics/core";
 import { bestBucket, type Bucket } from "@/lib/analytics/profile-core";
 import type { PlatformDashboard } from "@/lib/live/types";
 import { FoldCard } from "./Fold";
+import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 /** 1140: what /api/analytics/profile adds on top of the platform dashboard. */
 export interface ProfileExtras extends PlatformDashboard {
@@ -29,6 +30,7 @@ export interface ProfileExtras extends PlatformDashboard {
  */
 // 1172: lastSyncAt is optional; the dashboard header already says when Outlly last synced, so it leaves it out.
 export function ProfileAccounts({ platform, accounts, active, onPick, busy, lastSyncAt }: { platform: Platform; accounts: ProfileExtras["accounts"]; active: string | null; onPick: (id: string) => void; busy: boolean; lastSyncAt?: string | null }) {
+  const row = useFitRow<HTMLDivElement>(active, accounts.map((a) => a.accountId).join());
   if (accounts.length < 2) return null;
   const fresh = lastSyncAt === undefined ? null : freshness(lastSyncAt);
   return (
@@ -36,32 +38,40 @@ export function ProfileAccounts({ platform, accounts, active, onPick, busy, last
       <h2 id="accts" className="sr-only">
         Accounts on {PLATFORM_META[platform].name}
       </h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label={`Which ${PLATFORM_META[platform].name} account`} className="flex min-w-0 max-w-full flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {/* R1611: one line (FitRow auto layout): handles while they fit, then the photos with the platform badge. */}
+        <div ref={row} role="radiogroup" aria-label={`Which ${PLATFORM_META[platform].name} account`} className={cn(FIT_ROW, "max-w-full")}>
           {accounts.map((a) => (
             <button
               key={a.accountId}
               type="button"
               role="radio"
               aria-checked={a.accountId === active}
+              aria-label={`${fmtHandle(a.username)}${a.status !== "connected" ? ", needs reconnect" : ""}${a.practice ? ", practice" : ""}`}
+              title={fmtHandle(a.username)}
               disabled={busy}
               onClick={() => onPick(a.accountId)}
               className={cn(
-                "relative flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1 pl-1.5 pr-4 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                "relative flex min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full py-1 pl-1.5 pr-4 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                FIT_ICON,
                 a.accountId === active ? "font-semibold text-[#173A24]" : "bg-secondary/60 text-foreground [@media(hover:hover)]:hover:bg-secondary",
               )}
             >
               {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[#B5FF00]" transition={T.glide} />}
-              <span className="relative flex min-w-0 items-center gap-2">
-                {a.avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.avatar} alt="" width={24} height={24} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full object-cover" />
-                ) : (
-                  <PlatformOrb platform={platform} size={32} />
-                )}
-                <span className="min-w-0 truncate">{fmtHandle(a.username)}</span>
-                {a.status !== "connected" && <span className={cn("shrink-0 text-xs font-semibold", a.accountId === active ? "text-[#173A24]" : "text-warning-ink")}>needs reconnect</span>}
-                {a.practice && <span className={cn("shrink-0 text-xs", a.accountId === active ? "text-[#173A24]/80" : "text-muted-foreground")}>practice</span>}
+              <span className="relative flex min-w-0 items-center gap-2" aria-hidden="true">
+                <span className="relative shrink-0">
+                  {a.avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={a.avatar} alt="" width={32} height={32} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />
+                  ) : (
+                    <PlatformOrb platform={platform} size={32} />
+                  )}
+                  {a.avatar && <PlatformOrb platform={platform} size={14} ring className="absolute -bottom-0.5 -right-1" />}
+                  {a.status !== "connected" && <span className="absolute -right-0.5 -top-0.5 hidden h-2.5 w-2.5 rounded-full bg-warning ring-2 ring-background group-data-[fit=compact]/fit:block" />}
+                </span>
+                <span className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>
+                {a.status !== "connected" && <span className={cn("shrink-0 text-xs font-semibold", FIT_LABEL, a.accountId === active ? "text-[#173A24]" : "text-warning-ink")}>needs reconnect</span>}
+                {a.practice && <span className={cn("shrink-0 text-xs", FIT_LABEL, a.accountId === active ? "text-[#173A24]/80" : "text-muted-foreground")}>practice</span>}
               </span>
             </button>
           ))}
