@@ -6,6 +6,9 @@ import { logLearning } from "../intelligence/learning";
 import { clipsWithPosts, ownedClip, type ClipPostView, type ClipView } from "./jobs";
 import { parseSettings } from "./settings-core";
 import { clipPrefill, platformPerformance, performanceLine, type ClipPlatformPerformance, type ClipPrefill } from "./publish-core";
+import { spokenText } from "../agent/captions";
+import { knownLanguage, saveLanguage } from "../captions/multilingual";
+import { detectLanguage, type Detection } from "../captions/multilingual-core";
 
 /**
  * R1323: a rendered clip goes out through Create (/create?clip=<id>), like any other video: the composer gets the
@@ -33,7 +36,26 @@ export async function clipForCreate(ownerId: string, clipId: string): Promise<{ 
   if (!m || !(await (await import("../media/reach")).canReachMedia(ownerId, m))) throw new HttpError(404, "The rendered file is gone. Export the clip again.", "NO_MEDIA");
   const settings = parseSettings(job?.settings ?? null);
   const [clip] = await clipsWithPosts(ownerId, [c]);
-  return { clip, media: await mediaView(m), prefill: clipPrefill(c, settings.platforms) };
+  const language = await clipLanguage(ownerId, c).catch((e) => (console.error("[clipper] language", e), null));
+  return { clip, media: await mediaView(m), prefill: clipPrefill(c, settings.platforms, language) };
+}
+
+/**
+ * R1602: the clip's language, from what was said in ITS part of the job's transcript (the whole video may switch
+ * language). Kept on the rendered file, the one Create and the other surfaces look up; a language already known for
+ * the render (a creator's pick) wins.
+ */
+async function clipLanguage(ownerId: string, c: { jobId: string; start: number; end: number; mediaId: string | null }): Promise<{ det: Detection; heard: string } | null> {
+  if (c.mediaId) {
+    const known = await knownLanguage(ownerId, c.mediaId);
+    if (known) return { det: known.det, heard: known.heard };
+  }
+  const tx = await db.clipTranscript.findFirst({ where: { jobId: c.jobId, ownerId }, select: { language: true, words: true } });
+  if (!tx) return null;
+  const heard = spokenText(tx.words, { start: c.start, end: c.end });
+  const det = detectLanguage([{ text: heard, language: tx.language, origin: "clip" }]);
+  if (c.mediaId && det.status !== "no_speech") await saveLanguage(ownerId, c.mediaId, det, heard);
+  return { det, heard };
 }
 
 /**

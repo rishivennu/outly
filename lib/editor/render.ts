@@ -247,6 +247,8 @@ export async function renderExport(id: string): Promise<RenderOutcome> {
     }
     await db.media.update({ where: { id: media.id }, data: { status: "ready", ...(thumbKey ? { thumbnailKey: thumbKey } : {}) } });
     made = null;
+    // R1602: the export speaks its sources' language, so Create's captions start from it without hearing it again.
+    await import("../captions/multilingual").then((m) => m.inheritLanguage(row.ownerId, ids, media.id)).catch((e) => console.error("[editor-export] language", e));
     await db.editorRender.updateMany({ where: { id }, data: { status: "done", stage: "done", progress: 1, outputMediaId: media.id, minutesUsed: row.minutesReserved, error: null, finishedAt: new Date(), heartbeatAt: new Date() } });
     const sec = Math.max(1, Math.round((Date.now() - t0) / 1000));
     await import("../subscriptions/costs").then((m) => m.recordCost({ userId: row.ownerId, category: "clip_render", units: sec })).catch(() => {});

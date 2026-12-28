@@ -8,6 +8,7 @@ import { chargeRun, transcribeWav } from "../ai/transcribe";
 import { activeAiGrant } from "../ai/entitlements";
 import { assertAiCaptions, assertCaptionVideo } from "../billing/entitlements";
 import { LANG_RE } from "../captions/languages";
+import { rememberHeard } from "../captions/multilingual";
 import type { Word } from "../captions/subtitle-engine";
 import { type ProjectDoc, parseDoc } from "./doc-core";
 import { sourceWindow } from "./media-assist-core";
@@ -135,7 +136,10 @@ const langOf = (v: string | undefined) => (!v || v === "auto" ? "" : v);
 export async function captionPart(who: Who, projectId: string, body: CaptionsInput, deps: CaptionDeps = {}, signal?: AbortSignal): Promise<CaptionPart> {
   const l = await load(who.ownerId, projectId, body.clipIds, deps);
   await gate(who.ownerId);
-  return hear(who, l, body.chunk ?? 0, { run: body.run ?? "", lang: langOf(body.lang), signal }, deps);
+  const r = await hear(who, l, body.chunk ?? 0, { run: body.run ?? "", lang: langOf(body.lang), signal }, deps);
+  // R1602: the first part heard tells the file's language to every other surface (never over a known one).
+  if (r.chunk.index === 0 && r.words.length) await rememberHeard(who.ownerId, r.mediaId, r.words.map((w) => w.w).join(" "), r.language || null).catch((e) => console.error("[editor-captions] language", e));
+  return r;
 }
 
 export type CaptionApply = { project: ProjectView; added: number; language: string; parts: number; clipIds: string[] };
@@ -168,6 +172,7 @@ export async function captionProject(who: Who, projectId: string, input: { clipI
       if (Date.now() > deadline - 5_000) throw new HttpError(504, "That took too long. Try again: the parts already heard are not charged twice.", "TIMEOUT");
       const r = await hear(who, l, c.index, { run, lang: langOf(input.lang), signal, deadline }, deps);
       got.push({ from: r.chunk.from, to: r.chunk.to, words: r.words });
+      if (c.index === l.plan.chunks[0]?.index && r.words.length) await rememberHeard(who.ownerId, r.mediaId, r.words.map((w) => w.w).join(" "), r.language || null).catch((e) => console.error("[editor-captions] language", e));
       lines ??= r.lines;
       language ||= r.language;
     }

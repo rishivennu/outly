@@ -15,6 +15,11 @@ import { getBrandProfile } from "../../intelligence/memory";
 import { createJob } from "../../clipper/jobs";
 import type { AgentTool, ToolCtx, ToolResult } from "../types";
 import { always, asCreator, chargedAi, depCaptions, depStory, fromError, idInput, platformsInput } from "./common";
+import { LANG_RE, languageName } from "../../captions/languages";
+import { knownLanguage, readPrefs } from "../../captions/multilingual";
+import { mainLanguage, needsPick, planVersions, type CaptionPlan } from "../../captions/multilingual-core";
+import { resolveLanguages, writeVersionCopy } from "../../captions/post-captions";
+import { quickFields } from "../../posts/quick-edit";
 
 /** R1410: the content tools. Each one calls the writer Create already uses; nothing here invents a second one. */
 
@@ -268,7 +273,48 @@ async function writeCopy(ctx: ToolCtx, text: string, platforms: Platform[], extr
   return { outcome: "ok", output: { core: value?.core ?? text.split("\n")[0].slice(0, 200), items: items.map(copyItem), source, warnings }, message: `Wrote captions for ${names}.${why}${warn}` };
 }
 
-const captionInput = z.object({ platforms: platformsInput, text: z.string().trim().min(1).max(5000).optional() });
+const captionInput = z.object({
+  platforms: platformsInput,
+  text: z.string().trim().min(1).max(5000).optional(),
+  /** R1602: one version per language, combined per platform ("Telugu and English"); absent = the video's language and the creator's plan. */
+  languages: z.array(z.string().max(20).regex(LANG_RE)).min(2).max(3).optional(),
+});
+
+/** The file the earlier steps worked on (analyze_video's output), newest first. */
+function depMediaId(ctx: Pick<ToolCtx, "deps">): string | null {
+  for (const v of Object.values(ctx.deps ?? {}).reverse()) if (v && typeof v === "object" && typeof (v as { mediaId?: unknown }).mediaId === "string") return (v as { mediaId: string }).mediaId;
+  return null;
+}
+
+/**
+ * R1602: the planner's captions in the video's languages, the way Create writes them (lib/captions/post-captions):
+ * asked for ("in Telugu and English"), or the creator's plan (bilingual by default) on a video whose language is known
+ * and is not English. One AI request. Null = one language is enough, or the versions didn't come: the usual writer runs.
+ */
+async function versionCopy(ctx: ToolCtx, text: string, platforms: Platform[], seen: string | null | undefined, asked?: string[]): Promise<ToolResult | null> {
+  const mediaId = depMediaId(ctx);
+  let languages: string[] = [];
+  let plan: CaptionPlan = { mode: "bilingual" };
+  if (asked && asked.length > 1) languages = (await resolveLanguages(ctx.ownerId, asked, mediaId, text)).languages;
+  else if (mediaId) {
+    const known = await knownLanguage(ctx.ownerId, mediaId).catch(() => null);
+    if (known && !needsPick(known.det)) {
+      plan = (await readPrefs(ctx.ownerId)).plan;
+      languages = planVersions(plan, mainLanguage(known.det));
+    }
+  }
+  if (languages.length < 2) return null;
+  const w = await writeVersionCopy(ctx.ownerId, { languages, sources: { seen: seen ?? null, story: text }, platforms, plan }, { chargeAs: "agent", now: ctx.now, timeoutMs: 30_000 });
+  if (ctx.runId) await db.agentRun.updateMany({ where: { id: ctx.runId, ownerId: ctx.ownerId }, data: { aiCalls: { increment: 1 } } }).catch(() => {});
+  if (!w.ok) return w.blocked ? fromError(w.blocked, "The captions could not be written.") : null;
+  const items = w.copies.map((c) => ({ platform: c.platform, title: null, caption: c.caption, description: quickFields(c.platform).body === "description" ? c.caption : null, hashtags: c.hashtags || null }));
+  const { banned } = await writerContext(ctx.ownerId, text, platforms);
+  const warnings = bannedHits(items.map((i) => ({ ...i, title: undefined, description: i.description ?? undefined, hashtags: i.hashtags ?? "" })), banned);
+  const names = platforms.map((p) => PLATFORM_META[p].name).join(", ");
+  const langs = w.versions.map((v) => languageName(v.lang)).join(" and ");
+  const warn = warnings.length ? ` Check before posting: it uses ${[...new Set(warnings.map((x) => `"${x.word}"`))].join(", ")}, which you asked to avoid.` : "";
+  return { outcome: "ok", output: { core: (w.versions[0]?.text ?? text).split("\n")[0]!.slice(0, 200), items, source: "ai", warnings, versions: w.versions }, message: `Wrote captions in ${langs} for ${names}.${warn}` };
+}
 type CaptionInput = z.infer<typeof captionInput>;
 
 const generateCaption: AgentTool<CaptionInput> = {
@@ -289,6 +335,8 @@ const generateCaption: AgentTool<CaptionInput> = {
     const s = depStory(ctx);
     const text = input.text ?? (s ? [s.hook, s.story].filter((x, i, a) => x && a.indexOf(x) === i).join("\n\n") : "");
     if (!text.trim()) return { outcome: "needs_info", message: "I need a few words about the post to write captions.", question: "What should the caption say? A sentence about the video is enough." };
+    const versions = await versionCopy(ctx, text, input.platforms, s?.seen, input.languages);
+    if (versions) return versions;
     return writeCopy(ctx, text, input.platforms, { seen: s?.seen, duration: s?.duration }, "The captions");
   },
 };

@@ -11,6 +11,7 @@ import { PLATFORMS, type Platform } from "../domain";
 import { atLocal, civilAt, parseTime, resolveDay, resolveRange, timeLabel, type Civil, type DateOpts, type TimeOfDay } from "./dates-core";
 import { parseTags } from "./caption-edit-core";
 import { languageIn, type CaptionLanguage } from "./captions/caption-language-core";
+import { LANG_WORDS, languagesIn } from "../captions/post-captions-core";
 import { anyDayAsk, keepTimeAsk, normalizeAsk, onlyConflictsAsk, parseFrequency, scheduleQuestion, wantsRedistribute, type Frequency } from "./schedule-core";
 
 export const ACTIONS = [
@@ -83,6 +84,8 @@ export type Entities = {
   brief?: string | null;
   /** R1598: the language to write captions in, as asked in this chat; null = the saved default (AgentPrefs.captionLanguage). */
   language?: CaptionLanguage | null;
+  /** R1602: captions in these languages, one version each, combined per platform ("Telugu and English captions"); "video" = the video's own. */
+  languages?: string[] | null;
 };
 
 export const EMPTY: Entities = {
@@ -112,6 +115,7 @@ export const EMPTY: Entities = {
   keepTime: false,
   brief: null,
   language: null,
+  languages: null,
 };
 
 /**
@@ -448,10 +452,13 @@ function spreadEntities(rest: string, o: DateOpts, scopeOf: (r: string, opts: Da
  * Reads one message with rules only. "none" means the rules don't recognise it as work on existing posts or as a
  * follow-up: the caller may ask the model (IntentModel), and otherwise hands it to the content planner.
  */
-const langOf = (s: string): { language?: CaptionLanguage } => {
+const langOf = (s: string): { language?: CaptionLanguage; languages?: string[] } => {
   const l = languageIn(s);
-  return l ? { language: l } : {};
+  const ls = languagesIn(s);
+  return { ...(l ? { language: l } : {}), ...(ls ? { languages: ls } : {}) };
 };
+/** R1602: language words between the verb and "captions" ("generate Telugu and English captions", "write bilingual captions"). */
+const CAP_LANGS = `(?: (?:${LANG_WORDS})(?: ?(?:and|&|\\+|,|/) ?(?:${LANG_WORDS}))*| bilingual)?`;
 
 export function parseTurn(text: string, o: DateOpts): Turn {
   const typed = text.trim().replace(/\s+/g, " ");
@@ -572,7 +579,7 @@ export function parseTurn(text: string, o: DateOpts): Turn {
 
   /* ---- captions for posts that have none ---- */
   // R1598: "wirte captions for them", "there was no captions … write captions", "rewite them": typed fast, still a caption ask.
-  const capWrite = new RegExp(`\\b${CAP_VERB}\\b(?: (?:new|the|their|its|all|my|some|good|proper|real))? captions?\\b`).test(rs);
+  const capWrite = new RegExp(`\\b${CAP_VERB}\\b(?: (?:new|the|their|its|all|my|some|good|proper|real))?${CAP_LANGS} captions?\\b`).test(rs);
   const parts = partsIn(rs);
   // An edit that names its words, a find/replace, hashtags or a title is that edit, never "write captions".
   const namedEdit = quoted.length > 0 || /\b(?:replace|swap|hashtags?|titles?)\b/.test(inTitle(rs) ? rs.replace(/\b(?:in|on) (?:the |their |its )?titles?\b|\btitled\b/g, " ") : rs) || /#[\p{L}\p{N}_]/u.test(rs);
@@ -650,10 +657,12 @@ export function parseTurn(text: string, o: DateOpts): Turn {
   if (lang) {
     // Only a language ("Hindi", "write them in Telugu"), or a language with the parts ("part 2 in Telugu"); any other words are another ask.
     const left = rs.replace(LANG_FILLER, " ").replace(/\s+/g, " ").trim();
-    if (!left) return { kind: "patch", patch: { language: lang }, refs, negated };
+    // R1602: a pair ("Telugu and English") is one version each; a single language drops an earlier pair.
+    const pair = languagesIn(rs);
+    if (!left) return { kind: "patch", patch: { language: lang, ...(pair ? { languages: pair } : {}) }, refs, negated };
     if (LONE_PART.test(left)) {
       const ps = partsIn(left);
-      return { kind: "patch", patch: { query: partsQuery(ps.length ? ps : "any"), language: lang }, refs, negated };
+      return { kind: "patch", patch: { query: partsQuery(ps.length ? ps : "any"), language: lang, ...(pair ? { languages: pair } : {}) }, refs, negated };
     }
   }
 

@@ -20,6 +20,15 @@ import { BULK_UNCERTAIN } from "./bulk-submit";
 import { assertCommit, destinationKeys, planSchedule, preferredTimes, readSchedulePrefs, releaseHold, verifyScheduled, wantedTimes, withScheduleLock, type PlanView } from "../schedule/calendar-server";
 import { frequencyOf, rulesOf, type Frequency, type HM } from "../schedule/calendar-core";
 import type { Civil } from "../agent/dates-core";
+import { parseMeta, serializeMeta } from "../../components/create/story-meta";
+import { knownLanguage, saveLanguage } from "../captions/multilingual";
+import type { Detection } from "../captions/multilingual-core";
+
+/** R1602: a batch's detection onto the file, unless the file's language is already known (a creator's pick, a probe, a transcript). */
+async function keepLanguage(userId: string, mediaId: string, det: Detection) {
+  if (await knownLanguage(userId, mediaId)) return;
+  await saveLanguage(userId, mediaId, det, "");
+}
 
 /**
  * Suggested times for a batch, R1589: from the shared calendar service. Every booked post, post going out and
@@ -186,6 +195,9 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
         {
           const pin = new Map(round.map((r) => [r.platform, r.accountId]));
           const mediaId = format === "text" ? null : it.mediaId!;
+          const meta = format === "video" && it.storyMeta ? parseMeta(it.storyMeta) : null;
+          // R1602: the language this batch heard goes on the file too, so every other surface finds it (never over a known one).
+          if (meta?.ml?.det && mediaId) await keepLanguage(userId, mediaId, meta.ml.det).catch((e) => console.error("[bulk] language", e));
           const post = await db.post.create({
             data: {
               userId,
@@ -197,6 +209,8 @@ export async function bookBatch(userId: string, body: z.infer<typeof bulkSchedul
               splitGroup: group,
               // R1557: what the assistant saw in the video, so the post opens in Create with its story, as one made there.
               ...(format === "video" && it.story?.trim() ? { story: it.story.trim() } : {}),
+              // R1602: the caption in this video's languages and each place's choice, read back and saved clean.
+              ...(meta ? { storyMeta: serializeMeta(meta, it.story?.trim() ?? "") } : {}),
               targets: { create: bulkTargets(it, round.map((r) => r.platform), { exact }).map((t) => ({ ...t, socialAccountId: pin.get(t.platform) ?? null })) },
               // 1131: a photo post's one slide is its main image, as Create saves it.
               ...(format === "photo" ? { items: { create: [{ mediaId: mediaId!, position: 0 }] } } : {}),

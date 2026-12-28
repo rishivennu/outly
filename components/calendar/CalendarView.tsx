@@ -896,7 +896,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       </CardContext.Provider>
 
       {selecting && (
-        <div role="region" aria-label="Selected posts" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] z-50 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-[22px] p-2 pl-4 shadow-xl card-glass bg-card/90 hairline lg:bottom-6">
+        <div role="region" aria-label="Selected posts" className="fixed inset-x-3 bottom-[calc(var(--sa-b)+5.5rem)] z-50 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-[22px] p-2 pl-4 shadow-xl card-glass bg-card/90 hairline lg:bottom-6">
           <span className="tabular-nums mr-auto text-sm font-semibold" aria-live="polite">
             {selected.size ? `${selected.size} selected` : "Tap posts to select them"}
           </span>

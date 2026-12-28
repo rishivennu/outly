@@ -19,6 +19,8 @@ import { BulkKindTabs } from "./BulkKindTabs";
 import { PLATFORM_META, PLATFORMS, platformLength, type Platform } from "@/lib/domain";
 import { BULK_ACCOUNTS_MAX, BULK_MAX, accountRounds, newBatchId, titleFromFilename, titleFromText, tooLongFor } from "@/lib/posts/bulk";
 import { GEN_CONCURRENT, captionProgress, copyPayload, genErrorText, hasWords, missingCopy, stopsTheBatch, titleFromCopy, writeVideoCopy, type CopyMap, type EditCopy, type GenAsk, type GenDeps, type GenState } from "@/lib/client/bulk-captions";
+import { batchStoryMeta, heardLanguage } from "@/lib/client/batch-language";
+import { DEFAULT_PLAN, type CaptionPlan, type MultiMeta } from "@/lib/captions/multilingual-core";
 import { isLongForm } from "@/lib/ai/adapt-core";
 import { CSV_MAX_BYTES, bookingGroups, bookingOutcome, bookingSummary, claimFiles, csvTemplate, decodeCsv, firstTooSoon, importCsv, joinAnd, matchRows, sameFile, splitMatches, type CsvMatch, type CsvRow, type GroupAnswer } from "@/lib/posts/csv";
 import { MEDIA_Q_MAX, type LibraryFile, type LibraryView } from "@/lib/media/library-core";
@@ -84,6 +86,10 @@ interface Row {
   height?: number;
   /** The place whose words are open in the editor. */
   open?: Platform;
+  /** R1602: the caption in this video's languages (its own detection, the creator's plan, each place's choice), saved with the post. */
+  ml?: MultiMeta;
+  /** R1602: the creator changed these words by hand, so the post is booked as their own ("Write my own"): a later caption run keeps them unless asked to replace. */
+  handEdited?: boolean;
 }
 const NO_COPY: EditCopy = { title: "", caption: "", hashtags: "" };
 type LibraryPick = Pick<LibraryFile, "id" | "name" | "duration" | "thumbnailUrl">;
@@ -137,6 +143,9 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const destOf = (r: Row) => r.platforms ?? platforms;
   const roundsOf = (r: Row) => (multi ? accountRounds(acctsFor(destOf(r))).length : 1);
   const [rows, setRows] = useState<Row[]>([]);
+  // R1602: the latest rows, for work that outlives the render it started in (a language lookup once the upload has an id).
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const [hashtags, setHashtags] = useState("");
   // R1558: one batch id per planner session, so every post booked from here (each place group too) shares it and
   // the Calendar and Content can filter by it. The name is the user's; a blank one falls back to the date + count.
@@ -267,6 +276,14 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
   const placesRef = useRef(destOf);
   placesRef.current = destOf;
 
+  // R1602: the creator's caption plan (bilingual by default), applied to every video on its own language.
+  const planRef = useRef<CaptionPlan>(DEFAULT_PLAN);
+  useEffect(() => {
+    api<{ plan: CaptionPlan }>("/api/captions/prefs", { upsell: false })
+      .then((p) => (planRef.current = p.plan ?? DEFAULT_PLAN))
+      .catch(() => {});
+  }, []);
+
   const startGen = useCallback(
     (r: Row, places: Platform[]) => {
       const ask: GenAsk = r.genAsk ?? "all";
@@ -294,8 +311,10 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
           return r.media ? readFrames(`/api/media/${r.media.id}/preview`, 4, signal) : { frames: [], duration: 0 };
         },
         post: (url, body, signal) => api(url, { method: "POST", json: body, signal, upsell: false }),
+        // R1602: each video's own language: the file's cache once it is uploaded, else a short probe of this file.
+        language: (signal) => heardLanguage({ mediaId: rowsRef.current.find((x) => x.key === r.key)?.media?.id ?? r.media?.id ?? null, file: r.file }, signal),
       };
-      writeVideoCopy({ ask, platforms: asked, story: r.story, seen: r.seen, words, duration: r.duration, longForm: isLongForm({ duration: r.duration, width: r.width, height: r.height }) }, deps, ctrl.signal)
+      writeVideoCopy({ ask, platforms: asked, story: r.story, seen: r.seen, words, duration: r.duration, longForm: isLongForm({ duration: r.duration, width: r.width, height: r.height }), plan: ask === "missing" ? null : planRef.current }, deps, ctrl.signal)
         .then((out) => {
           if (ctrl.signal.aborted) return;
           setRows((rs) =>
@@ -315,6 +334,8 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
                 story: out.story,
                 seen: out.seen,
                 storyFrom: out.from,
+                ml: out.ml ?? (ask === "missing" ? x.ml : undefined),
+                handEdited: ask === "missing" ? x.handEdited : false,
                 title,
                 open: x.open && now.includes(x.open) ? x.open : now[0],
               };
@@ -368,7 +389,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
     setRows((rs) => rs.map((r) => (keys.includes(r.key) && r.gen !== "working" && r.gen !== "queued" ? { ...r, gen: "queued", genError: undefined, genAsk: r.story ? "redo" : "all" } : r)));
   };
   const editCopy = (key: string, p: Platform, c: Partial<EditCopy>) =>
-    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, copy: { ...r.copy, [p]: { ...(r.copy?.[p] ?? NO_COPY), ...c } } } : r)));
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, handEdited: true, copy: { ...r.copy, [p]: { ...(r.copy?.[p] ?? NO_COPY), ...c } } } : r)));
 
   /* ---------- R1422: CSV import ---------- */
   const destKey = platforms.join(",");
@@ -573,7 +594,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
     const copy = copyPayload(x.copy, places, tags);
     const title = x.title.trim() || titleFromText(copy?.[0]?.caption || x.caption || "");
     const own = parts?.filter((t) => places.includes(t.platform as Platform)) ?? [];
-    return { mediaId: x.media!.id, title, caption: x.caption, hashtags: tags, scheduledAt: at, ...(own.length ? { times: own.map((t) => ({ platform: t.platform, scheduledAt: t.at })) } : {}), ...(copy ? { copy } : {}), ...(x.story && x.storyFrom === "video" ? { story: x.story.slice(0, 4000) } : {}) };
+    return { mediaId: x.media!.id, title, caption: x.caption, hashtags: tags, scheduledAt: at, ...(own.length ? { times: own.map((t) => ({ platform: t.platform, scheduledAt: t.at })) } : {}), ...(copy ? { copy } : {}), ...(x.story && x.storyFrom === "video" ? { story: x.story.slice(0, 4000) } : {}), ...(x.ml ? { storyMeta: batchStoryMeta(x.ml, x.story ?? "", x.seen ?? "", !!x.handEdited) } : {}) };
   };
 
   /** `placed`: the conflict dialog's choice (how, the days confirmed, the held days, the times it settled on). */
@@ -849,7 +870,7 @@ export function BulkPlanner({ accounts, tz, noX }: { accounts: AccountView[]; tz
                           r={r}
                           n={i + 1}
                           places={destOf(r)}
-                          onCaption={(v) => patch(r.key, { caption: v })}
+                          onCaption={(v) => patch(r.key, { caption: v, handEdited: true })}
                           onCopy={(p, c) => editCopy(r.key, p, c)}
                           onOpen={(p) => patch(r.key, { open: p })}
                           onRetry={() => retryGen([r.key])}

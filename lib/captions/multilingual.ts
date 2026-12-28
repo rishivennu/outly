@@ -287,6 +287,29 @@ export async function knownLanguage(ownerId: string, mediaId: string): Promise<L
   return saveLanguage(ownerId, mediaId, det, text);
 }
 
+/**
+ * R1602: a file made from others (an Editor export) speaks their language: the first source whose language is known
+ * gives it to the new file, unless the new file has one already. Best effort, nothing is heard again.
+ */
+export async function inheritLanguage(ownerId: string, fromIds: readonly string[], toId: string): Promise<LanguageEntry | null> {
+  const has = await db.media.findFirst({ where: { id: toId, userId: ownerId }, select: { analysis: true } });
+  if (!has || languageEntry(has.analysis)) return null;
+  for (const id of fromIds.slice(0, 8)) {
+    if (id === toId) continue;
+    const known = await knownLanguage(ownerId, id);
+    if (known) return saveLanguage(ownerId, toId, known.det, known.heard, !!known.corrected);
+  }
+  return null;
+}
+
+/** R1602: words heard by another engine (the Editor's captions) go on the file, unless its language is known already. */
+export async function rememberHeard(ownerId: string, mediaId: string, heard: string, language: string | null): Promise<LanguageEntry | null> {
+  const text = heard.replace(/\s+/g, " ").trim();
+  if (!text || (await knownLanguage(ownerId, mediaId))) return null;
+  const det = detectLanguage([{ text, language, origin: "cues" }]);
+  return det.status === "no_speech" ? null : saveLanguage(ownerId, mediaId, det, text);
+}
+
 /* ---------------- the probe ---------------- */
 
 export const PROBE_MAX_S = 45;

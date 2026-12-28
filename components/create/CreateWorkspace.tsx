@@ -964,7 +964,9 @@ export function CreateWorkspace({ accounts: accountList, choices: choiceList, in
       if (emptyRef.current) {
         setStory(r.prefill.story);
         setCaptionProposal(null);
-        const sm = startMeta(null, r.prefill.story);
+        // R1602: the clip's language (its own part of the transcript) is known already: the versions follow without a probe.
+        const lang = r.prefill.language;
+        const sm = { ...startMeta(null, r.prefill.story), ...(lang ? { ml: { ...emptyMulti(), det: lang.det } } : {}) };
         metaRef.current = sm;
         setStoryMeta(sm);
         setSubmittedStory(r.prefill.story);

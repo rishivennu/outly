@@ -30,6 +30,8 @@ import { describeOp, planTargetEdit } from "./caption-edit-core";
 import { needsCaption } from "../calendar/where";
 import { ADAPT_MAX } from "../ai/adapt-core";
 import { captionSources, writeCaptions, type CaptionSource } from "./captions";
+import { writeVersionCaptions } from "../captions/post-captions";
+import { languageName } from "../captions/languages";
 import { editedHere, seriesCaption, seriesTagFrom, seriesTagOf } from "./captions/caption-state-core";
 import type { CaptionLanguage } from "./captions/caption-language-core";
 import { onAccount, outsidePickText, watchingText } from "./outcome/empty-core";
@@ -145,6 +147,7 @@ export function whatOf(e: Entities): string {
   if (e.action === "redistribute") return spreadLabel(e);
   if (e.action === "unschedule") return "Take off the schedule and keep as drafts";
   if (e.action === "retry_failed") return "Send the failed destinations again";
+  if (e.action === "generate_captions" && e.languages && e.languages.length > 1) return `${e.rewrite ? "Rewrite the captions" : "Write captions"} in ${listOf(e.languages.map((l) => (l === "video" ? "the video's language" : languageName(l))))}`;
   if (e.action === "generate_captions") return e.rewrite ? "Rewrite the captions" : "Write captions and hashtags";
   if ((e.action as string) === "generate_hashtags") return "Add hashtags";
   if (e.action === "repurpose_best") return `Make a draft of your best ${e.format === "video" ? "video" : "post"}${e.platforms?.length ? ` for ${listOf(e.platforms.map((p) => PLATFORM_META[p].name))}` : ""}`;
@@ -712,7 +715,7 @@ function withNote(found: Map<string, CaptionSource>, posts: FoundPost[], rewrite
  * destination, so the rest of the same post is still written. Words over a platform limit, or using a word the
  * creator asked the agent to avoid, are flagged and never saved.
  */
-async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags", language: CaptionLanguage | null = null, how: { rewrite?: boolean; note?: string | null } = {}): Promise<Built> {
+async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost[], q: TargetScope, restricted: Restricted, mode: "captions" | "hashtags", language: CaptionLanguage | null = null, how: { rewrite?: boolean; note?: string | null; languages?: string[] | null } = {}): Promise<Built> {
   const rewrite = mode === "captions" && !!how.rewrite;
   const sources = withNote(await captionSources(who.ownerId, posts.map((p) => p.id)), posts, rewrite, mode === "captions" ? (how.note ?? null) : null);
   const edited = mode === "captions" ? await editedTexts(who.ownerId, posts.map((p) => p.id)) : new Map<string, string[]>();
@@ -772,7 +775,9 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
     const off = byPost.get(p.id) ?? [];
     const targets = wanting(p);
     const platforms = PLATFORMS.filter((x) => targets.some((t) => t.platform === x));
-    const w = await writeCaptions(who, sources.get(p.id)!, platforms, mode === "captions" ? language : null);
+    // R1602: "Telugu and English captions" = one version per language (lib/captions/post-captions), still one AI request per post.
+    const bilingual = mode === "captions" && (how.languages?.length ?? 0) > 1;
+    const w = bilingual ? await writeVersionCaptions(who, sources.get(p.id)!, platforms, how.languages!, p.mediaId ?? null) : await writeCaptions(who, sources.get(p.id)!, platforms, mode === "captions" ? language : null);
     if (!w.ok) {
       if (w.blocked) {
         state.blocked ??= w.blocked;
@@ -805,7 +810,7 @@ async function writtenRows(who: Who, posts: FoundPost[], blockedPosts: FoundPost
           out.push({ ...base, field: f.body, before: t[f.body], after: t[f.body], status: "skipped", reason: "The writer had nothing for this platform." });
           continue;
         }
-        set.push([f.body, seriesCaption(body, seriesTagOf(t[f.body]) ?? seriesTagOf(t.caption) ?? seriesTagOf(t.description) ?? seriesTagFrom(p.title, p.batchName), language)]);
+        set.push([f.body, seriesCaption(body, seriesTagOf(t[f.body]) ?? seriesTagOf(t.caption) ?? seriesTagOf(t.description) ?? seriesTagFrom(p.title, p.batchName), bilingual ? null : language)]);
         // R1598: a rewrite told what the video really is replaces the old title and hashtags too; otherwise only empty ones are filled.
         const all = rewrite && !!how.note;
         if (f.title && c.title?.trim() && (all || !(t.title ?? "").trim()) && c.title.trim() !== (t.title ?? "").trim()) set.push(["title", c.title.trim()]);
@@ -1068,7 +1073,7 @@ export async function buildPreview(who: Who, input: { taskId: string | null; con
     : flagOff
     ? { rows: switchedOff(who, [...found.posts, ...blockedPosts], e, flag!) }
     : isGenKind(e.action)
-      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags", captionLanguageOf(who, e), { rewrite: e.rewrite, note: e.note }).catch(async (err: unknown) => {
+      ? await writtenRows(who, found.posts, blockedPosts, query, restricted, e.action === "generate_captions" ? "captions" : "hashtags", captionLanguageOf(who, e), { rewrite: e.rewrite, note: e.note, languages: e.languages ?? null }).catch(async (err: unknown) => {
           if (claimed) await dropClaim(claimed);
           throw err;
         })

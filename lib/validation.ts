@@ -289,6 +289,8 @@ export const bulkScheduleSchema = z
             .nullable(),
           /** R1557: what the assistant understood the video to be about, kept on the post as its story. */
           story: z.string().max(4000).optional().nullable(),
+          /** R1602: the caption's languages as Create keeps them (components/create/story-meta "ml"); unreadable = dropped. */
+          storyMeta: z.string().max(20_000).optional().nullable(),
         }),
       )
       .min(1, "Add at least one post.")

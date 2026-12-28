@@ -1,7 +1,7 @@
 import { PLATFORM_META, type Platform } from "../domain";
 import type { MetricKey } from "../insights/post-core";
 import { availabilityOf, type Availability } from "../intelligence/core";
-import { captionOrEmpty } from "../captions/multilingual-core";
+import { captionOrEmpty, type Detection } from "../captions/multilingual-core";
 
 /**
  * R1323: the pure side of posting a clip and reading how it did. What the composer is handed, what the clip screen
@@ -16,14 +16,16 @@ export interface ClipPrefill {
   /** Platforms the job was set up for; empty keeps the composer's defaults. */
   platforms: Platform[];
   clipId: string;
+  /** R1602: the clip's spoken language, from its job's transcript (the clip's own part), and the words heard in it. Absent when unknown. */
+  language?: { det: Detection; heard: string };
 }
 
-export function clipPrefill(clip: { id: string; title: string; hook: string | null; caption: string | null; hashtags: string | null }, platforms: readonly Platform[]): ClipPrefill {
+export function clipPrefill(clip: { id: string; title: string; hook: string | null; caption: string | null; hashtags: string | null }, platforms: readonly Platform[], language?: { det: Detection; heard: string } | null): ClipPrefill {
   const caption = (clip.caption ?? "").trim();
   const tags = (clip.hashtags ?? "").trim();
   // R1600: a clip with no caption opens with its title only when the title is words, never a file name.
   const story = [caption, tags].filter(Boolean).join("\n\n") || captionOrEmpty(clip.title);
-  return { story: story.slice(0, 4000), hook: clip.hook?.trim() || null, title: clip.title.slice(0, 200), platforms: [...platforms], clipId: clip.id };
+  return { story: story.slice(0, 4000), hook: clip.hook?.trim() || null, title: clip.title.slice(0, 200), platforms: [...platforms], clipId: clip.id, ...(language ? { language: { det: language.det, heard: language.heard.slice(0, 2000) } } : {}) };
 }
 
 /** The metrics the clip screen reads for one destination. */
