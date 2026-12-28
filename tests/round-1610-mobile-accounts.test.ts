@@ -24,7 +24,7 @@ describe("R1610 account pickers on a phone", () => {
     expect(accounts).not.toContain("rounded-full bg-secondary/60 p-1 hairline");
     expect(accounts).toContain("min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full");
     expect(accounts).toContain('<span className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>');
-    expect(accounts).toContain('layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[#B5FF00]"');
+    expect(accounts).toContain('layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[hsl(var(--pick))]"');
   });
 
   test("QuickBar: no pill is cut at the edge with no hint (R1611: one FitRow line that swipes and fades)", () => {

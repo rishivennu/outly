@@ -57,7 +57,7 @@ export function ProfileAccounts({ platform, accounts, active, onPick, busy, last
                 a.accountId === active ? "font-semibold text-[#173A24]" : "bg-secondary/60 text-foreground [@media(hover:hover)]:hover:bg-secondary",
               )}
             >
-              {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[#B5FF00]" transition={T.glide} />}
+              {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[hsl(var(--pick))]" transition={T.glide} />}
               <span className="relative flex min-w-0 items-center gap-2" aria-hidden="true">
                 <span className="relative shrink-0">
                   {a.avatar ? (

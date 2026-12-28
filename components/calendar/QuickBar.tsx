@@ -9,7 +9,9 @@ import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-colors duration-200 motion-reduce:transition-none", FOCUS);
-const ON = "bg-[#B5FF00] font-semibold text-[#173A24]";
+const ON = "bg-[hsl(var(--pick))] font-semibold text-[#173A24]"; // R1613: --pick, a step down from full lime
+// R1613: a photo-less profile shows its initial on brand lime; inside the picked fill that glowed, so it goes deep green.
+const ON_INITIAL = "[&_.lime-bg]:bg-none [&_.lime-bg]:bg-[#173A24]/[0.16]";
 const OFF = "bg-secondary/60 text-foreground hairline [@media(hover:hover)]:hover:bg-secondary";
 /** Inside the open platform's capsule the profiles sit on its tint, so they need no outline of their own. */
 const IN = "text-foreground [@media(hover:hover)]:hover:bg-background/70";
@@ -74,7 +76,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
                     aria-label={`${who} on ${name}${reconnect ? ", needs reconnecting" : ""}`}
                     title={who}
                     onClick={() => onPick(tapProfile(pick, a.id, accounts))}
-                    className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON, on ? ON : IN, !on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
+                    className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON, on ? cn(ON, ON_INITIAL) : IN, !on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
                   >
                     {/* R1611: the photo carries its platform's badge, so a photo alone says whose account and where. */}
                     <span className="relative shrink-0">

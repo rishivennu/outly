@@ -162,7 +162,7 @@ describe("phone screens (source)", () => {
     expect(drawer).toContain("<ThemeToggle plain");
     expect(drawer).not.toContain("<ThemeToggle compact");
     expect(drawer.lastIndexOf("Log out")).toBeGreaterThan(drawer.lastIndexOf("Appearance"));
-    expect(drawer).toContain("w-[min(85vw,360px)]");
+    expect(drawer).toContain("max-w-[520px]"); // R1613: full-screen glass, the list capped
     expect(drawer).toContain("h-12");
     expect(drawer).toContain("panel.current?.focus({ preventScroll: true })");
   });

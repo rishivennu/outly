@@ -46,27 +46,31 @@ export function drawerItems(teammate: boolean, tabsHidden = false, gates: NavGat
 
 /** 1154: one row style for every pick in the drawer: 48px tall, a pressed state, hover only where hover exists. */
 const ROW =
-  "group flex h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] font-medium outline-none transition-[background-color,color] duration-nav ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-foreground/[0.09]";
-// R1292: the page you are on is the shared solid lime fill with dark ink; the rest is quiet grey at 60%.
-const IDLE = "text-foreground/60 [@media(hover:hover)]:hover:bg-foreground/[0.06] [@media(hover:hover)]:hover:text-foreground";
+  "group flex h-12 w-full items-center gap-3.5 rounded-2xl px-3 text-left text-[17px] font-medium outline-none transition-[background-color,color] duration-nav ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-foreground/[0.09]";
+// R1292: the page you are on is the shared solid lime fill with dark ink. R1613: the rest sits on frosted glass now,
+// so idle rows are 85% foreground (60% grey washed out over the blurred page).
+const IDLE = "text-foreground/85 [@media(hover:hover)]:hover:bg-foreground/[0.06] [@media(hover:hover)]:hover:text-foreground";
 const ON = "bg-lime font-semibold text-lime-foreground active:bg-lime";
-const ICON = "h-[18px] w-[18px] shrink-0 text-muted-foreground transition-colors duration-nav ease-out motion-reduce:transition-none group-aria-[current=page]:text-lime-foreground";
+const ICON = "h-5 w-5 shrink-0 text-foreground/65 transition-colors duration-nav ease-out motion-reduce:transition-none group-aria-[current=page]:text-lime-foreground";
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <section aria-labelledby={id} className="pt-3 first:pt-1">
-      <h2 id={id} className="px-3 pb-1 text-[12px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{title}</h2>
+      <h2 id={id} className="px-3 pb-1.5 text-[12px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{title}</h2>
       <div className="flex flex-col gap-0.5">{children}</div>
     </section>
   );
 }
 
 /**
- * Phone menu (1100, regrouped in 1154): the top bar's menu button opens a full-height drawer from the right.
+ * Phone menu (1100, regrouped in 1154): the top bar's menu button opens the menu over the whole screen.
+ * R1613: no panel any more. The page goes behind a full-screen frosted layer (.mdrawer-scrim: blurred, dark
+ * translucent in dark mode, light in light mode, solid under reduced transparency) and the rows sit straight on it.
  * Who is signed in comes first and opens My profile; then Workspace, My account and Support & billing, the
  * Light / Dark / System choice in words, and Log out on its own at the bottom, outside the scrolling list.
  * Radix Dialog gives the overlay, focus trap, scroll lock, Escape and outside-tap close; a pick or a route change
- * closes it too. It slides in on a time-based curve (.mdrawer in globals.css) and only fades under reduced motion.
+ * closes it too, and so does a tap on the empty glass beside the list. The glass fades up while the rows slide in
+ * from the right on a time-based curve (.mdrawer in globals.css); under reduced motion both only fade.
  * Safe areas pad the top, right and bottom so nothing sits under the notch or the home indicator.
  */
 export function MobileDrawer({ className }: { className?: string }) {
@@ -126,11 +130,14 @@ export function MobileDrawer({ className }: { className?: string }) {
           </button>
         </Dialog.Trigger>
         <Dialog.Portal>
-          <Dialog.Overlay className="mdrawer-scrim fixed inset-0 z-[65] bg-foreground/35 lg:hidden" />
+          <Dialog.Overlay className="mdrawer-scrim fixed inset-0 z-[65] lg:hidden" />
           <Dialog.Content
             ref={panel}
             aria-describedby={undefined}
             onKeyDown={menuKeys}
+            // The menu covers the whole screen, so Radix never sees an outside tap: a tap on empty glass (data-glass:
+            // the frame, the column, the list around the rows) closes it instead. A scroll never fires a click.
+            onClick={(e) => (e.target as HTMLElement).hasAttribute("data-glass") && close()}
             onOpenAutoFocus={(e) => {
               e.preventDefault();
               if (byPointer.current) panel.current?.focus({ preventScroll: true });
@@ -150,10 +157,11 @@ export function MobileDrawer({ className }: { className?: string }) {
               loggingOut.current = false;
               ask(trigger.current);
             }}
-            className="mdrawer fixed bottom-0 right-0 top-0 z-[66] flex w-[min(85vw,360px)] flex-col bg-background outline-none focus:outline-none focus-visible:outline-none lg:hidden"
+            data-glass=""
+            className="mdrawer fixed inset-0 z-[66] flex flex-col outline-none focus:outline-none focus-visible:outline-none lg:hidden"
           >
             <Dialog.Title className="sr-only">Menu</Dialog.Title>
-            <div ref={body} className="flex min-h-0 flex-1 flex-col">
+            <div ref={body} data-glass="" className="mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col">
               <div className="flex items-center gap-1 px-2 pb-2 pt-3">
                 <WhoCard size={44} href="/settings?tab=profile" onPick={close} className="min-w-0 flex-1" />
                 <Dialog.Close className="mtop-btn shrink-0" aria-label="Close menu">
@@ -162,7 +170,7 @@ export function MobileDrawer({ className }: { className?: string }) {
               </div>
               <div className="acct-sep mx-3" role="separator" />
               {/* The list scrolls on its own; the header and Log out stay put. */}
-              <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+              <div data-lenis-prevent data-glass="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
                 <Section id="dr-work" title="Workspace">
                   <button
                     type="button"

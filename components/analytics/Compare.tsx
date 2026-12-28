@@ -63,7 +63,7 @@ export function Compare({ accounts, className }: { accounts: Acct[]; className?:
               className={cn(
                 FIT_ICON,
                 "inline-flex min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full pl-1.5 pr-3 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                on ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70",
+                on ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70",
               )}
             >
               <span className="relative shrink-0" aria-hidden="true">

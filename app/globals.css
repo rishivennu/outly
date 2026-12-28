@@ -34,6 +34,7 @@
     --lime: 78 92% 50%;                /* fills, glows, highlights (1038: a touch less neon on light) */
     --lime-ink: 84 85% 24%;            /* lime used AS text on light: 5.4:1 on background */
     --lime-foreground: 240 10% 6%;
+    --pick: 79 74% 48%;                /* R1613: a picked profile: lime a step down from --lime, 7.2:1 with #173A24 ink */
     --lavender: 262 90% 94%;
     --cyan: 190 90% 42%;
     --pink: 330 85% 55%;
@@ -119,6 +120,7 @@
     --lime: 78 100% 55%;
     --lime-ink: 78 100% 62%;
     --lime-foreground: 240 6% 6%;
+    --pick: 80 66% 47%;                /* R1613: dimmer on dark, where full lime glared; 6.5:1 with #173A24 */
     --lavender: 262 40% 18%;
     --cyan: 190 95% 60%;
     --pink: 330 90% 66%;
@@ -4181,16 +4183,23 @@ html.dark .rail-tip { background: hsl(240 5% 17%); }
 @keyframes acct-out { to { opacity: 0; transform: scale(.97); } }
 @keyframes acct-fade-out { to { opacity: 0; } }
 
-/* 1100 phone menu drawer (MobileDrawer): full height from the right, clear of the notch and home indicator. */
+/* 1100 phone menu (MobileDrawer), clear of the notch and home indicator. R1613: no panel; the whole screen turns
+   into frosted glass (the page blurred under a translucent tint) and the rows sit straight on it. Solid where
+   backdrop-filter is missing, under reduced transparency and with more contrast. */
 .mdrawer {
   padding-top: var(--sa-t);
   padding-right: var(--sa-r);
   padding-bottom: var(--sa-b);
-  border-radius: 28px 0 0 28px;
-  box-shadow: inset 1px 0 0 hsl(var(--foreground) / .08), -24px 0 60px -24px rgb(0 0 0 / .45);
+  padding-left: var(--sa-l);
 }
-html.dark .mdrawer { background: hsl(240 5% 8.5%); }
-.mdrawer-scrim { -webkit-tap-highlight-color: transparent; }
+.mdrawer-scrim { -webkit-tap-highlight-color: transparent; background: hsl(0 0% 99% / .96); }
+html.dark .mdrawer-scrim { background: hsl(240 6% 6% / .96); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mdrawer-scrim { background: hsl(0 0% 99% / .66); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); }
+  html.dark .mdrawer-scrim { background: hsl(240 6% 6% / .68); }
+}
+@media (prefers-reduced-transparency: reduce) { .mdrawer-scrim, html.dark .mdrawer-scrim { background: hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+html[data-contrast="more"] .mdrawer-scrim { background: hsl(var(--background)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 @media (prefers-reduced-motion: no-preference) {
   .mdrawer[data-state="open"] { animation: mdrawer-in var(--m-nav) var(--m-ease-out); }
   .mdrawer[data-state="closed"] { animation: mdrawer-out calc(var(--m-nav) / 2) var(--m-ease-in) forwards; } /* R1255: a close takes half its open */
@@ -4201,8 +4210,9 @@ html.dark .mdrawer { background: hsl(240 5% 8.5%); }
   .mdrawer[data-state="open"], .mdrawer-scrim[data-state="open"] { animation: page-fade .12s ease; }
   .mdrawer[data-state="closed"], .mdrawer-scrim[data-state="closed"] { animation: acct-fade-out .1s ease forwards; }
 }
-@keyframes mdrawer-in { from { transform: translateX(100%); } }
-@keyframes mdrawer-out { to { transform: translateX(100%); } }
+/* R1613: the rows slide in a quarter of the screen and fade, so they arrive with the glass instead of a panel edge. */
+@keyframes mdrawer-in { from { opacity: 0; transform: translateX(24%); } }
+@keyframes mdrawer-out { to { opacity: 0; transform: translateX(16%); } }
 
 /* 1100 first launch from the Home Screen (PwaWelcome), redesigned in 1101, R1180 and R1389. R1389, a sticker collage
    after the cut-paper references: warm grained paper in light, the brand ink with a violet glow in dark; logo top-left,

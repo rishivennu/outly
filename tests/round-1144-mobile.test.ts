@@ -57,8 +57,9 @@ describe("touch targets", () => {
 });
 
 describe("phone menus", () => {
-  test("studio drawer is at most 85% of the screen wide", () => {
-    expect(read("components/shell/MobileDrawer.tsx")).toContain("w-[min(85vw,360px)]");
+  test("studio menu covers the screen in frosted glass, the list capped for tablets (R1613)", () => {
+    expect(read("components/shell/MobileDrawer.tsx")).toContain('className="mdrawer fixed inset-0 z-[66] flex flex-col outline-none');
+    expect(read("components/shell/MobileDrawer.tsx")).toContain("max-w-[520px]");
   });
   test("marketing menu returns focus to its button on Escape", () => {
     const nav = read("components/marketing/Nav.tsx");

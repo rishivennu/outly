@@ -72,7 +72,7 @@ describe("R1292 phone tab bars", () => {
 describe("R1292 menus and settings", () => {
   test("drawer: current row solid lime with dark ink and icon, idle rows at 60%", () => {
     expect(drawer).toContain('const ON = "bg-lime font-semibold text-lime-foreground active:bg-lime";');
-    expect(drawer).toContain('const IDLE = "text-foreground/60 ');
+    expect(drawer).toContain('const IDLE = "text-foreground/85 '); // R1613: rows on frosted glass
     expect(drawer).toContain("group-aria-[current=page]:text-lime-foreground");
     expect(drawer).not.toContain("bg-secondary font-semibold");
   });

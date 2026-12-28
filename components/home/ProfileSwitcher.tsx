@@ -14,7 +14,7 @@ import type { ProfileView } from "@/lib/profiles";
 
 const tile =
   "relative flex min-h-[72px] w-full items-center gap-3 rounded-[20px] px-3.5 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait";
-const on = "bg-[hsl(var(--lime)/0.16)] ring-2 ring-[hsl(var(--lime))]";
+const on = "bg-[hsl(var(--pick)/0.16)] ring-2 ring-[hsl(var(--pick))]"; // R1613: --pick, softer than full lime
 
 /**
  * Every profile a manager runs, on Home (1037). Picking one scopes Home, Content, Calendar, Analytics and the
@@ -85,13 +85,13 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
         {/* R1611: on a phone every profile is its photo with the platform badge, in one line (FitRow), not a tile each. */}
         <ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "mt-3 sm:hidden")}>
           <li className="shrink-0">
-            <button type="button" aria-pressed={picked === null} aria-label="All profiles, everything combined" disabled={pending} onClick={() => choose(null)} className={cn("grid h-12 w-12 place-items-center rounded-full hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === null ? "bg-[hsl(var(--lime)/0.18)] ring-2 ring-[hsl(var(--lime))]" : "hover:bg-secondary/70")}>
+            <button type="button" aria-pressed={picked === null} aria-label="All profiles, everything combined" disabled={pending} onClick={() => choose(null)} className={cn("grid h-12 w-12 place-items-center rounded-full hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
               <Layers className="h-5 w-5" aria-hidden="true" />
             </button>
           </li>
           {shown.map((p) => (
             <li key={p.id} className="shrink-0">
-              <button type="button" aria-pressed={picked === p.id} aria-label={`${fmtHandle(p.username)} on ${PLATFORM_META[p.platform].name}, ${p.online ? "connected" : p.status === "expired" ? "needs reconnecting" : "offline"}${p.scheduled > 0 ? `, ${p.scheduled} scheduled` : ""}`} title={fmtHandle(p.username)} disabled={pending} onClick={() => choose(p.id)} className={cn("relative grid h-12 w-12 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === p.id ? "ring-2 ring-[hsl(var(--lime))] ring-offset-2 ring-offset-background" : "")}>
+              <button type="button" aria-pressed={picked === p.id} aria-label={`${fmtHandle(p.username)} on ${PLATFORM_META[p.platform].name}, ${p.online ? "connected" : p.status === "expired" ? "needs reconnecting" : "offline"}${p.scheduled > 0 ? `, ${p.scheduled} scheduled` : ""}`} title={fmtHandle(p.username)} disabled={pending} onClick={() => choose(p.id)} className={cn("relative grid h-12 w-12 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === p.id ? "ring-2 ring-[hsl(var(--pick))] ring-offset-2 ring-offset-background" : "")}>
                 {p.avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={p.avatar} alt="" width={44} height={44} loading="lazy" decoding="async" className="h-11 w-11 rounded-full object-cover" referrerPolicy="no-referrer" />
