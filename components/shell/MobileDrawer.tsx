@@ -191,14 +191,9 @@ export function MobileDrawer({ className }: { className?: string }) {
                 <Section id="dr-help" title={who.teammate ? "Support" : "Support & billing"}>
                   {more.map((m) => link(m.href === "/billing" ? { ...m, label: "Billing" } : m))}
                 </Section>
-                <section aria-labelledby="dr-theme" className="pt-3">
-                  <h2 id="dr-theme" className="px-3 pb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Appearance</h2>
-                  <div className="px-1">
-                    <ThemeToggle plain className="flex w-full [&>button]:h-11 [&>button]:flex-1" />
-                  </div>
-                </section>
               </div>
-              <div className="border-t border-foreground/[0.08] px-2 pb-2 pt-2">
+              {/* R1614: Log out and the Light / Dark / System switch (icons, right) share the bottom row. */}
+              <div className="flex items-center gap-2 border-t border-foreground/[0.08] px-2 pb-2 pt-2">
                 <button
                   type="button"
                   data-mi=""
@@ -206,11 +201,12 @@ export function MobileDrawer({ className }: { className?: string }) {
                     loggingOut.current = true;
                     close();
                   }}
-                  className={cn(ROW, IDLE)}
+                  className={cn(ROW, IDLE, "w-auto min-w-0 flex-1")}
                 >
                   <LogOut className={ICON} strokeWidth={1.9} aria-hidden="true" />
                   Log out
                 </button>
+                <ThemeToggle compact plain className="shrink-0" />
               </div>
             </div>
           </Dialog.Content>

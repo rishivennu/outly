@@ -159,9 +159,10 @@ describe("phone screens (source)", () => {
   test("drawer: profile link, three sections, labelled theme, Log out outside the list", () => {
     expect(drawer).toContain('<WhoCard size={44} href="/settings?tab=profile"');
     for (const t of ['title="Workspace"', 'title="My account"', '"Support & billing"']) expect(drawer).toContain(t);
-    expect(drawer).toContain("<ThemeToggle plain");
-    expect(drawer).not.toContain("<ThemeToggle compact");
-    expect(drawer.lastIndexOf("Log out")).toBeGreaterThan(drawer.lastIndexOf("Appearance"));
+    // R1614: the theme switch is icons only, on the right of the Log out row.
+    expect(drawer).toContain('<ThemeToggle compact plain className="shrink-0" />');
+    expect(drawer.indexOf("<ThemeToggle compact plain")).toBeGreaterThan(drawer.lastIndexOf("Log out"));
+    expect(drawer).not.toContain("Appearance");
     expect(drawer).toContain("max-w-[520px]"); // R1613: full-screen glass, the list capped
     expect(drawer).toContain("h-12");
     expect(drawer).toContain("panel.current?.focus({ preventScroll: true })");

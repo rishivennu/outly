@@ -34,7 +34,7 @@
     --lime: 78 92% 50%;                /* fills, glows, highlights (1038: a touch less neon on light) */
     --lime-ink: 84 85% 24%;            /* lime used AS text on light: 5.4:1 on background */
     --lime-foreground: 240 10% 6%;
-    --pick: 79 74% 48%;                /* R1613: a picked profile: lime a step down from --lime, 7.2:1 with #173A24 ink */
+    --pick: 82 76% 54%;                /* R1613/R1614: a picked profile: a clean lime a step down from --lime, 8.1:1 with #173A24 ink */
     --lavender: 262 90% 94%;
     --cyan: 190 90% 42%;
     --pink: 330 85% 55%;
@@ -120,7 +120,7 @@
     --lime: 78 100% 55%;
     --lime-ink: 78 100% 62%;
     --lime-foreground: 240 6% 6%;
-    --pick: 80 66% 47%;                /* R1613: dimmer on dark, where full lime glared; 6.5:1 with #173A24 */
+    --pick: 82 68% 50%;                /* R1613/R1614: dimmer on dark, where full lime glared; 7.2:1 with #173A24 */
     --lavender: 262 40% 18%;
     --cyan: 190 95% 60%;
     --pink: 330 90% 66%;

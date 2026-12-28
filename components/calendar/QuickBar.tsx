@@ -11,7 +11,10 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-colors duration-200 motion-reduce:transition-none", FOCUS);
 const ON = "bg-[hsl(var(--pick))] font-semibold text-[#173A24]"; // R1613: --pick, a step down from full lime
 // R1613: a photo-less profile shows its initial on brand lime; inside the picked fill that glowed, so it goes deep green.
-const ON_INITIAL = "[&_.lime-bg]:bg-none [&_.lime-bg]:bg-[#173A24]/[0.16]";
+const ON_INITIAL = "[&_.lime-bg]:bg-none [&_.lime-bg]:bg-[#173A24]/[0.16] group-data-[fit=compact]/fit:[&_.lime-bg]:bg-[hsl(var(--lime))]"; // compact: no fill behind it, so it stays lime
+// R1614: a logo or photo alone (compact row) is not filled when picked, which put a lime disc behind a full-colour
+// logo; it gets a soft tint and a lime ring instead, the way a picked photo reads elsewhere.
+const ON_ICON = "group-data-[fit=compact]/fit:bg-[hsl(var(--pick)/0.2)] group-data-[fit=compact]/fit:font-medium group-data-[fit=compact]/fit:ring-2 group-data-[fit=compact]/fit:ring-inset group-data-[fit=compact]/fit:ring-[hsl(var(--pick))]";
 const OFF = "bg-secondary/60 text-foreground hairline [@media(hover:hover)]:hover:bg-secondary";
 /** Inside the open platform's capsule the profiles sit on its tint, so they need no outline of their own. */
 const IN = "text-foreground [@media(hover:hover)]:hover:bg-background/70";
@@ -51,7 +54,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
           const name = PLATFORM_META[g.platform].name;
           const whole = pick.platform === g.platform && !pick.accounts.length;
           const logo = (
-            <button key={g.platform} type="button" data-cal-platform={g.platform} aria-pressed={whole} aria-label={`${name}, ${g.accounts.length}`} title={name} onClick={() => onPick(tapPlatform(pick, g.platform, accounts))} className={cn(PILL, "pl-1.5 pr-4", FIT_ICON, whole ? ON : open === g.platform ? IN : OFF)}>
+            <button key={g.platform} type="button" data-cal-platform={g.platform} aria-pressed={whole} aria-label={`${name}, ${g.accounts.length}`} title={name} onClick={() => onPick(tapPlatform(pick, g.platform, accounts))} className={cn(PILL, "pl-1.5 pr-4", FIT_ICON, whole ? cn(ON, ON_ICON) : open === g.platform ? IN : OFF)}>
               <PlatformOrb platform={g.platform} size={28} />
               <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{name}</span>
               <span aria-hidden="true" className={cn("tabular-nums text-[13px]", FIT_LABEL, whole ? "text-[#173A24]/80" : "text-muted-foreground")}>{g.accounts.length}</span>
@@ -76,7 +79,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
                     aria-label={`${who} on ${name}${reconnect ? ", needs reconnecting" : ""}`}
                     title={who}
                     onClick={() => onPick(tapProfile(pick, a.id, accounts))}
-                    className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON, on ? cn(ON, ON_INITIAL) : IN, !on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
+                    className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON, on ? cn(ON, ON_INITIAL, ON_ICON) : IN, !on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
                   >
                     {/* R1611: the photo carries its platform's badge, so a photo alone says whose account and where. */}
                     <span className="relative shrink-0">
