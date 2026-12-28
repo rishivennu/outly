@@ -11,7 +11,8 @@ const glow = ws.slice(ws.indexOf("function Glow() {"), ws.indexOf("}\n", ws.inde
 
 describe("R1526 Create glow under the rail", () => {
   test("on desktop the layer is fixed behind everything; phones keep it in the page", () => {
-    expect(glow).toContain('<div className="pointer-events-none absolute inset-0 overflow-hidden lg:fixed lg:z-[-1]" aria-hidden="true">');
+    // R1609: on a phone the layer also runs up behind the see-through top bar.
+    expect(glow).toContain('<div className="pointer-events-none absolute inset-0 overflow-hidden max-lg:-top-32 lg:fixed lg:z-[-1]" aria-hidden="true">');
   });
   test("the lime glow starts 160px before the page edge, folded (104px) and open (264px)", () => {
     expect(glow).toContain("blur-[120px] dark:opacity-[0.1] lg:left-[-56px] lg:[html[data-rail=open]_&]:left-[104px]");

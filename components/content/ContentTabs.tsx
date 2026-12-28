@@ -104,8 +104,13 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
  */
 export function ContentHeader({ eyebrow, title, lede, aside, children }: { eyebrow: string; title: React.ReactNode; lede?: React.ReactNode; aside?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <header className="frame-bleed relative -mt-8 overflow-hidden pb-2 pt-6 lg:-mt-14 lg:pt-8">
-      <div className="pointer-events-none absolute left-[-6%] top-[-170px] h-[280px] w-[min(720px,80%)] rounded-full bg-accent/15 blur-[90px] dark:bg-accent/20" aria-hidden="true" />
+    <header className="frame-bleed relative -mt-8 overflow-x-clip pb-2 pt-6 lg:-mt-14 lg:pt-8">
+      {/* R1609: the glow is one light on the page, not a band. Clipped to the header it stopped in a line under the
+          phone's see-through top bar and another under the tabs (user 12-28). It now starts 128px higher, behind
+          the bar, and .band-glow fades it out before the header ends (and before the rail on a desktop). */}
+      <div className="band-glow pointer-events-none absolute inset-x-0 -top-32 bottom-0 overflow-hidden" aria-hidden="true">
+        <div className="absolute left-[-6%] top-[-42px] h-[280px] w-[min(720px,80%)] rounded-full bg-accent/15 blur-[90px] dark:bg-accent/20" />
+      </div>
       <div className="relative flex items-center justify-between gap-x-10">
         <div className="min-w-0 flex-1">
           <p className="eyebrow mb-2 pwa:hidden">{eyebrow}</p>

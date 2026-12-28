@@ -7,11 +7,11 @@ import type { CalendarAccount } from "@/lib/calendar/load";
 import { cn } from "@/lib/utils";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const PILL = cn("inline-flex min-h-11 shrink-0 snap-start items-center gap-2 rounded-full text-sm transition-colors duration-200 motion-reduce:transition-none", FOCUS);
+const PILL = cn("inline-flex min-h-11 max-w-full shrink-0 items-center gap-2 rounded-full text-sm transition-colors duration-200 motion-reduce:transition-none", FOCUS);
 const ON = "bg-[#B5FF00] font-semibold text-[#173A24]";
 const OFF = "bg-secondary/60 text-foreground hairline [@media(hover:hover)]:hover:bg-secondary";
-/** Swipes sideways inside itself on a phone, so the page never does. */
-const ROW = "scrollbar-none -m-1 flex min-w-0 snap-x gap-2 overflow-x-auto p-1";
+/** R1610: wraps onto more lines, so every platform and profile stays in view on a phone; nothing is cut at the edge. */
+const ROW = "flex min-w-0 flex-wrap gap-2";
 
 /**
  * R1603: the Calendar's quick platform and profile bar. All accounts, then one pill per platform; a platform shows
@@ -70,7 +70,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
                 aria-pressed={on}
                 aria-label={`${name} on ${PLATFORM_META[platform].name}${reconnect ? ", needs reconnecting" : ""}`}
                 onClick={() => onPick(tapProfile(pick, a.id, accounts))}
-                className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", on ? ON : OFF)}
+                className={cn(PILL, "min-w-0 pl-1.5 pr-4 sm:max-w-[16rem]", on ? ON : OFF)}
               >
                 <AccountAvatar src={a.avatar} name={name} className="h-8 w-8" />
                 <span className="min-w-0 truncate">{name}</span>

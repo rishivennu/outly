@@ -1,7 +1,7 @@
 "use client";
 import { memo } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, CalendarClock, Layers } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarClock, Layers } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TextTile, postText } from "@/components/shared/TextTile";
@@ -57,6 +57,9 @@ export function BatchPill({ post, onBatch, className }: { post: Pick<CalendarPos
   );
 }
 
+/** A row's up and down buttons (StackView reorders a day with them). */
+const STEP = "grid h-11 w-11 place-items-center rounded-2xl text-muted-foreground hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
+
 export const titleOf = (p: CalendarPost) => p.title ?? p.hook?.split("\n")[0] ?? "Untitled";
 const platformsLabel = (p: CalendarPost) => [...new Set(p.targets.map((t) => PLATFORM_META[t.platform]?.name ?? t.platform))].join(", ");
 
@@ -72,6 +75,11 @@ type Props = {
   dragging?: boolean;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
+  /** R1610: StackView's up and down steps; plain values so the memo still holds. */
+  stepDay?: string;
+  stepFirst?: boolean;
+  stepLast?: boolean;
+  onStep?: (day: string, id: string, dir: -1 | 1) => void;
 };
 
 function Draggable({ post, dragging, onDragStart, onDragEnd, className, children }: Pick<Props, "post" | "dragging" | "onDragStart" | "onDragEnd"> & { className?: string; children: React.ReactNode }) {
@@ -98,7 +106,7 @@ function Draggable({ post, dragging, onDragStart, onDragEnd, className, children
 }
 
 function PostCardImpl(props: Props) {
-  const { post: p, status, tz, variant, onOpen, onMove, onBatch } = props;
+  const { post: p, status, tz, variant, onOpen, onMove, onBatch, stepDay, stepFirst, stepLast, onStep } = props;
   const { workspace } = useUser();
   const x = useCardExtras();
   const selecting = !!x?.selecting;
@@ -141,14 +149,20 @@ function PostCardImpl(props: Props) {
 
   if (variant === "row") {
     const caption = captionOf(p);
+    const steps = stepDay !== undefined && !!onStep && !selecting;
+    const menu = !!x?.menu && !selecting;
+    const move = !menu && !!onMove && !selecting && (p.status === "scheduled" || p.status === "draft");
+    const batchTool = !!onBatch && !!p.batchId;
+    // R1610: on a phone the tools sit in a line inside the card, under the words, so the words get the full width.
+    const tools = steps || menu || move || batchTool;
     return (
-      <Draggable {...props} className="flex min-w-0 items-stretch gap-2">
+      <Draggable {...props} className={cn("flex min-w-0 items-stretch gap-2", tools && "max-sm:flex-col max-sm:gap-0 max-sm:rounded-2xl max-sm:bg-card/60 max-sm:hairline", tools && picked && "max-sm:ring-2 max-sm:ring-inset max-sm:ring-[#B5FF00]")}>
         <button
           type="button"
           onClick={tap}
           aria-label={label}
           aria-pressed={selecting ? picked : undefined}
-          className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl bg-card/60 p-2.5 text-left hairline transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", picked && "ring-2 ring-inset ring-[#B5FF00]")}
+          className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl p-2.5 text-left transition-[background-color,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tools ? "sm:bg-card/60 sm:hairline" : "bg-card/60 hairline", picked && (tools ? "sm:ring-2 sm:ring-inset sm:ring-[#B5FF00]" : "ring-2 ring-inset ring-[#B5FF00]"))}
         >
           {selecting && <SelectTick on={picked} />}
           <span className="relative aspect-[3/4] w-14 shrink-0 overflow-hidden rounded-xl bg-secondary hairline">
@@ -171,8 +185,8 @@ function PostCardImpl(props: Props) {
               )}
               <StatusBadge status={status} label={badge} className="py-0.5" />
             </span>
-            <span className="block truncate text-sm font-semibold">{titleOf(p)}</span>
-            {caption && <span className="line-clamp-2 text-xs text-muted-foreground">{caption}</span>}
+            <span className="block break-words text-sm font-semibold max-sm:line-clamp-2 sm:truncate">{titleOf(p)}</span>
+            {caption && <span className="line-clamp-2 break-words text-xs text-muted-foreground">{caption}</span>}
             {(p.targets.length > 0 || bare || batch) && (
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
                 {p.targets.length > 0 && (
@@ -196,28 +210,44 @@ function PostCardImpl(props: Props) {
             <PartsLine post={p} tz={tz} />
           </span>
         </button>
-        {onBatch && p.batchId && (
-          <button
-            type="button"
-            onClick={() => onBatch(p.batchId!, p.batchName)}
-            aria-label={`Batch ${batch}. Show only this batch`}
-            className="grid min-h-11 w-11 shrink-0 place-items-center rounded-2xl text-muted-foreground hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Layers className="h-4 w-4" aria-hidden="true" />
-          </button>
+        {tools && (
+          <div className="flex shrink-0 items-center gap-2 max-sm:px-2.5 max-sm:pb-2.5">
+            {steps && (
+              <div className="flex gap-1 sm:order-last sm:flex-col sm:justify-center">
+                <button type="button" className={STEP} disabled={stepFirst} onClick={() => onStep!(stepDay!, p.id, -1)} aria-label={`Move ${titleOf(p)} up`}>
+                  <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button type="button" className={STEP} disabled={stepLast} onClick={() => onStep!(stepDay!, p.id, 1)} aria-label={`Move ${titleOf(p)} down`}>
+                  <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2 max-sm:ml-auto">
+              {batchTool && (
+                <button
+                  type="button"
+                  onClick={() => onBatch!(p.batchId!, p.batchName)}
+                  aria-label={`Batch ${batch}. Show only this batch`}
+                  className="grid min-h-11 w-11 shrink-0 place-items-center rounded-2xl text-muted-foreground hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Layers className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+              {menu ? (
+                <PostMenu post={p} menu={x!.menu!} title={titleOf(p)} className="shrink-0 self-center" />
+              ) : move ? (
+                <button
+                  type="button"
+                  onClick={() => onMove!(p)}
+                  aria-label={`${{ move: "Move", schedule: "Schedule", save_time: "Set a time for" }[timeAction(p.status, workspace?.role)]} ${titleOf(p)}`}
+                  className="grid min-h-11 w-11 shrink-0 place-items-center rounded-2xl text-muted-foreground hairline transition-[background-color,color,transform] duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </div>
         )}
-        {x?.menu && !selecting ? (
-          <PostMenu post={p} menu={x.menu} title={titleOf(p)} className="shrink-0 self-center" />
-        ) : onMove && !selecting && (p.status === "scheduled" || p.status === "draft") ? (
-          <button
-            type="button"
-            onClick={() => onMove(p)}
-            aria-label={`${{ move: "Move", schedule: "Schedule", save_time: "Set a time for" }[timeAction(p.status, workspace?.role)]} ${titleOf(p)}`}
-            className="grid min-h-11 w-11 shrink-0 place-items-center rounded-2xl text-muted-foreground hairline transition-[background-color,color,transform] duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <CalendarClock className="h-4 w-4" aria-hidden="true" />
-          </button>
-        ) : null}
       </Draggable>
     );
   }

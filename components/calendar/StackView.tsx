@@ -1,18 +1,16 @@
 "use client";
 import Link from "next/link";
-import { ArrowDown, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/shared/Skeleton";
 import { fmt } from "@/components/shell/UserContext";
 import { dayKey } from "@/lib/client/tz";
 import { placedAt } from "@/lib/calendar/range";
 import { cn } from "@/lib/utils";
-import { PostCard, movable, titleOf } from "./PostCard";
+import { PostCard, movable } from "./PostCard";
 import { useCardExtras, type CardItem } from "./CardBits";
 import type { CardHandlers } from "./DayView";
 
 export type DropProps = React.HTMLAttributes<HTMLElement> & { "data-drop"?: boolean };
-const STEP = "grid h-11 w-11 place-items-center rounded-2xl text-muted-foreground hairline transition-colors duration-200 motion-reduce:transition-none [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
 const ms = (p: CardItem) => {
   const at = placedAt(p);
   return at ? +new Date(at) : Infinity;
@@ -86,18 +84,8 @@ export function StackView({ posts, loading, error, hasMore, onMore, empty, today
                 return (
                   <li key={p.id} {...drop} className={cn("flex min-w-0 items-stretch gap-2 rounded-2xl", over && "shadow-[0_-3px_0_0_#B5FF00]")}>
                     <div className="min-w-0 flex-1">
-                      <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} onBatch={h.onBatch} dragging={h.dragId === p.id} onDragStart={h.onDragStart} onDragEnd={h.onDragEnd} />
+                      <PostCard post={p} status={h.statusOf(p)} tz={h.tz} variant="row" onOpen={h.onOpen} onMove={h.onMove} onBatch={h.onBatch} dragging={h.dragId === p.id} onDragStart={h.onDragStart} onDragEnd={h.onDragEnd} {...(steps ? { stepDay: g.key, stepFirst: i === 0, stepLast: i === order.length - 1, onStep } : {})} />
                     </div>
-                    {steps && (
-                      <div className="flex shrink-0 flex-col justify-center gap-1">
-                        <button type="button" className={STEP} disabled={i === 0} onClick={() => onStep(g.key, p.id, -1)} aria-label={`Move ${titleOf(p)} up`}>
-                          <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <button type="button" className={STEP} disabled={i === order.length - 1} onClick={() => onStep(g.key, p.id, 1)} aria-label={`Move ${titleOf(p)} down`}>
-                          <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    )}
                   </li>
                 );
               })}

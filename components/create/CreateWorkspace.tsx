@@ -2679,9 +2679,11 @@ function Glow() {
   // fades on under the rail's glass. The lime glow keeps its place by the page's left edge: the rail column is 104px
   // folded and 264px open (rail plus its 12px gutters), so it starts 160px before that.
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden lg:fixed lg:z-[-1]" aria-hidden="true">
-      <div className="animate-morph absolute -left-40 -top-40 h-[520px] w-[520px] bg-lime opacity-[0.13] blur-[120px] dark:opacity-[0.1] lg:left-[-56px] lg:[html[data-rail=open]_&]:left-[104px]" />
-      <div className="animate-morph absolute right-0 top-[60dvh] h-[480px] w-[480px] bg-accent opacity-[0.1] blur-[130px] [animation-delay:-6s]" />
+    // R1609: on a phone the layer starts 128px higher, behind the see-through top bar, so the glow runs up to the
+    // top of the screen instead of stopping in a line under the bar (user 12-28). The glows move down to match.
+    <div className="pointer-events-none absolute inset-0 overflow-hidden max-lg:-top-32 lg:fixed lg:z-[-1]" aria-hidden="true">
+      <div className="animate-morph absolute -left-40 -top-40 h-[520px] w-[520px] bg-lime opacity-[0.13] blur-[120px] dark:opacity-[0.1] lg:left-[-56px] lg:[html[data-rail=open]_&]:left-[104px] max-lg:-top-8" />
+      <div className="animate-morph absolute right-0 top-[60dvh] h-[480px] w-[480px] bg-accent opacity-[0.1] blur-[130px] [animation-delay:-6s] max-lg:top-[calc(60dvh+8rem)]" />
     </div>
   );
 }

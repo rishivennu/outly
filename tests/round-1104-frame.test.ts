@@ -58,7 +58,7 @@ describe("1104 the frame", () => {
   });
   test("the Content header bleeds to the frame edge with the shared gutter", () => {
     // R1497: one band for every Content tab (Posts, Media Library, Content Vault, Repeats), in ContentTabs.tsx.
-    expect(src("components/content/ContentTabs.tsx")).toContain('"frame-bleed relative -mt-8 overflow-hidden pb-2 pt-6 lg:-mt-14 lg:pt-8"'); // R1504: compact
+    expect(src("components/content/ContentTabs.tsx")).toContain('"frame-bleed relative -mt-8 overflow-x-clip pb-2 pt-6 lg:-mt-14 lg:pt-8"'); // R1504: compact; R1609: clips sideways only
     for (const p of ["components/content/ContentLibrary.tsx", "components/content/MediaLibrary.tsx", "components/content/vault/ContentVault.tsx", "components/recycle/RepeatsView.tsx"]) expect(src(p), p).toMatch(/<ContentHeader\s/);
   });
   test("loaders match the page they stand in for, so nothing jumps when it lands", () => {

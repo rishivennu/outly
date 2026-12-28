@@ -37,7 +37,7 @@ export function ProfileAccounts({ platform, accounts, active, onPick, busy, last
         Accounts on {PLATFORM_META[platform].name}
       </h2>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label={`Which ${PLATFORM_META[platform].name} account`} className="flex flex-wrap gap-1 rounded-full bg-secondary/60 p-1 hairline">
+        <div role="radiogroup" aria-label={`Which ${PLATFORM_META[platform].name} account`} className="flex min-w-0 max-w-full flex-wrap gap-2">
           {accounts.map((a) => (
             <button
               key={a.accountId}
@@ -47,21 +47,21 @@ export function ProfileAccounts({ platform, accounts, active, onPick, busy, last
               disabled={busy}
               onClick={() => onPick(a.accountId)}
               className={cn(
-                "relative flex h-11 items-center gap-2 rounded-full px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                a.accountId === active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                "relative flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full py-1 pl-1.5 pr-4 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                a.accountId === active ? "font-semibold text-[#173A24]" : "bg-secondary/60 text-foreground [@media(hover:hover)]:hover:bg-secondary",
               )}
             >
-              {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-              <span className="relative flex items-center gap-2">
+              {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[#B5FF00]" transition={T.glide} />}
+              <span className="relative flex min-w-0 items-center gap-2">
                 {a.avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.avatar} alt="" width={24} height={24} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-6 w-6 rounded-full object-cover" />
+                  <img src={a.avatar} alt="" width={24} height={24} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full object-cover" />
                 ) : (
-                  <PlatformOrb platform={platform} size={22} />
+                  <PlatformOrb platform={platform} size={32} />
                 )}
-                {fmtHandle(a.username)}
-                {a.status !== "connected" && <span className="text-xs font-semibold text-warning-ink">needs reconnect</span>}
-                {a.practice && <span className="text-xs text-muted-foreground">practice</span>}
+                <span className="min-w-0 truncate">{fmtHandle(a.username)}</span>
+                {a.status !== "connected" && <span className={cn("shrink-0 text-xs font-semibold", a.accountId === active ? "text-[#173A24]" : "text-warning-ink")}>needs reconnect</span>}
+                {a.practice && <span className={cn("shrink-0 text-xs", a.accountId === active ? "text-[#173A24]/80" : "text-muted-foreground")}>practice</span>}
               </span>
             </button>
           ))}

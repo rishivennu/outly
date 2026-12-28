@@ -50,7 +50,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
     return () => clearTimeout(t);
   }, [text, onFilters]);
   const set = (k: FilterKey, v: string | null) => onFilters({ ...latest.current, [k]: v || null, ...(k === "platform" && v ? { account: null } : {}) });
-  const pills = filterPills(filters, { account: (id) => { const a = accounts.find((x) => x.id === id); return a ? accountLabel(a) : undefined; }, batch: batchName });
+  const pills = filterPills(filters, { account: (id) => { const a = accounts.find((x) => x.id === id); return a ? (a.name ?? accountLabel(a)) : undefined; }, batch: batchName });
   const shownAccounts = filters.platform ? accounts.filter((a) => a.platform === filters.platform) : accounts;
   const n = filterCount(filters);
 
@@ -196,7 +196,8 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
                 type="button"
                 onClick={() => (p.key === "q" ? (setText(""), onFilters({ ...latest.current, q: "" })) : set(p.key, null))}
                 aria-label={`Remove ${p.label}`}
-                className={cn("inline-flex min-h-11 max-w-[16rem] items-center gap-1.5 rounded-full bg-secondary px-3 text-sm hairline [@media(hover:hover)]:hover:bg-secondary/70", RING)}
+                title={p.label}
+                className={cn("inline-flex min-h-11 max-w-full items-center sm:max-w-[16rem] gap-1.5 rounded-full bg-secondary px-3 text-sm hairline [@media(hover:hover)]:hover:bg-secondary/70", RING)}
               >
                 <span className="truncate">{p.label}</span>
                 <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
