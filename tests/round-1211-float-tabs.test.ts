@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { TAB_SCROLL_START, tabScrollStep, type TabScroll } from "../lib/client/tab-bar";
+import { dockForcedOpen, dockScrollAt, dockStep, type DockScroll } from "../lib/client/dock-core";
 import { SHAKE_X, shakeTargets } from "../lib/client/shake";
 
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
@@ -16,52 +16,34 @@ const rule = (sel: string) => {
   return css.slice(i, css.indexOf("}", i));
 };
 
-// A long page: 3000px tall in a 800px viewport, so end = 2200.
-const END = 2200;
 const VP = 800;
-const step = (s: TabScroll, y: number, hold?: { still?: boolean; typing?: boolean }) => tabScrollStep(s, y, END, VP, hold);
-const scrollTo = (from: TabScroll, ys: number[], hold?: { still?: boolean; typing?: boolean }) => ys.reduce((s, y) => step(s, y, hold), from);
 
-describe("R1211 compact rule (tabScrollStep)", () => {
-  test("starts open and stays open near the top", () => {
-    expect(TAB_SCROLL_START.compact).toBe(false);
-    expect(scrollTo(TAB_SCROLL_START, [10, 40, 79]).compact).toBe(false);
+// R1620: the compact rule (tabScrollStep) became the dock's fold progress (dockStep, 0 open .. 1 folded); the same
+// promises, now on the progress: open near the top, small moves do nothing, jitter never flips it, a turn runs back.
+describe("R1211 -> R1620 fold rule (dockStep)", () => {
+  const run = (from: DockScroll, ys: number[]) => ys.reduce((s, y, i) => dockStep(s, y, (i + 1) * 16), from);
+  test("starts open and stays open near the top and on a short page", () => {
+    expect(dockScrollAt(0, 0).p).toBe(0);
+    expect(dockForcedOpen({ y: 20, scrollHeight: 3000, viewport: VP, mode: "dynamic" })).toBe(true);
+    expect(dockForcedOpen({ y: 400, scrollHeight: 900, viewport: VP, mode: "dynamic" })).toBe(true);
+    expect(dockForcedOpen({ y: 400, scrollHeight: 3000, viewport: VP, mode: "dynamic" })).toBe(false);
   });
-  test("reading on (scrolling down) more than 48px in one run compacts; small moves do not", () => {
-    const at: TabScroll = { y: 100, run: 0, compact: false };
-    expect(step(at, 140).compact).toBe(false); // 40px: not yet
-    expect(step(at, 149).compact).toBe(true); // 49px: compact
-    expect(scrollTo(at, [120, 140, 160]).compact).toBe(true); // three strokes add up
+  test("reading on folds it gradually; small moves (under 10px) do not", () => {
+    const at = dockScrollAt(100, 0);
+    expect(dockStep(at, 108, 16).p).toBe(0);
+    expect(run(at, [120, 140, 160]).p).toBeCloseTo(50 / 220, 5);
+    expect(run(at, [400]).p).toBe(1);
   });
-  test("12px back up opens it; jitter of a few px does not flip either way", () => {
-    const folded = scrollTo(TAB_SCROLL_START, [100, 200]);
-    expect(folded.compact).toBe(true);
-    expect(step(folded, 195).compact).toBe(true); // 5px of jitter
-    expect(step(folded, 187).compact).toBe(false); // 13px back
-    // a flip of direction restarts the run: 5 down after 5 up is not a 10px run
-    const open = step(folded, 187);
-    expect(scrollTo(open, [192, 187, 192, 187]).compact).toBe(false);
+  test("jitter of a few px does not flip it either way, a turn runs back from where it is", () => {
+    const half = run(dockScrollAt(100, 0), [220]);
+    expect(half.p).toBeCloseTo(110 / 220, 5);
+    expect(run(half, [215, 220, 215]).p).toBeCloseTo(half.p, 5);
+    expect(run(half, [190]).p).toBeCloseTo(half.p - 20 / 120, 5);
   });
-  test("the same state coming back is the same state (no re-render, no animation while the direction holds)", () => {
-    const folded = scrollTo(TAB_SCROLL_START, [100, 200]);
-    const more = scrollTo(folded, [240, 280, 320]);
-    expect(more.compact).toBe(true);
-    expect(more.run).toBe(folded.run + 120);
-  });
-  test("the top of the page, the end, a short page and reduced motion always open it", () => {
-    const folded = scrollTo(TAB_SCROLL_START, [100, 200]);
-    expect(step(folded, 60).compact).toBe(false);
-    expect(step(folded, END - 40).compact).toBe(false);
-    expect(tabScrollStep(folded, 400, 500, 800).compact).toBe(false); // end 500 < 600 (three quarters of the viewport)
-    expect(step(folded, 400, { still: true }).compact).toBe(false);
-    expect(step(folded, 400, { still: true }).run).toBe(0);
-  });
-  test("typing holds the state: the page moving under the keyboard counts for nothing", () => {
-    const folded = scrollTo(TAB_SCROLL_START, [100, 200]);
-    expect(step(folded, 150, { typing: true }).compact).toBe(true);
-    const open: TabScroll = { y: 100, run: 0, compact: false };
-    expect(step(open, 400, { typing: true }).compact).toBe(false);
-    expect(step(open, 400, { typing: true }).run).toBe(0);
+  test("typing, reduced motion and the end of the page are the hook's (Nav.tsx useDock)", () => {
+    expect(nav).toContain("!!document.activeElement?.matches(TYPING)");
+    expect(nav).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+    expect(nav).toContain("const y = dockY(window.scrollY, st.page, st.vh);");
   });
 });
 
@@ -83,7 +65,7 @@ describe("R1211 floating pill", () => {
     const r = rule(".mtab");
     expect(r).toContain("transform-origin: 50% 100%;");
     expect(r).toContain("transition: transform .3s var(--ease-liquid), height .3s var(--ease-liquid);");
-    expect(css).toContain(".mtab[data-compact] { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }");
+    expect(css).toContain(".mtab[data-compact]:not([data-dock]) { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }");
     // the liquid curve is the one asked for
     expect(css).toMatch(/--m-ease-out: cubic-bezier\(0\.16, ?1, ?0\.3, ?1\)/);
     expect(css).toContain(":root { --ease-liquid: var(--m-ease-out); }");
@@ -93,25 +75,25 @@ describe("R1211 floating pill", () => {
   });
   test("on a phone on its side the pill is 54px, 8px off the edge, and compact only drops to 50px", () => {
     expect(css).toContain(".mtab { height: 54px; padding: 2px 6px; bottom: calc(var(--sa-b) + 8px); }");
-    expect(css).toContain(".mtab[data-compact] { height: 50px; transform: none; }");
+    expect(css).toContain(".mtab[data-compact]:not([data-dock]) { height: 50px; transform: none; }");
     expect(css).toContain(".mmain { padding-bottom: calc(var(--sa-b) + 86px); }");
   });
-  test("Nav.tsx: one rAF per scroll burst, cleanup, data-compact on the bar and the html, never hidden", () => {
-    const hook = nav.slice(nav.indexOf("function useCompactOnScroll"), nav.indexOf("export function MobileNav"));
-    expect(hook).toContain("if (!raf) raf = requestAnimationFrame(check);");
-    expect(hook).toContain("s.current = tabScrollStep(s.current, window.scrollY, end, window.innerHeight, { still: still.matches, typing: typing() });");
-    expect(hook).toContain("setCompact(s.current.compact);");
+  test("Nav.tsx: one rAF per scroll burst, cleanup, data-compact on the bar and the html, never hidden (R1620: useDock)", () => {
+    const hook = nav.slice(nav.indexOf("function useDock"), nav.indexOf("export function MobileNav"));
+    expect(hook).toContain("if (!raf) raf = requestAnimationFrame(frame);");
+    expect(hook).toContain("st.s = dockStep(st.s, y, t);");
+    expect(hook).not.toContain("setCompact");
     expect(hook).toContain('window.removeEventListener("scroll", onScroll);');
     expect(hook).toContain("grew.disconnect();");
     expect(hook).toContain("cancelAnimationFrame(raf);");
+    expect(hook).toContain('el.toggleAttribute("data-compact", flags[0] === "1");');
+    expect(hook).toContain('root.toggleAttribute("data-tabs-compact", flags[0] === "1");');
     const tabs = nav.slice(nav.indexOf("export function MobileNav"), nav.indexOf("export function MobileTopBar"));
-    expect(tabs).toContain('data-compact={compact ? "" : undefined}');
-    expect(tabs).toContain('toggleAttribute("data-tabs-compact", compact)');
     expect(tabs).not.toContain("inert");
     expect(tabs).not.toContain("data-hidden");
-    // the same five tabs, same routes, labels and icons as before
-    expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"];');
-    expect(tabs).toContain("tabs.map(({ href, label, icon: Icon })");
+    // the same five tabs, same routes, labels and icons as before; R1620: the quick action in the centre
+    expect(tabs).toContain("const hrefs = useMemo(() => dockHrefs(prefs.quick), [prefs.quick]);");
+    expect(tabs).toContain("tabs.map(({ href, label, icon: Icon }, i)");
     expect(tabs).toContain('aria-current={active ? "page" : undefined}');
     // icons only (the creator's call, 11-19), each tab still named for assistive tech
     expect(tabs).toContain('<span className="sr-only">{label}</span>');

@@ -1,5 +1,6 @@
 /** 1100: pulse rail (collapsible pill sidebar) + desktop account menu. */
 import { describe, expect, test } from "bun:test";
+import { DOCK_HREF, DOCK_QUICKS } from "../lib/client/dock-core";
 import { readFileSync } from "node:fs";
 import { accountItems, isActive, railScript, RAIL_KEY, workspaceItems } from "../components/shell/nav-items";
 
@@ -65,7 +66,7 @@ describe("1100 phone drawer", () => {
   const drawer = src("components/shell/MobileDrawer.tsx");
   const bar = nav.slice(nav.indexOf("export function MobileTopBar"));
   test("tab bar: Home, Create, Calendar, Inbox, Analytics; no More panel left", () => {
-    expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"];');
+    expect([...DOCK_QUICKS].map((q) => DOCK_HREF[q])).toEqual(["/home", "/create", "/calendar", "/inbox", "/analytics"]); // R1620: the dock's five
     expect(nav).not.toContain("more-panel");
     expect(css).not.toContain(".mtab-more");
   });

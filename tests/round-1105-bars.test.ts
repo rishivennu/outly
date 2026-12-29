@@ -1,5 +1,6 @@
 /** 1105: status bar in step with the theme, one coordinated theme switch, and the refined phone top and tab bars. */
 import { describe, expect, test } from "bun:test";
+import { DOCK_HREF, DOCK_QUICKS } from "../lib/client/dock-core";
 import { readFileSync } from "node:fs";
 import { iosStatusBarStyle, THEME_COLOR, THEME_SWITCH_MS } from "@/lib/theme/colors";
 import { themeScript } from "@/lib/theme/script";
@@ -127,7 +128,7 @@ describe("1105 phone top bar", () => {
 
 describe("1105 tab bar", () => {
   test("same five tabs on a lighter pill, equal widths, no liquid glass", () => {
-    expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"];');
+    expect([...DOCK_QUICKS].map((q) => DOCK_HREF[q])).toEqual(["/home", "/create", "/calendar", "/inbox", "/analytics"]); // R1620: the dock's five
     // 1115 docked it full width; 11-19 it floats again: the 60px height and the 440px cap live in .mtab (globals.css).
     expect(tabs).toContain("fixed inset-x-0 z-40");
     expect(tabs).not.toContain("max-w-[480px]");
@@ -153,11 +154,12 @@ describe("1105 tab bar", () => {
     expect(src("app/(studio)/layout.tsx")).toContain("pb-[calc(var(--sa-b)+96px)]") // R1403: 24px clear of the bar;
     expect(css).toContain('html[data-contrast="more"] .mtab { background: hsl(var(--card));');
   });
-  test("compacts scrolling down a long page (11-19; it used to hide), back on scroll up, top, end, route change and short pages", () => {
-    const hook = nav.slice(nav.indexOf("function useCompactOnScroll"), nav.indexOf("export function MobileNav"));
-    expect(hook).toContain("setCompact(false);\n    s.current = { y: window.scrollY, run: 0, compact: false };\n  }, [path]);");
-    expect(hook).toContain("new ResizeObserver(onScroll)");
-    expect(hook).toContain('matches("input, textarea, select, [contenteditable]")');
+  test("folds scrolling down a long page (R1620: the dock; 11-19 compacted, 1105 hid), back on scroll up, top, route change and short pages", () => {
+    const hook = nav.slice(nav.indexOf("function useDock"), nav.indexOf("export function MobileNav"));
+    expect(hook).toContain("ctl.current?.open(ROUTE_QUIET);");
+    expect(hook).toContain("}, [path, prefs.mode]);");
+    expect(hook).toContain("new ResizeObserver(onResize)");
+    expect(nav).toContain(`const TYPING = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";`);
     expect(tabs).not.toContain("onFocusCapture");
     // never hidden, never inert: the bar stays on screen and in the tab order in both states
     expect(tabs).not.toContain("inert=");

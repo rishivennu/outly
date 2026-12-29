@@ -15,8 +15,8 @@ const rule = (sel: string) => {
   expect(i).toBeGreaterThan(0);
   return css.slice(i, css.indexOf("}", i));
 };
-const mobile = nav.slice(nav.indexOf("export function MobileNav()"), nav.indexOf("export function MobileTopBar()"));
-const slide = nav.slice(nav.indexOf("function useSlideTabs("), nav.indexOf("export function MobileNav()"));
+const mobile = nav.slice(nav.indexOf("export function MobileNav("), nav.indexOf("export function MobileTopBar()"));
+const slide = nav.slice(nav.indexOf("function useSlideTabs("), nav.indexOf("export function MobileNav("));
 
 describe("R1213 slide maths (lib/client/tab-bar.ts)", () => {
   test("slideIndex maps a finger x to a fractional tab index, clamped to the bar", () => {
@@ -80,7 +80,7 @@ describe("R1213 glass pill (globals.css)", () => {
     expect(css).toContain("@media (forced-colors: active) { .mtab { border-color: CanvasText; } .mtab-ind::before { background: Highlight; }");
   });
   test("compact keeps the scale and height move, with the tabs closed up", () => {
-    expect(css).toContain(".mtab[data-compact] { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }");
+    expect(css).toContain(".mtab[data-compact]:not([data-dock]) { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }");
     expect(rule(".mtab")).toContain("transition: transform .3s var(--ease-liquid), height .3s var(--ease-liquid);");
     expect(rule(".mtab")).not.toContain("padding .3s"); // the pill track (--mtab-px) steps with the icons, not after them
   });
@@ -117,12 +117,12 @@ describe("R1213 finger-following nav (components/shell/Nav.tsx)", () => {
     expect(mobile).toContain('<span className="mtab-ripple" aria-hidden="true" />');
     expect(mobile.indexOf('className="mtab-ind"')).toBeLessThan(mobile.indexOf("{tabs.map("));
     expect(mobile).toContain('style={{ ["--i" as string]: Math.max(0, activeIdx), ["--n" as string]: tabs.length }}');
+    expect(mobile).toContain("dockHrefs(prefs.quick)"); // R1620: the order is the person's (tests/round-1620-dock.test.ts)
     expect(mobile).toContain('data-none={activeIdx < 0 ? "" : undefined}');
     expect(mobile).toContain("draggable={false}");
     expect(mobile).toContain('<span className="sr-only">{label}</span>');
     expect(mobile).toContain('<Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />'); // R1593: mtab-ico
     expect(mobile.match(/className="mtab-ind"/g)?.length).toBe(1);
-    expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"]');
   });
   test("pointer events only, no state during the touch: CSS variables and attributes on the nav element", () => {
     expect(slide).toContain("const set = (k: string, v: string) => nav.current?.style.setProperty(k, v);");
@@ -149,7 +149,7 @@ describe("R1213 finger-following nav (components/shell/Nav.tsx)", () => {
     expect(slide).toContain('if (!g.current) set("--i", String(Math.max(0, activeIdx)));');
     expect(slide).toContain('timers.current.stretch = setTimeout(() => set("--sx", "1"), 90);');
     expect(slide).toContain("clearTimeout(timers.current.drop);");
-    expect(mobile).toContain("useSlideTabs(nav, TABS, activeIdx, (href) => router.push(href))");
+    expect(mobile).toContain("useSlideTabs(nav, hrefs, activeIdx, (href) => router.push(href))");
     expect(slide).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
   });
   test("the scroll progress frame stays off every phone and tablet page (R1279 widened R1213's studio-only rule)", () => {

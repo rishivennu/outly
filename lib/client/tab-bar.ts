@@ -15,24 +15,10 @@ export function hidesTabBar(path: string | null | undefined) {
   return NO_TAB_BAR.has(p);
 }
 
-/**
- * 11-19, Instagram-style tabs: the phone tab bar no longer hides while you read, it compacts (Nav.tsx
- * useCompactOnScroll, .mtab[data-compact] in globals.css). One pure step per scroll frame, so the rule is testable:
- * reading on (the page scrolling down) by more than 48px in one run folds the labels away and shrinks the pill;
- * 12px back up, the top of the page, the last 80px, a short page or reduced motion open it again. A run restarts
- * whenever the direction flips, so touch jitter and a finger resting on the glass never flip the state, and the same
- * state coming back changes nothing (no animation while the direction holds). While you type, the page moving under
- * the keyboard counts for nothing. Only the window scrolls here: a list scrolling inside the page does not reach it.
+/*
+ * 11-19 compacted the bar while reading on (tabScrollStep); R1620 folds it into the dynamic dock instead, on a
+ * continuous progress: lib/client/dock-core.ts (dockStep and the rest of the motion model).
  */
-export type TabScroll = { y: number; run: number; compact: boolean };
-export const TAB_SCROLL_START: TabScroll = { y: 0, run: 0, compact: false };
-export function tabScrollStep(s: TabScroll, y: number, end: number, viewport: number, hold: { still?: boolean; typing?: boolean } = {}): TabScroll {
-  const d = y - s.y;
-  if (hold.still || end < viewport * 0.75 || y < 80 || end - y < 80) return { y, run: 0, compact: false };
-  if (hold.typing) return { y, run: 0, compact: s.compact };
-  const run = Math.sign(d) === Math.sign(s.run) ? s.run + d : d;
-  return { y, run, compact: run > 48 ? true : run < -12 ? false : s.compact };
-}
 
 /*
  * R1213 (11-19), finger-following tabs: touch a tab and slide sideways, and the lime pill follows the finger across

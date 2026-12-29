@@ -4,6 +4,7 @@
  * nav entry, the sections the view renders and the house rules.
  */
 import { describe, expect, test } from "bun:test";
+import { DOCK_HREF, DOCK_QUICKS } from "../lib/client/dock-core";
 import { readFileSync } from "node:fs";
 import { MAIN, ANIM, pageTitle } from "../components/shell/nav-items";
 import { ANIMATED } from "../components/icons/animated/index";
@@ -124,7 +125,7 @@ describe("R1238 nav", () => {
     expect(hrefs[a + 1]).toBe("/intelligence");
     expect(MAIN[a + 1].label).toBe("Intelligence");
     const nav = read("components/shell/Nav.tsx");
-    expect(nav).toContain('const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"]');
+    expect([...DOCK_QUICKS].map((q) => DOCK_HREF[q])).toEqual(["/home", "/create", "/calendar", "/inbox", "/analytics"]); // R1620: the dock's five
     expect(read("lib/client/tab-bar.ts")).not.toContain("/intelligence");
   });
   test("it has a rail icon, a phone title and a session gate", () => {

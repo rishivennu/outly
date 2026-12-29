@@ -5,6 +5,7 @@
  * their browser. Phones are the same in both: the tab bar and the drawer.
  */
 import { isUiStyle, type GlassIntroState, type UiStyle } from "./ui-style";
+import { parseDock, parseDockIntro, type DockIntro, type DockPrefs } from "./client/dock-core";
 
 export const NAV_STYLES = ["sidebar", "dock"] as const;
 export type NavStyle = (typeof NAV_STYLES)[number];
@@ -43,6 +44,10 @@ export interface UiPrefs {
   glassIntro?: { v: number; state: GlassIntroState; at: string };
   /** R1603: the Calendar quick bar's last platform and profiles, per workspace (owner id), newest last, at most CAL_PICKS_MAX. */
   calPick?: CalPick[];
+  /** R1620: the phone dock (mode, quick action, motion, look; lib/client/dock-core.ts), stamped with when it changed. */
+  dock?: DockPrefs;
+  /** R1620: the dock announcement's answer for one DOCK_INTRO_VERSION, so no device shows it again. */
+  dockIntro?: DockIntro;
 }
 export type CalPick = { owner: string; platform: string | null; accounts: string[] };
 export const CAL_PICKS_MAX = 5;
@@ -79,6 +84,9 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
       const picks = o.calPick.map(calPickOf).filter((x): x is CalPick => !!x).slice(-CAL_PICKS_MAX);
       if (picks.length) out.calPick = picks;
     }
+    if (o.dock && typeof o.dock === "object" && !Array.isArray(o.dock)) out.dock = parseDock(o.dock);
+    const di = parseDockIntro(o.dockIntro);
+    if (di) out.dockIntro = di;
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

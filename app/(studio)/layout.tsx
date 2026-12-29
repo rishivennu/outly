@@ -32,6 +32,8 @@ import { studioWorkspaces } from "@/lib/workspaces";
 import { joinedBeforeMaintenance } from "@/lib/maintenance";
 import { Countdown } from "@/components/maintenance/Countdown";
 import { WhatsNew } from "@/components/shell/WhatsNew";
+import { DockIntro } from "@/components/shell/DockIntro";
+import { dockIntroDue, parseDock } from "@/lib/client/dock-core";
 import { FeedbackPrompt } from "@/components/shell/FeedbackPrompt";
 import { shouldAsk } from "@/lib/feedback-core";
 import { SendingPill } from "@/components/shell/SendingPill";
@@ -99,6 +101,8 @@ export default async function StudioLayout({ children }: { children: React.React
     uiFor(),
   ]);
   const spaces = await spacesP;
+  // R1620: the phone dock as the account has it, so the first paint has the right order (no swap after hydration).
+  const prefs = parseUiPrefs(user.uiPrefs);
   const liveTab = await liveTabP;
   const editorTab = await editorTabP;
   const tCfg = performance.now();
@@ -157,7 +161,9 @@ export default async function StudioLayout({ children }: { children: React.React
       {/* R1501: "try Liquid Glass", once, for people on classic; never on the same visit as the dock card. */}
       {!viewing && <GlassIntro />}
       </NavStyleProvider>
-      <MobileNav />
+      <MobileNav who={user.actor?.id ?? user.id} dock={parseDock(prefs.dock)} />
+      {/* R1620: "Your navigation. Your way.", once per release per person; phones, tab pages, calm moments only. */}
+      {!viewing && <DockIntro due={dockIntroDue(prefs.dockIntro)} />}
       <AppTabBar />
       <AppMoreSheet />
       <AppEffects />
@@ -177,7 +183,7 @@ export default async function StudioLayout({ children }: { children: React.React
       {!viewing && <WhatsNew notice={notice} userId={user.actor?.id ?? user.id} joinedAt={new Date(user.joinedAt).toISOString()} />}
       {/* R1475: the private day-1 feedback card, for the account owner only. Decided from the account read above (no
           extra query); the card asks the server again before it shows. */}
-      {shouldAsk({ joinedAt: user.joinedAt, prefs: parseUiPrefs(user.uiPrefs), viewing, actor: user.actor }) && <FeedbackPrompt />}
+      {shouldAsk({ joinedAt: user.joinedAt, prefs, viewing, actor: user.actor }) && <FeedbackPrompt />}
       {/* 1122: the promo offer, once per fresh app entry; it fetches its own offer, so this layout stays fast. */}
       {!user.actor && !viewing && <PromoSheet />}
       <AvatarCursor />

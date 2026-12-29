@@ -1,6 +1,6 @@
 "use client";
 import { HoverLink as Link } from "./HoverLink";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { OutlyLogo, OutlyMark } from "@/components/brand/Logo";
 import { NoticesBell } from "./NoticesBell";
@@ -9,7 +9,11 @@ import { StudioDock } from "./StudioDock";
 import type { NavStyle } from "@/lib/nav-config";
 import { MobileDrawer } from "./MobileDrawer";
 import { MAIN, TOUR, isActive, pageTitle } from "./nav-items";
-import { TAB_SCROLL_START, hidesTabBar, slideIndex, slideLock, slideStretch, slideTarget, tabScrollStep, type TabScroll } from "@/lib/client/tab-bar";
+import { hidesTabBar, slideIndex, slideLock, slideStretch, slideTarget } from "@/lib/client/tab-bar";
+import { DOCK, DOCK_DEFAULT, dockForcedOpen, dockHrefs, dockLowEnd, dockScrollAt, dockSettleTarget, dockStep, dockY, type DockMotion, type DockPrefs } from "@/lib/client/dock-core";
+import { openDockPanel, seedDock, useDockPrefs } from "@/lib/client/dock-prefs";
+import { dockVars, runSettle } from "@/lib/client/dock-motion";
+import { DockPanelSheet } from "./DockPanel";
 import { haptic } from "@/lib/client/app-mode";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
 import { TabBarGlass, useBarGlass } from "@/components/glass/TabBarGlass";
@@ -26,49 +30,244 @@ export function Sidebar({ style }: { style: NavStyle }) {
 
 // Phone tab bar (1100): five destinations (Apple's tab-bar guidance: five at most), icons only since 11-19 (the
 // creator's call; the top bar names the section you are in, and each tab keeps its name for screen readers). Every
-// other page and the account rows live in the top bar's menu drawer (MobileDrawer).
-const TABS = ["/home", "/create", "/calendar", "/inbox", "/analytics"];
+// other page and the account rows live in the top bar's menu drawer (MobileDrawer). R1620: their order is the
+// person's (dockHrefs in lib/client/dock-core.ts): the quick action in the centre, the other four in home order.
+
+const TYPING = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+// An open dialog, sheet or menu owns the screen: the page under it may move, the dock does not.
+// (Radix dialogs carry no aria-modal: they lock the body's scroll and say role="dialog" data-state="open".)
+const MODAL = 'dialog[open], [aria-modal="true"], [data-modal-open], body[data-scroll-locked], [role="dialog"][data-state="open"]';
+// After a route change the browser puts the page's old scroll back: that jump is not reading.
+const ROUTE_QUIET = 500;
 
 /**
- * Compact on scroll (11-19, Instagram style; it replaced 1105's auto-hide, which slid the bar off screen): reading on
- * down a long page compacts the tab bar (labels fold away, the pill shrinks, .mtab[data-compact] in globals.css); any
- * scroll back up, the top or the end of the page, or a route change opens it again, and so does a page that shrinks
- * to short. Short pages and reduced motion never compact it, and nor does the page moving under the keyboard while
- * you type. The bar never leaves the screen. The rule itself is tabScrollStep (lib/client/tab-bar.ts), one step per
- * frame: scroll events coalesce into a single requestAnimationFrame, and a state that has not changed never renders.
+ * R1620, the dynamic dock (it replaced 11-19's compact on scroll): reading on down a long page folds the bar from both
+ * ends into one circle holding the quick action, scrolling back opens it from the centre. The progress (0 the pill,
+ * 1 the circle) follows the scroll itself (lib/client/dock-core.ts dockStep: 10px of slack, 220px to fold, 120px to
+ * open, a turn runs back from where it is), then settles to an end 140ms after the scroll stops (lib/client/
+ * dock-motion.ts, spring, smooth or a cross-fade for reduced motion). Every frame is one rAF writing CSS variables
+ * and three attributes on the bar; nothing renders React and nothing is measured on the way (the page height is
+ * read on resize only). Held open: the top of the page, a short page, "Always expanded", the keyboard, keyboard or
+ * screen reader focus inside the bar, a route change. Held still: typing in a field, a dialog or sheet, full-screen
+ * video, a drag. data-compact (bar) and data-tabs-compact (html) still say "folded" for Pip and the pages' own bars.
  */
-function useCompactOnScroll(path: string | null) {
-  const [compact, setCompact] = useState(false);
-  const s = useRef<TabScroll>(TAB_SCROLL_START);
+function useDock(nav: RefObject<HTMLElement | null>, prefs: DockPrefs, path: string | null) {
+  const cfg = useRef(prefs);
+  cfg.current = prefs;
+  const st = useRef({ s: dockScrollAt(0, 0), p: 0, target: 0, settling: false, stop: null as (() => void) | null, movedAt: 0, rest: 0, quietTo: 0, page: 0, vh: 0, drag: false, flags: "" }).current;
+  const ctl = useRef<{ open: (quiet?: number) => void; measure: () => void } | null>(null);
+  type Press = { id: number; x: number; y: number; timer?: ReturnType<typeof setTimeout>; long: boolean; swiped: boolean };
+  const press = useRef<Press | null>(null);
+  const eat = useRef(false);
+
   useEffect(() => {
-    setCompact(false);
-    s.current = { y: window.scrollY, run: 0, compact: false };
-  }, [path]);
-  useEffect(() => {
+    if (!nav.current) return;
+    const root = document.documentElement;
     const still = matchMedia("(prefers-reduced-motion: reduce)");
+    const nav0 = nav.current;
+    nav0.toggleAttribute("data-lite", dockLowEnd(navigator.hardwareConcurrency, (navigator as { deviceMemory?: number }).deviceMemory));
+    const motion = (): DockMotion => (still.matches ? "reduced" : cfg.current.motion);
+    const paint = (p: number) => {
+      const el = nav.current;
+      if (!el) return;
+      st.p = p;
+      dockVars(el, p);
+      const flags = `${+(p >= 0.5)}${+(p > DOCK.tapsUntil)}${+(p > 0 && p < 1)}`;
+      if (flags === st.flags) return;
+      st.flags = flags;
+      el.toggleAttribute("data-compact", flags[0] === "1");
+      root.toggleAttribute("data-tabs-compact", flags[0] === "1");
+      el.toggleAttribute("data-folding", flags[1] === "1");
+      el.toggleAttribute("data-morph", flags[2] === "1");
+    };
+    const stop = () => {
+      st.stop?.();
+      st.stop = null;
+      st.settling = false;
+    };
+    // one light tick when it comes to rest at the other end, never while it moves
+    const landed = (to: 0 | 1) => {
+      if (to === st.rest) return;
+      st.rest = to;
+      haptic(6);
+    };
+    const settleTo = (to: 0 | 1, v = 0) => {
+      if (st.settling && st.target === to) return;
+      stop();
+      st.target = to;
+      st.settling = true;
+      st.stop = runSettle({
+        el: nav.current,
+        from: st.p,
+        to,
+        v,
+        motion: motion(),
+        frame: (p) => {
+          paint(p);
+          st.movedAt = performance.now();
+        },
+        done: () => {
+          st.settling = false;
+          st.stop = null;
+          paint(to);
+          st.s = { ...st.s, p: to };
+          landed(to);
+        },
+      });
+    };
+    const measure = () => {
+      st.page = root.scrollHeight;
+      st.vh = window.innerHeight;
+    };
     let raf = 0;
-    const typing = () => !!document.activeElement?.matches("input, textarea, select, [contenteditable]");
-    const check = () => {
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    // Open on purpose (a tap, a swipe, a new page): the settle a scroll left waiting must not fold it again.
+    const open = (quiet = 0) => {
+      clearTimeout(idle);
+      const t = performance.now();
+      st.quietTo = t + quiet;
+      st.s = dockScrollAt(dockY(window.scrollY, st.page, st.vh), t, st.p);
+      settleTo(0);
+    };
+    ctl.current = { open, measure };
+    const held = () => st.drag || !!document.fullscreenElement || !!document.activeElement?.matches(TYPING) || !!document.querySelector(MODAL);
+    const rest = () => {
+      if (cfg.current.mode === "expanded") return;
+      if (held()) {
+        // caught halfway by a dialog or a drag: it finishes once that is over, never stays half folded
+        if (st.p > 0 && st.p < 1) idle = setTimeout(rest, 300);
+        return;
+      }
+      const { p, v } = st.s;
+      const to = dockSettleTarget(p, v);
+      st.s = { ...st.s, v: 0 };
+      // the scroll's speed carries into the spring (progress per second)
+      settleTo(to, (v * 1000) / (v > 0 ? DOCK.down : DOCK.up));
+    };
+    const frame = () => {
       raf = 0;
-      const end = document.documentElement.scrollHeight - window.innerHeight;
-      s.current = tabScrollStep(s.current, window.scrollY, end, window.innerHeight, { still: still.matches, typing: typing() });
-      setCompact(s.current.compact);
+      const t = performance.now();
+      const y = dockY(window.scrollY, st.page, st.vh);
+      const forced = dockForcedOpen({ y, scrollHeight: st.page, viewport: st.vh, mode: cfg.current.mode, keyboard: root.dataset.kb === "open", assistive: !!nav.current?.querySelector(":focus-visible") });
+      if (forced) {
+        clearTimeout(idle);
+        st.s = dockScrollAt(y, t, 0);
+        if (st.p !== 0 || st.settling) settleTo(0);
+        return;
+      }
+      if (t < st.quietTo || held()) {
+        st.s = dockScrollAt(y, t, st.s.p);
+        return;
+      }
+      if (motion() === "reduced") {
+        // no morph: the progress runs unseen and the bar cross-fades to the end it settles on
+        st.s = dockStep(st.s, y, t);
+      } else {
+        const next = dockStep(st.settling ? { ...st.s, p: st.p } : st.s, y, t);
+        st.s = next;
+        if (next.p !== st.p) {
+          // a real scroll during the settle takes it over from where it is
+          stop();
+          paint(next.p);
+          st.movedAt = t;
+        } else if (st.settling) return; // jitter, or a resize: the settle carries on
+      }
+      clearTimeout(idle);
+      idle = setTimeout(rest, DOCK.idle);
     };
     const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(check);
+      if (!raf) raf = requestAnimationFrame(frame);
     };
+    const onResize = () => {
+      measure();
+      onScroll();
+    };
+    const dragOn = () => void (st.drag = true);
+    const dragOff = () => void (st.drag = false);
+    measure();
+    st.s = dockScrollAt(dockY(window.scrollY, st.page, st.vh), performance.now(), 0);
+    paint(0);
+    onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    const grew = new ResizeObserver(onScroll);
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("dragstart", dragOn, { passive: true });
+    window.addEventListener("dragend", dragOff, { passive: true });
+    window.addEventListener("drop", dragOff, { passive: true });
+    nav0.addEventListener("focusin", onScroll, { passive: true });
+    const grew = new ResizeObserver(onResize);
     grew.observe(document.body);
+    const kb = new MutationObserver(onScroll);
+    kb.observe(root, { attributes: true, attributeFilter: ["data-kb"] });
     return () => {
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("dragstart", dragOn);
+      window.removeEventListener("dragend", dragOff);
+      window.removeEventListener("drop", dragOff);
+      nav0.removeEventListener("focusin", onScroll);
       grew.disconnect();
+      kb.disconnect();
       cancelAnimationFrame(raf);
+      clearTimeout(idle);
+      stop();
+      ctl.current = null;
+      root.removeAttribute("data-tabs-compact");
     };
-  }, []);
-  return compact;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A new page opens the dock (its height is read again once it has drawn); so does "Always expanded".
+  useEffect(() => {
+    ctl.current?.open(ROUTE_QUIET);
+    const id = requestAnimationFrame(() => ctl.current?.measure());
+    return () => cancelAnimationFrame(id);
+  }, [path, prefs.mode]);
+
+  const folded = () => st.p > DOCK.tapsUntil;
+  // Long-press (the pill or the circle) opens the navigation panel; a swipe up on the circle, or a tap on the glass
+  // around the icons, opens the dock without going anywhere.
+  const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    eat.current = false;
+    const pr: Press = { id: e.pointerId, x: e.clientX, y: e.clientY, long: false, swiped: false };
+    pr.timer = setTimeout(() => {
+      pr.long = true;
+      eat.current = true;
+      haptic(10);
+      openDockPanel();
+    }, DOCK.longPress);
+    press.current = pr;
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const pr = press.current;
+    if (!pr || pr.id !== e.pointerId) return;
+    const dy = e.clientY - pr.y;
+    if (Math.hypot(e.clientX - pr.x, dy) > 10) clearTimeout(pr.timer);
+    if (!pr.swiped && folded() && dy <= -DOCK.swipeUp) {
+      pr.swiped = true;
+      eat.current = true;
+      ctl.current?.open();
+    }
+  };
+  const onPointerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const pr = press.current;
+    press.current = null;
+    if (!pr || pr.id !== e.pointerId) return;
+    clearTimeout(pr.timer);
+    if (!pr.long && !pr.swiped && st.p > 0 && !(e.target as Element).closest(".mtab-item")) ctl.current?.open();
+  };
+  const onPointerCancel = () => {
+    clearTimeout(press.current?.timer);
+    press.current = null;
+  };
+  // A tap that lands while the dock is still moving, or ends a long-press or a swipe, opens nothing.
+  const onClickCapture = (e: ReactMouseEvent<HTMLElement>) => {
+    if (eat.current || st.settling || performance.now() - st.movedAt < 80) {
+      eat.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  return { folded, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onClickCapture };
 }
 
 /**
@@ -245,66 +444,90 @@ function useSlideTabs(nav: RefObject<HTMLElement | null>, hrefs: string[], activ
 }
 
 /**
- * 1105 refinement, 1115 docked, 11-19 floating, R1213 liquid glass: a pill 12px off the bottom edge and the sides
- * (plus the safe area, so it clears the home indicator and Android's gesture strip), never wider than 440px. Since
- * R1213 the pill is glass (.mtab in globals.css): the page shows through a blur and a light tint, a lit rim runs round
- * the edge, a sheen sits across the top and a soft shadow grounds it; icons keep 4.5:1 on the tint whatever scrolls
- * under. 60px tall, five equal icon-only tabs (22px icons on a 56 x 32 pill), each at least 50px tall and 56px wide
- * on the narrowest phone, named for screen readers by visually hidden text. One lime pill (.mtab-ind) marks the tab
- * you are on and glides to the next (350ms on cubic-bezier(0.16, 1, 0.3, 1)) instead of one pill fading out and
- * another fading in; a finger can also drag it across the bar (useSlideTabs). Reading on down a long page compacts
- * the bar (data-compact, 300ms): it drops to 56px and shrinks about its bottom centre to 92%, every tab still at
- * least 44 x 56px on screen. It never leaves the screen.
+ * 1105 refinement, 1115 docked, 11-19 floating, R1213 liquid glass, R1620 the dynamic dock: a pill 12px off the bottom
+ * edge and the sides (plus the safe area, so it clears the home indicator and Android's gesture strip), never wider
+ * than 440px. The pill is glass (.mtab in globals.css), or solid when the person picks Solid; 60px tall, five equal
+ * icon-only tabs (22px icons on a 56 x 32 pill), named for screen readers by visually hidden text. The person's quick
+ * action sits in the centre (dockOrder), the other four in their home order around it. One lime pill (.mtab-ind) marks
+ * the page you are on, which is not the quick action: the folded circle shows the quick action, the open pill marks the
+ * page. A finger can drag the lime pill across the open bar (useSlideTabs). Reading on folds it into the circle
+ * (useDock); it never leaves the screen. Long-press opens the navigation panel (DockPanelSheet).
  */
-export function MobileNav() {
+export function MobileNav({ dock: initial, who }: { dock?: DockPrefs; who: string }) {
   const path = usePathname();
   const router = useRouter();
-  const tabs = TABS.map((h) => MAIN.find((m) => m.href === h)!);
-  const folded = useCompactOnScroll(path);
+  const prefs = useDockPrefs(initial);
+  useEffect(() => seedDock(who, initial ?? DOCK_DEFAULT), [who]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hrefs = useMemo(() => dockHrefs(prefs.quick), [prefs.quick]);
+  const tabs = hrefs.map((h) => MAIN.find((m) => m.href === h)!);
   // A page may opt out of the tab bar (lib/client/tab-bar.ts; none does since 11-16, /create's post actions bar
   // now sits above the tabs). The studio layout then drops the room it keeps for the bar (data-tabbar-off below).
   const off = hidesTabBar(path);
-  const compact = folded && !off;
-  // 1154: Pip (ChatWidget .pc-dock) steps aside while the bar is compact (you are reading on), so the foot of the
-  // page is clear; it is back the moment the bar opens.
-  useEffect(() => {
-    document.documentElement.toggleAttribute("data-tabs-compact", compact);
-    return () => document.documentElement.removeAttribute("data-tabs-compact");
-  }, [compact]);
+  const nav = useRef<HTMLElement | null>(null);
+  const dock = useDock(nav, prefs, path);
   // One rule for every tab (1053): green marks where you are, nothing else. A page outside the five (Content,
   // Settings) has no pill (data-none) until a finger brings one in.
   const activeIdx = tabs.findIndex((t) => isActive(path, t.href));
-  const nav = useRef<HTMLElement | null>(null);
-  const slide = useSlideTabs(nav, TABS, activeIdx, (href) => router.push(href));
-  // R1522: on Liquid Glass the bar is the kit's clear glass (TabBarGlass) in place of its CSS blur.
-  const glass = useBarGlass();
+  const slide = useSlideTabs(nav, hrefs, activeIdx, (href) => router.push(href));
+  // R1522: on Liquid Glass the bar is the kit's clear glass (TabBarGlass) in place of its CSS blur; R1620: Solid keeps it plain.
+  const kit = useBarGlass();
+  const glass = kit && prefs.look === "glass";
   if (off) return <span hidden data-tabbar-off="" />;
   return (
-    <nav
-      ref={nav}
-      aria-label="Primary"
-      data-compact={compact ? "" : undefined}
-      data-none={activeIdx < 0 ? "" : undefined}
-      style={{ ["--i" as string]: Math.max(0, activeIdx), ["--n" as string]: tabs.length }}
-      className="mtab web-only fixed inset-x-0 z-40 flex items-stretch lg:hidden"
-      data-glass-host={glass ? "" : undefined}
-      {...slide}
-    >
-      {glass && <TabBarGlass />}
-      <span className="mtab-ind" aria-hidden="true" />
-      <span className="mtab-ripple" aria-hidden="true" />
-      {tabs.map(({ href, label, icon: Icon }) => {
-        const active = isActive(path, href);
-        return (
-          <Link key={href} href={href} data-tour={TOUR[href]} aria-current={active ? "page" : undefined} draggable={false} className="mtab-item group flex min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">
-            <span className="mtab-pill relative grid h-[32px] w-[56px] place-items-center">
-              <Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
-            </span>
-            <span className="sr-only">{label}</span>
-          </Link>
-        );
-      })}
-    </nav>
+    <>
+      <nav
+        ref={nav}
+        aria-label="Primary"
+        data-dock=""
+        data-look={prefs.look}
+        data-none={activeIdx < 0 ? "" : undefined}
+        data-ind-side={activeIdx >= 0 && activeIdx !== 2 ? "" : undefined}
+        style={{ ["--i" as string]: Math.max(0, activeIdx), ["--n" as string]: tabs.length }}
+        className="mtab web-only fixed inset-x-0 z-40 flex items-stretch lg:hidden"
+        data-glass-host={glass ? "" : undefined}
+        onPointerDown={(e) => {
+          dock.onPointerDown(e);
+          if (!dock.folded()) slide.onPointerDown(e);
+        }}
+        onPointerMove={(e) => {
+          dock.onPointerMove(e);
+          slide.onPointerMove(e);
+        }}
+        onPointerUp={(e) => {
+          dock.onPointerUp(e);
+          slide.onPointerUp(e);
+        }}
+        onPointerCancel={() => {
+          dock.onPointerCancel();
+          slide.onPointerCancel();
+        }}
+        onPointerLeave={slide.onPointerLeave}
+        onClickCapture={(e) => {
+          dock.onClickCapture(e);
+          if (!e.defaultPrevented) slide.onClickCapture(e);
+        }}
+        // the long-press is ours: no link menu on Android
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {glass && <TabBarGlass />}
+        <div className="mtab-track">
+          <span className="mtab-ind" aria-hidden="true" />
+          <span className="mtab-ripple" aria-hidden="true" />
+          {tabs.map(({ href, label, icon: Icon }, i) => {
+            const active = isActive(path, href);
+            return (
+              <Link key={href} href={href} data-tour={TOUR[href]} data-quick={i === 2 ? "" : undefined} aria-current={active ? "page" : undefined} draggable={false} style={{ ["--k" as string]: 2 - i }} className="mtab-item group flex min-w-0 flex-1 flex-col items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">
+                <span className="mtab-pill relative grid h-[32px] w-[56px] place-items-center">
+                  <Icon className="mtab-ico relative h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
+                </span>
+                <span className="sr-only">{label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+      <DockPanelSheet />
+    </>
   );
 }
 

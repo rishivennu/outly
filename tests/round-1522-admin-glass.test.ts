@@ -71,13 +71,13 @@ describe("R1522 tab bar glass", () => {
     expect(t).toContain("(prefers-reduced-transparency: reduce), (forced-colors: active)");
     expect(t).toContain('root.dataset.contrast === "more"');
   });
-  for (const [file, cls] of [
-    ["components/shell/Nav.tsx", 'className="mtab web-only'],
-    ["components/admin/AdminTabBar.tsx", 'className="admin-tabbar mtab'],
+  for (const [file, cls, gate] of [
+    ["components/shell/Nav.tsx", 'className="mtab web-only', 'const kit = useBarGlass();\n  const glass = kit && prefs.look === "glass";'],
+    ["components/admin/AdminTabBar.tsx", 'className="admin-tabbar mtab', "const glass = useBarGlass();"],
   ] as const) {
     test(`${file}: the glass is the bar's first child, only on Liquid Glass`, () => {
       const s = read(file);
-      expect(s).toContain("const glass = useBarGlass();");
+      expect(s).toContain(gate);
       const at = s.indexOf(cls);
       const host = s.indexOf('data-glass-host={glass ? "" : undefined}', at);
       const layer = s.indexOf("{glass && <TabBarGlass />}", at);

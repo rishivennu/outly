@@ -29,6 +29,7 @@ import Link from "next/link";
 import { AlertsCard } from "./AlertsCard";
 import { NavStylePref } from "./NavStylePref";
 import { UiStylePref } from "./UiStylePref";
+import { DockPref } from "@/components/shell/DockPanel";
 import { BrandProfileCard } from "./BrandProfileCard";
 import { ALERT_DEFAULTS, type AlertPrefs } from "@/lib/alerts-core";
 import { SettingsShell, Disclosure, useUnsaved, type SettingsCategory } from "./SettingsShell";
@@ -239,10 +240,11 @@ export function SettingsView({ weeklyReport = true, alerts = ALERT_DEFAULTS, per
       id: "appearance",
       label: "Appearance",
       icon: Palette,
-      blurb: "Light or dark, how the cursor looks, and Outlly on your Home Screen.",
+      blurb: "Light or dark, how the cursor looks, your phone navigation, and Outlly on your Home Screen.",
       content: (
         <>
           <Look />
+          <DockPref />
           <InstallSettingsCard />
         </>
       ),

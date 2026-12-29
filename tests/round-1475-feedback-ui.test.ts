@@ -67,7 +67,8 @@ describe("R1475 FeedbackPrompt", () => {
 describe("R1475 studio mount", () => {
   test("owner only: decided by shouldAsk with View as and the team actor", () => {
     expect(layout).toContain('import { FeedbackPrompt } from "@/components/shell/FeedbackPrompt";');
-    expect(layout).toContain("shouldAsk({ joinedAt: user.joinedAt, prefs: parseUiPrefs(user.uiPrefs), viewing, actor: user.actor }) && <FeedbackPrompt />");
+    expect(layout).toContain("const prefs = parseUiPrefs(user.uiPrefs);");
+    expect(layout).toContain("shouldAsk({ joinedAt: user.joinedAt, prefs, viewing, actor: user.actor }) && <FeedbackPrompt />");
   });
 });
 

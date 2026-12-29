@@ -3702,7 +3702,8 @@ html[data-contrast="more"] .mtop[data-lifted] { box-shadow: 0 1px 0 hsl(var(--bo
    and a soft drop shadow give it depth. One lime pill (.mtab-ind) marks the tab you are on and
    glides between tabs on --i (Nav.tsx sets it; fractional while a finger drags it, see useSlideTabs); a liquid
    highlight (.mtab-ripple) rides under the finger at --fx and blooms once where it lets go (data-drop).
-   Reading on down a long page compacts the bar (Nav.tsx useCompactOnScroll sets data-compact): the bar drops to 56px
+   The studio's bar folds into a circle while reading on (R1620, .mtab[data-dock] below). The admin's still compacts
+   (AdminTabBar sets data-compact): the bar drops to 56px
    and shrinks to 92% about its bottom centre, so it sits in the same spot; every tab still measures at least
    44 x 56px on screen. 300ms on cubic-bezier(0.16, 1, 0.3, 1), on transform and the bar's own height only, so nothing
    on the page moves with it. It never leaves the screen. Whatever floats above it sits at var(--sa-b)
@@ -3765,10 +3766,10 @@ html.dark .mtab {
 html[data-contrast="more"] .mtab { background: hsl(var(--card)); border-color: hsl(var(--border)); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--mtab-shadow); }
 html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::after { display: none; }
 @media (forced-colors: active) { .mtab { border-color: CanvasText; } .mtab-ind::before { background: Highlight; } .mtab-ripple, .mtab::before, .mtab::after { display: none; } }
-/* Compact while reading on (Nav.tsx useCompactOnScroll): 92% about the bottom centre, the tabs closed up. The
+/* The admin bar, compact while reading on (AdminTabBar.tsx; the studio's dock folds instead): 92% about the bottom centre, the tabs closed up. The
    padding steps at once (no transition) so the pill's track (.mtab-ind, measured from --mtab-px) and the icons
    move together. */
-.mtab[data-compact] { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }
+.mtab[data-compact]:not([data-dock]) { height: 56px; padding: 3px 10px; transform: scale(.92); --mtab-px: 10px; }
 /* Tabs: muted until chosen (R1292: the shared --nav-idle grey, 60%, 85% with more contrast). Colour 250ms, a press
    dips the icon 150ms. */
 .mtab-item { color: hsl(var(--foreground) / var(--nav-idle)); -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
@@ -3840,8 +3841,59 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 /* A phone on its side: 54px, 8px off the edge; compact only drops to 50px (no room to spare for a scale). */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
   .mtab { height: 54px; padding: 2px 6px; bottom: calc(var(--sa-b) + 8px); }
-  .mtab[data-compact] { height: 50px; transform: none; }
+  .mtab[data-compact]:not([data-dock]) { height: 50px; transform: none; }
   .mmain { padding-bottom: calc(var(--sa-b) + 86px); }
+}
+
+/* R1620: the dynamic dock (Nav.tsx useDock). One bar that folds from both ends into a circle holding the quick
+   action and opens again from the centre, on the scroll's own progress (--dock-p, 0 the pill, 1 the circle; written
+   once per frame with --dock-s, --dock-is and --dock-io by lib/client/dock-motion.ts dockVars, no transition: the rAF
+   is the animation). The bar keeps its centre: its width runs from the full pill (--dock-full, as .mtab's own width)
+   to the circle (--dock-c, its height, so the round ends make it a circle) and it scales 1 to .92 about its bottom
+   centre over the first 35% (the old compact). The icons sit on a track of the full pill's width (.mtab-track),
+   centred, so the bar can narrow under them without squeezing them: each side icon moves --k slots toward the centre,
+   shrinks to .6 and is gone by 70%; the quick action (data-quick) never moves. The lime pill rides with the icon of
+   the page you are on. Past 15% the side icons take no taps (data-folding); folded (data-compact) the bar takes the
+   swipe up itself (touch-action none). One blur only, on the bar; a low-end phone (data-lite) trades it for a denser
+   tint while it moves (data-morph). Solid (data-look) is the plain pill. */
+.mtab[data-dock] {
+  --dock-full: min(calc(100vw - 2 * max(12px, var(--sa-l), var(--sa-r))), 440px);
+  --dock-c: 60px;
+  --dock-slot: calc((var(--dock-full) - 2px - 2 * var(--mtab-px)) / 5);
+  width: calc(var(--dock-full) - (var(--dock-full) - var(--dock-c)) * var(--dock-p, 0));
+  scale: var(--dock-s, 1);
+  transition: translate .3s var(--ease-liquid), opacity .3s var(--ease-liquid);
+}
+.mtab-track {
+  position: absolute; top: 4px; bottom: 4px; left: 50%;
+  width: calc(var(--dock-full, 100%) - 2px - 2 * var(--mtab-px));
+  translate: -50% 0;
+  display: flex; align-items: stretch;
+}
+.mtab-track > .mtab-ind { left: 0; width: calc(100% / var(--n, 5)); }
+.mtab-track > .mtab-ripple { left: calc(-1px - var(--mtab-px)); }
+.mtab[data-dock] .mtab-item {
+  translate: calc(var(--k, 0) * var(--dock-slot) * var(--dock-p, 0)) 0;
+  scale: var(--dock-is, 1);
+  opacity: var(--dock-io, 1);
+}
+.mtab[data-dock] .mtab-item[data-quick] { scale: none; opacity: 1; }
+.mtab[data-dock][data-folding] .mtab-item:not([data-quick]) { pointer-events: none; }
+.mtab[data-dock] .mtab-ind { transform: translateX(calc((2 - var(--i, 0)) * var(--dock-slot) * var(--dock-p, 0))); }
+/* The shrink sits inside the transform: as its own `scale` it would also shorten the slide, and the pill would lag its icon. */
+.mtab[data-dock][data-ind-side]:not([data-none]) .mtab-ind { opacity: var(--dock-io, 1); transform: translateX(calc((2 - var(--i, 0)) * var(--dock-slot) * var(--dock-p, 0))) scale(var(--dock-is, 1)); }
+.mtab[data-dock][data-morph] .mtab-ind { transition: none; }
+.mtab[data-dock][data-compact] { touch-action: none; }
+.mtab[data-dock][data-look="solid"] { background: hsl(var(--mtab-bg)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.mtab[data-dock][data-look="solid"]::after { display: none; }
+.mtab[data-dock][data-look="glass"][data-lite][data-morph] { background: hsl(var(--mtab-bg) / .9); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The panel's preview (components/shell/DockPanel.tsx): the same bar, in place, narrower. */
+.mtab.dock-prev { position: relative; bottom: auto; margin-inline: auto; animation: none; pointer-events: none; }
+/* its tabs are narrower than the 56px pill: centred content keeps the pill on its icon, not off to the right */
+.mtab.dock-prev .mtab-ind { place-content: center; }
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .mtab[data-dock] { --dock-c: 54px; }
+  .mtab-track { top: 2px; bottom: 2px; }
 }
 
 /* ---------- R1214: one liquid glass button system on the phone ----------
