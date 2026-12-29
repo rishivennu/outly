@@ -81,9 +81,7 @@ describe("R1531 the other studio pages in the app", () => {
     has("components/content/vault/ContentVault.tsx", 'lede={<p className="mt-2 max-w-2xl text-sm text-muted-foreground pwa:hidden">');
   });
   test("Intelligence and Profile review", () => {
-    has("components/intelligence/IntelligenceView.tsx", 'text-muted-foreground pwa:hidden">Outlly Intelligence</p>');
     has("components/intelligence/IntelligenceView.tsx", 'pwa:hidden">Your saved objective lives in Settings');
-    has("components/analytics/ProfileReview.tsx", '<p className="ai-kicker text-sm font-semibold pwa:hidden">Profile review</p>');
   });
   test("Approvals, Accounts, Settings and Help", () => {
     has("components/approvals/ApprovalsBoard.tsx", '<p className="eyebrow mb-3 pwa:hidden">Team approvals</p>');

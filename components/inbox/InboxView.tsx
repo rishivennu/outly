@@ -20,7 +20,7 @@ import { EmojiButton } from "./EmojiButton";
 import { MessagesView, threadsWaiting, type DmData } from "./MessagesView";
 import { hasPreview, usePreview, VideoPreview } from "./VideoPreview";
 import { AutoHideButton } from "./AutoHideSheet";
-import { AccountPicker, ago, ConnectionStrip, InboxRow, InboxTabs, isTyping, isWide, joinNames, Kbd, PersonAvatar, ScopeBar, stripButton, Tag, useMobileLock, type InboxTab, type PaneProps, type ScopeView } from "./InboxList";
+import { AccountPicker, ago, ConnectionStrip, InboxRow, InboxTabs, isTyping, isWide, joinNames, Kbd, PersonAvatar, ReconnectMenu, ScopeBar, stripButton, Tag, useMobileLock, type InboxTab, type PaneProps, type ScopeView } from "./InboxList";
 
 /** platforms (Phase 2): connected platforms whose API lists comments, for the filter chips. */
 type Data = { comments: InboxComment[]; errors: InboxProblem[]; targets: number; platforms?: Platform[]; accounts?: InboxAccount[] };
@@ -757,22 +757,35 @@ function CommentProblems({ errors, accounts = [], busy, onRetry }: { errors: Inb
   };
   // R1505: which account, by handle, when the problem names one (two Instagram accounts read as two problems).
   const named = Array.from(new Set(errors.filter((e) => head.reconnect.includes(e.platform) || !head.reconnect.length).map((e) => (e.accountId ? accounts.find((a) => a.id === e.accountId)?.handle : null)).filter((h): h is string => !!h)));
+  // R1618 (user, 12-29: the banner took three lines on a desktop): one line. Three or more platforms are counted and
+  // shown as their logos (named for screen readers), the handles wait in Details, and one Reconnect button opens a
+  // menu of the platforms instead of a button each.
+  const many = head.reconnect.length >= 3;
   return (
     <ConnectionStrip
       title={
         <>
-          {head.title}
-          {named.length > 0 && <span className="font-normal text-foreground/80 pwa:hidden"> ({joinNames(named.slice(0, 3))}{named.length > 3 ? ` and ${named.length - 3} more` : ""})</span>}
+          {head.reconnect.length > 1 && (
+            <span className="mr-2 inline-flex -space-x-1 align-[-4px]" aria-hidden="true">
+              {head.reconnect.map((p) => (
+                <PlatformOrb key={p} platform={p} size={18} ring />
+              ))}
+            </span>
+          )}
+          {many ? (
+            <>
+              Reconnect {head.reconnect.length} platforms to get new comments.
+              <span className="sr-only"> ({joinNames(head.reconnect.map((p) => PLATFORM_META[p].name))})</span>
+            </>
+          ) : (
+            head.title
+          )}
         </>
       }
-      body={head.body}
+      body={head.reconnect.length && !head.retry ? undefined : head.body}
       actions={
         <>
-          {head.reconnect.map((p) => (
-            <a key={p} href={`/api/accounts/${p}/connect?returnTo=${encodeURIComponent("/inbox")}`} className={cn(stripButton, "hidden sm:inline-flex")}>
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" /> Reconnect {PLATFORM_META[p].name}
-            </a>
-          ))}
+          <ReconnectMenu platforms={head.reconnect} returnTo="/inbox" className="hidden sm:inline-flex" />
           {head.retry && (
             <button type="button" onClick={onRetry} disabled={busy} className={cn(stripButton, "disabled:opacity-60")}>
               <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} aria-hidden="true" /> {busy ? "Trying…" : "Try again"}
@@ -788,7 +801,9 @@ function CommentProblems({ errors, accounts = [], busy, onRetry }: { errors: Inb
       }
       details={
         more && (
-          <ul id="inbox-problems" className="mt-3 space-y-3 border-t border-warning/20 pt-3">
+          <div id="inbox-problems" className="mt-3 border-t border-warning/20 pt-3">
+          {named.length > 0 && <p className="mb-3 text-foreground/80">Accounts: {joinNames(named.slice(0, 6))}{named.length > 6 ? ` and ${named.length - 6} more` : ""}.</p>}
+          <ul className="space-y-3">
             {groups.map((g) => {
               const copy = targetErrorCopy(g.platform, g.code);
               const where = g.items.length === 1 ? g.items[0].postTitle ?? `Your ${PLATFORM_META[g.platform].name} account` : `${g.items.length} ${PLATFORM_META[g.platform].name} posts`;
@@ -828,6 +843,7 @@ function CommentProblems({ errors, accounts = [], busy, onRetry }: { errors: Inb
               );
             })}
           </ul>
+          </div>
         )
       }
     />

@@ -4,9 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, FileDown, FileSpreadsheet, Loader2 } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
-import { cn } from "@/lib/utils";
+import { cn, compact } from "@/lib/utils";
 import { FIT_ICON, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
-import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import type { AnalyticsSummary } from "@/lib/analytics";
 
 type Acct = AnalyticsSummary["byAccount"][number];
@@ -103,7 +102,7 @@ export function ReportButtons({ days, account, from = null, to = null, csv = tru
         {!busy && <ChevronDown className={cn("h-4 w-4 text-muted-foreground pwa:hidden transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />}
       </button>
       {open && (
-        <div id="report-menu" className="absolute right-0 top-full z-30 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-background p-1.5 shadow-xl hairline sm:left-0 sm:right-auto">
+        <div id="report-menu" className="menu-pop absolute right-0 top-full z-30 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-background p-1.5 shadow-xl hairline sm:left-0 sm:right-auto">
           {/* 1096: a format the plan doesn't include links to Billing instead of downloading an error. */}
           {pdf ? (
             <button type="button" onClick={() => get("pdf")} className={item}>
@@ -146,78 +145,44 @@ export function ReportButtons({ days, account, from = null, to = null, csv = tru
 /**
  * Combined view first, then each account's share of it. Picking an account reloads the page's numbers for
  * just that profile; "All accounts" goes back. Only shown when there is more than one account to compare.
+ * R1618 (user, 12-29: "use the same only profile and logo on the desktop pages, it was taking a lot of space on top"):
+ * one line of photos, each with its platform badge, on every screen and with no card around it. The views and the
+ * engagement of each account are in its name (hover, screen readers); the panels below keep the numbers.
  */
-export function AccountDrill({ accounts, active, onPick, busy }: { accounts: Acct[]; active: string | null; onPick: (id: string | null) => void; busy: boolean }) {
+export function AccountDrill({ accounts, active, onPick, busy, className }: { accounts: Acct[]; active: string | null; onPick: (id: string | null) => void; busy: boolean; className?: string }) {
   const row = useFitRow<HTMLUListElement>(active, accounts.map((a) => a.accountId).join());
   if (accounts.length < 2) return null;
-  const max = Math.max(...accounts.map((a) => a.views), 1);
+  const chip = "transition-[background-color,box-shadow,opacity] duration-200 ease-out motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
-    // R1530: in the Home Screen app the accounts are one row of small chips (photo + handle), with no card around them.
-    <section aria-labelledby="by-account" className="glass mt-3 rounded-[24px] p-4 sm:p-5 pwa:!border-0 pwa:!bg-transparent pwa:!p-0 pwa:!shadow-none pwa:![backdrop-filter:none]">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 pwa:sr-only">
-        <h2 id="by-account" className="text-lg font-semibold">By account</h2>
-        <p className="text-sm text-muted-foreground">Pick one to see only its numbers.</p>
-      </div>
-      {/* R1611: on a phone the accounts are one line of photos (each with its platform badge); the numbers sit in the
-          cards from 640px. FitRow keeps it one line and swipes when even the photos are wider than the screen. */}
-      <ul ref={row} aria-label="Accounts" className={cn(FIT_ROW, "sm:hidden")}>
+    <section aria-labelledby="by-account" className={cn("min-w-0", className)}>
+      <h2 id="by-account" className="sr-only">By account</h2>
+      <ul ref={row} aria-label="Accounts" className={FIT_ROW} data-testid="account-drill">
         <li className="shrink-0">
-          <button type="button" aria-pressed={active === null} aria-label={`All accounts combined, ${accounts.length}`} disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-11 items-center gap-1.5 rounded-full py-1 pl-1 pr-3.5 text-sm font-medium hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
-            <span className="grid h-9 w-9 place-items-center rounded-full bg-secondary text-xs font-semibold" aria-hidden="true">{accounts.length}</span>
+          <button type="button" aria-pressed={active === null} aria-label={`All accounts combined, ${accounts.length}`} title="All accounts combined" disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-11 items-center gap-1.5 rounded-full py-1 pl-1 pr-3.5 text-sm font-medium hairline", chip, active === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "[@media(hover:hover)]:hover:bg-secondary/70")}>
+            <span className="grid h-9 w-9 place-items-center rounded-full bg-secondary text-xs font-semibold tabular-nums" aria-hidden="true">{accounts.length}</span>
             <span aria-hidden="true">All</span>
           </button>
         </li>
-        {accounts.map((a) => (
-          <li key={a.accountId} className="shrink-0">
-            <button type="button" aria-pressed={active === a.accountId} aria-label={`${fmtHandle(a.username)} on ${PLATFORM_META[a.platform as Platform]?.name ?? a.platform}`} title={fmtHandle(a.username)} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("grid min-h-11 min-w-11 place-items-center rounded-full p-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", FIT_ICON, active === a.accountId ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hairline hover:bg-secondary/70")}>
-              <span className="relative" aria-hidden="true">
-                {a.avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.avatar} alt="" width={36} height={36} loading="lazy" decoding="async" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="grid h-9 w-9 place-items-center rounded-full bg-secondary text-sm font-semibold">{a.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
-                )}
-                <PlatformOrb platform={a.platform as Platform} size={16} ring className="absolute -bottom-0.5 -right-1" />
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <ul aria-label="Accounts" className="grid gap-2 max-sm:hidden sm:grid-cols-2 lg:grid-cols-4">
-        <li className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto pwa:w-auto">
-          <button type="button" aria-pressed={active === null} disabled={busy} onClick={() => onPick(null)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left pwa:min-h-11 pwa:gap-2 pwa:rounded-full pwa:py-1 pwa:pl-1 pwa:pr-3.5 hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold pwa:h-9 pwa:w-9 pwa:text-xs" aria-hidden="true">{accounts.length}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium pwa:text-sm">All accounts</span>
-              <span className="block text-sm text-muted-foreground pwa:hidden">Combined</span>
-            </span>
-          </button>
-        </li>
-        {accounts.map((a) => (
-          <li key={a.accountId} className="w-[min(78%,280px)] shrink-0 snap-start sm:w-auto pwa:w-auto">
-            <button type="button" aria-pressed={active === a.accountId} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("flex min-h-[64px] w-full items-center gap-3 rounded-[18px] px-4 py-3 text-left pwa:min-h-11 pwa:gap-2 pwa:rounded-full pwa:py-1 pwa:pl-1 pwa:pr-3.5 hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", active === a.accountId ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
-              <span className="relative shrink-0">
-                {a.avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={a.avatar} alt="" width={40} height={40} loading="lazy" decoding="async" className="h-10 w-10 rounded-full object-cover pwa:h-9 pwa:w-9" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="grid h-10 w-10 place-items-center rounded-full bg-secondary text-sm font-semibold pwa:h-9 pwa:w-9" aria-hidden="true">{a.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
-                )}
-                <span className="absolute -bottom-1 -right-1"><PlatformOrb platform={a.platform as Platform} size={18} /></span>
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium pwa:max-w-[9rem] pwa:text-sm">{fmtHandle(a.username)}<span className="sr-only"> on {PLATFORM_META[a.platform as Platform]?.name ?? a.platform}</span></span>
-                <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-secondary pwa:hidden" aria-hidden="true">
-                  <span className="block h-full rounded-full lime-bg" style={{ width: `${(a.views / max) * 100}%` }} />
+        {accounts.map((a) => {
+          const name = `${fmtHandle(a.username)} on ${PLATFORM_META[a.platform as Platform]?.name ?? a.platform}`;
+          const nums = `${compact(a.views)} views, ${a.engagement.toFixed(1)}% engaged`;
+          const on = active === a.accountId;
+          return (
+            <li key={a.accountId} className="shrink-0">
+              <button type="button" aria-pressed={on} aria-label={`${name}, ${nums}`} title={`${name} · ${nums}`} disabled={busy} onClick={() => onPick(a.accountId)} className={cn("grid min-h-11 min-w-11 place-items-center rounded-full p-1", FIT_ICON, chip, on ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hairline [@media(hover:hover)]:hover:bg-secondary/70", active !== null && !on && "opacity-60 [@media(hover:hover)]:hover:opacity-100")}>
+                <span className="relative" aria-hidden="true">
+                  {a.avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={a.avatar} alt="" width={36} height={36} loading="lazy" decoding="async" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="grid h-9 w-9 place-items-center rounded-full bg-secondary text-sm font-semibold">{a.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
+                  )}
+                  <PlatformOrb platform={a.platform as Platform} size={16} ring className="absolute -bottom-0.5 -right-1" />
                 </span>
-              </span>
-              <span className="shrink-0 text-right pwa:hidden">
-                <AnimatedNumber value={a.views} id={`drill:${a.accountId}:views`} srSuffix=" views" className="block font-semibold" />
-                <AnimatedNumber value={a.engagement} format="pct" id={`drill:${a.accountId}:eng`} srSuffix=" engaged" className="block text-sm text-muted-foreground" />
-              </span>
-            </button>
-          </li>
-        ))}
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

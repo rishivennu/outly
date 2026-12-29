@@ -302,7 +302,7 @@ describe("R1384 wiring and house rules", () => {
     expect(view).toContain("defaultFolds(data)");
     expect(view).toContain("<FormatPerformance formats={data.formats} objective={data.objective} />");
     // R1384 review: the hash is applied on mount and on hashchange only, the plan flag read through a ref.
-    expect(view).toContain("foldFromHash(window.location.hash, personalOn.current)");
+    expect(view).toContain("tabForHash(window.location.hash, personalOn.current)");
     expect(view).toMatch(/window\.removeEventListener\("hashchange", openHash\);\n  \}, \[\]\);/);
     // The plan gating is untouched.
     expect(view).toContain("{personal.enabled ? (");

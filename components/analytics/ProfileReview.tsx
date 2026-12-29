@@ -11,7 +11,7 @@ import { InfoNote } from "@/components/ui/InfoNote";
 import { api, ApiError, swrApi } from "@/lib/client/api";
 import { PLATFORM_META } from "@/lib/domain";
 import { cn, compact } from "@/lib/utils";
-import type { ProfileReview as Review, ReviewStat } from "@/lib/live/review-core";
+import { pillarMethod, type ProfileReview as Review, type ReviewStat } from "@/lib/live/review-core";
 import type { LiveTotals } from "@/lib/live/review";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { cssTiming } from "@/lib/motion/numbers";
@@ -93,8 +93,8 @@ function ScoreRing({ score, size = 156 }: { score: number | null; size?: number 
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        {score === null ? <span className="text-2xl font-semibold text-muted-foreground">--</span> : <AnimatedNumber value={score} format="int" tier="main" id="review:score" className="text-5xl font-semibold tracking-tight" />}
-        <span className="mt-1 text-sm text-muted-foreground">out of 100</span>
+        {score === null ? <span className="text-2xl font-semibold text-muted-foreground">--</span> : <AnimatedNumber value={score} format="int" tier="main" id="review:score" className={cn("font-semibold tracking-tight", size >= 140 ? "text-5xl" : "text-[2.125rem] leading-none")} />}
+        <span className={cn("text-muted-foreground", size >= 140 ? "mt-1 text-sm" : "mt-0.5 text-xs")}>out of 100</span>
       </div>
     </div>
   );
@@ -354,8 +354,7 @@ export function ProfileReview() {
   const head = (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0 max-w-2xl">
-        <p className="ai-kicker text-sm font-semibold pwa:hidden">Profile review</p>
-        <h1 id="pr-title" className="display mt-1 text-[clamp(1.8rem,3.2vw,2.5rem)]">Profile Review</h1>
+        <h1 id="pr-title" className="display text-[clamp(1.8rem,3.2vw,2.5rem)]">Profile Review</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground pwa:hidden">Understand what&apos;s working, what&apos;s holding you back, and what to improve next.</p>
         {!aiOn && state && <p className="mt-1 text-sm text-muted-foreground">Worked out from your real numbers. The in-depth Pip AI review needs an AI key on the server.</p>}
         {/* What the numbers cover, said once: every tile below shares this scope. */}
@@ -407,7 +406,8 @@ export function ProfileReview() {
         <div className={cn("flex min-w-0 flex-col gap-3", !showNext && "xl:col-span-2 xl:grid xl:grid-cols-2 xl:items-start")} data-testid="review-numbers">
           <Tile label="Overall score">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
-              <ScoreRing score={r?.score ?? null} />
+              {/* R1618: a compact score overview: the ring at 112px beside the grade and the headline. */}
+              <ScoreRing score={r?.score ?? null} size={112} />
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-muted-foreground">{r?.grade ?? "Scoring"}</p>
                 {r ? <p className="mt-1.5 text-[clamp(1.2rem,1.8vw,1.45rem)] font-semibold leading-snug tracking-tight">{r.headline}</p> : <div className="mt-3"><Shimmer lines={2} /></div>}
@@ -455,15 +455,17 @@ export function ProfileReview() {
               <CardHead title="What the score is made of" />
               <ul className="mt-3 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-2">
                 {r.pillars.map((p, i) => (
-                  <li key={p.key} className="min-w-0">
+                  <li key={p.key} className="min-w-0 rounded-2xl bg-secondary/50 p-3.5">
+                    {/* R1618: each part is a score card, with how it is worked out one tap away. */}
                     <div className="flex items-baseline justify-between gap-3 text-[15px]">
                       <span className="font-medium">{p.label}</span>
-                      <span className="tabular font-semibold">{p.score}<span className="font-normal text-muted-foreground">/100</span></span>
+                      <span className="tabular text-xl font-semibold tracking-tight">{p.score}<span className="text-sm font-normal text-muted-foreground">/100</span></span>
                     </div>
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.score} aria-label={`${p.label} ${p.score} out of 100`}>
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-background/80" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.score} aria-label={`${p.label} ${p.score} out of 100`}>
                       <motion.div className="pr-meter h-full rounded-full" initial={{ width: reduce ? `${p.score}%` : 0 }} whileInView={{ width: `${p.score}%` }} viewport={{ once: true }} transition={{ duration: reduce ? 0 : 1, ease: EASE, delay: reduce ? 0 : 0.1 * i }} />
                     </div>
                     <p className="mt-1.5 text-sm leading-snug text-muted-foreground">{p.note}</p>
+                    <InfoNote label="How this is calculated" className="mt-0.5">{pillarMethod(p.key)}</InfoNote>
                   </li>
                 ))}
               </ul>
@@ -505,7 +507,8 @@ export function ProfileReview() {
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-2 text-[15px] font-semibold">
                           {a.title}
-                          <span className={cn("rounded-full px-2 py-0.5 text-[13px] font-semibold", a.impact === "high" ? "bg-success/15 pr-good" : a.impact === "medium" ? "bg-secondary text-foreground" : "bg-secondary text-muted-foreground")}>{a.impact} impact</span>
+                          {/* R1618: no impact chip. Its level was fixed per score area, not measured, so the step shows
+                              the numbers it comes from (below) and its place in the list (weakest score first) instead. */}
                         </span>
                         <span className="mt-1 block text-[15px] leading-relaxed text-muted-foreground">{a.body}</span>
                         {a.evidence && <span className="mt-1 block text-sm text-muted-foreground">From: {a.evidence}</span>}

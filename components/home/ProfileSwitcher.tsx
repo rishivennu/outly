@@ -1,8 +1,8 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
-import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, Layers, Search } from "lucide-react";
+import { Layers, Search } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { api } from "@/lib/client/api";
@@ -10,11 +10,11 @@ import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 import { matchProfile } from "@/lib/profiles-core";
+import { glideCapture, glidePlay, type GlideSnap } from "@/lib/motion/row-glide";
 import type { ProfileView } from "@/lib/profiles";
 
-const tile =
-  "relative flex min-h-[72px] w-full items-center gap-3 rounded-[20px] px-3.5 py-3 text-left hairline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait";
-const on = "bg-[hsl(var(--pick)/0.16)] ring-2 ring-[hsl(var(--pick))]"; // R1613: --pick, softer than full lime
+/** R1618: a pick eases (fill, ring, dimming) and a tap presses in; reduced motion keeps only the change. */
+const PRESS = "transition-[background-color,box-shadow,opacity] duration-200 ease-out motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-wait";
 
 /**
  * Every profile a manager runs, on Home (1037). Picking one scopes Home, Content, Calendar, Analytics and the
@@ -33,6 +33,7 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
   const current = profiles.find((p) => p.id === picked) ?? null;
   const platRow = useFitRow<HTMLDivElement>(only, platforms.join());
   const photoRow = useFitRow<HTMLUListElement>(picked, `${only}|${shown.map((p) => p.id).join()}`);
+  const snap = useRef<GlideSnap>(null);
 
   const choose = async (id: string | null) => {
     if (id === picked) return;
@@ -47,104 +48,84 @@ export function ProfileSwitcher({ profiles, activeId, children }: { profiles: Pr
     }
   };
 
+  // R1618: a platform filter glides the photos into their new places instead of swapping the row in one frame.
+  const filter = (p: Platform | null) => {
+    snap.current = glideCapture(photoRow.current);
+    setOnly(p);
+  };
+  useLayoutEffect(() => {
+    if (!snap.current) return;
+    glidePlay(photoRow.current, snap.current);
+    snap.current = null;
+  }, [only, q]);
+
+  // R1618 (user, 12-29): on a desktop too the profiles are one line of photos (each with its platform badge), not a
+  // grid of tiles that pushed Home down; the name, status and posts waiting are in each photo's name and tooltip.
   return (
     <section aria-labelledby="profiles-h" className="page-frame pb-6">
-      <div className="glass rounded-[32px] p-5 sm:p-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h2 id="profiles-h" className="text-lg font-semibold">Your profiles</h2>
-            <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
+      <div className="glass rounded-[28px] p-4 sm:px-5 sm:py-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-[1_1_20rem]">
+            <h2 id="profiles-h" className="text-base font-semibold">Your profiles</h2>
+            <p className="mt-0.5 text-[13.5px] text-muted-foreground" aria-live="polite">
               {current ? <>Working on <span className="font-medium text-foreground">{fmtHandle(current.username)}</span>. Home, Content, Calendar and Analytics show only this account.</> : <>Showing all {profiles.length} accounts. Pick one to focus on it.</>}
             </p>
             {children}
           </div>
           {profiles.length > 4 && (
-            <label className="relative block w-full max-sm:hidden sm:w-64">
+            <label className="relative block w-full max-sm:hidden sm:w-56">
               <span className="sr-only">Search profiles</span>
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" className="h-11 w-full rounded-full bg-secondary/60 pl-10 pr-4 text-[15px] hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" className="h-11 w-full rounded-full bg-secondary/60 pl-10 pr-4 text-[14px] hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />
             </label>
           )}
         </div>
 
-        {platforms.length > 1 && (
-          <div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "mt-3")}>
-            <button type="button" aria-pressed={only === null} aria-label="Every platform" onClick={() => setOnly(null)} className={cn("gchip h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === null ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
-              <span aria-hidden="true" className={FIT_LABEL}>Every platform</span>
-              <span aria-hidden="true" className="hidden group-data-[fit=compact]/fit:inline">All</span>
-            </button>
-            {platforms.map((p) => (
-              <button key={p} type="button" aria-pressed={only === p} aria-label={PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => setOnly(only === p ? null : p)} className={cn("gchip flex h-11 shrink-0 items-center gap-2 rounded-full pl-2 pr-4 text-sm font-medium hairline", FIT_ICON, " focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", only === p ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
-                <PlatformOrb platform={p} size={26} />
-                <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{PLATFORM_META[p].name}</span>
+        <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+          {platforms.length > 1 && (
+            <div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "max-w-full shrink-0 lg:max-w-[45%]")}>
+              <button type="button" aria-pressed={only === null} aria-label="Every platform" onClick={() => filter(null)} className={cn("gchip h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium hairline", PRESS, only === null ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
+                <span aria-hidden="true" className={FIT_LABEL}>Every platform</span>
+                <span aria-hidden="true" className="hidden group-data-[fit=compact]/fit:inline">All</span>
               </button>
-            ))}
-          </div>
-        )}
+              {platforms.map((p) => (
+                <button key={p} type="button" aria-pressed={only === p} aria-label={PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => filter(only === p ? null : p)} className={cn("gchip flex h-11 shrink-0 items-center gap-2 rounded-full pl-2 pr-4 text-sm font-medium hairline", FIT_ICON, PRESS, only === p ? "lime-bg text-[hsl(var(--lime-foreground))]" : "hover:bg-secondary/70")}>
+                  <PlatformOrb platform={p} size={26} />
+                  <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{PLATFORM_META[p].name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {platforms.length > 1 && <span className="hidden h-7 w-px shrink-0 bg-border lg:block" aria-hidden="true" />}
 
-        {/* R1611: on a phone every profile is its photo with the platform badge, in one line (FitRow), not a tile each. */}
-        <ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "mt-3 sm:hidden")}>
-          <li className="shrink-0">
-            <button type="button" aria-pressed={picked === null} aria-label="All profiles, everything combined" disabled={pending} onClick={() => choose(null)} className={cn("grid h-12 w-12 place-items-center rounded-full hairline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
-              <Layers className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </li>
-          {shown.map((p) => (
-            <li key={p.id} className="shrink-0">
-              <button type="button" aria-pressed={picked === p.id} aria-label={`${fmtHandle(p.username)} on ${PLATFORM_META[p.platform].name}, ${p.online ? "connected" : p.status === "expired" ? "needs reconnecting" : "offline"}${p.scheduled > 0 ? `, ${p.scheduled} scheduled` : ""}`} title={fmtHandle(p.username)} disabled={pending} onClick={() => choose(p.id)} className={cn("relative grid h-12 w-12 place-items-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", picked === p.id ? "ring-2 ring-[hsl(var(--pick))] ring-offset-2 ring-offset-background" : "")}>
-                {p.avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.avatar} alt="" width={44} height={44} loading="lazy" decoding="async" className="h-11 w-11 rounded-full object-cover" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="grid h-11 w-11 place-items-center rounded-full bg-secondary font-semibold" aria-hidden="true">{p.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
-                )}
-                <span className="absolute -bottom-0.5 -right-0.5"><PlatformOrb platform={p.platform} size={18} ring /></span>
-                {!p.online && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-warning ring-2 ring-background" aria-hidden="true" />}
+          <ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "flex-[1_1_16rem]")} data-testid="profile-photos">
+            <li className="shrink-0" data-glide="all">
+              <button type="button" aria-pressed={picked === null} aria-label="All profiles, everything combined" title="All profiles" disabled={pending} onClick={() => choose(null)} className={cn("grid h-12 w-12 place-items-center rounded-full hairline", PRESS, picked === null ? "bg-[hsl(var(--pick)/0.18)] ring-2 ring-[hsl(var(--pick))]" : "hover:bg-secondary/70")}>
+                <Layers className="h-5 w-5" aria-hidden="true" />
               </button>
             </li>
-          ))}
-        </ul>
-
-        <ul className="mt-4 grid gap-2 max-sm:hidden sm:grid-cols-2 lg:grid-cols-3" aria-busy={pending}>
-          <li>
-            <button type="button" aria-pressed={picked === null} disabled={pending} onClick={() => choose(null)} className={cn(tile, picked === null ? on : "hover:bg-secondary/70")}>
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-secondary" aria-hidden="true"><Layers className="h-5 w-5" /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">All profiles</span>
-                <span className="block text-sm text-muted-foreground">Everything combined</span>
-              </span>
-            </button>
-          </li>
-          {shown.map((p) => (
-            <li key={p.id}>
-              <button type="button" aria-pressed={picked === p.id} disabled={pending} onClick={() => choose(p.id)} className={cn(tile, picked === p.id ? on : "hover:bg-secondary/70")}>
-                <span className="relative shrink-0">
-                  {p.avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.avatar} alt="" width={44} height={44} loading="lazy" decoding="async" className="h-11 w-11 rounded-full object-cover" referrerPolicy="no-referrer" />
-                  ) : (
-                    <span className="grid h-11 w-11 place-items-center rounded-full bg-secondary font-semibold" aria-hidden="true">{p.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
-                  )}
-                  <span className="absolute -bottom-1 -right-1"><PlatformOrb platform={p.platform} size={20} ring /></span>
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{fmtHandle(p.username)}</span>
-                  <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <span className={cn("h-2 w-2 shrink-0 rounded-full", p.online ? "bg-success" : "bg-muted-foreground/50")} aria-hidden="true" />
-                    {p.online ? "Connected" : p.status === "expired" ? "Needs reconnecting" : "Offline"}
-                    <span className="sr-only">, {PLATFORM_META[p.platform].name}{p.mock ? ", practice account" : ""}</span>
-                    {p.scheduled > 0 && (
-                      <span className="ml-auto flex items-center gap-1 tabular" title={`${p.scheduled} scheduled`}>
-                        <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" /> {p.scheduled}<span className="sr-only"> scheduled</span>
-                      </span>
+            {shown.map((p) => {
+              const state = p.online ? "connected" : p.status === "expired" ? "needs reconnecting" : "offline";
+              const label = `${fmtHandle(p.username)} on ${PLATFORM_META[p.platform].name}, ${state}${p.scheduled > 0 ? `, ${p.scheduled} scheduled` : ""}${p.mock ? ", practice account" : ""}`;
+              return (
+                <li key={p.id} className="shrink-0" data-glide={`p:${p.id}`} data-glide-exit="">
+                  <button type="button" aria-pressed={picked === p.id} aria-label={label} title={label} disabled={pending} onClick={() => choose(p.id)} className={cn("relative grid h-12 w-12 place-items-center rounded-full", PRESS, picked === p.id ? "ring-2 ring-[hsl(var(--pick))] ring-offset-2 ring-offset-background" : "", picked !== null && picked !== p.id && "opacity-60 [@media(hover:hover)]:hover:opacity-100")}>
+                    {p.avatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={p.avatar} alt="" width={44} height={44} loading="lazy" decoding="async" className="h-11 w-11 rounded-full object-cover" referrerPolicy="no-referrer" />
+                    ) : (
+                      <span className="grid h-11 w-11 place-items-center rounded-full bg-secondary font-semibold" aria-hidden="true">{p.username.replace(/^@/, "").slice(0, 1).toUpperCase()}</span>
                     )}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-          {shown.length === 0 && <li className="px-2 py-4 text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">No profile matches that.</li>}
-        </ul>
+                    <span className="absolute -bottom-0.5 -right-0.5"><PlatformOrb platform={p.platform} size={18} ring /></span>
+                    {!p.online && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-warning ring-2 ring-background" aria-hidden="true" />}
+                    {p.scheduled > 0 && <span className="absolute -left-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 text-[10px] font-semibold tabular-nums text-background" aria-hidden="true">{p.scheduled}</span>}
+                  </button>
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="shrink-0 px-2 text-sm text-muted-foreground">No profile matches that.</li>}
+          </ul>
+        </div>
       </div>
     </section>
   );

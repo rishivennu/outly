@@ -7,6 +7,7 @@ import { overview } from "@/lib/intelligence/service";
 import { outcomesFor } from "@/lib/intelligence/outcome";
 import { getBrandProfile, listBrandProfiles } from "@/lib/intelligence/memory";
 import { DAY_OPTIONS, hasOutcomeLine, type ClientProfile } from "@/components/intelligence/view-core";
+import { tabFromParam } from "@/components/intelligence/hub-core";
 import { entitlements } from "@/lib/billing/entitlements";
 import { analyticsWindow, fitWindow } from "@/lib/billing/plan-rules";
 import { IntelligenceView } from "@/components/intelligence/IntelligenceView";
@@ -22,8 +23,9 @@ export function generateMetadata() {
  * client switches windows and objectives through /api/intelligence/overview. A failed read is not fatal: the view
  * fetches it itself, so one slow query never costs the whole page. R1553: ?account= (one account), ?platform= (every
  * account of one platform this person may see) and ?days= open the same read the hub's picker and nav link to.
+ * R1618: ?tab= opens one of the five tabs, so the server paints the tab a link asked for.
  */
-export default async function IntelligencePage(props: { searchParams: Promise<{ account?: string; platform?: string; days?: string }> }) {
+export default async function IntelligencePage(props: { searchParams: Promise<{ account?: string; platform?: string; days?: string; tab?: string }> }) {
   const search = await props.searchParams;
   const user = (await getCurrentUser())!;
   const scope = parseScope({ account: search.account, platform: search.platform });
@@ -42,7 +44,7 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   const asked = Number(search.days);
   const days = (DAY_OPTIONS as readonly number[]).includes(asked) && asked <= maxDays ? asked : fitWindow(DAY_OPTIONS, 28, maxDays);
   const scopeProfilesP = listProfiles(user.id, user.scope)
-    .then((ps) => ps.map((p) => ({ id: p.id, platform: p.platform, name: p.displayName || p.username })))
+    .then((ps) => ps.map((p) => ({ id: p.id, platform: p.platform, name: p.displayName || p.username, avatar: p.avatar ?? null })))
     .catch(() => []);
   const initial = await intelligenceAccounts(user, scope)
     .then((accountIds) => overview(user, client ? { days, accountIds, objective: preset!.objective, scopeKey: client } : { days, accountIds }))
@@ -53,5 +55,5 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   // R1334: the personal layer is a plan perk, decided here on the server; the view only renders what it is told.
   const access = await intelligenceAccess(user.id);
   const [profiles, scopeProfiles] = await Promise.all([profilesP, scopeProfilesP]);
-  return <IntelligenceView initial={initial} initialProfiles={profiles} initialScope={scope} scopeProfiles={scopeProfiles} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} maxDays={maxDays} />;
+  return <IntelligenceView initial={initial} initialProfiles={profiles} initialScope={scope} scopeProfiles={scopeProfiles} initialOutcomes={initialOutcomes} personal={{ enabled: access.enabled, planName: access.planName }} workspaceClient={client} maxDays={maxDays} initialTab={tabFromParam(search.tab)} />;
 }

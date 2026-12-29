@@ -95,6 +95,31 @@ export function bestGroups(formats: FormatGroup[]): { key: string; platform: str
 
 export const createHref = (id: string | null | undefined) => (id ? `/create?rec=${encodeURIComponent(id)}` : null);
 
+/**
+ * R1618: the main button of a recommendation says what it asks for. A personal trait card names the trait and its
+ * side ("Draft one with a hook", "Plan one for a weekend"), a personal format card its own next step; anything else
+ * keeps "Create from this". Every one opens the composer with the card's prefill.
+ */
+const TRAIT_ACTION: Record<string, [string, string]> = {
+  hasHook: ["Draft one with a hook", "Draft one without a scripted hook"],
+  hasQuestion: ["Draft one with a question opener", "Draft one that opens with a statement"],
+  hasCta: ["Draft one with a call to action", "Draft one without a call to action"],
+  hasCover: ["Draft one with your own cover", "Draft one with the platform's cover"],
+  hasFirstComment: ["Draft one with a first comment", "Draft one without a first comment"],
+  longCaption: ["Draft one with a longer caption", "Draft one with a short caption"],
+  manyTags: ["Draft one with 5 or more hashtags", "Draft one with fewer hashtags"],
+  weekend: ["Plan one for a weekend", "Plan one for a weekday"],
+  shortVideo: ["Draft a video under 30 seconds", "Draft a video over 30 seconds"],
+};
+export const CREATE_LABEL = "Create from this";
+export function primaryLabel(r: { rule?: string | null; nextAction?: { label?: string | null } | null }): string {
+  const rule = typeof r.rule === "string" ? r.rule : "";
+  const m = /^personal:trait:([A-Za-z]+)([+-]):/.exec(rule);
+  if (m && TRAIT_ACTION[m[1]]) return TRAIT_ACTION[m[1]][m[2] === "+" ? 0 : 1];
+  if (rule.startsWith("personal:format:") && r.nextAction?.label) return r.nextAction.label;
+  return CREATE_LABEL;
+}
+
 export function overviewUrl(days: number, objective: string | null, account: string | null, client: string | null = null, platform: string | null = null): string {
   const q = new URLSearchParams({ days: String(days) });
   if (objective) q.set("objective", objective);

@@ -31,6 +31,8 @@ export interface RecActionsViewProps {
   onNote: (v: string) => void;
   onToggleNote: () => void;
   onFeedback: (helpful: boolean) => void;
+  /** R1618: the first button's words ("Draft one with a hook"); left out it is "Create from this". */
+  createLabel?: string;
 }
 
 /** What an answer sends: the note only while the note field is open ("No note" closes it and drops the text). */
@@ -47,7 +49,7 @@ export function RecActionsView(p: RecActionsViewProps) {
       <div className="flex flex-wrap items-center gap-2">
         {has("create") && href && (
           <Link href={href} className={quiet}>
-            Create from this
+            {p.createLabel || "Create from this"}
           </Link>
         )}
         {has("save") && (
@@ -131,7 +133,7 @@ function Feedback(p: RecActionsViewProps) {
 
 type ActAnswer = { recommendation: { status: string } };
 
-export function RecActions({ id, status, hadFeedback, onStatus }: { id: string; status: string; hadFeedback: boolean; onStatus: (s: string) => void }) {
+export function RecActions({ id, status, hadFeedback, onStatus, createLabel }: { id: string; status: string; hadFeedback: boolean; onStatus: (s: string) => void; createLabel?: string }) {
   const [confirming, setConfirming] = useState(false);
   const [feedbackGiven, setFeedbackGiven] = useState(hadFeedback);
   const [pending, setPending] = useState(false);
@@ -198,6 +200,7 @@ export function RecActions({ id, status, hadFeedback, onStatus }: { id: string; 
       onNote={setNote}
       onToggleNote={toggleNote}
       onFeedback={(h) => void onFeedback(h)}
+      createLabel={createLabel}
     />
   );
 }

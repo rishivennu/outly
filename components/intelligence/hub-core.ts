@@ -7,8 +7,10 @@ import { MIN_SAMPLE } from "@/lib/intelligence/core";
 import { METRIC_LABEL, formatMetric, type MetricKey } from "@/lib/insights/post-core";
 import { LEVEL_LABEL, type Level, type Lift } from "@/lib/intelligence/profile-core";
 import { accountParam, parseScope, sameScope, type IntelScope } from "@/lib/intelligence/scope-core";
+import { directionAgrees, divergingSize, isNum, isThin, rangeBar } from "@/lib/intelligence/evidence-core";
+import type { ScopeGroup as PickerGroup, ScopeOption as PickerOption } from "@/lib/scope-core";
 import type { WeeklyIntelligence } from "@/lib/intelligence/report-core";
-import { attentionLine, bestLine, isActionable, workingLine } from "./fold-core";
+import { attentionLine, bestLine, foldFromHash, isActionable, workingLine, type FoldId } from "./fold-core";
 import { byPlatform, confidenceNote, engagementCell, formatLabel, hasEnoughPosts, liftWord, platformLabel } from "./view-core";
 import type { Confidence, Evidence, FormatGroup, Overview, Signal, StoredRecommendation, TopicInsight } from "./types";
 
@@ -18,13 +20,50 @@ const list = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.sli
 /* ------------------------------------------------------------------ section nav */
 
 export const SECTIONS = [
-  { id: "intel-sec-overview", label: "Overview" },
-  { id: "intel-sec-recs", label: "Recommendations" },
-  { id: "intel-sec-patterns", label: "Content patterns" },
-  { id: "intel-sec-baselines", label: "Personal baselines" },
-  { id: "intel-sec-weekly", label: "Weekly report" },
+  { id: "intel-sec-overview", tab: "overview", label: "Overview" },
+  { id: "intel-sec-recs", tab: "recommendations", label: "Recommendations" },
+  { id: "intel-sec-patterns", tab: "patterns", label: "Content patterns" },
+  { id: "intel-sec-baselines", tab: "baselines", label: "Personal baselines" },
+  { id: "intel-sec-weekly", tab: "weekly", label: "Weekly report" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
+
+/* ------------------------------------------------------------------ tabs (R1618) */
+
+/** R1618: the five sections are tabs; ?tab= opens one, Overview is the default and is left out of the address. */
+export type TabKey = (typeof SECTIONS)[number]["tab"];
+export const DEFAULT_TAB: TabKey = "overview";
+export const isTabKey = (x: unknown): x is TabKey => SECTIONS.some((s) => s.tab === x);
+export const tabFromParam = (v: unknown): TabKey => (isTabKey(v) ? v : DEFAULT_TAB);
+export const sectionOfTab = (t: TabKey): SectionId => (SECTIONS.find((s) => s.tab === t) ?? SECTIONS[0]).id;
+
+/** The tab that holds each card, so a #intel-* link (home, Pip, the weekly email) opens its tab, then the card. */
+export const FOLD_TAB: Record<FoldId, TabKey> = {
+  "intel-overview": "overview",
+  "intel-working": "overview",
+  "intel-attention": "overview",
+  "intel-try": "overview",
+  "intel-learning": "overview",
+  "intel-next": "recommendations",
+  "intel-personal": "recommendations",
+  "intel-patterns": "patterns",
+  "intel-formats": "patterns",
+  "intel-platforms": "patterns",
+  "intel-best": "patterns",
+  "intel-topics": "patterns",
+  "intel-baselines": "baselines",
+  "intel-upgrade": "baselines",
+  "intel-weekly": "weekly",
+};
+
+/** A hash to the tab it opens: a section id opens its tab, a card id its tab and that card. Null for anything else. */
+export function tabForHash(hash: string, personal: boolean): { tab: TabKey; fold: FoldId | null } | null {
+  const id = hash.replace(/^#/, "");
+  const sec = SECTIONS.find((s) => s.id === id);
+  if (sec) return { tab: sec.tab, fold: null };
+  const fold = foldFromHash(hash, personal);
+  return fold ? { tab: FOLD_TAB[fold], fold } : null;
+}
 
 /** The link a nav item points at: the page's own query (account, platform, window) kept, only the hash changes. */
 export const sectionHref = (search: string, id: string) => `${search}#${id}`;
@@ -35,6 +74,8 @@ export interface ScopeProfile {
   id: string;
   platform: string;
   name: string;
+  /** R1618: the profile photo the picker shows, when the platform gave one. */
+  avatar?: string | null;
 }
 export interface ScopeOption {
   value: string;
@@ -96,6 +137,30 @@ export function pickerGroups(value: IntelScope, profiles: readonly ScopeProfile[
   return [{ ...first, options: [...first.options, { value: scopeValue(value), label: scopeLabel(value, profiles), disabled: true }] }, ...rest];
 }
 
+/**
+ * R1618: the same choices in the shape of the studio's one account picker (components/shared/ScopePicker.tsx), so
+ * this page opens the same popover as Analytics: photos, platform marks, search once the list is long. A scope this
+ * person cannot see stays the current choice, named as not available, and picking it again changes nothing.
+ */
+export function scopePickerGroups(value: IntelScope, profiles: readonly ScopeProfile[]): PickerGroup[] | null {
+  const groups = pickerGroups(value, profiles);
+  if (!groups) return null;
+  const byId = new Map(profiles.map((p) => [p.id, p]));
+  const option = (o: ScopeOption): PickerOption => {
+    if (o.value === ALL_VALUE) return { id: o.value, kind: "all", label: o.label, sub: plural(profiles.length, "account") };
+    const at = o.value.indexOf(":");
+    const kind = o.value.slice(0, at);
+    const rest = o.value.slice(at + 1);
+    if (kind === "platform") {
+      const n = profiles.filter((p) => p.platform === rest).length;
+      return { id: o.value, kind: "platform", label: o.label, sub: n ? plural(n, "account") : "Not available", platform: rest };
+    }
+    const p = byId.get(rest);
+    return { id: o.value, kind: "profile", label: p ? p.name : o.label, sub: p ? platformLabel(p.platform) : "Not available", platform: p?.platform ?? null, avatar: p?.avatar ?? null };
+  };
+  return groups.map((g, i) => ({ id: `scope-${i}`, label: i === 0 ? "" : g.label, options: g.options.map(option) }));
+}
+
 /** Baselines and trait lifts come from the predictions read, which covers every account, so a narrower pick says so. */
 export const ALL_ACCOUNTS_NOTE = "Baselines use all your accounts. The picker above narrows engagement and trend only.";
 export const TRAITS_ALL_ACCOUNTS_NOTE = "Baselines use all your accounts, not only the one picked above.";
@@ -125,12 +190,13 @@ export function rovingIndex(key: string, at: number, n: number): number | null {
   return null;
 }
 
-/** The page's query for a window and scope: 28 days is the default and is left out. */
-export function pageQuery(days: number, scope: IntelScope): string {
+/** The page's query for a window, scope and tab: 28 days and Overview are the defaults and are left out. */
+export function pageQuery(days: number, scope: IntelScope, tab: TabKey = DEFAULT_TAB): string {
   const q = new URLSearchParams();
   if (days !== 28) q.set("days", String(days));
   if (scope.kind === "account") q.set("account", accountParam(scope.id));
   if (scope.kind === "platform") q.set("platform", scope.platform);
+  if (tab !== DEFAULT_TAB) q.set("tab", tab);
   const s = q.toString();
   return s ? `?${s}` : "";
 }
@@ -181,6 +247,26 @@ export function summaryCards(o: Pick<Overview, "working" | "attention" | "recomm
       rule: "Built only from measured lifts, strongest first. Each idea carries the numbers it rests on.",
     },
   ];
+}
+
+/** R1618: posts in this window against the window before, for the overview's paired bars. */
+export interface PostsPair {
+  now: number;
+  before: number;
+  nowLabel: string;
+  beforeLabel: string;
+  /** Each bar's share of the longer one, 0 to 100. */
+  widths: [number, number];
+  /** The read hit its post cap (newest first), so the period before is only partly counted and gets no bar. */
+  capped: boolean;
+}
+
+export function postsPair(o: Pick<Overview, "posts" | "postsAnalyzed" | "period" | "previous"> & { postsCapped?: boolean }): PostsPair {
+  const now = Math.max(0, isNum(o.posts) ? o.posts : 0);
+  const before = Math.max(0, (isNum(o.postsAnalyzed) ? o.postsAnalyzed : 0) - now);
+  const capped = !!o.postsCapped;
+  const max = Math.max(now, capped ? 0 : before, 1);
+  return { now, before, capped, nowLabel: o.period.label, beforeLabel: o.previous.label, widths: [Math.round((now / max) * 100), capped ? 0 : Math.round((before / max) * 100)] };
 }
 
 /** "Up 40% views": the observed difference a card leads with. */
@@ -274,6 +360,8 @@ export interface Bar {
   value: string;
   note: string;
   direction: "up" | "down" | "flat";
+  /** R1618: a side under THIN_SIDE posts, shown with a small-sample note. */
+  thin?: boolean;
 }
 export interface BarGroup {
   key: string;
@@ -282,6 +370,8 @@ export interface BarGroup {
   bars: Bar[];
   /** Where 100 (your usual) sits on the topic scale, 0 to 100; null on a plain scale. */
   marker: number | null;
+  /** R1618: bars grow left or right of a centre line, and `width` is a share of the half track. */
+  diverging?: boolean;
 }
 
 const dir = (lift: number): Bar["direction"] => (lift > 0 ? "up" : lift < 0 ? "down" : "flat");
@@ -326,24 +416,38 @@ export function hiddenDimensions(o: Pick<Overview, "topics" | "formats">): strin
   return out;
 }
 
-/** Your traits (caption length, hashtags, video length, posting day and more) on one platform: with against without. */
+/**
+ * Your traits (caption length, hashtags, video length, posting day and more) on one platform: with against without,
+ * as a diverging chart (R1618). Right of the centre line the posts with the trait had the higher median, left the
+ * posts without it; the longest bar is the largest gap, strongest first. One platform and one metric per chart.
+ */
 export function traitBars(platform: string, lifts: readonly Lift[]): BarGroup | null {
-  const rows: Lift[] = (Array.isArray(lifts) ? [...lifts] : []).slice(0, 6);
+  const rows: Lift[] = (Array.isArray(lifts) ? [...lifts] : [])
+    // R1618 review: a row whose percentage points the other way from its two medians (or rounds to a tie) is a broken
+    // claim, so it is left out rather than drawn on the wrong side.
+    .filter((l) => isNum(l.liftPct) && isNum(l.withMedian) && isNum(l.withoutMedian) && directionAgrees({ value: l.withMedian, baseline: l.withoutMedian, lift: l.liftPct }))
+    .sort((a, b) => Math.abs(b.liftPct) - Math.abs(a.liftPct) || (a.trait < b.trait ? -1 : a.trait > b.trait ? 1 : 0))
+    .slice(0, 6);
   if (!rows.length) return null;
-  const max = Math.max(...rows.flatMap((l) => [l.withMedian, l.withoutMedian]), 1);
+  const maxAbs = Math.max(...rows.map((l) => Math.abs(l.liftPct)), 1);
   return {
     key: `traits:${platform}`,
-    title: `What moved your ${METRIC_LABEL[rows[0].metric].toLowerCase()} on ${platformLabel(platform)}`,
-    caption: "Median with the trait, against your posts without it.",
-    marker: null,
-    bars: rows.map((l) => ({
-      key: l.trait,
-      label: `With ${l.label}`,
-      width: Math.round((l.withMedian / max) * 100),
-      value: `${l.liftPct > 0 ? "+" : ""}${l.liftPct}%`,
-      note: `${formatMetric(l.metric, l.withMedian)} over ${plural(l.nWith, "post")} vs ${formatMetric(l.metric, l.withoutMedian)} over ${plural(l.nWithout, "post")} without`,
-      direction: dir(l.liftPct),
-    })),
+    title: `${METRIC_LABEL[rows[0].metric]} with and without each trait on ${platformLabel(platform)}`,
+    caption: "Right of the line, your posts with the trait had the higher median; left, the posts without it.",
+    marker: 50,
+    diverging: true,
+    bars: rows.map((l) => {
+      const d = divergingSize(l.liftPct, maxAbs);
+      return {
+        key: l.trait,
+        label: `With ${l.label}`,
+        width: d.size,
+        value: `${l.liftPct > 0 ? "+" : ""}${l.liftPct}%`,
+        note: `${formatMetric(l.metric, l.withMedian)} over ${plural(l.nWith, "post")} vs ${formatMetric(l.metric, l.withoutMedian)} over ${plural(l.nWithout, "post")} without`,
+        direction: d.side,
+        thin: isThin(l.nWith, l.nWithout),
+      };
+    }),
   };
 }
 
@@ -366,6 +470,8 @@ export interface BaselineCard {
   trend: string;
   trendDirection: "up" | "down" | "flat";
   explanation: string;
+  /** R1618: the usual range and the estimate on this platform's scale (0 to 100), or null when a number is missing. */
+  bar: { from: number; to: number; mark: number } | null;
 }
 
 const num = (n: number) => n.toLocaleString("en");
@@ -383,7 +489,9 @@ function trendOf(platform: string, format: string, metric: MetricKey | null, sig
 export function baselineCards(platforms: readonly PlatformPredictions[], o: Pick<Overview, "formats" | "working" | "attention" | "period"> | null): BaselineCard[] {
   const signals = o ? [...(o.working ?? []), ...(o.attention ?? [])] : [];
   const out: BaselineCard[] = [];
-  for (const p of platforms)
+  for (const p of platforms) {
+    // One scale per platform: the widest usual range among its formats. Never two platforms on one scale.
+    const max = Math.max(0, ...p.byFormat.map((f) => (isNum(f.high) ? f.high : 0)));
     for (const f of p.byFormat) {
       const g = o?.formats.find((x) => x.platform === p.platform && x.format === f.format);
       const engagement = !o ? "Not read yet" : !g ? `No ${formatLabel(f.format).toLowerCase()} posts in ${o.period.label.toLowerCase()}` : g.engagementRate !== null ? `${engagementCell(g)} median, ${o.period.label.toLowerCase()}` : engagementCell(g);
@@ -403,8 +511,10 @@ export function baselineCards(platforms: readonly PlatformPredictions[], o: Pick
         trend: t.text,
         trendDirection: t.direction,
         explanation: f.explanation,
+        bar: rangeBar(f, max),
       });
     }
+  }
   return out;
 }
 

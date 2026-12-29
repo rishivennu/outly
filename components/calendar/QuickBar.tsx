@@ -6,9 +6,12 @@ import { barGroups, isPicked, pickLine, profileName, selectable, tapPlatform, ta
 import type { CalendarAccount } from "@/lib/calendar/load";
 import { cn } from "@/lib/utils";
 import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
+import { useLayoutEffect, useRef } from "react";
+import { glideCapture, glidePlay, type GlideSnap } from "@/lib/motion/row-glide";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-colors duration-200 motion-reduce:transition-none", FOCUS);
+// R1618: the dimming of the profiles you did not pick, and a tap, ease too (they used to switch in one frame).
+const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-[color,background-color,box-shadow,opacity] duration-200 motion-reduce:transition-none", FOCUS);
 const ON = "bg-[hsl(var(--pick))] font-semibold text-[#173A24]"; // R1613: --pick, a step down from full lime
 // R1613: a photo-less profile shows its initial on brand lime; inside the picked fill that glowed, so it goes deep green.
 const ON_INITIAL = "[&_.lime-bg]:bg-none [&_.lime-bg]:bg-[#173A24]/[0.16] group-data-[fit=compact]/fit:[&_.lime-bg]:bg-[hsl(var(--lime))]"; // compact: no fill behind it, so it stays lime
@@ -39,11 +42,23 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
   const all = !pick.platform;
   const picked = `${pick.platform ?? ""}:${pick.accounts.join(",")}`;
   const row = useFitRow<HTMLDivElement>(picked, `${groups.map((g) => `${g.platform}${g.accounts.length}`).join()}|${open ?? ""}`);
+  // R1618: a pick glides. The row is measured just before the pick goes up; once the new row is drawn, the logos slide to
+  // their new places, the opened platform unfolds into its capsule and its photos arrive one after another.
+  const snap = useRef<GlideSnap>(null);
+  const go = (p: QuickPick) => {
+    snap.current = glideCapture(row.current);
+    onPick(p);
+  };
+  useLayoutEffect(() => {
+    if (!snap.current) return;
+    glidePlay(row.current, snap.current);
+    snap.current = null;
+  }, [picked, open, row]);
   if (live.length < 2) return null;
   return (
     <div data-cal-quickbar="" className="min-w-0">
       <div ref={row} role="group" aria-label="Accounts" className={ROW}>
-        <button type="button" aria-pressed={all} aria-label={`${allLabel}, ${live.length}`} onClick={() => onPick(NO_PICK)} className={cn(PILL, "px-4", all ? ON : OFF)}>
+        <button type="button" aria-pressed={all} aria-label={`${allLabel}, ${live.length}`} onClick={() => go(NO_PICK)} data-glide="all" className={cn(PILL, "px-4", all ? ON : OFF)}>
           <span className="whitespace-nowrap" aria-hidden="true">
             <span className={FIT_LABEL}>{allLabel}</span>
             <span className="hidden group-data-[fit=compact]/fit:inline">All</span>
@@ -54,7 +69,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
           const name = PLATFORM_META[g.platform].name;
           const whole = pick.platform === g.platform && !pick.accounts.length;
           const logo = (
-            <button key={g.platform} type="button" data-cal-platform={g.platform} aria-pressed={whole} aria-label={`${name}, ${g.accounts.length}`} title={name} onClick={() => onPick(tapPlatform(pick, g.platform, accounts))} className={cn(PILL, "pl-1.5 pr-4", FIT_ICON, whole ? cn(ON, ON_ICON) : open === g.platform ? IN : OFF)}>
+            <button key={g.platform} type="button" data-cal-platform={g.platform} aria-pressed={whole} aria-label={`${name}, ${g.accounts.length}`} title={name} onClick={() => go(tapPlatform(pick, g.platform, accounts))} data-glide={open === g.platform ? undefined : `p:${g.platform}`} className={cn(PILL, "pl-1.5 pr-4", FIT_ICON, whole ? cn(ON, ON_ICON) : open === g.platform ? IN : OFF)}>
               <PlatformOrb platform={g.platform} size={28} />
               <span aria-hidden="true" className={cn("whitespace-nowrap", FIT_LABEL)}>{name}</span>
               <span aria-hidden="true" className={cn("tabular-nums text-[13px]", FIT_LABEL, whole ? "text-[#173A24]/80" : "text-muted-foreground")}>{g.accounts.length}</span>
@@ -62,7 +77,7 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
           );
           if (open !== g.platform) return logo;
           return (
-            <div key={g.platform} role="group" aria-label={`${name} profiles`} className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary/70 p-0.5 hairline">
+            <div key={g.platform} role="group" aria-label={`${name} profiles`} data-glide={`p:${g.platform}`} data-glide-open="" className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary/70 p-0.5 hairline">
               {logo}
               <span className="mx-0.5 h-6 w-px shrink-0 bg-border" aria-hidden="true" />
               {g.accounts.map((a) => {
@@ -75,10 +90,12 @@ export function QuickBar({ accounts, pick, onPick, allLabel = "All accounts" }: 
                     key={a.id}
                     type="button"
                     data-cal-account={a.id}
+                    data-glide={`a:${a.id}`}
+                    data-glide-exit=""
                     aria-pressed={on}
                     aria-label={`${who} on ${name}${reconnect ? ", needs reconnecting" : ""}`}
                     title={who}
-                    onClick={() => onPick(tapProfile(pick, a.id, accounts))}
+                    onClick={() => go(tapProfile(pick, a.id, accounts))}
                     className={cn(PILL, "max-w-[16rem] pl-1.5 pr-4", FIT_ICON, on ? cn(ON, ON_INITIAL, ON_ICON) : IN, !on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
                   >
                     {/* R1611: the photo carries its platform's badge, so a photo alone says whose account and where. */}

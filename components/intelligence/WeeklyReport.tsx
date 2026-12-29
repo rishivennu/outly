@@ -14,6 +14,8 @@ import type { Objective, Overview } from "./types";
  * report-core the weekly email uses, so the two can never disagree. R1553: laid out as a short editorial: the
  * summary, then the biggest improvement, the strongest content, what needs attention and the next step. Reports are
  * not stored, so only this read is shown; there is no list of past weeks to pretend to.
+ * R1618: the week's counts first, as tiles: posts, posts analysed, and how many groups are ahead of or behind the
+ * period before (all of them, not only the three the editorial names).
  */
 function Tile({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -36,6 +38,19 @@ export function WeeklyReport({ data, savedObjective, client }: { data: Overview;
           <p className="mt-1.5 text-[13px] text-muted-foreground">{e.sub}</p>
           {w.emptyText && <p className="mt-2 text-sm text-muted-foreground">{w.emptyText}</p>}
         </div>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: "Posts this period", value: w.posts },
+            { label: "Posts analysed", value: w.postsAnalyzed },
+            { label: "Ahead of before", value: data.working?.length ?? 0 },
+            { label: "Behind before", value: data.attention?.length ?? 0 },
+          ].map((s) => (
+            <div key={s.label} className="min-w-0 rounded-2xl bg-secondary/40 p-3 hairline">
+              <dt className="text-xs font-semibold text-muted-foreground">{s.label}</dt>
+              <dd className="mt-1.5 text-2xl font-semibold leading-none tracking-tight tabular">{s.value.toLocaleString("en")}</dd>
+            </div>
+          ))}
+        </dl>
         <div className="grid items-start gap-3 sm:grid-cols-2">
           {e.improvement && (
             <Tile label="Biggest improvement">

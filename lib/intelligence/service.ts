@@ -3,6 +3,7 @@ import { db } from "../db";
 import { cached } from "../cache";
 import { STORED_BY_PLATFORM } from "../analytics/core";
 import { analyticsScope } from "../profiles";
+import { previewUrl } from "../media/preview";
 import type { SessionUser } from "../auth";
 import {
   formatPerformance,
@@ -150,6 +151,39 @@ export interface Overview {
   /** R1244: true when POSTS_CAP destinations were loaded, so older ones in the window were left out. */
   postsCapped: boolean;
   generatedAt: string;
+  /** R1618: the title, cover and link of each ranked best post (formats[].top), for the best content gallery. */
+  postInfo?: Record<string, PostInfo>;
+}
+
+export interface PostInfo {
+  title: string;
+  /** A preview path of the post's own cover; null when it has none (a text post, or no cover kept). */
+  thumb: string | null;
+  url: string | null;
+}
+
+/**
+ * R1618: one read for the few best posts on screen (at most three per ranked group). A failed read only costs the
+ * covers: the gallery then shows titles from what it has, and the ranking itself never depends on this.
+ */
+async function bestPostInfo(formats: FormatGroup[]): Promise<Record<string, PostInfo>> {
+  const ids = [...new Set(formats.flatMap((g) => g.top.map((t) => t.id)))];
+  if (!ids.length) return {};
+  const rows = await db.postTarget
+    .findMany({
+      where: { id: { in: ids } },
+      select: { id: true, title: true, platformUrl: true, post: { select: { title: true, hook: true, media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true } } } } },
+    })
+    .catch(() => []);
+  const out: Record<string, PostInfo> = {};
+  await Promise.all(
+    rows.map(async (t) => {
+      const m = t.post.media;
+      const thumb = m?.thumbnailKey ? await previewUrl(m, "thumb", {}).catch(() => null) : null;
+      out[t.id] = { title: t.title || t.post.title || t.post.hook?.split("\n")[0]?.trim() || "Untitled post", thumb: thumb || null, url: t.platformUrl ?? null };
+    }),
+  );
+  return out;
 }
 
 export interface OverviewOpts {
@@ -196,13 +230,15 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
   const reason = recommendations.length ? null : (drafts.reason ?? "Nothing new to suggest yet: you have already closed the recommendations these numbers support.");
   const curFrom = Date.parse(period.from);
   const inCur = posts.filter((p) => Date.parse(String(p.publishedAt)) >= curFrom);
+  const formats = formatPerformance(inCur, objective);
+  const postInfo = await bestPostInfo(formats);
   return {
     period,
     previous,
     objective,
     posts: inCur.length,
     postsAnalyzed: posts.length,
-    formats: formatPerformance(inCur, objective),
+    formats,
     topics: topicInsights(inCur, objective),
     working,
     attention,
@@ -210,5 +246,6 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
     recommendationsReason: reason,
     postsCapped: posts.length >= POSTS_CAP,
     generatedAt: new Date().toISOString(),
+    postInfo,
   };
 }

@@ -18,6 +18,7 @@ import type { Overview as IntelOverview } from "./types";
  * ladder; a platform with nothing measured says so instead of guessing. R1553: one compact metric card per format,
  * the engagement and trend taken from the overview on screen; the traits moved to Content patterns (`onPredictions`).
  * The predictions read covers every account, so `allAccountsNote` (a narrower pick above) says so on the card.
+ * R1618: each format's usual range is a bar on its platform's own scale, with the typical post marked on it.
  */
 type Overview = { model: { key: string } | null; platforms: PlatformPredictions[]; overall: { words: string }; recent: unknown[]; coldStart?: boolean | null; backfill?: BackfillVerdict | null };
 
@@ -36,6 +37,13 @@ function Metric({ c }: { c: BaselineCard }) {
           <dt className="text-muted-foreground">Typical views</dt>
           <dd className="text-2xl font-semibold tabular tracking-tight">{c.views}</dd>
           <dd className="text-xs text-muted-foreground tabular">{c.range}</dd>
+          {/* R1618: the usual range on this platform's scale (the widest range of its formats), the typical post as a line. */}
+          {c.bar && (
+            <dd className="relative mt-2 h-2 rounded-full bg-secondary/80" aria-hidden="true">
+              <span className="absolute inset-y-0 rounded-full bg-lime/70" style={{ left: `${c.bar.from}%`, width: `${Math.max(1.5, c.bar.to - c.bar.from)}%` }} />
+              <span className="absolute -bottom-1 -top-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground" style={{ left: `${c.bar.mark}%` }} />
+            </dd>
+          )}
         </div>
         <div>
           <dt className="text-muted-foreground">Typical engagement</dt>
@@ -143,7 +151,7 @@ export function PersonalBaselines({ client, overview = null, onPredictions, allA
                   <Learning>No measured post on this platform yet, so no number.</Learning>
                 </div>
               ) : (
-                <ul className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <ul className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={`${platformLabel(p.platform)} formats. Each bar is the usual range on one scale for this platform, the line the typical post.`}>
                   {baselineCards([p], overview).map((c) => (
                     <Metric key={c.key} c={c} />
                   ))}

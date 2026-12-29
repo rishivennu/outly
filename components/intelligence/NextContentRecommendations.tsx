@@ -1,13 +1,14 @@
 "use client";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { compareEvidence } from "@/lib/intelligence/evidence-core";
 import { cn } from "@/lib/utils";
-import { Card, Chips, ConfidenceBadge } from "./bits";
+import { Card, Chips, CompareBars, ConfidenceBadge } from "./bits";
 import { RecActions } from "./RecActions";
 import { nextLine } from "./fold-core";
 import { differenceText } from "./hub-core";
-import { evidenceLine, hasOutcomeLine, isPlatformKey, outcomeLine, recStatusWord } from "./view-core";
+import { evidenceLine, hasOutcomeLine, isPlatformKey, outcomeLine, primaryLabel, recStatusWord } from "./view-core";
 import type { StoredOutcome, StoredRecommendation } from "./types";
 
 /**
@@ -16,6 +17,9 @@ import type { StoredOutcome, StoredRecommendation } from "./types";
  * recommendation has an id there is nothing to create from, so no button is shown. R1248: the planner's buttons
  * and, on accepted and done cards, the outcome of the post made from it. R1553: a compact card; the idea, the
  * evidence and the period open under "Why this recommendation?".
+ * R1618: the card leads with its comparison drawn as two bars (this group against its baseline, each with its
+ * posts), the confidence and the period; a difference that fails the direction check is never printed. The first
+ * button says what to make (primaryLabel), and every one opens the composer with the card's prefill.
  */
 export function OutcomeLine({ outcome }: { outcome: StoredOutcome | null | undefined }) {
   const line = outcomeLine(outcome);
@@ -31,6 +35,7 @@ function RecommendationCard({ r, outcome }: { r: StoredRecommendation; outcome: 
   const [status, setStatus] = useState<string>(r.status);
   const [why, setWhy] = useState(false);
   const body = useId();
+  const c = useMemo(() => compareEvidence(r.evidence), [r.evidence]);
   return (
     <li className="flex min-w-0 flex-col rounded-2xl bg-secondary/40 p-4 hairline">
       <div className="flex items-start justify-between gap-3">
@@ -43,11 +48,11 @@ function RecommendationCard({ r, outcome }: { r: StoredRecommendation; outcome: 
         </span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-full bg-background/70 px-2.5 py-1 font-semibold tabular hairline">{differenceText(r.evidence)}</span>
-        <ConfidenceBadge level={r.confidence} />
+        {c.liftText && <span className="rounded-full bg-background/70 px-2.5 py-1 font-semibold tabular hairline">{differenceText(r.evidence)}</span>}
         <span className="text-muted-foreground tabular">{r.postsAnalyzed.toLocaleString("en")} posts analysed</span>
       </div>
-      <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{r.why}</p>
+      <CompareBars c={c} confidence={r.confidence} className="mt-3" />
+      <p className="mt-3 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{r.why}</p>
       <button
         type="button"
         aria-expanded={why}
@@ -85,7 +90,7 @@ function RecommendationCard({ r, outcome }: { r: StoredRecommendation; outcome: 
         </div>
       </div>
       {hasOutcomeLine(status) && <OutcomeLine outcome={outcome} />}
-      {r.id && <RecActions id={r.id} status={status} hadFeedback={!!r.feedback} onStatus={setStatus} />}
+      {r.id && <RecActions id={r.id} status={status} hadFeedback={!!r.feedback} onStatus={setStatus} createLabel={primaryLabel(r)} />}
     </li>
   );
 }
@@ -93,7 +98,7 @@ function RecommendationCard({ r, outcome }: { r: StoredRecommendation; outcome: 
 export function NextContentRecommendations({ recommendations, reason, outcomes = {} }: { recommendations: StoredRecommendation[]; reason: string | null; outcomes?: Record<string, StoredOutcome> }) {
   const line = nextLine(recommendations, reason);
   return (
-    <Card id="intel-next" title="Next content recommendations" summary={line.summary} status={line.status} method="Built only from measured lifts, strongest first. Each one carries the numbers it rests on.">
+    <Card id="intel-next" title="Next content recommendations" summary={line.summary} status={line.status} method="Built only from measured lifts, strongest first. Each one carries the numbers it rests on: an observed difference between two groups of your posts, not a promise of what the next post will do.">
       {recommendations.length ? (
         <ul className="grid items-start gap-3 lg:grid-cols-2">{recommendations.map((r) => <RecommendationCard key={`${r.id}:${r.status}`} r={r} outcome={outcomes[r.id]} />)}</ul>
       ) : (

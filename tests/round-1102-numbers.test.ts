@@ -132,8 +132,8 @@ describe("1102 wiring", () => {
     expect(ls).toContain('<Num at={t.key} h={shown.lead} tier="main" />');
     expect(ls).not.toContain("{fmt(");
     const ad = src("components/analytics/AccountDrill.tsx");
-    expect(ad).toContain('srSuffix=" views"');
-    expect(ad).toContain('format="pct"');
+    // R1618: By account is a line of photos; each one names its views and engagement (title, screen readers).
+    expect(ad).toContain('const nums = `${compact(a.views)} views, ${a.engagement.toFixed(1)}% engaged`;');
   });
   test("Pulse keeps its rolling digits on the brief's timings", () => {
     const r = src("components/dashboard/RollingNumber.tsx");

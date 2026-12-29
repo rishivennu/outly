@@ -868,10 +868,13 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
           changes exactly these numbers. R1514: compact, so the numbers that answer "how am I doing" are on the first screen. */}
       {/* R1530: in the Home Screen app the header is the headline and one row of controls: the eyebrow, the notes and the
           "Covering" line are left out there (the range pill already says the window). */}
-      <header className="mt-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 lg:mt-7 pwa:mt-4 pwa:gap-y-3">
-        <section aria-labelledby="insight" className="min-w-0 flex-1 basis-[28rem]">
-          <p className="text-sm font-semibold text-muted-foreground pwa:hidden">Published through Outlly</p>
-          <h1 id="insight" className="display mt-1.5 text-[clamp(1.9rem,3.8vw,3.25rem)] pwa:mt-0 pwa:text-[1.6rem] pwa:leading-tight">
+      {/* R1618: the headline has the full width, so it is one line on a wide screen and never more than two anywhere (it
+          used to share its row with the controls and broke into three). On a phone it scales with the screen (21px at
+          390, 19px at 360, 15px under 360), measured with the longest headlines. The notes, the window and "Published through
+          Outlly" are one small line under it; the controls and the account photos share the next row. */}
+      <header className="mt-5 lg:mt-6 pwa:mt-4">
+        <section aria-labelledby="insight" className="min-w-0">
+          <h1 id="insight" className="display text-balance text-[clamp(1.0625rem,5.3vw,1.3125rem)] leading-[1.15] max-[359px]:text-[0.9375rem] sm:text-[clamp(1.4rem,2.35vw,2.35rem)] sm:leading-[1.12] pwa:sm:text-[1.6rem] pwa:leading-tight">
             {head.variant === "views" ? (
               <>
                 {head.before}<span className="energy-text"><AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" /></span> views {range.phrase}.
@@ -884,32 +887,34 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
               </>
             )}
           </h1>
-          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[15px] text-muted-foreground pwa:hidden">
+          <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-muted-foreground pwa:hidden" data-testid="analytics-meta">
             {head.notes.map((n, i) => (
               <li key={n} className="flex items-center gap-1.5">
-                {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-5 w-5 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-5 w-5 text-warning" aria-hidden="true" />)}
+                {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-4 w-4 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-4 w-4 text-warning" aria-hidden="true" />)}
                 {n}
               </li>
             ))}
+            <li>
+              Covering {rangeLabel(data.window)}, published through Outlly.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
+            </li>
           </ul>
-          <p className="mt-2 text-sm text-muted-foreground pwa:hidden">
-            Covering {rangeLabel(data.window)}.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
-          </p>
         </section>
-        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
-          {accounts.length > 0 && <ScopePicker groups={scopes} value={drill ?? ALL_SCOPE} onChange={pickScope} disabled={loading} className="max-sm:hidden" />}
-          <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
-          <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn("inline-grid h-11 w-11 shrink-0 place-items-center rounded-full hairline transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70 pwa:hidden", ring)}>
-            <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
-          </button>
-          <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
-          <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-3 pwa:mt-3">
+          {/* The account pick filters every view, so it stays above the sections and never folds away. R1618: it takes the room
+              the controls leave (it swipes when the photos are wider), so a laptop keeps one row instead of two. */}
+          <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} className="min-w-[9rem] flex-[1_1_0%]" />
+          <div className="ml-auto flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
+            {accounts.length > 0 && <ScopePicker groups={scopes} value={drill ?? ALL_SCOPE} onChange={pickScope} disabled={loading} className="max-sm:hidden" />}
+            <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
+            <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn("inline-grid h-11 w-11 shrink-0 place-items-center rounded-full hairline transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70 pwa:hidden", ring)}>
+              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+            </button>
+            <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
+            <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
+          </div>
         </div>
         {(openCustom || custom) && <CustomRange value={custom} maxDays={maxDays} onApply={applyCustom} onClear={clearCustom} />}
       </header>
-
-      {/* The account pick filters every view, so it stays above the sections and never folds away. */}
-      <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} />
 
       {/* R1514: Overview first. Key numbers, the trend, what to do next and what changed since your last visit. */}
       <FoldGroup id="ov" title="Overview" description="Key numbers, the trend and what to do next" icon={GROUP_ICON.ov} collapsible={!focus} hidden={!show("ov")}>

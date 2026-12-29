@@ -1,10 +1,14 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronsDownUp, ChevronsUpDown, SlidersHorizontal } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronsDownUp, ChevronsUpDown, SlidersHorizontal, Target } from "lucide-react";
 import { InfoNote } from "@/components/ui/InfoNote";
+import { SelectMenu, type SelectOption } from "@/components/shared/SelectMenu";
 import { api, ApiError } from "@/lib/client/api";
 import { objectiveOptions } from "@/lib/intelligence/brand-core";
 import { accountParam, type IntelScope } from "@/lib/intelligence/scope-core";
+import { scrollPageTo } from "@/lib/motion/smooth";
+import { reduced } from "@/lib/motion/prefs";
+import { DUR, cssEase } from "@/lib/motion/tokens";
 import { cn } from "@/lib/utils";
 import { useUser } from "@/components/shell/UserContext";
 import { BestPerformingContent } from "./BestPerformingContent";
@@ -27,8 +31,8 @@ import { TopicInsights } from "./TopicInsights";
 import { WeeklyReport } from "./WeeklyReport";
 import { DAY_OPTIONS, emptyStateText, hasEnoughPosts, hasOutcomeLine, overviewUrl, type ClientProfile } from "./view-core";
 import { FoldProvider } from "./Fold";
-import { defaultFolds, foldFromHash, foldOpen, setAllFolds, toggleFold, type Folds } from "./fold-core";
-import { SECTIONS, agoText, learningChip, pageQuery, requestGate, rovingIndex, sameChoice, type PlatformPredictions, type ReadChoice, type ScopeProfile, type SectionId } from "./hub-core";
+import { defaultFolds, foldOpen, setAllFolds, toggleFold, type Folds } from "./fold-core";
+import { DEFAULT_TAB, SECTIONS, agoText, learningChip, pageQuery, requestGate, rovingIndex, sameChoice, sectionOfTab, tabForHash, type PlatformPredictions, type ReadChoice, type ScopeProfile, type SectionId, type TabKey } from "./hub-core";
 import { useLearningStatus, useNow } from "./useLearningStatus";
 import type { Objective, Overview, StoredOutcome } from "./types";
 
@@ -38,8 +42,14 @@ import type { Objective, Overview, StoredOutcome } from "./types";
  * one lives in Settings, Brand (R1235), and this is only "show me the same posts judged another way".
  * R1553: the hub. A compact header (scope, window, last analysis, model state, Refresh, settings), a sticky section
  * nav, and five sections. The scope and window live in the URL, so a reload or a shared link opens the same read.
+ * R1618 (user, 12-29): the five sections are tabs (?tab=, Overview left out), one panel on screen; every panel stays
+ * mounted, so the baselines still feed Content patterns and a card keeps its state across tabs. A #card link opens
+ * its tab, then the card. The header is one compact block: title, subtitle, then scope, objective and window.
+ * On a phone the last analysis, the model state, Refresh and settings share one band, scope and objective share
+ * a row and the window spans the next, so the tabs start in the first screen instead of after seven rows.
  */
 const OBJECTIVES = objectiveOptions();
+const OBJECTIVE_OPTIONS: SelectOption<Objective>[] = OBJECTIVES.map((o) => ({ value: o.id, label: o.label, sub: o.proxy ? "Measured by a proxy" : undefined }));
 const DAY_LABEL: Record<number, string> = { 7: "7 days", 28: "28 days", 90: "90 days" };
 const fold =
   "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-muted-foreground transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring touch:min-h-11 [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground";
@@ -50,6 +60,9 @@ const seg = "gseg scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto r
 type Listed = { recommendations: { id: string; outcome?: StoredOutcome | null }[] };
 
 const LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label])) as Record<SectionId, string>;
+const TAB_OF = Object.fromEntries(SECTIONS.map((s) => [s.id, s.tab])) as Record<SectionId, TabKey>;
+/** R1618: the tab on screen, read by each panel. */
+const TabOn = createContext<TabKey>(DEFAULT_TAB);
 
 /** Arrow keys move the choice inside a radiogroup; only the checked radio is in the tab order. */
 function onRadioKeys(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -61,23 +74,26 @@ function onRadioKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   radios[next].click();
 }
 
+/** One tab's panel. A hidden panel stays mounted (its reads and card states live on) and is out of the page. */
 function Section({ id, children }: { id: SectionId; children: React.ReactNode }) {
+  const on = useContext(TabOn) === TAB_OF[id];
   return (
-    <section id={id} aria-labelledby={`${id}-h`} tabIndex={-1} className="grid min-w-0 scroll-mt-28 gap-3 outline-none">
-      <h2 id={`${id}-h`} className="px-1 pt-3 text-[13px] font-semibold text-muted-foreground">{LABEL[id]}</h2>
+    <section id={id} role="tabpanel" aria-labelledby={`${id}-tab`} hidden={!on} tabIndex={-1} className={cn("min-w-0 scroll-mt-28 gap-3 outline-none", on ? "grid" : "hidden")}>
+      <h2 className="sr-only">{LABEL[id]}</h2>
       {children}
     </section>
   );
 }
 
 /** `personal` (R1334): the server-checked Personal Intelligence access; the client never decides it. */
-export function IntelligenceView({ initial, initialProfiles = null, initialScope = { kind: "all" }, scopeProfiles = [], initialOutcomes, personal, workspaceClient = "", maxDays = Infinity }: { initial: Overview | null; initialProfiles?: ClientProfile[] | null; initialScope?: IntelScope; scopeProfiles?: ScopeProfile[]; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string; maxDays?: number }) {
+export function IntelligenceView({ initial, initialProfiles = null, initialScope = { kind: "all" }, scopeProfiles = [], initialOutcomes, personal, workspaceClient = "", maxDays = Infinity, initialTab = DEFAULT_TAB }: { initial: Overview | null; initialProfiles?: ClientProfile[] | null; initialScope?: IntelScope; scopeProfiles?: ScopeProfile[]; initialOutcomes?: Record<string, StoredOutcome>; personal: { enabled: boolean; planName: string }; workspaceClient?: string; maxDays?: number; initialTab?: TabKey }) {
   // R1388: only the windows the plan's history covers (the API clamps a longer one the same way).
   const dayOptions = DAY_OPTIONS.some((d) => d <= maxDays) ? DAY_OPTIONS.filter((d) => d <= maxDays) : DAY_OPTIONS.slice(0, 1);
   const [data, setData] = useState<Overview | null>(initial);
   const [days, setDays] = useState<number>(initial?.period.days ?? 28);
   const [objective, setObjective] = useState<Objective | null>(initial?.objective ?? null);
   const [scope, setScope] = useState<IntelScope>(initialScope);
+  const [tab, setTab] = useState<TabKey>(initialTab);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   // R1243: the agency client whose brand profile judges this view ("" is your own brand).
@@ -146,14 +162,28 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
     void load(days, objective, client, scope);
   }, [days, objective, client, scope, load]);
 
-  // The scope and window go into the address (no navigation), keeping a section hash.
-  const search = pageQuery(days, scope);
+  // The scope, window and tab go into the address (no navigation). A #card link stays while its own tab is open.
+  const search = pageQuery(days, scope, tab);
   const shown = useRef(search);
   useEffect(() => {
     if (shown.current === search) return;
     shown.current = search;
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${window.location.hash}`);
-  }, [search]);
+    const hash = window.location.hash;
+    const keep = hash && tabForHash(hash, personalOn.current)?.tab === tab ? hash : "";
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${search}${keep}`);
+  }, [search, tab]);
+
+  // R1618: the new panel rises in (opacity and a few pixels, before paint so it never flashes); not on the first paint.
+  const firstTab = useRef(true);
+  useLayoutEffect(() => {
+    if (firstTab.current) {
+      firstTab.current = false;
+      return;
+    }
+    const el = document.getElementById(sectionOfTab(tab));
+    if (!el || reduced() || typeof el.animate !== "function") return;
+    el.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: DUR.page, easing: cssEase("out") });
+  }, [tab]);
 
   useEffect(() => {
     const need = (data?.recommendations ?? []).filter((r) => r.id && hasOutcomeLine(r.status) && !asked.current.has(r.id)).map((r) => r.id);
@@ -192,19 +222,32 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
   );
   // A link to /intelligence#intel-baselines (home, Pip, the weekly email) opens that card: on mount and on a hash
   // change only, so a later prop change never re-opens a card the creator folded. Read after mount, never on the server.
+  // R1618: it opens the card's tab first; the card sat in a hidden panel, so the page scrolls to it once it shows.
   const personalOn = useRef(personal.enabled);
   personalOn.current = personal.enabled;
   useEffect(() => {
     const openHash = () => {
-      const id = foldFromHash(window.location.hash, personalOn.current);
-      if (id) setChoice((c) => ({ ...c, [id]: true }));
+      const to = tabForHash(window.location.hash, personalOn.current);
+      if (!to) return;
+      setTab(to.tab);
+      const id = to.fold;
+      if (!id) return;
+      setChoice((c) => ({ ...c, [id]: true }));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const el = document.getElementById(id)?.closest("section");
+          if (el) scrollPageTo(Math.max(0, el.getBoundingClientRect().top + window.scrollY - 128), reduced());
+        }),
+      );
     };
     openHash();
     window.addEventListener("hashchange", openHash);
     return () => window.removeEventListener("hashchange", openHash);
   }, []);
 
-  const objectiveName = OBJECTIVES.find((o) => o.id === (data?.objective ?? objective))?.label ?? "Engagement";
+  const objectiveId = data?.objective ?? objective ?? OBJECTIVES[0].id;
+  const objectiveName = OBJECTIVES.find((o) => o.id === objectiveId)?.label ?? "Engagement";
+  const proxy = !!OBJECTIVES.find((o) => o.id === objectiveId)?.proxy;
   const analysed = data && now !== null ? agoText(data.generatedAt, now) : null;
   const chip = learningChip(learning.status, personal.enabled);
   const enough = !!data && hasEnoughPosts(data.posts);
@@ -214,19 +257,18 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
 
   return (
     <div className={cn("page-frame pb-20", loading && "opacity-60")} aria-busy={loading}>
-      <header className="mt-8 grid gap-4 lg:mt-12">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <header className="mt-6 grid gap-3 lg:mt-10">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-muted-foreground pwa:hidden">Outlly Intelligence</p>
-            <h1 className="display st-title mt-2">Content Intelligence</h1>
-            <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">Here&apos;s what your content is telling us.</p>
+            <h1 className="display st-title">Content Intelligence</h1>
+            <p className="mt-1 text-[15px] leading-relaxed text-muted-foreground">Here&apos;s what your content is telling us.</p>
             {/* R1399: the honesty promise behind a tap; the page opens on one line. */}
-            <InfoNote label="How this page works" className="mt-1">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
+            <InfoNote label="How this page works" className="mt-0.5">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
+          <div data-testid="intel-status" className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <p className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-[13px] text-muted-foreground sm:flex-none sm:flex-row sm:flex-wrap sm:items-center sm:gap-2" aria-live="polite">
               {analysed && <span>Last analysis {analysed}</span>}
-              {chip && <span className="rounded-full bg-secondary/70 px-2.5 py-1 text-xs font-semibold text-foreground hairline">{chip}</span>}
+              {chip && <span className="rounded-full bg-secondary/70 px-2.5 py-1 text-xs font-semibold text-foreground hairline max-sm:bg-transparent max-sm:p-0 max-sm:font-medium max-sm:shadow-none">{chip}</span>}
             </p>
             <RefreshButton personal={personal.enabled} busy={loading} onRefreshed={refreshed} />
             <button
@@ -240,9 +282,28 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
             </button>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-end gap-3">
+        <div data-testid="intel-controls" className="flex min-w-0 flex-wrap items-center gap-2">
           <ScopePicker value={scope} onChange={setScope} profiles={scopeProfiles} />
-          <div role="radiogroup" aria-label="Time window" className={seg} onKeyDown={onRadioKeys}>
+          {/* R1618: the objective is a picker (four choices crowded the row on a phone); it still only changes this view.
+              On a phone it drops "Judged by" for its mark so it shares the scope's row. */}
+          <SelectMenu
+            value={objectiveId}
+            options={OBJECTIVE_OPTIONS}
+            onChange={(v) => setObjective(v)}
+            label="Judged by"
+            className="bg-secondary/60"
+            face={
+              <>
+                <Target className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" strokeWidth={1.8} />
+                <span className="min-w-0 truncate">
+                  <span className="text-muted-foreground max-sm:hidden">Judged by </span>
+                  {objectiveName}
+                  {proxy && <span className="ml-1.5 text-xs font-semibold text-muted-foreground">proxy</span>}
+                </span>
+              </>
+            }
+          />
+          <div role="radiogroup" aria-label="Time window" className={cn(seg, "max-sm:w-full")} onKeyDown={onRadioKeys}>
             {dayOptions.map((d) => (
               <button
                 key={d}
@@ -251,39 +312,18 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
                 aria-checked={days === d}
                 tabIndex={days === d || (!dayOptions.some((x) => x === days) && d === dayOptions[0]) ? 0 : -1}
                 onClick={() => setDays(d)}
-                className={cn(pill, days === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+                className={cn(pill, "max-sm:flex-1 max-sm:justify-center", days === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
               >
                 {DAY_LABEL[d] ?? `${d} days`}
               </button>
             ))}
           </div>
-          <div role="radiogroup" aria-label="Judge these posts by" className={seg} onKeyDown={onRadioKeys}>
-            {OBJECTIVES.map((o, i) => {
-              const on = (data?.objective ?? objective) === o.id;
-              const anyOn = OBJECTIVES.some((x) => x.id === (data?.objective ?? objective));
-              return (
-                <button
-                  key={o.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  tabIndex={on || (!anyOn && i === 0) ? 0 : -1}
-                  aria-label={o.proxy ? `${o.label}, measured by a proxy` : o.label}
-                  onClick={() => setObjective(o.id)}
-                  className={cn(pill, on ? "bg-background text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
-                >
-                  <span aria-hidden="true">{o.label}</span>
-                  {o.proxy && <span aria-hidden="true" className="ml-1.5 text-xs font-semibold">proxy</span>}
-                </button>
-              );
-            })}
-          </div>
         </div>
-        <p className="text-[13px] text-muted-foreground pwa:hidden">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
+        <p className="text-xs text-muted-foreground pwa:hidden">Your saved objective lives in Settings, Brand. Switching here only changes this view.</p>
         <ClientSwitcher value={client} onChange={switchClient} locked={!!workspaceClient} initial={initialProfiles} />
       </header>
 
-      <SectionNav search={search} ready={!!data} />
+      <SectionNav tab={tab} onTab={setTab} ready={!!data} />
 
       {error && (
         <p className="mt-6 rounded-2xl bg-destructive/10 p-4 text-sm font-medium text-destructive hairline" role="alert">
@@ -293,6 +333,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
       )}
 
       {data && (
+        <TabOn.Provider value={tab}>
         <FoldProvider value={folds}>
           <div role="group" aria-label="All sections" className="mt-4 flex flex-wrap items-center justify-end gap-1">
             <button type="button" className={fold} onClick={() => setChoice((c) => setAllFolds(c, true))}>
@@ -330,7 +371,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
                 <>
                   <FormatPerformance formats={data.formats} objective={data.objective} />
                   <PlatformComparison formats={data.formats} />
-                  <BestPerformingContent formats={data.formats} />
+                  <BestPerformingContent formats={data.formats} info={data.postInfo} />
                 </>
               )}
               <TopicInsights topics={data.topics} />
@@ -349,6 +390,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
             </Section>
           </div>
         </FoldProvider>
+        </TabOn.Provider>
       )}
 
       {!data && !error && <p className="mt-6 text-sm text-muted-foreground" role="status">Reading your published posts...</p>}

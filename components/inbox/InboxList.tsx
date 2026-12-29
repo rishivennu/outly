@@ -1,6 +1,9 @@
 "use client";
-import { forwardRef, useEffect, type ReactNode } from "react";
-import { ChevronDown, Users } from "lucide-react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { ChevronDown, Link2, Users } from "lucide-react";
+import { POP_PANEL } from "@/components/shared/PopMenu";
+import { SelectMenu } from "@/components/shared/SelectMenu";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
@@ -215,20 +218,11 @@ export function ScopeBar({
         <div className="flex min-w-0 pwa:hidden">{segmented}</div>
         <div className={cn("flex min-w-0 items-center gap-1.5", !row && "hidden pwa:flex")}>
           {views && on && (
-            <label className="relative hidden h-11 shrink-0 items-center gap-1.5 rounded-full bg-card pl-3.5 pr-2 text-[13px] font-medium text-foreground hairline focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring pwa:flex">
-              <span className="sr-only">Which to show</span>
-              {/* The count already shows on the Comments or Messages tab above, so the pill names the view only. */}
-              <span aria-hidden="true" className="whitespace-nowrap">{on.label}</span>
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
-              <select value={current} onChange={(e) => pick(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0">
-                {list.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                    {v.count ? ` (${v.count})` : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            // R1618: a menu that opens with the app's motion, not a native list. The count already shows on the Comments
+            // or Messages tab above, so the pill names the view only.
+            <span className="hidden shrink-0 pwa:flex">
+              <SelectMenu label="Which to show" value={on.id} onChange={pick} options={list.map((v) => ({ value: v.id, label: v.count ? `${v.label} (${v.count})` : v.label }))} face={<span className="whitespace-nowrap">{on.label}</span>} className="shrink-0 pr-2" />
+            </span>
           )}
           {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} counts={chipCounts} />}
           {extra}
@@ -241,26 +235,14 @@ export function ScopeBar({
       {segmented}
       <span className="flex-1" />
       {platforms.length > 1 && (
-        <label className="relative flex min-w-0 items-center">
-          <span className="sr-only">Platform</span>
-          {platform !== "all" && <PlatformOrb platform={platform} size={16} className="pointer-events-none absolute left-2.5" />}
-          <select
-            value={platform}
-            onChange={(e) => onPlatform(e.target.value as Platform | "all")}
-            className={cn(
-              "h-11 min-w-0 max-w-[11rem] cursor-pointer appearance-none truncate rounded-full bg-card pr-8 text-[13px] font-medium text-foreground hairline transition [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              platform === "all" ? "pl-3.5" : "pl-8",
-            )}
-          >
-            <option value="all">All platforms</option>
-            {platforms.map((p) => (
-              <option key={p} value={p}>
-                {PLATFORM_META[p].name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        </label>
+        <SelectMenu
+          label="Platform"
+          value={platform}
+          onChange={(v) => onPlatform(v as Platform | "all")}
+          align="end"
+          className="max-w-[11rem]"
+          options={[{ value: "all", label: "All platforms" }, ...platforms.map((p) => ({ value: p, label: PLATFORM_META[p].name, icon: <PlatformOrb platform={p} size={16} /> }))]}
+        />
       )}
     </div>
   );
@@ -309,36 +291,87 @@ export function PlatformChips({ platforms, platform, onPlatform, counts }: { pla
 export type AccountOption = { id: string; platform: Platform; handle: string; name: string };
 
 /**
- * R1505: which account's items to show, when there is more than one. A native select (one tap on a phone, typeable on a
- * desk) laid over a compact face, so the platform chips keep the row: "All" is a people mark, one account is its handle.
+ * R1505: which account's items to show, when there is more than one. A compact face, so the platform chips keep the
+ * row: "All" is a people mark, one account is its handle. R1618: the list opens as the app's animated menu (each
+ * account with its platform mark) instead of a native select.
  */
 export function AccountPicker({ accounts, value, onChange }: { accounts: readonly AccountOption[]; value: string; onChange: (id: string) => void }) {
   const on = accounts.find((a) => a.id === value);
   return (
-    <label
+    <SelectMenu
+      label="Account"
+      value={on ? value : "all"}
+      onChange={onChange}
+      align="end"
       title={on ? `${on.handle} on ${PLATFORM_META[on.platform].name}` : "All accounts"}
-      className={cn(
-        "relative flex h-11 min-w-0 shrink-0 items-center gap-1.5 rounded-full pl-3 pr-2 text-[13px] font-medium transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
-        on ? "max-w-[9.5rem] bg-foreground text-background" : "bg-card text-foreground hairline [@media(hover:hover)]:hover:bg-secondary",
-      )}
-    >
-      <span className="sr-only">Account</span>
-      {on ? <PlatformOrb platform={on.platform} size={16} surface="inverse" className="shrink-0" /> : <Users className="h-4 w-4 shrink-0" aria-hidden="true" />}
-      {on && <span aria-hidden="true" className="min-w-0 truncate">{on.handle}</span>}
-      <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
-      <select
-        value={on ? value : "all"}
-        onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 h-full w-full cursor-pointer appearance-none rounded-full opacity-0"
-      >
-        <option value="all">All accounts</option>
-        {accounts.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.handle} · {PLATFORM_META[a.platform].name}
-          </option>
-        ))}
-      </select>
-    </label>
+      options={[{ value: "all", label: "All accounts", icon: <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> }, ...accounts.map((a) => ({ value: a.id, label: a.handle, sub: PLATFORM_META[a.platform].name, icon: <PlatformOrb platform={a.platform} size={18} className="shrink-0" /> }))]}
+      face={
+        <>
+          {on ? <PlatformOrb platform={on.platform} size={16} surface="inverse" className="shrink-0" /> : <Users className="h-4 w-4 shrink-0" aria-hidden="true" />}
+          {on && <span className="min-w-0 truncate">{on.handle}</span>}
+        </>
+      }
+      className={cn("shrink-0 gap-1.5 pl-3 pr-2", on && "max-w-[9.5rem] bg-foreground text-background [@media(hover:hover)]:hover:bg-foreground/90 [&>svg:last-child]:text-background/70")}
+    />
+  );
+}
+
+/**
+ * R1618 (user, 12-29: the reconnect banner took the top of the Inbox): the platforms that signed Outlly out, behind one
+ * Reconnect button. One platform: a plain link. More: a small menu with each platform's logo, so the strip is one line.
+ */
+export function ReconnectMenu({ platforms, returnTo, className }: { platforms: readonly Platform[]; returnTo: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const href = (p: Platform) => `/api/accounts/${p}/connect?returnTo=${encodeURIComponent(returnTo)}`;
+  if (!platforms.length) return null;
+  if (platforms.length === 1)
+    return (
+      <a href={href(platforms[0])} className={cn(stripButton, className)}>
+        <Link2 className="h-3.5 w-3.5" aria-hidden="true" /> Reconnect {PLATFORM_META[platforms[0]].name}
+      </a>
+    );
+  const items = () => Array.from(panel.current?.querySelectorAll<HTMLAnchorElement>("[role=menuitem]") ?? []);
+  const onKey = (e: React.KeyboardEvent) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLAnchorElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
+    if (to === undefined || !list.length) return;
+    e.preventDefault();
+    list[(to + list.length) % list.length]?.focus();
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" aria-haspopup="menu" aria-label={`Reconnect ${platforms.length} platforms`} className={cn(stripButton, className)}>
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" /> Reconnect
+          <ChevronDown className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform duration-menu motion-reduce:transition-none", open && "rotate-180")} aria-hidden="true" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          collisionPadding={12}
+          data-lenis-prevent
+          className={cn(POP_PANEL, "w-[min(88vw,15rem)]")}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            items()[0]?.focus();
+          }}
+        >
+          <div ref={panel} role="menu" aria-label="Reconnect a platform" onKeyDown={onKey}>
+            {platforms.map((p) => (
+              <a key={p} role="menuitem" href={href(p)} className="flex min-h-11 w-full items-center gap-2.5 rounded-2xl px-3 text-[13.5px] font-medium transition-colors duration-hover focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-secondary/70">
+                <PlatformOrb platform={p} size={20} />
+                {PLATFORM_META[p].name}
+              </a>
+            ))}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

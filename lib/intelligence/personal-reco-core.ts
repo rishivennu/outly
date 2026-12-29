@@ -1,5 +1,6 @@
 import { formatMetric, METRIC_LABEL } from "../insights/post-core";
-import { confidenceOf, type Evidence, type Recommendation } from "./core";
+import type { Evidence, Recommendation } from "./core";
+import { confidenceFromSides } from "./evidence-core";
 import type { Lift, Level } from "./profile-core";
 import { LEVEL_LABEL, LIFT_MIN_EACH, LIFT_MIN_PCT } from "./profile-core";
 import type { ModelState } from "./model/predict";
@@ -109,7 +110,8 @@ function traitDraft(platform: string, l: Lift, window: PersonalInput["window"], 
     evidence,
     postsAnalyzed: measured,
     period: window.label,
-    confidence: confidenceOf(Math.min(l.nWith, l.nWithout) * 2),
+    // R1618: the shared two-sided rule (twice the thinner side), unchanged in value.
+    confidence: confidenceFromSides(l.nWith, l.nWithout),
     nextAction: { kind: "create", label: `Draft one for ${name}`, prefill: { platform, format: "", topic: advice.topic, basedOn: [] } },
   };
 }
@@ -140,7 +142,7 @@ function formatDraft(state: ModelState, window: PersonalInput["window"]): Recomm
     evidence,
     postsAnalyzed: state.measured,
     period: window.label,
-    confidence: confidenceOf(Math.min(best.n, next.n) * 2),
+    confidence: confidenceFromSides(best.n, next.n),
     nextAction: { kind: "create", label: `Draft a ${bf} for ${name}`, prefill: { platform: state.platform, format: best.format, topic: null, basedOn: [] } },
   };
 }

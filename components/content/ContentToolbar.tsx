@@ -4,9 +4,11 @@ import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { batchLabel, CONTENT_VIEWS, DENSITIES, DENSITY_LABEL, LIBRARY_SORTS, SORT_LABEL, VIEW_LABEL, type ContentView, type Density, type LibraryBatch, type LibrarySort } from "@/components/content/content-view";
 import { cn } from "@/lib/utils";
 import { useFitRow } from "@/lib/client/fit-row";
+import { SelectMenu } from "@/components/shared/SelectMenu";
+import { PlatformOrb } from "@/components/shared/PlatformIcon";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
-const SELECT = cn("h-11 min-w-0 max-w-[14rem] shrink-0 rounded-full max-sm:max-w-[11rem] bg-secondary/60 px-3.5 text-sm text-foreground hairline", FOCUS);
+const SELECT = cn("h-11 min-w-0 max-w-[14rem] shrink-0 rounded-full max-sm:max-w-[11rem] bg-secondary/60 pl-3.5 pr-2.5 text-sm text-foreground hairline", FOCUS);
 const VIEW_ICON = { gallery: LayoutGrid, list: List, compact: Rows3 } as const;
 
 /**
@@ -45,40 +47,23 @@ export function ContentToolbar({
   const row = useFitRow<HTMLDivElement>(view, `${batches.length > 0 || !!batch}|${view}`, true, false);
   return (
     <div ref={row} data-content-toolbar className="edge-fade scrollbar-none -m-1 flex items-center gap-2 overflow-x-auto p-1 sm:m-0 sm:flex-wrap sm:overflow-visible sm:p-0">
-      <label className="contents">
-        <span className="sr-only">Sort</span>
-        <select value={sort} onChange={(e) => onSort(e.target.value as LibrarySort)} className={SELECT}>
-          {LIBRARY_SORTS.map((s) => (
-            <option key={s} value={s}>
-              {SORT_LABEL[s]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="contents">
-        <span className="sr-only">Platform</span>
-        <select value={platform ?? ""} onChange={(e) => onPlatform((e.target.value || null) as Platform | null)} className={SELECT}>
-          <option value="">All platforms</option>
-          {platforms.map((p) => (
-            <option key={p} value={p}>
-              {PLATFORM_META[p].name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {/* R1618: the app's animated menus instead of native selects (they open with the same motion as every popover). */}
+      <SelectMenu label="Sort" value={sort} onChange={onSort} options={LIBRARY_SORTS.map((s) => ({ value: s, label: SORT_LABEL[s] }))} className={SELECT} />
+      <SelectMenu
+        label="Platform"
+        value={platform ?? ""}
+        onChange={(v) => onPlatform((v || null) as Platform | null)}
+        options={[{ value: "", label: "All platforms" }, ...platforms.map((p) => ({ value: p, label: PLATFORM_META[p].name, icon: <PlatformOrb platform={p} size={16} /> }))]}
+        className={SELECT}
+      />
       {(batches.length > 0 || batch) && (
-        <label className="contents">
-          <span className="sr-only">Batch</span>
-          <select value={batch ?? ""} onChange={(e) => onBatch(e.target.value || null)} className={SELECT}>
-            <option value="">All batches</option>
-            {batch && !chosen && <option value={batch}>This batch</option>}
-            {batches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {batchLabel(b)} ({b.posts})
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectMenu
+          label="Batch"
+          value={batch ?? ""}
+          onChange={(v) => onBatch(v || null)}
+          options={[{ value: "", label: "All batches" }, ...(batch && !chosen ? [{ value: batch, label: "This batch" }] : []), ...batches.map((b) => ({ value: b.id, label: `${batchLabel(b)} (${b.posts})` }))]}
+          className={SELECT}
+        />
       )}
       <div className="flex shrink-0 items-center gap-2 sm:ml-auto sm:flex-wrap">
         <div role="group" aria-label="View" className="flex gap-0.5 rounded-full bg-secondary/60 p-0.5 hairline">
@@ -92,18 +77,7 @@ export function ContentToolbar({
             );
           })}
         </div>
-        {view === "gallery" && (
-          <label className="contents">
-            <span className="sr-only">Density</span>
-            <select value={density} onChange={(e) => onDensity(e.target.value as Density)} className={SELECT}>
-              {DENSITIES.map((d) => (
-                <option key={d} value={d}>
-                  {DENSITY_LABEL[d]}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {view === "gallery" && <SelectMenu label="Density" value={density} onChange={onDensity} options={DENSITIES.map((d) => ({ value: d, label: DENSITY_LABEL[d] }))} align="end" className={SELECT} />}
       </div>
     </div>
   );

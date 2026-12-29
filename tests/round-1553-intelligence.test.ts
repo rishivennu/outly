@@ -111,9 +111,8 @@ describe("R1553 scopes", () => {
     expect(unavailableText(stranger)).toContain("not one you can see");
     for (const s of [unavailableText(stranger), unavailableText({ kind: "platform", platform: "tiktok" })]) expect(s).not.toMatch(DASH);
     const picker = read("components/intelligence/ScopePicker.tsx");
-    expect(picker).toContain("pickerGroups(value, profiles)");
-    expect(picker).toContain("disabled={o.disabled}");
-    expect(picker).toContain("value={scopeValue(value)}");
+    expect(picker).toContain("scopePickerGroups(value, profiles)");
+    expect(picker).toContain('from "@/components/shared/ScopePicker"');
   });
   test("a platform scope is exactly that platform's visible accounts, and none is an empty read", () => {
     expect(platformAccountIds(profiles, "instagram")).toEqual(["ig1", "ig2"]);
@@ -232,7 +231,7 @@ describe("R1553 model learning, patterns, baselines, weekly", () => {
     expect(f[0].bars.map((b) => b.key)).toEqual(["image", "video"]);
     expect(f[0].bars[1].width).toBe(50);
     const tr = traitBars("instagram", [{ trait: "hasHook", label: "a hook", metric: "views", withMedian: 900, withoutMedian: 600, nWith: 8, nWithout: 9, liftPct: 50 }])!;
-    expect(tr.title).toBe("What moved your views on Instagram");
+    expect(tr.title).toBe("Views with and without each trait on Instagram");
     expect(tr.bars[0].value).toBe("+50%");
     expect(traitBars("instagram", [])).toBeNull();
     expect(hiddenDimensions(overview())).toHaveLength(2);
@@ -317,12 +316,12 @@ describe("R1553 wiring and house rules", () => {
       at = i;
     }
     expect(view).toContain("scroll-mt-28");
-    expect(view).toContain("<SectionNav search={search} ready={!!data} />");
+    expect(view).toContain("<SectionNav tab={tab} onTab={setTab} ready={!!data} />");
     expect(view).toContain("window.history.replaceState(");
     const nav = read("components/intelligence/SectionNav.tsx");
     expect(nav).toContain("scrollPageTo(");
-    expect(nav).toContain('"location"');
-    expect(nav).toContain("}, [ready]);");
+    expect(nav).toContain('role="tablist"');
+    expect(nav).toContain("aria-selected={on}");
     expect(nav).toContain("sticky");
   });
   test("the header: subtitle, scope, last analysis, model state, Refresh, settings", () => {
@@ -400,7 +399,7 @@ describe("R1553 fixes: stale reads, failed switches, all-accounts notes, keys, h
     expect(rovingIndex("Home", 2, 3)).toBe(0);
     expect(rovingIndex("End", 0, 3)).toBe(2);
     expect(rovingIndex("Enter", 0, 3)).toBeNull();
-    expect(view.match(/onKeyDown=\{onRadioKeys\}/g)).toHaveLength(2);
+    expect(view.match(/onKeyDown=\{onRadioKeys\}/g)).toHaveLength(1);
     expect(view.match(/tabIndex=\{/g)!.length).toBeGreaterThanOrEqual(2);
   });
   test("one heading outline: section h2, card h3, card parts h4", () => {

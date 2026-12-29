@@ -180,6 +180,21 @@ export function combinedDelta(items: { value: number | null; delta: number | nul
 
 const WEIGHTS: Record<PillarKey, number> = { engagement: 0.25, reach: 0.25, consistency: 0.2, growth: 0.15, content: 0.15 };
 
+const PILLAR_HOW: Record<PillarKey, string> = {
+  reach: "Your average views per post against your followers. Views equal to half your followers score about 63, and the score levels off towards 100 above that. Without a follower count it is read from views per post alone.",
+  engagement: "Likes, comments and shares per view. A 3% rate scores about 63, and the score levels off towards 100 above that.",
+  consistency: "Posts a week against your weekly goal (3 a week when none is set). Meeting the goal scores 100.",
+  growth: "Views against the period before: flat scores 50, and each 1% change moves it one point, kept between 0 and 100.",
+  content: "The share of your recent posts that reached at least half your average views.",
+};
+
+/** R1618: how one part of the score is worked out, in words, for the note on its score card. The same maths as pillars(). */
+export function pillarMethod(key: PillarKey): string {
+  const w = WEIGHTS[key];
+  if (w === undefined) return "Marked out of 100 from your own numbers.";
+  return `${PILLAR_HOW[key]} It carries ${Math.round(w * 100)}% of the overall score; a part with no data is left out and the others share its weight.`;
+}
+
 export function gradeFor(score: number | null) {
   if (score === null) return "Not enough data yet";
   if (score >= 80) return "Thriving";

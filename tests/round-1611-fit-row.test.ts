@@ -62,7 +62,8 @@ describe("R1611 every account and platform picker is a FitRow", () => {
     expect(s).not.toContain(">\n            Clear\n");
     // The open platform is one capsule: its logo, a hairline, then its profile photos.
     expect(s).toContain("if (open !== g.platform) return logo;");
-    expect(s).toContain('<div key={g.platform} role="group" aria-label={`${name} profiles`} className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary/70 p-0.5 hairline">');
+    // R1618: the capsule glides open from the logo it replaces (data-glide, lib/motion/row-glide.ts).
+    expect(s).toContain('<div key={g.platform} role="group" aria-label={`${name} profiles`} data-glide={`p:${g.platform}`} data-glide-open="" className="flex shrink-0 items-center gap-0.5 rounded-full bg-secondary/70 p-0.5 hairline">');
     // The Calendar toolbar no longer repeats the pick as pills, nor counts it on Filters.
     const t = src("components/calendar/CalendarToolbar.tsx");
     expect(t).toContain('.filter((p) => !pickInBar || (p.key !== "platform" && p.key !== "account"));');
@@ -79,8 +80,9 @@ describe("R1611 every account and platform picker is a FitRow", () => {
 
   test("Analytics: By account is one line of photos on a phone; the platform page switcher too; Compare and Standouts", () => {
     const d = src("components/analytics/AccountDrill.tsx");
-    expect(d).toContain('<ul ref={row} aria-label="Accounts" className={cn(FIT_ROW, "sm:hidden")}>');
-    expect(d).toContain('<ul aria-label="Accounts" className="grid gap-2 max-sm:hidden sm:grid-cols-2 lg:grid-cols-4">');
+    // R1618: the same one line of photos on every screen; the desktop grid of account cards is gone.
+    expect(d).toContain('<ul ref={row} aria-label="Accounts" className={FIT_ROW} data-testid="account-drill">');
+    expect(d).not.toContain("sm:grid-cols-2 lg:grid-cols-4");
     expect(d).toContain('<PlatformOrb platform={a.platform as Platform} size={16} ring className="absolute -bottom-0.5 -right-1" />');
     const e = src("components/analytics/ProfileExtras.tsx");
     expect(e).toContain("const row = useFitRow<HTMLDivElement>(active");
@@ -92,9 +94,10 @@ describe("R1611 every account and platform picker is a FitRow", () => {
 
   test("Home profiles: photos in one line on a phone instead of a tile per profile", () => {
     const h = src("components/home/ProfileSwitcher.tsx");
-    expect(h).toContain('<ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "mt-3 sm:hidden")}>');
-    expect(h).toContain('<ul className="mt-4 grid gap-2 max-sm:hidden sm:grid-cols-2 lg:grid-cols-3" aria-busy={pending}>');
-    expect(h).toContain('<div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "mt-3")}>');
+    // R1618: photos on every screen (no desktop tiles), the platform filter and the photos share one line.
+    expect(h).toContain('<ul ref={photoRow} aria-label="Profiles" aria-busy={pending} className={cn(FIT_ROW, "flex-[1_1_16rem]")} data-testid="profile-photos">');
+    expect(h).not.toContain("sm:grid-cols-2 lg:grid-cols-3");
+    expect(h).toContain('<div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "max-w-full shrink-0 lg:max-w-[45%]")}>');
   });
 
   test("Content vault, Inbox chips and Inbox messages filters", () => {

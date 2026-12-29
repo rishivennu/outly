@@ -197,7 +197,7 @@ describe("R1238 the page and its sections", () => {
   });
   test("the client never imports a value from the server-only service", () => {
     const types = read("components/intelligence/types.ts");
-    expect(types).toContain('export type { Overview } from "@/lib/intelligence/service"');
+    expect(types).toContain('export type { Overview, PostInfo } from "@/lib/intelligence/service"');
     for (const src of files) expect(src).not.toMatch(/^import \{ [^}]*\} from "@\/lib\/intelligence\/service"/m);
   });
 });

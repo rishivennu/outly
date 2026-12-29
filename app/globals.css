@@ -5937,3 +5937,16 @@ html[data-pip-unread] .pip-entry-dot { display: block; }
 @media (prefers-reduced-motion: reduce) { .pip-entry { transition: none; } .pip-entry:active { scale: 1; } }
 @media (forced-colors: active) { .pip-entry { border: 1px solid CanvasText; } .pip-entry-dot { background: Highlight; } }
 /* end R1617 */
+/* R1618 (user, 12-29: "use motion for a smooth experience for the dropdowns too"): every popover and dropdown (Radix)
+   opens from its trigger and closes quicker than it opened, from the motion tokens: drops 6px and grows from 97%, the
+   exit rises 4px on the `in` curve. Panels that already carry their own motion keep it. Reduced motion: none. */
+@keyframes pop-menu-in { from { opacity: 0; transform: translateY(var(--pop-from, -6px)) scale(.97); } }
+@keyframes pop-menu-out { to { opacity: 0; transform: translateY(var(--pop-to, -4px)) scale(.98); } }
+[data-radix-popper-content-wrapper] > [data-side="top"] { --pop-from: 6px; --pop-to: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-radix-popper-content-wrapper] > :is([data-state="open"], [data-state="delayed-open"], [data-state="instant-open"]):not(.sp-pop, .nf-menu, .acct-menu, .rail-tip) { transform-origin: var(--radix-popper-transform-origin); animation: pop-menu-in var(--m-menu) var(--m-ease-out); }
+  [data-radix-popper-content-wrapper] > [data-state="closed"]:not(.sp-pop, .nf-menu, .acct-menu, .rail-tip) { transform-origin: var(--radix-popper-transform-origin); animation: pop-menu-out var(--m-menu-exit) var(--m-ease-in) forwards; }
+  /* A hand-made menu that mounts when it opens (no Radix) arrives the same way. */
+  .menu-pop { transform-origin: top; animation: pop-menu-in var(--m-menu) var(--m-ease-out); }
+}
+/* end R1618 */

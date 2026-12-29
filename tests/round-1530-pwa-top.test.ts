@@ -38,17 +38,17 @@ describe("R1530 Analytics top in the PWA", () => {
   const drill = src("components/analytics/AccountDrill.tsx");
   const alerts = src("components/analytics/PlatformTabs.tsx");
   test("eyebrow, notes and the Covering line are left out; the headline is smaller", () => {
-    expect(view).toContain('text-muted-foreground pwa:hidden">Published through Outlly</p>');
-    expect(view).toContain("text-[15px] text-muted-foreground pwa:hidden");
-    expect(view).toContain('<p className="mt-2 text-sm text-muted-foreground pwa:hidden">');
-    expect(view).toContain("pwa:text-[1.6rem]");
+    // R1618: no eyebrow on any screen; the notes and the Covering line are one small line, still left out in the app.
+    expect(view).not.toContain(">Published through Outlly</p>");
+    expect(view).toContain('text-[13.5px] text-muted-foreground pwa:hidden" data-testid="analytics-meta">');
+    expect(view).toContain("pwa:sm:text-[1.6rem]"); // R1618: a phone scales it to the screen instead
   });
   test("Download is an icon (named for screen readers), accounts are small chips with no card", () => {
     expect(drill).toContain('<span className="tabular-nums pwa:sr-only">');
     expect(drill).toContain("pwa:w-11 pwa:justify-center pwa:px-0");
-    expect(drill).toContain("pwa:!border-0 pwa:!bg-transparent pwa:!p-0");
-    expect(drill).toContain("pwa:min-h-11 pwa:gap-2 pwa:rounded-full");
-    expect(drill).toContain('<span className="shrink-0 text-right pwa:hidden">');
+    // R1618: chips with no card on every screen, not only in the app.
+    expect(drill).toContain('<h2 id="by-account" className="sr-only">By account</h2>');
+    expect(drill).not.toContain("pwa:!border-0 pwa:!bg-transparent pwa:!p-0");
   });
   test("range buttons look 40px in the app but still take a 44px tap (the rail's padding is part of the target)", () => {
     const hit = "pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-['']";
@@ -68,8 +68,9 @@ describe("R1530 Inbox filters in the PWA", () => {
   const list = src("components/inbox/InboxList.tsx");
   test("the four views become one menu pill in the platform row", () => {
     expect(list).toContain('<div className="flex min-w-0 pwa:hidden">{segmented}</div>');
-    expect(list).toContain('<span className="sr-only">Which to show</span>');
-    expect(list).toContain("<select value={current} onChange={(e) => pick(e.target.value)}");
+    // R1618: an animated menu (SelectMenu) instead of a native select.
+    expect(list).toContain('<span className="hidden shrink-0 pwa:flex">');
+    expect(list).toContain('<SelectMenu label="Which to show" value={on.id} onChange={pick}');
   });
   test("All instead of All platforms, platforms as logos only", () => {
     // R1611: the same short forms also show whenever the FitRow goes compact (a phone, or names that would not fit).
