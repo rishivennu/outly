@@ -14,7 +14,7 @@ import { PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
 import { compact, isPulseRange, knownMask, prevDates, rate, total, type Pulse, type PulseRange } from "@/lib/dashboard/pulse-core";
 import { deltaView, fromFirstKnown, platformRows, type DeltaView, type KpiKey } from "@/lib/dashboard/home-core";
 import { HOME_PICK_COOKIE, accountsParam, serializePick } from "@/lib/dashboard/home-pick-core";
-import { cleanPick, samePick, NO_PICK, type QuickPick } from "@/lib/calendar/quick-bar-core";
+import { cleanPick, samePick, selectable, NO_PICK, type QuickPick } from "@/lib/calendar/quick-bar-core";
 import type { CalendarAccount } from "@/lib/calendar/load";
 import type { NextPostLine as NextPost } from "@/lib/home/next-post";
 import { pointsTrend, trend, TREND_LONG, type Trend } from "@/lib/analytics/trend";
@@ -61,28 +61,34 @@ function Delta({ d }: { d: DeltaView }) {
       {(d.dir === "up" || d.dir === "down") && (
         <svg viewBox="0 0 12 12" aria-hidden="true" className="h-3 w-3"><path d={d.dir === "up" ? "M3 9 9 3M4.5 3H9v4.5" : "M3 3l6 6M9 4.5V9H4.5"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       )}
-      <span aria-hidden="true">{d.text}</span>
+      <span aria-hidden="true">{shortDelta(d.text)}</span>
       <span className="sr-only">{d.long}</span>
     </span>
   );
 }
 
+/** R1621: past 100% the decimal says nothing ("+1059%"); the spoken text keeps the exact number. */
+const shortDelta = (t: string) => t.replace(/(\d{3,})\.\d%$/, "$1%");
+
 /**
- * R1617: a compact card for a phone's two columns (about 30% shorter than R1606's): the label, the number, then the
- * change with the sparkline beside it instead of in a row of its own. Same card on every width.
+ * R1621: two lines, about a third shorter than R1617's: the label with the change at the end of its line (coloured
+ * words, no pill), then the number with its trend beside it. Same card on every width. On the narrowest phones a long
+ * change moves under its label.
  */
 const KpiCard = memo(function KpiCard({ k, i }: { k: Kpi; i: number }) {
   const ic = useIconPlay();
   return (
-    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col p-3 sm:p-4" aria-label={`${k.label}: ${k.value}`} data-kpi={k.key}>
-      <p className="flex items-center gap-1.5 text-[12.5px] font-medium leading-tight text-muted-foreground sm:gap-2 sm:text-[13px]">
-        <span className="pulse-ico"><AnimIcon name={k.icon} size={14} iconRef={ic.ref} /></span>
-        <span className="min-w-0">{k.label}</span>
-      </p>
-      <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display mt-1.5 block text-[22px] font-bold leading-tight tracking-tight tabular-nums min-[400px]:text-[24px] sm:mt-2 sm:text-[28px]" />
-      <div className="mt-1.5 flex min-w-0 items-center gap-2 sm:mt-2" data-kpi-foot="">
+    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:p-4" aria-label={`${k.label}: ${k.value}`} data-kpi={k.key}>
+      <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
+        <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium leading-tight text-muted-foreground sm:gap-2 sm:text-[13px]">
+          <span className="pulse-ico"><AnimIcon name={k.icon} size={14} iconRef={ic.ref} /></span>
+          <span className="min-w-0">{k.label}</span>
+        </p>
         <span className="shrink-0 whitespace-nowrap"><Delta d={k.d} /></span>
-        <span className="h-6 min-w-0 flex-1 sm:h-7" data-kpi-spark="">
+      </div>
+      <div className="flex min-w-0 items-center gap-2.5" data-kpi-foot="">
+        <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display block shrink-0 text-[22px] font-bold leading-tight tracking-tight tabular-nums min-[380px]:text-[24px] sm:text-[28px]" />
+        <span className="ml-auto h-6 min-w-0 max-w-[11rem] flex-1 sm:h-8" data-kpi-spark="">
           <Sparkline data={k.spark} size="h-full" tone={k.d.tone === "good" ? "up" : k.d.tone === "bad" ? "down" : "flat"} delay={i * 0.045} />
         </span>
       </div>
@@ -90,6 +96,32 @@ const KpiCard = memo(function KpiCard({ k, i }: { k: Kpi; i: number }) {
     </article>
   );
 });
+
+/** R1621: the dates and 7D / 30D / 90D as one 36px row (the panes answer a 44px touch, .seg-hit). */
+function RangeRow({ range, onRange, dates, loading, className }: { range: PulseRange; onRange: (r: PulseRange) => void; dates: string[]; loading: boolean; className?: string }) {
+  const s = useSlider<HTMLDivElement>(range);
+  const onKey = (e: React.KeyboardEvent) => {
+    const i = RANGES.indexOf(range);
+    const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % 3 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + 2) % 3 : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    onRange(RANGES[to]);
+    (e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[to])?.focus();
+  };
+  return (
+    <div className={cn("flex min-w-0 items-center justify-between gap-3", className)} data-range-row="">
+      <p className="min-w-0 truncate text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]" aria-live="polite">{loading ? "Loading..." : fmtRange(dates)}</p>
+      <div ref={s.box} role="radiogroup" aria-label="Date range" onKeyDown={onKey} className="pulse-seg gseg relative shrink-0">
+        <span ref={s.bar} aria-hidden="true" className="pulse-seg-pill gseg-pane" />
+        {RANGES.map((r) => (
+          <button key={r} type="button" role="radio" aria-checked={r === range} tabIndex={r === range ? 0 : -1} onClick={() => onRange(r)} className={cn("seg-hit relative z-[1] h-[30px] min-w-[46px] rounded-[10px] px-2 text-[13.5px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[50px]", r === range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+            {r}D
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const rangeUrl = (r: number) => `/api/dashboard?days=${r}`;
 /** R1606: one entry per range and profile set; the whole-scope numbers keep their old key (the range). */
@@ -277,7 +309,6 @@ export function PulseHome({
     ];
   }, [c, v, p, key, unread, curMask]);
 
-  const rangeS = useSlider<HTMLDivElement>(want.range);
   const top = p.top[key] ?? [];
   const rows = useMemo(() => platformRows(p), [p]);
   const health = key === "all" ? null : p.health?.[key];
@@ -304,16 +335,10 @@ export function PulseHome({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- calm only decides the first run
   }, [key, shownKey, root]);
 
-  const onRangeKey = (e: React.KeyboardEvent) => {
-    const i = RANGES.indexOf(want.range);
-    const to = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % 3 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i + 2) % 3 : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    pickRange(RANGES[to]);
-    (e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[to])?.focus();
-  };
   const scopeLabel = key === "all" ? allLabel : pname(key);
   const showTable = rows.length > 0 && !focus;
+  const hasBar = !focus && selectable(accounts).length >= 2;
+  const { edge, rangeRow, stuck, mini } = useFilterDock(hasBar);
   // R1617: the chart opens taller with the period's figures under it; closed is the default and what the skeleton draws.
   const [tall, setTall] = useState(false);
   const stats = useMemo(() => chartStats(c.views, v.views, p.dates, curMask, prevMask), [c.views, v.views, p.dates, curMask, prevMask]);
@@ -325,61 +350,63 @@ export function PulseHome({
   return (
     <CalmEnter.Provider value={calm}>
     <PulseScope.Provider value={key}>
-    <div ref={root} data-enter-root data-pulse-home="" className="page-frame pb-3 pt-2 sm:pt-5 lg:pb-16 lg:pt-8">
-      {/* R1617: a phone header in three short lines: the greeting with Pip's button beside it (in place of the floating
-          launcher), the day's posts (DayPlan, opens to the whole day), then the dashboard switch. New post is the tab
-          bar's Create there, so the header repeats it only from sm, where it has the room. */}
-      <header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-y-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="font-display st-title pulse-hello min-w-0 flex-1 truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
-            <PipEntry className="-mb-0 -mr-1 -mt-2 lg:hidden" />
-          </div>
-          <DayPlan next={nextPost} />
-          {focus && (
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13.5px] text-muted-foreground sm:text-[14px]">
-              <span>
-                Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>
-                <span className="sr-only"> on {pname(focus.platform)}</span>
-              </span>
-              <button type="button" onClick={() => void showAll()} disabled={switching} className="inline-flex min-h-[36px] touch:min-h-11 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-4 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-                {switching ? "Showing all..." : "Show all accounts"}
-              </button>
-            </p>
-          )}
-        </div>
-        <div className={cn("flex min-w-0 items-center gap-2 max-sm:w-full", !canSwitch && "max-sm:hidden")}>
-          {canSwitch && <DashboardSwitch current="pulse" className="min-w-0 flex-1 sm:flex-none" />}
+    <div ref={root} data-enter-root data-pulse-home="" className="page-frame pb-3 pt-0 sm:pt-3 lg:pb-16 lg:pt-6">
+      {/* R1621: one row holds the greeting and the page's controls (the dashboard switch as two icons; Pip and New post
+          from 1024px, the phone has them in its header and tab bar), one row the day's posts (DayPlan). Both scroll away. */}
+      <header data-enter className="flex min-w-0 flex-col gap-y-0.5 sm:gap-y-1">
+        <div className="flex min-w-0 items-center gap-2 lg:gap-3">
+          <h1 className="font-display st-title pulse-hello min-w-0 flex-1 truncate font-bold tracking-tight">Hey, {firstName || "there"}.</h1>
+          {canSwitch && <DashboardSwitch current="pulse" />}
+          <PipEntry className="home-pip" />
           <Link data-press="" href="/create" {...newIc.handlers} className="pwa:hidden hidden h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] sm:inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             <AnimIcon name="plus" size={18} iconRef={newIc.ref} /> New post
           </Link>
         </div>
+        <DayPlan next={nextPost} />
+        {focus && (
+          <p className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-muted-foreground sm:text-[14px]">
+            <span>
+              Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>
+              <span className="sr-only"> on {pname(focus.platform)}</span>
+            </span>
+            <button type="button" onClick={() => void showAll()} disabled={switching} className="inline-flex min-h-[36px] touch:min-h-11 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-4 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+              {switching ? "Showing all..." : "Show all accounts"}
+            </button>
+          </p>
+        )}
       </header>
 
-      <div data-enter className="mt-2.5 grid min-w-0 gap-2 sm:mt-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
-        <div className="min-w-0 empty:hidden">
-          {!focus && <QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" />}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end">
-          <div ref={rangeS.box} role="radiogroup" aria-label="Date range" onKeyDown={onRangeKey} className="pulse-seg gseg relative">
-            <span ref={rangeS.bar} aria-hidden="true" className="pulse-seg-pill gseg-pane" />
-            {RANGES.map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={r === want.range} tabIndex={r === want.range ? 0 : -1} onClick={() => pickRange(r)} className={cn("seg-hit relative z-[1] h-9 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === want.range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
-                {r}D
-              </button>
-            ))}
+      {/* R1621: the filters. This one row stays at the top of the screen while the numbers scroll (.home-filters): the
+          accounts, and from 1024px the dates and range beside them. On a phone the dates and range are the row under it;
+          once that row has gone by, a small range menu takes its place at the end of the accounts, so the bar never
+          grows. Without an account row (one account, or a picked profile) the dates and range are the row that stays. */}
+      <div ref={edge} aria-hidden="true" className="h-0" />
+      <div data-enter data-home-filters="" data-stuck={stuck ? "" : undefined} className="home-filters flex min-w-0 items-center gap-2 sm:mt-2 lg:gap-4">
+        {hasBar && (
+          <div className="min-w-0 flex-1">
+            <QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" fill />
           </div>
-          <p className="ml-auto whitespace-nowrap text-right text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]" aria-live="polite">{loading ? "Loading..." : fmtRange(p.dates)}</p>
-        </div>
+        )}
+        {hasBar && mini && (
+          <select aria-label="Date range" value={want.range} onChange={(e) => pickRange(Number(e.target.value) as PulseRange)} data-range-mini="" className="home-range-mini h-11 shrink-0 rounded-[14px] bg-secondary/50 text-center text-[16px] font-semibold tabular-nums text-foreground lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {RANGES.map((r) => <option key={r} value={r}>{r}D</option>)}
+          </select>
+        )}
+        <RangeRow range={want.range} onRange={pickRange} dates={p.dates} loading={loading} className={hasBar ? "max-lg:hidden" : "flex-1"} />
       </div>
+      {hasBar && (
+        <div ref={rangeRow} data-enter className="mt-0.5 sm:mt-1.5 lg:hidden">
+          <RangeRow range={want.range} onRange={pickRange} dates={p.dates} loading={loading} />
+        </div>
+      )}
       {failed && <p role="alert" className="mt-3 text-[14px] text-destructive">Couldn&apos;t load that view. Showing the last one; try again in a moment.</p>}
 
       <div id="pulse-panel" aria-label={`Numbers for ${scopeLabel}`} aria-busy={loading || undefined} className={cn("transition-opacity duration-300 motion-reduce:transition-none", loading && "opacity-60")}>
-        <section aria-label="Key numbers" className="mt-2.5 grid grid-cols-2 gap-2.5 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4">
+        <section aria-label="Key numbers" className="mt-2 grid grid-cols-2 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4">
           {kpis.map((k, i) => <KpiCard key={k.key} k={k} i={i} />)}
         </section>
 
-        <div className="pulse-row mt-2.5 grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:mt-3 sm:gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4" data-pulse-grid="">
+        <div className="pulse-row mt-2 grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:mt-3 sm:gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_minmax(0,1fr)] lg:gap-4" data-pulse-grid="">
           <section data-enter aria-labelledby="vot-h" className="pulse-card flex min-w-0 flex-col p-3.5 sm:p-5 lg:col-start-1 lg:row-start-1" data-chart-card="">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 pt-0.5">
@@ -468,7 +495,7 @@ export function PulseHome({
             </section>
           )}
 
-          {hasIntel && <div className={cn("min-w-0 empty:hidden lg:row-start-3 lg:self-start", side)}>{baselines}</div>}
+          {hasIntel && <div data-baselines-slot="" className={cn("min-w-0 empty:hidden lg:row-start-3 lg:self-start", side)}>{baselines}</div>}
         </div>
       </div>
       {clipper && <div className="mt-2.5 empty:hidden sm:mt-3 lg:mt-4">{clipper}</div>}
@@ -476,6 +503,37 @@ export function PulseHome({
     </PulseScope.Provider>
     </CalmEnter.Provider>
   );
+}
+
+/**
+ * R1621: when the filters row is held at the top (`stuck`, it gets a surface so the page does not show through) and when
+ * the phone's own range row has scrolled past it (`mini`, the small range menu appears in the bar). Two observers on two
+ * plain elements; nothing runs while the page scrolls.
+ */
+function useFilterDock(hasBar: boolean) {
+  const edge = useRef<HTMLDivElement>(null);
+  const rangeRow = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  const [mini, setMini] = useState(false);
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const past = (set: (v: boolean) => void, el: Element | null, top: number) => {
+      if (!el) return undefined;
+      const io = new IntersectionObserver(([e]) => set(!!e && !e.isIntersecting && e.boundingClientRect.top < top + 1), { rootMargin: `-${top}px 0px 0px 0px`, threshold: 0 });
+      io.observe(el);
+      return () => io.disconnect();
+    };
+    // Where the row is held, status bar included (.home-filters `top`), so both flip on the frame it lands there.
+    const bar = edge.current?.nextElementSibling;
+    const top = (bar && Math.round(parseFloat(getComputedStyle(bar).top))) || 52;
+    const a = past(setStuck, edge.current, top);
+    const b = past(setMini, rangeRow.current, top + 48);
+    return () => {
+      a?.();
+      b?.();
+    };
+  }, [hasBar]);
+  return { edge, rangeRow, stuck, mini };
 }
 
 /** R1617: the expanded chart's figures, from the days with real numbers only (an unsynced day is not a 0). */

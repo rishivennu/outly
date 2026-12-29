@@ -3531,15 +3531,6 @@ html[data-contrast="more"] .fw-ring:has(:is(input, textarea):focus) { box-shadow
 .pulse-status-dot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; opacity: 0; }
 @media (prefers-reduced-motion: no-preference) { .pulse-status-dot::after { animation: pulse-ping 2.4s ease-out infinite; } }
 @keyframes pulse-ping { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
-/* R1616: the next-post line steps through the day's posts: the one leaving lifts and fades, the next rises in on the
-   site's ease-out. Transform, opacity and a 2px blur only; nothing around it moves. Reduce Motion never rotates
-   (components/dashboard/NextPostLine.tsx), and this is the fallback if a step is ever drawn. */
-.nextline-in { animation: nextline-in .42s var(--m-ease-out) both; }
-.nextline-out { animation: nextline-out .26s var(--m-ease-out) both; pointer-events: none; }
-@keyframes nextline-in { from { opacity: 0; transform: translateY(.45em); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-@keyframes nextline-out { from { opacity: 1; transform: none; filter: none; } to { opacity: 0; transform: translateY(-.45em); filter: blur(2px); } }
-@media (prefers-reduced-motion: reduce) { .nextline-in, .nextline-out { animation: none; } .nextline-out { opacity: 0; } }
-
 /* sliding indicators: JS sets --x / --w (left offset + width) */
 .pulse-underline { position: absolute; left: 0; bottom: 0; height: 2px; width: var(--w, 0px); transform: translateX(var(--x, 0px)); border-radius: 2px; background: hsl(var(--lime-ink)); }
 .dark .pulse-underline { background: hsl(var(--lime)); }
@@ -4873,10 +4864,11 @@ html:has([data-editor-workspace]) .mtop-pre ~ #main [data-editor-workspace] { pa
 :is([data-pulse-home], [data-pulse-skeleton]) .pulse-delta { height: 22px; font-size: 12px; }
 .dark [data-pulse-home] .pulse-line { filter: none; }
 .pulse-delta.is-neutral { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
-/* R1617: the picked dashboard is solid brand lime. The glass segment rule (.gseg > [aria-checked="true"]) is more
-   specific than a bare class, so the pick names the same path to win over it in both themes. */
-.dash-on, .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
-.dark .dash-on, html.dark .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+/* R1621: the picked dashboard is a quiet raised pane, the same as the range's (lime is kept for actions, picks and good
+   news). The glass segment rule (.gseg > [aria-checked="true"]) is more specific than a bare class, so the pick names the
+   same path to win over it in both themes. */
+.dash-on, .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--background)); color: hsl(var(--foreground)); box-shadow: 0 0 0 1px hsl(var(--foreground) / .1), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+.dark .dash-on, html.dark .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(240 4% 22%); color: hsl(var(--foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
 [data-pulse-home] [data-platform-table] tbody tr { transition: background-color .15s ease; }
 @media (prefers-reduced-motion: reduce) { [data-pulse-home] [data-platform-table] tbody tr { transition: none; } }
 @media (forced-colors: active) { .dash-on { outline: 2px solid Highlight; } [data-pulse-home] .pulse-card { outline: 1px solid CanvasText; } }
@@ -5975,15 +5967,16 @@ html[data-contrast="more"]:not([data-app]) .mmain :is([data-pulse-home], [data-p
 .pip-entry-dot { display: none; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 999px; background: hsl(var(--destructive)); box-shadow: 0 0 0 2px hsl(var(--background)); }
 html[data-pip-unread] .pip-entry-dot { display: block; }
 @media (max-width: 1023.98px) {
-  html:has(:is([data-pip-entry], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }
+  html:not([data-app]):has([data-pip-entry]) .pc-dock:not([data-open]), html:has(:is([data-pulse-home], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }
   html:has(.pc-dock[data-lift]:not(.hidden)):has([data-pip-entry]) .mmain { padding-bottom: calc(var(--sa-b) + 96px); }
 }
 /* The Android app (html[data-app]) puts its own large title ("Good evening, Asha") above Home. The Analytics Home
-   already greets by name beside Pip, so there the large title steps aside (the bar keeps its small "Home") and the
+   already greets by name, so there the large title steps aside, the bar carries no "Home" either (R1621), and the
    page keeps room for the tab bar only: its bottom offset, the 58px bar, then 16px, not the 112px kept elsewhere. */
 @media (max-width: 1023.98px) {
   html[data-app]:has(:is([data-pulse-home], [data-pulse-skeleton])) .app-large { display: none; }
-  html[data-app]:has(:is([data-pulse-home], [data-pulse-skeleton])) .app-bar-title { opacity: 1; translate: 0 0; }
+  /* Scrolled or not: the app's own rule for a scrolled bar would bring the name back. */
+  html[data-app]:has(:is([data-pulse-home], [data-pulse-skeleton])) .app-bar:is([data-scrolled], :not([data-scrolled])) .app-bar-title { opacity: 0; }
   html[data-app]:not([data-kb="open"]):has([data-pulse-home]) #main { padding-bottom: calc(max(14px, var(--sa-b)) + 74px); }
 }
 @media (prefers-reduced-motion: reduce) { .pip-entry { transition: none; } .pip-entry:active { scale: 1; } }
@@ -6002,3 +5995,53 @@ html[data-pip-unread] .pip-entry-dot { display: block; }
   .menu-pop { transform-origin: top; animation: pop-menu-in var(--m-menu) var(--m-ease-out); }
 }
 /* end R1618 */
+/* R1621 */
+/* ---------- R1621: Home's compact top (components/dashboard: PulseHome, DayPlan; QuickBar `fill`) ----------
+   One quiet surface for every control, no glass, no outline and no glow; lime marks the picked accounts, the New post
+   action and good news. */
+:is([data-pulse-home], [data-pulse-skeleton]) .pulse-seg { padding: 3px; border-radius: 13px; background: hsl(var(--secondary) / .5); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:is([data-pulse-home], [data-pulse-skeleton]) .pulse-seg > [role="radio"], [data-pulse-home] .pulse-seg .pulse-seg-pill { border-radius: 10px; }
+[data-pulse-home] .pulse-seg .pulse-seg-pill { box-shadow: 0 0 0 1px hsl(var(--foreground) / .08); }
+html.dark [data-pulse-home] .pulse-seg .pulse-seg-pill { background: hsl(240 4% 22%); box-shadow: none; }
+/* The change on a KPI card is coloured words with an arrow, no pill. */
+[data-kpi] .pulse-delta, .dark [data-kpi] .pulse-delta { height: auto; padding: 0; gap: 2px; background: none; }
+@media (max-width: 379.98px) { [data-kpi] .pulse-delta { font-size: 11.5px; } }
+/* Pip: in Home's own first row from 1024px (and in the old app shell, whose bar has no room for it); on a phone it is in
+   the header, a bare icon like the bell and the menu. */
+.home-pip { display: none; }
+html[data-app] .home-pip { display: grid; }
+.pip-entry.mtop-pip, .dark .pip-entry.mtop-pip { background: transparent; box-shadow: none; }
+@media (min-width: 1024px) {
+  .home-pip { display: grid; }
+  html:has(:is([data-pulse-home], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }
+  .studio-root .st-title.pulse-hello { font-size: 30px; line-height: 1.2; }
+  /* No recommendation for the picked platform: the baselines start level with the table instead of a hole above them. */
+  [data-pulse-grid]:not(:has([data-intel-panel])) > [data-baselines-slot] { grid-row: 2 / span 2; }
+}
+/* The page starts right under the header when no setup or offer card sits above it. */
+@media (max-width: 1023.98px) { div:has(> :is([data-pulse-home], [data-pulse-skeleton])) > .pt-4:empty { padding-top: 0; } }
+/* The filters row stays in reach. It rests under the header while that is down and moves to the very top (or the status
+   bar's edge) when the header folds; 52px in all, on a surface only while it is held there. The Android app's own bar
+   never folds, so there the row stays under it. */
+.home-filters { position: sticky; z-index: 20; top: calc(var(--va-h, 0px) + var(--sa-t) + 52px); padding-block: 4px; transition: top .3s cubic-bezier(0.16, 1, 0.3, 1); }
+html:not([data-app]):has(.mtop[data-folded]) .home-filters { top: calc(var(--va-h, 0px) + var(--sa-t)); }
+.home-filters::before { content: ""; position: absolute; z-index: -1; inset: -1px calc(-1 * var(--frame-gutter)) 0; background: hsl(var(--background)); opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+.home-filters[data-stuck]::before { opacity: 1; }
+@media (min-width: 1024px) {
+  .home-filters, html:not([data-app]):has(.mtop[data-folded]) .home-filters { top: calc(var(--dtop-h, 0px) + var(--va-h, 0px) + max(12px, var(--sa-t))); }
+  .home-filters::before { inset: -2px -10px; border-radius: 20px; background: hsl(var(--card)); box-shadow: 0 0 0 1px hsl(var(--foreground) / .08), 0 12px 28px -20px rgba(0, 0, 0, .6); }
+}
+html[data-contrast="more"] .home-filters[data-stuck]::before { box-shadow: 0 1px 0 hsl(var(--border)); }
+/* The range panes are 30px in a 36px trough: their touch area reaches 7px above and below, 44px in all. */
+[data-range-row] .seg-hit::before { inset: -7px 0; }
+/* Under 1024px the accounts row ends 5px above them, so they reach 5px up and 9px down. */
+@media (max-width: 1023.98px) { [data-range-row] .seg-hit::before { inset: -5px 0 -9px; } }
+/* The picked account already wears a lime edge, the colour of the focus ring on dark: keyboard focus adds an inner line
+   in the text colour so it is told apart. */
+.home-filters button[aria-pressed="true"]:focus-visible { outline: 2px solid hsl(var(--foreground)); outline-offset: -4px; }
+.home-range-mini { appearance: none; -webkit-appearance: none; width: 56px; text-align-last: center; animation: pulse-in .2s ease both; }
+/* Keyboard focus and in-page jumps never land under the filters or the tab bar. */
+@media (max-width: 1023.98px) { html:has([data-pulse-home]) { scroll-padding-top: calc(var(--sa-t) + 112px); scroll-padding-bottom: calc(var(--sa-b) + 96px); } }
+@media (prefers-reduced-motion: reduce) { .home-filters, .home-filters::before { transition: none; } .home-range-mini { animation: none; } }
+@media (forced-colors: active) { .home-filters button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+/* end R1621 */

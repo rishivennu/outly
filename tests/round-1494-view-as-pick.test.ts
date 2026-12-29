@@ -85,7 +85,9 @@ describe("R1494 Analytics Home says when one account is picked", () => {
     // R1606: the tabs and split cards gave way to the shared QuickBar, which a picked account hides.
     expect(home).toContain('const allLabel = focus ? fmtHandle(focus.username) : "All platforms";');
     expect(home).toContain('const scopeLabel = key === "all" ? allLabel : pname(key);');
-    expect(home).toContain('{!focus && <QuickBar accounts={accounts}');
+    // R1621: the same rule under one name (hasBar), which also hides the bar for a single account.
+    expect(home).toContain("const hasBar = !focus && selectable(accounts).length >= 2;");
+    expect(home).toMatch(/\{hasBar && \(\s*<div className="min-w-0 flex-1">\s*<QuickBar accounts=\{accounts\}/);
     expect(home).toContain('Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>');
   });
   test("Show all accounts clears the pick the way the switcher does, then refreshes in place", () => {

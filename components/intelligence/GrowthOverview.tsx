@@ -5,7 +5,7 @@ import { OBJECTIVE_METRICS } from "@/lib/intelligence/core";
 import { cn } from "@/lib/utils";
 import { Card, ConfidenceBadge } from "./bits";
 import { CONFIDENCE_RULE, POSTS_CAPPED_TEXT, confidenceNote, isPlatformKey, metricLabel, platformLabel } from "./view-core";
-import { postsPair } from "./hub-core";
+import { inSentence, postsPair } from "./hub-core";
 import { overviewLine } from "./fold-core";
 import type { Overview } from "./types";
 
@@ -93,7 +93,7 @@ export function GrowthOverview({ data, objectiveLabel }: { data: Overview; objec
         </Tile>
         <Tile label="History">
           <p className="text-[15px] font-semibold leading-snug">{data.period.label}</p>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Against {data.previous.label.toLowerCase()}</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Against {inSentence(data.previous.label)}</p>
         </Tile>
       </div>
       {metrics.proxy && (

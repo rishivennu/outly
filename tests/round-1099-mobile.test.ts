@@ -222,8 +222,8 @@ describe("1099 phone top bar and touch targets", () => {
     // P2 follow-up made the Home Classic/Analytics and 7D/30D/90D buttons a real 44px. R1617 (the user's ask: the
     // switcher itself about 40-44px) makes each a 42px trough: 36px panes whose .seg-hit reaches 4px above and below,
     // so every touch on the trough still lands on a 44px button.
-    expect(src("components/home/DashboardSwitch.tsx")).toContain('"seg-hit relative h-9 flex-1');
-    expect(src("components/dashboard/PulseHome.tsx")).toContain('"seg-hit relative z-[1] h-9 min-w-[48px]');
+    expect(src("components/home/DashboardSwitch.tsx")).toContain('"seg-hit relative grid h-9 w-11');
+    expect(src("components/dashboard/PulseHome.tsx")).toContain('"seg-hit relative z-[1] h-[30px] min-w-[46px]');
     expect(src("app/globals.css")).toContain('.seg-hit::before { content: ""; position: absolute; inset: -4px 0; }');
     const a = src("components/analytics/AnalyticsView.tsx");
     expect(a).toContain('<span className="sm:hidden">More</span>');

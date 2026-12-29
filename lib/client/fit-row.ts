@@ -8,11 +8,16 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * the profile photo with its platform badge) and its words stay for screen readers. If even that is wider than the
  * screen the row swipes sideways, fades the edge that has more (.edge-fade) and keeps the picked item in view.
  *
+ * R1621: a row whose items hold smaller items (Home's platforms, each opening to its profiles) asks for a step in
+ * between (`mid`): the platforms keep their names and counts, only the profiles (FIT_SUB) are down to their photos.
+ *
  * Items opt in with the FIT_* classes below; the row decides from its own width, never from hand-set breakpoints.
  */
 export const FIT_ROW = "group/fit edge-fade scrollbar-none -m-1 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto p-1";
 /** Words that give way to the picture when the row is compact. */
 export const FIT_LABEL = "group-data-[fit=compact]/fit:sr-only";
+/** The same for an item inside an item: its words also give way in the middle step (`mid`). */
+export const FIT_SUB = "group-data-[fit=compact]/fit:sr-only group-data-[fit=mid]/fit:sr-only";
 /** Shown only when compact (a short form, a dot). */
 export const FIT_ONLY = "hidden group-data-[fit=compact]/fit:inline-flex";
 /** An item that becomes a 44px circle around its picture when compact. */
@@ -35,9 +40,9 @@ export function fadeOf(left: number, scroll: number, client: number) {
 /**
  * `active`: what is picked (the picked item is scrolled into view when it changes). `key`: what changes the items
  * (their number, their words), so the row measures again. `onPhone` false: a tool row that keeps its words on a phone
- * while they fit. `follow` false: a tool row that always starts at its first tool (nothing in it is "the pick").
+ * while they fit. `mid`: try the middle step before pictures only. `follow` false: a tool row that always starts at its first tool (nothing in it is "the pick").
  */
-export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown = active, onPhone = true, follow = true) {
+export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown = active, onPhone = true, follow = true, mid = false) {
   const ref = useRef<T>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -51,7 +56,11 @@ export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown =
     const fit = () => {
       // Measured with the words on, in the same task, so the row never paints the wrong way first.
       delete el.dataset.fit;
-      if (fitCompact({ phone: !!phone?.matches, onPhone, need: el.scrollWidth, room: el.clientWidth })) el.dataset.fit = "compact";
+      const tight = () => fitCompact({ phone: !!phone?.matches, onPhone, need: el.scrollWidth, room: el.clientWidth });
+      if (tight()) {
+        if (mid) el.dataset.fit = "mid";
+        if (!mid || tight()) el.dataset.fit = "compact";
+      }
       fade();
     };
     fit();
@@ -65,7 +74,7 @@ export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown =
       ro?.disconnect();
       phone?.removeEventListener?.("change", fit);
     };
-  }, [key, onPhone]);
+  }, [key, onPhone, mid]);
   useEffect(() => {
     const el = ref.current;
     const on = follow ? el?.querySelector<HTMLElement>(PICKED) : null;

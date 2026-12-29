@@ -136,7 +136,7 @@ describe("A9 home numbers stream behind a same-shape skeleton", () => {
   test("skeleton repeats PulseHome's boxes", () => {
     const k = src("components/dashboard/PulseSkeleton.tsx");
     const p = src("components/dashboard/PulseHome.tsx");
-    for (const cls of ["page-frame pb-3 pt-2 sm:pt-5 lg:pb-16 lg:pt-8", "pulse-seg gseg relative"]) {
+    for (const cls of ["page-frame pb-3 pt-0 sm:pt-3 lg:pb-16 lg:pt-6", "pulse-seg gseg relative"]) {
       expect(k).toContain(cls);
       expect(p).toContain(cls);
     }

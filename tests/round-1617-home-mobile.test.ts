@@ -2,13 +2,13 @@
  * R1617: Analytics Home refined for a phone. The numbers first (a compact header, a 42px Classic / Analytics switch in
  * lime, KPI cards with the sparkline beside the change, a 180px chart plot), then the recommendation as a comparison
  * card right under the chart, the top three posts, platforms with activity first, the baselines closed, a one-row
- * Clipper task card, and Pip as a header button in place of the floating launcher. The day's post line steps slower.
+ * Clipper task card, and Pip as a header button in place of the floating launcher. R1621 made the top of it one compact
+ * set of rows (tests/round-1621-compact-home.test.ts); the pins below follow it.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import { NEXT_ROTATE_MS } from "../lib/home/next-post";
 import { baselineRows, recoCompare, type IntelligencePulse, type PulseRecommendation } from "../lib/intelligence/pulse-core";
 import { TRAIT_SIDES } from "../lib/intelligence/personal-reco-core";
 import { CHART_BOX } from "../lib/dashboard/chart-box";
@@ -28,68 +28,65 @@ const r1617 = css.slice(css.indexOf("/* R1617 */"), css.indexOf("/* end R1617 */
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 describe("the day's post line and the sending pill", () => {
-  test("each of the day's posts holds for 4 s (R1616 was 2 s)", () => {
-    expect(NEXT_ROTATE_MS).toBe(4000);
-  });
   test("the publishing indicator shows only while a post sends: 3 s of Sent after, never for one already done", () => {
     const pill = src("components/shell/SendingPill.tsx");
     expect(pill).toContain("const SHOW_DONE_MS = 3000;");
     expect(pill).toContain("doneAt.current[p.id] = was === undefined ? now - SHOW_DONE_MS : now;");
   });
-  test("DayPlan: one line closed; with two or more posts a 44px chevron opens the day", () => {
+  test("DayPlan: one row closed, itself the 44px button that opens the day, also for a single post (R1621)", () => {
     const item = (t: string, time: string) => ({ platform: "youtube", handle: "@me", time, title: t });
     const many = { when: "today at 6:00 PM", title: "A", day: "today", dayKey: "2026-12-29", total: 3, items: [item("A", "6:00 PM"), item("B", "7:00 PM"), item("C", "8:00 PM")] };
     const h = html(createElement(DayPlan, { next: many }));
     expect(h).toContain("data-day-plan");
     expect(h).toContain('aria-expanded="false"');
-    expect(h).toContain("Show all 3 posts");
-    expect(h).toContain("h-11 w-11");
+    expect(h).toContain("3 posts today");
+    expect(h).toContain("touch:min-h-11");
     expect(h).not.toContain("data-day-list");
     const one = html(createElement(DayPlan, { next: { ...many, total: 1, items: [item("A", "6:00 PM")] } }));
-    expect(one).not.toContain("data-day-toggle");
+    expect(one).toContain("data-day-toggle");
+    expect(one).toContain("1 post today");
   });
 });
 
 describe("header and controls", () => {
-  test("phone header: less padding, a 22px greeting with Pip's button, New post only from sm (the tab bar has Create)", () => {
-    expect(home).toContain('className="page-frame pb-3 pt-2 sm:pt-5 lg:pb-16 lg:pt-8"');
-    expect(home).toContain('<PipEntry className="-mb-0 -mr-1 -mt-2 lg:hidden" />');
-    // Pip (42px, pulled up 8px) ends where the day toggle's 44px target starts (pulled up 2px): no shared tap strip.
-    const day = readFileSync("components/dashboard/DayPlan.tsx", "utf8");
-    expect(day).toContain('className="-mb-2.5 -mr-2 -mt-0.5 grid h-11 w-11');
-    expect(day).not.toContain("-my-2.5");
-    expect(readFileSync("components/dashboard/PulseSkeleton.tsx", "utf8")).toContain('className="-mb-0 -mr-1 -mt-2 h-[42px] w-[42px]');
+  test("phone header: less padding, a 22px greeting, New post only from sm (the tab bar has Create)", () => {
+    expect(home).toContain('className="page-frame pb-3 pt-0 sm:pt-3 lg:pb-16 lg:pt-6"');
     expect(home).toContain("pwa:hidden hidden h-11");
     expect(home).toContain("sm:inline-flex");
     expect(r1617).toContain(".studio-root .st-title.pulse-hello { font-size: 22px;");
   });
-  test("Classic / Analytics: a 42px trough, 36px panes with a 44px touch, the pick in solid lime", () => {
+  test("Classic / Analytics: a 42px trough, 36px panes with a 44px touch", () => {
     const sw = src("components/home/DashboardSwitch.tsx");
-    expect(sw).toContain("seg-hit relative h-9 flex-1");
+    expect(sw).toContain("seg-hit relative grid h-9 w-11");
     expect(sw).toContain('s === picked ? "dash-on"');
     // The glass segment rule (.gseg > [aria-checked="true"]) out-ranked a bare .dash-on, so the pick names that path.
     // No bare box-shadow: none, which would also wipe the keyboard focus ring (Tailwind's ring is a box-shadow).
-    expect(css).toContain('.dash-on, .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }');
-    expect(css).toContain('.dark .dash-on, html.dark .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime));');
+    // R1621: a quiet raised pane, no longer lime.
+    const on = css.match(/\.gseg > \.dash-on\[aria-checked="true"\]:not\(:has\(\.gseg-pane\)\) \{[^}]*\}/g) ?? [];
+    expect(on.length).toBe(2);
+    for (const r of on) {
+      expect(r).not.toContain("--lime");
+      expect(r).not.toContain("box-shadow: none");
+    }
     expect(sw).not.toContain("sm:h-10");
     expect(src("components/dashboard/PulseSkeleton.tsx")).not.toContain("sm:h-[46px]");
     expect(r1617).toContain('.seg-hit::before { content: ""; position: absolute; inset: -4px 0; }');
-    expect(home).toContain('className={cn("seg-hit relative z-[1] h-9 min-w-[48px]');
+    expect(home).toContain('className={cn("seg-hit relative z-[1] h-[30px] min-w-[46px]');
   });
-  test("the range switch and the dates share one row that wraps instead of cutting", () => {
+  test("the range switch and the dates share one row", () => {
     // Under 360px the year steps out, so a 320px phone still fits the buttons and the dates on one line.
     expect(home).toContain('<span className="max-[359.98px]:hidden">, {f(end, { year: "numeric" })}</span>');
-    expect(home).toContain('className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end"');
+    expect(home).toContain('cn("flex min-w-0 items-center justify-between gap-3", className)} data-range-row=""');
   });
 });
 
 describe("KPI cards and the chart", () => {
-  test("label, number, then the change with the sparkline beside it; 10px between cards", () => {
+  test("the label with the change on its line, then the number with the sparkline beside it; 8px between cards (R1621)", () => {
     const card = home.slice(home.indexOf("const KpiCard = memo("), home.indexOf("const rangeUrl"));
     expect(card).toContain('data-kpi-foot=""');
     expect(card.indexOf("<Delta d={k.d} />")).toBeLessThan(card.indexOf("data-kpi-spark"));
     expect(card).toContain('<Sparkline data={k.spark} size="h-full"');
-    expect(home).toContain("grid grid-cols-2 gap-2.5");
+    expect(home).toContain("grid grid-cols-2 gap-2 sm:mt-3");
     expect(skel).toContain('data-kpi-foot=""');
   });
   test("the chart box is 216px on a phone, a 180px plot; the skeleton draws the same box", () => {
@@ -158,10 +155,11 @@ describe("Intelligence pulse as a comparison card", () => {
 
 describe("Top posts, platforms and the Clipper", () => {
   const post = (i: number) => ({ postId: `p${i}`, title: `Post ${i}`, thumbnailUrl: null, platform: "youtube", views: 1000 - i * 100 });
-  test("the top three show; View all opens the rest; each row opens the post's own numbers", () => {
+  test("the top three show on a phone (the whole list from 1024px); View all opens the rest; each row opens the post's own numbers", () => {
     expect(TOP_SHOWN).toBe(3);
     const h = html(createElement(TopPosts, { top: [0, 1, 2, 3, 4].map(post), empty: "none" }));
-    expect(h.match(/<li[ >]/g)?.length).toBe(3);
+    expect(h.match(/<li[ >]/g)?.length).toBe(5);
+    expect(h.match(/<li class="max-lg:hidden"/g)?.length).toBe(2);
     expect(h).toContain("View all 5");
     expect(h).toContain('aria-expanded="false"');
     expect(h).toContain('href="/content?post=p0"');
@@ -237,7 +235,7 @@ describe("Pip, the dock and the page's foot", () => {
     expect(h).toContain("h-[42px] w-[42px]");
     expect(src("components/support/PipEntry.tsx")).toContain('window.dispatchEvent(new CustomEvent("outly:chat-open"))');
     // The skeleton counts too, so the launcher never flashes in before Home lands.
-    expect(r1617).toContain("html:has(:is([data-pip-entry], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }");
+    expect(css).toContain("html:has(:is([data-pulse-home], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }");
     expect(r1617).toContain("html:has(.pc-dock[data-lift]:not(.hidden)):has([data-pip-entry]) .mmain { padding-bottom: calc(var(--sa-b) + 96px); }");
     expect(r1617).toContain("html[data-pip-unread] .pip-entry-dot { display: block; }");
     // The Android app: the Analytics Home's own greeting stands in for the large title, and the foot keeps room for
@@ -246,7 +244,8 @@ describe("Pip, the dock and the page's foot", () => {
     expect(r1617).toContain('html[data-app]:not([data-kb="open"]):has([data-pulse-home]) #main { padding-bottom: calc(max(14px, var(--sa-b)) + 74px); }');
     const chat = src("components/support/ChatWidget.tsx");
     expect(chat).toContain('h.toggleAttribute("data-pip-unread", unread > 0);');
-    expect(chat).toContain('document.querySelector<HTMLElement>("[data-pip-entry]")');
+    // R1621: two entries exist (the phone header's and the desktop greeting row's); focus returns to the one on screen.
+    expect(chat).toContain('[...document.querySelectorAll<HTMLElement>("[data-pip-entry]")].find((el) => el.getClientRects().length > 0)');
   });
   test("a lighter dock: less blur, a softer shadow, no lime glow under the pill", () => {
     const ind = css.slice(css.indexOf(".mtab-ind::before {"), css.indexOf("}", css.indexOf(".mtab-ind::before {")));

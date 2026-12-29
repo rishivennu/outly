@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { ArrowUpRight, BrainCircuit, ChevronDown } from "lucide-react";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
@@ -105,8 +106,14 @@ export function BaselinesCard({ rows }: { rows: BaselineRow[] }) {
   const scope = usePulseScope();
   const shown = rows.filter((x) => inScope(scope, x.platform));
   const count = shown.filter((x) => x.typical).length;
+  // R1621: with a platform picked the recommendation often steps aside and this card is alone beside the table, so on
+  // a computer it opens to that platform's numbers. It only opens on a new pick; closing it stays closed.
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (scope !== "all" && box.current && window.matchMedia("(min-width: 1024px)").matches) box.current.open = true;
+  }, [scope]);
   return (
-    <details className="pulse-card group min-w-0 px-3.5 sm:px-4" data-baselines-card="">
+    <details ref={box} className="pulse-card group min-w-0 px-3.5 sm:px-4" data-baselines-card="">
       <summary className={cn(SUMMARY, "-mx-1 min-h-12 px-1")}>
         <span className="flex-1 text-[15px] font-semibold tracking-tight sm:text-[16px]">Your baselines</span>
         <span className="text-[13px] text-muted-foreground tabular-nums">

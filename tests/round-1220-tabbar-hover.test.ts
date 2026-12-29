@@ -43,8 +43,10 @@ describe("R1220 tab bar pill", () => {
     expect(css).toContain(".mtop {\n  padding-top: var(--sa-t);");
   });
 
-  test("the bell and the menu button do not touch: an 8px gap between two 44px glass circles (each wears a 1px ring)", () => {
-    expect(nav).toContain('<div className="flex items-center gap-2 justify-self-end">');
+  test("the bell and the menu button do not touch: an 8px gap between two 44px glass circles (each wears a 1px ring), 2px on Home where Pip sits between them", () => {
+    // R1621: Home adds Pip between the two, so its three 44px targets sit 2px apart; every other page keeps 8px.
+    expect(nav).toContain('<div className={cn("col-start-3 flex items-center justify-self-end", home ? "gap-0.5" : "gap-2")}>');
+    expect(nav).toContain('{home && <PipEntry className="mtop-pip h-11 w-11" />}');
     expect(nav).toContain('<NoticesBell placement="below" className="mtop-btn gbtn-icon ripple-host" />');
     expect(nav).toContain('<MobileDrawer className="mtop-btn gbtn-icon ripple-host" />');
     expect(css).toContain("width: 44px; height: 44px; flex-shrink: 0; border-radius: 9999px;");

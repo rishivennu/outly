@@ -269,6 +269,9 @@ export function postsPair(o: Pick<Overview, "posts" | "postsAnalyzed" | "period"
   return { now, before, capped, nowLabel: o.period.label, beforeLabel: o.previous.label, widths: [Math.round((now / max) * 100), capped ? 0 : Math.round((before / max) * 100)] };
 }
 
+/** A period label inside a sentence: "The 28 days before" drops its capital, "4 Nov to 1 Dec" keeps its months. */
+export const inSentence = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
 /** "Up 40% views": the observed difference a card leads with. */
 export const differenceText = (e: Pick<Evidence, "lift" | "metric">) => `${liftWord(e.lift)} ${METRIC_LABEL[e.metric].toLowerCase()}`;
 
@@ -319,8 +322,8 @@ export function patternsFound(o: Pick<Overview, "working" | "attention" | "topic
  */
 export function learningRows(o: LearningInput, opts: { personal: boolean; status: LearningStatus | null; maxDays: number }): LearningRow[] {
   const rows: LearningRow[] = [
-    { key: "posts", label: "Posts analysed", value: `${plural(o.postsAnalyzed, "post")}: ${o.posts.toLocaleString("en")} in ${o.period.label.toLowerCase()}, the rest from ${o.previous.label.toLowerCase()}.` },
-    { key: "history", label: "History available", value: `${o.period.label}, compared with ${o.previous.label.toLowerCase()}.${Number.isFinite(opts.maxDays) ? ` Your plan keeps ${plural(opts.maxDays, "day")} of history.` : ""}` },
+    { key: "posts", label: "Posts analysed", value: `${plural(o.postsAnalyzed, "post")}: ${o.posts.toLocaleString("en")} in ${inSentence(o.period.label)}, the rest from ${inSentence(o.previous.label)}.` },
+    { key: "history", label: "History available", value: `${o.period.label}, compared with ${inSentence(o.previous.label)}.${Number.isFinite(opts.maxDays) ? ` Your plan keeps ${plural(opts.maxDays, "day")} of history.` : ""}` },
     { key: "patterns", label: "Patterns found", value: patternsFound(o) },
     { key: "confidence", label: "Confidence", value: confidenceNote(o.posts).text },
     { key: "coverage", label: "Coverage", value: coverageText(o.formats) },
@@ -494,7 +497,7 @@ export function baselineCards(platforms: readonly PlatformPredictions[], o: Pick
     const max = Math.max(0, ...p.byFormat.map((f) => (isNum(f.high) ? f.high : 0)));
     for (const f of p.byFormat) {
       const g = o?.formats.find((x) => x.platform === p.platform && x.format === f.format);
-      const engagement = !o ? "Not read yet" : !g ? `No ${formatLabel(f.format).toLowerCase()} posts in ${o.period.label.toLowerCase()}` : g.engagementRate !== null ? `${engagementCell(g)} median, ${o.period.label.toLowerCase()}` : engagementCell(g);
+      const engagement = !o ? "Not read yet" : !g ? `No ${formatLabel(f.format).toLowerCase()} posts in ${inSentence(o.period.label)}` : g.engagementRate !== null ? `${engagementCell(g)} median, ${inSentence(o.period.label)}` : engagementCell(g);
       const cohort = f.n <= 0 && !!f.prior?.shared;
       const t = o ? trendOf(p.platform, f.format, g?.primary ?? null, signals) : { text: "Not read yet", direction: "flat" as const };
       out.push({

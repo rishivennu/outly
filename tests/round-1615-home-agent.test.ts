@@ -23,12 +23,12 @@ describe("R1615 next post line", () => {
     expect(nextPostCopy(null)).toMatchObject({ lead: "No posts scheduled", detail: "Schedule one", href: "/create" });
   });
   test("Home and its skeleton draw the same line; the old bare wording is gone", () => {
-    // R1617: both draw it through DayPlan (the line, and the day's posts behind a chevron).
+    // R1621: both draw it through DayPlan (one row that opens the day's posts in place).
     for (const f of ["components/dashboard/PulseHome.tsx", "components/dashboard/PulseSkeleton.tsx"]) {
       expect(read(f)).toContain("<DayPlan next={nextPost} />");
       expect(read(f)).not.toContain("`Next post ${nextPost.when}`");
     }
-    expect(read("components/dashboard/DayPlan.tsx")).toContain("<NextPostLine next={next} />");
+    expect(read("components/dashboard/DayPlan.tsx")).toContain("const c = nextPostCopy(next);");
     expect(read("app/(studio)/home/page.tsx")).toContain("const nextPost = nextPostLine(next, user.timezone, scope.accountIds);");
   });
 });
@@ -49,12 +49,6 @@ describe("R1615 agent on a phone", () => {
     expect(picker).toContain('<span aria-hidden className="min-w-0 truncate max-sm:hidden">{label.text}</span>');
     expect(picker).toContain('<Avatar a={chosen[0]!} size="h-6 w-6 max-sm:h-8 max-sm:w-8" />');
     expect(picker).toContain("aria-label={`Accounts for this chat: ${label.long}`}");
-  });
-  test("Home line on a phone: the title drops to its own line under the sentence instead of a lone dot", () => {
-    const line = read("components/dashboard/NextPostLine.tsx");
-    expect(line).toContain("max-sm:flex-wrap");
-    expect(line).toContain('max-sm:basis-full max-sm:pl-4" data-next-roll');
-    expect(line).toContain('<span aria-hidden="true" className="shrink-0 max-sm:hidden">{"\\u00b7"}</span>');
   });
   test("the whole bar fits one phone row: tighter logo stacks, no mode chevron, All set as its shield", () => {
     const review = read("components/agent/ReviewAccounts.tsx");

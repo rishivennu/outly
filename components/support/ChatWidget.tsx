@@ -804,8 +804,9 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
     // The launcher is hidden under the full-screen sheet on phones, so wait for it to come back. R1617: where a page
     // has its own Pip button (PipEntry, Home on a phone) the launcher stays hidden, so focus goes back to that button.
     setTimeout(() => {
-      const entry = document.querySelector<HTMLElement>("[data-pip-entry]");
-      (entry && entry.offsetParent !== null ? entry : bubbleRef.current)?.focus();
+      // R1621: the phone header and the page can each hold one; only the one on screen counts.
+      const entry = [...document.querySelectorAll<HTMLElement>("[data-pip-entry]")].find((el) => el.getClientRects().length > 0);
+      (entry ?? bubbleRef.current)?.focus();
     }, 0);
   }, []);
 

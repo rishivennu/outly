@@ -7,19 +7,15 @@ import { PLATFORM_META, isPlatform } from "../domain";
  * then the weekday and date, all in the user's own time zone.
  *
  * R1616: a day often holds several posts (a video to YouTube at 8, the same one to Instagram, a Reel at 6). The line
- * now knows every one going out on the next post's day, per account: "3 posts go live today", then each in turn,
- * "8:00 AM @bizwithrishi Grocery bags" (components/dashboard/NextPostLine.tsx steps through them).
+ * now knows every one going out on the next post's day, per account.
+ * R1621: closed, Home shows `short` ("3 posts today") with the next one's platform and time; opened, every one of them
+ * in full (components/dashboard/DayPlan.tsx).
  */
 export type NextPostItem = { platform: string; handle: string; time: string; title: string };
 export type NextPostLine = { when: string; title: string; day: string; dayKey: string; total: number; items: NextPostItem[] };
 
 /** Never more than this many go to the page; the count in the sentence still covers the whole day. */
 export const NEXT_ITEMS_MAX = 8;
-/**
- * How long each of the day's posts stays on the line before the next one rises in. R1616 shipped 2 s; R1617: the user
- * asked for a slower line, so each post now holds for 4 s, long enough to read its time, account and title.
- */
-export const NEXT_ROTATE_MS = 4000;
 
 export const dayKeyOf = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 const timeOf = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(d);
@@ -89,16 +85,17 @@ export function nextItemLabel(i: NextPostItem, withTime: boolean): string {
  * Several that day: "3 posts go live today", then each with its own time. A tap opens that day in the calendar; with
  * nothing booked the line offers the composer.
  */
-export function nextPostCopy(next: NextPostLine | null): { lead: string; detail: string; href: string; label: string; items: NextPostItem[]; timed: boolean } {
-  if (!next) return { lead: "No posts scheduled", detail: "Schedule one", href: "/create", label: "No posts scheduled. Schedule one", items: [], timed: false };
+export function nextPostCopy(next: NextPostLine | null): { short: string; lead: string; detail: string; href: string; label: string; items: NextPostItem[]; timed: boolean } {
+  if (!next) return { short: "No posts scheduled", lead: "No posts scheduled", detail: "Schedule one", href: "/create", label: "No posts scheduled. Schedule one", items: [], timed: false };
   const title = next.title.trim() || "Untitled post";
   const href = next.dayKey ? `/calendar?day=${next.dayKey}` : "/calendar";
   const items = next.items.length ? next.items : [{ platform: "", handle: "", time: "", title }];
+  const short = `${Math.max(1, next.total)} ${next.total > 1 ? "posts" : "post"} ${next.day}`;
   if (next.total <= 1) {
     const lead = `Your next post goes live ${next.when}`;
-    return { lead, detail: title, href, label: `${lead}: ${nextItemLabel(items[0]!, false)}. Open the calendar`, items: items.slice(0, 1), timed: false };
+    return { short, lead, detail: title, href, label: `${lead}: ${nextItemLabel(items[0]!, false)}. Open the calendar`, items: items.slice(0, 1), timed: false };
   }
   const lead = `${next.total} posts go live ${next.day}`;
   const more = next.total > items.length ? `; and ${next.total - items.length} more` : "";
-  return { lead, detail: title, href, label: `${lead}: ${items.map((i) => nextItemLabel(i, true)).join("; ")}${more}. Open that day in the calendar`, items, timed: true };
+  return { short, lead, detail: title, href, label: `${lead}: ${items.map((i) => nextItemLabel(i, true)).join("; ")}${more}. Open that day in the calendar`, items, timed: true };
 }

@@ -22,22 +22,22 @@ describe("one container, one grid", () => {
     expect(home).toContain('{hasIntel && <div className={cn("min-w-0 empty:hidden lg:row-start-2 lg:self-start", side)}>{intel}</div>}');
     expect(home).toContain('hasIntel ? "lg:row-span-2" : "lg:col-span-2"');
     expect(home).toContain('const side = showTable ? "lg:col-start-2" : "lg:col-span-2";');
-    expect(home).toContain("grid grid-cols-2 gap-2.5 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4");
+    expect(home).toContain("grid grid-cols-2 gap-2 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4");
     // The old full-width card under the dashboard is gone; the panel streams into the grid instead.
     expect(page).not.toContain('<div className="mt-4"><IntelligencePulseCard p={intel} /></div>');
     expect(page).toContain("intel={hasIntel ? <Suspense fallback={null}><IntelSlot p={p.intel} /></Suspense> : null}");
     expect(page).toContain("clipper={<Suspense fallback={null}><ClipperSlot p={p.clipper} /></Suspense>}");
   });
-  test("header: welcome + the day's posts, the glass switch, lime New post without the glow", () => {
-    expect(home).toContain('<header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-y-3">');
+  test("header: the greeting and the switch on one row, the day's posts under it, lime New post without the glow", () => {
+    expect(home).toContain('<header data-enter className="flex min-w-0 flex-col gap-y-0.5 sm:gap-y-1">');
     expect(home).not.toContain("lime-glow");
     expect(home).not.toContain("Replay the dashboard animation");
     const sw = src("components/home/DashboardSwitch.tsx");
-    expect(sw).toContain('className={cn("pulse-seg gseg inline-flex items-center", className)}');
+    expect(sw).toContain('className={cn("pulse-seg gseg inline-flex shrink-0 items-center", className)}');
     expect(sw).not.toContain("0_6px_16px_-8px_hsl(var(--lime)/0.75)");
   });
   test("the account bar is the Calendar's QuickBar, labelled All platforms; calendar keeps its label", () => {
-    expect(home).toContain('<QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" />');
+    expect(home).toContain('<QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" fill />');
     const qb = src("components/calendar/QuickBar.tsx");
     expect(qb).toContain('allLabel = "All accounts"');
     expect(src("components/calendar/CalendarView.tsx")).toContain("<QuickBar accounts={accounts} pick={pick} onPick={onPick} />");
@@ -97,9 +97,10 @@ describe("phone widths (390 and 320)", () => {
     expect(table.match(/hidden [^"]*sm:table-cell/g)?.length).toBe(3 + 3 * rows.length);
     expect(table).toContain("40% share · 3 posts · 2.5% eng.");
   });
-  test("the date range wraps to its own line instead of being cut", () => {
-    expect(home).toContain('className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end"');
-    expect(home).toContain('className="ml-auto whitespace-nowrap text-right text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]"');
+  test("the dates and the range switch are one row (R1621); a long range gives way before the buttons", () => {
+    expect(home).toContain('cn("flex min-w-0 items-center justify-between gap-3", className)} data-range-row=""');
+    expect(home).toContain('className="min-w-0 truncate text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]"');
+    expect(home).toContain('className="pulse-seg gseg relative shrink-0"');
   });
   test("KPI labels wrap, and under 400 px the icon gives the word its room", () => {
     expect(home).toContain('<span className="min-w-0">{k.label}</span>');
@@ -135,7 +136,7 @@ describe("QA round 3 (verifier M1, M2, L4-L7)", () => {
   test("L5: the skeleton keeps the bar row only when QuickBar will draw it", () => {
     expect(page).toContain("const barRow = !scope.active && selectable(accountList).length >= 2;");
     expect(page).toContain("<PulseSkeleton firstName={firstName} nextPost={nextPost} bar={barRow} />");
-    expect(src("components/dashboard/PulseSkeleton.tsx")).toContain('{bar && <Bar className="h-[60px] w-full rounded-[22px]" />}');
+    expect(src("components/dashboard/PulseSkeleton.tsx")).toContain('{bar && <Bar className="h-11 min-w-0 flex-1 rounded-[14px]" />}');
     expect(src("components/calendar/QuickBar.tsx")).toContain("if (live.length < 2) return null;");
   });
   test("L6 + L7: accountStates can't reject unhandled; the panel's read skips the Clipper counts ClipperSummary makes", () => {
@@ -156,8 +157,8 @@ describe("QA round 4 (delta D1-D3)", () => {
   });
   test("D2: skeleton KPI cards wear data-kpi and a wrapping label, like the real cards under 400 px", () => {
     const k = src("components/dashboard/PulseSkeleton.tsx");
-    expect(k).toContain('<article key={label} data-kpi="" className="pulse-card flex min-w-0 flex-col p-3 sm:p-4">');
-    expect(home).toContain('className="pulse-card group flex min-w-0 flex-col p-3 sm:p-4"');
+    expect(k).toContain('<article key={label} data-kpi="" className="pulse-card flex min-w-0 flex-col justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:p-4">');
+    expect(home).toContain('className="pulse-card group flex min-w-0 flex-col justify-between gap-1.5 px-3 py-2.5 sm:gap-2 sm:p-4"');
     expect(k).toContain('<span className="min-w-0">{label}</span>');
     expect(k).not.toContain('<span className="truncate">{label}</span>');
   });

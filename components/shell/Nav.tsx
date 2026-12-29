@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, typ
 import { usePathname, useRouter } from "next/navigation";
 import { OutlyLogo, OutlyMark } from "@/components/brand/Logo";
 import { NoticesBell } from "./NoticesBell";
+import { PipEntry } from "@/components/support/PipEntry";
+import { cn } from "@/lib/utils";
 import { PulseRail } from "./PulseRail";
 import { StudioDock } from "./StudioDock";
 import type { NavStyle } from "@/lib/nav-config";
@@ -550,6 +552,9 @@ export function MobileTopBar() {
   const title = pageTitle(path);
   const bar = useRef<HTMLElement>(null);
   const { lifted, hidden } = useHeaderScroll(path, bar);
+  // R1621: Home greets by name right below, so its section name steps out and Pip's button takes the room beside the
+  // bell (the floating launcher is hidden there, see .pip-entry in globals.css).
+  const home = path === "/home";
   return (
     <header ref={bar} data-mtop="" data-lifted={lifted ? "" : undefined} data-folded={hidden ? "" : undefined} className="mtop web-only sticky top-0 z-30 lg:hidden">
       {/* R1523: on the studio gutter (--frame-gutter): the logo (4px inside its link) and the menu icon (12px inside its
@@ -559,13 +564,16 @@ export function MobileTopBar() {
           <span className="mtop-brand-full inline-flex"><OutlyLogo size={22} /></span>
           <span className="mtop-brand-mark"><OutlyMark size={22} /></span>
         </Link>
-        <span key={title} className="mtop-title max-w-[40vw] truncate text-[16px] font-medium tracking-[-0.01em] text-foreground">
-          {title}
-        </span>
+        {!home && (
+          <span key={title} className="mtop-title max-w-[40vw] truncate text-[16px] font-medium tracking-[-0.01em] text-foreground">
+            {title}
+          </span>
+        )}
         {/* R1487: while a post sends, the Everywhere status bar (SendingPill) sits here in the title's place. */}
         <div className="mtop-slot" data-status-slot="" />
-        <div className="flex items-center gap-2 justify-self-end">
+        <div className={cn("col-start-3 flex items-center justify-self-end", home ? "gap-0.5" : "gap-2")}>
           <NoticesBell placement="below" className="mtop-btn gbtn-icon ripple-host" />
+          {home && <PipEntry className="mtop-pip h-11 w-11" />}
           <MobileDrawer className="mtop-btn gbtn-icon ripple-host" />
         </div>
       </div>

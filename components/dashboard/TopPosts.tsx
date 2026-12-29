@@ -15,20 +15,20 @@ export const TOP_SHOWN = 3;
  * leader, views). A row opens the post's own performance detail on Content. Bars carry data-bar so the dashboard
  * can grow them (PulseHome).
  * R1617: smaller rows (36px thumbnails on 44px rows), the top three by default and "View all" for the rest.
+ * R1621: from 1024px the card is as tall as the chart beside it, so the whole list shows there and "View all" goes.
  */
 export const TopPosts = memo(function TopPosts({ top, empty }: { top: TopPost[]; empty: string }) {
   const [all, setAll] = useState(false);
   const max = Math.max(1, ...top.map((t) => t.views));
   if (!top.length) return <p className="mt-3 rounded-xl bg-secondary/40 p-3 text-[13px] text-muted-foreground">{empty}</p>;
-  const list = all ? top : top.slice(0, TOP_SHOWN);
   const more = top.length - TOP_SHOWN;
   return (
     <>
       <ol className="mt-1.5 flex flex-col" data-top-posts="" id="top-posts-list">
-        {list.map((t, i) => {
+        {top.map((t, i) => {
           const name = PLATFORM_META[t.platform as Platform]?.name ?? t.platform;
           return (
-            <li key={`${t.postId}-${t.platform}`}>
+            <li key={`${t.postId}-${t.platform}`} className={!all && i >= TOP_SHOWN ? "max-lg:hidden" : undefined}>
               <Link
                 href={`/content?post=${t.postId}`}
                 aria-label={`${i + 1}. ${t.title}, ${name}, ${t.views.toLocaleString("en-US")} views. Open its performance`}
@@ -58,7 +58,7 @@ export const TopPosts = memo(function TopPosts({ top, empty }: { top: TopPost[];
           aria-controls="top-posts-list"
           onClick={() => setAll((x) => !x)}
           data-top-more=""
-          className="-mx-1.5 mt-0.5 inline-flex min-h-11 w-fit items-center gap-1 rounded-xl px-1.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-mx-1.5 mt-0.5 inline-flex lg:hidden min-h-11 w-fit items-center gap-1 rounded-xl px-1.5 text-[13px] font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {all ? "Show top 3" : `View all ${top.length}`}
           <ChevronDown className={`h-4 w-4 transition-transform duration-200 motion-reduce:transition-none ${all ? "rotate-180" : ""}`} aria-hidden="true" />

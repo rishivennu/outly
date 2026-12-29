@@ -147,7 +147,7 @@ describe("phone screens (source)", () => {
     // R1606: the chip words live in deltaView; the range and account picker is the shared QuickBar.
     expect(pulse).toContain("deltaView(");
     expect(src("lib/dashboard/home-core.ts")).toContain("TREND_SHORT[t.kind]");
-    expect(pulse).toContain("grid grid-cols-2 gap-2.5"); // R1617: 10px between cards on a phone
+    expect(pulse).toContain("grid grid-cols-2 gap-2 sm:mt-3"); // R1621: 8px between cards on a phone
     expect(css).toContain('.edge-fade[data-fade="end"]');
   });
   test("Classic / Analytics shows the pick at once and swaps without a page load", () => {

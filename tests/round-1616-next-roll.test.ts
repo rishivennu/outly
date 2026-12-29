@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
-import { NEXT_ITEMS_MAX, NEXT_ROTATE_MS, nextPostCopy, nextPostLine, type NextPostRow } from "../lib/home/next-post";
+import { NEXT_ITEMS_MAX, nextPostCopy, nextPostLine, type NextPostRow } from "../lib/home/next-post";
 
 const read = (p: string) => readFileSync(p, "utf8");
 const tz = "Asia/Kolkata";
@@ -37,6 +37,8 @@ describe("R1616 the day's posts on Home's line", () => {
     const many = nextPostCopy(nextPostLine(rows, tz, null, now));
     expect(many.lead).toBe("3 posts go live today");
     expect(many.timed).toBe(true);
+    // R1621: Home's closed row says only how many and when.
+    expect([one.short, many.short, nextPostCopy(null).short]).toEqual(["1 post today", "3 posts today", "No posts scheduled"]);
     expect(many.label).toBe("3 posts go live today: 8:00 AM, YouTube @bizwithrishi, Grocery bags; 8:00 AM, Instagram @bizwithrishi, Grocery bags; 6:00 PM, Facebook Outlly Page, Party bills. Open that day in the calendar");
     expect(nextPostCopy(nextPostLine(rows.slice(2), tz, null, now)).lead).toBe("Your next post goes live tomorrow at 12:30 AM");
   });
@@ -51,35 +53,7 @@ describe("R1616 the day's posts on Home's line", () => {
   });
 });
 
-describe("R1616 the line steps through them without getting in the way", () => {
-  const line = read("components/dashboard/NextPostLine.tsx");
-  const css = read("app/globals.css");
-  test("one every 3.5 to 4.5 seconds (R1617 slowed it from 2 s), only while it can be read", () => {
-    expect(NEXT_ROTATE_MS).toBeGreaterThanOrEqual(3500);
-    expect(NEXT_ROTATE_MS).toBeLessThanOrEqual(4500);
-    expect(line).toContain('window.matchMedia("(prefers-reduced-motion: reduce)").matches');
-    expect(line).toContain("if (!onScreen || hover || focus || press || document.hidden) return;");
-    expect(line).toContain("new IntersectionObserver(");
-    expect(line).toContain('document.addEventListener("visibilitychange", run);');
-    expect(line).toContain('document.removeEventListener("visibilitychange", run);');
-    expect(line).toContain("io.disconnect();");
-  });
-  test("screen readers hear the whole day once from the label, never the moving text", () => {
-    expect(line).toContain("aria-label={c.label}");
-    expect(line).toContain('<span aria-hidden="true" className="grid min-w-0 grid-cols-[minmax(0,1fr)]');
-    expect(line).not.toContain("aria-live");
-  });
-  test("the step is transform, opacity and a little blur on one shared cell, so nothing around it moves", () => {
-    expect(line).toContain("col-start-1 row-start-1");
-    const keys = css.slice(css.indexOf("@keyframes nextline-in"), css.indexOf("@media (prefers-reduced-motion: reduce) { .nextline-in"));
-    expect(keys.length).toBeGreaterThan(100);
-    // the dropdowns' own np-in (notifications panel) is a different animation and stays untouched
-    expect(css.split("@keyframes np-in {").length - 1).toBe(1);
-    expect(keys).toContain("translateY(.45em)");
-    expect(keys).not.toMatch(/\b(height|width|top|left|margin)\s*:/);
-    expect(css).toContain("@media (prefers-reduced-motion: reduce) { .nextline-in, .nextline-out { animation: none; } .nextline-out { opacity: 0; } }");
-    expect(line).toContain("motion-reduce:inline");
-  });
+describe("R1616 where the line leads (R1621 replaced the stepping with one row that opens in place)", () => {
   test("Home asks for the day, and the tap opens that day in the calendar", () => {
     const page = read("app/(studio)/home/page.tsx");
     expect(page).toContain("take: 24 }),");
