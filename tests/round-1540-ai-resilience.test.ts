@@ -18,6 +18,9 @@ const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "ut
 
 type Env = { GEMINI_API_KEY: string; KIMI_API_KEY: string; NVIDIA_API_KEY: string; GROQ_API_KEY: string };
 const e = env as unknown as Env;
+// R1622: no second NIM model by default; these tests are about the line-up with one.
+(env as unknown as Record<string, string>).NVIDIA_BACKUP_MODEL = "qwen/qwen4-35b-a3b";
+(env as unknown as Record<string, string>).NVIDIA_VISION_BACKUP_MODEL = "qwen/qwen4-35b-a3b";
 const saved = { ...e };
 const realFetch = globalThis.fetch;
 const realWarn = console.warn;

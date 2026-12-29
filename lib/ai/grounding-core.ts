@@ -67,7 +67,7 @@ const UNITS: Record<string, number> = {
  */
 const INDIAN_UNITS: Record<string, number> = {
   "ఒక": 1, "ఒకటి": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8, "తొమ్మిది": 9, "పది": 10,
-  "ఇరవై": 20, "ముప్పై": 30, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70, "ఎనభై": 80, "తొంభై": 90,
+  "ఒకటో": 1, "ఇరవై": 20, "ముప్పై": 30, "ముప్పా": 30, "యోకటి": 1, "నలభై": 40, "యాభై": 50, "అరవై": 60, "డెబ్బై": 70, "ఎనభై": 80, "తొంభై": 90,
   okka: 1, okati: 1, rendu: 2, moodu: 3, mudu: 3, nalugu: 4, naalugu: 4, aidu: 5, aidhu: 5, padhi: 10, aaru: 6, edu: 7, enimidi: 8, tommidi: 9, padi: 10, iravai: 20, muppai: 30, yabhai: 50,
   "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "बीस": 20, "तीस": 30, "चालीस": 40, "पचास": 50,
 };
@@ -76,7 +76,7 @@ const INDIAN_SCALES: Record<string, number> = {
   vanda: 100, vandala: 100, vandalu: 100, veyyi: 1e3, velu: 1e3, vela: 1e3, laksha: 1e5, lakshalu: 1e5, koti: 1e7,
   "सौ": 100, "हज़ार": 1e3, "हजार": 1e3, "लाख": 1e5, "करोड़": 1e7, "करोड": 1e7,
 };
-const INDIAN_AMOUNT = ["రూపాయలు", "రూపాయి", "రూపాయల", "మంది", "రోజులు", "రోజుల", "rupayalu", "rupai", "mandi", "rojulu", "रुपये", "रुपए", "दिन", "लोग", "साल"];
+const INDIAN_AMOUNT = ["రూపాయలు", "రూపాయి", "రూపాయల", "మంది", "రోజులు", "రోజుల", "గంట", "గంటలు", "గంటల", "గంటలకు", "గంటలకి", "గంటల్లో", "నిమిషం", "నిమిషాలు", "నిమిషాల", "నిమిషాలకి", "నిమిషాలకు", "నిమిషాల్లో", "తేదీ", "తేది", "తేదీన", "ganta", "gantalu", "gantala", "gantalaki", "gantalaku", "gantallo", "nimishalu", "nimishala", "nimishallo", "tedi", "tedhi", "rupayala", "rupayalu", "rupai", "mandi", "rojulu", "रुपये", "रुपए", "दिन", "लोग", "साल"];
 const nfc = (w: string) => w.normalize("NFC");
 const HINDI = new Set(["ek", "do", "teen", "char", "paanch", "das", "bees", "pachaas", ...Object.keys(INDIAN_UNITS).map(nfc)]);
 const AMOUNT = new Set(["sau", "hazaar", "hazar", "lakh", "lac", "crore", "rupaye", "rupay", "rupees", "rupee", "rs", "din", "saal", "minute", "ghante", "log", ...Object.keys(INDIAN_SCALES).map(nfc), ...INDIAN_AMOUNT.map(nfc)]);
@@ -86,6 +86,35 @@ for (const [w, v] of Object.entries(INDIAN_SCALES)) SCALES[nfc(w)] = v;
 /** What a short or spoken scale after digits multiplies by: "10k", "5 lakh", "2 thousand". */
 const SUFFIX: Record<string, number> = { k: 1e3, thousand: 1e3, hazaar: 1e3, hazar: 1e3, l: 1e5, lakh: 1e5, lac: 1e5, m: 1e6, million: 1e6, cr: 1e7, crore: 1e7 };
 const DIGITS = /\d[\d,]*(?:\.\d+)?\s*(k|m|l|lakh|lac|cr|crore|thousand|million|hazaar|hazar)?\b/gi;
+
+/**
+ * R1622: Telugu 11 to 19 and 31, by how the word starts, since the ending changes with its use ("పదకొండు", "పదకొండికి",
+ * "పదకొండింటికి") and the recogniser spells it loosely ("పదకుండు"). None of these is an everyday word for anything else.
+ */
+const TELUGU_TEENS: readonly [RegExp, number][] = [
+  [/^పదక[ొుో]ండ|^padh?ak[ou]nd/u, 11],
+  [/^పన్నె?ండ|^pann?end[uir]/u, 12],
+  [/^పద(మూ|మూ)డ|^padh?am(oo|u)d/u, 13],
+  [/^ప(ద్|ధ్|ద్ధ్|ద)నాలుగ|^padh?na+lug/u, 14],
+  [/^పది?హే?ను|^padh?ihen/u, 15],
+  [/^పదహార|^padh?aha+r/u, 16],
+  [/^పదిహేడ|^padh?ihed/u, 17],
+  [/^పద్దెనిమిద|^padh?dh?enimid/u, 18],
+  [/^ప[ంన్]+[దత]ొమ్మిద|^pan[dt]h?ommidh?i/u, 19],
+  [/^ముప్ప[^\s]{0,3}[ఒయగొో]*[కగ]టి/u, 31],
+];
+const teluguTeen = (w: string) => (w.length < 5 ? undefined : TELUGU_TEENS.find(([re]) => re.test(w))?.[1]);
+
+/**
+ * R1622: digits with a Telugu or Hindi scale after them ("23 వేలు", "23 వేలరూపాయలు", "5 लाख"): 23000 was said, so "23k" in
+ * a caption is not invented.
+ */
+const DIGITS_INDIC = /(\d[\d,]*(?:\.\d+)?)\s*(వంద|వేల|వేలు|లక్ష|కోటి|కోట్ల|हज़ार|हजार|लाख|करोड़|करोड|सौ|velu\b|vela\b|lakshalu\b)/giu;
+const indicAmounts = (text: string) => [...text.normalize("NFC").matchAll(DIGITS_INDIC)].map((m) => {
+  const w = m[2].toLowerCase();
+  const by = w === "కోట్ల" ? 1e7 : SCALES[nfc(w)];
+  return by ? String(Math.round(parseFloat(m[1].replace(/,/g, "")) * by)) : "";
+}).filter(Boolean);
 
 /** One number written in digits: as written ("10k"), bare ("10") and its value ("10000"), so "2k" and "2,000" meet. */
 function digitForms(raw: string): { shown: string; plain: string; value: string | null } {
@@ -114,7 +143,17 @@ function spelledNumbers(text: string, runs = false): string[] {
   const words = text.toLowerCase().normalize("NFC").split(/[^\p{L}\p{M}]+/u).filter(Boolean);
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
-    if (HINDI.has(w) && !AMOUNT.has(words[i + 1] ?? "")) {
+    const teen = teluguTeen(w);
+    if (teen) {
+      flush();
+      if (!runs) out.push(String(teen));
+      cur = teen;
+      open = true;
+      continue;
+    }
+    // R1622: "ముప్పై ఒకటి" (thirty one) is one number: a tens word and the unit after it vouch for each other.
+    const pair = (a: string | undefined, b: string | undefined) => !!a && !!b && HINDI.has(a) && HINDI.has(b) && UNITS[a] >= 20 && UNITS[b] < 10 && /[^a-z]/.test(a + b);
+    if (HINDI.has(w) && !AMOUNT.has(words[i + 1] ?? "") && !pair(w, words[i + 1]) && !pair(words[i - 1], w)) {
       flush();
       continue;
     }
@@ -154,6 +193,7 @@ export function numbersOf(text: string, spelled = false): string[] {
     out.add(f.plain);
     if (f.value) out.add(f.value);
   }
+  for (const n of indicAmounts(clean)) out.add(n);
   if (spelled) for (const n of spelledNumbers(clean)) out.add(n);
   return [...out].filter(Boolean);
 }
@@ -193,7 +233,7 @@ export function factsOf(sources: readonly (string | null | undefined)[], max = 1
 /** The prompt block that points the writer at this post's specifics ("" when the post gave too little to list). */
 export function factsBlock(f: PostFacts): string {
   if (f.terms.length < 2) return "";
-  const nums = f.numbers.length ? `\nNumbers it really has: ${f.numbers.join(", ")}. No other number.` : "\nIt has no numbers: write none (no prices, percentages or counts).";
+  const nums = f.numbers.length ? `\nNumbers it really has: ${f.numbers.join(", ")}. No other number.` : /[\u0900-\u0DFF]/.test(f.terms.join("")) ? "\nNumbers: only ones really said or written above, never a new one." : "\nIt has no numbers: write none (no prices, percentages or counts).";
   return `\nSpecifics from THIS post (build on at least one of them, invent nothing else): ${f.terms.join(", ")}.${nums}`;
 }
 

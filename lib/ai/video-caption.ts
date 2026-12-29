@@ -7,7 +7,7 @@ import { isEnglish, isLatinKey, langKey, LANG_RE, languageName } from "../captio
 import { nativeScript, versionProblem } from "../captions/multilingual-core";
 import { guardVerdict } from "./caption-guard-core";
 import { CLICHE_RULE } from "./cliche-core";
-import { NATURAL_VOICE, SPOKEN_REGISTER, TRANSCRIPT_RULE } from "./natural-voice";
+import { copiesSpeech, NATURAL_VOICE, SPOKEN_REGISTER, TRANSCRIPT_RULE } from "./natural-voice";
 import { factsBlock, factsOf } from "./grounding-core";
 import { redoPrompt, type Redo } from "./redo-core";
 
@@ -166,6 +166,8 @@ export function videoVerdict(transcript: string | null, voice?: string, previous
     const wrong = captionLanguageProblem(c, language);
     if (wrong) return { why: wrong, soft: true };
     if (tipOpener(c)) return { why: "a tip that fits any video", soft: true };
+    // R1622: what the recogniser heard, pasted in as the caption with its garbled spelling (scheduled for 01-01).
+    if (copiesSpeech(c, transcript)) return { why: "the transcript copied out", soft: true };
     // Only what the creator said is a source: the model's own "seen" and "point" would vouch for a number it made up.
     return guardVerdict([c], { sources: [transcript], voice, ground: !!transcript });
   };

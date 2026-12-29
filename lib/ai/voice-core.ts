@@ -50,6 +50,8 @@ export function cleanSample(s: string) {
   return s
     .replace(/https?:\/\/\S+/g, "")
     .replace(/(^|\s)@[\w.]+/g, "$1")
+    // R1622: the watch's own "Hashtags: #a #b" line is Outlly's label, not how the creator writes.
+    .replace(/^[ \t]*hashtags?[ \t]*[:\uff1a].*$/gim, "")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim()

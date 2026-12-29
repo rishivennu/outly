@@ -1,6 +1,6 @@
 import type { Platform } from "../domain";
 import { langKey, TENGLISH } from "./languages";
-import { captionRoom, cleanTags, combinedText, defaultChoice, fitTags, sentenceFit, sourceFor, type CaptionPlan, type Merged, type MultiMeta, type PublishChoice, type Version } from "./multilingual-core";
+import { captionRoom, cleanTags, combinedText, defaultChoice, fitTags, sentenceFit, sourceFor, splitStory, type CaptionPlan, type Merged, type MultiMeta, type PublishChoice, type Version } from "./multilingual-core";
 
 /**
  * R1602: the pure half of lib/captions/post-captions.ts, the one place every surface (Batch, Clipper, Editor,
@@ -35,8 +35,10 @@ export function copyFor(p: Platform, versions: readonly Version[], plan: Caption
     return { platform: p, choice, caption: p === "x" ? combinedText(c) : c.text, hashtags: p === "x" ? "" : c.tags, langs: c.langs, ...(c.why ? { why: c.why } : {}), ...(c.merged ? { merged: true } : {}) };
   }
   const v = vs.find((x) => base(x.lang) === src.lang) ?? main;
-  const text = sentenceFit(p, v.text, captionRoom(p));
-  return { platform: p, choice, caption: text, hashtags: p === "x" ? "" : fitTags(p, cleanTags(v.tags ?? "")).join(" "), langs: [base(v.lang)] };
+  // R1622: a "Hashtags:" line kept in the version is its tags, never a line of the caption.
+  const s = splitStory(v.text);
+  const text = sentenceFit(p, s.text, captionRoom(p));
+  return { platform: p, choice, caption: text, hashtags: p === "x" ? "" : fitTags(p, cleanTags([v.tags ?? "", s.tags].join(" "))).join(" "), langs: [base(v.lang)] };
 }
 
 /**

@@ -29,9 +29,9 @@ const NO_KEY = "No AI key is set for the blog (NVIDIA_API_KEY or KIMI_API_KEY)."
 export function blogModelLabel(): string {
   if (!env.NVIDIA_API_KEY) return "Kimi K2.6";
   const name = env.NVIDIA_MODEL.split("/").pop() ?? env.NVIDIA_MODEL;
-  // Drop the trailing size tags (550b, a55b) the NIM ids carry: the owner reads "Nemotron 3 Ultra", not the parameter count.
+  // Drop the trailing size tags (550b, a55b) the NIM ids carry: the owner reads "Nemotron 3.5 Super", not the parameter count.
   const words = name.split("-").filter((w, i) => i === 0 || !/^a?\d+(\.\d+)?b$/i.test(w));
-  return `${words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")} (NVIDIA)`;
+  return `${words.map((w) => (w === "vl" ? "VL" : w.charAt(0).toUpperCase() + w.slice(1))).join(" ")} (NVIDIA)`;
 }
 
 /** One JSON answer. Throws BlogLlmError when nothing answered or the JSON did not parse. */

@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { env } from "../env";
-import { HEDGE_MS, deltaText, finishOf, wholeText, freshStat, isHardFailure, keyOf, rank, recordFail, recordOk, spread, sseEvents, usageOf, verdictOf, type ModelId, type ModelStat, type Provider, type TokenUsage, type Verdict } from "./llm-core";
+import { HEDGE_MS, affordable, cleanJson, deltaText, finishOf, wholeText, freshStat, isHardFailure, keyOf, rank, recordFail, recordOk, spread, sseEvents, usageOf, verdictOf, type ModelId, type ModelStat, type Provider, type TokenUsage, type Verdict } from "./llm-core";
 
 /**
  * Every text model call goes through here (1053). Before, one fixed order was tried one after another, and
@@ -25,6 +25,11 @@ import { HEDGE_MS, deltaText, finishOf, wholeText, freshStat, isHardFailure, key
  * every failure is logged, network errors and cut-off answers included, with one summary line when nothing answered;
  * health is kept apart for pictures and for text (a picture outage no longer benches a model for text); Groq and a
  * second NIM model joined both line-ups, so four separate providers stand behind every answer.
+ *
+ * R1622 (12-29, "the captions don't come"): Nemotron 3 Ultra is gone for our account (404) and Qwen 4 on NIM never
+ * answers, so Nemotron 3.5 Super (120B) is the main writer, with only the fast NIM model behind it by default.
+ * Gemini's stream also stopped after about 50 characters in 3 of 12 calls, with no finish reason, while whole answers
+ * came through: a cut-off stream is asked for again once, whole.
  */
 
 const GEMINI_DEFAULT = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.6-flash"];
@@ -122,6 +127,10 @@ export type LlmOpts = {
   web?: boolean;
   /** Only these providers may answer (R1175 blog: Kimi only; R1177: NVIDIA then Kimi, never Gemini). Default: all with a key. */
   providers?: Provider[];
+  /** R1622: Gemini's light models lead this call (Indian-language captions), everyone else stays behind them in the usual order. */
+  geminiFirst?: boolean;
+  /** R1622: leave the small fast NIM model out (Indian-language captions: it wrote made-up words and wrong facts). */
+  skipFast?: boolean;
   /** R1315: who and what this call is for, so its tokens land in the cost ledger under that feature and person. Omitted = feature "ai". */
   meter?: { feature: string; userId?: string | null };
   /**
@@ -154,13 +163,15 @@ export type LlmOpts = {
  */
 const groqLeads = (opts: LlmOpts) => !opts.images?.length && !opts.fast;
 
+const isLightGemini = (m: ModelId) => m.provider === "gemini" && m.model.includes("flash-lite");
+
 function candidates(opts: LlmOpts): ModelId[] {
   const g = (opts.models?.length ? opts.models : GEMINI_DEFAULT).map((m) => ALIAS[m] ?? m);
   const vision = !!opts.images?.length;
-  // R1540: Qwen 4 stands right behind the main writer (12-21: Nemotron 3 Ultra "DEGRADED", and Lightning, the hedge
-  // that then led, adds "Link in bio"); Qwen 4 wrote the most human captions of every NIM model tried.
+  // R1540: the backup model, when one is set, stands right behind the main writer. R1622: none is set by default
+  // (Qwen 4 on NIM stopped answering).
   // R1560: Groq's writer now goes in between (see groqLeads).
-  const nv = vision ? [env.NVIDIA_VISION_MODEL, env.NVIDIA_VISION_BACKUP_MODEL] : opts.fast ? [env.NVIDIA_FAST_MODEL] : [env.NVIDIA_MODEL, env.NVIDIA_BACKUP_MODEL, env.NVIDIA_FAST_MODEL];
+  const nv = vision ? [env.NVIDIA_VISION_MODEL, env.NVIDIA_VISION_BACKUP_MODEL] : opts.fast ? [env.NVIDIA_FAST_MODEL] : [env.NVIDIA_MODEL, env.NVIDIA_BACKUP_MODEL, opts.skipFast ? "" : env.NVIDIA_FAST_MODEL];
   const list: ModelId[] = env.NVIDIA_API_KEY ? [...new Set(nv.filter(Boolean))].map((model) => ({ provider: "nvidia" as const, model })) : [];
   if (env.GEMINI_API_KEY) list.push(...[...new Set(g)].map((model) => ({ provider: "gemini" as const, model })));
   // R1540: Groq is its own provider (own servers, own key), so an NVIDIA, Google or OpenRouter outage never reaches it.
@@ -171,6 +182,8 @@ function candidates(opts: LlmOpts): ModelId[] {
     else list.push(m);
   }
   if (env.KIMI_API_KEY) list.push({ provider: "kimi", model: KIMI_MODEL });
+  // R1622: stable sort, so the rest keep their places.
+  if (opts.geminiFirst) list.sort((a, b) => Number(isLightGemini(b)) - Number(isLightGemini(a)));
   return opts.providers ? list.filter((m) => opts.providers!.includes(m.provider)) : list;
 }
 
@@ -221,7 +234,15 @@ async function call(m: ModelId, system: string, prompt: string, opts: LlmOpts, s
           },
           opts,
         );
-  const r = await fetch(req.url, { method: "POST", headers: { "content-type": "application/json", ...req.headers }, body: JSON.stringify(req.body), signal });
+  const send = (body: unknown) => fetch(req.url, { method: "POST", headers: { "content-type": "application/json", ...req.headers }, body: JSON.stringify(body), signal });
+  let r = await send(req.body);
+  if (!r.ok && m.provider === "kimi") {
+    // R1622: a low OpenRouter balance refuses 4096 tokens but still pays for a caption: asked once more at that size.
+    const said = (await r.text().catch(() => "")).slice(0, 400);
+    const most = affordable(r.status, said);
+    if (!most) throw new CallError(r.status, said);
+    r = await send({ ...(req.body as object), max_tokens: most });
+  }
   if (!r.ok || !r.body) throw new CallError(r.status, (await r.text().catch(() => "")).slice(0, 400));
   const reader = r.body.getReader();
   const dec = new TextDecoder();
@@ -257,9 +278,29 @@ async function call(m: ModelId, system: string, prompt: string, opts: LlmOpts, s
     text = wholeText(m.provider, raw);
     if (text.trim()) onDelta(text); // so the race sees this model wrote, like a streamed answer
   }
+  if (m.provider === "gemini" && !stop && !opts.onText && opts.json !== false && /^\s*[[{`]/.test(text) && !isJson(text)) {
+    const w = await fetch(req.url.replace(":streamGenerateContent?alt=sse", ":generateContent"), { method: "POST", headers: { "content-type": "application/json", ...req.headers }, body: JSON.stringify(req.body), signal });
+    const body = w.ok ? await w.text() : (await w.body?.cancel().catch(() => {}), "");
+    const whole = wholeText(m.provider, body);
+    if (whole.trim()) {
+      const u = usageOf(m.provider, body);
+      if (u) onUsage(u);
+      onDelta(whole);
+      return { text: whole, stop: finishOf(m.provider, body) };
+    }
+  }
   if (!text.trim()) throw new CallError(204, stop ? `empty, finish ${stop}` : "empty");
   return { text, stop };
 }
+
+const isJson = (t: string) => {
+  try {
+    JSON.parse(cleanJson(t));
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Gemini reports thinking tokens beside the answer's and bills both at the output rate; OpenAI-shaped APIs already count reasoning inside completion_tokens. */
 export const billableOutput = (provider: ModelId["provider"], u: TokenUsage) => (provider === "gemini" ? u.output + u.thoughts : u.output);
@@ -303,7 +344,7 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
   const health = vision ? vstats : stats;
   // R1560: for writing, Groq's model is preferred with NVIDIA's, so it keeps its place right behind the main writer.
   const lead = groqLeads(opts);
-  const order = rank(candidates(opts), health, Date.now(), env.NVIDIA_API_KEY ? (m) => m.provider === "nvidia" || (lead && m.provider === "groq") : undefined);
+  const order = rank(candidates(opts), health, Date.now(), env.NVIDIA_API_KEY ? (m) => m.provider === "nvidia" || (lead && m.provider === "groq") || (!!opts.geminiFirst && isLightGemini(m)) : undefined);
   if (!order.length || opts.signal?.aborted) return null;
   const began = Date.now();
   const outcome: string[] = []; // what each model did, for the one line logged when nothing answered
@@ -390,7 +431,8 @@ export async function llmText(system: string, prompt: string, opts: LlmOpts = {}
       let usage: TokenUsage | null = null;
       // R1315: whatever the provider reported is booked, won or cancelled: a cancelled model still billed the prompt it read.
       const book = () => usage && meterTokens(m, usage, opts.meter);
-      hedge = setTimeout(launch, HEDGE_MS);
+      // R1622: Gemini needs longer for its first words than NVIDIA; chosen to lead, it gets the time to.
+      hedge = setTimeout(launch, opts.geminiFirst && isLightGemini(m) ? HEDGE_MS * 2 : HEDGE_MS);
       call(m, system, prompt, opts, c.signal, (full) => {
         wrote = true;
         if (leader === -1) {

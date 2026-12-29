@@ -19,7 +19,8 @@ export const CLICHES: readonly Cliche[] = [
   c("Ready to ...?", /(^|[.!?\n]\s*)(are you )?ready to\b[^.!?\n]{0,60}\?/im),
   c("zero chaos", /\b(zero|no more) (chaos|stress|hassle)\b/i),
   c("game-changer", /\bgame[\s-]?chang(er|ers|ing)\b/i),
-  c("unlock", /\bunlock(s|ing|ed)?\b/i),
+  // R1622: a real door, phone or lock is not the cliche ("the owner unlocked the door").
+  c("unlock", /\bunlock(s|ing|ed)?\b(?!(?:\s+[\w']+){0,2}\s+(?:doors?|gates?|rooms?|house|car|bikes?|phones?|screens?|locks?|safe|lockers?)\b)/i),
   c("unleash", /\bunleash(es|ing|ed)?\b/i),
   c("elevate", /\belevat(e|es|ing)\b/i),
   c("level up", /\blevel(ing|ling)?[\s-]up\b/i),

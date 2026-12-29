@@ -147,6 +147,43 @@ export function looksTenglish(text: string): boolean {
   return hits >= 2 && hits / Math.max(1, words) >= 0.2;
 }
 
+/** R1622: more everyday words, for judging a caption asked for in Tenglish. Kept apart: detection still needs the surer list above. */
+const TENGLISH_MORE = new Set(
+  (
+    "raatri ratri rathri raathri udayam udayame udayaniki udayanne madhyanam madhyaanam sayantram sayanthram ninna repu modati mundu taruvata " +
+    "tarvata tharuvatha tharvatha malli malle nalugu naalugu naluguru naluguram iddaru iddaram mugguru muggurum vanta vantalu annam illu inti intiki lopaliki lopala bayata bayataki " +
+    "thalam talam thalupu talupu jeevitham jivitham jeevitam jivitam chesi chesadu vachi vachadu vachesadu vachindhi annadu antaru anukoni " +
+    "tinnam thinnam tinnaru roju rojulu ila ala ilane alane dabbu paisalu kotti konnadu konnaru konnam thakkuva takkuva ekkuva matram mathram aithe ayithe " +
+    "ganta gantalu nimishalu nimishallo kaadhu ledha leda enduko edo yedo antha antey ante okkati okate evaro evadu evvaru"
+  ).split(/\s+/),
+);
+/** Endings Telugu puts on a word (vachadu, gantalaki, chesthunnaru) that English words of five letters or more don't have. */
+const TELUGU_ENDING = /(aru|indi|indhi|undi|undhi|adu|adhu|anu|amu|andi|inchi|anga|laki|laku|allo|alu|ulu|niki|liki|diki|tiki|ledu|unna|unte|esi|adam|ayi|ayya|kunna|kunte|sthe|sthu|tundi|daniki)$/;
+const NOT_TELUGU = new Set("hindi madam adam gamma manga hallo honolulu candi brandi subaru tikitaka".split(" "));
+/** The little words after a noun ("room lo", "morning ki", "key tho"): they back other Telugu words up, never decide alone. */
+const POSTPOSITIONS = new Set("lo ki ku tho ga ra ani ee oka".split(" "));
+
+/**
+ * R1622: a caption asked for in Tenglish that is really English ("the parcel came home late"). Real Tenglish
+ * was turned down here ("udayam bus lo intiki vachesadu") because the short word list knew one word of it, so
+ * endings and postpositions count too.
+ */
+export function readsAsEnglish(text: string): boolean {
+  const { words, sure, small } = teluguCount(text);
+  if (!words) return true;
+  return !(sure >= 1 && sure + small >= 2 && (sure + small) / words >= (looksEnglish(text) ? 0.25 : 0.12));
+}
+
+/** R1622: an "English" version that is really Tenglish: several Telugu words and hardly any English sentence words. */
+export const tenglishForEnglish = (text: string) => !looksEnglish(text) && teluguCount(text).sure >= 3 && !readsAsEnglish(text);
+
+function teluguCount(text: string): { words: number; sure: number; small: number } {
+  const words = (text ?? "").toLowerCase().replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ").split(/[^a-z]+/).filter((w) => w.length > 1);
+  const sure = words.filter((w) => TENGLISH_WORDS.has(w) || TENGLISH_MORE.has(w) || (w.length >= 5 && !NOT_TELUGU.has(w) && TELUGU_ENDING.test(w))).length;
+  const small = words.filter((w) => POSTPOSITIONS.has(w)).length;
+  return { words: words.length, sure, small };
+}
+
 const ENGLISH_WORDS = new Set("the a an and or but of to in on at for with by from is are was were be been will would can could should this that these those it its we you they he she i my our your their his her what when where why how who all not no so if then than there here have has had do does did make made take get go come about just".split(" "));
 
 /** R1607: Latin text that reads as plain English (a translation when the engine named Tamil or Telugu). */
@@ -409,12 +446,41 @@ export function versionProblem(lang: string, text: string, script: "native" | "l
     // R1607: Tenglish is plain English letters (no diacritics), and really Telugu, not an English caption.
     if (bare(lang) === "te" && (script === "latin" || latinKey)) {
       if (/[\u00c0-\u024f\u1e00-\u1eff]/u.test(t.normalize("NFC"))) return `${lang} caption has accented letters`;
-      if (tenglishHits(t).hits < 2) return `${lang} caption reads as English, not Telugu`;
+      if (readsAsEnglish(t)) return `${lang} caption reads as English, not Telugu`;
     }
+    if (base(lang) === "en" && tenglishForEnglish(t)) return "en caption is Tenglish, not English";
     return null;
   }
-  return have >= 0.45 ? null : `${lang} caption not in ${want} script`;
+  if (have < 0.45) return `${lang} caption not in ${want} script`;
+  // R1622: a model slipped another script's letters into the middle of a word (Malayalam ones in a Telugu word).
+  if (t.split(/\s+/).some((w) => mixedIndic(w))) return `${lang} caption has a word in two scripts`;
+  return null;
 }
+
+const INDIC = new Set<Script>(["Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala"]);
+/** A language normally written in one of the Indian scripts. */
+export const isIndic = (lang: string) => INDIC.has(nativeScript(bare(lang)) as Script);
+/** One word written in letters of two Indian scripts: never how anyone types. */
+function mixedIndic(word: string): boolean {
+  const seen = new Set<Script>();
+  for (const ch of word) {
+    const s = scriptOfChar(ch);
+    if (s && INDIC.has(s)) seen.add(s);
+  }
+  // Another script straight after the letters of a word (a Telugu name ending in "unus") is a slip too; "bus" with a
+  // Telugu ending is not, so only that order counts.
+  return seen.size > 1 || (seen.size === 1 && /[\u0900-\u0dff][A-Za-z]{2,}/.test(word));
+}
+
+/** R1622: Telugu words left in English letters inside a Telugu-script caption. English words mixed in are fine. */
+export function strayTenglish(lang: string, text: string): boolean {
+  if (base(lang) !== "te") return false;
+  // Names and places share the endings (Tamilnadu, Balayya), so only a verb's own start counts; a listed word with a
+  // capital letter is likely a name.
+  const words = (text ?? "").replace(/(^|\s)[#@][\p{L}\p{N}\p{M}_]+/gu, " ").split(/[^A-Za-z]+/);
+  return words.some((w) => w.length > 3 && (TENGLISH_WORDS.has(w) || TENGLISH_MORE.has(w) || (w.length >= 7 && TELUGU_VERB.test(w) && TELUGU_ENDING.test(w.toLowerCase()))));
+}
+const TELUGU_VERB = /^(ches|chus|cheppa|vach|velli|vella|tinn|poyi|poya|petti|petta|konn|unna|unda|raas|anuk)/i;
 
 /* ---------------- hashtags ---------------- */
 
@@ -707,7 +773,14 @@ export interface Source {
  */
 export function sourceFor(p: Platform, choice: PublishChoice | undefined, versions: readonly Version[], main: { text: string; lang: string }, merged?: Merged | null): Source {
   const c = choice ?? "original";
-  const all = versions.map((v) => (v.lang === main.lang ? { ...v, text: main.text } : v)).filter((v) => v.text.trim());
+  // R1622: the Story box keeps its tags on a "Hashtags:" line; stacked into a combined caption that label was published
+  // in the middle of the post. The words go in, its tags join the others at the end.
+  const all = versions
+    .map((v) => {
+      const s = splitStory(v.lang === main.lang ? main.text : v.text);
+      return { ...v, text: s.text, tags: [v.tags ?? "", s.tags].filter(Boolean).join(" ") };
+    })
+    .filter((v) => v.text.trim());
   if (c === "combined" && all.length > 1) {
     // R1607: the AI's mixed caption when it was written from these versions and fits; else the versions stacked, with why.
     const m = freshMerged(merged, all);

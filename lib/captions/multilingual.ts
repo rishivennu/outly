@@ -8,7 +8,7 @@ import { asTags, asText, gemini, type GeminiOpts } from "../ai/creative";
 import { guardVerdict } from "../ai/caption-guard-core";
 import type { Verdict } from "../ai/llm-core";
 import { CLICHE_RULE } from "../ai/cliche-core";
-import { NATURAL_VOICE, SPOKEN_REGISTER, TAGS_RULE, TRANSCRIPT_RULE, transliterated } from "../ai/natural-voice";
+import { copiesSpeech, NATURAL_VOICE, SPOKEN_REGISTER, TAGS_RULE, TRANSCRIPT_RULE, transliterated } from "../ai/natural-voice";
 import { captionRules } from "../ai/engine-store";
 import { factsBlock, factsOf } from "../ai/grounding-core";
 import { redoPrompt, type Redo } from "../ai/redo-core";
@@ -24,6 +24,7 @@ import {
   DEFAULT_PLAN,
   detectLanguage,
   heardFor,
+  isIndic,
   isPlanMode,
   letterShares,
   mainLanguage,
@@ -32,8 +33,9 @@ import {
   mergeTags,
   nativeScript,
   parseDetection,
+  readsAsEnglish,
   splitStory,
-  tenglishHits,
+  strayTenglish,
   versionProblem,
   VERSION_MIN,
   type CaptionPlan,
@@ -95,9 +97,12 @@ No em dashes. No hashtags inside a caption: each version has its own hashtags fi
 ${NATURAL_VOICE}
 ${CLICHE_RULE}`;
 
-/** R1607: how Tenglish is written, for every prompt that asks for it. */
+/**
+ * R1607: how Tenglish is written, for every prompt that asks for it. R1622: spellings only, no example sentence: a
+ * model copied the old one word for word into a caption that was then scheduled.
+ */
 export const TENGLISH_RULE =
-  "Tenglish is Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (for example: 'ninna raatri chala late ayyindi ra'). Telugu words are spelled the way people type them, English words stay English, no Telugu script, no accents or diacritics, never a word-for-word translation of an English caption. Next to a Telugu-script version it is its own caption, with its own opening line and wording: never the Telugu one written out in English letters.";
+  "Tenglish is Telugu typed in English letters, the way Telugu creators type on Instagram and YouTube (spellings like raatri, chala, vachindi, ayyindi). Telugu words are spelled the way people type them, English words stay English, no Telugu script, no accents or diacritics, never a word-for-word translation of an English caption. Next to a Telugu-script version it is its own caption, with its own opening line and wording: never the Telugu one written out in English letters.";
 
 const scriptLine = (lang: string, script: "native" | "latin") => {
   const name = languageName(lang);
@@ -107,8 +112,21 @@ const scriptLine = (lang: string, script: "native" | "latin") => {
   return `"${lang}": ${name}${nativeScript(lang) ? `, in ${nativeScript(lang)} script` : ""}`;
 };
 
+/** R1622: any caption here in an Indian language (Tenglish too), with the switch on: Gemini's light models write first. */
+const indicFirst = (langs: readonly string[]) => env.INDIC_CAPTIONS_FIRST === "gemini" && langs.some((l) => isIndic(bare(l)));
+
 /** Creator and transcript text sits inside """ fences: an inner """ would close the fence early (redo-core does the same). */
 const fence = (t: string | null | undefined) => (t ?? "").trim().replace(/"""/g, "'");
+
+/**
+ * R1622: the language the video is really in. The first version asked for is usually it, but a creator can ask for
+ * English first for a Telugu video; the prompt then said "The video is in English" over Telugu words.
+ */
+export function spokenIn(main: string, heard: string): string {
+  if (!heard.trim()) return main;
+  const d = detectLanguage([{ text: heard, language: bare(main) }]);
+  return d.status === "ok" && d.script === "native" && nativeScript(d.language) !== "Latin" && d.language !== bare(main) ? d.language : main;
+}
 
 export function versionsPrompt(input: VersionsInput, write: string[]): string {
   const main = input.languages[0] ?? "en";
@@ -124,7 +142,7 @@ export function versionsPrompt(input: VersionsInput, write: string[]): string {
     ? `\nAlso write "merged": ONE caption that mixes ${all.map((l) => languageName(l)).join(" and ")} naturally, the way a bilingual creator posts it (not one version after the other, not a translation pair), in the same voice, under ${mergeRoom(input.merge.room)} characters, no hashtags inside it, and its own "hashtags" field (3 to 6 tags, each once).`
     : "";
   const parts = [
-    `The video is in ${languageName(main)}. Write these caption versions:\n${write.map((l) => "- " + scriptLine(l, base(l) === base(main) ? (input.script ?? "native") : "native")).join("\n")}${tenglish ? `\n${TENGLISH_RULE}` : ""}`,
+    `The video is in ${languageName(spokenIn(main, heard))}. Write these caption versions:\n${write.map((l) => "- " + scriptLine(l, base(l) === base(main) ? (input.script ?? "native") : "native")).join("\n")}${tenglish ? `\n${TENGLISH_RULE}` : ""}`,
     heard ? `What is said in it, in order:\n"""\n${heard}\n"""` : "",
     seen ? `What the video shows: ${seen}` : "",
     story ? `The creator's caption for it:\n"""\n${story}\n"""` : "",
@@ -182,7 +200,7 @@ export function mergedProblem(text: string, versions: readonly Version[], room?:
   for (const v of versions) {
     const s = isLatinKey(base(v.lang)) ? "Latin" : nativeScript(v.lang);
     if (s && (shares[s] ?? 0) < 0.1) return `merged caption has no ${languageName(v.lang)}`;
-    if (bare(v.lang) === "te" && isLatinKey(base(v.lang)) && tenglishHits(t).hits < 1) return "merged caption has no Tenglish";
+    if (bare(v.lang) === "te" && isLatinKey(base(v.lang)) && [t, ...t.split(/[.!?\n]+/)].every((x) => readsAsEnglish((x.match(/[A-Za-z][A-Za-z\s,.!?']*/g) ?? []).join(" ")))) return "merged caption has no Tenglish";
   }
   const flat = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   if (versions.some((v) => flat(v.text) === flat(t))) return "merged caption is one version";
@@ -212,24 +230,46 @@ export function readVersions(a: Record<string, unknown>): Version[] {
   return out;
 }
 
+/**
+ * R1622: the usable versions seen so far, whichever model wrote them, by language. One bad version (English for the
+ * Tenglish one) used to throw the good ones next to it away, and three models in a row then answered with nothing.
+ * `clean`: it also passed the cliche and grounding guard.
+ */
+export type VersionBank = Map<string, { v: Version; clean: boolean }>;
+
 /** Why an answer can't be used: a version missing, too short or in the wrong script; then the cliche/grounding guard. */
-export function versionsVerdict(write: { lang: string; script: "native" | "latin" }[], sources: readonly (string | null | undefined)[], voice?: string, previous?: string, kept: readonly Version[] = []) {
+export function versionsVerdict(write: { lang: string; script: "native" | "latin" }[], sources: readonly (string | null | undefined)[], voice?: string, previous?: string, kept: readonly Version[] = [], bank: VersionBank = new Map()) {
   return (a: Record<string, unknown>): Verdict => {
-    const got = matchVersions(readVersions(a), write.map((w) => w.lang));
+    const own = sources.filter((s): s is string => !!s && !!s.trim());
+    const answer = matchVersions(readVersions(a), write.map((w) => w.lang));
+    const got = new Map<string, Version>();
+    let missing: Verdict = null;
     for (const w of write) {
-      const v = got.get(base(w.lang));
-      if (!v) return `no ${w.lang} caption`;
-      const bad = versionProblem(w.lang, v.text, w.script);
-      if (bad) return bad;
-      if (previous && sameCaption(v.text, previous)) return { why: "same caption again", soft: true, keep: true };
+      const k = base(w.lang);
+      const v = answer.get(k);
+      const problem: Verdict = !v ? `no ${w.lang} caption` : (versionProblem(w.lang, v.text, w.script) ?? (copiesSpeech(v.text, sources[0]) ? { why: `the ${w.lang} caption is the transcript copied out`, soft: true } : null));
+      const was = bank.get(k);
+      if (v && !problem) {
+        if (previous && sameCaption(v.text, previous)) {
+          if (!was) bank.set(k, { v, clean: false }); // still the last resort, as before
+          return { why: "same caption again", soft: true, keep: true };
+        }
+        const clean = !strayTenglish(k, v.text) && !guardVerdict([v.text], { sources: own, voice, ground: own.length > 0 });
+        // This answer's own version, unless it has a fault an earlier one does not.
+        if (clean || !was?.clean) bank.set(k, { v, clean });
+      }
+      const use = bank.get(k);
+      if (use) got.set(k, use.v);
+      else missing ??= problem;
     }
+    if (missing) return missing;
     // R1607d: a Tenglish version that is the Telugu one in English letters is the same caption twice, not two.
     const all = [...kept.map((v) => ({ lang: base(v.lang), text: v.text, mine: false })), ...[...got.entries()].map(([lang, v]) => ({ lang, text: v.text, mine: true }))];
     for (const l of all.filter((v) => isLatinKey(v.lang))) {
       const n = all.find((v) => !isLatinKey(v.lang) && bare(v.lang) === bare(l.lang) && (v.mine || l.mine));
       if (n && transliterated(n.text, l.text)) return { why: `the ${l.lang} caption is the ${n.lang} one in English letters`, soft: true, keep: true };
     }
-    const own = sources.filter((s): s is string => !!s && !!s.trim());
+    for (const [k, v] of got) if (strayTenglish(k, v.text)) return { why: `the ${k} caption has Telugu words in English letters`, soft: true, keep: true };
     return guardVerdict([...got.values()].map((v) => v.text), { sources: own, voice, ground: own.length > 0 });
   };
 }
@@ -237,7 +277,8 @@ export function versionsVerdict(write: { lang: string; script: "native" | "latin
 /**
  * ONE model call writes every missing version natively. A version in the wrong script, missing or too short is turned
  * down inside the model race (the next model is asked, nothing is cached); one more ask, uncached, when time is left.
- * Null when nothing usable came back.
+ * R1622: the good versions of a turned-down answer are kept, so the next model only has to get the missing one right,
+ * and the second ask names only what is still missing. Null when a version never came right: never half a pair.
  */
 export async function generateVersions(input: VersionsInput, opts: GeminiOpts = {}): Promise<VersionsResult | null> {
   const langs = [...new Set(input.languages.map(base).filter(Boolean))];
@@ -250,13 +291,19 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
   if (!write.length) return null;
   const want = write.map((lang) => ({ lang, script: lang === main ? (input.script ?? "native") : ("native" as const) }));
   const sources = [input.sources.transcript, input.sources.story, ...kept.map((v) => v.text)];
-  const valid = versionsVerdict(want, sources, input.voice, input.redo?.previous, kept);
+  const bank: VersionBank = new Map();
   const began = Date.now();
   const left = (most: number) => Math.min(most, opts.timeoutMs ?? most, BUDGET_MS - (Date.now() - began));
   let model: string | null = null;
-  const ask = (again: boolean) =>
-    gemini<Record<string, unknown>>(SYSTEM + (input.voice ?? ""), versionsPrompt({ ...input, keep: kept }, write) + (again ? "\nEvery version listed must be there, in its own script." : ""), {
+  // Everything asked for is still checked together; `todo` is only what the prompt asks the model to write.
+  const valid = versionsVerdict(want, sources, input.voice, input.redo?.previous, kept, bank);
+  const ask = (again: boolean) => {
+    const todo = again ? write.filter((l) => !bank.get(l)?.clean) : write;
+    const ready = todo.length && todo.length < write.length ? write.filter((l) => bank.get(l)?.clean).map((l) => bank.get(l)!.v) : [];
+    return gemini<Record<string, unknown>>(SYSTEM + (input.voice ?? ""), versionsPrompt({ ...input, keep: [...kept, ...ready] }, ready.length ? todo : write) + (again ? "\nEvery version listed must be there, in its own script." : ""), {
       temperature: input.redo ? 0.9 : 0.7,
+      geminiFirst: indicFirst(langs),
+      skipFast: langs.some((l) => isIndic(bare(l))),
       ...opts,
       timeoutMs: left(25_000),
       valid,
@@ -267,19 +314,22 @@ export async function generateVersions(input: VersionsInput, opts: GeminiOpts = 
       // A retry is never answered from the cache.
       ...(again || input.redo ? { cacheKey: undefined } : {}),
     });
+  };
   let a = await ask(false);
-  if (!a && !opts.signal?.aborted && left(25_000) >= 8_000) a = await ask(true);
-  if (!a) return null;
-  const got = matchVersions(readVersions(a), write);
-  if (write.some((l) => !got.has(l))) return null;
+  const short = () => write.some((l) => !bank.has(l));
+  if (!a && short() && !opts.signal?.aborted && left(25_000) >= 8_000) a = await ask(true);
+  // The answer the race settled on goes first: its own good versions over a later, turned-down model's.
+  if (a) valid(a);
+  // Versions that came right in different answers count too, also when the last model asked failed or ran out of time.
+  if (short() || (!a && opts.signal?.aborted)) return null;
   const rules = await captionRules();
   const versions = write.map((l) => {
-    const v = got.get(l)!;
+    const v = bank.get(l)!.v;
     return { lang: l, text: v.text, tags: cleanTags(v.tags ?? "", rules).slice(0, 8).join(" ") };
   });
   const ordered = langs.map((l) => versions.find((v) => v.lang === l) ?? kept.find((v) => base(v.lang) === l)).filter((v): v is Version => !!v);
   // R1607: the mixed caption rode in the same answer; a bad one is dropped and the versions still stand.
-  const merged = input.merge && ordered.length > 1 ? mergedOf(a, ordered, input.merge.room, rules) : undefined;
+  const merged = a && input.merge && ordered.length > 1 ? mergedOf(a, ordered, input.merge.room, rules) : undefined;
   return { versions, tags: mergeTags(ordered.map((v) => v.tags ?? ""), rules), model, ...(merged ? { merged } : {}) };
 }
 
@@ -327,6 +377,8 @@ export async function mergeVersions(input: { versions: Version[]; sources?: Vers
   const ask = (again: boolean) =>
     gemini<Record<string, unknown>>(MERGE_SYSTEM + (input.voice ?? ""), mergePrompt(vs, sources, input.room) + (again ? "\nBoth languages must be in the one caption, mixed, not stacked." : ""), {
       temperature: 0.7,
+      geminiFirst: indicFirst(vs.map((v) => v.lang)),
+      skipFast: vs.some((v) => isIndic(bare(v.lang))),
       ...opts,
       timeoutMs: left(),
       valid,

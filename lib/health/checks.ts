@@ -69,6 +69,21 @@ async function probe(ctx: CheckCtx, url: string, init: RequestInit = {}) {
   }
 }
 
+/**
+ * R1622: only spare AI models are down: the main writer and one more text model answer. That is not a fault (OpenRouter
+ * out of credit kept ai-text open, and rising, for days). The main writer being down always is: that is how 12-26 was
+ * missed. Pictures have their own models (keys ending in "(vision)"), and at least one of those must answer too.
+ */
+export function aiSparesOnly(stats: ReturnType<typeof modelStats>, now: number): boolean {
+  const models = Object.entries(stats);
+  const isOut = (s: (typeof models)[number][1]) => s.benchedUntil > now || s.fails >= 3;
+  const answers = ([, s]: (typeof models)[number]) => s.samples > 0 && !isOut(s);
+  const isPic = ([k]: (typeof models)[number]) => k.endsWith("(vision)");
+  const lead = env.NVIDIA_API_KEY ? stats[`nvidia:${env.NVIDIA_MODEL}`] : undefined;
+  const pics = models.filter(isPic);
+  return models.some(([, s]) => isOut(s)) && !(lead && isOut(lead)) && (!pics.length || pics.some(answers)) && models.filter((m) => !isPic(m) && answers(m)).length >= 2;
+}
+
 const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   async db() {
     const { ms } = await timed(() => db.$queryRaw`SELECT 1`);
@@ -299,6 +314,7 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     for (const [k, s] of models) metrics[`ewma:${k}`] = Math.round(s.ewmaMs);
     if (!keys.length) return { level: "critical", detail: "No AI provider key is set (NVIDIA_API_KEY, GEMINI_API_KEY, KIMI_API_KEY): captions, hooks, Pip and the blog cannot answer", metrics, cause: "Environment variables missing on this deployment (estimated)" };
     if (models.length && benched.length === models.length) return { level: "critical", detail: `All ${models.length} models benched: ${benched.map(([k]) => k).join(", ")}`, metrics, cause: "Provider outage, exhausted credits (OpenRouter balance) or revoked keys (estimated)" };
+    if (avg <= 20_000 && aiSparesOnly(stats, now)) return { level: "ok", detail: `Main writer and at least one more answering; spare(s) out: ${[...new Set([...benched, ...failing].map(([k]) => k))].join(", ")}`, metrics };
     if (benched.length || failing.length || avg > 20_000) return { level: "warning", detail: `${benched.length} benched, ${failing.length} failing, avg ${avg} ms across ${models.length} models`, metrics, cause: "Provider timeouts, rate limits or a low credit balance (estimated)" };
     return { level: "ok", detail: `${keys.join(", ")} configured; ${models.length ? `${models.length} models healthy, avg ${avg} ms` : "no model called since this instance started"}`, metrics };
   },

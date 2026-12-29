@@ -14,7 +14,7 @@ Up to 2 emoji where a person would put them. Normal sentence case, never all low
 
 /** Indian languages, for the prompts that write them. */
 export const SPOKEN_REGISTER =
-  "Indian languages are written in the everyday spoken register people type on Instagram and YouTube, never textbook, news or translated language: keep the English words people really say (party, plan, budget, bill, shock) in English letters inside native-script captions, and pick the everyday word over the formal one.";
+  "Indian languages are written in the everyday spoken register people type on Instagram and YouTube, never textbook, news or translated language: keep the English words people really say (party, plan, budget, bill, shock) in English letters inside native-script captions, and pick the everyday word over the formal one. In Telugu, join lines the way people talk, never with the book word \u0c2e\u0c30\u0c3f\u0c2f\u0c41.";
 
 /** Hashtags for a video in any language. */
 export const TAGS_RULE =
@@ -88,6 +88,21 @@ export function brokenSpeech(text: string): boolean {
   // A native word said for stress ("చాలా చాలా చాలా", "ఆ ఆ ఆ") is natural; only a broken syllable (no vowel sign, or a bare consonant) counts.
   const broken = (w: string | undefined) => !!w && nonLatin(w) && (VIRAMA.includes(w.slice(-1)) || bareConsonant(w));
   return runs.some((r, i) => (stutter(r) && broken(r.w) && r.n >= 3) || (stutter(r) && stutter(runs[i + 1]) && (!nonLatin(r.w) || broken(r.w) || broken(runs[i + 1]?.w))));
+}
+
+/**
+ * R1622: a long native-script caption that is the recogniser's text pasted in, garbled spelling and all:
+ * most of its runs of four words are in what was heard. Short captions and English-letter ones are never counted: a
+ * line the creator said is a fair caption.
+ */
+export function copiesSpeech(caption: string, heard: string | null | undefined): boolean {
+  const list = (s: string) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const words = list(caption);
+  if (!heard || words.length < 20 || words.filter(nonLatin).length < words.length / 2) return false;
+  const runs = (w: string[]) => w.slice(3).map((_, i) => w.slice(i, i + 4).join(" "));
+  const said = new Set(runs(list(heard)));
+  const mine = runs(words);
+  return mine.filter((r) => said.has(r)).length / mine.length >= 0.6;
 }
 
 /** Every Brahmic block (0x0900-0x0DFF) lays its consonants out alike, from offset 0x15; each to the letter it sounds like. */

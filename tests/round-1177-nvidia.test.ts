@@ -10,6 +10,9 @@ import { blogJson, blogModelLabel, blogReady, blogWebJson } from "@/lib/blog/llm
 
 type Env = { GEMINI_API_KEY: string; KIMI_API_KEY: string; NVIDIA_API_KEY: string; NVIDIA_MODEL: string };
 const e = env as unknown as Env;
+// R1622: no second NIM model by default; these tests are about the line-up with one.
+(env as unknown as Record<string, string>).NVIDIA_BACKUP_MODEL = "qwen/qwen4-35b-a3b";
+(env as unknown as Record<string, string>).NVIDIA_VISION_BACKUP_MODEL = "qwen/qwen4-35b-a3b";
 const saved = { ...e };
 const realFetch = globalThis.fetch;
 type Seen = { url: string; body: any };
@@ -186,7 +189,7 @@ describe("R1177 blog on NVIDIA", () => {
     await expect(blogJson("s", "p")).rejects.toThrow("No AI key is set for the blog (NVIDIA_API_KEY or KIMI_API_KEY).");
   });
   test("model label: default NIM id, a swapped id, and Kimi only", () => {
-    expect(blogModelLabel()).toBe("Nemotron 3 Ultra (NVIDIA)");
+    expect(blogModelLabel()).toBe("Nemotron 3.5 Super VL (NVIDIA)");
     e.NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
     expect(blogModelLabel()).toBe("Nemotron 3.5 Lightning (NVIDIA)");
     e.NVIDIA_API_KEY = "";

@@ -118,18 +118,22 @@ const schema = z.object({
   TIKTOK_CLIENT_SECRET: z.string().optional().default(""),
   X_CLIENT_ID: z.string().optional().default(""),
   X_CLIENT_SECRET: z.string().optional().default(""),
+  /** R1622: who writes captions in Indian languages first: "" = the normal order (NVIDIA), "gemini" = Gemini's light models, NVIDIA behind them. */
+  INDIC_CAPTIONS_FIRST: z.enum(["", "gemini"]).optional().default(""),
   GEMINI_API_KEY: z.string().optional().default(""),
   /** Moonshot (Kimi) key: a second AI provider, raced against Gemini when Gemini is slow or failing. Empty = Gemini only. */
   KIMI_API_KEY: z.string().optional().default(""),
   /** NVIDIA NIM key (R1177): the default text and vision provider for captions, hooks, highlights and the blog. Gemini and Kimi run behind it. */
   NVIDIA_API_KEY: z.string().optional().default(""),
   /** NIM model ids; change here or in the deployment, never in the callers. */
-  NVIDIA_MODEL: z.string().optional().default("nvidia/nemotron-3-ultra-550b-a55b"),
+  /** R1622: Nemotron 3 Ultra answers 404 "Not found for account" (12-26 on), so the 120B Super writes too. */
+  NVIDIA_MODEL: z.string().optional().default("nvidia/nemotron-3.5-super-vl-120b-a12b"),
   NVIDIA_FAST_MODEL: z.string().optional().default("nvidia/nemotron-3.5-lightning-30b-a3b"),
   NVIDIA_VISION_MODEL: z.string().optional().default("nvidia/nemotron-3.5-super-vl-120b-a12b"),
-  /** R1540: a second NIM model for pictures and one more for text (Qwen 4 35B: 1.4 s, reads images), so one NIM model down is not NIM down. Empty = none. */
-  NVIDIA_VISION_BACKUP_MODEL: z.string().optional().default("qwen/qwen4-35b-a3b"),
-  NVIDIA_BACKUP_MODEL: z.string().optional().default("qwen/qwen4-35b-a3b"),
+  /** R1540: a second NIM model for pictures and one more for text. Empty = none. R1622: none by default, since Qwen 4 35B
+   * stopped answering (12-29: silent for 60 s on text and pictures) and every call it stood in waited 2.5 s for nothing. */
+  NVIDIA_VISION_BACKUP_MODEL: z.string().optional().default(""),
+  NVIDIA_BACKUP_MODEL: z.string().optional().default(""),
   /** Groq key (R1177): Whisper large-v3 transcription for video captions, 15-20x faster than Gemini on the same chunk. Gemini stays as the fallback. */
   GROQ_API_KEY: z.string().optional().default(""),
   GROQ_WHISPER_MODEL: z.string().optional().default("whisper-large-v3-turbo"),

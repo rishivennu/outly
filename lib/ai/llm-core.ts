@@ -96,6 +96,16 @@ export function rank(models: ModelId[], stats: Map<string, ModelStat>, now: numb
   return [...models].sort((a, b) => first(a) - first(b) || (first(a) === 0 ? 0 : benched(a) - benched(b) || s(a).ewmaMs - s(b).ewmaMs));
 }
 
+/**
+ * R1622: OpenRouter's 402 says what the balance still pays for ("You requested up to 4096 tokens, but can only afford
+ * 1885"). A caption needs far less than 4096, so the call is worth one more try at that size; under `min` it is not.
+ */
+export function affordable(status: number, body: string, min = 700): number | null {
+  if (status !== 402) return null;
+  const n = Number(/can only afford (\d+)/i.exec(body)?.[1] ?? 0);
+  return n >= min ? Math.floor(n * 0.95) : null;
+}
+
 /** Splits an SSE body into its `data:` payloads (both providers stream SSE). Returns the payloads and the unfinished tail. */
 export function sseEvents(buf: string): { events: string[]; rest: string } {
   const parts = buf.split(/\r?\n\r?\n/);
