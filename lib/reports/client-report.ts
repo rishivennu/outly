@@ -18,8 +18,10 @@ export type ClientReport = {
   compareNote?: string | null;
   byPlatform: { platform: string; views: number; engagement: number }[];
   byAccount: { platform: string; username: string; views: number; engagement: number; posts: number }[];
-  daily: { date: string; views: number }[];
-  posts: { title: string; platform: string; account: string; publishedAt: string | null; views: number; likes: number; comments: number; shares: number; url: string | null }[];
+  /** R1619: null on a day no account synced (a gap, not 0). */
+  daily: { date: string; views: number | null }[];
+  /** R1619: null = the platform does not report that metric (CSV leaves the cell empty, the PDF prints "-"). */
+  posts: { title: string; platform: string; account: string; publishedAt: string | null; views: number | null; likes: number | null; comments: number | null; shares: number | null; url: string | null }[];
 };
 
 const NAMES: Record<string, string> = { youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", x: "X", threads: "Threads", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
@@ -130,15 +132,15 @@ export function reportPdf(r: ClientReport): Buffer {
   table(["Platform", "Views", "Engaged"], [190, 100, 100], r.byPlatform.filter((p) => p.views > 0).map((p) => [platformName(p.platform), fmtN(p.views), `${pct(p.engagement)}%`]));
 
   // Daily views as simple bars: no fonts or images needed, prints cleanly
-  if (r.daily.some((x) => x.views > 0)) {
+  if (r.daily.some((x) => (x.views ?? 0) > 0)) {
     d.h1("Views by day");
     const ch = 110, cwid = W - 2 * M;
     d.ensure(ch + 24);
     d.y -= ch;
-    const max = Math.max(...r.daily.map((x) => x.views), 1);
+    const max = Math.max(...r.daily.map((x) => x.views ?? 0), 1);
     const bw = cwid / r.daily.length;
     r.daily.forEach((x, i) => {
-      const h = (x.views / max) * (ch - 6);
+      const h = ((x.views ?? 0) / max) * (ch - 6);
       if (h > 0) d.rect(M + i * bw + bw * 0.15, d.y, Math.max(1, bw * 0.7), h, [0.42, 0.62, 0.12]);
     });
     d.y -= 14;
@@ -150,7 +152,9 @@ export function reportPdf(r: ClientReport): Buffer {
 
   if (r.posts.length) {
     d.h1("Posts", `The ${Math.min(r.posts.length, 40)} with the most views in this period.`);
-    table(["Post", "Account", "Published", "Views", "Engaged"], [190, 120, 75, 60, 50], r.posts.slice(0, 40).map((p) => [p.title, `${p.account} (${platformName(p.platform)})`, day(p.publishedAt), fmtN(p.views), p.views ? `${pct(((p.likes + p.comments + p.shares) / p.views) * 100)}%` : "-"]));
+    const shown = r.posts.slice(0, 40);
+    table(["Post", "Account", "Published", "Views", "Engaged"], [190, 120, 75, 60, 50], shown.map((p) => [p.title, `${p.account} (${platformName(p.platform)})`, day(p.publishedAt), p.views === null ? "-" : fmtN(p.views), p.views ? `${pct((((p.likes ?? 0) + (p.comments ?? 0) + (p.shares ?? 0)) / p.views) * 100)}%` : "-"]));
+    if (shown.some((p) => p.views === null)) d.para("- Not reported by the platform", { size: 8.5, rgb: SOFT });
   }
   return d.build(`${r.workspace} - Outlly report`, `${r.workspace} performance report`);
 }

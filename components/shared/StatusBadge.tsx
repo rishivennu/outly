@@ -15,7 +15,7 @@ const MAP: Record<string, { label: string; dot: string; text: string }> = {
   published: { label: "Published", dot: "bg-success", text: "text-success-ink" },
   partial: { label: "Partly published", dot: "bg-warning", text: "text-warning-ink" },
   failed: { label: "Failed", dot: "bg-destructive", text: "text-destructive" },
-  attention: { label: "Requires attention", dot: "bg-warning", text: "text-warning-ink" },
+  attention: { label: "Needs attention", dot: "bg-warning", text: "text-warning-ink" },
   needs_reconnect: { label: "Needs reconnection", dot: "bg-warning", text: "text-warning-ink" },
   disconnected: { label: "Disconnected", dot: "bg-muted-foreground", text: "text-muted-foreground" },
   connected: { label: "Connected", dot: "bg-success", text: "text-success-ink" },

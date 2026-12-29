@@ -9,6 +9,8 @@ import { transcriptionAvailable } from "../captions/availability";
 import { renderModeOf } from "../clipper/render-core";
 import { creditsOut } from "../social/credits";
 import { redact, type CheckResult } from "./core";
+import { journalStats } from "../queue/journal";
+import { getHeapStatistics } from "node:v8";
 import { PLATFORM_NAME, PLATFORM_PROBE, PLATFORMS, type CheckKind, type PlatformId } from "./registry";
 
 /*
@@ -33,6 +35,21 @@ const HOUR = 3_600_000;
 const ago = (ctx: CheckCtx, ms: number) => new Date(ctx.now.getTime() - ms);
 const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 const prod = () => env.NODE_ENV === "production";
+const MB = 1_048_576;
+
+/** R1619 W12: this instance's memory. Past 85% of the heap limit a big request can take the process down. */
+export function runtimeMemory() {
+  const m = process.memoryUsage();
+  const limit = getHeapStatistics().heap_size_limit;
+  return { rssMB: Math.round(m.rss / MB), heapUsedMB: Math.round(m.heapUsed / MB), heapLimitMB: Math.round(limit / MB), heapPct: pct(m.heapUsed, limit) };
+}
+
+/** Nearest-rank percentile of a list of numbers (0 for an empty list). */
+export function percentile(xs: readonly number[], p: number) {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))]!;
+}
 
 async function timed<T>(fn: () => Promise<T>): Promise<{ v: T; ms: number }> {
   const t = Date.now();
@@ -62,11 +79,13 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   async app(ctx) {
     const auth: Record<string, string> = env.CRON_SECRET ? { authorization: `Bearer ${env.CRON_SECRET}` } : {};
     const [api, home] = await Promise.all([probe(ctx, `${ctx.origin}/api/health`, { headers: auth }), probe(ctx, `${ctx.origin}/`, { method: "HEAD" })]);
-    const metrics = { apiMs: api.ms, homeMs: home.ms, apiStatus: api.status ?? 0, homeStatus: home.status ?? 0 };
+    const mem = runtimeMemory();
+    const metrics = { apiMs: api.ms, homeMs: home.ms, apiStatus: api.status ?? 0, homeStatus: home.status ?? 0, ...mem };
     if (api.status === null && home.status === null) return { level: "critical", detail: `No answer from ${ctx.origin} (${api.error || "network error"})`, metrics, cause: "Deployment down, DNS / TLS problem, or the watchdog's own network cannot reach the public origin (estimated)" };
     if (api.status === 503) return { level: "critical", detail: "/api/health reports it cannot reach the database", metrics, latencyMs: api.ms, cause: "Database unreachable from the app servers (estimated)" };
     if (api.status === null || api.status >= 500) return { level: "critical", detail: `/api/health answered ${api.status ?? "nothing"}`, metrics, latencyMs: api.ms, cause: "Application error on the API routes (estimated)" };
     if (home.status !== null && home.status >= 500) return { level: "warning", detail: `Home page answered ${home.status}`, metrics, latencyMs: home.ms, cause: "Rendering error on the marketing site (estimated)" };
+    if (mem.heapPct >= 85) return { level: "warning", latencyMs: api.ms, detail: `Memory high: heap ${mem.heapUsedMB} of ${mem.heapLimitMB} MB, RSS ${mem.rssMB} MB`, metrics, cause: "A large request or a leak on this instance; it restarts if the heap fills (estimated)" };
     const slow = api.ms > 4_000;
     return { level: slow ? "warning" : "ok", latencyMs: api.ms, detail: slow ? `/api/health took ${api.ms} ms` : `API ${api.ms} ms, home ${home.ms} ms`, metrics, cause: slow ? "Cold starts or an overloaded function (estimated)" : undefined };
   },
@@ -127,11 +146,32 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
       db.postTarget.count({ where: { platformStatus: { in: ["uploading", "processing"] }, practice: false, updatedAt: { lt: ago(ctx, 30 * 60_000) } } }),
       db.postTarget.count({ where: { platformStatus: "queued", practice: false, attempts: { gte: 2 } } }),
     ]);
-    const metrics = { overduePosts: overdue, stuckTargets: stuck, longRunningTargets: uploading, retryingTargets: retrying };
+    // R1619 W12: the job journal, how late posts go live, and why they are retried. Each read is best effort so a
+    // missing table on an older database never hides the counts above.
+    const day = ago(ctx, 24 * HOUR);
+    const [journal, live, retries] = await Promise.all([
+      journalStats(ctx.now.getTime()).catch(() => null),
+      db.post.findMany({ where: { publishedAt: { gte: day }, scheduledAt: { not: null } }, select: { scheduledAt: true, publishedAt: true }, orderBy: { publishedAt: "desc" }, take: 500 }).catch(() => []),
+      db.postTargetAttempt.groupBy({ by: ["code"], where: { outcome: { in: ["retry", "retry_scheduled"] }, createdAt: { gte: day } }, _count: { _all: true } }).catch(() => []),
+    ]);
+    const delays = live.map((p) => Math.max(0, (p.publishedAt!.getTime() - p.scheduledAt!.getTime()) / 1000));
+    const retryMetrics = Object.fromEntries(retries.map((r) => [`retries24h:${r.code ?? "unknown"}`, r._count._all]));
+    const metrics = {
+      overduePosts: overdue,
+      stuckTargets: stuck,
+      longRunningTargets: uploading,
+      retryingTargets: retrying,
+      liveDelayP50Sec: Math.round(percentile(delays, 50)),
+      liveDelayP90Sec: Math.round(percentile(delays, 90)),
+      livePosts24h: delays.length,
+      ...(journal ? { jobsWaiting: journal.waiting, jobsRunning: journal.running, jobsOverdue: journal.overdue, jobsFailed24h: journal.failedDay, oldestJobLateSec: Math.round(journal.oldestOverdueMs / 1000) } : {}),
+      ...retryMetrics,
+    };
     const affected = overdue + stuck;
     if (overdue >= 5 || stuck >= 5) return { level: "critical", detail: `${overdue} scheduled posts overdue, ${stuck} platform uploads stuck in the queue`, metrics, affected, cause: "Sweeper not running, or the publish worker failing before it reaches the platforms (estimated)" };
     if (affected || uploading >= 3) return { level: "warning", detail: `${overdue} overdue, ${stuck} stuck, ${uploading} running over 30 min`, metrics, affected, cause: "Slow platform uploads or a sweep that is behind (estimated)" };
-    return { level: "ok", detail: "No overdue posts, nothing stuck", metrics };
+    if (journal && journal.overdue >= 5) return { level: "warning", detail: `${journal.overdue} saved jobs past their time (oldest ${journal.oldestName ?? "?"}, ${Math.round(journal.oldestOverdueMs / 60_000)} min)`, metrics, affected: journal.overdue, cause: "Jobs from a restart not picked back up yet: the sweep rehydrates them each minute (estimated)" };
+    return { level: "ok", detail: delays.length ? `No overdue posts, nothing stuck; live ${Math.round(percentile(delays, 50))} s after their time (p90 ${Math.round(percentile(delays, 90))} s)` : "No overdue posts, nothing stuck", metrics };
   },
 
   async storage() {
@@ -294,7 +334,7 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   async publish(ctx) {
     const p = (ctx.arg ?? "") as PlatformId;
     const day = ago(ctx, 24 * HOUR);
-    const [published, failed, delayed, reconnect, expiring, accounts, lastFail, credit, creditFails] = await Promise.all([
+    const [published, failed, delayed, reconnect, expiring, accounts, lastFail, credit, creditFails, refreshErrors] = await Promise.all([
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "published", updatedAt: { gte: day } } }),
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "failed", updatedAt: { gte: day } } }),
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "queued", updatedAt: { lt: ago(ctx, 10 * 60_000) } } }),
@@ -304,8 +344,10 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
       db.postTarget.findFirst({ where: { platform: p, practice: false, platformStatus: "failed", updatedAt: { gte: day } }, orderBy: { updatedAt: "desc" }, select: { errorCode: true, errorMessage: true } }),
       creditsOut(p),
       db.postTarget.count({ where: { platform: p, practice: false, platformStatus: "failed", errorCode: "OUT_OF_CREDITS", updatedAt: { gte: day } } }),
+      // R1619 W12: sign-in refreshes that failed and have not been fixed by a later good refresh.
+      db.socialAccount.count({ where: { platform: p, refreshError: { not: null } } }).catch(() => 0),
     ]);
-    const metrics = { published24h: published, failed24h: failed, failRatePct: pct(failed, published + failed), delayedQueued: delayed, needsReconnect: reconnect, tokensExpiring24h: expiring, connectedAccounts: accounts, creditsOut: credit ? 1 : 0, creditRefusals24h: creditFails };
+    const metrics = { published24h: published, failed24h: failed, failRatePct: pct(failed, published + failed), delayedQueued: delayed, needsReconnect: reconnect, tokensExpiring24h: expiring, connectedAccounts: accounts, creditsOut: credit ? 1 : 0, creditRefusals24h: creditFails, refreshErrors };
     const name = PLATFORM_NAME[p] ?? p;
     // R1407: the platform refused for API credit (HTTP 402; X is pay-per-use). Every post to it fails until someone
     // tops the developer account up, so it is critical from the first refusal. The marker (lib/social/credits.ts)
@@ -379,12 +421,14 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
   },
 
   async analytics(ctx) {
-    const [connected, late, errored] = await Promise.all([
+    const [connected, late, errored, authLoop] = await Promise.all([
       db.socialAccount.count({ where: { status: "connected" } }),
       db.accountSyncState.count({ where: { lastTriedAt: { not: null }, OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: ago(ctx, 36 * HOUR) } }], account: { status: "connected" } } }),
       db.accountSyncState.count({ where: { lastError: { not: null }, lastTriedAt: { gte: ago(ctx, 24 * HOUR) } } }),
+      // R1619 W12: accounts whose metric reads keep being refused for the sign-in (2 in a row = reconnect needed).
+      db.accountSyncState.count({ where: { authFails: { gte: 2 } } }).catch(() => 0),
     ]);
-    const metrics = { connectedAccounts: connected, syncLate: late, syncErrors24h: errored, latePct: pct(late, connected) };
+    const metrics = { connectedAccounts: connected, syncLate: late, syncErrors24h: errored, latePct: pct(late, connected), authRefused: authLoop };
     if (connected >= 5 && late / connected >= 0.5) return { level: "warning", detail: `${late} of ${connected} accounts have not synced for 36 h (${errored} with errors in 24 h)`, metrics, affected: late, cause: "Metric sync starved of sweep budget, or platform rate limits (estimated)" };
     return { level: "ok", detail: `${connected} accounts; ${late} late, ${errored} with sync errors in 24 h`, metrics };
   },

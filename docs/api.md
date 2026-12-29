@@ -342,12 +342,15 @@ and never for a try that is retried. `post.status` is `published`, `partial` (so
 `post.targets` says which destination did what (`errorCode`, `errorMessage` are the platform's own words). A post that
 is retried from the app and settles again sends a new event.
 An `errorCode` is one of `AUTH_EXPIRED`, `RATE_LIMITED`, `MEDIA_REJECTED`, `NETWORK`, `PLATFORM_DOWN`, `NOT_CONNECTED`,
-`DUPLICATE`, `FORBIDDEN`, `NEEDS_APPROVAL`, `CANCELED`, `OUT_OF_CREDITS`, `PLATFORM_OFF`, `TOO_LONG` or `UNKNOWN`.
+`DUPLICATE`, `FORBIDDEN`, `NEEDS_APPROVAL`, `CANCELED`, `OUT_OF_CREDITS`, `PLATFORM_OFF`, `TOO_LONG`,
+`MISSED_SLOT` or `UNKNOWN`.
 An `errorCode` of `PLATFORM_OFF` means the platform is switched off on Outlly right now, so nothing was sent there.
 An `errorCode` of `TOO_LONG` means the words could not be shortened to fit the platform's limit as it counts them, so
 nothing was sent there.
 An `errorCode` of `OUT_OF_CREDITS` means the platform refused the call because the API credits it is sent with ran out
 (X answers 402), so it did not go up there. It is not retried on its own: send it again once the credits are back.
+An `errorCode` of `MISSED_SLOT` means the post could not start until long after its time, so Outlly held it back instead
+of posting it late. Nothing went out there: pick a new time or send it now.
 
 `account` is `{ id, platform, username, displayName, status }`: never a token. `reason` is plain words you can show a
 person. `cause` says where Outlly found out: `token_refresh_refused`, `publish_auth_expired`, `remove_auth_expired`

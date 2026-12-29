@@ -53,6 +53,8 @@ export type DiagTarget = {
   checkedAt: Date | null;
   rows: MetricRow[];
   traits: Traits | null;
+  /** R1619: the account needs reconnecting, so the numbers stopped updating (told apart from "not read yet"). */
+  expired?: boolean;
 };
 export type DiagnoseFocus = "why" | "worst" | "more";
 export type DiagnoseAsk = { platforms: string[] | null; format: "video" | null; focus: DiagnoseFocus; limit: number | null };
@@ -124,6 +126,8 @@ export type Diagnosis = {
   /** Destinations left out of the comparison: too young for the age, or not read at it. */
   young: number;
   notRead: number;
+  /** R1619: destinations without numbers at that age because their account needs reconnecting. */
+  expired?: number;
   /** Destinations with recorded features, of the ones compared. */
   withTraits: number;
   /** The Intelligence perk: patterns and the recommendations made from them. */
@@ -183,6 +187,7 @@ export function diagnose(targets: DiagTarget[], ask: DiagnoseAsk, o: { now: Date
   const scored: Scored[] = [];
   let young = 0;
   let notRead = 0;
+  const expired = new Set(targets.filter((t) => t.expired && !t.rows.length).map((t) => t.targetId));
   for (const [platform, list] of byPlatform) {
     // Views decide where the platform reports them; a platform that reports none is judged on engagement.
     const anyViews = list.some((t) => WINDOWS.some((w) => {
@@ -207,6 +212,7 @@ export function diagnose(targets: DiagTarget[], ask: DiagnoseAsk, o: { now: Date
       const r = read(t, window ?? shown);
       if (!r.measured) {
         if (r.why === "too_young") young++;
+        else if (t.expired) expired.add(t.targetId);
         else notRead++;
       }
     }
@@ -243,7 +249,7 @@ export function diagnose(targets: DiagTarget[], ask: DiagnoseAsk, o: { now: Date
   return {
     ask,
     looked: targets.length,
-    unsynced: targets.filter((t) => !t.rows.length).length,
+    unsynced: targets.filter((t) => !t.rows.length && !t.expired).length,
     notAllowed: o.notAllowed ?? 0,
     truncated: o.truncated ?? false,
     platforms,
@@ -252,6 +258,7 @@ export function diagnose(targets: DiagTarget[], ask: DiagnoseAsk, o: { now: Date
     patterns: o.personal ? patternsOf(scored) : [],
     young,
     notRead,
+    expired: expired.size,
     withTraits,
     personal: o.personal,
   };
@@ -297,6 +304,7 @@ export function missingOf(d: Diagnosis): string[] {
   if (d.unsynced) out.push(`${plural(d.unsynced, `published ${nounOne(d.ask)}`)} ${d.unsynced === 1 ? "has" : "have"} no numbers in Outlly yet. Numbers arrive a while after a post goes out.`);
   if (d.young) out.push(`${plural(d.young, nounOne(d.ask))} ${d.young === 1 ? "is" : "are"} too new to compare at the same age as the rest.`);
   if (d.notRead) out.push(`${plural(d.notRead, nounOne(d.ask))} ${d.notRead === 1 ? "was" : "were"} not read at that age, so ${d.notRead === 1 ? "it is" : "they are"} left out of the comparison.`);
+  if (d.expired) out.push(`${plural(d.expired, nounOne(d.ask))} ${d.expired === 1 ? "is" : "are"} on an account that needs reconnecting, so ${d.expired === 1 ? "its" : "their"} numbers stopped updating. Reconnect it in Accounts to bring ${d.expired === 1 ? "it" : "them"} back into the comparison.`);
   for (const p of d.platforms) if (!p.window) out.push(`${platformName(p.platform)}: only ${plural(p.n, `${nounOne(d.ask)} with numbers`, `${noun} with numbers`)} at the same age. I need at least ${MIN_BASELINE} to set your usual number.`);
   if (d.notAllowed) out.push(`${plural(d.notAllowed, "post")} ${d.notAllowed === 1 ? "is" : "are"} on accounts the agent isn't allowed to use, so ${d.notAllowed === 1 ? "it is" : "they are"} left out.`);
   if (d.personal && d.best.length + d.worst.length && !d.withTraits) out.push("Hooks, captions and timing: no details are recorded for these posts yet, so I can't test what your best ones have in common.");

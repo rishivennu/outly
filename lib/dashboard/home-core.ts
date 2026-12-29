@@ -109,12 +109,14 @@ export function clipperSummary(c: ClipperPulse | null | undefined): ClipperSumma
 /**
  * A KPI sparkline starts on the same day as Views over time: the first day with real numbers (`known`), so days
  * before the first sync are not drawn as a flat zero. At least two points stay, and with nothing known the
- * series is kept as it is (the card already reads "-").
+ * series is kept as it is (the card already reads "-"). R1619: a missed day after that is left out, not drawn as 0.
  */
 export function fromFirstKnown<T>(data: readonly T[], known: readonly boolean[] | undefined): T[] {
   const i = known ? known.indexOf(true) : -1;
-  if (i <= 0) return [...data];
-  return data.slice(Math.min(i, Math.max(0, data.length - 2)));
+  if (!known || i < 0) return [...data];
+  const last = known.lastIndexOf(true);
+  const kept = data.filter((_, n) => n >= i && (known[n] || n > last));
+  return kept.length >= 2 ? kept : data.slice(Math.min(i, Math.max(0, data.length - 2)));
 }
 
 /** Gap the x-axis labels need: a weekday ("Tue") or a date ("Dec 22") at 12 px, with air either side. */

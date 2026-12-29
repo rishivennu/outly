@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "../db";
+import { accountSyncStatus } from "../analytics/read-core";
 import type { Platform } from "../domain";
 import { hasIntelligence } from "../intelligence/entitlements";
 import { parseFeatures } from "../intelligence/features-core";
@@ -34,6 +35,10 @@ function traitsOf(raw: string | null | undefined): Traits | null {
   return { hookType: f.hookType, hasHook: f.hasHook, hasQuestion: f.hasQuestion, hasCta: f.hasCta, hasCover: f.hasCover, captionLen: f.captionLen, hashtagCount: f.hashtagCount, durationSec: f.format === "video" ? f.durationSec : null, weekday: f.weekday, hour: f.hour, gapDays: f.gapDays };
 }
 
+/** R1619: an account still there whose numbers stopped (needs reconnecting, or its sync says AUTH_EXPIRED). */
+const expiredAccount = (a: { status: string; syncState: { lastSyncAt: Date | null; lastError: string | null; lastErrorAt: Date | null; cooldownUntil: Date | null } | null } | null, now: Date) =>
+  !!a && accountSyncStatus({ status: a.status, sync: a.syncState }, now.getTime()) === "expired";
+
 /** Platforms with numbers on accounts this turn may use, for "Same for YouTube". */
 async function measuredPlatforms(who: Who): Promise<string[]> {
   const rows = await db.postTarget.findMany({
@@ -61,7 +66,7 @@ export async function diagnoseFor(who: Who, ask: DiagnoseAsk): Promise<DiagnoseO
   const ids = take.map((t) => t.targetId);
 
   const [extra, metrics, features] = await Promise.all([
-    Promise.all(chunks(ids).map((c) => db.postTarget.findMany({ where: { id: { in: c } }, select: { id: true, practice: true, publishedAt: true, removedAt: true, metricsCheckedAt: true } }))).then((x) => x.flat()),
+    Promise.all(chunks(ids).map((c) => db.postTarget.findMany({ where: { id: { in: c } }, select: { id: true, practice: true, publishedAt: true, removedAt: true, metricsCheckedAt: true, socialAccount: { select: { status: true, syncState: { select: { lastSyncAt: true, lastError: true, lastErrorAt: true, cooldownUntil: true } } } } } }))).then((x) => x.flat()),
     Promise.all(chunks(ids).map((c) => db.targetMetric.findMany({ where: { targetId: { in: c } }, select: { targetId: true, capturedAt: true, views: true, likes: true, comments: true, shares: true, saves: true } }))).then((x) => x.flat()),
     personal ? Promise.all(chunks(ids).map((c) => db.contentFeature.findMany({ where: { ownerId: who.ownerId, targetId: { in: c } }, select: { targetId: true, features: true } }))).then((x) => x.flat()) : Promise.resolve([]),
   ]);
@@ -75,7 +80,7 @@ export async function diagnoseFor(who: Who, ask: DiagnoseAsk): Promise<DiagnoseO
     const x = info.get(t.targetId);
     const at = x?.publishedAt ?? t.post.publishedAt ?? t.post.scheduledAt;
     if (!x || x.practice || x.removedAt || !at) continue;
-    targets.push({ targetId: t.targetId, postId: t.post.id, title: lineOf(t.post).title, platform: t.platform, format: t.post.format ?? null, publishedAt: at, checkedAt: x.metricsCheckedAt, rows: rows.get(t.targetId) ?? [], traits: traits.get(t.targetId) ?? null });
+    targets.push({ targetId: t.targetId, postId: t.post.id, title: lineOf(t.post).title, platform: t.platform, format: t.post.format ?? null, publishedAt: at, checkedAt: x.metricsCheckedAt, rows: rows.get(t.targetId) ?? [], traits: traits.get(t.targetId) ?? null, ...(expiredAccount(x.socialAccount, who.now) ? { expired: true } : {}) });
   }
   const d = diagnose(targets, ask, { now: who.now, personal, notAllowed: found.notAllowed, truncated: found.truncated || picked.length > take.length });
   const byId = new Map(posts.map((p) => [p.id, p]));

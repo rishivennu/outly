@@ -8,6 +8,8 @@ export function startSweeper(intervalMs = 15_000) {
     try {
       const { requeueStuckTargets, sweepDuePosts } = await import("./handlers");
       await sweepDuePosts();
+      // R1619: journalled jobs a restart dropped come back first (the switch decides; off, this does nothing).
+      await import("./index").then((m) => m.rehydrateJournal()).catch((e) => console.error("[sweeper] journal", e));
       // Lost work and parked retries come back here too (claims are conditional, so parallel sweepers act once).
       await requeueStuckTargets();
       // R1361 cycle 4: a clip left "rendering" by a process that died is re-queued on the first tick after a restart,

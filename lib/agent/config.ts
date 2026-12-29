@@ -25,7 +25,8 @@ export const AGENT_CONFIG_KEY = "agent:config";
 
 export const agentConfig = () =>
   cached(AGENT_CONFIG_KEY, 30_000, async (): Promise<AgentConfig> => {
-    const row = await db.setting.findUnique({ where: { key: AGENT_CONFIG_KEY } }).catch(() => null);
+    // R1619: a failed read throws (and is not cached): defaults here would reopen a switched-off agent.
+    const row = await db.setting.findUnique({ where: { key: AGENT_CONFIG_KEY } });
     try {
       return AgentConfig.parse(row ? JSON.parse(row.value) : {});
     } catch {

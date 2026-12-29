@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { safeEqual } from "@/lib/crypto";
-import { requeueStuckTargets, sweepDirectUploads, sweepDuePosts } from "@/lib/queue/handlers";
-import { inprocState, settle } from "@/lib/queue";
+import { requeueStuckTargets, sweepDirectUploads, sweepDuePosts, sweepStuckMedia } from "@/lib/queue/handlers";
+import { inprocState, rehydrateJournal, settle } from "@/lib/queue";
 import { lastSweepAt, recordSweep, SWEEP_DEDUPE_MS } from "@/lib/queue/health";
 import { runCleanups } from "@/lib/account-cleanup";
 import { sweepReminders } from "@/lib/retention/reminders";
@@ -47,11 +47,15 @@ async function sweep(req: NextRequest) {
   const origin = process.env.VERCEL || process.env.RENDER ? env.APP_URL : req.nextUrl.origin;
   // No maintenance skip: members keep posting while maintenance is on, so their schedule must still run.
   await sweepDuePosts();
+  // R1619 (switch journal): journalled jobs a restart dropped, or whose runner died, go back to the queue. Never fatal.
+  const rehydrated = await rehydrateJournal().catch((e) => (console.error("[sweep] journal", e), 0));
   const requeued = await requeueStuckTargets();
   // Heartbeat after the work, so a sweep that throws every minute still trips the admin warning.
   await recordSweep("cron");
   // Abandoned or oversized browser-to-bucket uploads (1031g). Never let cleanup break the post sweep.
   const cleaned = plan.housekeeping ? await sweepDirectUploads().catch(() => 0) : 0;
+  // R1619: videos a lost job left "processing" are processed again (or let through after 2 hours). Never fatal.
+  const stuckMedia = plan.housekeeping ? await sweepStuckMedia().catch((e) => (console.error("[sweep] stuck media", e), 0)) : 0;
   // R1558: recent videos still without a picture get a server thumbnail job, two per housekeeping run (never fatal).
   const thumbs = plan.housekeeping ? await import("@/lib/media/thumb-server").then((m) => m.backfillThumbnails(now)).catch((e) => (console.error("[sweep] thumbnails", e), null)) : null;
   // R1573 account pictures: Meta signs its picture links to expire after a few days, so up to 10 connected Instagram,
@@ -120,6 +124,8 @@ async function sweep(req: NextRequest) {
   const repeats = plan.housekeeping ? await import("@/lib/recycle/run").then((m) => m.runDueRecycles(now, { prune: true })).catch((e) => (console.error("[sweep] repeats", e), null)) : null;
   // R1329 app crash reports: rows older than 90 days pruned on the housekeeping slot (never fatal).
   const crashes = plan.housekeeping ? await import("@/lib/crash/server").then((m) => m.sweepCrashes(now)).catch((e) => (console.error("[sweep] crashes", e), null)) : null;
+  // R1619: finished journal rows after 3 days, failed ones after 14, attempt history after 180, on the housekeeping slot (never fatal).
+  if (plan.housekeeping) await import("@/lib/queue/journal").then((m) => m.prune(now.getTime())).catch((e) => console.error("[sweep] journal prune", e));
   // R1460 Admin, Errors: occurrences after 14 days, day counts after 30, rows not seen for 90, on the housekeeping slot (never fatal).
   if (plan.housekeeping) await import("@/lib/errors/admin").then((m) => m.sweepErrors(now)).catch((e) => console.error("[sweep] errors", e));
   // R1309 workshops: the 24 h reminder emails and marking finished sessions completed, on the housekeeping slot (never fatal).
@@ -149,7 +155,7 @@ async function sweep(req: NextRequest) {
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats, queue: inprocState() }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats, queue: inprocState(), rehydrated, stuckMedia }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

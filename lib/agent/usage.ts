@@ -24,7 +24,8 @@ export async function agentLimits(ownerId: string): Promise<AgentLimits> {
   let runs = ext.agentRuns;
   let replies = ext.agentReplies;
   if (typeof runs !== "number" || typeof replies !== "number") {
-    const plan = await db.plan.findUnique({ where: { slug: e.planSlug }, select: { agentRuns: true, agentReplies: true } }).catch(() => null);
+    // R1619: a failed read throws; 0 would tell the creator the agent is not on their plan.
+    const plan = await db.plan.findUnique({ where: { slug: e.planSlug }, select: { agentRuns: true, agentReplies: true } });
     runs = typeof runs === "number" ? runs : plan?.agentRuns ?? 0;
     replies = typeof replies === "number" ? replies : plan?.agentReplies ?? 0;
   }
@@ -89,8 +90,23 @@ async function reserve(ownerId: string, feature: string, ref: string, max: numbe
   return { ok: true, release };
 }
 
-/** R1440: automatic replies left in agent top-up packs (live, unexpired). */
-export const agentReplyCredits = (ownerId: string, now = new Date()) => creditsLeft(ownerId, "agent", now).catch(() => 0);
+export const UNAVAILABLE = "I couldn't check that just now.";
+
+const warnUnavailable = (what: string, ownerId: string, e: unknown) =>
+  console.warn(JSON.stringify({ evt: "agent.usage", code: "UNAVAILABLE", what, owner: ownerId, error: e instanceof Error ? e.message.slice(0, 200) : String(e) }));
+
+/** R1619: automatic replies left in agent top-up packs (live, unexpired), or null when they could not be read. */
+export async function agentReplyCreditsRead(ownerId: string, now = new Date()): Promise<number | null> {
+  try {
+    return await creditsLeft(ownerId, "agent", now);
+  } catch (e) {
+    warnUnavailable("reply_credits", ownerId, e);
+    return null;
+  }
+}
+
+/** R1440: automatic replies left in agent top-up packs. Unreadable counts as none, so the autopilot gate drafts instead. */
+export const agentReplyCredits = async (ownerId: string, now = new Date()) => (await agentReplyCreditsRead(ownerId, now)) ?? 0;
 
 /** R1440: limit messages offer a pack only when one is on sale. */
 async function agentPackOnSale() {
@@ -126,7 +142,9 @@ export async function releaseAgentRun(ownerId: string, runId: string): Promise<v
 export async function reserveAgentReply(ownerId: string, itemId: string, now = new Date()): Promise<Reservation> {
   const l = await agentLimits(ownerId);
   if (!l.perk || l.runsLimit <= 0) return { ok: false, reason: `The Outlly Agent isn't part of ${l.planName}. Upgrade in Billing to turn it on.`, release: noop };
-  if (l.repliesLimit <= 0 && (await agentReplyCredits(ownerId, now)) <= 0) return { ok: false, reason: `Automatic replies aren't part of ${l.planName}. The agent can still draft replies for you to send.`, release: noop };
+  const packs = l.repliesLimit > 0 ? 0 : await agentReplyCreditsRead(ownerId, now);
+  if (packs === null) return { ok: false, reason: `${UNAVAILABLE} The agent drafts this reply for you to send.`, release: noop };
+  if (l.repliesLimit <= 0 && packs <= 0) return { ok: false, reason: `Automatic replies aren't part of ${l.planName}. The agent can still draft replies for you to send.`, release: noop };
   const used = l.repliesLimit > 0 ? `You've used all ${l.repliesLimit} automatic replies on ${l.planName} this month` : "You've used the automatic replies from your top-up";
   const next = (await agentPackOnSale()) ? "Add a pack of automatic replies in Billing, or the agent drafts them for you to send" : "The agent drafts them for you to send";
   return reserve(ownerId, REPLY_FEATURE, itemId, l.repliesLimit, `${used}. ${next}${l.repliesLimit > 0 ? " until the 1st" : ""}.`, now, "agent");
@@ -136,15 +154,15 @@ export async function reserveAgentReply(ownerId: string, itemId: string, now = n
  * `replies.used` counts every automatic reply this month. `extra` is this month's top-up replies, sent and still
  * left, so `used` of `limit + extra` always adds up; `packUsed` is the part of `used` a pack paid for.
  */
-export type AgentAllowance = { on: boolean; planName: string; runs: { used: number; limit: number }; replies: { used: number; limit: number; extra: number; packUsed: number } };
+export type AgentAllowance = { on: boolean; planName: string; runs: { used: number; limit: number }; replies: { used: number; limit: number; extra: number; packUsed: number }; unavailable?: string };
 
 /** R1440: the billing page's agent meters (tasks, then automatic replies with top-up units on top). */
 export async function agentAllowance(ownerId: string, now = new Date()): Promise<AgentAllowance> {
   const l = await agentLimits(ownerId);
   const on = l.perk && l.runsLimit > 0;
   if (!on) return { on, planName: l.planName, runs: { used: 0, limit: 0 }, replies: { used: 0, limit: 0, extra: 0, packUsed: 0 } };
-  const [runs, replies, left] = await Promise.all([countRuns(ownerId, now), replyCounts(ownerId, now), agentReplyCredits(ownerId, now)]);
-  return { on, planName: l.planName, runs: { used: runs, limit: l.runsLimit }, replies: { used: replies.all, limit: l.repliesLimit, extra: left + replies.byPack, packUsed: replies.byPack } };
+  const [runs, replies, left] = await Promise.all([countRuns(ownerId, now), replyCounts(ownerId, now), agentReplyCreditsRead(ownerId, now)]);
+  return { on, planName: l.planName, runs: { used: runs, limit: l.runsLimit }, replies: { used: replies.all, limit: l.repliesLimit, extra: (left ?? 0) + replies.byPack, packUsed: replies.byPack }, ...(left === null ? { unavailable: UNAVAILABLE } : {}) };
 }
 
 /** Midnight in the creator's timezone, as an instant. */
@@ -165,9 +183,10 @@ export async function repliesToday(ownerId: string, tz: string, now = new Date()
 }
 
 /** Estimated agent cost this month, in minor units of USD (CostEvent feature "agent"). */
-async function costThisMonth(ownerId: string, now: Date): Promise<number> {
+async function costThisMonth(ownerId: string, now: Date): Promise<number | null> {
   const from = monthStart(now).toISOString().slice(0, 10);
-  const rows = await db.costEvent.groupBy({ by: ["currency"], where: { userId: ownerId, feature: "agent", day: { gte: from } }, _sum: { amountMinor: true, inrMinor: true } }).catch(() => []);
+  const rows = await db.costEvent.groupBy({ by: ["currency"], where: { userId: ownerId, feature: "agent", day: { gte: from } }, _sum: { amountMinor: true, inrMinor: true } }).catch((e) => (warnUnavailable("cost", ownerId, e), null));
+  if (!rows) return null;
   if (!rows.length) return 0;
   const usd = rows.some((r) => r.currency !== "USD") ? await fxToInr("USD").catch(() => 0) : 0;
   let total = 0;
@@ -231,7 +250,10 @@ export async function taskCost(t: { ownerId: string; tokensIn: number; tokensOut
   return { tokensIn: t.tokensIn + Math.round(late.tokensIn), tokensOut: t.tokensOut + Math.round(late.tokensOut), inrMinor: t.costInrMinor + late.inrMinor };
 }
 
-export async function agentUsage(ownerId: string, _tz: string, now = new Date()): Promise<UsageView> {
+/** R1619 `unavailable`: the parts that could not be read (their numbers then read 0), never a silent "none left". */
+export type AgentUsage = UsageView & { unavailable?: ("reply_credits" | "cost")[] };
+
+export async function agentUsage(ownerId: string, _tz: string, now = new Date()): Promise<AgentUsage> {
   const from = monthStart(now);
   const [l, runs, replies, stepsDone, ai, costMinor, left] = await Promise.all([
     agentLimits(ownerId),
@@ -240,15 +262,17 @@ export async function agentUsage(ownerId: string, _tz: string, now = new Date())
     db.agentStep.count({ where: { ownerId, status: "done", finishedAt: { gte: from } } }),
     db.agentRun.aggregate({ where: { ownerId, createdAt: { gte: from } }, _sum: { aiCalls: true } }),
     costThisMonth(ownerId, now),
-    agentReplyCredits(ownerId, now),
+    agentReplyCreditsRead(ownerId, now),
   ]);
+  const unavailable = [...(left === null ? (["reply_credits"] as const) : []), ...(costMinor === null ? (["cost"] as const) : [])];
   return {
     month: month(now),
     runs: { used: runs, limit: l.perk ? l.runsLimit : 0 },
     // A plan with no replies of its own shows the packs alone: only what they sent counts against them.
-    replies: { used: l.repliesLimit > 0 ? replies.all : replies.byPack, limit: l.repliesLimit, extra: left + replies.byPack },
+    replies: { used: l.repliesLimit > 0 ? replies.all : replies.byPack, limit: l.repliesLimit, extra: (left ?? 0) + replies.byPack },
     stepsDone,
     aiCalls: ai._sum.aiCalls ?? 0,
-    costMinor,
+    costMinor: costMinor ?? 0,
+    ...(unavailable.length ? { unavailable } : {}),
   };
 }

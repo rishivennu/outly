@@ -24,11 +24,12 @@ import { api, ApiError } from "@/lib/client/api";
 import { PLATFORM_META, STOPPABLE, TARGET_COPY, type Platform, type TargetStatus } from "@/lib/domain";
 import { targetErrorCopy } from "@/components/shared/errorCopy";
 import { cn } from "@/lib/utils";
+import { targetWord } from "@/lib/posts/lifecycle";
+import { AttemptHistory, nextTryWords } from "@/components/home/NeedsAttention";
 import {
   askNotify,
   fetchSending,
   LIVE_STEPS,
-  liveLabel,
   liveStep,
   muteNotify,
   notifyOnce,
@@ -591,7 +592,11 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
   const kindLabel = platformFormatLabel(meta.format, post.format);
   // A video post shows its frame here; slide posts already fan their own photos above.
   const thumb = slideish ? null : (post.media?.thumbnailUrl ?? null);
-  const title = canceled ? "Stopped" : practice ? "Practice run" : liveLabel(t, post.status);
+  // R1619: the shared state words (lib/posts/lifecycle.ts), so this card, Home and the calendar agree.
+  const title = practice ? "Practice run" : targetWord(t, post.status);
+  const u = useUser();
+  const [history, setHistory] = useState(false);
+  const retryLine = t.retryAt && ACTIVE.includes(t.status as TargetStatus) ? nextTryWords(t.retryAt, u.timezone) : null;
   const statusLine = practice
     ? `A practice account. Nothing was posted on ${meta.name}.`
     : canceled
@@ -672,6 +677,7 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
       <div className="la-box relative mt-4 flex min-h-[7.75rem] flex-col justify-center rounded-[1.25rem] p-4 pr-16">
         <p className="text-lg font-semibold leading-tight">{title}</p>
         <p className="mt-1 text-sm leading-snug text-white/65">{statusLine}</p>
+        {retryLine && <p className="mt-1 text-[13px] font-medium leading-snug text-white/80">{retryLine}</p>}
         {reason && reason !== statusLine && <p className="mt-1 break-words text-[13px] leading-snug text-white/80">Reason: {reason}</p>}
         <p className="mt-2 flex flex-wrap items-baseline gap-x-2">
           <span className={cn("text-xs font-bold uppercase tracking-[0.1em]", bad && !canceled ? "text-[#ff8a80]" : "text-[hsl(var(--lime))]")}>{accent}</span>
@@ -796,6 +802,14 @@ function LiveActivity({ t, i, lt, now, usually, post, busy, onRetry, onStop, can
                   <dd className="inline">{t.attempts}</dd>
                 </div>
               </dl>
+              <details className="mt-2" onToggle={(e) => setHistory(e.currentTarget.open)}>
+                <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-1 font-medium hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">History</summary>
+                {history && (
+                  <div className="rounded-xl bg-white/5 p-3 text-[13px]">
+                    <AttemptHistory targetId={t.id} dark />
+                  </div>
+                )}
+              </details>
             </details>
           )}
         </div>

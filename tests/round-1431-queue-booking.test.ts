@@ -616,6 +616,20 @@ describe("R1431 review fixes", () => {
       (db as unknown as { $transaction: unknown }).$transaction = real;
     }
   }
+  /**
+   * Refuses the launch of `id` at any time not in `allowed`, at the launch's own write. R1619: a queue that can't take
+   * the wake-up no longer fails a booking (the sweep sends the post), so the refusal has to come from the launch itself.
+   */
+  function refuseLaunch(id: string, allowed: string[], error: () => Error) {
+    const post = db.post as unknown as { updateMany: (a: { where?: { id?: unknown }; data?: { status?: string; scheduledAt?: unknown } }) => Promise<unknown> };
+    const real = post.updateMany;
+    post.updateMany = (a) => {
+      const at = a.data?.scheduledAt;
+      if (a.where?.id === id && a.data?.status === "scheduled" && at instanceof Date && !allowed.some((t) => Date.parse(t) === at.getTime())) return Promise.reject(error());
+      return real.call(db.post, a);
+    };
+    return () => void (post.updateMany = real);
+  }
   const services = () => import("../lib/services");
   /** A post booked at a time picked by hand, through the app's own launch. */
   async function bookedAt(owner: Awaited<ReturnType<typeof person>>, at: string, platform = "instagram") {
@@ -767,9 +781,7 @@ describe("R1431 review fixes", () => {
     // Another post lands on the slot just before this one settles, so it moves, and the move's launch is refused.
     const run = async (id: string) => {
       let clashed = false;
-      addHook = (data, opts) => {
-        if (data.postId === id && opts?.jobId !== `sched-${id}-${Date.parse(s1)}` && opts?.jobId !== `sched-${id}-${Date.parse(fixed)}`) throw new HttpErr(409, "That time can't be booked (test).");
-      };
+      const allow = refuseLaunch(id, [s1, fixed], () => new HttpErr(409, "That time can't be booked (test)."));
       try {
         return await aroundSettle(async () => {
           if (clashed) return;
@@ -778,7 +790,7 @@ describe("R1431 review fixes", () => {
           await db.post.update({ where: { id: other.id }, data: { status: "scheduled", scheduledAt: new Date(s1) } });
         }, () => slotsServer.bookNextSlot(me, id).catch((e) => e));
       } finally {
-        addHook = null;
+        allow();
       }
     };
     const p = await bookedAt(owner, fixed, "x");
@@ -870,9 +882,7 @@ describe("R1431 review fixes", () => {
     const p = await bookedAt(owner, new Date(Date.parse(s1) + 3 * 3_600_000 + 20 * 60_000).toISOString());
     // The earlier time is too close to book again, so putBack has to unschedule, and that fails.
     await db.post.update({ where: { id: p.id }, data: { scheduledAt: new Date(Date.now() + 30_000) } });
-    addHook = (data, opts) => {
-      if (data.postId === p.id && opts?.jobId !== `sched-${p.id}-${Date.parse(s1)}`) throw new HttpErr(409, "That time can't be booked (test).");
-    };
+    const allow = refuseLaunch(p.id, [s1], () => new HttpErr(409, "That time can't be booked (test)."));
     const post = db.post as unknown as { updateMany: (a: { data?: { status?: string; scheduledAt?: unknown } }) => Promise<unknown> };
     const realUpdateMany = post.updateMany;
     let refused = 0;
@@ -894,7 +904,7 @@ describe("R1431 review fixes", () => {
       }, () => slotsServer.bookNextSlot(ownerSession(owner.user), p.id).catch((x) => x));
     } finally {
       post.updateMany = realUpdateMany;
-      addHook = null;
+      allow();
     }
     expect(refused).toBe(1);
     expect({ status: e.status, code: e.code, message: e.message }).toEqual({ status: 503, code: "QUEUE_BUSY", message: slotsServer.QUEUE_BUSY_REASON });

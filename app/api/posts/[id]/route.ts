@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { HttpError, json, route } from "@/lib/http";
 import { updatePostSchema } from "@/lib/validation";
 import { launchPost, ownedPost, postView } from "@/lib/services";
-import { enqueue } from "@/lib/queue";
+import { rebookPost } from "@/lib/schedule/rebook";
 import { supportsFirstComment } from "@/lib/domain";
 import { deletePost } from "@/lib/posts/delete";
 import { pinTargets } from "@/lib/profiles";
@@ -103,8 +103,9 @@ async function patchPost(user: SessionUser, post: Awaited<ReturnType<typeof owne
   if (body.requireApproval !== undefined) await db.post.update({ where: { id: post.id }, data: { requireApproval: body.requireApproval } });
   if (at) {
     if (post.status === "draft" || post.status === "scheduled") {
-      await db.post.update({ where: { id: post.id }, data: { scheduledAt: at } });
-      if (post.status === "scheduled") await enqueue("SCHEDULED_POST", { postId: post.id }, { delayMs: at.getTime() - Date.now(), jobId: `sched-${post.id}-${at.getTime()}` });
+      // R1619 W10: a conditional write, so a post that started sending since it was read keeps its time.
+      const moved = await rebookPost({ ownerId: post.userId, postId: post.id, status: post.status, from: post.scheduledAt, to: at });
+      if (!moved && post.scheduledAt?.getTime() !== at.getTime()) throw new HttpError(409, "The time was not moved: this post changed while it was saving. Your other changes were saved. Refresh to see it.", "post_changed");
       // 1118: a team member moved the owner's scheduled post. The owner moving their own stays quiet.
       if (post.status === "scheduled" && user.actor && post.scheduledAt?.getTime() !== at.getTime()) await noticeScheduleChange(post, user.actor.name, at, user.timezone);
     } else {

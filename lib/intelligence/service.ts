@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { cached } from "../cache";
 import { STORED_BY_PLATFORM } from "../analytics/core";
+import { targetStates, type TargetState } from "../analytics/read";
 import { analyticsScope } from "../profiles";
 import { previewUrl } from "../media/preview";
 import type { SessionUser } from "../auth";
@@ -49,6 +50,9 @@ export interface LoadOpts {
   brandKey?: string;
 }
 
+/** R1619: needsReconnect = the destination's account must be reconnected, so its numbers stopped updating. */
+export type LoadedPost = PostRecord & { needsReconnect?: boolean };
+
 const METRIC_KEYS = ["views", "likes", "comments", "shares", "saves"] as const;
 /** R1244: the most destinations one read loads, newest first, so a huge workspace cannot stall the overview. */
 export const POSTS_CAP = 2000;
@@ -60,13 +64,13 @@ export function postsCacheKey(userId: string, period: Period, accountIds: string
 }
 
 /** Every published destination of this workspace in the window and the one before it, as the engine's input rows. */
-export async function loadPostRecords(user: Scoped, opts: LoadOpts): Promise<PostRecord[]> {
+export async function loadPostRecords(user: Scoped, opts: LoadOpts): Promise<LoadedPost[]> {
   const period = periodOf(Date.now(), opts.days);
   const ids = opts.accountIds !== undefined ? opts.accountIds : await analyticsScope(user);
   return cached(postsCacheKey(user.id, period, ids, opts.brandKey), 60_000, () => computePostRecords(user.id, period, ids, opts.brandKey));
 }
 
-async function computePostRecords(userId: string, period: Period, accountIds: string[] | null, brandKey?: string): Promise<PostRecord[]> {
+async function computePostRecords(userId: string, period: Period, accountIds: string[] | null, brandKey?: string): Promise<LoadedPost[]> {
   const from = new Date(previousPeriod(period).from);
   const to = new Date(period.to);
   // A destination's own publish time when the platform gave one, else the post's: filtered here so a post that
@@ -107,7 +111,9 @@ async function computePostRecords(userId: string, period: Period, accountIds: st
     _sum: { views: true, likes: true, comments: true, shares: true, saves: true },
   });
   const byTarget = new Map(sums.map((s) => [s.targetId, s._sum]));
-  const out: PostRecord[] = [];
+  // R1619: a failed state read only loses the reconnect flag; the numbers and the ranking stay as before.
+  const states = await targetStates(targets.map((t) => t.id)).catch(() => null);
+  const out: LoadedPost[] = [];
   for (const t of targets) {
     const publishedAt = t.publishedAt ?? t.post.publishedAt;
     if (!publishedAt) continue;
@@ -127,10 +133,15 @@ async function computePostRecords(userId: string, period: Period, accountIds: st
       topic: item?.topic ?? null,
       categories: item?.categories.map((c) => c.category.name) ?? [],
       metrics,
+      ...(needsReconnect(states?.get(t.id)) ? { needsReconnect: true } : {}),
     });
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
+
+/** An account that is still there but needs reconnecting (a removed account's posts keep their history). */
+const needsReconnect = (s: TargetState | undefined) =>
+  !!s && s.status === "expired" && !!s.input.account && s.input.account.status !== "disconnected";
 
 export interface Overview {
   period: Period;
@@ -153,6 +164,8 @@ export interface Overview {
   generatedAt: string;
   /** R1618: the title, cover and link of each ranked best post (formats[].top), for the best content gallery. */
   postInfo?: Record<string, PostInfo>;
+  /** R1619: what was left out of the ranking and why, for the report's caveats. */
+  caveats?: string[];
 }
 
 export interface PostInfo {
@@ -217,7 +230,9 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
   // The objective decides which metrics matter. Engagement is the fallback: it is the one thing every reporting
   // platform gives, so nothing is claimed from a metric the account cannot see.
   const objective: Objective = isObjective(opts.objective) ? opts.objective : (brand?.objective ?? "engagement");
-  const posts = await loadPostRecords(user, { days: opts.days, accountIds: opts.accountIds, brandKey: opts.brandKey });
+  const loaded = await loadPostRecords(user, { days: opts.days, accountIds: opts.accountIds, brandKey: opts.brandKey });
+  // R1619: frozen numbers of a post whose account needs reconnecting are never ranked as best or worst.
+  const posts = loaded.filter((p) => !p.needsReconnect);
   const working = whatIsWorking(posts, objective, period);
   const attention = whatNeedsAttention(posts, objective, period);
   const me = await db.user.findUnique({ where: { id: user.id }, select: { name: true, niche: true } });
@@ -230,13 +245,14 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
   const reason = recommendations.length ? null : (drafts.reason ?? "Nothing new to suggest yet: you have already closed the recommendations these numbers support.");
   const curFrom = Date.parse(period.from);
   const inCur = posts.filter((p) => Date.parse(String(p.publishedAt)) >= curFrom);
+  const leftOut = loaded.length - posts.length;
   const formats = formatPerformance(inCur, objective);
   const postInfo = await bestPostInfo(formats);
   return {
     period,
     previous,
     objective,
-    posts: inCur.length,
+    posts: inCur.length + loaded.filter((p) => p.needsReconnect && Date.parse(String(p.publishedAt)) >= curFrom).length,
     postsAnalyzed: posts.length,
     formats,
     topics: topicInsights(inCur, objective),
@@ -244,8 +260,9 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
     attention,
     recommendations,
     recommendationsReason: reason,
-    postsCapped: posts.length >= POSTS_CAP,
+    postsCapped: loaded.length >= POSTS_CAP,
     generatedAt: new Date().toISOString(),
     postInfo,
+    ...(leftOut ? { caveats: [`${leftOut === 1 ? "1 post was" : `${leftOut} posts were`} left out of the ranking: ${leftOut === 1 ? "its account needs" : "their accounts need"} reconnecting, so ${leftOut === 1 ? "its" : "their"} numbers stopped updating.`] } : {}),
   };
 }

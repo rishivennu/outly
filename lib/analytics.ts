@@ -5,6 +5,8 @@ import { fromApp, previewUrl } from "./media/preview";
 import { PLATFORMS, type Platform } from "./domain";
 import { engagementPct, hasStoredReader, resolveRange, type RangeWindow, type StandoutPost } from "./analytics/core";
 import { accountHistory, syncTimes, type SyncTimes } from "./analytics/sync";
+import { gapUnsyncedDays, type AnalyticsMeta } from "./analytics/read-core";
+import { analyticsMeta, syncEvidence } from "./analytics/read";
 import { bestWeekday, type Coverage, type Periods } from "./analytics/trend";
 import { positive } from "./dashboard/pulse-core";
 
@@ -14,7 +16,8 @@ export interface AnalyticsSummary {
   window: RangeWindow;
   totals: { views: number; likes: number; comments: number; shares: number; saves: number; engagement: number };
   previous: { views: number; engagement: number };
-  series: ({ date: string } & Record<Platform, number>)[];
+  /** R1619: null for a platform on a day none of its accounts synced (a gap in the chart, not a 0). */
+  series: ({ date: string } & Record<Platform, number | null>)[];
   /** 1140: interactions per view for each day, null on days with no views (never drawn as zero). */
   engagementSeries: { date: string; value: number | null }[];
   /**
@@ -41,6 +44,8 @@ export interface AnalyticsSummary {
   byAccount: { accountId: string; platform: Platform; username: string; avatar: string | null; views: number; engagement: number; posts: number; saves: number; lastSyncAt: string | null }[];
   /** The accounts these numbers cover; null = every account. */
   accountIds: string[] | null;
+  /** R1619: how fresh each covered account's numbers are (lib/analytics/read.ts). Absent when it could not be read. */
+  meta?: AnalyticsMeta;
 }
 
 const STANDOUT_ROWS = 24;
@@ -54,6 +59,12 @@ export async function getAnalytics(userId: string, rangeDays = 30, accountIds: s
   // R1387: the app gets direct thumbnail links and the web gets preview paths, so each keeps its own copy.
   const app = await fromApp();
   return cached(`analytics:${userId}:${w.from}:${w.to}:${ids ? ids.join(",") : "all"}:${app ? "app" : "web"}`, 60_000, () => computeAnalytics(userId, w, ids, app));
+}
+
+/** R1619: a day no account of a platform synced is a gap in its line, not a 0 (syncEvidence says which days did). */
+async function gapSeries(series: AnalyticsSummary["series"], rows: { capturedAt: Date; target: { platform: string; socialAccountId: string | null } }[], w: RangeWindow) {
+  const e = await syncEvidence(rows, w.from.slice(0, 10), w.to.slice(0, 10));
+  if (e) gapUnsyncedDays(series, e.byPlatform, e.synced);
 }
 
 async function computeAnalytics(userId: string, w: RangeWindow, accountIds: string[] | null, app: boolean): Promise<AnalyticsSummary> {
@@ -95,7 +106,8 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
       e.acts += r.likes + r.comments + r.shares + r.saves;
     }
   }
-  const series = [...days].map(([date, v]) => ({ date, ...v }));
+  const series: AnalyticsSummary["series"] = [...days].map(([date, v]) => ({ date, ...v }));
+  await gapSeries(series, rows, w);
   // A day with no views has no engagement rate: null, so the chart leaves a gap instead of drawing 0%.
   const engagementSeries = [...dayEng].map(([date, e]) => ({ date, value: e.views ? (e.acts / e.views) * 100 : null }));
 
@@ -114,7 +126,7 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
   const topIds = ranked.slice(0, STANDOUT_ROWS).map(([id]) => id);
 
   // 1154: a weekday claim needs a pattern, judged on UTC days like the rest of the page (it used local getDay()).
-  const bestWd = bestWeekday(series.map((s) => ({ date: s.date, views: PLATFORMS.reduce((a, p) => a + s[p], 0) })));
+  const bestWd = bestWeekday(series.filter((s) => PLATFORMS.some((p) => s[p] !== null)).map((s) => ({ date: s.date, views: PLATFORMS.reduce((a, p) => a + (s[p] ?? 0), 0) })));
 
   // One query for the standouts' titles, links and thumbnails (1140: a list, not just the single best).
   const targets = topIds.length
@@ -203,10 +215,12 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
       .findFirst({ where: { target: { ...scope, ...(platform ? { platform } : {}) } }, orderBy: { capturedAt: "asc" }, select: { capturedAt: true } })
       .then((r) => r?.capturedAt.getTime() ?? null)
       .catch(() => null);
-  const [connectedRows, firsts, synced] = await Promise.all([
+  const metaIds = accountIds ? Promise.resolve(accountIds) : db.socialAccount.findMany({ where: { userId, status: { not: "disconnected" } }, select: { id: true } }).then((xs) => xs.map((a) => a.id));
+  const [connectedRows, firsts, synced, meta] = await Promise.all([
     db.socialAccount.findMany({ where: { userId, status: "connected", ...(accountIds ? { id: { in: accountIds } } : {}) }, select: { platform: true } }),
     Promise.all(live.length ? live.map((p) => firstOf(p)) : [firstOf()]),
     db.accountSyncState.aggregate({ where: { account: { userId, ...(accountIds ? { id: { in: accountIds } } : {}) } }, _max: { lastSyncAt: true } }).catch(() => null),
+    metaIds.then((ids) => analyticsMeta(ids)).catch(() => undefined),
   ]);
   const connectedSet = new Set(connectedRows.map((r) => r.platform));
 
@@ -215,6 +229,7 @@ async function computeAnalytics(userId: string, w: RangeWindow, accountIds: stri
     window: w,
     byAccount,
     accountIds,
+    ...(meta ? { meta } : {}),
     totals: { views: sum(cur, "views"), likes: sum(cur, "likes"), comments: sum(cur, "comments"), shares: sum(cur, "shares"), saves: sum(cur, "saves"), engagement: eng(cur) },
     previous: { views: sum(prev, "views"), engagement: eng(prev) },
     series,

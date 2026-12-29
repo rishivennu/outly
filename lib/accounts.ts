@@ -31,6 +31,9 @@ export async function saveConnectedAccount(userId: string, platform: Platform, p
     tokenExpiresAt: prof.expiresAt ?? null,
     metadata: prof.metadata ? JSON.stringify(prof.metadata) : null,
     status: "connected",
+    // R1619: a new sign-in clears what the last token refresh said.
+    refreshError: null,
+    refreshErrorAt: null,
   };
   const e = await entitlements(userId);
   // Count and write in one serializable transaction, so two connects finishing at once can't both take the last place.
@@ -78,6 +81,9 @@ export async function saveConnectedAccount(userId: string, platform: Platform, p
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
   forgetHome(userId); // R1555: the setup flow ticks "connect" on the next Home (OAuth comes back on a GET)
+  // R1619: a reconnect starts the account's sync health over. Left alone, a cooldown earned by the old sign-in (up to
+  // 24 hours) kept the fresh one unsynced and still reading "reconnect" or "missing permissions".
+  await db.accountSyncState.updateMany({ where: { accountId: acct.id }, data: { cooldownUntil: null, lastError: null, lastErrorAt: null, failCount: 0, authFails: 0 } }).catch(() => {});
   await subscribeDms(platform, acct);
   await noticeAccountConnected(acct); // 1118: never throws
   // R1433: only a change into connected is an event; signing in again on a connected account changes nothing for a subscriber.

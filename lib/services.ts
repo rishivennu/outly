@@ -5,6 +5,7 @@ import { db } from "./db";
 import { HttpError } from "./http";
 import { isPlatform, PLATFORMS, REMOVAL, STOPPABLE, type Platform, type RemoveMode } from "./domain";
 import { enqueue } from "./queue";
+import { wakePost } from "./schedule/rebook";
 import { spendPost, spendXPosts } from "./billing/entitlements";
 import { recordVoice } from "./ai/voice";
 import { recordLaunch } from "./ai/signals";
@@ -114,6 +115,10 @@ export function targetView(t: PostTarget) {
     errorCode: t.errorCode,
     errorDetail: t.errorMessage,
     attempts: t.attempts,
+    /** R1619: when a destination that ran out of quick retries is tried again (null = not waiting on one). */
+    retryAt: t.retryAt?.toISOString() ?? null,
+    /** R1619: the platform was asked to publish it ("processing" after this = the platform is processing it). */
+    publishRequested: !!t.publishRequestedAt,
     publishedAt: t.publishedAt?.toISOString() ?? null,
     /** Taken down on the platform through Outlly: deleted, or hidden (YouTube private). */
     removeMode: (t.removeMode as RemoveMode | null) ?? null,
@@ -275,6 +280,20 @@ export function destinationName(platform: string, accountId: string | null | und
   return a ? `${p} (${fmtHandle(a.username)})` : p;
 }
 
+/**
+ * R1619: the post's files must be whole before it goes. Sending now needs every file ready; booking for later lets a
+ * file that is still processing through (it is done long before the time, and the sweep finishes one a lost job left) but never
+ * one still uploading or one that failed.
+ */
+export function assertLaunchMedia(files: (Pick<Media, "id" | "status"> | null | undefined)[], mode: "now" | "schedule") {
+  for (const m of files) {
+    if (!m) continue;
+    if (m.status === "failed") throw new HttpError(409, "This file didn't finish uploading or couldn't be read, so it can't be posted. Upload it again.", "MEDIA_FAILED", { mediaId: m.id, status: m.status });
+    if (m.status === "uploading" || (mode === "now" && m.status === "processing"))
+      throw new HttpError(409, m.status === "uploading" ? "This file is still uploading. Send it once the upload finishes." : "This file is still being processed. Send it in a moment.", "MEDIA_NOT_READY", { mediaId: m.id, status: m.status });
+  }
+}
+
 export async function launchPost(userId: string, postId: string, mode: "now" | "schedule", scheduledAt: Date | null, simulate: SimulationMode) {
   const post = await ownedPost(userId, postId);
   if (post.targets.length === 0) throw new HttpError(400, "Pick at least one place to send it.");
@@ -285,6 +304,9 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   // "queued" uploaded and published it a second time, a duplicate on the creator's own account (1028 review).
   const toSend = post.targets.filter((t) => t.platformStatus !== "published");
   if (toSend.length === 0) throw new HttpError(409, "It's already live everywhere you picked.");
+  // R1619: the studio launched posts on files still uploading, still processing or failed (only the public API checked),
+  // and they failed later on the platform. Now one gate, here, for every surface that launches.
+  assertLaunchMedia([post.media, ...(post.items ?? []).map((i) => i.media)], mode);
   await assertPlatformsOpen(userId, toSend.map((t) => t.platform));
   const accounts = await connectedAccounts(userId);
   const scope = await requestScope(userId);
@@ -326,10 +348,11 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
     await db.$transaction([
       ...toSend.map((t) =>
         // R1425: a new run starts clean, so a lookup by words never reaches back to an earlier run's request time.
-        db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "pending", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, uploadRef: null, publishRequestedAt: null } }),
+        // R1619: restarts and a pending long retry start over too; what happened before stays in PostTargetAttempt.
+        db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "pending", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, restarts: 0, retryAt: null, uploadRef: null, publishRequestedAt: null } }),
       ),
     ]);
-    await enqueue("SCHEDULED_POST", { postId: post.id }, { delayMs: scheduledAt.getTime() - Date.now(), jobId: `sched-${post.id}-${scheduledAt.getTime()}` });
+    await wakePost(post.id, scheduledAt); // R1619 W10: never throws; the sweep sends it if the queue was down
     await import("./webhooks").then((m) => m.emitPostEvent("post.scheduled", post.id)).catch(() => {}); // R1424, never throws
     return;
   }
@@ -344,7 +367,7 @@ export async function launchPost(userId: string, postId: string, mode: "now" | "
   void recordLaunch(userId, post); // R1544
   await db.$transaction(
     toSend.map((t) =>
-      db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "queued", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, uploadRef: null, publishRequestedAt: null } }),
+      db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "queued", socialAccountId: acctOf.get(t.id)!.id, errorCode: null, errorMessage: null, attempts: 0, restarts: 0, retryAt: null, uploadRef: null, publishRequestedAt: null } }),
     ),
   );
   // jobId comes from the claim, not the clock: a duplicate request never gets this far, and a later
@@ -428,7 +451,7 @@ export async function cancelTargets(userId: string, postId: string, targetIds?: 
   if (post.status !== "publishing") throw new HttpError(409, post.status === "scheduled" ? "This one is booked for later. Unschedule it instead." : "Nothing is on its way right now.");
   const r = await db.postTarget.updateMany({
     where: { postId, platformStatus: { in: [...STOPPABLE] }, ...(targetIds ? { id: { in: targetIds } } : {}) },
-    data: { platformStatus: "failed", errorCode: "CANCELED", errorMessage: "Stopped by the creator before it was sent." },
+    data: { platformStatus: "failed", errorCode: "CANCELED", errorMessage: "Stopped by the creator before it was sent.", retryAt: null },
   });
   await syncPost(postId);
   return r.count;
@@ -455,7 +478,7 @@ export async function retryTarget(userId: string, targetId: string) {
   const stamp = new Date();
   const won = await db.postTarget.updateMany({
     where: { id: t.id, platformStatus: "failed" },
-    data: { platformStatus: "queued", socialAccountId: acct.id, errorCode: null, errorMessage: null, attempts: 0, updatedAt: stamp, ...(restart ? { uploadRef: null, publishRequestedAt: null } : {}) },
+    data: { platformStatus: "queued", socialAccountId: acct.id, errorCode: null, errorMessage: null, attempts: 0, restarts: 0, retryAt: null, updatedAt: stamp, ...(restart ? { uploadRef: null, publishRequestedAt: null } : {}) },
   });
   if (won.count !== 1) throw new HttpError(409, "Nothing to retry here.");
   try {
@@ -466,7 +489,7 @@ export async function retryTarget(userId: string, targetId: string) {
     // still this claim's untouched "queued"; if this write fails too, the sweeper requeues the stale "queued" one.
     await db.postTarget.updateMany({
       where: { id: t.id, platformStatus: "queued", updatedAt: stamp },
-      data: { platformStatus: "failed", socialAccountId: t.socialAccountId, errorCode: t.errorCode, errorMessage: t.errorMessage, attempts: t.attempts, uploadRef: t.uploadRef, publishRequestedAt: t.publishRequestedAt },
+      data: { platformStatus: "failed", socialAccountId: t.socialAccountId, errorCode: t.errorCode, errorMessage: t.errorMessage, attempts: t.attempts, restarts: t.restarts, uploadRef: t.uploadRef, publishRequestedAt: t.publishRequestedAt },
     });
     throw err;
   }

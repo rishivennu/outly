@@ -305,9 +305,9 @@ export function PulseHome({
       { key: "views", icon: "views", label: "Views", value: unread ? dash : compact(views), d: deltaView("views", vt, views, pViews), spark: sp(c.views), hint: vHint },
       { key: "inter", icon: "interactions", label: "Interactions", value: unread ? dash : compact(inter), d: deltaView("inter", trend(inter, pInter, per, cov), inter, pInter), spark: sp(c.interactions), hint: "Likes, comments and shares." },
       { key: "eng", icon: "engagement", label: "Engagement", value: unread || !views ? dash : `${er.toFixed(1)}%`, d: deltaView("eng", pointsTrend(er, pEr, views, pViews, per, cov), er, pEr), spark: engSpark, hint: "Interactions per hundred views." },
-      { key: "posts", icon: "posts", label: "Posts sent", value: String(posts), d: deltaView("posts", trend(posts, pPosts, per), posts, pPosts), spark: sp(c.posts), hint: `${pPosts} the period before.` },
+      { key: "posts", icon: "posts", label: "Posts sent", value: String(posts), d: deltaView("posts", trend(posts, pPosts, per), posts, pPosts), spark: fromFirstKnown(c.posts, knownMask(p.dates, kn && { from: kn.from, to: kn.to })), hint: `${pPosts} the period before.` },
     ];
-  }, [c, v, p, key, unread, curMask]);
+  }, [c, v, p, key, unread, curMask, kn]);
 
   const top = p.top[key] ?? [];
   const rows = useMemo(() => platformRows(p), [p]);

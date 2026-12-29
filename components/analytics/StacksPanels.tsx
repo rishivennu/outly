@@ -33,7 +33,8 @@ function valueOn(points: { date: string; value: number }[], day: string) {
  * Analytics groups (growth in Overview, the treemap and the flow in Performance).
  */
 export function useStacks(data: AnalyticsSummary) {
-  const daily = useMemo(() => data.series.map((row) => ({ date: row.date, value: PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0) })), [data.series]);
+  // R1619: a day no account synced is null in the series; it is left out here, never drawn as 0.
+  const daily = useMemo(() => data.series.filter((row) => PLATFORMS.some((p) => typeof row[p] === "number")).map((row) => ({ date: row.date, value: PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0) })), [data.series]);
 
   const flow = useMemo(() => {
     const rows = data.byPlatform.filter((b) => KINDS.some(({ k }) => (b[k] ?? 0) > 0));
@@ -58,7 +59,7 @@ type Stacks = ReturnType<typeof useStacks>;
 /** Growth summary: views per day with what changed since your last visit (followers first, then views by platform). */
 export function GrowthSince({ data, stacks, phrase, className }: { data: AnalyticsSummary; stacks: Stacks; phrase: string; className?: string }) {
   const changes = (ctx: VisitContext): VisitChange[] => {
-    const after = data.series.slice(ctx.index + 1);
+    const after = data.series.filter((row) => row.date.slice(0, 10) > ctx.date.slice(0, 10));
     const views: VisitChange[] = PLATFORMS.map((p) => ({ p, v: after.reduce((n, row) => n + (row[p] ?? 0), 0) }))
       .filter((x) => x.v > 0)
       .sort((a, b) => b.v - a.v)

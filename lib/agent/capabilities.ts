@@ -28,7 +28,8 @@ export async function accountCapabilities(ownerId: string, scope: string[] | nul
   if (!accts.length) return [];
   const platforms = [...new Set(accts.map((a) => a.platform))];
   const [ent, credits] = await Promise.all([
-    entitlements(ownerId).catch(() => null),
+    // R1619: unreadable entitlements keep X open here (schedulePost checks the plan again), but say so in the log.
+    entitlements(ownerId).catch((e) => (console.warn(JSON.stringify({ evt: "agent.caps", code: "ENTITLEMENTS_UNAVAILABLE", owner: ownerId, error: e instanceof Error ? e.message.slice(0, 200) : String(e) })), null)),
     Promise.all(platforms.map(async (p) => [p, !!(await creditsOut(p as never))] as const)).then((xs) => new Map(xs)),
   ]);
   return accts.map((a) => {

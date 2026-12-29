@@ -212,6 +212,10 @@ model SocialAccount {
   tokenExpiresAt DateTime?
   metadata       String? // JSON string
   status         String    @default("connected") // connected | needs_reconnect | disconnected
+  // R1619: the last token refresh that failed for a passing reason (network, platform down), as a short code; cleared
+  // by the next refresh that works. Set = "temporarily unavailable" (lib/account-state.ts). Never a token or a body.
+  refreshError   String?
+  refreshErrorAt DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -479,6 +483,11 @@ model PostTarget {
   errorCode       String?
   errorMessage    String?
   attempts        Int       @default(0)
+  // R1619: restarts of a send lost with its process (a deploy, a crash). Counted apart from attempts, so a restart
+  // never spends one of the platform-failure retries.
+  restarts        Int       @default(0)
+  // R1619: when the next automatic try is due ("Retry scheduled"); null while nothing is waiting.
+  retryAt         DateTime?
   practice        Boolean   @default(false) // true = rehearsal through MockPublisher; never shown as a real post
   publishRequestedAt DateTime? // set just before the irreversible "go public" call; a retry reconciles first
   publishedAt     DateTime?
@@ -504,6 +513,7 @@ model PostTarget {
   feature       ContentFeature? // R1318: the derived feature row of this destination
   parts         PostTargetPart[] // R1446: the thread's replies as they went out
   externalCopies ExternalPost[] // R1495: the Content Vault import of this very post
+  attemptLog    PostTargetAttempt[] // R1619: every retry, failure, restart and success of this destination
 
   // R1492: one row per account, so a post can go to several accounts on the same platform (3 Instagram accounts =
   // 3 rows). Rows not tied to an account yet (NULL) never collide; savePost keeps at most one per platform.
@@ -1268,6 +1278,7 @@ model Notice {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([kind, readAt, createdAt]) // R1619: the minute sweep's "mark old notices of a kind read" (was a full scan)
 }
 
 /// Reusable bits a creator builds up over time: caption presets, hashtag sets, templates, brand kit.
@@ -1915,6 +1926,9 @@ model AccountSyncState {
   lastError     String? // a short code (RATE_LIMITED, AUTH_EXPIRED, ...), never a token or body
   cooldownUntil DateTime? // set when the platform asked us to slow down
   targetsDone   Int       @default(0) // posts touched by the last run
+  failCount     Int       @default(0) // R1619: runs in a row that read nothing (backoff grows with it; 0 after a good run)
+  authFails     Int       @default(0) // R1619: runs in a row refused for the sign-in (2 = the account needs reconnecting)
+  lastErrorAt   DateTime? // R1619: when lastError was written
   updatedAt     DateTime  @updatedAt
 
   account SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -4863,4 +4877,50 @@ model UploadTelemetry {
   @@index([mediaId])
   @@index([createdAt])
   @@index([status, createdAt])
+}
+
+/// R1619: the durable journal behind the in-process queue (lib/queue/journal.ts). One row per enqueued job, written
+/// before its timer is set; a runner claims it with a lease it renews while it works. After a restart, waiting rows
+/// and rows whose lease ran out are armed again, so a deploy no longer drops jobs. Done rows are pruned after 3 days.
+model QueueJob {
+  id         String    @id @default(cuid())
+  key        String? // the caller's jobId: a second enqueue with the same key while one waits is dropped
+  name       String // JobName (lib/queue/jobs.ts)
+  queue      String // queueFor(name, data)
+  data       String // the payload as JSON
+  status     String    @default("waiting") // waiting | running | done | failed
+  runAt      DateTime
+  starts     Int       @default(0) // times a runner claimed it (a crash or a lost lease starts it again, up to 3)
+  leaseUntil DateTime? // a running row whose lease is past lost its runner
+  owner      String? // the process holding the lease
+  lastError  String? // short, never a token
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  doneAt     DateTime?
+
+  @@index([status, runAt])
+  @@index([key, status])
+}
+
+/// R1619: the history of one destination's sends: every automatic retry, scheduled retry, failure, restart after a
+/// lost process, late slot and success. Append-only: a retry by the creator no longer erases why it failed.
+model PostTargetAttempt {
+  id        String   @id @default(cuid())
+  targetId  String
+  postId    String
+  platform  String
+  n         Int // this row's place in the destination's history (1 = the first row)
+  step      String // upload | publish | status | schedule | sweep
+  outcome   String // retry | retry_scheduled | failed | published | restarted | late
+  code      String? // PublisherError code
+  failClass String? // temporary | user | permanent (lib/posts/failure-core.ts)
+  message   String? // plain words
+  technical String? // the platform's detail with secrets masked, at most 2000 characters
+  waitMs    Int? // wait before the next try
+  createdAt DateTime @default(now())
+
+  target PostTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId, createdAt])
+  @@index([createdAt])
 }

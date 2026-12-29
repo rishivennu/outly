@@ -299,7 +299,7 @@ async function loadTargets(userId: string, postId: string) {
 }
 
 /** Live numbers for ONE destination, or the reason there are none. The only place a platform is called. */
-export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): Promise<TargetInsights> {
+export async function targetInsights(t: Row, opts: { refresh?: boolean; quiet?: boolean } = {}): Promise<TargetInsights> {
   const platform = t.platform as Platform;
   const name = isPlatform(platform) ? PLATFORM_META[platform].name : t.platform;
   const base: TargetInsights = {
@@ -324,7 +324,8 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
   const liOff = platform === "linkedin" && !(await linkedinNumbersUsable(t.socialAccount?.userId));
   if ((!run && platform !== "x") || !SUPPORTED.includes(platform) || xOff || liOff) return { ...base, status: "unavailable", message: `Outlly can't read per-post analytics from ${name} yet. Open the post on ${name} to see them.` };
   const acct = t.socialAccount;
-  if (!acct || acct.status !== "connected") return { ...base, status: "error", code: "NOT_CONNECTED", message: `Reconnect ${name} in Accounts to see this post's numbers.` };
+  // R1619: a destination whose account was removed has no account id: nothing to ask.
+  if (!acct || !t.socialAccountId || acct.status !== "connected") return { ...base, status: "error", code: "NOT_CONNECTED", message: `Reconnect ${name} in Accounts to see this post's numbers.` };
   // R1426/R1427: switched off: no call, no error, so the sync and reconcile pass over it quietly.
   if (!(await credentialPlatformUsable(platform, acct.userId))) return { ...base, status: "unavailable", message: `${name} is switched off on Outlly right now, so there are no live numbers.` };
   // Every X read is billed: the sheet shows stored numbers and reads X itself at most once a day per post.
@@ -362,8 +363,9 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean } = {}): 
                 ? `We couldn't reach ${name} just now. Try again in a minute.`
                 : `${name} didn't return numbers for this post.`;
     const ref = platformErrorRef(pe.technical);
-    console.warn(`[insights] ${platform} ${t.id}: ${pe.code}${ref ? ` (${ref})` : ""}`); // the platform's error numbers only: no token, no body
-    return { ...base, status: "error", code: pe.code, message: msg, ...(flagged === "up" ? { seen: true } : {}) };
+    // The platform's error numbers only: no token, no body. R1619: the background sync logs one line per account instead.
+    if (!opts.quiet) console.warn(`[insights] ${platform} ${t.id}: ${pe.code}${ref ? ` (${ref})` : ""}`);
+    return { ...base, status: "error", code: pe.code, message: msg, ...(flagged === "up" ? { seen: true } : {}), ...(pe.retryAfterMs !== undefined ? { retryAfterMs: pe.retryAfterMs } : {}) };
   }
 }
 

@@ -70,6 +70,8 @@ export async function notifyTrashDue(now = new Date(), opts: { owners?: number }
       const posted = rows.filter((m) => m._count.posts + m._count.postItems > 0).length;
       const n = trashNotice({ files: rows.length, bytes: rows.reduce((a, m) => a + mediaBytes(m), 0), purgeFrom, capacity: c.paid ? capacityLine(c.s) : null, posted });
       const key = trashNoticeKey(userId, rows[0]!.deletedAt!, now);
+      // R1619 W9: look first, so the usual "already told today" case never reaches a unique-key error in the log.
+      if (await db.notice.findUnique({ where: { key }, select: { id: true } })) continue;
       const told = await db
         .$transaction(async (tx) => {
           await tx.notice.create({ data: { userId, ...n, key } });
@@ -137,6 +139,7 @@ export async function checkOwner(userId: string, now = new Date()) {
   const n = capacityNotice(c.state, line, c.s.trashBytes);
   const key = storageNoticeKey(userId, c.state, now);
   const level = c.state;
+  if (await db.notice.findUnique({ where: { key }, select: { id: true } })) return false;
   const ok = await db
     .$transaction(async (tx) => {
       await tx.notice.create({ data: { userId, ...n, key } });

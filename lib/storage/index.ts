@@ -236,15 +236,20 @@ const MISSING_TTL_MS = 60_000;
  * for the same key share one promise, and a key that does not exist is remembered
  * as missing for a minute so a broken thumbnail does not cost a request per render.
  */
-let pending: { keys: Map<string, { resolve: (u: string | null) => void; reject: (e: unknown) => void }[]>; ttl: number } | null = null;
+type Batch = { keys: Map<string, { resolve: (u: string | null) => void; reject: (e: unknown) => void }[]>; ttl: number };
+// R1619: one batch (and one in-flight sign) per lifetime. A single shared batch took the FIRST caller's ttl, so a publish
+// asking for a 6-hour link that joined a preview's batch got a 1-hour one, which a platform fetching hours later found dead.
+const pending = new Map<number, Batch>();
 const inflight = new Map<string, Promise<string | null>>();
 
 function flushSoon(ttlSec: number) {
-  if (pending) return pending;
-  pending = { keys: new Map(), ttl: ttlSec };
+  const open = pending.get(ttlSec);
+  if (open) return open;
+  const fresh: Batch = { keys: new Map(), ttl: ttlSec };
+  pending.set(ttlSec, fresh);
   setTimeout(async () => {
-    const batch = pending!;
-    pending = null;
+    const batch = fresh;
+    pending.delete(ttlSec);
     const keys = [...batch.keys.keys()];
     try {
       const urls = keys.length === 1 ? new Map([[keys[0], await sbStorage.signedUrl(keys[0], batch.ttl).catch(() => null)]]) : await sbStorage.signedUrls(keys, batch.ttl);
@@ -259,23 +264,31 @@ function flushSoon(ttlSec: number) {
       for (const k of keys) batch.keys.get(k)!.forEach((w) => w.reject(e));
     }
   }, 0);
-  return pending;
+  return fresh;
 }
+
+/**
+ * How long a cached link must still live to be handed out again. R1619: a publish link (longer than an hour) must keep
+ * 90% of what was asked, so a platform that fetches late (Instagram containers, a long retry) never gets one about to
+ * die; a preview link keeps the old 25%.
+ */
+export const minLeftMs = (ttlSec: number) => (ttlSec > 3600 ? ttlSec * 900 : ttlSec * 250);
 
 function signBatched(key: string, ttlSec: number): Promise<string | null> {
   const hit = signCache.get(key);
   const now = Date.now();
-  // reuse a URL while it still has >25% of its life left; remember misses briefly
-  if (hit && (hit.url ? hit.exp - now > ttlSec * 250 : hit.exp > now)) return Promise.resolve(hit.url);
-  const running = inflight.get(key);
+  // reuse a URL while it still has enough of its life left (minLeftMs); remember misses briefly
+  if (hit && (hit.url ? hit.exp - now > minLeftMs(ttlSec) : hit.exp > now)) return Promise.resolve(hit.url);
+  const flight = `${ttlSec}:${key}`;
+  const running = inflight.get(flight);
   if (running) return running;
   const p = new Promise<string | null>((resolve, reject) => {
     const b = flushSoon(ttlSec);
     const list = b.keys.get(key) ?? [];
     list.push({ resolve, reject });
     b.keys.set(key, list);
-  }).finally(() => inflight.delete(key));
-  inflight.set(key, p);
+  }).finally(() => inflight.delete(flight));
+  inflight.set(flight, p);
   return p;
 }
 

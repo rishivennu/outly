@@ -106,9 +106,9 @@ export async function savePreferences(ownerId: string, actorId: string, patch: P
   return view.preferences;
 }
 
-/** The owner's timezone (User.timezone), UTC when unreadable. */
+/** The owner's timezone (User.timezone), UTC when it is not a valid zone. R1619: a failed read throws, never a silent UTC. */
 export async function ownerTimezone(ownerId: string): Promise<string> {
-  const u = await db.user.findUnique({ where: { id: ownerId }, select: { timezone: true } }).catch(() => null);
+  const u = await db.user.findUnique({ where: { id: ownerId }, select: { timezone: true } });
   const tz = u?.timezone || "UTC";
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });

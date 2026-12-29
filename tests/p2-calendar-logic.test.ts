@@ -87,7 +87,7 @@ describe("requires attention", () => {
     expect(attentionFor(post(), [acct()], NOW)).toEqual([]);
     expect(displayStatus(post(), [])).toBe("scheduled");
     expect(displayStatus(post({ status: "draft" }), [])).toBe("draft");
-    expect(DISPLAY_LABEL.attention).toBe("Requires attention");
+    expect(DISPLAY_LABEL.attention).toBe("Needs attention");
   });
   test("disconnected, needs reconnect, missing and expiring accounts", () => {
     expect(attentionFor(post(), [acct({ status: "disconnected" })], NOW)[0].code).toBe("account_disconnected");
@@ -145,7 +145,7 @@ describe("wiring kept", () => {
     const s = src("components/posts/PostSheet.tsx");
     expect(s).toContain("/cancel`");
     expect(s).toContain("recoveryActions(");
-    expect(src("components/shared/StatusBadge.tsx")).toContain('attention: { label: "Requires attention"');
+    expect(src("components/shared/StatusBadge.tsx")).toContain('attention: { label: "Needs attention"');
     for (const f of ["CalendarView", "DayView", "MonthView", "UpcomingList", "ViewSwitch", "PostCard", "MoveDialog", "QuickActions", "DraftsTray"]) {
       const t = src(`components/calendar/${f}.tsx`);
       expect(t).not.toMatch(/[\u2013\u2014]/);

@@ -6,6 +6,7 @@ import { decrypt, encrypt } from "../crypto";
 import { isPlatform } from "../domain";
 import { publisherForAccount } from "../social/registry";
 import { asPublisherError, PublisherError, type AccountContext } from "../social/types";
+import type { DisconnectCause } from "../webhooks";
 
 /** Refresh when the access token has less than this left. */
 export const REFRESH_AHEAD_MS = 5 * 60_000;
@@ -68,13 +69,17 @@ async function refreshNow(stale: SocialAccount, aheadMs: number, retried = false
     // Another instance refreshed between our read and our call: its token is the good one.
     const now = await db.socialAccount.findUnique({ where: { id: cur.id } }).catch(() => null);
     if (now && now.status === "connected" && now.accessToken !== cur.accessToken) return now;
-    if (pe.retryable) throw pe; // network / rate limit / platform down: try again later, the account is fine
+    if (pe.retryable) {
+      // Network / rate limit / platform down: try again later, the account is fine. R1619: remembered on the row, so the
+      // account reads "temporarily unavailable" (lib/account-state.ts) until a refresh works, and System Health counts it.
+      await db.socialAccount.updateMany({ where: { id: cur.id }, data: { refreshError: pe.code, refreshErrorAt: new Date() } }).catch(() => {});
+      console.warn(JSON.stringify({ evt: "token.refresh_failed", account: cur.id, platform: cur.platform, code: pe.code }));
+      throw pe;
+    }
     // R1426 S1: a rotating refresh token (Bluesky answers ExpiredToken or InvalidToken) that changed since we read it
     // was rotated by someone else: try once more with the stored one before calling the account signed out.
     if (!retried && pe.code === "AUTH_EXPIRED" && now && now.status === "connected" && now.refreshToken && now.refreshToken !== cur.refreshToken) return refreshNow(now, aheadMs, true);
-    const moved = await db.socialAccount.updateMany({ where: { id: cur.id, accessToken: cur.accessToken, status: "connected" }, data: { status: "needs_reconnect" } }).catch(() => ({ count: 0 }));
-    // R1433: only the request that made the change tells the webhooks, so two failed refreshes send one event.
-    if (moved.count === 1) await import("../webhooks").then((w) => w.emitAccountDisconnected(cur.id, "token_refresh_refused")).catch(() => {});
+    await markAccountAuth(cur.id, cur.accessToken, "token_refresh_refused");
     throw new PublisherError("AUTH_EXPIRED", "Authorization expired", pe.technical ?? pe.message, false);
   }
   // R1426 S1: compare-and-set on the refresh token we sent. A refresh that rotates it makes the old one useless, so
@@ -85,6 +90,8 @@ async function refreshNow(stale: SocialAccount, aheadMs: number, retried = false
       accessToken: encrypt(fresh.accessToken),
       ...(fresh.refreshToken ? { refreshToken: encrypt(fresh.refreshToken) } : {}),
       tokenExpiresAt: fresh.expiresAt ?? null,
+      refreshError: null,
+      refreshErrorAt: null,
     },
   });
   const row = await db.socialAccount.findUnique({ where: { id: cur.id } });
@@ -92,6 +99,26 @@ async function refreshNow(stale: SocialAccount, aheadMs: number, retried = false
   if (!saved.count && row.status !== "connected") throw new PublisherError("AUTH_EXPIRED", "Authorization expired", `The ${cur.platform} account needs reconnecting.`, false);
   return row;
 }
+
+/**
+ * R1619: the one way a refused sign-in moves an account to "needs_reconnect" (a token refresh, a publish, the analytics
+ * sync). Before, each caller wrote it itself and the analytics sync never did, so a revoked Facebook Page token was asked
+ * every 30 minutes for weeks. Conditional on the encrypted token the caller used (`usedToken`; null = any): a reconnect
+ * that stored a new token meanwhile wins. Only the call that made the change tells the webhooks (R1433) and logs it.
+ * Returns true when this call made the change.
+ */
+export async function markAccountAuth(accountId: string, usedToken: string | null, cause: DisconnectCause): Promise<boolean> {
+  const moved = await db.socialAccount
+    .updateMany({ where: { id: accountId, status: "connected", ...(usedToken ? { accessToken: usedToken } : {}) }, data: { status: "needs_reconnect" } })
+    .catch(() => ({ count: 0 }));
+  if (moved.count !== 1) return false;
+  console.warn(JSON.stringify({ evt: "account.reconnect_required", account: accountId, cause }));
+  await import("../webhooks").then((w) => w.emitAccountDisconnected(accountId, cause)).catch(() => {});
+  return true;
+}
+
+/** R1619: whether a refresh for this account is running in this process right now ("refreshing" in lib/account-state.ts). */
+export const refreshingNow = (accountId: string) => inflight.has(accountId);
 
 export function accountContext(acct: SocialAccount): AccountContext {
   return {

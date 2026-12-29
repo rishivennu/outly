@@ -31,6 +31,7 @@ import { GoalRing } from "@/components/home/GoalRing";
 import { IdeaBank } from "@/components/home/IdeaBank";
 import { RecycleCard } from "@/components/home/RecycleCard";
 import { SendingNow } from "@/components/home/SendingNow";
+import { NeedsAttention } from "@/components/home/NeedsAttention";
 import { WeekPulse } from "@/components/home/WeekPulse";
 import { PageFresh } from "@/components/shell/PageFresh";
 import { WeekRecap } from "@/components/home/WeekRecap";
@@ -248,6 +249,10 @@ async function pulseView(user: HomeUser, canSwitch: boolean, setup: Setup, nonce
           welcome && <WelcomeSubscribe firstName={firstName} offer={welcome.offer} freeLimit={welcome.freeLimit} freePeriod={welcome.freePeriod} foundingFull={founding?.kind === "full" ? founding.limit : null} trial={welcome.trial} />
         ))}
       </div>
+      {/* R1619: the Needs attention list sits above the numbers; it renders nothing (and the frame collapses) when empty. */}
+      <div className="page-frame pb-4 empty:hidden">
+        <NeedsAttention />
+      </div>
       <Suspense fallback={<PulseSkeleton firstName={firstName} nextPost={nextPost} bar={barRow} />}>
         <PulseBlock data={data} firstName={firstName} canSwitch={canSwitch} nextPost={nextPost} focus={scope.active ? { platform: scope.active.platform, username: scope.active.username } : null} nonce={nonce} fallback={classic} accounts={accounts} pick={pick} owner={user.id} hasIntel={hasIntel} intel={intel} clipper={clipper} />
       </Suspense>
@@ -366,6 +371,12 @@ async function classicView(user: HomeUser, canSwitch: boolean, recapAtParam: str
           {pulse && <WeekPulse p={pulse} />}
           {intel && <IntelligencePulseCard p={intel} />}
           {saved && <TimeSavedCard t={saved} />}
+        </div>
+      )}
+      {/* Inside the pulse view (firstRun false) the list is already on the page above the numbers. */}
+      {firstRun && (
+        <div className="page-frame pb-4 empty:hidden">
+          <NeedsAttention />
         </div>
       )}
       {started && (

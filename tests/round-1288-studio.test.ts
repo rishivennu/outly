@@ -43,7 +43,9 @@ describe("1. StatCard on the analytics KPI row", () => {
     expect(view).not.toContain("<dl className=\"mt-10 grid");
   });
   test("views and engagement draw their series, comparisons only when fair", () => {
-    expect(view).toContain("values: data.series.map((row) => PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0)),");
+    // R1619: days no account synced are left out of the line, never drawn as a zero.
+    expect(view).toContain('const viewDays = data.series.filter((row) => PLATFORMS.some((p) => typeof row[p] === "number"));');
+    expect(view).toContain("values: viewDays.map((row) => PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0)),");
     expect(view).toContain("data.engagementSeries.filter((p): p is { date: string; value: number } => p.value !== null)");
     expect(view).toContain("pointsTrend(data.totals.engagement, data.previous.engagement, data.totals.views, data.previous.views, data.periods, data.coverage)");
     expect(view).toContain("delta: change,");

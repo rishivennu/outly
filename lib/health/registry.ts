@@ -77,10 +77,10 @@ export const PLATFORM_PROBE: Record<PlatformId, string> = {
 export const SERVICES: ServiceDef[] = [
   // Core
   m("db", "Database", "Core", "critical", 60, "db", "SELECT 1 round trip, timed; a slow answer is a warning, no answer is critical"),
-  m("app", "App & API", "Core", "critical", 60, "app", "GET /api/health on this deployment (HTTP status + its own DB probe) and the home page"),
+  m("app", "App & API", "Core", "critical", 60, "app", "GET /api/health on this deployment (HTTP status + its own DB probe) and the home page; this instance's memory (RSS, heap used vs limit)"),
   m("auth", "Sign in & sessions", "Core", "critical", 60, "auth", "Sign-in and session endpoints answer; failed sign-in codes and sessions created in the last hour"),
   m("sweeper", "Minute sweeper (worker)", "Core", "critical", 60, "sweeper", "Heartbeat of the sweep this deployment relies on (cron pinger / Redis worker / in-process), plus overdue scheduled posts"),
-  m("queue", "Job queue", "Core", "high", 60, "queue", "Scheduled posts past their time, platform uploads queued and never picked up, retry backlog"),
+  m("queue", "Job queue", "Core", "high", 60, "queue", "Scheduled posts past their time, platform uploads queued and never picked up, retry backlog; saved jobs waiting or overdue, how long after their time posts went live (p50 / p90, 24 h), retries by error code"),
   m("storage", "Media storage", "Core", "critical", 120, "storage", "Storage driver configured and answering (bucket HEAD / local directory), signed URL generation"),
   m("notify", "Notification engine", "Creator", "high", 60, "notify", "Dead letters and failed deliveries in the last hour, oldest unprocessed event"),
   m("push", "Web Push", "Creator", "normal", 300, "push", "VAPID keys readable, push outbox backlog, push failure rate in the last hour"),
@@ -103,7 +103,7 @@ export const SERVICES: ServiceDef[] = [
   n("webhooks", "Platform webhooks", "Publishing", "Outlly polls the platforms for comments and metrics; no inbound platform webhook exists to monitor."),
   n("rate-limits", "Platform rate limits", "Publishing", "Rate-limit answers are recorded on the failed target (errorCode) and count in each platform's failure rate; there is no separate quota feed."),
   // Creator
-  m("analytics", "Analytics sync", "Creator", "normal", 600, "analytics", "Accounts whose background metric sync is more than a day late, last sync errors"),
+  m("analytics", "Analytics sync", "Creator", "normal", 600, "analytics", "Accounts whose background metric sync is more than a day late, last sync errors, accounts whose reads are refused for the sign-in"),
   m("billing", "Billing", "Creator", "high", 300, "billing", "Active gateway configured, failed vs succeeded payments in the last 24 h, payments pending over an hour"),
   m("live", "Live Assist & human handoff", "Creator", "high", 60, "live", "Customers waiting for a specialist (oldest wait), specialists online, notification failures on live requests"),
   m("tickets", "Support tickets", "Admin", "normal", 300, "tickets", "Urgent tickets with no reply for over 2 hours"),

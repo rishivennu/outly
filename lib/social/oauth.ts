@@ -12,5 +12,8 @@ export async function formPost(url: string, body: Record<string, string>, header
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
     body: new URLSearchParams(body),
+    // R1619: token exchanges and refreshes had no deadline. A token endpoint that hung held the account's single-flight
+    // refresh, and every send on that account waited behind it until the job died. A timeout is a NETWORK error: retried.
+    signal: AbortSignal.timeout(20_000),
   });
 }

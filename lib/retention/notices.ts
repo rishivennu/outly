@@ -103,7 +103,12 @@ export async function notify(userId: string, n: NoticeInput, opts: { email?: boo
   }
   const created = await db.notice
     .create({ data: { userId, kind: n.kind, tone: n.tone, title: n.title, body: n.body, href: n.href ?? null, action: n.action ?? null, key: n.key, readAt: d.bell ? null : now } })
-    .catch(() => null); // two workers racing on the same key: the other one won
+    .catch((e) => {
+      // Two workers racing on the same key: the other one won, and that is quiet. Anything else is a real failure: it
+      // is logged by name, and the caller carries on (the sweeps notify in loops; one bad row must not stop the rest).
+      if ((e as { code?: string } | null)?.code !== "P2002") console.error(JSON.stringify({ evt: "notice.create_failed", kind: n.kind, error: (e as Error)?.name ?? "error" }));
+      return null;
+    });
   if (!created) return { created: false, id: null };
   const rows = plannedRows(d);
   // Same once-per-key rule as the notice itself, so a retry never buzzes the phone twice.

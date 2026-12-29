@@ -6,6 +6,9 @@ import { readOptions, type YtVisibility } from "../target-options";
 import { youtubeDescription, youtubeTitle } from "./youtube-text";
 import { byteSource, PIECE } from "./media-io";
 
+/** R1619: a piece that fails on the wire is sent again from the session's offset this many times in a row at most. */
+export const PIECE_TRIES = 3;
+
 export interface GoogleTokens { access_token: string; refresh_token?: string; expires_in: number; id_token?: string; scope?: string }
 
 const YT_SCOPES = [
@@ -74,6 +77,7 @@ export class YouTubePublisher implements SocialPublisher {
     const ch = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
       headers: { authorization: `Bearer ${tok.access_token}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(15_000), // R1619: every YouTube call has a deadline now
     });
     if (!ch.ok) throw await httpFailure(ch, "youtube channel");
     const c = ((await ch.json()) as { items?: { id: string; snippet: { title: string; customUrl?: string; thumbnails?: { default?: { url: string } } } }[] }).items?.[0];
@@ -129,6 +133,7 @@ export class YouTubePublisher implements SocialPublisher {
         snippet: { title, description, categoryId: "22" },
         status: { privacyStatus: o.visibility, selfDeclaredMadeForKids: o.madeForKids },
       }),
+      signal: AbortSignal.timeout(20_000),
     });
     if (!init.ok) throw await httpFailure(init, "youtube resumable init");
     const location = init.headers.get("location");
@@ -140,11 +145,31 @@ export class YouTubePublisher implements SocialPublisher {
   /** Ask the resumable session how far it got; finish it if needed. null = session gone, start again. */
   private async resume(ctx: PublishContext, location: string): Promise<string | null> {
     const media = mainMedia(ctx);
-    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${media.size}`, "content-length": "0" }, signal: AbortSignal.timeout(20_000) });
-    if (q.status === 200 || q.status === 201) return ((await q.json()) as { id: string }).id;
+    const at = await this.where(location, media.size);
+    if (at === "gone") return null;
+    if (typeof at === "string") return at;
+    return this.sendFrom(location, media, at, "youtube resume upload");
+  }
+
+  /**
+   * R1619: ask the session how much it holds. A number = keep sending from there; a video id = it already finished;
+   * "gone" = the session expired or was refused (start a new one). A network error throws (retryable, session kept).
+   * R1592's redirect "manual" applies here too: the 308 is the answer, not a redirect.
+   */
+  private async where(location: string, size: number): Promise<number | string> {
+    const q = await fetch(location, { method: "PUT", headers: { "content-range": `bytes */${size}`, "content-length": "0" }, signal: AbortSignal.timeout(20_000), redirect: "manual" } as RequestInit);
+    if (q.status === 200 || q.status === 201) {
+      const id = ((await q.json().catch(() => null)) as { id?: string } | null)?.id;
+      // Finished, but the answer could not be read: the video exists. Never "gone" (a new session would upload a second
+      // video); the retry asks the session again.
+      if (!id) throw new PublisherError("NETWORK", "Connection problem", "youtube session check: finished without a readable video id");
+      return id;
+    }
     await q.body?.cancel().catch(() => {});
-    if (q.status !== 308) return null;
-    return this.sendFrom(location, media, kept(q), "youtube resume upload");
+    if (q.status === 308) return kept(q);
+    // 5xx: YouTube's side, the session may still be fine; let the retry ask again rather than start a second video.
+    if (q.status >= 500) throw new PublisherError("PLATFORM_DOWN", "Platform unavailable", `youtube session check: HTTP ${q.status}`);
+    return "gone";
   }
 
   /**
@@ -156,19 +181,25 @@ export class YouTubePublisher implements SocialPublisher {
     const src = await byteSource(media);
     const size = src.size;
     let at = from;
+    // R1619: a piece that fails on the wire (reset, timeout) is asked about and sent again from where the session stands,
+    // up to PIECE_TRIES in a row, instead of throwing the whole upload into a retry that starts by asking anyway.
+    let wire = 0;
     for (let stalls = 0; ; ) {
       const end = Math.min(at + PIECE, size);
       // Nothing left to send: an empty PUT asks the session to finish (or say what it is missing).
-      const put = await fetch(location, {
-        method: "PUT",
-        headers: { "content-length": String(end - at), "content-range": end > at ? `bytes ${at}-${end - 1}/${size}` : `bytes */${size}` },
-        ...(end > at ? await src.body(at, end) : { signal: AbortSignal.timeout(20_000) }),
-        // R1592: YouTube answers every piece but the last with 308 "Resume Incomplete", and Node's fetch reads a 308 as
-        // a redirect: with R1506's redirect "error" each piece after the first threw "fetch failed", so one 8 MiB piece
-        // went up per attempt and a video over about 40 MB ran out of retries (12-26, 12-27). "manual" hands the 308
-        // back as it is. Its copy of the body holds one piece at most (measured on Node 22: a 199 MB file at 79 MB RSS).
-        redirect: "manual",
-      } as RequestInit);
+      let put: Response;
+      try {
+        put = await this.piece(location, src, at, end, size);
+      } catch (e) {
+        if (++wire >= PIECE_TRIES || e instanceof PublisherError) throw e;
+        await new Promise((r) => setTimeout(r, 1500 * wire));
+        const now = await this.where(location, size);
+        if (now === "gone") throw new PublisherError("NETWORK", "Connection problem", `${what}: the upload session ended after a dropped piece`);
+        if (typeof now === "string") return now;
+        at = now;
+        continue;
+      }
+      wire = 0;
       if (put.status === 200 || put.status === 201) return ((await put.json()) as { id: string }).id;
       if (put.status !== 308) throw await httpFailure(put, what);
       await put.body?.cancel().catch(() => {}); // a 308 has no body worth reading; free the connection for the next piece
@@ -180,6 +211,22 @@ export class YouTubePublisher implements SocialPublisher {
     }
   }
 
+  /** One PUT of bytes [at, end), or an empty one asking the session to finish when at === end. */
+  private piece(location: string, src: Awaited<ReturnType<typeof byteSource>>, at: number, end: number, size: number): Promise<Response> {
+    return (async () => {
+      return fetch(location, {
+        method: "PUT",
+        headers: { "content-length": String(end - at), "content-range": end > at ? `bytes ${at}-${end - 1}/${size}` : `bytes */${size}` },
+        ...(end > at ? await src.body(at, end) : { signal: AbortSignal.timeout(20_000) }),
+        // R1592: YouTube answers every piece but the last with 308 "Resume Incomplete", and Node's fetch reads a 308 as
+        // a redirect: with R1506's redirect "error" each piece after the first threw "fetch failed", so one 8 MiB piece
+        // went up per attempt and a video over about 40 MB ran out of retries (12-26, 12-27). "manual" hands the 308
+        // back as it is. Its copy of the body holds one piece at most (measured on Node 22: a 199 MB file at 79 MB RSS).
+        redirect: "manual",
+      } as RequestInit);
+    })();
+  }
+
   async publish(ctx: PublishContext, videoId: string) {
     return this.getStatus(ctx, videoId);
   }
@@ -188,6 +235,7 @@ export class YouTubePublisher implements SocialPublisher {
     if (videoId.startsWith("session:")) return { state: "processing", ref: videoId };
     const r = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=status,processingDetails&id=${videoId}`, {
       headers: { authorization: `Bearer ${ctx.account.accessToken}` },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!r.ok) throw await httpFailure(r, "youtube status");
     const v = ((await r.json()) as { items: { status: { uploadStatus: string; rejectionReason?: string; privacyStatus?: string } }[] }).items[0];

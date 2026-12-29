@@ -278,6 +278,14 @@ export function asPublisherError(e: unknown): PublisherError {
   return new PublisherError("UNKNOWN", "Unexpected", e instanceof Error ? (e.stack ?? e.message) : String(e), false);
 }
 
+/** R1619: ms until the next midnight in Los Angeles, when Google resets API quotas (up to an hour out on the two clock-change days). */
+export function untilPacificMidnight(now: number) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(now));
+  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0) % 24;
+  const passed = (n("hour") * 3600 + Number(parts.find((p) => p.type === "minute")?.value ?? 0) * 60 + Number(parts.find((p) => p.type === "second")?.value ?? 0)) * 1000;
+  return Math.max(60_000, 86_400_000 - passed);
+}
+
 /** Map an HTTP failure to a human-safe code while keeping the raw detail for the disclosure panel. */
 export async function httpFailure(res: Response, what: string): Promise<PublisherError> {
   const body = await res.text().catch(() => "");
@@ -299,6 +307,15 @@ export async function httpFailure(res: Response, what: string): Promise<Publishe
   // R1407: 402 Payment Required. X is pay-per-use: with no credit left it refuses every billed call
   // ("credits-depleted"). Not the creator's doing and not a blip, so no automatic retry; they can send it again later.
   if (res.status === 402) return new PublisherError("OUT_OF_CREDITS", "API credits ran out", technical, false);
+  // R1619: Google answers a spent quota or a throttle with 403 and a reason, which read as "Not permitted" and failed the
+  // post for good. A throttle is retried like a 429; a spent daily quota waits until it resets (midnight Pacific), which is
+  // longer than any retry, so the post fails saying when to try again instead of retrying into the same wall.
+  if (res.status === 403 && /"reason"\s*:\s*"(rateLimitExceeded|userRateLimitExceeded)"/.test(body)) return withWait(new PublisherError("RATE_LIMITED", "Rate limited", technical), res);
+  if (res.status === 403 && /"reason"\s*:\s*"(quotaExceeded|dailyLimitExceeded)"/.test(body)) {
+    const e = new PublisherError("RATE_LIMITED", "Daily limit reached", technical);
+    e.retryAfterMs = untilPacificMidnight(Date.now());
+    return e;
+  }
   if (res.status === 403) {
     // 403 is usually a permission/tier problem, not an expired token. Only treat OAuth-ish bodies as reconnect.
     if (/token|oauth|expired|revoked|unauthori[sz]ed/i.test(body)) return new PublisherError("AUTH_EXPIRED", "Authorization expired", technical, false);

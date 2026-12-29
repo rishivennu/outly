@@ -163,7 +163,7 @@ const components = {
       errorCode: {
         type: ["string", "null"],
         enum: [...ERROR_CODES, null],
-        description: "Why this destination failed. PLATFORM_OFF: the platform is switched off on Outlly, nothing was sent. TOO_LONG: the words could not be cut to fit the platform's limit as it counts them, nothing was sent. OUT_OF_CREDITS: the platform refused the call because the API credits it is sent with ran out (X answers 402); send it again once they are back.",
+        description: "Why this destination failed. PLATFORM_OFF: the platform is switched off on Outlly, nothing was sent. TOO_LONG: the words could not be cut to fit the platform's limit as it counts them, nothing was sent. OUT_OF_CREDITS: the platform refused the call because the API credits it is sent with ran out (X answers 402); send it again once they are back. MISSED_SLOT: the post could not start until long after its time, so it was held back, nothing was sent; pick a new time or send it now.",
       },
       errorMessage: nstr,
     }),

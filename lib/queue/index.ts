@@ -12,7 +12,7 @@ interface Backend {
 }
 
 /** R1604: one in-process job: when it is due, and when it started (unset while it waits). */
-type InprocJob = { name: JobName; data: unknown; jobId?: string; due: number; started?: number; slow?: boolean };
+type InprocJob = { name: JobName; data: unknown; jobId?: string; due: number; started?: number; slow?: boolean; row?: string };
 type Inproc = {
   runner?: Runner;
   /** Job ids waiting (parked, or holding a timer): the de-dupe, and what waiting() answers. */
@@ -24,6 +24,8 @@ type Inproc = {
   /** settle() calls waiting for the next job to finish. */
   waiters?: Set<() => void>;
   clock?: ReturnType<typeof setInterval>;
+  /** R1619: journal rows a timer (or the park) in this process holds, so rehydrate() never arms one twice. */
+  rows?: Set<string>;
 };
 
 const g = globalThis as unknown as { __queueBackend?: Backend; __inproc?: Inproc };
@@ -79,15 +81,39 @@ function wake(s: Inproc) {
 async function run(s: Inproc, job: InprocJob) {
   if (job.jobId) s.pending.delete(job.jobId);
   job.started = Date.now();
+  // R1619: a journalled job runs only once its row is claimed (another process or a rehydrate may have it already).
+  const j = job.row ? await import("./journal") : null;
+  let stopBeat = () => {};
+  let again: Date | null = null;
   try {
+    if (j && job.row) {
+      // A claim that can't be written is not run: the row stays waiting and the next rehydrate hands it back.
+      const mine = await j.claim(job.row).catch((e) => (console.error("[journal] claim", e), false));
+      if (!mine) return;
+      stopBeat = j.beat(job.row);
+    }
     if (!s.runner) s.runner = (await import("./handlers")).runJob;
     await (s.runner as (name: JobName, data: unknown) => Promise<void>)(job.name, job.data);
+    stopBeat();
+    if (j && job.row) await j.finish(job.row);
   } catch (e) {
+    stopBeat();
     console.error(`[queue:inproc] ${job.name} crashed`, e);
+    again = j && job.row ? await j.crashed(job.row, e).catch(() => null) : null;
   } finally {
+    if (job.row) s.rows?.delete(job.row);
     s.jobs?.delete(job);
+    // Started again here after the backoff; the row says so too, so a restart meanwhile still has it.
+    if (again && job.row) schedule(s, { name: job.name, data: j ? j.replayData(job.name, job.data) : job.data, due: again.getTime(), row: job.row });
     wake(s);
   }
+}
+
+/** Arm or park a job by how far away it is (and note its journal row as held here). */
+function schedule(s: Inproc, job: InprocJob) {
+  if (job.row) (s.rows ??= new Set()).add(job.row);
+  if (job.due - Date.now() > inprocLimits.timerMaxDelayMs) park(s, job);
+  else arm(s, job, true);
 }
 
 /** Give a job its timer. `hold`: keep a serverless invocation open for it when it is due soon (never from the park clock). */
@@ -133,8 +159,22 @@ function inProcess(): Backend {
       }
       const delay = clampDelay(opts?.delayMs);
       const job: InprocJob = { name, data, jobId: opts?.jobId, due: Date.now() + delay };
-      if (delay > inprocLimits.timerMaxDelayMs) park(state, job);
-      else arm(state, job, true);
+      // R1619 (switch journal): written down before the timer is set. A failed write fails the enqueue (the caller
+      // already copes: the sweeper re-sends a queued target), and a key already waiting in the journal is a duplicate.
+      if (await journalOn()) {
+        try {
+          const row = await (await import("./journal")).record(name, queueFor(name, data), data, new Date(job.due), opts?.jobId);
+          if (!row) {
+            if (opts?.jobId) state.pending.delete(opts.jobId);
+            return;
+          }
+          job.row = row;
+        } catch (e) {
+          if (opts?.jobId) state.pending.delete(opts.jobId);
+          throw e;
+        }
+      }
+      schedule(state, job);
     },
     async waiting(_queue, jobId) {
       return state.pending.has(jobId);
@@ -178,6 +218,30 @@ function bull(): Backend {
 
 export function usingRedis() {
   return !!env.REDIS_URL;
+}
+
+/** R1619: the journal only backs the in-process queue (BullMQ keeps its own jobs in Redis). */
+async function journalOn() {
+  if (usingRedis()) return false;
+  return (await import("../reliability")).reliabilityOn("journal");
+}
+
+/**
+ * R1619: hand journalled jobs back to this process's queue: due soon and held by no timer here, or lost by a runner
+ * that died. The sweep calls it each minute and the server once at boot. Returns how many it armed. Redis or the
+ * switch off: 0.
+ */
+export async function rehydrateJournal(now = Date.now()) {
+  if (!(await journalOn())) return 0;
+  const state = (g.__inproc ??= { pending: new Set() });
+  const j = await import("./journal");
+  const rows = await j.rehydrate(state.rows ?? new Set(), now);
+  for (const r of rows) {
+    if (r.key) state.pending.add(r.key);
+    schedule(state, { name: r.name, data: r.data, jobId: r.key ?? undefined, due: r.runAt.getTime(), row: r.id });
+  }
+  if (rows.length) console.log(JSON.stringify({ evt: "queue.rehydrated", jobs: rows.length }));
+  return rows.length;
 }
 
 export function enqueue<N extends JobName>(name: N, data: JobPayloads[N], opts?: Opts) {
@@ -264,6 +328,7 @@ export const __inprocTest = {
     s.jobs?.clear();
     s.parked?.clear();
     s.pending.clear();
+    s.rows?.clear();
     wake(s);
   },
   armDue: (now?: number) => g.__inproc && armDue(g.__inproc, false, now),

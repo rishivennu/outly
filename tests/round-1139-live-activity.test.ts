@@ -33,9 +33,9 @@ describe("the seven states come from the real row", () => {
     expect(liveState({ status: "pending" }, "scheduled")).toBe("scheduled");
     expect(Object.keys(LIVE_LABEL)).toEqual(["scheduled", "queued", "uploading", "publishing", "published", "failed", "attention"]);
   });
-  test("codes only the creator can clear read as Requires attention", () => {
+  test("codes only the creator can clear read as Needs attention", () => {
     for (const code of ATTENTION_CODES) expect(liveState({ status: "failed", errorCode: code })).toBe("attention");
-    expect(liveLabel({ status: "failed", errorCode: "AUTH_EXPIRED" })).toBe("Requires attention");
+    expect(liveLabel({ status: "failed", errorCode: "AUTH_EXPIRED" })).toBe("Needs attention");
     expect(liveLabel({ status: "failed", errorCode: "NETWORK" })).toBe("Failed");
   });
   test("a post the creator stopped says so, and is never called broken", () => {
@@ -137,7 +137,7 @@ describe("the screens really use it", () => {
     expect(pv).toContain("{caption && <span");
     expect(pv).toContain("{seen && <span");
     expect(sn).toContain("fmtHandle(t.account.username) || t.account.name");
-    expect(sn).toContain("liveLabel(t, p.status)");
+    expect(sn).toContain("targetWord(t, p.status)"); // R1619: the shared lifecycle words
   });
   test("all three screens wake on the service worker's push message, focus and the tab coming back", () => {
     for (const s of [pv, sn, pill]) expect(s).toContain("onSendingWake(");

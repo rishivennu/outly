@@ -34,6 +34,7 @@ import { FoldCard, FoldGroup, useFold } from "./Fold";
 import { combinedNote, DAY_MS, dayKey, headline as buildHeadline, kpiMetrics, METRIC_TITLE, rangeLabel, rangePhrase, vsAverage } from "@/lib/analytics/core";
 import { BEST_DAY_MIN, leadPlatform, pointsTrend, trend, TREND_SHORT } from "@/lib/analytics/trend";
 import { platformTabs, viewOf, withView, type ViewId } from "@/lib/analytics/nav-core";
+import { metaNote } from "@/lib/analytics/read-core";
 import { nextSteps, type NextStep } from "@/lib/analytics/next-steps";
 import { hourLabel } from "@/lib/schedule/best-time";
 import { useEdgeFade } from "@/lib/client/edge-fade";
@@ -553,11 +554,13 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
   // Day keys ("2026-12-01") are UTC midnight: read them in UTC so the server and every browser print the same day.
   const dayName = (d: string) => new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
   const engaged = data.engagementSeries.filter((p): p is { date: string; value: number } => p.value !== null);
+  // R1619: a day no account synced is left out of the sparkline, the way the area chart leaves a gap.
+  const viewDays = data.series.filter((row) => PLATFORMS.some((p) => typeof row[p] === "number"));
   const engTrend = pointsTrend(data.totals.engagement, data.previous.engagement, data.totals.views, data.previous.views, data.periods, data.coverage);
   const kpiSeries: Partial<Record<"views" | "engagement", { values: number[]; labels: string[]; delta: number | null; note?: string; unit?: (n: number) => string }>> = {
     views: {
-      values: data.series.map((row) => PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0)),
-      labels: data.series.map((row) => dayName(row.date)),
+      values: viewDays.map((row) => PLATFORMS.reduce((n, p) => n + (row[p] ?? 0), 0)),
+      labels: viewDays.map((row) => dayName(row.date)),
       delta: change,
       note: viewsTrend.kind === "change" ? undefined : TREND_SHORT[viewsTrend.kind],
     },
@@ -714,6 +717,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
               </li>
             ))}
       </ul>
+      {metaNote(data.meta) && <p className="mb-2 text-xs text-muted-foreground">{metaNote(data.meta)}</p>}
       {/* Grows with the card next to it, so the chart never floats in an empty box. */}
       <div className="h-[280px] lg:h-auto lg:min-h-[280px] lg:flex-1" role="img" aria-label={chartLabel}>
         {metric === "views" ? (
@@ -736,7 +740,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
                 itemStyle={{ color: "hsl(var(--popover-foreground))" }}
                 labelStyle={{ color: "hsl(var(--muted-foreground))" }}
                 labelFormatter={(d: string) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
-                formatter={(v: number, n: string) => [compact(v), PLATFORM_META[n as keyof typeof PLATFORM_META]?.name ?? n]}
+                formatter={(v, n: string) => [typeof v === "number" ? compact(v) : "Not synced that day", PLATFORM_META[n as keyof typeof PLATFORM_META]?.name ?? n]}
               />
               {drawn.map((p, i) => (
                 <Area {...chartMotion(reduce, i)} key={p} type="monotone" dataKey={p} stackId="1" stroke={PLATFORM_HALO[p]} strokeWidth={2} fill={`url(#g-${p})`} />

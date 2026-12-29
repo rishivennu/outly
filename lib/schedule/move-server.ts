@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { db } from "../db";
 import { HttpError } from "../http";
-import { enqueue } from "../queue";
+import { wakePost } from "./rebook";
 import { ACTIVE_WHERE } from "../posts/library";
 import { assertPostSchedulable } from "../posts/guard-server";
 import { noticeScheduleChange } from "../notify-events";
@@ -63,7 +63,7 @@ async function writeSteps(steps: readonly Step[], actor: MoveActor, action: stri
   const booked = steps.filter((s) => s.row.status === "scheduled");
   for (const s of booked) {
     // The job for the old time bows out when it wakes and finds the post isn't due (same as a PATCH).
-    await enqueue("SCHEDULED_POST", { postId: s.row.id }, { delayMs: Math.max(0, s.to.getTime() - Date.now()), jobId: `sched-${s.row.id}-${s.to.getTime()}` }).catch((e) => console.error("[move] enqueue", e));
+    await wakePost(s.row.id, s.to);
     if (actor.member && actor.name) await noticeScheduleChange(s.row, actor.name, s.to, tz).catch(() => {});
   }
   const v = await verifyScheduled(steps[0]?.row.userId ?? "", booked.map((s) => ({ postId: s.row.id, at: s.to })));

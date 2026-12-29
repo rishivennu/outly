@@ -3,8 +3,9 @@ import { db } from "../db";
 import { cachedStale } from "../cache";
 import { fromApp, previewUrl } from "../media/preview";
 import { PLATFORMS } from "../domain";
-import { bucket, knownDays, unionKnown, type KnownDays, type PlatformHealth, type Pulse, type PulseRange, type TopPost } from "./pulse-core";
+import { bucket, dayKey, dayKeys, gapDays, knownDays, unionKnown, type KnownDays, type PlatformHealth, type Pulse, type PulseRange, type TopPost } from "./pulse-core";
 import type { Coverage } from "../analytics/trend";
+import { syncEvidence } from "../analytics/read";
 
 /**
  * Same 60 s per-creator copy as Analytics: metrics only change when the sync job writes them. 1142: a copy up to
@@ -27,7 +28,7 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
   const [metrics, sent, accounts] = await Promise.all([
     db.targetMetric.findMany({
       where: { capturedAt: { gte: since }, target: { post: { userId }, practice: false, ...acct } },
-      select: { capturedAt: true, views: true, likes: true, comments: true, shares: true, target: { select: { platform: true, postId: true } } },
+      select: { capturedAt: true, views: true, likes: true, comments: true, shares: true, target: { select: { platform: true, postId: true, socialAccountId: true } } },
     }),
     db.postTarget.findMany({
       where: { publishedAt: { gte: since }, platformStatus: "published", practice: false, post: { userId }, ...acct },
@@ -81,6 +82,14 @@ async function compute(userId: string, days: PulseRange, accountIds: string[] | 
     known[pl] = knownDays([firsts[i + 1], ...mine.map((a) => a.createdAt.getTime())], [newest(pl), ...mine.map((a) => a.syncState?.lastSyncAt?.getTime() ?? null)]);
   });
   known.all = platforms.length ? unionKnown(platforms.map((pl) => known[pl])) : knownDays([firsts[0]], [newest()]);
+  // R1619: a day inside the span that nothing synced is a gap in the line, not a 0.
+  const span = dayKeys(now, 2 * days);
+  const evidence = await syncEvidence(metrics, span[0], dayKey(now + 864e5)).catch(() => null);
+  if (evidence) {
+    const rowDays = new Map<string, Set<string>>();
+    for (const m of metrics) (rowDays.get(m.target.platform) ?? rowDays.set(m.target.platform, new Set()).get(m.target.platform)!).add(dayKey(m.capturedAt.getTime()));
+    for (const [k, gaps] of Object.entries(gapDays(span, platforms, rowDays, evidence))) if (gaps.length && known[k]) known[k] = { ...known[k], gaps };
+  }
   const health: Record<string, PlatformHealth> = {};
   for (const pl of platforms) {
     const mine = accounts.filter((a) => a.platform === pl);

@@ -1,7 +1,7 @@
 import { credentialPlatformUsable, loadKeys } from "../social/keys";
 import "server-only";
 import { db } from "../db";
-import { accountContext, freshAccount } from "../live/account";
+import { accountContext, freshAccount, markAccountAuth } from "../live/account";
 import { env } from "../env";
 import { supportsThread } from "../thread-parts";
 import { COVER_AFTER_LIVE, derivePostStatus, FIRST_COMMENT_LIMIT, firstCommentIsReply, isCredentialPlatform, isPlatform, PLATFORM_META, platformLength, supportsCover, type Platform, type TargetStatus } from "../domain";
@@ -22,6 +22,8 @@ import type { JobName, JobPayloads } from "./jobs";
 import { track } from "../analytics/activity";
 import { ORIGINAL_GONE } from "../storage/posted-core";
 import { mediaBytes } from "../storage/quota";
+import { failureClass, redactSecrets } from "../posts/failure-core";
+import { reliabilityOn } from "../reliability";
 
 /**
  * Waits between automatic retries of a transient failure (1028). It used to be 1.5 / 3 / 6 s, so a platform
@@ -55,8 +57,26 @@ export const STUCK_UPLOAD_MS = 3 * 60_000;
 export const STUCK_PROCESSING_MS = 3 * 60_000;
 /** Still not live this long after we asked the platform to publish: stop waiting, let the creator retry. */
 export const PROCESSING_GIVE_UP_MS = 3 * 3600_000;
-/** Upload restarts by the sweeper (on top of the automatic retries) before the target is failed. */
-const MAX_UPLOAD_RESTARTS = 3;
+/**
+ * Upload restarts by the sweeper before the target is failed. R1619: counted on their own (PostTarget.restarts).
+ * They used to add to `attempts`, so a server restart spent one of the five quick retries and a destination that had
+ * been restarted five times failed on its first network error.
+ */
+export const MAX_UPLOAD_RESTARTS = 3;
+/**
+ * R1619 (switch longRetry): after the quick retries, a temporary failure (network, rate limit, platform down) is tried
+ * again 10, 30 and 60 minutes later before the destination fails. The row waits as "queued" with retryAt set, so the
+ * creator sees "Retry scheduled" with its time and the sweeper sends it when the time comes.
+ */
+export const LONG_RETRY_MS = [10 * 60_000, 30 * 60_000, 60 * 60_000];
+/** R1619: the longest platform-asked wait (Retry-After) a long retry still honours instead of failing. */
+export const LONG_RETRY_MAX_MS = 75 * 60_000;
+/**
+ * R1619 (switch latePolicy): a scheduled post that could not start within this long of its time (the server was down,
+ * the queue was lost) is held back with MISSED_SLOT instead of going out hours late. A post waiting for approval counts
+ * from its approval.
+ */
+export const LATE_GRACE_MS = 2 * 3600_000;
 /** R1478: a post "publishing" this long with no destination in flight lost its run between the claim and the queueing. R1506: stays 10 min. */
 export const STUCK_POST_MS = 10 * 60_000;
 const IN_FLIGHT = ["queued", "uploading", "processing"];
@@ -107,28 +127,71 @@ async function dispatch<N extends JobName>(name: N, data: JobPayloads[N]) {
 
 async function videoProcess({ mediaId }: { mediaId: string }) {
   const m = await db.media.findUnique({ where: { id: mediaId } });
-  if (!m) return;
-  await db.media.update({ where: { id: m.id }, data: { status: "processing" } });
+  // R1619: settled already (a copy of this job that the stuck-media sweep queued): nothing to do. Every write below is
+  // conditional for the same reason, so a late copy can never move a ready or failed file back.
+  if (!m || m.status === "ready" || m.status === "failed") return;
+  const settle = (data: NonNullable<Parameters<typeof db.media.updateMany>[0]>["data"]) => db.media.updateMany({ where: { id: m.id, status: { notIn: ["ready", "failed"] } }, data });
+  await settle({ status: "processing" });
   try {
     // R1558: object storage has no local path, so the probe reads a short signed link (lib/media/thumb-server.ts). It is
     // skipped when the browser already sent the numbers, or when ffmpeg is busy (a clip render would hold the file in
     // "processing" for minutes).
     const known = !!m.duration && !!m.width;
-    const p = known || ffmpegBusy() ? null : await probeStored(m.storageKey).catch((e) => (console.warn(`[VIDEO_PROCESS] ${m.id} probe failed: ${(e as Error)?.name ?? "error"}`), null));
-    await db.media.update({
-      where: { id: m.id },
-      data: {
-        status: "ready",
-        ...(p?.duration ? { duration: p.duration } : {}),
-        ...(p?.width ? { width: p.width, height: p.height } : {}),
-      },
+    let unreadable = false;
+    const p = known || ffmpegBusy()
+      ? null
+      : await probeStored(m.storageKey).catch((e) => {
+          // R1619: ffprobe reading the file and finding it broken is the file's fault, not ours: it fails here, where the
+          // creator can upload it again, instead of passing as "ready" and being refused by the platform after the upload.
+          // A timeout, a missing ffmpeg or a storage hiccup still lets it through, as before.
+          unreadable = unreadableProbe(e);
+          console.warn(`[VIDEO_PROCESS] ${m.id} probe failed: ${(e as Error)?.name ?? "error"}${unreadable ? " (unreadable file)" : ""}`);
+          return null;
+        });
+    if (unreadable) {
+      await settle({ status: "failed" });
+      return;
+    }
+    const done = await settle({
+      status: "ready",
+      ...(p?.duration ? { duration: p.duration } : {}),
+      ...(p?.width ? { width: p.width, height: p.height } : {}),
     });
-    if (!m.thumbnailKey) await enqueue("VIDEO_THUMBNAIL", { mediaId });
+    if (done.count && !m.thumbnailKey) await enqueue("VIDEO_THUMBNAIL", { mediaId });
   } catch (e) {
     console.error("[VIDEO_PROCESS]", e);
     // Browser already supplied metadata; a probe failure should not block the creator.
-    await db.media.update({ where: { id: m.id }, data: { status: "ready" } });
+    await settle({ status: "ready" }).catch(() => {});
   }
+}
+
+/**
+ * R1619: ffprobe's own words for a file it could open but not read as a video. Never a timeout or a kill, and not
+ * "end of file" or "invalid argument", which a dropped read of the signed link produces too.
+ */
+export function unreadableProbe(e: unknown) {
+  const x = e as { killed?: boolean; signal?: string | null; stderr?: unknown; message?: unknown } | null;
+  if (!x || x.killed || x.signal) return false;
+  const text = `${String(x.stderr ?? "")} ${String(x.message ?? "")}`;
+  return /invalid data found when processing input|moov atom not found|could not find codec parameters/i.test(text) && !/timed? ?out|ETIMEDOUT|ENOENT|ECONN/i.test(text);
+}
+
+/**
+ * R1619: a video left "processing" by a job that was lost (restart, crash) blocked its post for good: nothing looked at
+ * it again. Up to 2 hours old it is processed again (once per 15 minutes); older, it is let through as "ready", which is
+ * what a failed probe did all along (the platform's own checks still run at send time).
+ */
+export const STUCK_MEDIA_MS = 15 * 60_000;
+export async function sweepStuckMedia(now = Date.now()) {
+  const rows = await db.media.findMany({ where: { status: "processing", createdAt: { lte: new Date(now - STUCK_MEDIA_MS) } }, select: { id: true, createdAt: true }, orderBy: { createdAt: "asc" }, take: 25 });
+  const bucket = Math.floor(now / STUCK_MEDIA_MS);
+  let n = 0;
+  for (const m of rows) {
+    if (now - m.createdAt.getTime() > 2 * 3600_000) await db.media.updateMany({ where: { id: m.id, status: "processing" }, data: { status: "ready" } });
+    else await enqueue("VIDEO_PROCESS", { mediaId: m.id }, { jobId: `vp-${m.id}-${bucket}` });
+    n++;
+  }
+  return n;
 }
 
 /** R1558: `attempt` counts retries; jobs queued before it existed carry none. */
@@ -330,9 +393,10 @@ async function loadContext(targetId: string, simulate: SimulationMode | undefine
 export async function setTarget(id: string, postId: string, status: TargetStatus, extra: Record<string, unknown> = {}) {
   const r = await db.postTarget.updateMany({
     where: { id, platformStatus: { not: "published" }, ...(status === "failed" ? { NOT: { platformStatus: "failed", errorCode: "CANCELED" } } : {}) },
-    data: { platformStatus: status, ...extra },
+    data: { platformStatus: status, retryAt: null, ...extra },
   });
   if (!r.count) return false;
+  if (status === "published") await logAttempt(id, "published", { step: "publish" });
   const t = await db.postTarget.findUnique({ where: { id }, include: { post: { select: { coverKey: true, format: true, userId: true } } } });
   await syncPost(postId);
   if (!t) return true;
@@ -473,16 +537,15 @@ async function failTarget(targetId: string, postId: string, err: unknown) {
   const pe = asPublisherError(err);
   // Already live (or stopped meanwhile): a late error changes nothing, and nobody gets a failure notice.
   if (!(await setTarget(targetId, postId, "failed", { errorCode: pe.code, errorMessage: pe.technical ?? pe.message }))) return;
+  await logAttempt(targetId, pe.code === "MISSED_SLOT" ? "late" : "failed", { code: pe.code, message: pe.message, technical: pe.technical });
   // 1096: a post that never reached X doesn't use up the X allowance.
   const { releaseXPost } = await import("../billing/entitlements");
   await releaseXPost(targetId);
   if (pe.code === "AUTH_EXPIRED") {
     const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { socialAccountId: true } });
-    if (t?.socialAccountId) {
-      // R1433: a change from connected only, and only that change tells the webhooks (a second failed target sends nothing).
-      const moved = await db.socialAccount.updateMany({ where: { id: t.socialAccountId, status: "connected" }, data: { status: "needs_reconnect" } });
-      if (moved.count === 1) await import("../webhooks").then((w) => w.emitAccountDisconnected(t.socialAccountId!, "publish_auth_expired")).catch(() => {});
-    }
+    // R1433: a change from connected only, and only that change tells the webhooks (a second failed target sends nothing).
+    // R1619: through the one account-state writer (lib/live/account.ts), which also logs it.
+    if (t?.socialAccountId) await markAccountAuth(t.socialAccountId, null, "publish_auth_expired");
   }
   // R1407: the app behind the connection has no API credit (X pay-per-use). System Health raises it for the admins.
   if (pe.code === "OUT_OF_CREDITS") {
@@ -498,12 +561,16 @@ async function failTarget(targetId: string, postId: string, err: unknown) {
 async function handleFailure(name: "SOCIAL_UPLOAD" | "SOCIAL_PUBLISH", data: JobPayloads["SOCIAL_PUBLISH"], targetId: string, postId: string, attempts: number, raw: unknown) {
   const err = asPublisherError(raw);
   if (await canceled(targetId)) return;
+  const step = name === "SOCIAL_UPLOAD" ? "upload" : "publish";
+  const longOn = err.retryable && (await reliabilityOn("longRetry"));
   if (err.retryable && attempts < MAX_AUTO_RETRIES) {
     const wait = retryDelay(attempts, err);
     if (wait > MAX_RETRY_WAIT_MS) {
+      if (longOn && wait <= LONG_RETRY_MAX_MS) return parkLongRetry(targetId, postId, err, wait, step);
       const mins = Math.ceil(wait / 60_000);
       return failTarget(targetId, postId, new PublisherError(err.code, err.message, `${err.technical ?? err.message}\n\nThe platform asked us to wait ${mins} minutes before trying again, so we stopped here. Try again after that.`, false));
     }
+    await logAttempt(targetId, "retry", { code: err.code, message: err.message, technical: err.technical, waitMs: wait, step });
     const note = { attempts: { increment: 1 }, errorCode: err.code, errorMessage: err.technical ?? err.message };
     if (wait <= HOLD_RETRY_MS || usingRedis()) {
       // R1506: the row stays "uploading"/"processing" through the wait; dated past it so the sweeper doesn't restart it meanwhile.
@@ -521,7 +588,55 @@ async function handleFailure(name: "SOCIAL_UPLOAD" | "SOCIAL_PUBLISH", data: Job
     });
     return;
   }
+  // R1619: the quick retries are spent; with longRetry on a temporary failure gets three more, spaced out.
+  if (longOn && attempts < MAX_AUTO_RETRIES + LONG_RETRY_MS.length) {
+    const base = LONG_RETRY_MS[Math.max(0, attempts - MAX_AUTO_RETRIES)];
+    const wait = Math.max(Math.round(base * (0.9 + Math.random() * 0.2)), err.retryAfterMs ?? 0);
+    if (wait <= LONG_RETRY_MAX_MS) return parkLongRetry(targetId, postId, err, wait, step);
+  }
   await failTarget(targetId, postId, err);
+}
+
+/**
+ * R1619: a long retry. The row waits as "queued" with retryAt (what the creator sees) and is dated so the sweeper's
+ * queued rule picks it up at that time; requeueStuckTargets also refuses to send it before retryAt. Conditional, so a
+ * Stop or a late success meanwhile wins. Counts as an attempt, so three of them end in a failure.
+ */
+async function parkLongRetry(targetId: string, postId: string, err: PublisherError, wait: number, step: string) {
+  const at = Date.now() + wait;
+  const moved = await db.postTarget.updateMany({
+    where: { id: targetId, platformStatus: { notIn: ["failed", "published"] } },
+    data: { attempts: { increment: 1 }, errorCode: err.code, errorMessage: err.technical ?? err.message, platformStatus: "queued", retryAt: new Date(at), updatedAt: new Date(at - QUEUED_STALE_MS) },
+  });
+  if (!moved.count) return;
+  await logAttempt(targetId, "retry_scheduled", { code: err.code, message: err.message, technical: err.technical, waitMs: wait, step });
+  await syncPost(postId);
+}
+
+export type AttemptOutcome = "retry" | "retry_scheduled" | "failed" | "published" | "restarted" | "late";
+
+/**
+ * R1619: the destination's history, one row per thing that happened to a try (a retry and its reason, a restart, the
+ * outcome). PostTarget keeps only the latest error and is wiped when the creator retries; this survives that, so
+ * Details and System Health can say what happened. One JSON line per event too, keyed postId:targetId (the
+ * correlation id). The technical text is redacted. Never throws: a log row must not change a send.
+ */
+export async function logAttempt(targetId: string, outcome: AttemptOutcome, info: { code?: string | null; message?: string | null; technical?: string | null; waitMs?: number; step?: string } = {}) {
+  try {
+    const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { postId: true, platform: true } });
+    if (!t) return;
+    const n = (await db.postTargetAttempt.count({ where: { targetId } })) + 1;
+    const code = info.code ?? null;
+    const failClass = code ? failureClass(code) : null;
+    await db.postTargetAttempt.create({
+      data: { targetId, postId: t.postId, platform: t.platform, n, step: info.step ?? "send", outcome, code, failClass, message: info.message?.slice(0, 300) ?? null, technical: redactSecrets(info.technical), waitMs: info.waitMs ?? null },
+    });
+    const line = JSON.stringify({ evt: `publish.${outcome}`, cid: `${t.postId}:${targetId}`, platform: t.platform, step: info.step ?? "send", code, failClass, attempt: n, waitMs: info.waitMs ?? null });
+    if (outcome === "failed" || outcome === "late") console.warn(line);
+    else console.log(line);
+  } catch (e) {
+    console.error("[attempt-log]", targetId, outcome, e);
+  }
 }
 
 /**
@@ -559,7 +674,7 @@ async function socialUpload(data: JobPayloads["SOCIAL_UPLOAD"]) {
   const issues = fmt === "text" ? textIssues(publisher.platform, t) : (fmt === "video" ? publisher.validateMedia(ctx.media!) : formatIssues(publisher.platform, fmt, ctx.items ?? [ctx.media!])).filter((i) => i.level === "error");
   if (issues.length) return failTarget(t.id, t.postId, new PublisherError("MEDIA_REJECTED", issues[0].message, issues.map((i) => i.message).join("\n"), false));
 
-  if (!(await advance(t.id, t.postId, "uploading", { errorCode: null, errorMessage: null }))) return;
+  if (!(await advance(t.id, t.postId, "uploading", { errorCode: null, errorMessage: null, retryAt: null }))) return;
   // A long, non-resumable upload never checkpoints, so without this it would look stuck after STUCK_UPLOAD_MS and
   // the sweeper would start a second one beside it (two uploads, two publishes). A dead process stops beating.
   const stopBeat = beatWhile(t.id, "uploading");
@@ -628,7 +743,7 @@ async function socialPublish(data: JobPayloads["SOCIAL_PUBLISH"]) {
   const uploadRef = t.uploadRef;
   const go = async (waited: boolean) => {
     // Last point a Stop can win. After this the platform is asked to go public, which can't be taken back.
-    if (!(await advance(t.id, t.postId, "processing"))) return;
+    if (!(await advance(t.id, t.postId, "processing", { retryAt: null }))) return;
     const asked = t.publishRequestedAt ?? new Date();
     // R1506: Telegram sends the file itself in this call (up to 2 minutes), and a slow platform can take a while.
     const stopBeat = beatWhile(t.id, "processing");
@@ -769,6 +884,15 @@ async function scheduledPost({ postId }: { postId: string }) {
   const targets = await db.postTarget.findMany({ where: { postId, platformStatus: "pending" } });
   // R1478: nothing left to send (every destination removed, stopped or already live): settle it now, not "publishing" forever.
   if (!targets.length) return void (await syncPost(postId));
+  // R1619 (switch latePolicy): hours past its time, it is held back instead of going out late.
+  const late = (await reliabilityOn("latePolicy")) ? await lateBy(postId) : 0;
+  if (late > LATE_GRACE_MS) {
+    const mins = Math.round(late / 60_000);
+    const when = mins >= 120 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`;
+    for (const t of targets)
+      await failTarget(t.id, postId, new PublisherError("MISSED_SLOT", "Missed its time", `It was due ${when} ago and couldn't start in time, so Outlly held it back instead of posting it late. Nothing went out. Pick a new time or send it now.`, false));
+    return void (await syncPost(postId));
+  }
   for (const t of targets) {
     if (!isPlatform(t.platform)) continue;
     await db.postTarget.update({ where: { id: t.id }, data: { platformStatus: "queued" } });
@@ -777,9 +901,25 @@ async function scheduledPost({ postId }: { postId: string }) {
   }
 }
 
+/**
+ * R1619: how late a scheduled post is starting, in ms (0 when on time or not scheduled). A post that needed approval
+ * counts from the approval, since waiting for a teammate is not the server being late.
+ */
+export async function lateBy(postId: string, now = Date.now()) {
+  const p = await db.post.findUnique({ where: { id: postId }, select: { scheduledAt: true, requireApproval: true } });
+  if (!p?.scheduledAt) return 0;
+  let from = p.scheduledAt.getTime();
+  if (p.requireApproval) {
+    const ok = await db.reviewRequest.findFirst({ where: { postId, status: "approved" }, orderBy: { decidedAt: "desc" }, select: { decidedAt: true } });
+    if (ok?.decidedAt) from = Math.max(from, ok.decidedAt.getTime());
+  }
+  return Math.max(0, now - from);
+}
+
 /** Safety net for scheduled posts (survives restarts, lost timers, and missed delayed jobs). */
 export async function sweepDuePosts(now = Date.now()) {
-  const due = await db.post.findMany({ where: { status: "scheduled", scheduledAt: { lte: new Date(now) } }, select: { id: true }, take: 50 });
+  // R1619: oldest first, so a backlog after downtime starts with the posts that have waited longest.
+  const due = await db.post.findMany({ where: { status: "scheduled", scheduledAt: { lte: new Date(now) } }, select: { id: true }, orderBy: { scheduledAt: "asc" }, take: 50 });
   // Bucketed per minute like the other sweeps: with Redis a finished job keeps its id (removeOnComplete), so a
   // fixed id was dropped forever after the first run. A post that bowed out that run (waiting for approval)
   // would then never be handed back. The claim inside scheduledPost is what stops a double publish, not the id.
@@ -813,7 +953,8 @@ export async function requeueStuckTargets(olderThanMs = QUEUED_STALE_MS, now = D
   const minute = Math.floor(now / 60_000);
   let requeued = 0;
   const queued = await db.postTarget.findMany({
-    where: { platformStatus: "queued", updatedAt: { lte: new Date(now - olderThanMs) } },
+    // R1619: a long retry waits for its retryAt even if something touched the row meanwhile (an edit moves updatedAt).
+    where: { platformStatus: "queued", updatedAt: { lte: new Date(now - olderThanMs) }, OR: [{ retryAt: null }, { retryAt: { lte: new Date(now) } }] },
     select: { id: true, platform: true, updatedAt: true },
     take: 50,
   });
@@ -828,30 +969,40 @@ export async function requeueStuckTargets(olderThanMs = QUEUED_STALE_MS, now = D
 
   const uploading = await db.postTarget.findMany({
     where: { platformStatus: "uploading", updatedAt: { lte: new Date(now - STUCK_UPLOAD_MS) } },
-    select: { id: true, postId: true, platform: true, attempts: true, updatedAt: true },
+    select: { id: true, postId: true, platform: true, restarts: true, updatedAt: true },
     take: 50,
   });
   for (const t of uploading) {
     if (!isPlatform(t.platform)) continue;
-    const won = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "uploading", updatedAt: t.updatedAt }, data: { attempts: { increment: 1 }, updatedAt: new Date(now) } });
+    // R1619: a restart is counted on its own, so it never spends one of the quick retries.
+    const won = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "uploading", updatedAt: t.updatedAt }, data: { restarts: { increment: 1 }, updatedAt: new Date(now) } });
     if (!won.count) continue;
-    if (t.attempts + 1 > MAX_AUTO_RETRIES + MAX_UPLOAD_RESTARTS) {
-      await failTarget(t.id, t.postId, new PublisherError("PLATFORM_DOWN", "Upload kept stopping", `The upload to ${t.platform} stopped ${t.attempts + 1} times before finishing.`, false));
+    if (t.restarts + 1 > MAX_UPLOAD_RESTARTS) {
+      await failTarget(t.id, t.postId, new PublisherError("PLATFORM_DOWN", "Upload kept stopping", `The upload to ${t.platform} stopped ${t.restarts + 1} times before finishing.`, false));
       continue;
     }
+    await logAttempt(t.id, "restarted", { step: "upload", message: "The upload stopped part way (the server restarted) and was started again." });
     await enqueue("SOCIAL_UPLOAD", { targetId: t.id, platform: t.platform, simulate: "realistic" }, { jobId: `requeue-up-${t.id}-${minute}` });
     requeued++;
   }
 
   const processing = await db.postTarget.findMany({
     where: { platformStatus: "processing", updatedAt: { lte: new Date(now - STUCK_PROCESSING_MS) } },
-    select: { id: true, postId: true, platform: true, updatedAt: true, publishRequestedAt: true },
+    select: { id: true, postId: true, platform: true, updatedAt: true, publishRequestedAt: true, restarts: true },
     take: 50,
   });
   for (const t of processing) {
     if (!isPlatform(t.platform)) continue;
-    const won = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "processing", updatedAt: t.updatedAt }, data: { updatedAt: new Date(now) } });
+    // R1619: a publish lost before the ask is re-run, which counts as a restart (bounded like an upload's). A lost
+    // status loop after the ask only checks, never asks again, and is bounded by PROCESSING_GIVE_UP_MS instead.
+    const rerun = !t.publishRequestedAt;
+    const won = await db.postTarget.updateMany({ where: { id: t.id, platformStatus: "processing", updatedAt: t.updatedAt }, data: { updatedAt: new Date(now), ...(rerun ? { restarts: { increment: 1 } } : {}) } });
     if (!won.count) continue;
+    if (rerun && t.restarts + 1 > MAX_UPLOAD_RESTARTS) {
+      await failTarget(t.id, t.postId, new PublisherError("PLATFORM_DOWN", "Publishing kept stopping", `The publish to ${t.platform} stopped ${t.restarts + 1} times before it reached the platform. Nothing went out.`, false));
+      continue;
+    }
+    if (rerun) await logAttempt(t.id, "restarted", { step: "publish", message: "The publish stopped before it reached the platform (the server restarted) and was started again." });
     if (t.publishRequestedAt && now - t.publishRequestedAt.getTime() > PROCESSING_GIVE_UP_MS) {
       await failTarget(t.id, t.postId, new PublisherError("PLATFORM_DOWN", "Processing timed out", `${t.platform} hadn't confirmed the post ${Math.round((now - t.publishRequestedAt.getTime()) / 60_000)} minutes after we asked it to publish.`, false));
       continue;

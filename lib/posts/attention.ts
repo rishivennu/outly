@@ -1,5 +1,5 @@
 /**
- * P2: what the calendar calls "Requires attention", derived only from fields the post already has (no schema).
+ * P2: what the calendar calls "Needs attention" (R1619: the one word every page uses, was "Requires attention"), derived only from fields the post already has (no schema).
  * Client-safe and pure: the calendar recomputes it after every change it makes, so a card never shows a stale
  * label. A failed post stays "Failed"; anything else that will not go out cleanly as it stands needs attention.
  */
@@ -54,7 +54,7 @@ export const DISPLAY_LABEL: Record<DisplayStatus, string> = {
   publishing: "Publishing",
   published: "Published",
   failed: "Failed",
-  attention: "Requires attention",
+  attention: "Needs attention",
 };
 
 const name = (p: string) => (isPlatform(p) ? PLATFORM_META[p].name : p);

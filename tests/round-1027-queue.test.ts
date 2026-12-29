@@ -56,7 +56,9 @@ describe("stuck targets are handed back to the queue", () => {
     const { t } = await target("uploading");
     await h.requeueStuckTargets(120_000, LATER());
     expect(mine(t.id).map((j) => j.name)).toEqual(["SOCIAL_UPLOAD"]);
-    expect((await row(t.id)).attempts).toBe(1);
+    // R1619: a sweeper restart is counted on its own and never spends a retry.
+    expect((await row(t.id)).restarts).toBe(1);
+    expect((await row(t.id)).attempts).toBe(0);
   });
 
   test("an upload that is still moving is left alone", async () => {
@@ -68,8 +70,8 @@ describe("stuck targets are handed back to the queue", () => {
 
   test("an upload that keeps dying is failed instead of looping", async () => {
     jobs = [];
-    // 5 automatic retries + 3 sweeper restarts is the budget (1028: retries went from 3 to 5).
-    const { t } = await target("uploading", { attempts: 8 });
+    // R1619: three sweeper restarts is the budget, whatever the retries spent (it was 5 retries + 3 restarts in one count).
+    const { t } = await target("uploading", { restarts: 3 });
     await h.requeueStuckTargets(120_000, LATER());
     expect(mine(t.id)).toEqual([]);
     const r = await row(t.id);
@@ -107,7 +109,7 @@ describe("stuck targets are handed back to the queue", () => {
     const at = LATER();
     await Promise.all([h.requeueStuckTargets(120_000, at), h.requeueStuckTargets(120_000, at)]);
     expect(mine(t.id).length).toBe(1);
-    expect((await row(t.id)).attempts).toBe(1);
+    expect((await row(t.id)).restarts).toBe(1);
   });
 });
 

@@ -1,4 +1,5 @@
 import { PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
+import { USER_FIX_CODES } from "@/lib/posts/failure-core";
 
 /**
  * Phase 1 (10-16g): keeping people in the loop while a post sends.
@@ -152,11 +153,15 @@ export const LIVE_LABEL: Record<LiveState, string> = {
   publishing: "Publishing",
   published: "Published",
   failed: "Failed",
-  attention: "Requires attention",
+  attention: "Needs attention",
 };
 
-/** Codes only the creator can clear (reconnect, approve, permissions, a file a platform refuses). The rest are ours to retry. */
-export const ATTENTION_CODES = ["AUTH_EXPIRED", "NOT_CONNECTED", "NEEDS_APPROVAL", "FORBIDDEN", "MEDIA_REJECTED", "DUPLICATE"] as const;
+/**
+ * Codes only the creator can clear (reconnect, approve, permissions, a file or words a platform refuses, a missed
+ * time). The rest are ours to retry. R1619: read from the one failure table (lib/posts/failure-core.ts), so this
+ * screen and the Needs attention list can never label one failure two ways.
+ */
+export const ATTENTION_CODES: readonly string[] = USER_FIX_CODES;
 
 export type LiveTargetLike = { status: string; errorCode?: string | null };
 
@@ -164,7 +169,7 @@ export function liveState(t: LiveTargetLike, postStatus?: string | null): LiveSt
   if (t.status === "published") return "published";
   if (t.status === "failed") {
     if (t.errorCode === "CANCELED") return "failed"; // the creator stopped it: theirs to send again, not broken
-    return (ATTENTION_CODES as readonly string[]).includes(t.errorCode ?? "") ? "attention" : "failed";
+    return ATTENTION_CODES.includes(t.errorCode ?? "") ? "attention" : "failed";
   }
   if (t.status === "uploading") return "uploading";
   if (t.status === "processing") return "publishing";

@@ -22,6 +22,8 @@ export interface TargetInsights {
   inferred?: boolean;
   /** R1454: the post was flagged as missing, and the platform's existence check now says it is there. */
   seen?: boolean;
+  /** R1619: how long the platform asked us to wait (RATE_LIMITED), when it said. */
+  retryAfterMs?: number;
 }
 
 export interface PostInsights {

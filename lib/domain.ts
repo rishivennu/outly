@@ -51,6 +51,8 @@ export const ERROR_CODES = [
   /** R1426/R1427: an admin has the platform switched off, so the worker did not send it. Not retried by the worker. */
   "PLATFORM_OFF",
   "TOO_LONG",
+  /** R1619: a scheduled post picked up too long after its time (Outlly was down or the post waited): not sent, the creator decides. */
+  "MISSED_SLOT",
   "UNKNOWN",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

@@ -19,7 +19,7 @@ import { intervalConflicts, rulesOf, suggestTimes } from "../schedule/calendar-c
 import { requestScope } from "../profiles";
 import { copyLimitIssues } from "../posts/limits";
 import { quickFields } from "../posts/quick-edit";
-import { enqueue } from "../queue";
+import { rebookPost } from "../schedule/rebook";
 import { isApproved } from "../review";
 import { ownedPost, retryTarget } from "../services";
 import { republish } from "../vault/actions";
@@ -1627,13 +1627,10 @@ async function moveTo(user: SessionUser, ownerId: string, postId: string, from: 
   // same moment can't slip in between. The posting limit was checked on the preview the creator approved.
   const n = await withScheduleLock(ownerId, async () => {
     await assertPostSchedulable(ownerId, postId, to, undefined, { allowConflicts: true });
-    return withRetry(() => db.post.updateMany({ where: { id: postId, userId: ownerId, status: post.status, scheduledAt: from }, data: { scheduledAt: to } }));
+    return withRetry(() => rebookPost({ ownerId, postId, status: post.status, from, to }));
   });
-  if (!n.count) return { status: "conflict", reason: "It was moved after the preview, so it was left where it is." };
-  if (post.status === "scheduled") {
-    await enqueue("SCHEDULED_POST", { postId }, { delayMs: Math.max(0, to.getTime() - Date.now()), jobId: `sched-${postId}-${to.getTime()}` });
-    if (user.actor) await noticeScheduleChange(post, user.actor.name, to, user.timezone);
-  }
+  if (!n) return { status: "conflict", reason: "It was moved after the preview, so it was left where it is." };
+  if (post.status === "scheduled" && user.actor) await noticeScheduleChange(post, user.actor.name, to, user.timezone);
   const now = await withRetry(read);
   return now?.scheduledAt?.getTime() === to.getTime() ? { status: "applied" } : { status: "failed", reason: "Couldn't confirm this one was moved. Try again." };
 }

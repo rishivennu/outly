@@ -34,7 +34,8 @@ export interface Pulse {
   health?: Record<string, PlatformHealth>;
 }
 
-export type KnownDays = { from: string | null; to: string | null };
+/** `gaps` (R1619): days inside the span that no account synced; absent when there are none. */
+export type KnownDays = { from: string | null; to: string | null; gaps?: string[] };
 export type PlatformHealth = {
   accounts: number;
   /** Accounts that need reconnecting (status, an expired token without a refresh token, or a sync told so). */
@@ -65,7 +66,33 @@ export function unionKnown(list: KnownDays[]): KnownDays {
 export function knownMask(dates: readonly string[], k: KnownDays | null | undefined): boolean[] {
   if (!k) return dates.map(() => true);
   if (!k.from || !k.to) return dates.map(() => false);
-  return dates.map((d) => d >= k.from! && d <= k.to!);
+  const gaps = new Set(k.gaps ?? []);
+  return dates.map((d) => d >= k.from! && d <= k.to! && !gaps.has(d));
+}
+
+/**
+ * R1619: the days no account of a scope synced, "all" and per platform. A platform is judged from the first day one of
+ * its accounts left a snapshot; before that a missed day can't be told from a quiet one. "all" is a gap only when
+ * nothing synced and no row landed; platforms the background sync doesn't read follow "all".
+ */
+export function gapDays(days: readonly string[], platforms: readonly string[], rowDays: Map<string, Set<string>>, e: { byPlatform: Map<string, string[]>; synced: Map<string, Set<string>>; firstDay: Map<string, string> }): Record<string, string[]> {
+  const out: Record<string, string[]> = { all: [], ...Object.fromEntries(platforms.map((p) => [p, [] as string[]])) };
+  const tracked = [...e.byPlatform].filter(([, accts]) => accts.length);
+  for (const d of days) {
+    let missed = 0;
+    let read = false;
+    for (const [p, accts] of tracked) {
+      if (accts.some((a) => e.synced.get(a)?.has(d))) read = true;
+      else if (accts.some((a) => (e.firstDay.get(a) ?? "9999") <= d)) {
+        missed++;
+        out[p]?.push(d);
+      }
+    }
+    if (!missed || read || [...rowDays.values()].some((s) => s.has(d))) continue;
+    out.all.push(d);
+    for (const p of platforms) if (!e.byPlatform.get(p)?.length) out[p].push(d);
+  }
+  return out;
 }
 
 /** The previous period's day keys, aligned with `dates`. */

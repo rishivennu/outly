@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "../db";
 import { getAnalytics } from "../analytics";
 import { fairPrevious } from "../analytics/trend";
+import { dailyViews, readTotal } from "../analytics/read-core";
 import { analyticsScope, listProfiles } from "../profiles";
 import { platformName, type ClientReport } from "./client-report";
 import type { SessionUser } from "../auth";
@@ -44,10 +45,11 @@ export async function buildClientReport(user: Pick<SessionUser, "id" | "scope" |
       platform: t.platform,
       account: fmtHandle(t.socialAccount?.username),
       publishedAt: t.publishedAt?.toISOString() ?? null,
-      views: s._sum.views ?? 0,
-      likes: s._sum.likes ?? 0,
-      comments: s._sum.comments ?? 0,
-      shares: s._sum.shares ?? 0,
+      // R1619: a metric the platform never reports is left empty, never printed as 0.
+      views: readTotal(t.platform, "views", s._sum.views),
+      likes: readTotal(t.platform, "likes", s._sum.likes),
+      comments: readTotal(t.platform, "comments", s._sum.comments),
+      shares: readTotal(t.platform, "shares", s._sum.shares),
       url: t.platformUrl,
     }];
   });
@@ -66,7 +68,7 @@ export async function buildClientReport(user: Pick<SessionUser, "id" | "scope" |
     ...fairPrevious(a.totals.views, a.previous.views, a.periods, a.coverage),
     byPlatform: a.byPlatform.filter((p) => p.views > 0),
     byAccount: a.byAccount.map((x) => ({ platform: x.platform, username: fmtHandle(x.username), views: x.views, engagement: x.engagement, posts: x.posts })),
-    daily: a.series.map((s) => ({ date: s.date, views: Object.entries(s).reduce((n, [k, v]) => (k === "date" ? n : n + (v as number)), 0) })),
+    daily: dailyViews(a.series),
     posts,
   };
 }

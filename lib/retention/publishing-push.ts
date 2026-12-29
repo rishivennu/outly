@@ -83,6 +83,8 @@ export function failureCopy(platform: string, code: string | null | undefined) {
       return { body: `${name} is switched off on Outlly right now, so the post wasn't sent there. The rest of the post is fine.`, action: "Open the post" };
     case "TOO_LONG":
       return { body: `The words couldn't be shortened to fit ${name}'s limit, so the post wasn't sent there. Edit it and send it again.`, action: "Open and edit" };
+    case "MISSED_SLOT":
+      return { body: `The post missed its time for ${name}, so we held it back rather than post it late. Send it now or pick a new time.`, action: "Open the post" };
     case "OUT_OF_CREDITS":
       return { body: `${name} paused posts from Outlly: the ${name} app behind your connection ran out of API credit. We've been alerted; send it again once it's back.`, action: "Open the post" };
     default:

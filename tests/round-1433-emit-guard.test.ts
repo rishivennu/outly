@@ -80,7 +80,9 @@ describe("a failing account.disconnected emit", () => {
 
   test("every emit site carries the guard", async () => {
     const { readFileSync } = await import("node:fs");
-    for (const f of ["lib/queue/handlers.ts", "lib/social/remove.ts", "lib/live/account.ts"]) {
+    // R1619: the worker no longer emits itself; it calls markAccountAuth (lib/live/account.ts), the one writer.
+    expect(readFileSync("lib/queue/handlers.ts", "utf8")).not.toContain("emitAccountDisconnected(");
+    for (const f of ["lib/social/remove.ts", "lib/live/account.ts"]) {
       const line = readFileSync(f, "utf8").split(/\r?\n/).find((l) => l.includes("emitAccountDisconnected("))!;
       expect({ f, guarded: line.trimEnd().endsWith(".catch(() => {});") }).toEqual({ f, guarded: true });
     }
