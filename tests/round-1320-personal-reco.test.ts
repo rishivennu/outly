@@ -74,7 +74,7 @@ describe("R1320 personal-reco-core", () => {
     expect(r.concept).toContain("150");
     expect(r.why).toContain("5 posts on one side against 6 posts");
     expect(r.why).toContain("180% apart");
-    expect(r.evidence).toEqual({ metric: "views", value: 420, baseline: 150, unit: "count", lift: 180, n: 5, baselineN: 6, period: WINDOW.label });
+    expect(r.evidence).toEqual({ metric: "views", value: 420, baseline: 150, unit: "count", lift: 180, n: 5, baselineN: 6, period: WINDOW.label, sides: ["With a hook", "No hook"] });
     expect(r.confidence).toBe("medium"); // min(5,6)*2 = 10 -> medium
     expect(r.postsAnalyzed).toBe(10);
     expect(r.nextAction).toEqual({ kind: "create", label: "Draft one for Instagram", prefill: { platform: "instagram", format: "", topic: null, basedOn: [] } });

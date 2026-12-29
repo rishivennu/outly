@@ -62,7 +62,8 @@ describe("R1292 phone tab bars", () => {
     expect(app).toContain("color: hsl(var(--foreground) / var(--nav-idle)); transition: color var(--m-nav) var(--m-ease-out),");
     expect(app).toContain("html[data-app] .app-tab.is-active { color: hsl(var(--lime-foreground)); }");
     expect(app).toContain("html[data-app] .app-tab.is-active svg { color: inherit; }");
-    expect(app).toMatch(/\.app-tab-pill \{[^}]*background: hsl\(var\(--lime\)\);[^}]*0 6px 18px -6px hsl\(var\(--lime\) \/ \.5\)/);
+    expect(app).toMatch(/\.app-tab-pill \{[^}]*background: hsl\(var\(--lime\)\);/);
+    expect(app).not.toMatch(/\.app-tab-pill \{[^}]*0 6px 18px -6px/); // R1617: the solid pill, without the lime glow
     expect(app).toContain('html[data-app] .app-row[aria-current="page"] { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); }');
     expect(app).not.toContain("--ios-fill)); box-shadow: inset 0 .5px 0");
     expect(chrome).toContain("const SPRING = T.nav;");

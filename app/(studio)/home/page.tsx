@@ -71,7 +71,7 @@ import { homeStart } from "@/lib/dashboard/scope";
 import { clipperPulse } from "@/lib/intelligence/pulse";
 import type { ClipperPulse, IntelligencePulse } from "@/lib/intelligence/pulse-core";
 import { clipperSummary } from "@/lib/dashboard/home-core";
-import { EMPTY_INTEL, IntelPanel } from "@/components/dashboard/IntelPanel";
+import { EMPTY_INTEL, IntelBaselines, IntelPanel } from "@/components/dashboard/IntelPanel";
 import { ClipperSummary } from "@/components/dashboard/ClipperSummary";
 import { nextPostLine, type NextPostLine } from "@/lib/home/next-post";
 
@@ -174,6 +174,7 @@ async function PulseBlock(p: { data: Promise<{ d: Pulse | null; ms: number }>; f
         owner={p.owner}
         hasIntel={hasIntel}
         intel={hasIntel ? <Suspense fallback={null}><IntelSlot p={p.intel} /></Suspense> : null}
+        baselines={hasIntel ? <Suspense fallback={null}><BaselinesSlot p={p.intel} /></Suspense> : null}
         clipper={<Suspense fallback={null}><ClipperSlot p={p.clipper} /></Suspense>}
       />
       <HomeContentMark nonce={p.nonce} />
@@ -185,6 +186,11 @@ async function IntelSlot({ p }: { p: Promise<IntelligencePulse | null> }) {
   // Rendered only when hasIntel: the column is already there, so an empty read is the panel's own "nothing yet".
   const x = await p.catch(() => null);
   return <IntelPanel p={x ?? EMPTY_INTEL} />;
+}
+/** R1617: the baselines are their own card (closed by default) further down; same read as the recommendation. */
+async function BaselinesSlot({ p }: { p: Promise<IntelligencePulse | null> }) {
+  const x = await p.catch(() => null);
+  return <IntelBaselines p={x ?? EMPTY_INTEL} />;
 }
 async function ClipperSlot({ p }: { p: Promise<ClipperPulse | null> }) {
   const s = clipperSummary(await p.catch(() => null));

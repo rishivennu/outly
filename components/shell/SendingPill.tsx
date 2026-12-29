@@ -34,7 +34,9 @@ type Row = LivePost;
 const FAST = 4000;
 const SLOW = 10_000;
 const IDLE_MS = 90_000; // R1297: 45 s -> 90 s; only for a send started on another device, and only while pollable()
-const SHOW_DONE_MS = 9000;
+// R1617: the bar is for a send in progress. One that settles while you watch stays 3 s so its result can be read; one
+// already finished when this page first hears of it never shows at all.
+const SHOW_DONE_MS = 3000;
 /** Marks on the bar before the rest fold into "+N" (three fit a phone's title slot). */
 const MARKS = 3;
 
@@ -100,7 +102,7 @@ export function SendingPill() {
           const onIt = new URLSearchParams(window.location.search).get("post") === p.id;
           if (document.hidden || !onIt) notifyOnce(p.id, s.tone === "live" ? "You're live" : "Needs a hand", `"${p.title}": ${s.text}.`, `/create?post=${p.id}`);
         }
-        if (!s.active && doneAt.current[p.id] === undefined) doneAt.current[p.id] = was === undefined ? now - SHOW_DONE_MS / 2 : now;
+        if (!s.active && doneAt.current[p.id] === undefined) doneAt.current[p.id] = was === undefined ? now - SHOW_DONE_MS : now;
         seen.current[p.id] = s.text;
       }
       setRows(posts);

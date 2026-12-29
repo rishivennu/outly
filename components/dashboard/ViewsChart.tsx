@@ -3,15 +3,20 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import { compact, niceMax, resample } from "@/lib/dashboard/pulse-core";
 import { axisTicks } from "@/lib/dashboard/home-core";
 import { clamp01, easeInOut, prefersReduced, useCalm } from "./motion";
+import { cn } from "@/lib/utils";
+import { CHART_BOX } from "@/lib/dashboard/chart-box";
 
 const N = 60; // every range is drawn with the same number of points, so ranges morph point for point
-const H = 240;
+/** R1617: the chart's height is its box's (CHART_BOX, CSS), measured like its width; this is only the first guess. */
+const H_FIRST = 240;
 const PAD_L = 44;
 const PAD_B = 26;
 const PAD_T = 10;
 
 const fmtDay = (iso: string, days: number) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", days <= 7 ? { weekday: "short", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
+/** R1617: the matching day of the period before, so the tooltip says which day "Before" is. */
+const fmtBefore = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - days * 864e5).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const fmtLong = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 /**
@@ -19,6 +24,8 @@ const fmtLong = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString
  * A new range or platform morphs the old shapes into the new ones in one rAF loop that writes the path `d`
  * directly. Pointer or arrow keys move a crosshair with a glass tooltip; the summary is the accessible name.
  * R1606: `known` / `prevKnown` mark the days with real numbers; any other day is a gap in the line, never a 0.
+ * R1617: a tap on a phone shows that day's tooltip and keeps it until the next tap elsewhere (a drag sideways scrubs);
+ * `tall` is the expanded chart.
  */
 /** A resampled point is drawn only when both days it sits between are known. */
 export function resampleKnown(mask: readonly boolean[] | undefined, n: number): boolean[] {
@@ -30,7 +37,7 @@ export function resampleKnown(mask: readonly boolean[] | undefined, n: number): 
   });
 }
 
-export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, label, known, prevKnown }: { cur: number[]; prev: number[]; dates: string[]; days: number; label: string; known?: boolean[]; prevKnown?: boolean[] }) {
+export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, label, known, prevKnown, tall = false }: { cur: number[]; prev: number[]; dates: string[]; days: number; label: string; known?: boolean[]; prevKnown?: boolean[]; tall?: boolean }) {
   const id = useId().replace(/:/g, "");
   const wrap = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -44,7 +51,10 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
   const live = useRef<HTMLParagraphElement>(null);
   // null until measured: the first sweep waits for the real width instead of restarting when it arrives
   const [mw, setW] = useState<number | null>(null);
+  const [mh, setH] = useState<number | null>(null);
   const w = mw ?? 640;
+  const H = mh ?? H_FIRST;
+  const held = useRef(false);
   const shown = useRef<{ c: number[]; p: number[]; max: number } | null>(null);
   const raf = useRef(0);
   const focusIdx = useRef<number | null>(null);
@@ -54,7 +64,10 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setW(Math.max(260, Math.round(e.contentRect.width))));
+    const ro = new ResizeObserver(([e]) => {
+      setW(Math.max(260, Math.round(e.contentRect.width)));
+      setH(Math.max(160, Math.round(e.contentRect.height)));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -138,7 +151,7 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
     raf.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur.join(","), prev.join(","), mw, maskKey]);
+  }, [cur.join(","), prev.join(","), mw, mh, maskKey]);
 
   // Crosshair + tooltip on a real data index (not a resampled point).
   const showAt = (i: number) => {
@@ -168,7 +181,7 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
       t.innerHTML = "";
       const a = document.createElement("p"); a.className = "pulse-tip-date"; a.textContent = fmtLong(dates[i]);
       const b = document.createElement("p"); b.className = "pulse-tip-row"; b.innerHTML = `<span class="pulse-key pulse-key-cur"></span>This period<b></b>`; b.querySelector("b")!.textContent = isK ? cur[i].toLocaleString("en-US") : "Not synced";
-      const c = document.createElement("p"); c.className = "pulse-tip-row"; c.innerHTML = `<span class="pulse-key pulse-key-prev"></span>Before<b></b>`; c.querySelector("b")!.textContent = wasK ? was.toLocaleString("en-US") : "Not synced";
+      const c = document.createElement("p"); c.className = "pulse-tip-row"; c.innerHTML = `<span class="pulse-key pulse-key-prev"></span><span></span><b></b>`; c.querySelector("span:not(.pulse-key)")!.textContent = `Before (${fmtBefore(dates[i], days)})`; c.querySelector("b")!.textContent = wasK ? was.toLocaleString("en-US") : "Not synced";
       t.append(a, b, c);
       if (ch !== null) { const d = document.createElement("p"); d.className = ch >= 0 ? "pulse-tip-delta is-up" : "pulse-tip-delta is-down"; d.textContent = `${ch >= 0 ? "+" : ""}${ch}% on the period before`; t.append(d); }
       t.style.opacity = "1";
@@ -179,9 +192,16 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
     if (live.current) live.current.textContent = `${fmtLong(dates[i])}: ${isK ? `${cur[i].toLocaleString("en-US")} views` : "not synced yet"}, ${wasK ? (prev[i] ?? 0).toLocaleString("en-US") : "not synced"} the period before.`;
   };
   const hide = () => {
+    held.current = false;
     if (cross.current) cross.current.style.opacity = "0";
     if (tip.current) tip.current.style.opacity = "0";
   };
+  // R1617: a touch-held tooltip goes at the next touch anywhere else on the page.
+  useEffect(() => {
+    const away = (e: PointerEvent) => { if (held.current && !svg.current?.contains(e.target as Node)) hide(); };
+    document.addEventListener("pointerdown", away, { passive: true });
+    return () => document.removeEventListener("pointerdown", away);
+  }, []);
   const idxFromX = (clientX: number) => {
     const r = svg.current!.getBoundingClientRect();
     const x = ((clientX - r.left) / r.width) * w;
@@ -193,7 +213,7 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
   const before = prev.reduce((a, b) => a + b, 0);
 
   return (
-    <div ref={wrap} className="relative">
+    <div ref={wrap} className={cn("relative", tall ? CHART_BOX.tall : CHART_BOX.base)} data-chart-box="">
       <svg
         ref={svg}
         role="img"
@@ -201,10 +221,15 @@ export const ViewsChart = memo(function ViewsChart({ cur, prev, dates, days, lab
         aria-label={`${label}: ${total.toLocaleString("en-US")} views in the last ${days} days, ${before.toLocaleString("en-US")} the ${days} days before. Use the arrow keys to read each day.`}
         viewBox={`0 0 ${w} ${H}`}
         width="100%"
-        height={H}
-        className="block touch-pan-y rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        height="100%"
+        className="block h-full touch-pan-y rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse") return;
+          held.current = true;
+          showAt(idxFromX(e.clientX));
+        }}
         onPointerMove={(e) => showAt(idxFromX(e.clientX))}
-        onPointerLeave={() => document.activeElement !== svg.current && hide()}
+        onPointerLeave={(e) => e.pointerType === "mouse" && document.activeElement !== svg.current && hide()}
         onFocus={() => showAt(focusIdx.current ?? cur.length - 1)}
         onBlur={hide}
         onKeyDown={(e) => {

@@ -2,6 +2,7 @@ import { PLATFORM_META, type Platform } from "../domain";
 import { type Level } from "./profile-core";
 import type { Evidence } from "./core";
 import { personalEvidenceLine } from "./personal-reco-core";
+import { formatMetric, METRIC_LABEL } from "../insights/post-core";
 
 /**
  * R1325 (Phase 7): the one-glance "Intelligence pulse" that Home, Pip and the Monday email share. A pure summary of
@@ -144,6 +145,42 @@ export function recoView(r: PulseRecommendation): RecoView {
     sample: e ? `${plural(e.n + e.baselineN, "post")} of yours compared (${e.n} vs ${e.baselineN})` : null,
     caveat: c === "low" ? "An early pattern in your past posts. Worth testing, not a guarantee." : "A pattern in your past posts, not a guarantee of future results.",
   };
+}
+
+/**
+ * R1617: the Home card's side-by-side numbers: the better side and the other one, each with its median and its own
+ * sample, plus the gap and the window they were measured over. Null when the pulse carries no evidence (an older one).
+ * Sides the engine did not name read "Recommended" and "Your usual", which is what the comparison means.
+ * Only a trait comparison (two named sides) carries medians of posts; a format one carries the model's estimates, so
+ * its numbers say "Typical", never "Median".
+ */
+export type RecoSide = { label: string; value: string; n: number };
+export type RecoCompare = { metric: string; better: RecoSide; worse: RecoSide; lift: number; period: string };
+export function recoCompare(r: PulseRecommendation): RecoCompare | null {
+  const e = r.evidence;
+  if (!e) return null;
+  const fmt = (v: number) => (e.unit === "index" ? String(Math.round(v)) : formatMetric(e.metric, v));
+  const [a, b] = e.sides ?? ["Recommended", "Your usual"];
+  return {
+    metric: `${e.sides ? "Median" : "Typical"} ${METRIC_LABEL[e.metric].toLowerCase()}`,
+    better: { label: a, value: fmt(e.value), n: e.n },
+    worse: { label: b, value: fmt(e.baseline), n: e.baselineN },
+    lift: Math.round(Math.abs(e.lift)),
+    period: e.period,
+  };
+}
+
+/** R1617: one Home baseline row as plain data (a client card filters them by the picked platform). */
+export type BaselineRow = { platform: string; name: string; format: string | null; typical: string | null; range: string | null; sample: string | null };
+export function baselineRows(p: IntelligencePulse): BaselineRow[] {
+  return p.platforms.map((x) => ({
+    platform: x.platform,
+    name: platformName(x.platform),
+    format: x.top?.format ?? null,
+    typical: x.top ? num(x.top.predicted) : null,
+    range: x.top ? `${num(x.top.low)} to ${num(x.top.high)}` : null,
+    sample: x.top ? sampleShort(x.top) ?? "sample unknown" : null,
+  }));
 }
 
 /** Plain lines for a chat answer or an email paragraph; the Home card's facts plus the accuracy words it leaves out. */

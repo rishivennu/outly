@@ -54,9 +54,9 @@ describe("R1616 the day's posts on Home's line", () => {
 describe("R1616 the line steps through them without getting in the way", () => {
   const line = read("components/dashboard/NextPostLine.tsx");
   const css = read("app/globals.css");
-  test("one every 1.5 to 2 seconds, only while it can be read", () => {
-    expect(NEXT_ROTATE_MS).toBeGreaterThanOrEqual(1500);
-    expect(NEXT_ROTATE_MS).toBeLessThanOrEqual(2000);
+  test("one every 3.5 to 4.5 seconds (R1617 slowed it from 2 s), only while it can be read", () => {
+    expect(NEXT_ROTATE_MS).toBeGreaterThanOrEqual(3500);
+    expect(NEXT_ROTATE_MS).toBeLessThanOrEqual(4500);
     expect(line).toContain('window.matchMedia("(prefers-reduced-motion: reduce)").matches');
     expect(line).toContain("if (!onScreen || hover || focus || press || document.hidden) return;");
     expect(line).toContain("new IntersectionObserver(");

@@ -636,6 +636,12 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
     return () => { stop = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
   }, [conv, live, open, hasLive]);
   useEffect(() => { if (open) setUnread(0); }, [open]);
+  // R1617: a page's own Pip button (PipEntry) shows the unread dot too; it reads this flag on <html> from CSS.
+  useEffect(() => {
+    const h = document.documentElement;
+    h.toggleAttribute("data-pip-unread", unread > 0);
+    return () => h.removeAttribute("data-pip-unread");
+  }, [unread]);
 
   /** One message to the support team: on screen at once, saved before the server answers, resent with the same id. */
   async function sendLive(q: string, again?: Msg, photos: WirePhoto[] = []) {
@@ -795,8 +801,12 @@ export function ChatWidget({ pending }: { pending?: { q?: string } | null } = {}
   const close = useCallback(() => {
     setOpen(false);
     setNudge(false);
-    // The launcher is hidden under the full-screen sheet on phones, so wait for it to come back.
-    setTimeout(() => bubbleRef.current?.focus(), 0);
+    // The launcher is hidden under the full-screen sheet on phones, so wait for it to come back. R1617: where a page
+    // has its own Pip button (PipEntry, Home on a phone) the launcher stays hidden, so focus goes back to that button.
+    setTimeout(() => {
+      const entry = document.querySelector<HTMLElement>("[data-pip-entry]");
+      (entry && entry.offsetParent !== null ? entry : bubbleRef.current)?.focus();
+    }, 0);
   }, []);
 
   // Modal behaviour: focus the composer, trap Tab inside the sheet, Escape closes, page doesn't scroll behind.

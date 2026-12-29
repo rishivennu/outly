@@ -367,6 +367,11 @@ export interface Evidence {
   /** Posts in the baseline (the previous period for trends, the account for topics). */
   baselineN: number;
   period: string;
+  /**
+   * R1617: short names for the two sides, the better one first ("Weekend", "Weekday"), so a card can set them side
+   * by side. Only personal recommendations name them; older stored evidence has none and the card says it in words.
+   */
+  sides?: [string, string];
 }
 
 export interface Signal {

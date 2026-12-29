@@ -19,9 +19,9 @@ const light = block(".mtab");
 const dark = block("html.dark .mtab");
 
 describe("R1305 .mtab glass recipe (mirror of the Android AppTabBar)", () => {
-  test("fill: a 20px blur, saturate 1.65, the tint read from --mtab-fill-a/b (30 -> 22% light, 48 -> 38% dark)", () => {
-    expect(light).toContain("-webkit-backdrop-filter: blur(20px) saturate(1.65);");
-    expect(light).toContain("backdrop-filter: blur(20px) saturate(1.65);");
+  test("fill: a 14px blur, saturate 1.5 (R1617: was 20px / 1.65), the tint read from --mtab-fill-a/b (30 -> 22% light, 48 -> 38% dark)", () => {
+    expect(light).toContain("-webkit-backdrop-filter: blur(14px) saturate(1.5);");
+    expect(light).toContain("backdrop-filter: blur(14px) saturate(1.5);");
     expect(light).toContain("background: linear-gradient(180deg, hsl(var(--mtab-bg) / var(--mtab-fill-a)), hsl(var(--mtab-bg) / var(--mtab-fill-b)));");
     expect(light).toContain("--mtab-fill-a: .30; --mtab-fill-b: .22;");
     expect(dark).toContain("--mtab-fill-a: .48; --mtab-fill-b: .38;");

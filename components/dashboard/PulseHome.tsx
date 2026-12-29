@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
-import { NextPostLine } from "./NextPostLine";
+import { DayPlan } from "./DayPlan";
+import { PulseScope } from "./pulse-scope";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { api, cachedApi, peekCached } from "@/lib/client/api";
@@ -28,12 +30,21 @@ import { ViewsChart } from "./ViewsChart";
 import { TopPosts } from "./TopPosts";
 import { PlatformTable } from "./PlatformTable";
 import { DashboardSwitch } from "@/components/home/DashboardSwitch";
+import { PipEntry } from "@/components/support/PipEntry";
 
 const RANGES: PulseRange[] = [7, 30, 90];
 const pname = (p: string) => PLATFORM_META[p as Platform]?.name ?? p;
+/** R1617: the year steps out under 360px, so on the smallest phones the dates still share the range buttons' row. */
 const fmtRange = (dates: string[]) => {
-  const f = (iso: string, y = false) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y ? { year: "numeric" } : {}), timeZone: "UTC" });
-  return dates.length ? `${f(dates[0])} to ${f(dates[dates.length - 1], true)}` : "";
+  if (!dates.length) return "";
+  const f = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+  const end = dates[dates.length - 1];
+  return (
+    <>
+      {f(dates[0], { month: "short", day: "numeric" })} to {f(end, { month: "short", day: "numeric" })}
+      <span className="max-[359.98px]:hidden">, {f(end, { year: "numeric" })}</span>
+    </>
+  );
 };
 
 type Kpi = { key: KpiKey; icon: string; label: string; value: string; d: DeltaView; spark: number[]; hint: string };
@@ -56,22 +67,24 @@ function Delta({ d }: { d: DeltaView }) {
   );
 }
 
+/**
+ * R1617: a compact card for a phone's two columns (about 30% shorter than R1606's): the label, the number, then the
+ * change with the sparkline beside it instead of in a row of its own. Same card on every width.
+ */
 const KpiCard = memo(function KpiCard({ k, i }: { k: Kpi; i: number }) {
   const ic = useIconPlay();
   return (
-    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col gap-2 p-3.5 sm:p-4" aria-label={`${k.label}: ${k.value}`} data-kpi={k.key}>
-      <p className="flex items-center gap-2 text-[13px] font-medium leading-tight text-muted-foreground">
-        <span className="pulse-ico"><AnimIcon name={k.icon} size={15} iconRef={ic.ref} /></span>
+    <article data-enter {...ic.handlers} className="pulse-card group flex min-w-0 flex-col p-3 sm:p-4" aria-label={`${k.label}: ${k.value}`} data-kpi={k.key}>
+      <p className="flex items-center gap-1.5 text-[12.5px] font-medium leading-tight text-muted-foreground sm:gap-2 sm:text-[13px]">
+        <span className="pulse-ico"><AnimIcon name={k.icon} size={14} iconRef={ic.ref} /></span>
         <span className="min-w-0">{k.label}</span>
       </p>
-      <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-3">
-        <div className="min-w-0">
-          <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display block text-[24px] font-bold leading-tight tracking-tight tabular-nums min-[400px]:text-[26px] sm:text-[28px]" />
-          <div className="mt-1 whitespace-nowrap"><Delta d={k.d} /></div>
-        </div>
-        <div className="w-full shrink-0 sm:w-[42%] sm:max-w-[112px]">
-          <Sparkline data={k.spark} size="h-8" tone={k.d.tone === "good" ? "up" : k.d.tone === "bad" ? "down" : "flat"} delay={i * 0.045} />
-        </div>
+      <RollingNumber value={k.value} tier={k.key === "eng" ? "pct" : i === 0 ? "main" : "secondary"} className="font-display mt-1.5 block text-[22px] font-bold leading-tight tracking-tight tabular-nums min-[400px]:text-[24px] sm:mt-2 sm:text-[28px]" />
+      <div className="mt-1.5 flex min-w-0 items-center gap-2 sm:mt-2" data-kpi-foot="">
+        <span className="shrink-0 whitespace-nowrap"><Delta d={k.d} /></span>
+        <span className="h-6 min-w-0 flex-1 sm:h-7" data-kpi-spark="">
+          <Sparkline data={k.spark} size="h-full" tone={k.d.tone === "good" ? "up" : k.d.tone === "bad" ? "down" : "flat"} delay={i * 0.045} />
+        </span>
       </div>
       <p className="sr-only">{k.hint}</p>
     </article>
@@ -99,6 +112,7 @@ export function PulseHome({
   owner = "",
   intel = null,
   hasIntel = false,
+  baselines = null,
   clipper = null,
 }: {
   initial: Pulse;
@@ -116,6 +130,8 @@ export function PulseHome({
   intel?: ReactNode;
   /** The Intelligence column is there (owner with the perk), so the table keeps its width while the panel streams in. */
   hasIntel?: boolean;
+  /** R1617: the baselines card, streamed like `intel` (closed by default, under Platform performance on a phone). */
+  baselines?: ReactNode;
   clipper?: ReactNode;
 }) {
   const router = useRouter();
@@ -221,6 +237,9 @@ export function PulseHome({
   }, []);
   const pickRange = (r: PulseRange) => void go({ range: r, pick: want.pick });
   const onPick = useCallback((pk: QuickPick) => void go({ range: want.range, pick: pk }), [go, want.range]);
+  // R1617 review: "Show all platforms" under a one-platform table goes back to everything in one tap, also when the
+  // pick was a profile (a platform tap from there would only widen to that platform).
+  const showEvery = useCallback(() => void go({ range: want.range, pick: NO_PICK }), [go, want.range]);
   const selectPlatform = useCallback((pl: string) => {
     if (!isPlatform(pl)) return;
     void go({ range: want.range, pick: shown.pick.platform === pl && !shown.pick.accounts.length ? NO_PICK : { platform: pl, accounts: [] } });
@@ -295,73 +314,93 @@ export function PulseHome({
   };
   const scopeLabel = key === "all" ? allLabel : pname(key);
   const showTable = rows.length > 0 && !focus;
+  // R1617: the chart opens taller with the period's figures under it; closed is the default and what the skeleton draws.
+  const [tall, setTall] = useState(false);
+  const stats = useMemo(() => chartStats(c.views, v.views, p.dates, curMask, prevMask), [c.views, v.views, p.dates, curMask, prevMask]);
+  // Grid places (lg): the chart and Top posts side by side, then Platform performance beside the recommendation
+  // with the baselines under it. On a phone it is one column in reading order: chart, recommendation, top posts,
+  // platforms, baselines. A streamed slot that renders nothing takes no row (empty:hidden).
+  const side = showTable ? "lg:col-start-2" : "lg:col-span-2";
 
   return (
     <CalmEnter.Provider value={calm}>
-    <div ref={root} data-enter-root data-pulse-home="" className="page-frame pb-16 pt-6 lg:pt-8">
-      <header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+    <PulseScope.Provider value={key}>
+    <div ref={root} data-enter-root data-pulse-home="" className="page-frame pb-3 pt-2 sm:pt-5 lg:pb-16 lg:pt-8">
+      {/* R1617: a phone header in three short lines: the greeting with Pip's button beside it (in place of the floating
+          launcher), the day's posts (DayPlan, opens to the whole day), then the dashboard switch. New post is the tab
+          bar's Create there, so the header repeats it only from sm, where it has the room. */}
+      <header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-y-3">
         <div className="min-w-0 flex-1">
-          <h1 className="font-display st-title truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
-          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[14px] text-muted-foreground">
-            <NextPostLine next={nextPost} />
-            {focus && (
-              <span className="inline-flex flex-wrap items-center gap-x-2">
-                <span>
-                  Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>
-                  <span className="sr-only"> on {pname(focus.platform)}</span>
-                </span>
-                <button type="button" onClick={() => void showAll()} disabled={switching} className="inline-flex min-h-[36px] touch:min-h-11 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-4 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-                  {switching ? "Showing all..." : "Show all accounts"}
-                </button>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="font-display st-title pulse-hello min-w-0 flex-1 truncate font-bold tracking-tight">Welcome back, {firstName || "there"}</h1>
+            <PipEntry className="-mb-0 -mr-1 -mt-2 lg:hidden" />
+          </div>
+          <DayPlan next={nextPost} />
+          {focus && (
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13.5px] text-muted-foreground sm:text-[14px]">
+              <span>
+                Showing only <span className="font-medium text-foreground">{fmtHandle(focus.username)}</span>
+                <span className="sr-only"> on {pname(focus.platform)}</span>
               </span>
-            )}
-          </p>
+              <button type="button" onClick={() => void showAll()} disabled={switching} className="inline-flex min-h-[36px] touch:min-h-11 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-4 disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                {switching ? "Showing all..." : "Show all accounts"}
+              </button>
+            </p>
+          )}
         </div>
-        <div className="flex min-w-0 items-center gap-2 max-sm:w-full">
+        <div className={cn("flex min-w-0 items-center gap-2 max-sm:w-full", !canSwitch && "max-sm:hidden")}>
           {canSwitch && <DashboardSwitch current="pulse" className="min-w-0 flex-1 sm:flex-none" />}
-          <Link data-press="" href="/create" {...newIc.handlers} className="pwa:hidden inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+          <Link data-press="" href="/create" {...newIc.handlers} className="pwa:hidden hidden h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl bg-lime px-4 text-[15px] font-semibold text-[hsl(var(--lime-foreground))] sm:inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             <AnimIcon name="plus" size={18} iconRef={newIc.ref} /> New post
           </Link>
         </div>
       </header>
 
-      <div data-enter className="mt-4 grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
-        <div className="min-w-0">
+      <div data-enter className="mt-2.5 grid min-w-0 gap-2 sm:mt-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
+        <div className="min-w-0 empty:hidden">
           {!focus && <QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" />}
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end">
           <div ref={rangeS.box} role="radiogroup" aria-label="Date range" onKeyDown={onRangeKey} className="pulse-seg gseg relative">
             <span ref={rangeS.bar} aria-hidden="true" className="pulse-seg-pill gseg-pane" />
             {RANGES.map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={r === want.range} tabIndex={r === want.range ? 0 : -1} onClick={() => pickRange(r)} className={cn("relative z-[1] h-11 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === want.range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
+              <button key={r} type="button" role="radio" aria-checked={r === want.range} tabIndex={r === want.range ? 0 : -1} onClick={() => pickRange(r)} className={cn("seg-hit relative z-[1] h-9 min-w-[48px] rounded-[12px] px-2.5 text-[14px] tabular-nums font-semibold outline-none transition-[color,transform] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring sm:min-w-[52px] sm:px-3", r === want.range ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
                 {r}D
               </button>
             ))}
           </div>
-          <p className="ml-auto whitespace-nowrap text-right text-[13px] tabular-nums text-muted-foreground" aria-live="polite">{loading ? "Loading..." : fmtRange(p.dates)}</p>
+          <p className="ml-auto whitespace-nowrap text-right text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]" aria-live="polite">{loading ? "Loading..." : fmtRange(p.dates)}</p>
         </div>
       </div>
       {failed && <p role="alert" className="mt-3 text-[14px] text-destructive">Couldn&apos;t load that view. Showing the last one; try again in a moment.</p>}
 
       <div id="pulse-panel" aria-label={`Numbers for ${scopeLabel}`} aria-busy={loading || undefined} className={cn("transition-opacity duration-300 motion-reduce:transition-none", loading && "opacity-60")}>
-        <section aria-label="Key numbers" className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <section aria-label="Key numbers" className="mt-2.5 grid grid-cols-2 gap-2.5 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4">
           {kpis.map((k, i) => <KpiCard key={k.key} k={k} i={i} />)}
         </section>
 
-        <div className="pulse-row mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4">
-          <section data-enter aria-labelledby="vot-h" className="pulse-card flex min-w-0 flex-col p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-              <div className="min-w-0">
-                <h2 id="vot-h" className="text-[16px] font-semibold tracking-tight">Views over time</h2>
-                <p className="mt-0.5 text-[13px] text-muted-foreground">{scopeLabel}, compared with the {range} days before</p>
+        <div className="pulse-row mt-2.5 grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:mt-3 sm:gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4" data-pulse-grid="">
+          <section data-enter aria-labelledby="vot-h" className="pulse-card flex min-w-0 flex-col p-3.5 sm:p-5 lg:col-start-1 lg:row-start-1" data-chart-card="">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 pt-0.5">
+                <h2 id="vot-h" className="text-[15px] font-semibold tracking-tight sm:text-[16px]">Views over time</h2>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted-foreground sm:text-[13px]">
+                  <span>{scopeLabel}, compared with the {range} days before</span>
+                  <span className="flex items-center gap-3" aria-hidden="true">
+                    <span className="flex items-center gap-1.5"><span className="pulse-key pulse-key-cur" />This period</span>
+                    <span className="flex items-center gap-1.5"><span className="pulse-key pulse-key-prev" />Before</span>
+                  </span>
+                </p>
               </div>
-              <p className="flex items-center gap-4 text-[13px] text-muted-foreground" aria-hidden="true">
-                <span className="flex items-center gap-1.5"><span className="pulse-key pulse-key-cur" />This period</span>
-                <span className="flex items-center gap-1.5"><span className="pulse-key pulse-key-prev" />Before</span>
-              </p>
+              {p.hasData && !unread && (
+                <button type="button" aria-expanded={tall} aria-controls="vot-stats" onClick={() => setTall((x) => !x)} data-chart-expand="" className="-mr-1.5 -mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground [@media(hover:hover)]:hover:bg-foreground/[0.05] [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {tall ? <Minimize2 className="h-[18px] w-[18px]" aria-hidden="true" /> : <Maximize2 className="h-[18px] w-[18px]" aria-hidden="true" />}
+                  <span className="sr-only">{tall ? "Show the smaller chart" : "Expand the chart"}</span>
+                </button>
+              )}
             </div>
-            <div className="relative mt-3">
-              <ViewsChart cur={c.views} prev={v.views} dates={p.dates} days={range} label={`Views over time, ${scopeLabel}`} known={curMask} prevKnown={prevMask} />
+            <div className="relative mt-2 sm:mt-3">
+              <ViewsChart cur={c.views} prev={v.views} dates={p.dates} days={range} label={`Views over time, ${scopeLabel}`} known={curMask} prevKnown={prevMask} tall={tall} />
               {!p.hasData ? (
                 <div className="absolute inset-0 grid place-items-center">
                   <div className={`pulse-empty max-w-sm ${emptyArt ? "flex items-center gap-4 text-left" : "max-w-xs text-center"}`}>
@@ -389,36 +428,68 @@ export function PulseHome({
                 </div>
               ) : null}
             </div>
-          </section>
-
-          <section data-enter aria-labelledby="tp-h" className="pulse-card flex min-w-0 flex-col p-4 sm:p-5">
-            <div className="flex items-baseline justify-between gap-3">
-              <h2 id="tp-h" className="text-[16px] font-semibold tracking-tight">Top posts</h2>
-              <p className="text-[13px] text-muted-foreground">By views</p>
-            </div>
-            <div ref={bars}>
-              <TopPosts top={top} empty={`No views yet ${key === "all" ? "in this range" : `on ${pname(key)} in this range`}.`} />
-            </div>
-          </section>
-        </div>
-
-        {(showTable || hasIntel) && (
-          <div className="pulse-row mt-3 grid grid-cols-[minmax(0,1fr)] gap-3 lg:mt-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:gap-4">
-            {showTable && (
-              <section data-enter aria-labelledby="pp-h" className={cn("pulse-card min-w-0 p-4 sm:p-5", !hasIntel && "lg:col-span-2")}>
-                <div className="flex items-baseline justify-between gap-3">
-                  <h2 id="pp-h" className="text-[16px] font-semibold tracking-tight">Platform performance</h2>
-                  <p className="text-[13px] text-muted-foreground">This period</p>
-                </div>
-                <PlatformTable rows={rows} selected={key} onSelect={selectPlatform} />
-              </section>
+            {tall && (
+              <dl id="vot-stats" className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border/50 pt-3 text-[12px] min-[400px]:grid-cols-3 sm:grid-cols-5" data-chart-stats="">
+                {[
+                  ["This period", stats.total],
+                  ["Before", stats.before],
+                  ["Change", kpis[0]?.d.text ?? "-"],
+                  ["Daily average", stats.avg],
+                  ["Best day", stats.best],
+                ].map(([label, value]) => (
+                  <div key={label} className="min-w-0">
+                    <dt className="truncate text-muted-foreground">{label}</dt>
+                    <dd className="truncate text-[14px] font-semibold tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
             )}
-            {hasIntel && <div className={cn("min-w-0", !showTable && "lg:col-span-2")}>{intel}</div>}
-          </div>
-        )}
+          </section>
+
+          {hasIntel && <div className={cn("min-w-0 empty:hidden lg:row-start-2 lg:self-start", side)}>{intel}</div>}
+
+          <section data-enter aria-labelledby="tp-h" className="pulse-card flex min-w-0 flex-col p-3.5 sm:p-5 lg:col-start-2 lg:row-start-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 id="tp-h" className="text-[15px] font-semibold tracking-tight sm:text-[16px]">Top posts</h2>
+              <p className="text-[12px] text-muted-foreground sm:text-[13px]">By views</p>
+            </div>
+            <div ref={bars} className="flex flex-col">
+              <TopPosts key={key} top={top} empty={`No views yet ${key === "all" ? "in this range" : `on ${pname(key)} in this range`}.`} />
+            </div>
+          </section>
+
+          {showTable && (
+            <section data-enter aria-labelledby="pp-h" className={cn("pulse-card min-w-0 p-3.5 sm:p-5 lg:col-start-1 lg:row-start-2 lg:self-start", hasIntel ? "lg:row-span-2" : "lg:col-span-2")}>
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 id="pp-h" className="text-[15px] font-semibold tracking-tight sm:text-[16px]">Platform performance</h2>
+                <p className="text-[12px] text-muted-foreground sm:text-[13px]">This period</p>
+              </div>
+              <PlatformTable rows={rows} selected={key} onSelect={selectPlatform} onShowAll={showEvery} />
+            </section>
+          )}
+
+          {hasIntel && <div className={cn("min-w-0 empty:hidden lg:row-start-3 lg:self-start", side)}>{baselines}</div>}
+        </div>
       </div>
-      {clipper && <div className="mt-3 lg:mt-4">{clipper}</div>}
+      {clipper && <div className="mt-2.5 empty:hidden sm:mt-3 lg:mt-4">{clipper}</div>}
     </div>
+    </PulseScope.Provider>
     </CalmEnter.Provider>
   );
+}
+
+/** R1617: the expanded chart's figures, from the days with real numbers only (an unsynced day is not a 0). */
+function chartStats(cur: number[], prev: number[], dates: string[], ck: readonly boolean[], pk: readonly boolean[]) {
+  const sum = (xs: number[], k: readonly boolean[]) => xs.reduce((a, x, i) => (k[i] === false ? a : a + Math.max(0, x)), 0);
+  const days = cur.filter((_, i) => ck[i] !== false).length;
+  const t = sum(cur, ck);
+  let bi = -1;
+  cur.forEach((x, i) => { if (ck[i] !== false && (bi < 0 || x > cur[bi])) bi = i; });
+  const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return {
+    total: days ? t.toLocaleString("en-US") : "-",
+    before: pk.some((x) => x !== false) ? sum(prev, pk).toLocaleString("en-US") : "-",
+    avg: days ? compact(Math.round(t / days)) : "-",
+    best: bi >= 0 && cur[bi] > 0 && dates[bi] ? `${day(dates[bi])}, ${compact(cur[bi])}` : "-",
+  };
 }

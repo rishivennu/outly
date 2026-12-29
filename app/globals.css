@@ -3712,7 +3712,7 @@ html[data-contrast="more"] .mtop[data-lifted] { box-shadow: 0 1px 0 hsl(var(--bo
   --mtab-bg: 0 0% 100%; --mtab-line: 222 20% 18% / .1; --mtab-px: 6px;
   --mtab-rim: linear-gradient(120deg, hsl(0 0% 100% / .95), hsl(0 0% 100% / .35) 32%, hsl(0 0% 100% / .12) 58%, hsl(0 0% 100% / .4) 88%, hsl(0 0% 100% / .8));
   --mtab-sheen: radial-gradient(40% 80% at 30% 0%, hsl(0 0% 100% / .30), hsl(0 0% 100% / 0) 70%), linear-gradient(180deg, hsl(0 0% 100% / .24), hsl(0 0% 100% / 0));
-  --mtab-shadow: 0 12px 32px -14px rgb(15 20 40 / .35), 0 2px 8px -4px rgb(15 20 40 / .16);
+  --mtab-shadow: 0 8px 24px -14px rgb(15 20 40 / .26), 0 1px 4px -2px rgb(15 20 40 / .12);
   --mtab-fill-a: .30; --mtab-fill-b: .22; --mtab-lip-t: .65; --mtab-lip-b: .22;
   --mtab-lens: inset 0 0 0 1px rgb(15 20 40 / .07), inset 0 0 0 2px rgb(15 20 40 / .04), inset 0 0 0 3px rgb(15 20 40 / .015);
   bottom: calc(var(--sa-b) + 12px);
@@ -3723,8 +3723,8 @@ html[data-contrast="more"] .mtop[data-lifted] { box-shadow: 0 1px 0 hsl(var(--bo
   border-radius: 9999px;
   isolation: isolate;
   background: linear-gradient(180deg, hsl(var(--mtab-bg) / var(--mtab-fill-a)), hsl(var(--mtab-bg) / var(--mtab-fill-b)));
-  -webkit-backdrop-filter: blur(20px) saturate(1.65);
-  backdrop-filter: blur(20px) saturate(1.65);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
   border: 1px solid hsl(var(--mtab-line));
   box-shadow: inset 0 1px 0 hsl(0 0% 100% / var(--mtab-lip-t)), inset 0 -1px 0 hsl(0 0% 100% / var(--mtab-lip-b)), var(--mtab-lens), var(--mtab-shadow);
   transform-origin: 50% 100%;
@@ -3750,7 +3750,7 @@ html.dark .mtab {
   --mtab-bg: 240 5% 11%; --mtab-line: 0 0% 100% / .1;
   --mtab-rim: linear-gradient(120deg, hsl(0 0% 100% / .4), hsl(0 0% 100% / .12) 32%, hsl(0 0% 100% / .04) 58%, hsl(0 0% 100% / .14) 88%, hsl(0 0% 100% / .32));
   --mtab-sheen: radial-gradient(40% 80% at 30% 0%, hsl(0 0% 100% / .08), hsl(0 0% 100% / 0) 70%), linear-gradient(180deg, hsl(0 0% 100% / .07), hsl(0 0% 100% / 0));
-  --mtab-shadow: 0 12px 32px -14px rgb(0 0 0 / .7), 0 2px 8px -4px rgb(0 0 0 / .5);
+  --mtab-shadow: 0 8px 24px -14px rgb(0 0 0 / .6), 0 1px 4px -2px rgb(0 0 0 / .4);
   --mtab-fill-a: .48; --mtab-fill-b: .38; --mtab-lip-t: .16; --mtab-lip-b: .06;
   --mtab-lens: inset 0 0 0 1px rgb(0 0 0 / .18), inset 0 0 0 2px rgb(0 0 0 / .10), inset 0 0 0 3px rgb(0 0 0 / .04);
 }
@@ -3789,8 +3789,8 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 }
 .mtab-ind::before {
   content: ""; width: 56px; height: 32px; border-radius: 9999px;
-  background: linear-gradient(135deg, hsl(var(--lime)) 0%, hsl(84 95% 47%) 100%);
-  box-shadow: inset 0 1px 0 hsl(0 0% 100% / .45), 0 4px 12px -6px hsl(var(--lime) / .7);
+  background: hsl(var(--lime));
+  box-shadow: inset 0 1px 0 hsl(0 0% 100% / .3);
   scale: var(--sx, 1) 1;
   transition: scale .18s var(--ease-liquid);
 }
@@ -3820,7 +3820,7 @@ html[data-contrast="more"] .mtab::before, html[data-contrast="more"] .mtab::afte
 .mtab-ripple {
   position: absolute; top: 50%; left: 0; width: 112px; height: 112px; margin: -56px; z-index: -1; pointer-events: none;
   border-radius: 50%;
-  background: radial-gradient(closest-side, hsl(var(--lime) / .42), hsl(var(--lime) / .18) 45%, hsl(var(--lime) / 0) 72%);
+  background: radial-gradient(closest-side, hsl(var(--lime) / .26), hsl(var(--lime) / .1) 45%, hsl(var(--lime) / 0) 72%);
   translate: var(--fx, 50%) 0; scale: .7; opacity: 0;
   transition: opacity .22s var(--ease-liquid), scale .22s var(--ease-liquid);
 }
@@ -4821,8 +4821,10 @@ html:has([data-editor-workspace]) .mtop-pre ~ #main [data-editor-workspace] { pa
 :is([data-pulse-home], [data-pulse-skeleton]) .pulse-delta { height: 22px; font-size: 12px; }
 .dark [data-pulse-home] .pulse-line { filter: none; }
 .pulse-delta.is-neutral { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
-.dash-on { background: hsl(var(--background)); box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 0 0 1px hsl(var(--foreground) / .08); }
-.dark .dash-on { background: hsl(240 4% 18%); box-shadow: inset 0 1px 0 hsl(0 0% 100% / .08); }
+/* R1617: the picked dashboard is solid brand lime. The glass segment rule (.gseg > [aria-checked="true"]) is more
+   specific than a bare class, so the pick names the same path to win over it in both themes. */
+.dash-on, .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+.dark .dash-on, html.dark .gseg > .dash-on[aria-checked="true"]:not(:has(.gseg-pane)) { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
 [data-pulse-home] [data-platform-table] tbody tr { transition: background-color .15s ease; }
 @media (prefers-reduced-motion: reduce) { [data-pulse-home] [data-platform-table] tbody tr { transition: none; } }
 @media (forced-colors: active) { .dash-on { outline: 2px solid Highlight; } [data-pulse-home] .pulse-card { outline: 1px solid CanvasText; } }
@@ -5884,3 +5886,54 @@ html[data-contrast="more"] .pm-panel { background: hsl(240 6% 5%); -webkit-backd
 html[data-contrast="more"] :is(.pm-card, .pm-metric, .pm-action) { border-color: hsl(0 0% 100% / .24); }
 @media (forced-colors: active) { :is(.pm-panel, .pm-card, .pm-metric, .pm-action) { border: 1px solid CanvasText; } }
 /* end R1488 */
+/* R1617 */
+/* ---------- R1617: Analytics Home on a phone (components/dashboard: PulseHome, PulseSkeleton, IntelCards) ----------
+   The numbers first: 16px page edges on a phone, 10px between cards, 16px card corners (18px from sm), and the cards
+   are the quiet flat charcoal of R1606 on every width. The 1100 studio glass (sheen and tint gradients, lit rim, drop
+   shadow, desktop blur) out-ranked R1606's rule, so it is undone here by a more specific selector; a focus or
+   selection ring still paints (Tailwind's ring variables). */
+@media (max-width: 639.98px) { :root:has(:is([data-pulse-home], [data-pulse-skeleton])) { --frame-gutter: 16px; } }
+:is([data-pulse-home], [data-pulse-skeleton]) .pulse-card { border-radius: 16px; }
+@media (min-width: 640px) { :is([data-pulse-home], [data-pulse-skeleton]) .pulse-card { border-radius: 18px; } }
+html:not([data-app]) .mmain :is([data-pulse-home], [data-pulse-skeleton]) .pulse-card {
+  background: hsl(var(--card));
+  box-shadow: 0 0 0 1px hsl(var(--foreground) / .08), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html.dark:not([data-app]) .mmain :is([data-pulse-home], [data-pulse-skeleton]) .pulse-card { box-shadow: 0 0 0 1px hsl(0 0% 100% / .07), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+@media (hover: hover) {
+  html:not([data-app]) .mmain [data-pulse-home] .pulse-card:hover { box-shadow: 0 0 0 1px hsl(var(--foreground) / .14), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+  html.dark:not([data-app]) .mmain [data-pulse-home] .pulse-card:hover { box-shadow: 0 0 0 1px hsl(0 0% 100% / .12), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+}
+html[data-contrast="more"]:not([data-app]) .mmain :is([data-pulse-home], [data-pulse-skeleton]) .pulse-card { box-shadow: 0 0 0 1px hsl(var(--border)), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000); }
+/* A smaller greeting and card icons on a phone; the segmented switches (Classic / Analytics, 7D / 30D / 90D) are 42px
+   troughs whose 36px panes still answer a 44px touch (.seg-hit reaches 4px above and below). */
+@media (max-width: 639.98px) {
+  .studio-root .st-title.pulse-hello { font-size: 22px; line-height: 1.25; }
+  :is([data-pulse-home], [data-pulse-skeleton]) .pulse-ico { width: 24px; height: 24px; border-radius: 7px; }
+}
+.seg-hit::before { content: ""; position: absolute; inset: -4px 0; }
+/* Pip's own button in Home's header (components/support/PipEntry.tsx). Below 1024px, while it is on screen, the 60px
+   floating launcher (ChatWidget .pc-dock) stays hidden unless the chat is open, and the page drops the extra room it
+   kept at its foot for the launcher (1154) back to the tab bar's own. */
+.pip-entry { background: hsl(var(--secondary) / .7); box-shadow: inset 0 0 0 1px hsl(var(--foreground) / .07); transition: background-color .2s var(--ease-liquid), scale .15s var(--ease-liquid); }
+.dark .pip-entry { background: hsl(0 0% 100% / .06); }
+@media (hover: hover) { .pip-entry:hover { background: hsl(var(--secondary)); } .dark .pip-entry:hover { background: hsl(0 0% 100% / .1); } }
+.pip-entry:active { scale: .96; }
+.pip-entry-dot { display: none; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 999px; background: hsl(var(--destructive)); box-shadow: 0 0 0 2px hsl(var(--background)); }
+html[data-pip-unread] .pip-entry-dot { display: block; }
+@media (max-width: 1023.98px) {
+  html:has(:is([data-pip-entry], [data-pulse-skeleton])) .pc-dock:not([data-open]) { display: none; }
+  html:has(.pc-dock[data-lift]:not(.hidden)):has([data-pip-entry]) .mmain { padding-bottom: calc(var(--sa-b) + 96px); }
+}
+/* The Android app (html[data-app]) puts its own large title ("Good evening, Asha") above Home. The Analytics Home
+   already greets by name beside Pip, so there the large title steps aside (the bar keeps its small "Home") and the
+   page keeps room for the tab bar only: its bottom offset, the 58px bar, then 16px, not the 112px kept elsewhere. */
+@media (max-width: 1023.98px) {
+  html[data-app]:has(:is([data-pulse-home], [data-pulse-skeleton])) .app-large { display: none; }
+  html[data-app]:has(:is([data-pulse-home], [data-pulse-skeleton])) .app-bar-title { opacity: 1; translate: 0 0; }
+  html[data-app]:not([data-kb="open"]):has([data-pulse-home]) #main { padding-bottom: calc(max(14px, var(--sa-b)) + 74px); }
+}
+@media (prefers-reduced-motion: reduce) { .pip-entry { transition: none; } .pip-entry:active { scale: 1; } }
+@media (forced-colors: active) { .pip-entry { border: 1px solid CanvasText; } .pip-entry-dot { background: Highlight; } }
+/* end R1617 */

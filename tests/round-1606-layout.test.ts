@@ -16,19 +16,20 @@ const css = src("app/globals.css");
 describe("one container, one grid", () => {
   test("every section sits in PulseHome's page-frame; Intelligence is a slot in the grid beside Platform performance", () => {
     expect(home.match(/page-frame/g)?.length).toBe(1);
-    expect(home.match(/lg:grid-cols-\[minmax\(0,1\.65fr\)_minmax\(0,1fr\)\]/g)?.length).toBe(2);
+    // R1617: one grid under the numbers (the chart, the recommendation, Top posts, platforms, baselines).
+    expect(home.match(/lg:grid-cols-\[minmax\(0,1\.65fr\)_minmax\(0,1fr\)\]/g)?.length).toBe(1);
     // QA round 3: the column comes from hasIntel (the perk), so the table keeps its width while the panel streams in.
-    expect(home).toContain("{hasIntel && <div className={cn(\"min-w-0\", !showTable && \"lg:col-span-2\")}>{intel}</div>}");
-    expect(home).toContain('!hasIntel && "lg:col-span-2"');
-    expect(home).toContain("{(showTable || hasIntel) && (");
-    expect(home).toContain("grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4");
+    expect(home).toContain('{hasIntel && <div className={cn("min-w-0 empty:hidden lg:row-start-2 lg:self-start", side)}>{intel}</div>}');
+    expect(home).toContain('hasIntel ? "lg:row-span-2" : "lg:col-span-2"');
+    expect(home).toContain('const side = showTable ? "lg:col-start-2" : "lg:col-span-2";');
+    expect(home).toContain("grid grid-cols-2 gap-2.5 sm:mt-3 sm:gap-3 lg:grid-cols-4 lg:gap-4");
     // The old full-width card under the dashboard is gone; the panel streams into the grid instead.
     expect(page).not.toContain('<div className="mt-4"><IntelligencePulseCard p={intel} /></div>');
     expect(page).toContain("intel={hasIntel ? <Suspense fallback={null}><IntelSlot p={p.intel} /></Suspense> : null}");
     expect(page).toContain("clipper={<Suspense fallback={null}><ClipperSlot p={p.clipper} /></Suspense>}");
   });
-  test("header is one row: welcome + next post, the glass switch, lime New post without the glow", () => {
-    expect(home).toContain('<header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">');
+  test("header: welcome + the day's posts, the glass switch, lime New post without the glow", () => {
+    expect(home).toContain('<header data-enter className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-y-3">');
     expect(home).not.toContain("lime-glow");
     expect(home).not.toContain("Replay the dashboard animation");
     const sw = src("components/home/DashboardSwitch.tsx");
@@ -85,9 +86,9 @@ describe("phone widths (390 and 320)", () => {
     expect(table.match(/<span class="inline-flex shrink-0">/g)?.length).toBe(rows.length);
     // Below sm the table lays out by content (fixed layout gave Platform 60 px at 390): Platform is w-full, Views
     // never wraps, and the hidden headers carry no width outside sm, so only Platform and Views share the row.
-    expect(table).toContain('class="mt-2 w-full table-auto border-collapse text-[14px] sm:table-fixed"');
+    expect(table).toContain('class="mt-1.5 w-full table-auto border-collapse text-[14px] sm:table-fixed"');
     expect(table).not.toMatch(/class="[^"]*(?<!sm:)table-fixed/);
-    expect(table).toContain('class="w-full px-2 pb-1.5 text-left font-medium sm:w-auto">Platform</th>');
+    expect(table).toContain('class="w-full px-2 pb-1 text-left font-medium sm:w-auto">Platform</th>');
     const heads = [...table.matchAll(/<th scope="col" class="([^"]*)"/g)].map((m) => m[1]);
     expect(heads.length).toBe(5);
     for (const c of heads.filter((c) => c.split(" ").includes("hidden"))) expect(c.split(" ").filter((x) => /^(min-)?w-/.test(x))).toEqual([]);
@@ -98,7 +99,7 @@ describe("phone widths (390 and 320)", () => {
   });
   test("the date range wraps to its own line instead of being cut", () => {
     expect(home).toContain('className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 lg:justify-end"');
-    expect(home).toContain('className="ml-auto whitespace-nowrap text-right text-[13px]');
+    expect(home).toContain('className="ml-auto whitespace-nowrap text-right text-[12.5px] tabular-nums text-muted-foreground sm:text-[13px]"');
   });
   test("KPI labels wrap, and under 400 px the icon gives the word its room", () => {
     expect(home).toContain('<span className="min-w-0">{k.label}</span>');
@@ -155,7 +156,8 @@ describe("QA round 4 (delta D1-D3)", () => {
   });
   test("D2: skeleton KPI cards wear data-kpi and a wrapping label, like the real cards under 400 px", () => {
     const k = src("components/dashboard/PulseSkeleton.tsx");
-    expect(k).toContain('<article key={label} data-kpi="" className="pulse-card flex min-w-0 flex-col gap-2 p-3.5 sm:p-4">');
+    expect(k).toContain('<article key={label} data-kpi="" className="pulse-card flex min-w-0 flex-col p-3 sm:p-4">');
+    expect(home).toContain('className="pulse-card group flex min-w-0 flex-col p-3 sm:p-4"');
     expect(k).toContain('<span className="min-w-0">{label}</span>');
     expect(k).not.toContain('<span className="truncate">{label}</span>');
   });

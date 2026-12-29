@@ -136,12 +136,13 @@ describe("A9 home numbers stream behind a same-shape skeleton", () => {
   test("skeleton repeats PulseHome's boxes", () => {
     const k = src("components/dashboard/PulseSkeleton.tsx");
     const p = src("components/dashboard/PulseHome.tsx");
-    for (const cls of ["page-frame pb-16 pt-6 lg:pt-8", "pulse-seg gseg relative"]) {
+    for (const cls of ["page-frame pb-3 pt-2 sm:pt-5 lg:pb-16 lg:pt-8", "pulse-seg gseg relative"]) {
       expect(k).toContain(cls);
       expect(p).toContain(cls);
     }
-    expect(src("components/dashboard/ViewsChart.tsx")).toContain("const H = 240;");
-    expect(k).toContain("h-[240px] w-full");
+    // R1617: the chart's box height is CSS shared by both (lib/dashboard/chart-box.ts), so the skeleton's matches it.
+    expect(src("components/dashboard/ViewsChart.tsx")).toContain("tall ? CHART_BOX.tall : CHART_BOX.base");
+    expect(k).toContain("${CHART_BOX.base} w-full");
     expect(k).toContain('aria-busy="true"');
   });
   test("home marks the first real content for the collector", () => {

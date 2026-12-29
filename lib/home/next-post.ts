@@ -15,8 +15,11 @@ export type NextPostLine = { when: string; title: string; day: string; dayKey: s
 
 /** Never more than this many go to the page; the count in the sentence still covers the whole day. */
 export const NEXT_ITEMS_MAX = 8;
-/** How long each of the day's posts stays on the line before the next one rises in (the user asked for 1.5 to 2 s). */
-export const NEXT_ROTATE_MS = 2000;
+/**
+ * How long each of the day's posts stays on the line before the next one rises in. R1616 shipped 2 s; R1617: the user
+ * asked for a slower line, so each post now holds for 4 s, long enough to read its time, account and title.
+ */
+export const NEXT_ROTATE_MS = 4000;
 
 export const dayKeyOf = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 const timeOf = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(d);

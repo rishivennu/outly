@@ -34,7 +34,9 @@ describe("R1531 Home in the app", () => {
     expect(f).toContain("pwa:min-h-[102px]");
   });
   test("the header New post goes (the bottom bar + is there)", () => {
-    expect(src("components/dashboard/PulseHome.tsx")).toContain('className="pwa:hidden inline-flex h-11'); // R1606: lime, no glow
+    // R1617: phones drop it too (the tab bar has Create); it comes back from sm, never in the installed app.
+    expect(src("components/dashboard/PulseHome.tsx")).toContain('className="pwa:hidden hidden h-11'); // R1606: lime, no glow
+    expect(src("components/dashboard/PulseHome.tsx")).toMatch(/className="pwa:hidden hidden h-11[^"]* sm:inline-flex /);
   });
 });
 

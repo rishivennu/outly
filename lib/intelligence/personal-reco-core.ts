@@ -67,6 +67,19 @@ const TRAIT_ADVICE: Record<string, { keep: string; drop: string; topic: string |
   shortVideo: { keep: "Keep videos under 30 seconds", drop: "Give videos more than 30 seconds", topic: null },
 };
 
+/** R1617: each trait's two sides in a word or two, [with, without], for the Home card's side-by-side medians. */
+export const TRAIT_SIDES: Record<string, [string, string]> = {
+  hasHook: ["With a hook", "No hook"],
+  hasQuestion: ["Question opener", "No question"],
+  hasCta: ["With a CTA", "No CTA"],
+  hasCover: ["Own cover", "Auto cover"],
+  hasFirstComment: ["First comment", "No first comment"],
+  longCaption: ["Long caption", "Short caption"],
+  manyTags: ["5+ hashtags", "Under 5 hashtags"],
+  weekend: ["Weekend", "Weekday"],
+  shortVideo: ["Under 30 s", "Over 30 s"],
+};
+
 function traitDraft(platform: string, l: Lift, window: PersonalInput["window"], measured: number): Recommendation | null {
   const advice = TRAIT_ADVICE[l.trait];
   if (!advice || Math.abs(l.liftPct) < LIFT_MIN_PCT || l.nWith < LIFT_MIN_EACH || l.nWithout < LIFT_MIN_EACH) return null;
@@ -83,7 +96,9 @@ function traitDraft(platform: string, l: Lift, window: PersonalInput["window"], 
     ? `Your ${name} posts with ${l.label} reach a median of ${num(l.metric, better)} ${metric}; those without, ${num(l.metric, worse)}. Make the next one with ${l.label}.`
     : `Your ${name} posts without ${l.label} reach a median of ${num(l.metric, better)} ${metric}; those with it, ${num(l.metric, worse)}. Make the next one without.`;
   const why = `This is your own pattern, not a general rule: ${plural(nBetter, "post")} on one side against ${plural(nWorse, "post")} on the other, ${gap}% apart on ${metric}, ${window.label}.`;
-  const evidence: Evidence = { metric: l.metric, value: better, baseline: worse, unit: unitOf(l.metric), lift: gap, n: nBetter, baselineN: nWorse, period: window.label };
+  const ts = TRAIT_SIDES[l.trait];
+  const sides: [string, string] | undefined = ts ? (up ? [ts[0], ts[1]] : [ts[1], ts[0]]) : undefined;
+  const evidence: Evidence = { metric: l.metric, value: better, baseline: worse, unit: unitOf(l.metric), lift: gap, n: nBetter, baselineN: nWorse, period: window.label, ...(sides ? { sides } : {}) };
   return {
     id: personalId("trait", traitSubject(l.trait, up), platform),
     title,
@@ -114,7 +129,7 @@ function formatDraft(state: ModelState, window: PersonalInput["window"]): Recomm
   const title = `Make your next ${name} post a ${bf}`;
   const concept = `On ${name}, a typical ${bf} of yours is heading for ${num("views", best.predicted)} views, a ${nf} for ${num("views", next.predicted)}. Put the next idea into a ${bf}.`;
   const why = `Your own baselines, ${window.label}: ${plural(best.n, `measured ${formatName(best.format).toLowerCase()} post`)} against ${plural(next.n, `measured ${formatName(next.format).toLowerCase()} post`)}, ${gap}% apart. An estimate from your history, not a promise.`;
-  const evidence: Evidence = { metric: "views", value: best.predicted, baseline: next.predicted, unit: "count", lift: gap, n: best.n, baselineN: next.n, period: window.label };
+  const evidence: Evidence = { metric: "views", value: best.predicted, baseline: next.predicted, unit: "count", lift: gap, n: best.n, baselineN: next.n, period: window.label, sides: [formatName(best.format), formatName(next.format)] };
   return {
     id: personalId("format", best.format, state.platform),
     title,
