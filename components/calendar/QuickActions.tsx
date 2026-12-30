@@ -21,14 +21,14 @@ const RING = "focus-visible:outline focus-visible:outline-2 focus-visible:outlin
 
 export function QuickActions({ className }: { className?: string }) {
   return (
-    <nav aria-label="Quick actions" className={cn("flex shrink-0 items-center gap-2", className)}>
+    <nav aria-label="Quick actions" className={cn("flex shrink-0 items-center gap-2 sm:grow", className)}>
       {MAIN.map(({ href, label, icon: I, ...a }) => (
         <Link
           data-press=""
           key={href}
           href={href}
           className={cn(
-            "inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none max-sm:hidden",
+            "inline-flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-[background-color,transform,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none max-sm:hidden",
             RING,
             "lime" in a ? "bg-[#B5FF00] font-semibold text-[#173A24] pwa:hidden [@media(hover:hover)]:hover:brightness-[1.06]" : "bg-secondary text-secondary-foreground hairline [@media(hover:hover)]:hover:bg-secondary/70",
           )}

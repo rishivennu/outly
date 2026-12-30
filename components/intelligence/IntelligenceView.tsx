@@ -56,8 +56,8 @@ const DAY_LABEL: Record<number, string> = { 7: "7 days", 28: "28 days", 90: "90 
 const fold =
   "inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-muted-foreground transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring touch:min-h-11 [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground";
 const pill =
-  "relative inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-const seg = "gseg scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline";
+  "relative inline-flex min-h-11 flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors before:absolute before:inset-x-0 before:-inset-y-1 sm:h-9 sm:min-h-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+const seg = "gseg scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline sm:h-11 sm:items-center";
 
 type Listed = { recommendations: { id: string; outcome?: StoredOutcome | null }[] };
 
@@ -274,8 +274,8 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
             {/* R1399: the honesty promise behind a tap; the page opens on one line. */}
             <InfoNote label="How this page works" className="mt-0.5">Every claim shows the numbers, the sample size and how confident it is, and anything a platform does not report is named instead of counted as zero.</InfoNote>
           </div>
-          <div data-testid="intel-status" className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <p className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-[13px] text-muted-foreground sm:flex-none sm:flex-row sm:flex-wrap sm:items-center sm:gap-2" aria-live="polite">
+          <div data-testid="intel-status" className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
+            <p className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-[13px] text-muted-foreground sm:flex-row sm:flex-wrap xl:flex-none sm:items-center sm:gap-2" aria-live="polite">
               {analysed && <span>Last analysis {analysed}</span>}
               {chip && <span className="rounded-full bg-secondary/70 px-2.5 py-1 text-xs font-semibold text-foreground hairline max-sm:bg-transparent max-sm:p-0 max-sm:font-medium max-sm:shadow-none">{chip}</span>}
             </p>
@@ -294,13 +294,14 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
         <div data-testid="intel-controls" className="flex min-w-0 flex-wrap items-center gap-2">
           <ScopePicker value={scope} onChange={setScope} profiles={scopeProfiles} />
           {/* R1618: the objective is a picker (four choices crowded the row on a phone); it still only changes this view.
-              On a phone it drops "Judged by" for its mark. */}
+              On a phone it drops "Judged by" for its mark. R1625 (user, 12-30): the pair ends where the profiles bar above
+              it ends, on every screen, and both are its height. */}
           <SelectMenu
             value={objectiveId}
             options={OBJECTIVE_OPTIONS}
             onChange={(v) => setObjective(v)}
             label="Judged by"
-            className="bg-secondary/60"
+            className="flex-1 bg-secondary/60 sm:max-w-80 [&>svg:last-child]:ml-auto"
             face={
               <>
                 <Target className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" strokeWidth={1.8} />
@@ -312,7 +313,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
               </>
             }
           />
-          <div role="radiogroup" aria-label="Time window" className={cn(seg, "max-sm:w-full")} onKeyDown={onRadioKeys}>
+          <div role="radiogroup" aria-label="Time window" className={cn(seg, "max-sm:w-full sm:flex-1")} onKeyDown={onRadioKeys}>
             {dayOptions.map((d) => (
               <button
                 key={d}
@@ -321,7 +322,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
                 aria-checked={days === d}
                 tabIndex={days === d || (!dayOptions.some((x) => x === days) && d === dayOptions[0]) ? 0 : -1}
                 onClick={() => setDays(d)}
-                className={cn(pill, "max-sm:flex-1 max-sm:justify-center", days === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
+                className={cn(pill, days === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
               >
                 {DAY_LABEL[d] ?? `${d} days`}
               </button>

@@ -807,7 +807,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         }
         views={
           <LayoutSwitch value={lay} onLayout={(l) => pickLayout(switchLayout(lay, l))} onSpan={(s) => pickLayout(switchSpan(lay, s))}>
-            <Button variant={selecting ? "lime" : "subtle"} size="sm" className="max-lg:h-11" aria-pressed={selecting} onClick={() => (selecting ? endSelect() : setSelecting(true))}>
+            <Button variant={selecting ? "lime" : "subtle"} size="sm" className="h-11 sm:grow" aria-pressed={selecting} onClick={() => (selecting ? endSelect() : setSelecting(true))}>
               {selecting ? "Done" : "Select"}
             </Button>
             <QuickActions />
@@ -823,7 +823,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         pickInBar={pickInBar}
       />
 
-      <ProfilesBar accounts={bar} pick={pick} onPick={onPick} label="Profiles on the calendar" problems={problems} className="mt-3" />
+      <ProfilesBar wide accounts={bar} pick={pick} onPick={onPick} label="Profiles on the calendar" problems={problems} className="mt-3" />
 
       <div className="mt-3">
         <SummaryChips summary={summary} active={picked} onPick={pickSummary} />

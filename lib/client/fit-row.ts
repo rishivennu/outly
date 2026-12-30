@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  *
  * R1621: a row whose items hold smaller items (Home's platforms, each opening to its profiles) asks for a step in
  * between (`mid`): the platforms keep their names and counts, only the profiles (FIT_SUB) are down to their photos.
+ * R1625: a row may name its own steps instead, widest first; each is tried until the row fits.
  *
  * Items opt in with the FIT_* classes below; the row decides from its own width, never from hand-set breakpoints.
  */
@@ -24,6 +25,8 @@ export const FIT_ONLY = "hidden group-data-[fit=compact]/fit:inline-flex";
 export const FIT_ICON = "group-data-[fit=compact]/fit:min-w-11 group-data-[fit=compact]/fit:justify-center group-data-[fit=compact]/fit:!px-1";
 /** Below this viewport width a row of pictures is always compact. */
 export const FIT_PHONE = "(max-width: 639.98px)";
+const MID = ["mid"] as const;
+const NONE: readonly string[] = [];
 const PICKED = '[aria-checked="true"],[aria-selected="true"],[aria-pressed="true"],[aria-current="page"]';
 
 /** Pure: compact on a phone (when asked) or whenever the words are wider than the row. */
@@ -38,28 +41,42 @@ export function fadeOf(left: number, scroll: number, client: number) {
 }
 
 /**
+ * How wide the row's content is. While its items glide (row-glide.ts) the browser also counts where they are drawn on
+ * the way, so then it is worked out from where they were laid out; copies that fade out do not count.
+ */
+export function rowNeed(el: HTMLElement) {
+  if (!el.getAnimations?.({ subtree: true }).length) return el.scrollWidth;
+  const kids = Array.from(el.children).filter((k): k is HTMLElement => k instanceof HTMLElement && k.offsetWidth > 0 && getComputedStyle(k).position !== "absolute");
+  if (!kids.length) return el.scrollWidth;
+  const box = getComputedStyle(el);
+  const last = kids[kids.length - 1]!;
+  return Math.max(el.clientWidth, last.offsetLeft + last.offsetWidth - kids[0]!.offsetLeft + parseFloat(box.paddingLeft) + parseFloat(box.paddingRight));
+}
+
+/**
  * `active`: what is picked (the picked item is scrolled into view when it changes). `key`: what changes the items
  * (their number, their words), so the row measures again. `onPhone` false: a tool row that keeps its words on a phone
- * while they fit. `mid`: try the middle step before pictures only. `follow` false: a tool row that always starts at its first tool (nothing in it is "the pick").
+ * while they fit. `mid`: try the middle step (or the steps named here, a constant list) before pictures only. `follow` false: a tool row that always starts at its first tool (nothing in it is "the pick").
  */
-export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown = active, onPhone = true, follow = true, mid = false) {
+export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown = active, onPhone = true, follow = true, mid: boolean | readonly string[] = false) {
   const ref = useRef<T>(null);
+  const steps = mid === true ? MID : mid || NONE;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const phone = typeof window.matchMedia === "function" ? window.matchMedia(FIT_PHONE) : null;
     const fade = () => {
-      const v = fadeOf(el.scrollLeft, el.scrollWidth, el.clientWidth);
+      const v = fadeOf(el.scrollLeft, rowNeed(el), el.clientWidth);
       if (v) el.dataset.fade = v;
       else delete el.dataset.fade;
     };
     const fit = () => {
       // Measured with the words on, in the same task, so the row never paints the wrong way first.
       delete el.dataset.fit;
-      const tight = () => fitCompact({ phone: !!phone?.matches, onPhone, need: el.scrollWidth, room: el.clientWidth });
-      if (tight()) {
-        if (mid) el.dataset.fit = "mid";
-        if (!mid || tight()) el.dataset.fit = "compact";
+      const tight = () => fitCompact({ phone: !!phone?.matches, onPhone, need: rowNeed(el), room: el.clientWidth });
+      for (const step of [...steps, "compact"]) {
+        if (!tight()) break;
+        el.dataset.fit = step;
       }
       fade();
     };
@@ -74,7 +91,7 @@ export function useFitRow<T extends HTMLElement>(active: unknown, key: unknown =
       ro?.disconnect();
       phone?.removeEventListener?.("change", fit);
     };
-  }, [key, onPhone, mid]);
+  }, [key, onPhone, steps]);
   useEffect(() => {
     const el = ref.current;
     const on = follow ? el?.querySelector<HTMLElement>(PICKED) : null;

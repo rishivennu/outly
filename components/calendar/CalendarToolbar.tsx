@@ -19,6 +19,7 @@ export const accountLabel = (a: ToolbarAccount) => {
  * R1558: the Calendar's one compact, sticky row (it replaces the big page title): title and count, the date nav,
  * search, filters, the view switch and the create actions. Phones get two rows, with search behind an icon until
  * it is opened. Applied filters sit under it as pills you can remove.
+ * R1625 (user, 12-30): from 640px up every row it wraps to starts and ends where the profiles bar under it does.
  */
 export function CalendarToolbar({ title, count, nav, views, actions, filters, onFilters, accounts, batches, onWantBatches, batchName, pickInBar = false }: {
   title: React.ReactNode;
@@ -66,8 +67,8 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
           {title}
           {count}
         </div>
-        {nav && <div className={cn("flex min-w-0 items-center", searchOpen && "max-sm:hidden")}>{nav}</div>}
-        <div className={cn("ml-auto flex min-w-0 items-center gap-2", searchOpen && "max-sm:flex-1")}>
+        {nav && <div className={cn("flex min-w-0 items-center sm:max-lg:ml-auto", searchOpen && "max-sm:hidden")}>{nav}</div>}
+        <div className={cn("ml-auto flex min-w-0 items-center gap-2 sm:max-lg:grow", searchOpen && "max-sm:flex-1")}>
           <form
             role="search"
             onSubmit={(e) => {
@@ -75,7 +76,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
               const q = cleanQ(text);
               if (q !== latest.current.q) onFilters({ ...latest.current, q });
             }}
-            className={cn("relative min-w-0 items-center", searchOpen ? "flex max-sm:flex-1" : "hidden sm:flex")}
+            className={cn("relative min-w-0 items-center", "sm:max-lg:grow", searchOpen ? "flex max-sm:flex-1" : "hidden sm:flex")}
           >
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" aria-hidden="true" />
             <input
@@ -92,7 +93,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
               }}
               placeholder="Search posts"
               aria-label="Search posts by title, caption, hashtag, file or batch"
-              className={cn("h-11 w-full min-w-0 rounded-full bg-secondary/60 pl-9 pr-3 text-sm hairline placeholder:text-muted-foreground sm:w-52 xl:w-64", RING)}
+              className={cn("h-11 w-full min-w-0 rounded-full bg-secondary/60 pl-9 pr-3 text-sm hairline placeholder:text-muted-foreground lg:w-52 xl:w-64", RING)}
             />
           </form>
           {searchOpen ? (
@@ -166,7 +167,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
             )}
           </Popover>
         </div>
-        <div className="flex min-w-0 items-center gap-2 max-sm:w-full">
+        <div className="flex min-w-0 grow items-center gap-2 max-sm:w-full">
           {views}
           {actions}
         </div>

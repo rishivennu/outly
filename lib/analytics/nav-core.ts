@@ -45,6 +45,17 @@ export interface PlatformTab {
 }
 
 /**
+ * R1625 (user, 12-30: "add the social platforms to the same dropdown"): which platforms are linked, read from the very
+ * list the profiles bar shows, so the bar and the tabs (or the phone's menu) never name different platforms, and a
+ * member of a team only gets the platforms they work on.
+ */
+export function platformsLinked(profiles: readonly { platform: Platform; status: string }[]): Partial<Record<Platform, LinkState>> {
+  const out: Partial<Record<Platform, LinkState>> = {};
+  for (const p of profiles) if (out[p.platform] !== "connected") out[p.platform] = p.status === "connected" ? "connected" : "reconnect";
+  return out;
+}
+
+/**
  * The platform tabs: offered by the studio (live) and linked to this person (a working account, or one that needs a
  * reconnect, so the warning stays one tap away). `current` keeps the open platform's tab even when it is not linked,
  * so the bar always shows where you are.

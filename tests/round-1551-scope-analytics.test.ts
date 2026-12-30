@@ -72,13 +72,13 @@ describe("R1551 picker and Analytics wiring", () => {
 
   test("Analytics: one profile picker, the range beside the headline, and a refresh; a platform opens its dashboard from its tab", () => {
     const v = src("components/analytics/AnalyticsView.tsx");
-    expect(v).toContain('<ProfilesBar accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics"');
+    expect(v).toContain('<ProfilesBar wide accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics"');
     expect(v).not.toContain("ScopePicker");
     expect(src("components/analytics/PlatformTabs.tsx")).toContain("platformTabs(live, links, current)");
     expect(v).toContain('aria-label="Refresh numbers"');
     expect(v).toContain('aria-live="polite">{refreshing ? "Refreshing numbers"');
     expect(v).not.toContain('className="min-w-0 max-w-4xl"');
     expect(v.indexOf('id="insight"')).toBeLessThan(v.indexOf("<RangePicker value="));
-    expect(v.indexOf("<RangePicker value=")).toBeLessThan(v.indexOf("<ProfilesBar accounts="));
+    expect(v.indexOf("<RangePicker value=")).toBeLessThan(v.indexOf("<ProfilesBar wide accounts="));
   });
 });

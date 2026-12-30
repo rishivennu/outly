@@ -638,7 +638,7 @@ export function ContentLibrary({
         }
         aside={
           <div data-content-aside className="hidden w-[280px] shrink-0 flex-col items-center lg:flex">
-            {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} height={136} />}
+            {posts.length >= 4 && <CardWall images={posts.map((p) => p.media?.thumbnailUrl ?? null)} height={104} className="[clip-path:inset(-3rem_-1rem_0)]" />}
             <Button asChild variant="lime" size="lg" className={posts.length >= 4 ? "mt-1" : undefined}>
               <Link href="/create">
                 <Plus className="h-5 w-5" aria-hidden="true" /> Make something new
@@ -648,7 +648,7 @@ export function ContentLibrary({
         }
       />
 
-      <ProfilesBar accounts={bar} pick={pick} onPick={pickProfiles} label="Profiles in Content" problems={problems} className="mt-5" />
+      <ProfilesBar wide accounts={bar} pick={pick} onPick={pickProfiles} label="Profiles in Content" problems={problems} className="mt-5" />
       <div ref={tabsRow} role="tablist" aria-label="Filter by status" className="edge-fade scrollbar-none -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1">
         {FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (
           <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => {

@@ -210,18 +210,21 @@ describe("page structure", () => {
     expect(fold).toContain("path=/analytics; max-age=31536000; samesite=lax");
     expect(fold).toContain('"grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"');
     expect(layout).toContain("<FoldProvider initial={parseFolds(jar.get(FOLD_COOKIE)?.value)}>");
-    expect(layout).toContain("platformLinks(user.id)");
+    // R1625: the platforms come from the same list as the profiles bar.
+    expect(layout).toContain("listProfiles(user.id, user.scope)");
+    expect(layout).toContain("links={platformsLinked(profiles)}");
     // The layout is a server component: it may import the provider component, never client values.
     expect(layout.startsWith('"use client"')).toBe(false);
     expect(src("lib/analytics/fold-core.ts")).not.toContain("use client");
   });
 
-  test("the tab bar: views, then linked platforms, one swipeable row on every screen (R1624), swapped in place", () => {
+  test("the tab bar: views, then linked platforms, one row from 1280px up, one menu button on a phone or a tablet (R1625), swapped in place", () => {
     expect(tabs).toContain("{tabs.map(item)}");
     expect(tabs.indexOf("{tabs.map(item)}")).toBeLessThan(tabs.indexOf("{plats.map(item)}"));
     expect(tabs).toContain("window.history.pushState(null, \"\", withView(window.location.search, t.view))");
-    expect(tabs).not.toContain("sm:hidden");
-    expect(tabs).not.toContain("AnalyticsMenu");
+    expect(tabs).toContain('data-route-tabs="" className="max-xl:hidden edge-fade');
+    expect(tabs).toContain('<div ref={box} className="relative xl:hidden">');
+    expect(tabs).toContain("<PlatformTabs links={links} />\n      <AnalyticsMenu links={links} />");
     expect(tabs).toContain("platformTabs(live, links, current)");
   });
 

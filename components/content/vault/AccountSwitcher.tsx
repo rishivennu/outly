@@ -14,5 +14,5 @@ export function AccountSwitcher({ accounts, pick, onPick }: { accounts: Switcher
   const rows = useMemo(() => accounts.map((a) => ({ ...a, status: a.state })), [accounts]);
   const bar = useMemo(() => rows.map((a) => { const b = toBarProfile(a); return { ...b, issue: b.issue ?? (a.mock ? null : stateWord(a)) }; }), [rows]);
   const problems = useMemo(() => reconnectItems(rows, "/content/vault", "Its new posts can't be imported until you sign in again."), [rows]);
-  return <ProfilesBar accounts={bar} pick={pick ?? []} onPick={(next) => onPick(next.length ? next : null)} label="Profiles in the vault" problems={problems} />;
+  return <ProfilesBar wide accounts={bar} pick={pick ?? []} onPick={(next) => onPick(next.length ? next : null)} label="Profiles in the vault" problems={problems} />;
 }

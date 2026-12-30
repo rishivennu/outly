@@ -40,7 +40,7 @@ describe("one container, one grid", () => {
     expect(home).toContain('<QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" fill />');
     const qb = src("components/calendar/QuickBar.tsx");
     expect(qb).toContain('allLabel = "All accounts"');
-    expect(src("components/calendar/CalendarView.tsx")).toContain("<ProfilesBar accounts={bar} pick={pick} onPick={onPick}");
+    expect(src("components/calendar/CalendarView.tsx")).toContain("<ProfilesBar wide accounts={bar} pick={pick} onPick={onPick}");
   });
   test("a profile pick fetches only its slot; a platform pick reads what is loaded", () => {
     expect(home).toContain("const urlOf = (r: number, ids: readonly string[]) => (ids.length ? `${rangeUrl(r)}&accounts=${accountsParam(ids)}` : rangeUrl(r));");

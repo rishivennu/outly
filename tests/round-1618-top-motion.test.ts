@@ -26,8 +26,8 @@ describe("R1618 Analytics top", () => {
       return i;
     };
     expect(at('id="insight"')).toBeLessThan(at("<RangePicker "));
-    expect(at("<RangePicker ")).toBeLessThan(at("<ProfilesBar "));
-    expect(at("<ProfilesBar ")).toBeLessThan(at("<ReportButtons "));
+    expect(at("<RangePicker ")).toBeLessThan(at("<ReportButtons "));
+    expect(at("<ReportButtons ")).toBeLessThan(at("<ProfilesBar ")); // R1625: the row is all theirs
     expect(view.split("<ProfilesBar ").length).toBe(2);
     expect(view).not.toMatch(/ScopePicker|AccountDrill/);
   });

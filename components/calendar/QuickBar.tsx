@@ -32,11 +32,12 @@ const ROW = FIT_ROW;
  * nothing trails off into an empty half; on a computer each keeps its name and count, and an opened platform shows its
  * profiles as photos before the names of the others give way. No outlines, no filled pills: the pick is a soft pane
  * with a thin lime edge. On a phone a platform is its logo with its account count beside it. 44px targets everywhere.
+ * R1625: the bars of the other pages wear the same (components/accounts/PlatformRow.tsx).
  */
-const F_PILL = cn("inline-flex min-h-11 min-w-11 shrink-0 grow items-center justify-center gap-1.5 rounded-[14px] text-[14px] transition-[color,background-color,box-shadow,opacity] duration-200 motion-reduce:transition-none sm:gap-2", FOCUS);
-const F_ON = "bg-foreground/[0.1] font-semibold text-foreground ring-[1.5px] ring-inset ring-[hsl(var(--lime-ink)/0.75)] dark:ring-[hsl(var(--lime)/0.7)]";
-const F_OFF = "bg-secondary/50 text-foreground/85 [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground";
-const F_IN = "text-foreground/85 [@media(hover:hover)]:hover:bg-foreground/[0.06]";
+export const F_PILL = cn("inline-flex min-h-11 min-w-11 shrink-0 grow items-center justify-center gap-1.5 rounded-[14px] text-[14px] transition-[color,background-color,box-shadow,opacity] duration-200 motion-reduce:transition-none sm:gap-2", FOCUS);
+export const F_ON = "bg-foreground/[0.1] font-semibold text-foreground ring-[1.5px] ring-inset ring-[hsl(var(--lime-ink)/0.75)] dark:ring-[hsl(var(--lime)/0.7)]";
+export const F_OFF = "bg-secondary/50 text-foreground/85 [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground";
+export const F_IN = "text-foreground/85 [@media(hover:hover)]:hover:bg-foreground/[0.06]";
 
 /**
  * R1612: the Calendar's (and Home's) account selector, one quiet line in the Apple scope-bar manner: no card around

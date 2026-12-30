@@ -128,11 +128,11 @@ describe("card overflow menu (QA)", () => {
   });
   test("phone toolbar: the Dates group wraps to a full row, labels never squeeze", () => {
     const ls = readFileSync("components/calendar/LayoutSwitch.tsx", "utf8");
-    expect(ls).toContain('className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full"');
+    expect(ls).toContain('className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:w-full sm:grow"');
     expect(ls).toContain("inline-flex max-w-full rounded-full bg-secondary/70 p-1 hairline max-sm:order-last max-sm:basis-full");
     expect(ls).toContain("relative min-h-11 flex-1 whitespace-nowrap rounded-full");
     expect(ls).not.toContain("min-w-0 flex-1 rounded-full");
-    expect(ls).toContain('{children && <div className="flex shrink-0 items-center gap-2 max-sm:ml-auto">{children}</div>}');
+    expect(ls).toContain('{children && <div className="flex shrink-0 items-center gap-2 max-sm:ml-auto sm:grow">{children}</div>}');
     const cv = readFileSync("components/calendar/CalendarView.tsx", "utf8");
     expect(cv).toContain("actions={null}");
     expect(cv).toMatch(/onSpan=\{\(s\) => pickLayout\(switchSpan\(lay, s\)\)\}>\s*<Button variant=\{selecting/);

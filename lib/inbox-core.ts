@@ -59,13 +59,18 @@ export function mergeComments(prev: CommentData, next: CommentData, asked: Profi
   const other = (id: string | undefined) => !id || !asked.includes(id);
   const comments = [...prev.comments.filter((c) => other(c.accountId)), ...fresh.filter((c) => !other(c.accountId))];
   comments.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  // R1625: an account can be in the bar only because of its comments (a practice one), and an answer about others does
+  // not name it. Its comments are still here, so it stays.
+  const named = next.accounts && new Set(next.accounts.map((a) => a.id));
+  const kept = named ? (prev.accounts ?? []).filter((a) => !named.has(a.id) && other(a.id) && comments.some((c) => c.accountId === a.id)) : [];
+  const stays = new Set(kept.map((a) => a.id));
   return {
     comments,
     errors: [...prev.errors.filter((e) => other(e.accountId)), ...next.errors.filter((e) => !other(e.accountId))],
     targets: Math.max(prev.targets, next.targets),
     platforms: next.platforms ?? prev.platforms,
-    accounts: next.accounts ?? prev.accounts,
-    elsewhere: next.elsewhere ?? prev.elsewhere,
+    accounts: next.accounts ? [...next.accounts, ...kept] : prev.accounts,
+    elsewhere: next.elsewhere ? next.elsewhere.filter((h) => !stays.has(h.id)) : prev.elsewhere,
   };
 }
 

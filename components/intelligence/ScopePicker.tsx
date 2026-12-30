@@ -17,7 +17,7 @@ export function ScopePicker({ value, onChange, profiles }: { value: IntelScope; 
   const missing = !scopeAvailable(value, profiles);
   return (
     <>
-      <ProfilesBar accounts={bar} pick={scopePick(value, profiles)} onPick={(ids) => onChange(scopeOfPick(ids, profiles))} label="Profiles in Content Intelligence" problems={problems} className="basis-full" />
+      <ProfilesBar wide accounts={bar} pick={scopePick(value, profiles)} onPick={(ids) => onChange(scopeOfPick(ids, profiles))} label="Profiles in Content Intelligence" problems={problems} className="basis-full" />
       {missing && <p className="basis-full text-xs text-muted-foreground">{unavailableText(value)}</p>}
     </>
   );

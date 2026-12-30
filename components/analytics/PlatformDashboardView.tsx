@@ -217,10 +217,10 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
   return (
     // The tab bar (and the top padding) live in analytics/layout.tsx since 1065, so a tab switch only moves this.
     <div className="page-frame pb-16" aria-busy={busy}>
-      {/* R1624: the same header as the Overview: who this is with the range beside it, then the platform's profiles with
-          how fresh the numbers are at the end of their row. On a phone the profiles take the full width of the last row. */}
-      <header className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2">
-        <div className={cn("col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1", dim)}>
+      {/* R1624, R1625: the same header as the Overview: who this is with the range and how fresh the numbers are beside
+          it, then the platform's profiles across the whole next row. Under 1024px the range and the freshness have a row. */}
+      <header className={cn("mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2", live && barShown && "lg:grid-cols-[minmax(0,1fr)_auto_auto]")}>
+        <div className={cn("col-span-2 flex min-w-0 items-center gap-3", live && barShown ? "lg:col-span-1" : "sm:col-span-1", dim)}>
           <div className="relative shrink-0">
             {data.profile?.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -252,24 +252,15 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
             <PopMenu
               label={`Reporting period, ${shownDays} days`}
               testId="range-picker"
-              className={cn("bg-secondary/60 hairline", barShown && "col-start-1 row-start-2 justify-self-start sm:col-start-2 sm:row-start-1 sm:justify-self-end")}
+              className={cn("bg-secondary/60 hairline", barShown && "col-start-1 row-start-2 justify-self-start lg:col-start-2 lg:row-start-1")}
               items={options.map((d) => ({ id: String(d), label: `${d} days`, checked: d === shownDays, onSelect: () => d !== shownDays && void loadProfile(shownId, { days: d, picked: true }) }))}
             >
               <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="tabular-nums">{shownDays} days</span>
             </PopMenu>
           )}
-          <ProfilesBar
-            single
-            accounts={bar}
-            pick={shownId ? [shownId] : []}
-            onPick={([id]) => id && id !== shownId && void loadProfile(id, { days: shownDays, picked: true })}
-            label={`${name} profiles`}
-            problems={reconnectItems(rows, `/analytics/${platform}`, "Sign in again so its numbers keep updating.")}
-            className={cn("col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-2", live ? "row-start-3" : "row-start-2")}
-          />
           {live && (
-            <div className={cn("flex items-center gap-x-3", barShown && "col-start-2 row-start-2 justify-self-end")}>
+            <div className={cn("flex items-center gap-x-3", barShown && "col-start-2 row-start-2 justify-self-end lg:col-start-3 lg:row-start-1")}>
               <dl className="flex items-center gap-x-3 text-[13px] text-muted-foreground" aria-live="polite">
                 <div className="flex items-center gap-2">
                   <dt className="sr-only">Connection</dt>
@@ -292,7 +283,7 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
                   <dd className="text-foreground">{ago(data.fetchedAt, now)}</dd>
                 </div>
                 {x && (
-                  <div className="flex items-center gap-1.5 max-lg:sr-only">
+                  <div className="flex items-center gap-1.5 max-xl:sr-only">
                     <dt className="sr-only">Outlly sync</dt>
                     <dd>{freshness(x.lastSyncAt, now).label}</dd>
                   </div>
@@ -303,6 +294,16 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
               </button>
             </div>
           )}
+          <ProfilesBar
+            single
+            wide
+            accounts={bar}
+            pick={shownId ? [shownId] : []}
+            onPick={([id]) => id && id !== shownId && void loadProfile(id, { days: shownDays, picked: true })}
+            label={`${name} profiles`}
+            problems={reconnectItems(rows, `/analytics/${platform}`, "Sign in again so its numbers keep updating.")}
+            className={cn("col-span-full", live ? "row-start-3 lg:row-start-2" : "row-start-2")}
+          />
         </div>
         {live && (
           <p className={cn("col-span-2 text-[13px] text-muted-foreground pwa:sr-only", dim)}>

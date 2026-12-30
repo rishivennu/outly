@@ -38,6 +38,8 @@ type Data = CommentData;
  * 1093: the inbox as a mail client. One compact header, one connection strip, a dense list on the left and the open
  * comment or conversation on the right (full screen on a phone). Messages (1031) are the second tab.
  * R1624: one profile bar under the tabs picks whose items both tabs show; each tab uses the picked ones it can.
+ * R1625: on a computer that is Home's bar, across the page, and the search takes what the tabs leave of the row above it;
+ * on a phone it is one menu button.
  */
 export function InboxView({ initial, dms, initialTab = "comments", renderedAt, readOnly = false }: { initial: Data; dms?: DmData; initialTab?: InboxTab; renderedAt?: number; readOnly?: boolean }) {
   // 1114: with no ?tab= in the link (the tab bar's), Comments or Messages as you left them.
@@ -120,8 +122,8 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
           )}
         </p>
         {tabs && <div className="order-2 w-full lg:order-none lg:w-[272px] xl:w-[320px]">{tabs}</div>}
-        <span className="flex-1" />
-        <label className={cn("relative order-1 w-full lg:order-none lg:block lg:w-auto lg:min-w-[150px] lg:max-w-[300px] lg:flex-[4_1_0%]", searchOpen ? "block" : "hidden")}>
+        <span className="flex-1 lg:hidden" />
+        <label className={cn("relative order-1 w-full lg:order-none lg:block lg:w-auto lg:min-w-[150px] lg:flex-1", searchOpen ? "block" : "hidden")}>
           <span className="sr-only">Search the inbox</span>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <input
@@ -153,6 +155,8 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
         </Button>
       </header>
       <ProfilesBar
+        wide
+        menu
         accounts={scope.accounts}
         pick={picked[tab]}
         onPick={setPick}
@@ -161,7 +165,6 @@ export function InboxView({ initial, dms, initialTab = "comments", renderedAt, r
         problems={scope.problems}
         elsewhere={scope.elsewhere}
         elsewhereTitle={tab === "messages" ? "Not in Messages" : "Not in Comments"}
-        className="-my-2 lg:my-0"
       />
 
       {tab === "messages" && dms ? <MessagesView key="messages" initial={dms} {...pane} /> : <CommentsPane key="comments" initial={initial} hasTabs={!!dms} readOnly={readOnly} {...pane} />}

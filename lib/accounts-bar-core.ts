@@ -128,6 +128,35 @@ export function searchProfiles<A extends BarProfile>(list: readonly A[], q: stri
   return list.filter((a) => `${a.name} ${a.displayName ?? ""} ${platformName(a.platform)}`.toLowerCase().includes(s));
 }
 
+/** Ctrl, Cmd or Shift with a click on a platform: all of its profiles join the pick, or leave it when they are all in it. */
+export function addPlatform(pick: ProfilePick, platform: string, eligible: readonly { id: string; platform: string }[]): string[] {
+  const now = cleanPick(pick, eligible);
+  const ids = eligible.filter((a) => a.platform === platform).map((a) => a.id);
+  return cleanPick(ids.every((id) => now.includes(id)) ? now.filter((id) => !ids.includes(id)) : [...now, ...ids], eligible);
+}
+
+/**
+ * A tap on a photo inside its platform (R1625, as on Home): from everything, or from the whole platform, only that
+ * profile; then each tap adds or takes one away. Taking the last one away is its whole platform again.
+ */
+export function tapInPlatform(pick: ProfilePick, id: string, eligible: readonly { id: string; platform: string }[]): string[] {
+  const now = cleanPick(pick, eligible);
+  const a = eligible.find((x) => x.id === id);
+  if (!a) return now;
+  const mates = eligible.filter((x) => x.platform === a.platform).map((x) => x.id);
+  const some = mates.some((m) => now.includes(m)) && !mates.every((m) => now.includes(m));
+  if (!some) return now.join() === id ? [] : cleanPick([id], eligible);
+  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+  return cleanPick(next.length ? next : mates, eligible);
+}
+
+/** The profiles by platform, both in the bar's order. */
+export function groupProfiles<A extends { platform: Platform }>(list: readonly A[]): { platform: Platform; accounts: A[] }[] {
+  const by = new Map<Platform, A[]>();
+  for (const a of orderProfiles(list)) by.set(a.platform, [...(by.get(a.platform) ?? []), a]);
+  return [...by].map(([platform, accounts]) => ({ platform, accounts }));
+}
+
 /** Platforms with a profile here, in order, with how many. */
 export function platformsOf(list: readonly { platform: Platform }[]): { platform: Platform; n: number }[] {
   const n = new Map<Platform, number>();

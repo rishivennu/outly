@@ -10,10 +10,11 @@ import { activeContentTab, contentTabs, VAULT_VIEW, vaultViewHref, type ContentT
 import { cn } from "@/lib/utils";
 
 const ICON: Record<ContentTabId, LucideIcon> = { posts: LayoutGrid, library: Images, vault: Vault, repeats: Repeat2 };
-// One track: equal-ish segments that fill a phone's width (scrolling sideways if Repeats makes four), sized to their
-// labels from 640px. The open tab is the brand lime with deep green ink (10:1); the rest are quiet until hovered.
-const TRACK = "glass scrollbar-none flex w-full gap-1 overflow-x-auto rounded-full p-1 hairline sm:w-auto sm:overflow-visible";
-const TAB = "inline-flex h-11 flex-auto shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-[color,background-color,box-shadow] duration-200 ease-out motion-reduce:transition-none sm:flex-none sm:px-5 sm:text-sm";
+// One track across the page: segments that fill a phone's width (scrolling sideways if Repeats makes four), equal ones
+// from 640px, so it is as wide and as tall (44px) as the profiles bar under it (R1625, user 12-30): the pill in it is 36px, and
+// `before` makes the whole height the target. The open tab is the brand lime with deep green ink (10:1); the rest are quiet until hovered.
+const TRACK = "glass scrollbar-none flex w-full gap-1 overflow-x-auto rounded-full p-1 hairline sm:h-11 sm:items-center sm:overflow-visible sm:p-[3px]";
+const TAB = "inline-flex h-11 flex-auto shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold transition-[color,background-color,box-shadow] duration-200 ease-out motion-reduce:transition-none sm:relative sm:h-9 sm:flex-1 sm:px-5 sm:text-sm sm:before:absolute sm:before:inset-x-0 sm:before:-inset-y-1 sm:before:content-['']";
 const ON = "bg-[#B5FF00] text-[#173A24] shadow-[inset_0_1px_0_rgba(255,255,255,0.5),inset_0_0_0_1px_rgba(23,58,36,0.14),0_4px_14px_-6px_rgba(181,255,0,0.75)] forced-colors:underline";
 const OFF = "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground";
 // The ring sits inside the track's 4px padding (offset 0), so the sideways scroll on a phone never clips it.
@@ -51,7 +52,7 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
 
   if (still)
     return (
-      <div aria-hidden="true" className={cn("flex", className)}>
+      <div aria-hidden="true" className={cn("flex w-full", className)}>
         <div className={TRACK}>
           {tabs.map((t) => {
             const Icon = ICON[t.id];
@@ -67,7 +68,7 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
     );
 
   return (
-    <nav aria-label="Content sections" data-content-tabs className={cn("flex", className)}>
+    <nav aria-label="Content sections" data-content-tabs className={cn("flex w-full", className)}>
       <div ref={track} className={TRACK}>
         {tabs.map((t) => {
           const on = t.id === active;
@@ -100,7 +101,8 @@ export function ContentTabs({ still = false, className }: { still?: boolean; cla
  * tabs right under the heading, then the page's own lines. One band, so the tabs sit in the same place on each page.
  * R1504: a workspace header, not a landing hero. Left-aligned and compact: the eyebrow, the heading, the page's one
  * or two lines (`lede`), then the tabs, so the page's own controls and cards start high on the screen. `aside` sits
- * to the right of all that on a desktop (the Posts collage and its Make something new), taking no height of its own.
+ * to the right of the heading and its lines on a desktop (the Posts collage and its Make something new).
+ * R1625: the tabs are a row of their own under both, across the whole page.
  */
 export function ContentHeader({ eyebrow, title, lede, aside, children }: { eyebrow: string; title: React.ReactNode; lede?: React.ReactNode; aside?: React.ReactNode; children?: React.ReactNode }) {
   return (
@@ -116,10 +118,10 @@ export function ContentHeader({ eyebrow, title, lede, aside, children }: { eyebr
           <p className="eyebrow mb-2 pwa:hidden">{eyebrow}</p>
           <h1 className="display st-title fade-title tracking-[-0.045em]">{title}</h1>
           {lede}
-          <ContentTabs className="relative mt-4" />
         </div>
         {aside}
       </div>
+      <ContentTabs className="relative mt-4" />
       {children}
     </header>
   );

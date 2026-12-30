@@ -15,6 +15,7 @@ import { reduced } from "./prefs";
  * `data-glide-open` on an item that grew (the capsule) also unfolds it from its old width with a clip. A new item fades
  * in, a little after the movers set off and one after another; `data-glide-exit` items that left fade out where they
  * were (a ghost copy, removed when it is done), so a closing capsule does not blink away. Reduced motion: nothing moves.
+ * R1625: an item that is in the page but folded away (no width) counts as not there, before and after.
  */
 export const GLIDE_ATTR = "data-glide";
 const SEL = `[${GLIDE_ATTR}]`;
@@ -45,6 +46,7 @@ export function glideCapture(row: HTMLElement | null): GlideSnap {
   const items = new Map<string, Item>();
   for (const el of els) {
     const r = el.getBoundingClientRect();
+    if (!r.width) continue;
     const exit = el.hasAttribute("data-glide-exit");
     items.set(el.getAttribute(GLIDE_ATTR) ?? "", {
       left: r.left,
@@ -70,9 +72,10 @@ export function glidePlay(row: HTMLElement | null, snap: GlideSnap): void {
   let fresh = 0;
   for (const el of els) {
     const id = el.getAttribute(GLIDE_ATTR) ?? "";
-    seen.add(id);
     const was = snap.items.get(id);
     const now = el.getBoundingClientRect();
+    if (!now.width) continue;
+    seen.add(id);
     if (!was) {
       // A nested new item (a photo inside a capsule) waits for its capsule to start opening.
       const delay = Math.min(60 + fresh++ * 35, 260);

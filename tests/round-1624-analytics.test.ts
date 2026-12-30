@@ -70,8 +70,10 @@ describe("the bar", () => {
     expect(bar).toContain("on ? ON : OFF");
   });
   test("one tap for one profile, Ctrl, Shift, Cmd or a long press for several", () => {
-    expect(bar).toContain("if (e.metaKey || e.ctrlKey || e.shiftKey) onAdd();");
-    expect(bar).toContain("HOLD_MS");
+    const press = src("lib/client/pick-press.ts"); // R1625: shared with the platform row
+    expect(press).toContain("if (e.metaKey || e.ctrlKey || e.shiftKey) onAdd();");
+    expect(press).toContain("HOLD_MS");
+    expect(bar).toContain("usePickPress(onOnly, onAdd)");
   });
   test("search, platforms and ticks are in the list, and it opens without the phone's keyboard", () => {
     expect(bar).toContain('placeholder="Search profiles"');

@@ -20,7 +20,7 @@ describe("R1610 account pickers on a phone", () => {
   test("Analytics: each account is its own photo, never one pill around them all (R1611: on one FitRow line)", () => {
     expect(accounts).toContain('role="group" aria-label={label} className={cn(FIT_ROW,');
     expect(accounts).not.toContain("rounded-full bg-secondary/60 p-1 hairline");
-    expect(accounts).toContain("inline-flex h-11 min-w-11 shrink-0 select-none items-center");
+    expect(accounts).toContain("inline-flex h-11 min-w-11 shrink-0 snap-start select-none items-center");
     // The name only for the one picked profile, and only from a tablet up; everywhere else it is the label and the tooltip.
     expect(accounts).toContain('className="hidden max-w-[11rem] truncate pr-2.5 text-[13.5px] font-semibold sm:inline"');
     expect(accounts).toContain('const ON = "bg-[hsl(var(--pick)/0.18)] ring-2 ring-inset ring-[hsl(var(--pick))]";');

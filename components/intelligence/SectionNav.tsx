@@ -11,10 +11,11 @@ import { SECTIONS, rovingIndex, type TabKey } from "./hub-core";
  * aria-selected and aria-controls, arrow keys, Home and End, and only the picked tab in the tab order. The filled
  * pill glides to the picked tab (transform and width on the tab curve; none with reduced motion). Picking a tab while
  * the strip is stuck brings the new panel's top back under it, so a panel never opens half way down.
+ * R1625: the tabs share the width of the strip, and from 640px up it is 44px tall like the profiles bar.
  * `ready`: the panels exist (a first read that failed on the server mounts them later), so the tabs point at them then.
  */
 const TAB =
-  "relative z-[1] inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors duration-menu motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+  "relative z-[1] inline-flex min-h-11 shrink-0 grow items-center justify-center whitespace-nowrap rounded-full px-4 text-sm font-medium before:absolute before:inset-x-0 before:-inset-y-1 sm:h-9 sm:min-h-0 sm:max-md:px-2 sm:max-md:text-[13px] transition-colors duration-menu motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 export function SectionNav({ tab, onTab, ready }: { tab: TabKey; onTab: (t: TabKey) => void; ready: boolean }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -63,7 +64,7 @@ export function SectionNav({ tab, onTab, ready }: { tab: TabKey; onTab: (t: TabK
     <>
       <div ref={anchor} aria-hidden="true" />
       <div className="sticky top-[calc(52px+var(--sa-t,0px)+0.5rem)] z-20 mt-5 min-w-0 pwa:top-[max(0.5rem,var(--sa-t,0px))] lg:top-3">
-        <div ref={strip} role="tablist" aria-label="Intelligence sections" onKeyDown={onKey} className="glass scrollbar-none relative flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full p-1 hairline">
+        <div ref={strip} role="tablist" aria-label="Intelligence sections" onKeyDown={onKey} className="glass scrollbar-none relative flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full p-1 hairline sm:h-11 sm:items-center">
           {pill && (
             <span
               aria-hidden="true"

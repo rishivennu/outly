@@ -175,7 +175,7 @@ describe("R1618 tabs", () => {
     const view = read("components/intelligence/IntelligenceView.tsx");
     const head = view.slice(view.indexOf("<header"), view.indexOf("</header>"));
     // last analysis, model state, Refresh and settings in one wrapping band; the text column takes the free width
-    expect(head).toContain('data-testid="intel-status" className="flex w-full flex-wrap items-center gap-2 sm:w-auto"');
+    expect(head).toContain('data-testid="intel-status" className="flex w-full flex-wrap items-center gap-2 xl:w-auto"');
     expect(head).toContain("min-w-0 flex-1 flex-col items-start gap-0.5");
     expect(head).toContain("max-sm:bg-transparent max-sm:p-0 max-sm:font-medium max-sm:shadow-none");
     // controls in DOM order scope, objective, window, so the phone rows read and tab the same way
@@ -185,8 +185,9 @@ describe("R1618 tabs", () => {
     expect(at('aria-label="Time window"')).toBeGreaterThan(at("<SelectMenu"));
     expect(head).toContain('<span className="text-muted-foreground max-sm:hidden">Judged by </span>');
     expect(head).toContain('<Target className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true"');
-    expect(head).toContain('className={cn(seg, "max-sm:w-full")}');
-    expect(head).toContain('"max-sm:flex-1 max-sm:justify-center"');
+    // R1625: the objective and the window share the profiles bar's width on every screen
+    expect(head).toContain('className={cn(seg, "max-sm:w-full sm:flex-1")}');
+    expect(view).toContain("min-h-11 flex-1 shrink-0 items-center justify-center");
     // Refresh is its icon on a phone, the word kept for screen readers, still a 44px target; a refusal takes its own row
     const r = read("components/intelligence/RefreshButton.tsx");
     expect(r).toContain('<span className="max-sm:sr-only">{spinning ? "Refreshing" : "Refresh"}</span>');

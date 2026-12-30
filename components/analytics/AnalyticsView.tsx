@@ -862,12 +862,12 @@ export function AnalyticsView({ initial, connected, profiles, focusAccount = nul
   const dim = cn("transition-opacity duration-200 motion-reduce:transition-none", loading && "opacity-50");
   const barShown = bar.length > 1 || bar.some((a) => a.issue);
   /* R1624: the headline is the page's h1 on every view, with the range beside it because it changes exactly these
-     numbers; the dates and the comparison are one line under it. The profiles take the whole next row, with refresh and
-     download at its end. On a phone: headline, dates, range and download, then the profiles across the full width.
+     numbers; the dates and the comparison are one line under it. R1625: refresh and download sit beside the range, so
+     the profiles have the whole next row. Under 1024px: headline, dates, range and download, then the profiles.
      R1530: the Home Screen app leaves out the extra notes and the refresh button (it reloads by pulling down). */
   const header = (
-    <header className="-mb-2 mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 sm:mb-0 sm:mt-3 sm:gap-y-2" data-testid="analytics-header">
-      <section aria-labelledby="insight" className={cn("col-span-2 min-w-0 sm:col-span-1", dim)}>
+    <header className={cn("-mb-2 mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 sm:mb-0 sm:mt-3 sm:gap-y-2", barShown && "lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:gap-x-2")} data-testid="analytics-header">
+      <section aria-labelledby="insight" className={cn("col-span-2 min-w-0", barShown ? "lg:col-span-1 lg:pr-4" : "sm:col-span-1", dim)}>
         {/* R1618: never more than two lines. On a phone it scales with the screen (21px at 390, 19px at 360, 15px under 360). */}
         <h1 id="insight" className="display text-balance text-[clamp(1.0625rem,5.3vw,1.3125rem)] leading-[1.15] max-[359px]:text-[0.9375rem] sm:text-[clamp(1.35rem,2vw,1.9rem)] sm:leading-[1.12] pwa:sm:text-[1.5rem] pwa:leading-tight">
           {head.before}
@@ -898,25 +898,25 @@ export function AnalyticsView({ initial, connected, profiles, focusAccount = nul
       </section>
       {/* One profile connected, so no row of them: the range and the buttons share one place. */}
       <div className={barShown ? "contents" : "col-span-2 flex items-center justify-between gap-1 sm:col-span-1 sm:justify-end"}>
-      <RangePicker value={ask.d} onPick={setRange} maxDays={maxDays} custom={!!ask.c} onCustom={() => setOpenCustom(true)} className={barShown ? "col-start-1 row-start-2 justify-self-start sm:col-start-2 sm:row-start-1 sm:justify-self-end" : undefined} />
-      <ProfilesBar accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics" problems={reconnectItems(profiles, view === "overview" ? "/analytics" : `/analytics?view=${view}`, "Sign in again so its numbers keep updating.")} className="col-span-2 row-start-3 sm:col-span-1 sm:col-start-1 sm:row-start-2" />
-      <div className={cn("flex items-center sm:gap-1", barShown && "col-start-2 row-start-2 justify-self-end")}>
+      <RangePicker value={ask.d} onPick={setRange} maxDays={maxDays} custom={!!ask.c} onCustom={() => setOpenCustom(true)} className={barShown ? "col-start-1 row-start-2 justify-self-start lg:col-start-2 lg:row-start-1" : undefined} />
+      <div className={cn("flex items-center sm:gap-1", barShown && "col-start-2 row-start-2 justify-self-end lg:col-start-3 lg:row-start-1")}>
         <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn(ringBtn, "text-muted-foreground [@media(hover:hover)]:hover:text-foreground pwa:hidden")}>
           <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
         </button>
         <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
         <ReportButtons days={at.d} from={at.c?.from ?? null} to={at.c?.to ?? null} account={at.acct} csv={reports.csv} pdf={reports.pdf} />
       </div>
+      <ProfilesBar wide accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics" problems={reconnectItems(profiles, view === "overview" ? "/analytics" : `/analytics?view=${view}`, "Sign in again so its numbers keep updating.")} className="col-span-full row-start-3 lg:row-start-2" />
       </div>
       {failed && (
-        <p role="alert" className="col-span-2 flex flex-wrap items-center gap-x-2 text-sm text-warning-ink">
+        <p role="alert" className="col-span-full flex flex-wrap items-center gap-x-2 text-sm text-warning-ink">
           <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           Those numbers did not load, so you still see the last ones.
           <button type="button" onClick={() => void load(failed)} className={cn("inline-flex min-h-11 items-center px-1 font-semibold underline underline-offset-4", ring)}>Try again</button>
         </p>
       )}
       {openCustom && (
-        <div className="col-span-2">
+        <div className="col-span-full">
           <CustomRange
             value={ask.c}
             maxDays={maxDays}

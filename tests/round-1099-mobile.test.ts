@@ -229,8 +229,9 @@ describe("1099 phone top bar and touch targets", () => {
     expect(src("components/analytics/AnalyticsView.tsx")).toContain('label: "More history"');
     expect(src("components/shared/PopMenu.tsx")).toContain("inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4");
     // P2: "Plan a batch" moved from the calendar header into the quick actions bar (components/calendar/QuickActions.tsx, min-h-11), so Today is the one left here.
-    // R1603: plus the Select / Done toggle and the selection bar's "Move to a day", both 44px on phones too.
-    expect(src("components/calendar/CalendarView.tsx").match(/max-lg:h-11/g)?.length).toBe(3);
+    // R1603: plus the selection bar's "Move to a day", 44px on phones too. R1625: Select / Done is 44px on every screen.
+    expect(src("components/calendar/CalendarView.tsx").match(/max-lg:h-11/g)?.length).toBe(2);
+    expect(src("components/calendar/CalendarView.tsx")).toContain('size="sm" className="h-11 sm:grow" aria-pressed={selecting}');
     expect(src("components/calendar/QuickActions.tsx")).toContain("min-h-11");
   });
 });

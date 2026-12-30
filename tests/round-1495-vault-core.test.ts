@@ -261,7 +261,7 @@ describe("phone layout", () => {
   test("the switcher is the studio's one profiles bar (R1624): one line of photos, no menu or sheet of its own", () => {
     expect(sw).not.toContain("Popover");
     expect(sw).not.toContain("<Sheet");
-    expect(sw).toContain("<ProfilesBar accounts={bar} pick={pick ?? []}");
+    expect(sw).toContain("<ProfilesBar wide accounts={bar} pick={pick ?? []}");
   });
 
   test("two columns on a phone; the detail opens in the centred post window; touch targets are 44px", () => {

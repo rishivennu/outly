@@ -17,16 +17,17 @@ const CHIPS: { key: SummaryPick; label: string; icon: typeof CalendarClock }[] =
 export function SummaryChips({ summary, active, onPick }: { summary: CalSummary | null; active: SummaryPick | null; onPick: (k: SummaryPick) => void }) {
   // R1611: FitRow auto layout. The words stay while all four fit (on a phone too); when they would not, each chip is its
   // icon and count (named in full for a screen reader and on hover), and the row swipes only if even that is too wide.
+  // R1625: they share the width of the row, so it ends where the profiles bar above it ends.
   const row = useFitRow<HTMLElement>(active, summary ? CHIPS.map((c) => summary[c.key]).join() : "", false);
   return (
     <nav ref={row} aria-label="Calendar summary" className="group/fit edge-fade frame-bleed -my-1 overflow-x-auto py-1 [scrollbar-width:none]">
-      <ul className="flex w-max items-center gap-2">
+      <ul className="flex w-max min-w-full items-center gap-2">
         {CHIPS.map(({ key, label, icon: I }) => {
           const n = summary?.[key];
           const on = active === key;
           const warn = key === "attention" && !!n;
           return (
-            <li key={key}>
+            <li key={key} className="grow">
               <button
                 type="button"
                 onClick={() => onPick(key)}
@@ -34,7 +35,7 @@ export function SummaryChips({ summary, active, onPick }: { summary: CalSummary 
                 aria-label={`${label}: ${n ?? "loading"}`}
                 title={label}
                 className={cn(
-                  "inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none",
+                  "inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-full px-3.5 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none",
                   on ? "bg-[#B5FF00] text-[#173A24]" : warn ? "bg-warning/10 text-warning-ink [@media(hover:hover)]:hover:bg-warning/15" : "bg-card/60 [@media(hover:hover)]:hover:bg-secondary",
                   RING,
                 )}
