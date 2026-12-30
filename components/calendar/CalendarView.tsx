@@ -16,11 +16,15 @@ import { useTabMemory } from "@/lib/client/tab-state";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { attentionFor, displayStatus, type DisplayStatus } from "@/lib/posts/attention";
 import { covered, groupByDay, isDayKey, isUnscheduledDraft, mergeWindow, onPage, rangeOf, shiftAnchor, upcomingOf, upsertAll, visibleDays, type CalView } from "@/lib/calendar/range";
-import { FILTER_KEYS, NO_FILTERS, filterParams, sameFilters, withFilters, type CalBatch, type CalFilters, type CalSummary } from "@/lib/calendar/filters";
+import { FILTER_KEYS, NO_FILTERS, askUrl, filterParams, pickOnly, sameFilters, type CalBatch, type CalFilters, type CalSummary } from "@/lib/calendar/filters";
+import { barPick, keepsPost, onlyPickChanged, pickKey, withBarPick } from "@/lib/calendar/page-pick";
 import type { CalendarAccount, CalendarPost } from "@/lib/calendar/load";
 import type { PostView } from "@/lib/services";
 import { dataView, defaultLayout, layoutKey, parseLayout, restoreScroll, switchLayout, switchSpan, type LayoutState } from "@/lib/calendar/layout-core";
-import { pickOf, samePick, selectable, withPick, type QuickPick } from "@/lib/calendar/quick-bar-core";
+import { selectable } from "@/lib/calendar/quick-bar-core";
+import { reconnectItems, samePick, toBarProfile } from "@/lib/accounts-bar-core";
+import { latest } from "@/lib/client/latest";
+import type { Platform } from "@/lib/domain";
 import { conflictMarks, groupSplits, itemConflict, type ConflictPrefs } from "@/lib/calendar/cards-core";
 import { carried, indexBefore, moveBody, movedLine, needsConfirm, planDay, planHour, planOrder, planProblem, planStep, toggle, type DragItem, type DryAnswer, type MovePlan } from "@/lib/calendar/dnd-core";
 import { PostCard, movable, titleOf } from "./PostCard";
@@ -29,7 +33,7 @@ import { QuickActions } from "./QuickActions";
 import { DayView } from "./DayView";
 import { MonthView } from "./MonthView";
 import { StackView } from "./StackView";
-import { QuickBar } from "./QuickBar";
+import { ProfilesBar } from "@/components/accounts/ProfilesBar";
 import { MovePlanSheet, type Proposal } from "./MovePlanSheet";
 import { PostCaptionsSheet } from "./PostCaptionsSheet";
 import { CardContext, type CardExtras, type CardItem, type CardMenu } from "./CardBits";
@@ -50,7 +54,7 @@ type Page = { posts: CalendarPost[]; nextCursor: string | null; accounts: Calend
 type Found = { posts: CalendarPost[]; nextCursor: string | null; loaded: boolean; busy: boolean; error: string | null };
 const NOTHING_FOUND: Found = { posts: [], nextCursor: null, loaded: false, busy: false, error: null };
 const prefKey = (who: string) => `outlly:calendar-view:${who}`;
-const rangeUrl = (from: number, to: number, f: CalFilters = NO_FILTERS) => withFilters(`/api/calendar?list=range&from=${encodeURIComponent(new Date(from).toISOString())}&to=${encodeURIComponent(new Date(to).toISOString())}`, f);
+const rangeUrl = (from: number, to: number, f: CalFilters = NO_FILTERS) => askUrl(`/api/calendar?list=range&from=${encodeURIComponent(new Date(from).toISOString())}&to=${encodeURIComponent(new Date(to).toISOString())}`, f);
 /** R1557: a Calendar left open this long is asked again when it is looked at. */
 const STALE_MS = 60_000;
 /** R1557: at most one refresh this often (a draft autosaving while typing announces every second or two). */
@@ -198,51 +202,63 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
 
   const [upBusy, setUpBusy] = useState(false);
   const [upError, setUpError] = useState<string | null>(null);
-  const seq = useRef(0);
-  // R1558: other filters, other posts: what was loaded goes, and every list asks again with them. Declared before
-  // the range load so a load already started with the old filters is dropped, not kept.
-  const fqSeen = useRef(fq);
-  useEffect(() => {
-    if (fqSeen.current === fq) return;
-    fqSeen.current = fq;
-    ++seq.current;
-    setLoading(false);
-    setPosts([]);
+  // R1624: the load of the dates on screen: a newer one, or other filters, stops the one before it.
+  const [turn] = useState(latest);
+  useEffect(() => () => turn.stop(), [turn]);
+  // R1558: other filters, other posts: what was loaded goes, and every list asks again with them. R1624: with only other
+  // profiles picked, the posts already here are narrowed to them in this same render, so the page neither empties nor
+  // shows a post under a profile it is not on.
+  const [shownBy, setShownBy] = useState(filters);
+  if (shownBy !== filters) {
+    setShownBy(filters);
+    if (onlyPickChanged(shownBy, filters)) {
+      const keep = keepsPost(filters, selectable(accounts));
+      setPosts((ps) => ps.filter(keep));
+      setDrafts((d) => ({ posts: d.posts.filter(keep), nextCursor: null }));
+    } else setPosts([]);
+    if (pickKey(shownBy) !== pickKey(filters)) setSummary(null);
+    setFound(NOTHING_FOUND);
     setWins([]);
     setCuts([]);
     setUp({ loaded: false, nextCursor: null, horizon: null });
     setUpError(null);
-    setFound(NOTHING_FOUND);
-    cachedApi<Page>(withFilters("/api/calendar?list=drafts", fRef.current), 30_000)
+  }
+  // Declared before the range load so a load already started with the old filters is dropped, not kept.
+  const fqSeen = useRef(fq);
+  useEffect(() => {
+    if (fqSeen.current === fq) return;
+    fqSeen.current = fq;
+    turn.stop();
+    setLoading(false);
+    cachedApi<Page>(askUrl("/api/calendar?list=drafts", fRef.current), 30_000)
       .then((r) => fqRef.current === fq && setDrafts({ posts: r.posts, nextCursor: r.nextCursor }))
       .catch(() => {});
-  }, [fq]);
+  }, [fq, turn]);
 
   // Only the days on screen are asked for (P2: no 90 days for one day). A page already seen is not asked again.
   useEffect(() => {
     if (!fromMs || ready) return;
-    const my = ++seq.current;
+    const { signal, live } = turn.next();
     setLoading(true);
     setLoadError(null);
-    cachedApi<Page>(rangeUrl(fromMs, toMs, fRef.current), 30_000)
+    cachedApi<Page>(rangeUrl(fromMs, toMs, fRef.current), 30_000, signal)
       .then((r) => {
-        if (my !== seq.current) return;
+        if (!live()) return;
         setPosts((ps) => mergeWindow(ps, r.posts, fromMs, toMs));
         setWins((w) => [...w, [fromMs, toMs] as const]);
         if (r.truncated) setCuts((c) => [...c, [fromMs, toMs, r.posts.length] as const]);
         setAccounts(r.accounts);
       })
-      .catch((e) => my === seq.current && setLoadError(e instanceof ApiError ? e.message : "Couldn't load these dates. Check your connection and try again."))
-      .finally(() => my === seq.current && setLoading(false));
-  }, [fromMs, ready, toMs, retry, fq]);
-
+      .catch((e) => live() && setLoadError(e instanceof ApiError ? e.message : "Couldn't load these dates. Check your connection and try again."))
+      .finally(() => live() && setLoading(false));
+  }, [fromMs, ready, toMs, retry, fq, turn]);
 
   const loadUpcoming = useCallback(async (cursor: string | null) => {
     const mine = fqRef.current;
     setUpBusy(true);
     setUpError(null);
     try {
-      const r = await cachedApi<Page>(withFilters(`/api/calendar?list=upcoming${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, fRef.current), 30_000);
+      const r = await cachedApi<Page>(askUrl(`/api/calendar?list=upcoming${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, fRef.current), 30_000);
       if (mine !== fqRef.current) return;
       setPosts((ps) => upsertAll(ps, r.posts));
       setAccounts(r.accounts);
@@ -264,7 +280,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     const mine = fqRef.current;
     setFound((s) => ({ ...s, busy: true, error: null }));
     try {
-      const r = await cachedApi<Page>(withFilters(`/api/calendar?list=search${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, fRef.current), 30_000);
+      const r = await cachedApi<Page>(askUrl(`/api/calendar?list=search${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, fRef.current), 30_000);
       if (mine !== fqRef.current) return;
       setAccounts(r.accounts);
       setFound((s) => ({ posts: cursor ? upsertAll(s.posts, r.posts) : r.posts, nextCursor: r.nextCursor, loaded: true, busy: false, error: null }));
@@ -279,10 +295,11 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
   const [draftBusy, setDraftBusy] = useState(false);
   const moreDrafts = async () => {
     if (!drafts.nextCursor) return;
+    const mine = fq;
     setDraftBusy(true);
     try {
-      const r = await cachedApi<Page>(withFilters(`/api/calendar?list=drafts&cursor=${encodeURIComponent(drafts.nextCursor)}`, filters), 30_000);
-      setDrafts((d) => ({ posts: upsertAll(d.posts, r.posts), nextCursor: r.nextCursor }));
+      const r = await cachedApi<Page>(askUrl(`/api/calendar?list=drafts&cursor=${encodeURIComponent(drafts.nextCursor)}`, filters), 30_000);
+      if (mine === fqRef.current) setDrafts((d) => ({ posts: upsertAll(d.posts, r.posts), nextCursor: r.nextCursor }));
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "Couldn't load more drafts. Check your connection and try again.", "error");
     } finally {
@@ -296,7 +313,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
   const wantBatches = useCallback(() => {
     if (batchAsked.current) return;
     batchAsked.current = true;
-    cachedApi<{ batches: CalBatch[] }>("/api/calendar?list=batches", 60_000)
+    cachedApi<{ batches: CalBatch[] }>(askUrl("/api/calendar?list=batches", NO_FILTERS), 60_000)
       .then((r) => setBatches(r.batches))
       .catch(() => {
         batchAsked.current = false;
@@ -359,7 +376,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     freshAt.current = Date.now();
     stale.current = false;
     // A load of these days started before the change must not land after this answer and bring old posts back.
-    ++seq.current;
+    turn.stop();
     setLoading(false);
     forgetCached("/api/calendar");
     const { fromMs: f, toMs: t, upLoaded, foundLoaded } = shown.current;
@@ -367,8 +384,8 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     const mine = fqRef.current;
     const same = () => mine === fqRef.current;
     const jobs: Promise<unknown>[] = [
-      cachedApi<Page>(withFilters("/api/calendar?list=drafts", fl), 0).then((r) => same() && setDrafts({ posts: r.posts, nextCursor: r.nextCursor })),
-      cachedApi<{ summary: CalSummary }>("/api/calendar?list=summary", 0).then((r) => setSummary(r.summary)),
+      cachedApi<Page>(askUrl("/api/calendar?list=drafts", fl), 0).then((r) => same() && setDrafts({ posts: r.posts, nextCursor: r.nextCursor })),
+      cachedApi<{ summary: CalSummary }>(askUrl("/api/calendar?list=summary", pickOnly(fl)), 0).then((r) => pickKey(fl) === pickKey(fRef.current) && setSummary(r.summary)),
     ];
     if (f)
       jobs.push(
@@ -383,7 +400,7 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       );
     if (upLoaded)
       jobs.push(
-        cachedApi<Page>(withFilters("/api/calendar?list=upcoming", fl), 0).then((r) => {
+        cachedApi<Page>(askUrl("/api/calendar?list=upcoming", fl), 0).then((r) => {
           if (!same()) return;
           // The first page replaces what was booked up to its last post (a post deleted, moved later or back to drafts goes).
           const horizon = r.nextCursor ? (r.posts[r.posts.length - 1]?.scheduledAt ?? null) : null;
@@ -393,9 +410,9 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         }),
       );
     if (foundLoaded)
-      jobs.push(cachedApi<Page>(withFilters("/api/calendar?list=search", fl), 0).then((r) => same() && setFound({ posts: r.posts, nextCursor: r.nextCursor, loaded: true, busy: false, error: null })));
+      jobs.push(cachedApi<Page>(askUrl("/api/calendar?list=search", fl), 0).then((r) => same() && setFound({ posts: r.posts, nextCursor: r.nextCursor, loaded: true, busy: false, error: null })));
     await Promise.allSettled(jobs); // a failed refresh keeps what is shown; the next change or look tries again
-  }, []);
+  }, [turn]);
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;
     // Leading and trailing: the first change shows within half a second, a burst of them costs one refresh per 5 s.
@@ -420,13 +437,16 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
       window.removeEventListener("focus", back);
     };
   }, [refresh, removeLocal]);
-  // R1558: a cached page (from the Home preload) may come without the counts; they are asked for once here.
+  // R1558: a cached page (from the Home preload) may come without the counts; they are asked for once here. R1624: and
+  // again for other profiles, so the chips never count posts the bar leaves out.
+  const noSummary = !summary;
+  const counts = pickKey(filters);
   useEffect(() => {
-    if (firstSummary) return;
-    cachedApi<{ summary: CalSummary }>("/api/calendar?list=summary", 30_000)
-      .then((r) => setSummary(r.summary))
+    if (!noSummary) return;
+    cachedApi<{ summary: CalSummary }>(askUrl("/api/calendar?list=summary", pickOnly(fRef.current)), 30_000)
+      .then((r) => counts === pickKey(fRef.current) && setSummary(r.summary))
       .catch(() => {});
-  }, [firstSummary]);
+  }, [noSummary, counts]);
   const [dueTick, setDueTick] = useState(0);
   // A post due soon is looked at again just after its time, so it turns from Scheduled to Published (or needs a look) on its own.
   const nextDue = useMemo(() => {
@@ -692,14 +712,20 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
     if (y === null) return;
     requestAnimationFrame(() => window.scrollTo({ top: restoreScroll(y, document.documentElement.scrollHeight, window.innerHeight) }));
   };
-  const pick = useMemo(() => pickOf(filters, accounts), [filters, accounts]);
-  const onPick = useCallback((p: QuickPick) => applyFilters(withPick(fRef.current, p)), [applyFilters]);
-  // The pick is remembered however it changed (the bar, the Filters panel, Clear all), so a reload opens on it.
+  // R1624: the profiles bar: any of the connected accounts, on any platforms, as `account` in the filters.
+  const profiles = useMemo(() => selectable(accounts).map((a) => ({ id: a.id, platform: a.platform as Platform, username: a.name, displayName: a.displayName, avatar: a.avatar, status: a.status })), [accounts]);
+  const bar = useMemo(() => profiles.map(toBarProfile), [profiles]);
+  const problems = useMemo(() => reconnectItems(profiles, "/calendar", "Its booked posts can't go out until you reconnect it."), [profiles]);
+  const pick = useMemo(() => barPick(filters, profiles), [filters, profiles]);
+  const onPick = useCallback((ids: string[]) => applyFilters(withBarPick(fRef.current, ids)), [applyFilters]);
+  // An address can name an account or platform the bar has no photo for: that one stays a pill in the toolbar.
+  const pickInBar = profiles.length > 1 && (pick.length > 0 || (!filters.platform && !filters.account));
+  // The pick is remembered however it changed (the bar, a pill), so a reload opens on it.
   const pickSeen = useRef(pick);
   useEffect(() => {
     if (samePick(pickSeen.current, pick)) return;
     pickSeen.current = pick;
-    void api("/api/calendar/prefs", { method: "PUT", json: { platform: pick.platform, accounts: pick.accounts } }).catch(() => {});
+    void api("/api/calendar/prefs", { method: "PUT", json: { platform: null, accounts: pick } }).catch(() => {});
   }, [pick]);
   const jump = (key: string) => {
     if (!isDayKey(key)) return;
@@ -794,12 +820,10 @@ export function CalendarView({ initial, loaded, drafts: firstDrafts, accounts: f
         batches={batches}
         onWantBatches={wantBatches}
         batchName={batchName}
-        pickInBar={selectable(accounts).length > 1}
+        pickInBar={pickInBar}
       />
 
-      <div className="mt-3 min-w-0">
-        <QuickBar accounts={accounts} pick={pick} onPick={onPick} />
-      </div>
+      <ProfilesBar accounts={bar} pick={pick} onPick={onPick} label="Profiles on the calendar" problems={problems} className="mt-3" />
 
       <div className="mt-3">
         <SummaryChips summary={summary} active={picked} onPick={pickSummary} />

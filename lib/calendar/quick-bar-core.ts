@@ -1,12 +1,11 @@
 /**
- * R1603: the Calendar's quick platform and profile bar, pure so the page, the bar and the tests agree.
+ * R1603: the quick platform and profile bar (components/calendar/QuickBar.tsx), pure so the page, the bar and the tests
+ * agree. R1624: Home's only; the Calendar page picks in the profiles bar (page-pick.ts).
  * A pick is one platform (or every platform) plus some of its profiles; no profiles = the whole platform.
- * It is carried by the existing filters: `platform` and `account` (a comma list of ids), so the address, the
- * server and the other layouts read it without anything new. Disconnected accounts are never offered.
+ * Disconnected accounts are never offered.
  */
 import { PLATFORMS, PLATFORM_META, isPlatform, type Platform } from "@/lib/domain";
 import { fmtHandle } from "@/lib/handle";
-import { accountIdsOf, accountParam, type CalFilters } from "./filters";
 
 export type BarAccount = { id: string; platform: string; status: string; name: string; displayName?: string | null; avatar?: string | null };
 export type QuickPick = { platform: Platform | null; accounts: string[] };
@@ -48,10 +47,6 @@ function settle(pick: QuickPick, live: readonly BarAccount[]): QuickPick {
   return { platform: pick.platform, accounts: ids.length && ids.length < all.length ? all.filter((id) => ids.includes(id)) : [] };
 }
 
-export const pickOf = (f: Pick<CalFilters, "platform" | "account">, accounts: readonly BarAccount[]): QuickPick => cleanPick({ platform: f.platform, accounts: accountIdsOf(f.account) }, accounts);
-
-export const withPick = (f: CalFilters, pick: QuickPick): CalFilters => ({ ...f, platform: pick.platform, account: pick.platform ? accountParam(pick.accounts) : null });
-
 export const samePick = (a: QuickPick, b: QuickPick) => a.platform === b.platform && a.accounts.join(",") === b.accounts.join(",");
 
 /** A platform pill: that platform's every profile; the pill already on (whole) goes back to every account. */
@@ -81,6 +76,3 @@ export function pickLine(pick: QuickPick, accounts: readonly BarAccount[]): stri
   if (pick.accounts.length) return `Showing ${pick.accounts.length} of ${n} ${name} accounts`;
   return n === 1 ? `Showing your ${name} account` : `Showing all ${n} ${name} accounts`;
 }
-
-/** What is remembered for this workspace (UiPrefs.calPick). */
-export const pickPref = (owner: string, pick: QuickPick) => ({ owner, platform: pick.platform, accounts: pick.accounts });

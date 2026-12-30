@@ -77,7 +77,7 @@ describe("2. AnimatedTabs pill on the analytics tabs", () => {
   test("the platform tabs slide the EasyUI indicator and keep their links and state", () => {
     expect(tabs).toContain('import { AnimatedTabIndicator } from "@/components/ui/easy/AnimatedTabs";');
     // R1514: one tab list (views, then linked platforms); a platform needing a sign-in says so in words, never colour alone.
-    expect(tabs).toContain('{t.active && <AnimatedTabIndicator layoutId="an-tab" className="gseg-pane hairline" />}');
+    expect(tabs).toContain('{t.active && <AnimatedTabIndicator layoutId="an-tab" className="bg-lime shadow-none" />}'); // R1624: solid brand lime
     expect(tabs).toContain('aria-current={t.active ? "page" : undefined}');
     expect(tabs).toContain('<span className="sr-only">, needs reconnect</span>');
     expect(tabs).toContain("focus-visible:outline-ring");

@@ -22,7 +22,7 @@ describe("overview: range and chart", () => {
     expect(view).toContain("dayKey(Date.now() - (maxDays - 1) * DAY_MS)");
     expect(view).toContain('min={earliest}');
     // The server has the last word on the window; the page only keeps dates it honoured.
-    expect(view).toContain("setCustom(next.window.custom ? c : null)");
+    expect(view).toContain("c: next.window.custom ? want.c : null");
     expect(view).toContain("&from=${c.from}&to=${c.to}");
   });
 
@@ -60,7 +60,8 @@ describe("overview: honest numbers", () => {
   test("the headline is chosen from the facts", () => {
     expect(view).toContain("buildHeadline({");
     expect(view).toContain("head.variant");
-    expect(view).toContain("views {range.phrase}");
+    expect(view).toContain("{head.before}");
+    expect(view).toContain("{head.after}");
   });
 
   test("where it landed links through, and a platform you have not linked offers Connect", () => {
@@ -99,10 +100,10 @@ describe("accounts right now", () => {
 
 describe("per-profile dashboards", () => {
   test("several accounts on one platform can be switched between, one at a time", () => {
-    expect(extras).toContain("accounts.length < 2");
-    expect(extras).toContain("ProfileAccounts");
     expect(dash).toContain("/api/analytics/profile?");
-    expect(dash).toContain("<ProfileAccounts");
+    // R1624: the shared bar, in its one-at-a-time form.
+    expect(dash).toMatch(/<ProfilesBar\s+single\s/);
+    expect(src("components/accounts/ProfilesBar.tsx")).toContain("if (list.length < 2) return");
     expect(dash).toContain("focusAccount");
   });
 
@@ -152,13 +153,15 @@ describe("reports", () => {
   });
 
   test("the analytics page hands its dates to the export buttons", () => {
-    expect(view).toContain("from={custom?.from ?? null} to={custom?.to ?? null}");
-    expect(src("components/analytics/AccountDrill.tsx")).toContain("${from && to ? `&from=${from}&to=${to}` : \"\"}");
+    // R1624: what the numbers on screen belong to, not what is still loading.
+    expect(view).toContain("<ReportButtons days={at.d} from={at.c?.from ?? null} to={at.c?.to ?? null} account={at.acct}");
+    expect(src("components/analytics/ReportButtons.tsx")).toContain("${from && to ? `&from=${from}&to=${to}` : \"\"}");
   });
 });
 
 describe("accessibility and house style", () => {
-  const files = [view, live, standouts, compare, extras];
+  // R1624: ProfileExtras has no control of its own any more (the switcher is the shared bar).
+  const files = [view, live, standouts, compare, src("components/accounts/ProfilesBar.tsx")];
   test("no emoji and no em dashes in the new analytics copy", () => {
     for (const f of files) {
       expect(f).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
@@ -168,10 +171,11 @@ describe("accessibility and house style", () => {
 
   test("every new control is reachable and big enough to tap", () => {
     for (const f of files) {
-      const buttons = f.split("<button").slice(1).map((s) => s.slice(0, 700));
+      // The bar's photo button carries its handlers (long press, click) before its class.
+      const buttons = f.split("<button").slice(1).map((s) => s.slice(0, f.includes("export function ProfilesBar(") ? 2300 : 700));
       expect(buttons.length).toBeGreaterThan(0);
       // Either a height class on the tag, or a shared pill class that carries one.
-      for (const b of buttons) expect(b).toMatch(/h-11|min-h-11|h-9|h-10|cn\(pill|cn\(opt/);
+      for (const b of buttons) expect(b).toMatch(/h-11|min-h-11|min-h-\[52px\]|h-9|h-10|cn\(pill|cn\(opt|cn\(ringBtn/);
       expect(f).toContain("focus-visible:outline");
       expect(f).not.toContain("outline:none");
     }

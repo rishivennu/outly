@@ -1,14 +1,15 @@
 /**
- * R1553: the pure half of the Intelligence hub: the section nav, the scope picker's choices, the page URL, the three
+ * R1553: the pure half of the Intelligence hub: the section nav, the picked profiles, the page URL, the three
  * summary cards, the model learning rows, the pattern bars, the baseline cards and the weekly editorial. Every line
  * comes from a read already on screen; a missing number says why, never 0, and nothing is added across platforms.
  */
 import { MIN_SAMPLE } from "@/lib/intelligence/core";
 import { METRIC_LABEL, formatMetric, type MetricKey } from "@/lib/insights/post-core";
 import { LEVEL_LABEL, type Level, type Lift } from "@/lib/intelligence/profile-core";
-import { accountParam, parseScope, sameScope, type IntelScope } from "@/lib/intelligence/scope-core";
+import { platformAccountIds, sameScope, scopeParams, type IntelScope } from "@/lib/intelligence/scope-core";
 import { directionAgrees, divergingSize, isNum, isThin, rangeBar } from "@/lib/intelligence/evidence-core";
-import type { ScopeGroup as PickerGroup, ScopeOption as PickerOption } from "@/lib/scope-core";
+import { cleanPick, wholePlatform, type ProfileRow } from "@/lib/accounts-bar-core";
+import { isPlatform } from "@/lib/domain";
 import type { WeeklyIntelligence } from "@/lib/intelligence/report-core";
 import { attentionLine, bestLine, foldFromHash, isActionable, workingLine, type FoldId } from "./fold-core";
 import { byPlatform, confidenceNote, engagementCell, formatLabel, hasEnoughPosts, liftWord, platformLabel } from "./view-core";
@@ -70,100 +71,45 @@ export const sectionHref = (search: string, id: string) => `${search}#${id}`;
 
 /* ------------------------------------------------------------------ scope */
 
-export interface ScopeProfile {
-  id: string;
-  platform: string;
-  name: string;
-  /** R1618: the profile photo the picker shows, when the platform gave one. */
-  avatar?: string | null;
-}
-export interface ScopeOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-}
-export interface ScopeGroup {
-  label: string;
-  options: ScopeOption[];
-}
-
-export const ALL_VALUE = "all";
-export const scopeValue = (s: IntelScope) => (s.kind === "all" ? ALL_VALUE : s.kind === "platform" ? `platform:${s.platform}` : `account:${s.id}`);
-
-/** A picker value back to a scope; only a platform or account this person has reads as one, anything else is all. */
-export function scopeFromValue(v: string, profiles: readonly ScopeProfile[]): IntelScope {
-  const [kind, rest] = [v.slice(0, v.indexOf(":")), v.slice(v.indexOf(":") + 1)];
-  if (kind === "platform" && profiles.some((p) => p.platform === rest)) return parseScope({ platform: rest });
-  if (kind === "account" && profiles.some((p) => p.id === rest)) return parseScope({ account: rest });
-  return { kind: "all" };
-}
-
-/** The picker's groups: every account, then each platform with an account, then each account. Null when there is nothing to choose. */
-export function scopeGroups(profiles: readonly ScopeProfile[]): ScopeGroup[] | null {
-  if (profiles.length < 2) return null;
-  const platforms = [...new Set(profiles.map((p) => p.platform))];
-  const groups: ScopeGroup[] = [{ label: "Everything", options: [{ value: ALL_VALUE, label: "All accounts" }] }];
-  if (platforms.length > 1) groups.push({ label: "One platform", options: platforms.map((p) => ({ value: `platform:${p}`, label: `All ${platformLabel(p)}` })) });
-  groups.push({ label: "One account", options: profiles.map((p) => ({ value: `account:${p.id}`, label: `${p.name} (${platformLabel(p.platform)})` })) });
-  return groups;
-}
+/** R1624: the accounts the profiles bar lists, as the server sends them. */
+export type ScopeProfile = ProfileRow;
 
 /** Whether this person can see what a scope names: a typed or stale link can name an account or platform they cannot. */
 export function scopeAvailable(s: IntelScope, profiles: readonly ScopeProfile[]): boolean {
   if (s.kind === "platform") return profiles.some((p) => p.platform === s.platform);
   if (s.kind === "account") return profiles.some((p) => p.id === s.id);
+  if (s.kind === "accounts") return profiles.some((p) => s.ids.includes(p.id));
   return true;
 }
 
-export function scopeLabel(s: IntelScope, profiles: readonly ScopeProfile[]): string {
-  if (!scopeAvailable(s, profiles)) return s.kind === "platform" ? `No ${platformLabel(s.platform)} account available` : "Account not available";
-  if (s.kind === "platform") return `All ${platformLabel(s.platform)} accounts`;
-  if (s.kind === "account") {
-    const p = profiles.find((x) => x.id === s.id);
-    return p ? `${p.name} (${platformLabel(p.platform)})` : "Account not available";
-  }
-  return "All accounts";
-}
-
-/** Said under the picker when the scope names nothing this person can see, so the empty read below is explained. */
+/** Said under the bar when the scope names nothing this person can see, so the empty read below is explained. */
 export const unavailableText = (s: IntelScope) =>
-  s.kind === "platform" ? `You have no ${platformLabel(s.platform)} account here, so there is nothing to read.` : "That account is not one you can see, so there is nothing to read.";
+  s.kind === "platform" ? `You have no ${platformLabel(s.platform)} profile here, so there is nothing to read.` : s.kind === "accounts" ? "Those profiles are not ones you can see, so there is nothing to read." : "That profile is not one you can see, so there is nothing to read.";
 
-/** The picker's groups for the scope on screen: a scope this person cannot see stays selected as a disabled choice, so the label matches the empty read. */
-export function pickerGroups(value: IntelScope, profiles: readonly ScopeProfile[]): ScopeGroup[] | null {
-  const groups = scopeGroups(profiles);
-  if (!groups || scopeAvailable(value, profiles)) return groups;
-  const [first, ...rest] = groups;
-  return [{ ...first, options: [...first.options, { value: scopeValue(value), label: scopeLabel(value, profiles), disabled: true }] }, ...rest];
+/** R1624: the scope as the bar's pick (account ids, empty = every profile). */
+export function scopePick(s: IntelScope, profiles: readonly ScopeProfile[]): string[] {
+  if (s.kind === "all") return [];
+  const ids = s.kind === "platform" ? platformAccountIds(profiles, s.platform) : s.kind === "accounts" ? s.ids : [s.id];
+  return cleanPick(ids, profiles);
 }
 
 /**
- * R1618: the same choices in the shape of the studio's one account picker (components/shared/ScopePicker.tsx), so
- * this page opens the same popover as Analytics: photos, platform marks, search once the list is long. A scope this
- * person cannot see stays the current choice, named as not available, and picking it again changes nothing.
+ * R1624: the bar's pick as a scope. A platform picked whole stays that platform, so its address keeps covering a
+ * profile connected later. None is All said out loud, or a profile picked on Home would narrow it again.
  */
-export function scopePickerGroups(value: IntelScope, profiles: readonly ScopeProfile[]): PickerGroup[] | null {
-  const groups = pickerGroups(value, profiles);
-  if (!groups) return null;
-  const byId = new Map(profiles.map((p) => [p.id, p]));
-  const option = (o: ScopeOption): PickerOption => {
-    if (o.value === ALL_VALUE) return { id: o.value, kind: "all", label: o.label, sub: plural(profiles.length, "account") };
-    const at = o.value.indexOf(":");
-    const kind = o.value.slice(0, at);
-    const rest = o.value.slice(at + 1);
-    if (kind === "platform") {
-      const n = profiles.filter((p) => p.platform === rest).length;
-      return { id: o.value, kind: "platform", label: o.label, sub: n ? plural(n, "account") : "Not available", platform: rest };
-    }
-    const p = byId.get(rest);
-    return { id: o.value, kind: "profile", label: p ? p.name : o.label, sub: p ? platformLabel(p.platform) : "Not available", platform: p?.platform ?? null, avatar: p?.avatar ?? null };
-  };
-  return groups.map((g, i) => ({ id: `scope-${i}`, label: i === 0 ? "" : g.label, options: g.options.map(option) }));
+export function scopeOfPick(pick: readonly string[], profiles: readonly ScopeProfile[]): IntelScope {
+  const ids = cleanPick(pick, profiles);
+  if (!ids.length) return { kind: "all", every: true };
+  if (ids.length === 1) return { kind: "account", id: ids[0] };
+  const whole = wholePlatform(ids, profiles);
+  return whole && isPlatform(whole) ? { kind: "platform", platform: whole } : { kind: "accounts", ids };
 }
 
 /** Baselines and trait lifts come from the predictions read, which covers every account, so a narrower pick says so. */
-export const ALL_ACCOUNTS_NOTE = "Baselines use all your accounts. The picker above narrows engagement and trend only.";
-export const TRAITS_ALL_ACCOUNTS_NOTE = "Baselines use all your accounts, not only the one picked above.";
+export const ALL_ACCOUNTS_NOTE = "Baselines use all your accounts. The profiles picked above narrow engagement and trend only.";
+export const TRAITS_ALL_ACCOUNTS_NOTE = "Baselines use all your accounts, not only the profiles picked above.";
+/** R1624: said over "Made for you" while the bar narrows the rest of the page. */
+export const PERSONAL_ALL_ACCOUNTS_NOTE = "Made for you uses all your accounts, not only the profiles picked above.";
 
 /** Only the newest request may land: a slow older read never sits under a newer choice. */
 export function requestGate() {
@@ -194,8 +140,7 @@ export function rovingIndex(key: string, at: number, n: number): number | null {
 export function pageQuery(days: number, scope: IntelScope, tab: TabKey = DEFAULT_TAB): string {
   const q = new URLSearchParams();
   if (days !== 28) q.set("days", String(days));
-  if (scope.kind === "account") q.set("account", accountParam(scope.id));
-  if (scope.kind === "platform") q.set("platform", scope.platform);
+  for (const [k, v] of Object.entries(scopeParams(scope))) q.set(k, v);
   if (tab !== DEFAULT_TAB) q.set("tab", tab);
   const s = q.toString();
   return s ? `?${s}` : "";

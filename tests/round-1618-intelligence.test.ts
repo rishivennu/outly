@@ -15,7 +15,7 @@ import {
 } from "../lib/intelligence/evidence-core";
 import { confidenceOf } from "../lib/intelligence/core";
 import { pillarMethod, type PillarKey } from "../lib/live/review-core";
-import { DEFAULT_TAB, FOLD_TAB, SECTIONS, baselineCards, pageQuery, postsPair, scopePickerGroups, sectionOfTab, tabForHash, tabFromParam, traitBars, type PlatformPredictions, type ScopeProfile } from "../components/intelligence/hub-core";
+import { DEFAULT_TAB, FOLD_TAB, SECTIONS, baselineCards, pageQuery, postsPair, sectionOfTab, tabForHash, tabFromParam, traitBars, type PlatformPredictions } from "../components/intelligence/hub-core";
 import { FOLD_IDS } from "../components/intelligence/fold-core";
 import { CREATE_LABEL, primaryLabel } from "../components/intelligence/view-core";
 import { CompareBars } from "../components/intelligence/bits";
@@ -194,22 +194,12 @@ describe("R1618 tabs", () => {
     expect(r).toContain('className="basis-full text-[13px] text-destructive sm:max-w-sm" role="alert"');
     expect(r).not.toContain("inline-flex flex-wrap items-center gap-2");
   });
-  test("the scope picker is the studio's one account picker, with photos and a disabled-looking unknown scope", () => {
-    const profiles: ScopeProfile[] = [
-      { id: "ig1", platform: "instagram", name: "Cafe", avatar: "/a.jpg" },
-      { id: "ig2", platform: "instagram", name: "Cafe two" },
-      { id: "yt1", platform: "youtube", name: "Cafe TV" },
-    ];
-    const g = scopePickerGroups({ kind: "all" }, profiles)!;
-    const opts = g.flatMap((x) => x.options);
-    expect(opts[0]).toMatchObject({ id: "all", kind: "all", sub: "3 accounts" });
-    expect(opts.find((o) => o.id === "account:ig1")).toMatchObject({ kind: "profile", label: "Cafe", avatar: "/a.jpg", platform: "instagram", sub: "Instagram" });
-    expect(opts.find((o) => o.id === "platform:instagram")).toMatchObject({ kind: "platform", sub: "2 accounts" });
-    const stranger = scopePickerGroups({ kind: "account", id: "zz" }, profiles)!.flatMap((x) => x.options);
-    expect(stranger.find((o) => o.id === "account:zz")).toMatchObject({ sub: "Not available" });
+  test("R1624: the scope picker is the studio's one profiles bar, on a line of its own", () => {
     const picker = read("components/intelligence/ScopePicker.tsx");
-    expect(picker).toContain('from "@/components/shared/ScopePicker"');
-    expect(picker).toContain("id !== current && onChange(scopeFromValue(id, profiles))");
+    expect(picker).toContain('from "@/components/accounts/ProfilesBar"');
+    expect(picker).toContain("onPick={(ids) => onChange(scopeOfPick(ids, profiles))}");
+    expect(picker).toContain('className="basis-full"');
+    expect(picker).not.toContain("components/shared/ScopePicker");
   });
 });
 

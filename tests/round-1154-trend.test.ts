@@ -125,7 +125,7 @@ describe("phone screens (source)", () => {
   const view = src("components/analytics/AnalyticsView.tsx");
   const pulse = src("components/dashboard/PulseHome.tsx");
   const drawer = src("components/shell/MobileDrawer.tsx");
-  const drill = src("components/analytics/AccountDrill.tsx");
+  const drill = src("components/analytics/ReportButtons.tsx");
   const css = src("app/globals.css");
   test("Analytics: no calendar words, range from the window, fair comparison", () => {
     expect(view).not.toContain("this month");
@@ -133,8 +133,8 @@ describe("phone screens (source)", () => {
     expect(view).toContain("rangePhrase(data.window)");
     expect(view).toContain("trend(data.totals.views, data.previous.views, data.periods, data.coverage)");
     expect(view).toContain("leadPlatform(data.byPlatform)");
-    expect(view).toContain('aria-label="Time range"');
-    expect(view).toMatch(/edge-fade scrollbar-none[^"]*overflow-x-auto/);
+    // R1624: one pill that says the range and opens the list.
+    expect(view).toContain("label={`Time range, ${now}`}");
   });
   test("Download: fetched with progress and a shown error, CSV and PDF only", () => {
     expect(drill).toContain("res.body.getReader()");

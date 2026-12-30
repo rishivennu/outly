@@ -239,14 +239,14 @@ describe("1114 review fixes", () => {
     expect(src("components/shell/UserContext.tsx")).toMatch(/forgetVisits\(\);\s*forgetRefreshes\(\);/);
   });
   test("Analytics warms its other ranges only with something connected", () => {
-    expect(src("components/analytics/AnalyticsView.tsx")).toMatch(/if \(!Object\.values\(connected\)\.some\(Boolean\)\) return;\s*return whenIdle\(/);
+    expect(src("components/analytics/AnalyticsView.tsx")).toContain("const idle = Object.values(connected).some(Boolean) ? whenIdle(() => RANGES.forEach(");
   });
   test("Messages: a quiet pass reads our copy, never a Meta sync, never right after a load", () => {
     const m = src("components/inbox/MessagesView.tsx");
     expect(m).toContain("refreshTick, refreshQuiet, onBusy");
     expect(m).toContain("if (!l.out && Date.now() - l.at >= 5_000) void load(filterRef.current, false);");
     const i = src("components/inbox/InboxView.tsx");
-    expect(i).toMatch(/if \(initial !== given\) \{\s*setGiven\(initial\);\s*if \(platform === "all"\) setData\(initial\);/);
+    expect(i).toMatch(/if \(initial !== given\) \{\s*setGiven\(initial\);\s*setData\(initial\);/);
   });
   test("a refresh never reopens the post sheet; the quiet inbox pass never repeats a load", () => {
     const c = src("components/content/ContentLibrary.tsx");

@@ -41,6 +41,16 @@ export function dedupeKeyOf(draft: Pick<Recommendation, "id" | "platform" | "for
   return hash(`${ruleKeyOf(draft)}|${period.from}|${period.to}`);
 }
 
+/**
+ * R1624: one live row per rule is shared by every pick of profiles, so its stored text can be about other accounts
+ * than the ones on screen. This keeps the row (its id, status and notes) and says this read's own numbers.
+ */
+export function withOwnNumbers<R extends { id: string }>(row: R, draft: Recommendation, period: { from: string; to: string }) {
+  const { id: _rule, ...own } = draft;
+  void _rule;
+  return { ...row, ...own, wordedBy: "rules" as const, periodFrom: period.from, periodTo: period.to };
+}
+
 /** Open recommendations older than twice their period's length are stale: the numbers behind them have moved on. */
 export function isExpired(r: { status: string; createdAt: Date | string; periodFrom: string; periodTo: string }, now: number = Date.now()): boolean {
   if (r.status !== "open") return false;

@@ -5,7 +5,7 @@ import { pollable } from "@/lib/client/idle";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, ExternalLink, Info, KeyRound, Lightbulb, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarRange, ChevronDown, CircleAlert, ExternalLink, Info, KeyRound, Lightbulb, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
@@ -18,7 +18,11 @@ import { DEFAULT_RANGE_DAYS, rangeNote, rangeOptions } from "@/lib/live/ranges";
 import type { Headline, LivePost, PlatformDashboard, Suggestion } from "@/lib/live/types";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { chartMotion, riseIndex, type NumberFormat } from "@/lib/motion/numbers";
-import { ProfileAccounts, ProfileBreakdowns, type ProfileExtras } from "./ProfileExtras";
+import { ProfileBreakdowns, type ProfileExtras } from "./ProfileExtras";
+import { ProfilesBar } from "@/components/accounts/ProfilesBar";
+import { PopMenu } from "@/components/shared/PopMenu";
+import { latest } from "@/lib/client/latest";
+import { reconnectItems, toBarProfile, type ProfileRow } from "@/lib/accounts-bar-core";
 import { FoldCard } from "./Fold";
 import { DotGlobeLazy } from "@/components/ui/stacks/DotGlobeLazy";
 import { followerMarkers } from "@/lib/live/follower-globe";
@@ -87,7 +91,7 @@ function engagement(p: LivePost) {
  *
  * renderedAt: when the server built this page; a copy prefetched on hover (1039) can be a while old.
  */
-export function PlatformDashboardView({ platform, initial, connected, renderedAt, focusAccount = null, maxDays = Infinity }: { platform: Platform; initial: PlatformDashboard; connected: Partial<Record<Platform, boolean>>; renderedAt?: number; focusAccount?: string | null; maxDays?: number }) {
+export function PlatformDashboardView({ platform, initial, connected, profiles = [], renderedAt, focusAccount = null, maxDays = Infinity }: { platform: Platform; initial: PlatformDashboard; connected: Partial<Record<Platform, boolean>>; profiles?: ProfileRow[]; renderedAt?: number; focusAccount?: string | null; maxDays?: number }) {
   void connected; // the tab bar above (analytics/layout.tsx) shows what is connected
   const [data, setData] = useState(initial);
   // 1140: the accounts you manage on this platform, plus the format and timing breakdowns for the one shown.
@@ -104,9 +108,14 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   // The latest picks, readable from the poll timer without restarting it.
   const current = useRef({ acct, days });
   current.current = { acct, days };
-  // Review 1172: a reply that arrives after a newer request was sent is dropped, so a slow poll for account A
-  // can never overwrite the screen once the creator has switched to B (or to another window).
-  const seq = useRef(0);
+  // Review 1172: a reply that arrives after a newer request was sent is dropped (and since R1624 that request is
+  // cancelled), so a slow poll for account A can never overwrite the screen once the creator has switched to B (or to
+  // another window).
+  const [turns] = useState(latest);
+  // R1624: what was just picked, until its numbers arrive. The bar and the range show it at once, the numbers of the
+  // last profile are dimmed, and a poll never gets in its way.
+  const [ask, setAsk] = useState<{ acct: string | null; days: number } | null>(null);
+  const asking = useRef(false);
 
   /**
    * The one loader. Every refresh (manual, poll, account switch, range switch) asks for the picked account's
@@ -114,29 +123,38 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
    * /api/platforms/{p} refresh did exactly that for a manager on their second account).
    */
   const loadProfile = useCallback(
-    async (accountId: string | null, opts: { fresh?: boolean; days?: number } = {}) => {
-      const mine = ++seq.current;
+    async (accountId: string | null, opts: { fresh?: boolean; days?: number; picked?: boolean } = {}) => {
+      if (asking.current && !opts.picked) return;
+      const turn = turns.next();
+      if (opts.picked) {
+        asking.current = true;
+        setAsk({ acct: accountId, days: opts.days ?? current.current.days });
+      }
       setBusy(true);
       try {
         const q = new URLSearchParams({ platform });
         if (accountId) q.set("account", accountId);
         q.set("days", String(opts.days ?? current.current.days));
         if (opts.fresh) q.set("fresh", "1");
-        const r = await api<ProfileExtras>(`/api/analytics/profile?${q.toString()}`);
-        if (mine !== seq.current) return;
+        const r = await api<ProfileExtras>(`/api/analytics/profile?${q.toString()}`, { signal: turn.signal });
+        if (!turn.live()) return;
         setX(r);
         setAcct(r.accountId);
         setData(r);
         setDays(r.rangeDays);
         setErr(null);
       } catch (e) {
-        if (mine !== seq.current) return;
+        if (!turn.live()) return;
         setErr(e instanceof ApiError ? e.message : "Couldn't load this profile just now.");
       } finally {
-        if (mine === seq.current) setBusy(false);
+        if (turn.live()) {
+          asking.current = false;
+          setAsk(null);
+          setBusy(false);
+        }
       }
     },
-    [platform],
+    [platform, turns],
   );
   const load = useCallback((fresh: boolean) => loadProfile(current.current.acct, { fresh }), [loadProfile]);
 
@@ -144,6 +162,10 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   // warmed earlier is shown at once; this same request also brings its numbers up to date.
   useEffect(() => {
     void loadProfile(focusAccount, { fresh: false, days: initial.rangeDays });
+    return () => {
+      asking.current = false;
+      turns.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -184,69 +206,109 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
   const fetchedAge = now - new Date(data.fetchedAt).getTime();
   const stale = live && fetchedAge > STALE_MS;
 
+  // The profiles on this platform: the server's list first, then the ones the numbers came with.
+  const rows = useMemo<ProfileRow[]>(() => (x ? x.accounts.map((a) => ({ id: a.accountId, platform, username: a.username, displayName: a.displayName, avatar: a.avatar, status: a.status })) : profiles), [x, profiles, platform]);
+  const bar = useMemo(() => rows.map(toBarProfile), [rows]);
+  const barShown = bar.length > 1 || bar.some((a) => a.issue);
+  const shownId = ask ? ask.acct : acct;
+  const shownDays = ask ? ask.days : days;
+  const dim = cn("transition-opacity duration-200 motion-reduce:transition-none", ask && "opacity-50");
+
   return (
     // The tab bar (and the top padding) live in analytics/layout.tsx since 1065, so a tab switch only moves this.
     <div className="page-frame pb-16" aria-busy={busy}>
-      <header className="mt-8 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
-        <div className="flex min-w-0 items-center gap-4">
+      {/* R1624: the same header as the Overview: who this is with the range beside it, then the platform's profiles with
+          how fresh the numbers are at the end of their row. On a phone the profiles take the full width of the last row. */}
+      <header className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2">
+        <div className={cn("col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1", dim)}>
           <div className="relative shrink-0">
             {data.profile?.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={data.profile.avatar} alt="" width={80} height={80} decoding="async" referrerPolicy="no-referrer" className="h-16 w-16 rounded-full object-cover hairline sm:h-20 sm:w-20" />
+              <img src={data.profile.avatar} alt="" width={56} height={56} decoding="async" referrerPolicy="no-referrer" className="h-12 w-12 rounded-full object-cover hairline sm:h-14 sm:w-14" />
             ) : (
-              <PlatformOrb platform={platform} size={64} />
+              <PlatformOrb platform={platform} size={48} />
             )}
-            {data.profile?.avatar && <PlatformOrb platform={platform} size={26} ring className="absolute -bottom-1 -right-1" />}
+            {data.profile?.avatar && <PlatformOrb platform={platform} size={20} ring className="absolute -bottom-0.5 -right-0.5" />}
           </div>
           <div className="min-w-0">
-            <p className="eyebrow mb-1 pwa:hidden">{name} dashboard</p>
-            <h1 className="display truncate pb-[0.08em] text-[clamp(1.9rem,4vw,3rem)] leading-[1.05]">{data.profile?.name ?? name}</h1>
+            <h1 className="display truncate pb-[0.08em] text-[clamp(1.3rem,2.4vw,1.9rem)] leading-[1.1]">
+              {data.profile?.name ?? name}
+              <span className="sr-only">, {name} dashboard</span>
+            </h1>
             {data.profile && (
-              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+              <p className="flex items-center gap-x-3 text-[13.5px] text-muted-foreground">
                 <span className="truncate">{data.profile.handle}</span>
                 {data.profile.url && (
-                  <a href={data.profile.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1 underline-offset-4 hover:text-foreground hover:underline">
-                    Open on {name} <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <a href={data.profile.url} target="_blank" rel="noopener noreferrer" className="-my-3 inline-flex min-h-[44px] shrink-0 items-center gap-1 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+                    Open<span className="max-sm:sr-only"> on {name}</span> <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 )}
               </p>
             )}
           </div>
         </div>
-        {live && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" aria-live="polite">
-              <div className="flex items-center gap-2">
-                <dt className="sr-only">Connection</dt>
-                <dd className="flex items-center gap-2">
-                  {picked && picked.status !== "connected" ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning-ink">
-                      <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" /> Needs reconnect
-                    </span>
-                  ) : stale ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning-ink">Stale</span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-xs font-semibold text-success-ink">
-                      <span className="live-dot" aria-hidden="true" /> Live
-                    </span>
-                  )}
-                </dd>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <dt>Updated</dt>
-                <dd className="text-foreground">{ago(data.fetchedAt, now)}</dd>
-              </div>
-              {x && (
-                <div className="flex items-center gap-1.5">
-                  <dt className="sr-only">Outlly sync</dt>
-                  <dd>{freshness(x.lastSyncAt, now).label}</dd>
+        <div className={barShown ? "contents" : "col-span-2 flex items-center justify-between gap-3 sm:col-span-1 sm:justify-end"}>
+          {live && (
+            <PopMenu
+              label={`Reporting period, ${shownDays} days`}
+              testId="range-picker"
+              className={cn("bg-secondary/60 hairline", barShown && "col-start-1 row-start-2 justify-self-start sm:col-start-2 sm:row-start-1 sm:justify-self-end")}
+              items={options.map((d) => ({ id: String(d), label: `${d} days`, checked: d === shownDays, onSelect: () => d !== shownDays && void loadProfile(shownId, { days: d, picked: true }) }))}
+            >
+              <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="tabular-nums">{shownDays} days</span>
+            </PopMenu>
+          )}
+          <ProfilesBar
+            single
+            accounts={bar}
+            pick={shownId ? [shownId] : []}
+            onPick={([id]) => id && id !== shownId && void loadProfile(id, { days: shownDays, picked: true })}
+            label={`${name} profiles`}
+            problems={reconnectItems(rows, `/analytics/${platform}`, "Sign in again so its numbers keep updating.")}
+            className={cn("col-span-2 sm:col-span-1 sm:col-start-1 sm:row-start-2", live ? "row-start-3" : "row-start-2")}
+          />
+          {live && (
+            <div className={cn("flex items-center gap-x-3", barShown && "col-start-2 row-start-2 justify-self-end")}>
+              <dl className="flex items-center gap-x-3 text-[13px] text-muted-foreground" aria-live="polite">
+                <div className="flex items-center gap-2">
+                  <dt className="sr-only">Connection</dt>
+                  <dd className="flex items-center gap-2">
+                    {picked && picked.status !== "connected" ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning-ink">
+                        <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" /> Needs reconnect
+                      </span>
+                    ) : stale ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning-ink">Stale</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-xs font-semibold text-success-ink">
+                        <span className="live-dot" aria-hidden="true" /> Live
+                      </span>
+                    )}
+                  </dd>
                 </div>
-              )}
-            </dl>
-            <Button variant="outline" onClick={() => load(true)} disabled={busy} aria-label="Refresh now">
-              <RefreshCw className={cn("h-4 w-4", busy && "animate-spin")} aria-hidden="true" /> Refresh
-            </Button>
-          </div>
+                <div className="flex items-center gap-1.5 max-sm:sr-only">
+                  <dt>Updated</dt>
+                  <dd className="text-foreground">{ago(data.fetchedAt, now)}</dd>
+                </div>
+                {x && (
+                  <div className="flex items-center gap-1.5 max-lg:sr-only">
+                    <dt className="sr-only">Outlly sync</dt>
+                    <dd>{freshness(x.lastSyncAt, now).label}</dd>
+                  </div>
+                )}
+              </dl>
+              <button type="button" onClick={() => load(true)} disabled={busy} aria-label="Refresh now" title="Refresh now" className="inline-grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-150 disabled:opacity-60 [@media(hover:hover)]:hover:bg-secondary/70 [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                <RefreshCw className={cn("h-4 w-4", busy && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+        {live && (
+          <p className={cn("col-span-2 text-[13px] text-muted-foreground pwa:sr-only", dim)}>
+            Last {data.rangeDays} days, straight from {name}. Changes compare with the {data.rangeDays} days before.
+            {rangeNote(platform) && <span className="sr-only"> {rangeNote(platform)}</span>}
+          </p>
         )}
       </header>
 
@@ -256,26 +318,7 @@ export function PlatformDashboardView({ platform, initial, connected, renderedAt
         </p>
       )}
 
-      {x && x.accounts.length > 1 && <ProfileAccounts platform={platform} accounts={x.accounts} active={acct} onPick={(id) => void loadProfile(id)} busy={busy} />}
-
-      {live && (
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <div role="radiogroup" aria-label="Reporting period" className="gseg flex gap-1 rounded-full bg-secondary/60 p-1 hairline">
-            {options.map((d) => (
-              <button key={d} type="button" role="radio" aria-checked={d === days} disabled={busy} onClick={() => d !== days && void loadProfile(acct, { days: d })} className={cn("relative h-11 rounded-full px-4 text-sm font-medium tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", d === days ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
-                {d === days && <motion.span layoutId="live-range" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-                <span className="relative">{d} days</span>
-              </button>
-            ))}
-          </div>
-          <p className="text-sm text-muted-foreground pwa:sr-only">
-            Last {data.rangeDays} days, straight from {name}. Changes compare with the {data.rangeDays} days before.
-            {rangeNote(platform) && <span className="sr-only"> {rangeNote(platform)}</span>}
-          </p>
-        </div>
-      )}
-
-      {!live ? <NotLive platform={platform} data={data} /> : <Live platform={platform} data={data} x={x} acct={acct} />}
+      <div className={dim}>{!live ? <NotLive platform={platform} data={data} /> : <Live platform={platform} data={data} x={x} acct={acct} />}</div>
     </div>
   );
 }

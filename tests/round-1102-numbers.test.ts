@@ -120,7 +120,7 @@ describe("1102 wiring", () => {
   test("analytics pages use it, charts animate", () => {
     const av = src("components/analytics/AnalyticsView.tsx");
     expect(av).not.toContain("function CountUp");
-    expect(av).toContain('<AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" />');
+    expect(av).toContain('<AnimatedNumber value={head.value} tier="main" id={head.variant === "views" ? "analytics:reach" : "analytics:headline"} />');
     expect(av).toContain("{...chartMotion(reduce, i)}");
     expect(av).toContain('cn("kpi-in glass');
     const pd = src("components/analytics/PlatformDashboardView.tsx");
@@ -131,9 +131,8 @@ describe("1102 wiring", () => {
     // R1383: the follower count is the card's main number, remembered per account rather than per platform (R1403: LiveCard).
     expect(ls).toContain('<Num at={t.key} h={shown.lead} tier="main" />');
     expect(ls).not.toContain("{fmt(");
-    const ad = src("components/analytics/AccountDrill.tsx");
-    // R1618: By account is a line of photos; each one names its views and engagement (title, screen readers).
-    expect(ad).toContain('const nums = `${compact(a.views)} views, ${a.engagement.toFixed(1)}% engaged`;');
+    // R1624: the profiles above the numbers are faces only; views by account keep their own card (StacksPanels).
+    expect(av).toContain("<ViewsByAccount stacks={stacks}");
   });
   test("Pulse keeps its rolling digits on the brief's timings", () => {
     const r = src("components/dashboard/RollingNumber.tsx");

@@ -1,7 +1,7 @@
 /**
  * R1551: one account context for Analytics and Auto-replies (all accounts, one platform, one profile), as pure data in
- * lib/scope-core.ts and one picker (components/shared/ScopePicker.tsx). Analytics gets it in its header next to the
- * range, with a refresh, and its headline no longer stops at a fixed width.
+ * lib/scope-core.ts and one picker (components/shared/ScopePicker.tsx). R1624: Analytics picks its profiles in the
+ * Connected Profiles Bar instead, so its header has one picker, the range beside the headline and a refresh.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -70,13 +70,15 @@ describe("R1551 picker and Analytics wiring", () => {
     expect(p).not.toMatch(/[\u2013\u2014]/);
   });
 
-  test("Analytics: picker, range and refresh in one row; a platform opens its own dashboard", () => {
+  test("Analytics: one profile picker, the range beside the headline, and a refresh; a platform opens its dashboard from its tab", () => {
     const v = src("components/analytics/AnalyticsView.tsx");
-    expect(v).toContain("<ScopePicker groups={scopes} value={drill ?? ALL_SCOPE} onChange={pickScope}");
-    expect(v).toContain("router.push(`/analytics/${scopePlatform(id)}`)");
+    expect(v).toContain('<ProfilesBar accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics"');
+    expect(v).not.toContain("ScopePicker");
+    expect(src("components/analytics/PlatformTabs.tsx")).toContain("platformTabs(live, links, current)");
     expect(v).toContain('aria-label="Refresh numbers"');
     expect(v).toContain('aria-live="polite">{refreshing ? "Refreshing numbers"');
     expect(v).not.toContain('className="min-w-0 max-w-4xl"');
-    expect(v.indexOf("<ScopePicker")).toBeLessThan(v.indexOf("<RangePicker value="));
+    expect(v.indexOf('id="insight"')).toBeLessThan(v.indexOf("<RangePicker value="));
+    expect(v.indexOf("<RangePicker value=")).toBeLessThan(v.indexOf("<ProfilesBar accounts="));
   });
 });

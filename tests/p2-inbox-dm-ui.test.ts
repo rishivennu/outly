@@ -55,15 +55,16 @@ describe("row status and filters", () => {
   });
   test("needs view keeps the open one; search reads name, handle and preview", () => {
     const list = [row("asha", 3, { unread: 1 }), row("ben", 2), row("cara", 1, { snippet: "price?" })];
-    expect(visibleThreads(list, { view: "needs" }, "", null).map((t) => t.id)).toEqual(["asha", "cara"]);
-    expect(visibleThreads(list, { view: "needs" }, "", "ben").map((t) => t.id)).toEqual(["asha", "ben", "cara"]);
-    expect(visibleThreads(list, { view: "all" }, "PRICE", null).map((t) => t.id)).toEqual(["cara"]);
+    const f = (view: "needs" | "all") => ({ view, accounts: [], sort: "recent" as const });
+    expect(visibleThreads(list, f("needs"), "", null).map((t) => t.id)).toEqual(["asha", "cara"]);
+    expect(visibleThreads(list, f("needs"), "", "ben").map((t) => t.id)).toEqual(["asha", "ben", "cara"]);
+    expect(visibleThreads(list, f("all"), "PRICE", null).map((t) => t.id)).toEqual(["cara"]);
   });
   test("query strings", () => {
-    expect(listQuery({ view: "needs", platform: "all" })).toBe("");
-    expect(listQuery({ view: "all", platform: "instagram" }, { take: 60 })).toBe("?platform=instagram&take=60");
-    expect(listQuery({ view: "archived", platform: "all" }, { cursor: "1.a" })).toBe("?view=archived&cursor=1.a");
-    expect(listQuery({ view: "unread", platform: "facebook" }, { sync: true })).toBe("?platform=facebook&view=unread&sync=1");
+    expect(listQuery({ view: "needs", accounts: [] })).toBe("");
+    expect(listQuery({ view: "all", accounts: ["a1"] }, { take: 60 })).toBe("?account=a1&take=60");
+    expect(listQuery({ view: "archived", accounts: [] }, { cursor: "1.a" })).toBe("?view=archived&cursor=1.a");
+    expect(listQuery({ view: "unread", accounts: ["a1"] }, { sync: true })).toBe("?account=a1&view=unread&sync=1");
   });
   test("retry countdown", () => {
     expect(secondsUntil(null)).toBe(0);
@@ -90,7 +91,7 @@ describe("typed Meta errors", () => {
     expect(dmFailure("facebook", { code: "MEDIA_REJECTED" })).toMatchObject({ status: 422, code: "REJECTED" });
   });
   test("no dashes in user copy", () => {
-    for (const f of ["lib/messages/errors.ts", "components/inbox/messages/ThreadActions.tsx", "components/inbox/messages/ThreadFilters.tsx", "components/inbox/MessagesView.tsx"]) expect(src(f)).not.toMatch(/[\u2013\u2014]/);
+    for (const f of ["lib/messages/errors.ts", "components/inbox/messages/ThreadActions.tsx", "components/inbox/ViewBar.tsx", "components/inbox/MessagesView.tsx"]) expect(src(f)).not.toMatch(/[\u2013\u2014]/);
   });
 });
 
@@ -109,9 +110,9 @@ describe("Messages UI stays honest", () => {
     expect(v).toContain("m.id === lastOutId && (thread.practice ?");
     expect(v).toContain('state: "failed", error: msg, code, retryAt');
   });
-  test("platform chips come from the server's connected DM platforms", () => {
-    expect(v).toContain("platforms={data.platforms ?? []}");
-    expect(src("components/inbox/messages/ThreadFilters.tsx")).toContain("platforms.length > 1");
+  test("the server still lists the connected DM platforms; the tab has no picker of its own (R1624)", () => {
+    expect(v).toContain("<ViewBar views={views} view={view}");
+    expect(v).not.toContain("<ProfilesBar");
     expect(src("lib/messages/service.ts")).toContain("DM_PLATFORMS.filter((p) => accts.some((a) => a.platform === p))");
   });
 });

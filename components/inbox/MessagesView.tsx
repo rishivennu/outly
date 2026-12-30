@@ -1,22 +1,30 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pollable } from "@/lib/client/idle";
-import { AlertCircle, Archive, ArrowLeft, Check, Clock, ExternalLink, Inbox as InboxIcon, Loader2, Mail, Paperclip, Send, Sparkles } from "lucide-react";
+import { AlertCircle, Archive, ArchiveRestore, ArrowLeft, Check, Clock, ExternalLink, Inbox as InboxIcon, Loader2, Mail, MailOpen, Paperclip, Send, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/shared/Toast";
+import { PopMenu } from "@/components/shared/PopMenu";
+import { ProfileFace } from "@/components/accounts/ProfileFace";
+import { countFor, picks, pickText, profileLabel, type BarProfile } from "@/lib/accounts-bar-core";
+import { messageScope, shiftCounts, sortLabel, type DmProblem, type Held, type InboxSort } from "@/lib/inbox-core";
 import { api, ApiError } from "@/lib/client/api";
+import { latest as lastWins } from "@/lib/client/latest";
+import { useTabMemory } from "@/lib/client/tab-state";
 import { takeDeepLink } from "@/lib/client/deep-link";
 import { PLATFORM_META } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import type { MessageView, ReplyBlock, ThreadView } from "@/lib/messages/service";
+import type { DmCounts, DmProfile, MessageView, ReplyBlock, ThreadView } from "@/lib/messages/service";
 import type { DmPlatform } from "@/lib/messages/meta";
 import { appendPage, mergeHead, mergeLatest, prependOlder, THREAD_PAGE, THREAD_PAGE_MAX } from "@/lib/messages/paging";
-import { ago, ConnectionStrip, isTyping, isWide, joinNames, Kbd, PersonAvatar, stripButton, Tag, useMobileLock, type PaneProps } from "./InboxList";
-import { listQuery, secondsUntil, serverView, threadStatus, threadsWaiting, visibleThreads, type DmFilter } from "./messages/status";
+import { messageDraftKey, readDraft, writeDraft } from "./drafts";
+import { ago, ConnectionStrip, EmptyAction, isTyping, isWide, joinNames, Kbd, ListSkeleton, PersonAvatar, popOpen, stripButton, Tag, useMobileLock, type PaneProps } from "./InboxList";
+import { ListResizer } from "./ListResizer";
+import { DM_VIEWS, inList, keptDmView, listQuery, secondsUntil, serverView, threadNeedsReply, threadStatus, visibleThreads, type DmFilter, type DmView } from "./messages/status";
 import { ThreadActions } from "./messages/ThreadActions";
-import { ThreadFilters } from "./messages/ThreadFilters";
 import { ThreadRow } from "./messages/ThreadRow";
+import { ViewBar } from "./ViewBar";
 
 export { threadNeedsReply, threadsWaiting } from "./messages/status";
 
@@ -27,15 +35,19 @@ export { threadNeedsReply, threadsWaiting } from "./messages/status";
 type Pending = { clientId: string; text: string; state: "sending" | "failed"; error?: string; code?: string; retryAt?: string | null; at: string };
 const newClientId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
 
-type Problem = { platform: "instagram" | "facebook"; code: string; message: string; detail?: string; retryAt?: string | null };
+type Problem = DmProblem & { platform: DmPlatform; detail?: string; retryAt?: string | null };
 /**
  * dmsOff (1031f): platforms where the admin switched direct messages off, e.g. while Meta reviews the permission.
- * Phase 2 (1155): platforms = connected DM-capable platforms (the filter chips), archived = how many are hidden,
- * nextCursor = the next page of older conversations.
+ * Phase 2 (1155): nextCursor = the next page of older conversations.
+ * R1624: profiles = every account of the person (the profile bar and its health list), counts = waiting, unread and
+ * archived per account id, whatever the list is narrowed to.
  */
-export type DmData = { threads: ThreadView[]; accounts: number; problems?: Problem[]; readOnly?: boolean; dmsOff?: ("instagram" | "facebook")[]; platforms?: DmPlatform[]; archived?: number; nextCursor?: string | null };
-type Filter = DmFilter;
-const filterKey = (f: Filter) => `${f.view}:${f.platform}`;
+export type DmData = { threads: ThreadView[]; accounts: number; problems?: Problem[]; readOnly?: boolean; dmsOff?: ("instagram" | "facebook")[]; platforms?: DmPlatform[]; archived?: number; nextCursor?: string | null; profiles?: DmProfile[]; counts?: DmCounts; syncSkipped?: boolean };
+/** The server list a filter reads. Needs reply and All read the same one. */
+const listKeyOf = (f: DmFilter) => `${serverView(f.view)}:${f.accounts.join()}`;
+/** Needs reply, and any order but the newest first, look at as many conversations as one answer can hold. */
+const isDeep = (f: DmFilter) => f.view === "needs" || f.sort !== "recent";
+const NO_COUNTS: DmCounts = { needs: {}, unread: {}, archived: {} };
 const fullTime = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
@@ -54,74 +66,130 @@ function ThreadAvatar({ t, size = 40, badge = true }: { t: Pick<ThreadView, "par
 }
 
 /** Instagram and Facebook direct messages (1031). The list is our stored copy, fed by Meta's webhooks. */
-export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, onBusy, onWaiting }: { initial: DmData } & PaneProps) {
+export function MessagesView({ initial, pick, onPick, onScope, query, refreshTick, refreshQuiet, onBusy }: { initial: DmData } & PaneProps) {
   const toast = useToast();
+  const kept = useTabMemory<{ view: DmView; sort: InboxSort }>("inbox:messages", keptDmView);
+  const [view, setView] = useState<DmView>(kept.saved?.view ?? "needs");
+  const [sort, setSort] = useState<InboxSort>(kept.saved?.sort ?? "recent");
+  const { save: saveFilters } = kept;
+  useEffect(() => saveFilters({ view, sort }), [view, sort, saveFilters]);
+  const pickKey = pick.join();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const filter = useMemo<DmFilter>(() => ({ view, sort, accounts: pick }), [view, sort, pickKey]);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const listKey = listKeyOf(filter);
+  const deep = isDeep(filter);
+
   const [data, setData] = useState<DmData>(initial);
-  const [filter, setFilter] = useState<Filter>({ view: "needs", platform: "all" });
+  const [found, setFound] = useState<Problem[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const synced = useRef(false);
   const rows = useRef(new Map<string, HTMLButtonElement>());
-  // Which filter the threads in `data` belong to, and how many are shown, so a reload keeps the pages already loaded.
-  const dataKey = useRef(filterKey(filter));
+  // R1624: every conversation loaded in this visit, so another profile's list shows at once and is then brought up to date.
+  const known = useRef<Map<string, ThreadView> | null>(null);
+  known.current ??= new Map(initial.threads.map((t) => [t.id, t]));
+  const store = known.current;
+  // When each conversation was last changed here: an answer already on its way does not undo it.
+  const touched = useRef(new Map<string, number>());
+  // The list the server last answered for, and how many are shown, so a reload keeps the pages already loaded.
+  const loadedKey = useRef("inbox:");
   const shown = useRef(initial.threads.length);
   shown.current = data.threads.length;
 
-  const seq = useRef(0);
+  // R1624: the last request wins: a newer pick or view cancels the one before it.
+  const [turns] = useState(() => lastWins());
+  useEffect(() => () => turns.stop(), [turns]);
   // 1114: when the last load started and whether it is still out, so the freshness pass never repeats one.
   const lastLoad = useRef({ at: 0, out: false });
-  // `background` (the poll) never cancels a load already on its way; it just steps aside for any newer one.
-  const load = useCallback(async (f: Filter, sync = false, background = false) => {
-    const mineSeq = background ? seq.current : ++seq.current;
-    const mark: { at: number; out: boolean } | null = background ? null : (lastLoad.current = { at: Date.now(), out: true });
+  // `background` (the poll) never cancels a load already on its way; any newer load cancels it.
+  const load = useCallback(async (f: DmFilter, sync = false, background = false) => {
+    if (background && lastLoad.current.out) return;
+    const turn = turns.next();
+    const at = Date.now();
+    const mark: { at: number; out: boolean } | null = background ? null : (lastLoad.current = { at, out: true });
+    if (!background) setLoading(true);
     if (sync) setSyncing(true);
     setError(null);
     try {
-      const key = filterKey(f);
-      const same = key === dataKey.current;
-      const take = same ? Math.min(THREAD_PAGE_MAX, Math.max(THREAD_PAGE, shown.current)) : undefined;
-      const next = await api<DmData>(`/api/messages${listQuery(f, { sync, take })}`);
-      if (mineSeq !== seq.current) return; // a slower, older answer never overwrites a newer one
+      const key = listKeyOf(f);
+      const same = key === loadedKey.current;
+      const take = isDeep(f) ? THREAD_PAGE_MAX : same ? Math.min(THREAD_PAGE_MAX, Math.max(THREAD_PAGE, shown.current)) : undefined;
+      const next = await api<DmData>(`/api/messages${listQuery(f, { sync, take })}`, { signal: turn.signal });
+      if (!turn.live()) return; // a slower, older answer never overwrites a newer one
+      const threads = next.threads.map((t) => ((touched.current.get(t.id) ?? 0) >= at ? (store.get(t.id) ?? t) : t));
+      if (!next.nextCursor) for (const [id, t] of store) if (inList(t, f) && (touched.current.get(id) ?? 0) < at) store.delete(id);
+      for (const t of threads) store.set(t.id, t);
       setData((d) => {
-        if (!same || dataKey.current !== key) return next;
-        const merged = mergeHead(d.threads, d.nextCursor ?? null, next.threads, next.nextCursor ?? null);
-        return { ...next, threads: merged.threads, nextCursor: merged.nextCursor };
+        const rest = { ...next, profiles: next.profiles ?? d.profiles, counts: next.counts ?? d.counts };
+        if (!same) return { ...rest, threads };
+        const merged = mergeHead(d.threads, d.nextCursor ?? null, threads, next.nextCursor ?? null);
+        return { ...rest, threads: merged.threads, nextCursor: merged.nextCursor };
       });
-      dataKey.current = key;
+      loadedKey.current = key;
+      if (sync && !next.syncSkipped) setFound((was) => [...was.filter((p) => !picks(f.accounts, p.accountId)), ...(next.problems ?? [])]);
     } catch (e) {
-      if (mineSeq === seq.current) setError(e instanceof ApiError ? e.message : "We couldn't reach your messages just now.");
+      if (turn.live()) setError(e instanceof ApiError ? e.message : "We couldn't reach your messages just now.");
     } finally {
       if (sync) setSyncing(false);
       if (mark) mark.out = false;
+      if (mark && turn.live()) setLoading(false);
     }
-  }, []);
+  }, [turns, store]);
 
   // 1136: opened from a notification about one conversation (/inbox?tab=messages&thread=<id>). Read once,
   // then taken out of the address bar. The conversation may still be on its way: openId waits for it.
   useEffect(() => {
     const link = takeDeepLink(["thread"]);
-    if (link) setOpenId(link.thread);
+    if (!link) return;
+    setOpenId(link.thread);
+    // R1624: neither a kept pick nor a kept Unread or Archived view may hide the one that was asked for.
+    const t = store.get(link.thread);
+    if (pick.length && !(t && picks(pick, t.accountId))) onPick([]);
+    if (serverView(filterRef.current.view) !== "inbox") setView("all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // First visit with nothing stored yet: pull the recent conversations once.
+  // First visit with nothing stored yet: pull the recent conversations once. Else the page's own list is enough,
+  // unless the kept view, pick or order needs another one.
+  const last = useRef({ listKey, deep });
+  const started = useRef(false);
   useEffect(() => {
-    if (synced.current || initial.threads.length || !initial.accounts) return;
-    synced.current = true;
-    void load({ view: "needs", platform: "all" }, true);
-  }, [initial, load]);
+    if (started.current) return;
+    started.current = true;
+    if (!initial.threads.length && initial.accounts) void load(filterRef.current, true);
+    else if (listKey !== "inbox:" || (deep && initial.nextCursor)) void load(filterRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // R1624: another profile or view: what is loaded for it shows at once, then the server's own list replaces it.
+  useEffect(() => {
+    const was = last.current;
+    last.current = { listKey, deep };
+    if (was.listKey !== listKey) {
+      const f = filterRef.current;
+      setData((d) => ({ ...d, threads: [...store.values()].filter((t) => inList(t, f)), nextCursor: null }));
+      loadedKey.current = ""; // what shows now is only what was loaded, so the answer replaces it
+      setOpenId((id) => {
+        const t = id ? store.get(id) : null;
+        return t && !picks(f.accounts, t.accountId) ? null : id;
+      });
+      void load(f);
+    } else if (deep && !was.deep && data.nextCursor && data.threads.length < THREAD_PAGE_MAX) void load(filterRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey, deep]);
 
   // New messages arrive by webhook; check our copy now and then while the tab is visible.
   useEffect(() => {
-    const id = setInterval(() => pollable() && void load(filter, false, true), LIST_POLL_MS);
+    const id = setInterval(() => pollable() && void load(filterRef.current, false, true), LIST_POLL_MS);
     return () => clearInterval(id);
-  }, [filter, load]);
+  }, [load]);
 
   // The header's Refresh asks Meta for anything the webhooks missed.
   const firstTick = useRef(refreshTick);
-  const filterRef = useRef(filter);
-  filterRef.current = filter;
   useEffect(() => {
     if (refreshTick === firstTick.current) return;
     // 1114: the page bringing itself up to date reads our copy (no Meta sync), and never right after a load.
@@ -135,20 +203,17 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
   }, [refreshTick, load]);
   useEffect(() => onBusy(syncing), [syncing, onBusy]);
 
-  const waiting = threadsWaiting(data.threads);
-  // Only the inbox list knows who is waiting; the unread and archived lists would undercount.
-  const counts = serverView(filter.view) === "inbox" && filter.platform === "all";
-  useEffect(() => {
-    if (counts) onWaiting(waiting);
-  }, [counts, waiting, onWaiting]);
-
-  const pickFilter = (f: Filter) => {
-    const serverSame = serverView(f.view) === serverView(filter.view) && f.platform === filter.platform;
-    setFilter(f);
+  const counts = data.counts ?? NO_COUNTS;
+  const scope = useMemo(() => messageScope(data.profiles ?? [], counts.needs, found), [data.profiles, counts.needs, found]);
+  useEffect(() => onScope(scope), [scope, onScope]);
+  const accountOf = useMemo(() => new Map(scope.accounts.map((a) => [a.id, a])), [scope.accounts]);
+  const many = scope.accounts.length > 1;
+  const whose = many ? pickText(pick, scope.accounts) : null;
+  const waiting = countFor(pick, counts.needs);
+  const views = DM_VIEWS.map((v) => ({ ...v, count: v.id === "needs" ? waiting : v.id === "unread" ? countFor(pick, counts.unread) : v.id === "archived" ? countFor(pick, counts.archived) : undefined }));
+  const pickView = (v: DmView) => {
+    setView(v);
     setOpenId(null);
-    // Needs reply and All read the same list: switching between them only filters what is loaded.
-    if (serverSame) dataKey.current = filterKey(f);
-    else void load(f);
   };
 
   /** Older conversations, from our copy. Kept only if the filter did not change meanwhile. */
@@ -156,12 +221,13 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
     const cursor = data.nextCursor;
     if (!cursor || more) return;
     const f = filterRef.current;
-    const key = filterKey(f);
+    const key = listKeyOf(f);
     setMore(true);
     setError(null);
     try {
       const next = await api<DmData>(`/api/messages${listQuery(f, { cursor })}`);
-      if (dataKey.current === key) setData((d) => ({ ...d, threads: appendPage(d.threads, next.threads), nextCursor: next.nextCursor ?? null, archived: next.archived ?? d.archived }));
+      for (const t of next.threads) if (!store.has(t.id)) store.set(t.id, t);
+      if (listKeyOf(filterRef.current) === key && loadedKey.current === key) setData((d) => ({ ...d, threads: appendPage(d.threads, next.threads), nextCursor: next.nextCursor ?? null }));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "We couldn't load older conversations just now.");
     } finally {
@@ -169,27 +235,33 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
     }
   };
 
+  /** One conversation changed here: the list, what is kept for the other profiles and the badges, all at once. */
+  const patchThread = useCallback((id: string, change: (t: ThreadView) => ThreadView) => {
+    const was = store.get(id);
+    if (!was) return;
+    const is = change(was);
+    store.set(id, is);
+    touched.current.set(id, Date.now());
+    setData((d) => ({ ...d, threads: d.threads.map((t) => (t.id === id ? is : t)), counts: d.counts && shiftCounts(d.counts, was, is) }));
+  }, [store]);
+
   /**
    * Phase 2 (1155): read, unread, archive and restore change Outlly's copy only. The list updates at once;
    * if the server refuses, a reload puts back the truth.
    */
   const changeState = async (t: ThreadView, patch: { read?: boolean; archived?: boolean }, quiet = false) => {
-    const f = filterRef.current;
-    if (patch.archived !== undefined) {
-      const leaves = f.view === "archived" ? !patch.archived : patch.archived;
-      if (leaves) {
-        setData((d) => ({ ...d, threads: d.threads.filter((x) => x.id !== t.id), archived: Math.max(0, (d.archived ?? 0) + (patch.archived ? 1 : -1)) }));
-        if (openId === t.id) setOpenId(null);
-      }
-    }
-    if (patch.read !== undefined) {
-      setData((d) => ({ ...d, threads: d.threads.map((x) => (x.id === t.id ? { ...x, unread: patch.read ? 0 : Math.max(1, x.unread) } : x)) }));
-      // An open conversation reads itself again on its next refresh: close it so "unread" sticks.
-      if (!patch.read && openId === t.id) setOpenId(null);
-    }
+    patchThread(t.id, (x) => ({
+      ...x,
+      ...(patch.archived !== undefined ? { archivedAt: patch.archived ? new Date().toISOString() : null } : {}),
+      ...(patch.read !== undefined ? { unread: patch.read ? 0 : Math.max(1, x.unread) } : {}),
+    }));
+    // Archived or moved back leaves this list. An open conversation reads itself again on its next refresh, so
+    // marking it unread closes it.
+    const leaves = patch.archived !== undefined && (filterRef.current.view === "archived" ? !patch.archived : patch.archived);
+    if (openId === t.id && (leaves || patch.read === false)) setOpenId(null);
     try {
       const r = await api<{ thread: ThreadView }>(`/api/messages/${t.id}/state`, { method: "PATCH", json: patch });
-      if (patch.read !== undefined) setData((d) => ({ ...d, threads: d.threads.map((x) => (x.id === t.id ? { ...x, unread: r.thread.unread } : x)) }));
+      patchThread(t.id, (x) => ({ ...x, unread: patch.read !== undefined ? r.thread.unread : x.unread, archivedAt: r.thread.archivedAt }));
       if (quiet) return void load(filterRef.current);
       if (patch.archived === true)
         toast(`Archived in Outlly. It stays in ${PLATFORM_META[t.platform].name}.`, "ok", { action: { label: "Undo", onClick: () => void changeState(t, { archived: false }, true) } });
@@ -197,27 +269,47 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
       else if (patch.read === false) toast(`Marked as unread. ${t.participantName} isn't told.`);
     } catch (e) {
       toast(e instanceof ApiError ? e.message : "That didn't save. Check your connection and try again.", "error");
+      touched.current.delete(t.id);
       void load(filterRef.current);
     }
   };
 
   const q = query.trim().toLowerCase();
-  const visible = visibleThreads(data.threads, filter, query, openId);
-  const open = data.threads.find((t) => t.id === openId) ?? null;
-  const onRead = useCallback((id: string) => setData((d) => ({ ...d, threads: d.threads.map((t) => (t.id === id ? { ...t, unread: 0 } : t)) })), []);
-  const onSent = (id: string, m: MessageView) =>
-    setData((d) => {
-      const t = d.threads.find((x) => x.id === id);
-      if (!t) return d;
-      const updated = { ...t, snippet: `You: ${m.text}`.slice(0, 140), lastMessageAt: m.sentAt, unread: 0 };
-      return { ...d, threads: [updated, ...d.threads.filter((x) => x.id !== id)] };
-    });
-  const onClosed = (id: string, block: ReplyBlock) => setData((d) => ({ ...d, threads: d.threads.map((t) => (t.id === id ? { ...t, canReply: false, replyBlock: block } : t)) }));
+  // R1624: its place in the order is the one it had when it was opened.
+  const held = useRef<Held>(null);
+  const hold = useCallback((id: string | null) => {
+    const t = id ? store.get(id) : null;
+    held.current = t ? { key: t.id, unread: t.unread > 0, waiting: threadNeedsReply(t) } : null;
+  }, [store]);
+  if (held.current?.key !== openId) hold(openId);
+  const openThread = (id: string) => {
+    hold(id);
+    setOpenId(id);
+  };
+  const visible = visibleThreads(data.threads.filter((t) => inList(t, filter) || t.id === openId), filter, query, openId, held.current);
+  const candidate = openId ? (data.threads.find((t) => t.id === openId) ?? store.get(openId)) : null;
+  const open = candidate && picks(pick, candidate.accountId) ? candidate : null;
+  const onRead = useCallback((id: string) => {
+    if (store.get(id)?.unread) patchThread(id, (t) => ({ ...t, unread: 0 }));
+  }, [patchThread, store]);
+  const onSent = (id: string, m: MessageView) => patchThread(id, (t) => ({ ...t, snippet: `You: ${m.text}`.slice(0, 140), lastMessageAt: m.sentAt, unread: 0 }));
+  const onClosed = (id: string, block: ReplyBlock) => patchThread(id, (t) => ({ ...t, canReply: false, replyBlock: block }));
+
+  // R1624: an open menu's Escape only closes the menu, so whether one is open is noted before it closes itself.
+  const popAtKey = useRef(false);
+  useEffect(() => {
+    const mark = (e: KeyboardEvent) => {
+      if (e.key === "Escape") popAtKey.current = popOpen();
+    };
+    window.addEventListener("keydown", mark, true);
+    return () => window.removeEventListener("keydown", mark, true);
+  }, []);
 
   // J / K walk the conversations (opening one marks it read, as a click does); Escape closes it on a phone.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape" && popAtKey.current) return;
       if (e.key === "Escape" && open && !isWide()) {
         // In the reply box, the first Escape only leaves the box; the draft stays.
         if (isTyping(e.target)) {
@@ -231,48 +323,61 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
       const i = visible.findIndex((t) => t.id === openId);
       const next = visible[e.key === "j" ? Math.min(visible.length - 1, i + 1) : Math.max(0, i - 1)];
       e.preventDefault();
-      setOpenId(next.id);
+      openThread(next.id);
       requestAnimationFrame(() => rows.current.get(next.id)?.focus());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, openId, open]);
+  });
 
   useMobileLock(!!open);
 
   const off = data.dmsOff ?? [];
-  const problems = data.problems ?? [];
+  // The page's own problem list names a platform only; the profile bar's health list has each account.
+  const problems = found.filter((p) => picks(pick, p.accountId));
+  const nothing = visible.length === 0;
+  const scoped = data.threads.filter((t) => inList(t, filter));
 
   return (
     <>
-      {error && (
+      {error && !nothing && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      {off.length > 0 && (
+      {off.length > 0 && scope.accounts.length === 0 && (
         <ConnectionStrip title={`${joinNames(off.map((p) => PLATFORM_META[p].name))} direct messages are switched off for now.`} body="Outlly will bring them in once Meta approves messaging. Comments, publishing and everything else work as usual." />
       )}
-      {problems.length > 0 && <MessageProblems problems={problems} />}
+      {problems.length > 0 && !scoped.length && <MessageProblems problems={problems} />}
 
-      <div className="-mx-[var(--frame-gutter)] min-h-0 flex-1 lg:mx-0 lg:grid lg:grid-cols-[minmax(320px,400px)_1fr] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
-        <section aria-label="Conversations" className="flex min-h-0 flex-col lg:border-r lg:border-border">
+      <div className="-mx-[var(--frame-gutter)] min-h-0 flex-1 lg:mx-0 lg:grid lg:grid-cols-[min(var(--inbox-list,440px),55%)_1px_minmax(0,1fr)] lg:overflow-hidden lg:rounded-[24px] lg:bg-card lg:hairline card-glass card-glass-desk">
+        <section aria-label="Conversations" className="flex min-h-0 min-w-0 flex-col">
           <div className="px-[var(--frame-gutter)] pb-2 lg:px-3 lg:pt-3">
-            {tabs}
-            <ThreadFilters filter={filter} onChange={pickFilter} platforms={data.platforms ?? []} archived={data.archived ?? 0} />
+            <ViewBar views={views} view={view} onView={(v) => pickView(v as DmView)} sort={sort} onSort={setSort} />
           </div>
-          <div role="tabpanel" id="inbox-panel-messages" aria-labelledby="inbox-tab-messages" aria-busy={syncing} className="min-h-0 flex-1 border-t border-border/70 lg:overflow-y-auto lg:overscroll-contain">
-            {data.threads.length === 0 && filter.view !== "archived" && filter.view !== "unread" ? (
+          <div role="tabpanel" id="inbox-panel-messages" aria-labelledby="inbox-tab-messages" aria-busy={syncing || loading} className="min-h-0 flex-1 border-t border-border/70 [scrollbar-color:hsl(var(--foreground)/0.25)_transparent] [scrollbar-width:thin] lg:overflow-y-auto lg:overscroll-contain">
+            {nothing && !q && loading ? (
+              <ListSkeleton label="Loading conversations" />
+            ) : nothing && error ? (
+              <div className="p-10 text-center">
+                <AlertCircle className="mx-auto h-7 w-7 text-muted-foreground" aria-hidden="true" />
+                <p role="alert" className="mt-3 font-medium">
+                  {error}
+                </p>
+                <EmptyAction onClick={() => void load(filterRef.current)}>Try again</EmptyAction>
+              </div>
+            ) : !scoped.length && filter.view !== "archived" && filter.view !== "unread" ? (
               <div className="p-10 text-center">
                 <InboxIcon className="mx-auto h-8 w-8 text-muted-foreground" strokeWidth={1.6} aria-hidden="true" />
-                <p className="mt-3 font-medium">{data.accounts ? "No messages yet." : "Connect Instagram or a Facebook Page to see messages."}</p>
+                <p className="mt-3 font-medium">{pick.length && whose ? `No messages for ${whose} yet.` : scope.accounts.length ? "No messages yet." : "Connect Instagram or a Facebook Page to see messages."}</p>
                 <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">
-                  {data.accounts
+                  {scope.accounts.length
                     ? "New direct messages show up here within seconds of arriving. Older ones come in when you press Refresh."
                     : "Go to Accounts and connect Instagram or Facebook. If you connected before messages were added, reconnect once so Outlly can ask for the messaging permission."}
                 </p>
+                {pick.length > 0 && <EmptyAction onClick={() => onPick([])}>Show all profiles</EmptyAction>}
               </div>
-            ) : visible.length === 0 && !data.nextCursor ? (
+            ) : nothing && !data.nextCursor ? (
               <div className="p-10 text-center">
                 {filter.view === "archived" ? (
                   <Archive className="mx-auto h-7 w-7 text-muted-foreground" aria-hidden="true" />
@@ -283,17 +388,15 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
                 )}
                 <p className="mt-3 font-medium">{q ? "Nothing matches that search." : filter.view === "archived" ? "Nothing archived." : filter.view === "unread" ? "No unread conversations." : "Nobody is waiting on you."}</p>
                 {!q && filter.view === "archived" && <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">Archiving hides a conversation in Outlly only. It stays in Instagram or Facebook, and a new message brings it back here.</p>}
-                {!q && filter.view === "needs" && (
-                  <button type="button" onClick={() => pickFilter({ ...filter, view: "all" })} className="mt-2 min-h-11 rounded-full px-4 text-sm font-medium underline [@media(hover:hover)]:hover:bg-secondary">
-                    Show all conversations
-                  </button>
-                )}
+                {whose && <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">Showing {whose}.</p>}
+                {!q && filter.view === "needs" && <EmptyAction onClick={() => pickView("all")}>Show all conversations</EmptyAction>}
+                {pick.length > 0 && <EmptyAction onClick={() => onPick([])}>Show all profiles</EmptyAction>}
               </div>
             ) : (
               <>
-                {q && data.nextCursor && (
+                {(q || sort !== "recent") && data.nextCursor && (
                   <p role="status" className="px-[var(--frame-gutter)] pt-2 text-xs text-muted-foreground lg:px-4">
-                    Searching the {data.threads.length} conversations loaded so far. Load older ones to search further back.
+                    {q ? "Searching" : `${sortLabel(sort)}, in`} the {data.threads.length} conversations loaded so far. Load older ones to {q ? "search further back" : "include them"}.
                   </p>
                 )}
                 <ul aria-label={filter.view === "needs" ? "Conversations waiting for you" : filter.view === "unread" ? "Unread conversations" : filter.view === "archived" ? "Archived conversations" : "All conversations"}>
@@ -301,6 +404,8 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
                     const status = threadStatus(t);
                     const hrs = Math.floor(hoursLeft(t.windowEndsAt));
                     const archived = !!t.archivedAt;
+                    const mine = many ? accountOf.get(t.accountId) : null;
+                    const to = mine ? profileLabel(mine) : null;
                     return (
                       <ThreadRow
                         key={t.id}
@@ -318,22 +423,28 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
                         timeTitle={fullTime(t.lastMessageAt)}
                         preview={t.snippet || "No text"}
                         status={
-                          status === "window_closed" ? (
-                            <span className="truncate">Window closed. Answer in the app</span>
-                          ) : status === "needs_reply" ? (
-                            <>
-                              <Clock className="h-3.5 w-3.5 shrink-0 text-lime-ink" aria-hidden="true" />
-                              <span className="truncate font-medium text-lime-ink">Needs reply. {hrs >= 1 ? `${hrs} h left` : "Under an hour left"}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>Replied</span>
-                            </>
-                          )
+                          <>
+                            {status === "window_closed" ? (
+                              <span className={to ? "shrink-0" : "truncate"}>{to ? "Window closed" : "Window closed. Answer in the app"}</span>
+                            ) : status === "needs_reply" ? (
+                              <>
+                                <Clock className="h-3.5 w-3.5 shrink-0 text-lime-ink" aria-hidden="true" />
+                                <span className={cn("font-medium text-lime-ink", to ? "shrink-0" : "truncate")}>
+                                  {to ? "" : "Needs reply. "}
+                                  {hrs >= 1 ? `${hrs} h left` : "Under an hour left"}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span className="shrink-0">Replied</span>
+                              </>
+                            )}
+                            {to && <span className="truncate">· to {to}</span>}
+                          </>
                         }
-                        label={`${t.participantName} on ${PLATFORM_META[t.platform].name}, last message ${fullTime(t.lastMessageAt)}${t.unread ? `, ${t.unread} unread` : ""}, ${status === "needs_reply" ? "waiting for your reply" : status === "replied" ? "replied" : "reply window closed"}${archived ? ", archived in Outlly" : ""}`}
-                        onOpen={() => setOpenId(t.id)}
+                        label={`${t.participantName} on ${PLATFORM_META[t.platform].name}${to ? `, to ${to}` : ""}, last message ${fullTime(t.lastMessageAt)}${t.unread ? `, ${t.unread} unread` : ""}, ${status === "needs_reply" ? "waiting for your reply" : status === "replied" ? "replied" : "reply window closed"}${archived ? ", archived in Outlly" : ""}`}
+                        onOpen={() => openThread(t.id)}
                         actions={<ThreadActions name={t.participantName} unread={t.unread > 0} archived={archived} onRead={(read) => void changeState(t, { read })} onArchive={(a) => void changeState(t, { archived: a })} />}
                       />
                     );
@@ -359,17 +470,18 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
               <Kbd>/</Kbd> search
             </span>
             <span className="ml-auto tabular-nums">
-              {waiting} of {data.threads.length}
-              {data.nextCursor ? " loaded" : ""} need a reply
+              {waiting} {waiting === 1 ? "needs" : "need"} a reply
             </span>
           </footer>
         </section>
+        <ListResizer />
 
         <div data-inbox-detail={open ? "" : undefined} className={cn("min-h-0 min-w-0 flex-col", open ? "fixed inset-0 z-[60] flex bg-background lg:static lg:z-auto lg:bg-transparent" : "hidden lg:flex")}>
           {open ? (
             <ThreadPane
               key={open.id}
               thread={open}
+              account={accountOf.get(open.accountId) ?? null}
               onBack={() => {
                 const id = open.id;
                 setOpenId(null);
@@ -380,7 +492,8 @@ export function MessagesView({ initial, tabs, query, refreshTick, refreshQuiet, 
               onClosed={onClosed}
               toast={toast}
               readOnly={!!initial.readOnly}
-              actions={<ThreadActions name={open.participantName} unread={open.unread > 0} archived={!!open.archivedAt} onRead={(read) => void changeState(open, { read })} onArchive={(a) => void changeState(open, { archived: a })} />}
+              onToggleRead={() => void changeState(open, { read: open.unread > 0 })}
+              onToggleArchive={() => void changeState(open, { archived: !open.archivedAt })}
             />
           ) : (
             <div className="grid h-full place-items-center p-10 text-center text-sm text-muted-foreground">Pick a conversation to read it.</div>
@@ -408,7 +521,7 @@ function MessageProblems({ problems }: { problems: Problem[] }) {
         more && (
           <ul id="dm-problems" className="mt-3 space-y-2 border-t border-warning/20 pt-3">
             {problems.map((p) => (
-              <li key={`${p.platform}-${p.code}`}>
+              <li key={`${p.accountId ?? p.platform}-${p.code}`}>
                 <p className="font-medium">{p.message}</p>
                 {p.detail && (
                   <details className="mt-1">
@@ -438,22 +551,27 @@ function dayLabel(iso: string) {
 
 function ThreadPane({
   thread,
+  account,
   onBack,
   onRead,
   onSent,
   onClosed,
   toast,
   readOnly,
-  actions,
+  onToggleRead,
+  onToggleArchive,
 }: {
   thread: ThreadView;
+  /** R1624: the account it came in on; replies go out through it. */
+  account: BarProfile | null;
   onBack: () => void;
   onRead: (id: string) => void;
   onSent: (id: string, m: MessageView) => void;
   onClosed: (id: string, block: ReplyBlock) => void;
   toast: ReturnType<typeof useToast>;
   readOnly: boolean;
-  actions: React.ReactNode;
+  onToggleRead: () => void;
+  onToggleArchive: () => void;
 }) {
   const [messages, setMessages] = useState<MessageView[] | null>(null);
   // Phase 2 (1155): history pages. Once older messages are loaded, refreshes keep the deeper cursor.
@@ -464,13 +582,31 @@ function ThreadPane({
   const list = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [text, setText] = useState("");
+  // R1624: a draft per conversation, kept while you look at another one, another profile or the comments.
+  const draftKey = messageDraftKey(thread.id);
+  const [text, setTextState] = useState(() => readDraft(draftKey));
+  const setText = (t: string) => {
+    setTextState(t);
+    writeDraft(draftKey, t);
+  };
   const [err, setErr] = useState<string | null>(null);
   const [left, setLeft] = useState<number | null>(null);
   const [ideas, setIdeas] = useState<{ label: string; text: string }[] | null>(null);
   const [thinking, setThinking] = useState(false);
   const [block, setBlock] = useState<ReplyBlock | null>(thread.replyBlock ?? (thread.canReply ? null : { code: "WINDOW_CLOSED", message: "" }));
   const [pending, setPending] = useState<Pending[]>([]);
+  // R1624: a reply that did not go out is never lost by leaving: it is the draft again when you come back.
+  const unsent = useRef(pending);
+  unsent.current = pending;
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      const failed = unsent.current.filter((p) => p.state === "failed").pop();
+      if (failed && !readDraft(draftKey).trim()) writeDraft(draftKey, failed.text);
+    };
+  }, [draftKey]);
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const name = PLATFORM_META[thread.platform].name;
@@ -560,7 +696,7 @@ function ThreadPane({
   const deliver = async (p: Pending) => {
     setPending((list) => list.map((x) => (x.clientId === p.clientId ? { ...x, state: "sending", error: undefined } : x)));
     try {
-      const r = await api<{ message: MessageView; repliesLeft: number | null; practice: boolean }>(`/api/messages/${thread.id}`, { method: "POST", json: { text: p.text, clientId: p.clientId } });
+      const r = await api<{ message: MessageView; repliesLeft: number | null; practice: boolean }>(`/api/messages/${thread.id}`, { method: "POST", json: { text: p.text, clientId: p.clientId, accountId: thread.accountId } });
       setPending((list) => list.filter((x) => x.clientId !== p.clientId));
       setMessages((m) => (m?.some((x) => x.id === r.message.id) ? m : [...(m ?? []), r.message]));
       onSent(thread.id, r.message);
@@ -571,6 +707,7 @@ function ThreadPane({
       const code = e2 instanceof ApiError ? e2.code : undefined;
       const msg = e2 instanceof ApiError ? e2.message : "The message didn't go through. Check your connection and try again.";
       const retryAt = e2 instanceof ApiError && typeof e2.data?.retryAt === "string" ? e2.data.retryAt : null;
+      if (!here.current && !readDraft(draftKey).trim()) writeDraft(draftKey, p.text);
       setNow(Date.now());
       if (code === "WINDOW_CLOSED" || code === "NOT_CONNECTED" || code === "DMS_OFF") {
         const b: ReplyBlock = { code, message: msg };
@@ -597,6 +734,10 @@ function ThreadPane({
   const hrs = hoursLeft(thread.windowEndsAt);
   const locked = readOnly || !!block;
   const appLink = thread.platform === "instagram" ? "https://www.instagram.com/direct/inbox/" : "https://business.facebook.com/latest/inbox";
+  const as = account ? profileLabel(account) : thread.accountName;
+  const unread = thread.unread > 0;
+  const archived = !!thread.archivedAt;
+  const headBtn = "grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring xl:flex xl:w-auto xl:gap-1.5 xl:px-3 xl:text-[13px] xl:font-medium";
 
   return (
     <section aria-label={`Conversation with ${thread.participantName}`} className="flex min-h-0 flex-1 flex-col">
@@ -604,29 +745,38 @@ function ThreadPane({
         <button type="button" onClick={onBack} aria-label="Back to conversations" className="gbtn-icon ripple-host grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring lg:hidden">
           <ArrowLeft className="h-5 w-5" aria-hidden="true" />
         </button>
-        <ThreadAvatar t={thread} size={38} />
+        <span className="hidden min-[380px]:block">
+          <ThreadAvatar t={thread} size={38} />
+        </span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold">{thread.participantName}</h2>
           <p className="truncate text-[12px] text-muted-foreground">
             {thread.participantHandle ? `${thread.participantHandle} · ` : ""}
-            {name} · to {thread.accountName}
+            {name} · to {as}
           </p>
         </div>
         {!locked ? (
-          <span className="hidden h-8 shrink-0 items-center gap-1.5 rounded-full bg-lime/20 px-3 text-[13px] font-semibold text-lime-ink sm:inline-flex" title="Meta lets you reply here for 24 hours after their last message">
+          <span className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-lime/20 px-3 text-[13px] font-semibold text-lime-ink sm:inline-flex" title="Meta lets you reply here for 24 hours after their last message">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             <span suppressHydrationWarning>{hrs >= 1 ? `${Math.floor(hrs)} h left` : "Under 1 h left"}</span>
           </span>
         ) : block?.code === "WINDOW_CLOSED" ? (
           <span className="hidden h-8 shrink-0 items-center rounded-full bg-secondary px-3 text-[13px] font-medium text-muted-foreground sm:inline-flex">Window closed</span>
         ) : null}
-        {actions}
-        <a href={appLink} target="_blank" rel="noopener noreferrer" aria-label={`Open in ${name}`} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring lg:flex lg:h-10 lg:w-auto lg:items-center lg:gap-1.5 lg:rounded-xl lg:px-3.5 lg:text-[13px] lg:font-medium lg:hairline">
-          <span className="hidden lg:inline">Open in {name}</span> <ExternalLink className="h-4 w-4" aria-hidden="true" />
-        </a>
+        <div role="group" aria-label="Conversation actions" className="flex shrink-0 items-center">
+          <button type="button" onClick={onToggleRead} aria-label={unread ? "Mark as read" : "Mark as unread"} title={unread ? "Mark as read" : "Mark as unread"} className={headBtn}>
+            {unread ? <MailOpen className="h-[18px] w-[18px]" aria-hidden="true" /> : <Mail className="h-[18px] w-[18px]" aria-hidden="true" />}
+            <span aria-hidden="true" className="hidden xl:inline">{unread ? "Mark as read" : "Mark as unread"}</span>
+          </button>
+          <button type="button" onClick={onToggleArchive} aria-label={archived ? "Move to inbox" : "Archive in Outlly"} title={archived ? "Move to inbox" : "Archive in Outlly only. A new message brings it back."} className={headBtn}>
+            {archived ? <ArchiveRestore className="h-[18px] w-[18px]" aria-hidden="true" /> : <Archive className="h-[18px] w-[18px]" aria-hidden="true" />}
+            <span aria-hidden="true" className="hidden xl:inline">{archived ? "Move to inbox" : "Archive"}</span>
+          </button>
+          <PopMenu label="More for this conversation" className="text-foreground" items={[{ id: "open", label: `Open in ${name}`, icon: ExternalLink, onSelect: () => void window.open(appLink, "_blank", "noopener,noreferrer") }]} />
+        </div>
       </header>
 
-      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 lg:px-6" aria-live="polite">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 [scrollbar-color:hsl(var(--foreground)/0.25)_transparent] [scrollbar-width:thin] lg:px-6" aria-live="polite">
         {olderCursor && messages && (
           <div className="mb-3 flex flex-col items-center gap-1">
             <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => void loadOlder()} disabled={older === "loading"} aria-busy={older === "loading"}>
@@ -783,6 +933,15 @@ function ThreadPane({
               ))}
             </ul>
           </div>
+        )}
+        {!locked && (
+          <p className="mb-2 flex min-w-0 items-center gap-2 px-1 text-[13px] text-muted-foreground">
+            <ProfileFace avatar={account?.avatar} name={as} platform={thread.platform} size={24} />
+            <span className="min-w-0 truncate">
+              Replying as <span className="font-medium text-foreground">{as}</span>
+              <span className="sr-only"> on {name}</span>
+            </span>
+          </p>
         )}
         <form onSubmit={send} className={cn("flex items-end gap-1.5 rounded-[18px] bg-card p-1.5 hairline focus-within:ring-2 focus-within:ring-foreground/25", locked && "opacity-70")}>
           <Button type="button" variant="ghost" size="icon" onClick={suggest} disabled={locked || thinking || !lastIn?.text} aria-label={ideas ? "More reply ideas" : "Suggest replies"} title="Suggest replies" className="h-11 w-11 shrink-0 rounded-[13px]">

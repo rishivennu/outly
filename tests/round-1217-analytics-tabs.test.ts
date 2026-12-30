@@ -12,10 +12,11 @@ const css = src("app/globals.css");
 
 describe("R1217 analytics platform selector", () => {
   test("the strip owns the horizontal overflow and bleeds into the frame gutter so no tab is clipped", () => {
-    expect(tabs).toContain('className="edge-fade -mx-[var(--frame-gutter)] overflow-x-auto overflow-y-hidden px-[var(--frame-gutter)] py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"');
-    expect(tabs).toContain('<ul className="gseg flex w-max gap-1 rounded-full bg-secondary/60 p-1 hairline">');
+    expect(tabs).toContain('className="edge-fade -mx-[var(--frame-gutter)] overflow-x-auto overflow-y-hidden px-[var(--frame-gutter)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"');
+    // R1624: no trough round the row, so the lime pill is the only shape in it.
+    expect(tabs).toContain('<ul className="flex w-max gap-0.5">');
     expect(tabs).toContain('<li key={t.href} className="shrink-0">');
-    expect(tabs).toContain("whitespace-nowrap rounded-full px-4 text-sm font-medium");
+    expect(tabs).toContain("whitespace-nowrap rounded-full px-3.5 text-sm");
     expect(tabs).not.toContain("-mx-1 overflow-x-auto px-1 pb-1");
   });
   test("the edge fade is the indicator (only when there is more), and it centres the chosen tab per route", () => {

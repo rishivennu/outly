@@ -43,7 +43,8 @@ describe("1172 reporting window", () => {
     expect(profileRoute).toContain('fitWindow(rangeOptions(platform), pickRangeDays(platform, q.get("days")), maxDays)');
   });
   test("the page has one picker and says the window every card shares", () => {
-    expect(dash).toContain('aria-label="Reporting period"');
+    // R1624: a pill that says the window and opens the list.
+    expect(dash).toContain("label={`Reporting period, ${shownDays} days`}");
     expect(dash).toContain("rangeOptions(platform)");
     expect(dash).toContain("Last {data.rangeDays} days, straight from {name}. Changes compare with the {data.rangeDays} days before.");
   });
@@ -55,7 +56,7 @@ describe("1172 one account, one loader", () => {
     expect(dash).toContain('q.set("days", String(opts.days ?? current.current.days));');
     expect(dash).toContain("const load = useCallback((fresh: boolean) => loadProfile(current.current.acct, { fresh }), [loadProfile]);");
     expect(dash).not.toContain("api<PlatformDashboard>(`/api/platforms/${platform}");
-    expect(dash).toContain("<ProfileAccounts");
+    expect(dash).toMatch(/<ProfilesBar\s+single\s/);
     expect(dash).toContain("focusAccount");
   });
   test("AI ideas are asked for the account on screen", () => {
@@ -71,9 +72,9 @@ describe("1172 one account, one loader", () => {
     expect(dash).toContain(">Stale<");
     expect(dash).toContain("freshness(x.lastSyncAt, now).label");
     expect(dash).toContain('aria-label="Refresh now"');
-    // the account switcher no longer repeats the sync time under itself
-    expect(extras).toContain("lastSyncAt?: string | null");
-    expect(extras).toContain("{fresh && <p");
+    // R1624: the switcher is the shared bar, which says nothing about the sync, so it is said once.
+    expect(extras).not.toContain("ProfileAccounts");
+    expect(dash.split("freshness(x.lastSyncAt, now).label").length).toBe(2);
   });
 });
 
@@ -86,8 +87,9 @@ describe("1172 honest numbers", () => {
     expect(dash).toContain('const LIFETIME = new Set(["followers", "subscribers", "fans"]);');
     expect(dash).toContain("Lifetime total");
     // A reply from an older request never overwrites a newer account or window.
-    expect(dash).toContain("const mine = ++seq.current;");
-    expect(dash).toContain("if (mine !== seq.current) return;");
+    expect(dash).toContain("const turn = turns.next();");
+    expect(dash).toContain("{ signal: turn.signal }");
+    expect(dash.split("if (!turn.live()) return;").length).toBe(3);
     // Ideas are asked for once, after the profile reply names the account on screen.
     expect(dash).toContain("if (!enoughPosts || !resolved) return;");
     expect(dash).toContain("A lifetime count, not limited to the reporting period.");

@@ -1,10 +1,12 @@
 import { isLibraryStatus, libraryBatches, libraryCounts, libraryPage } from "@/lib/posts/library";
 import { cleanBatchId, isLibrarySort, isPlatformId } from "@/components/content/content-view";
+import { ALL_PROFILES, readPick } from "@/lib/accounts-bar-core";
 import { db } from "@/lib/db";
 import { json, route } from "@/lib/http";
 import { postView } from "@/lib/services";
 import { postFilter } from "@/lib/profiles";
 import { savePost } from "@/lib/posts/compose";
+import { pickedPosts } from "@/lib/posts/pick-server";
 import { nativeClient } from "@/lib/native-client";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +25,11 @@ export const GET = route(async (req, { user }) => {
       })),
     });
   }
+  // R1624: ?account=id,id (or "all"): the profiles picked on the Content page. Without it (the phone app), Home's pick as before.
+  const account = req.nextUrl.searchParams.get("account");
+  const picked = async () => (account === null ? undefined : pickedPosts(user, readPick(account), account === ALL_PROFILES));
   // R1558: the Content toolbar's Batch filter (distinct batches of the active library, newest first).
-  if (req.nextUrl.searchParams.get("batches") === "1") return json({ batches: await libraryBatches(user) });
+  if (req.nextUrl.searchParams.get("batches") === "1") return json({ batches: await libraryBatches(user, await picked()) });
   // 1091: the Content library's "Load more" (cursor = id of the last post shown).
   // 1148: `q` searches the whole library (the search box, when not every post is loaded yet).
   if (req.nextUrl.searchParams.get("library") === "1") {
@@ -35,9 +40,10 @@ export const GET = route(async (req, { user }) => {
     const sort = sp.get("sort");
     const platform = sp.get("platform");
     const more = { sort: isLibrarySort(sort) ? sort : null, platform: isPlatformId(platform) ? platform : null, batch: cleanBatchId(sp.get("batch")) };
-    const page = await libraryPage(user, cursor, undefined, undefined, isLibraryStatus(status) ? status : null, q, more);
+    const where = await picked();
+    const page = await libraryPage(user, cursor, undefined, where, isLibraryStatus(status) ? status : null, q, more);
     // The native app asks for the filter chip counts with the first page (the web gets them from the server component).
-    const counts = cursor == null && !q && req.nextUrl.searchParams.get("counts") === "1" ? await libraryCounts(user) : undefined;
+    const counts = cursor == null && !q && req.nextUrl.searchParams.get("counts") === "1" ? await libraryCounts(user, where) : undefined;
     return json(counts ? { ...page, counts } : page);
   }
   const posts = await db.post.findMany({

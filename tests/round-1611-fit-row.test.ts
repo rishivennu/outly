@@ -43,7 +43,7 @@ describe("R1611 FitRow rules", () => {
 });
 
 describe("R1611 every account and platform picker is a FitRow", () => {
-  test("Calendar QuickBar: logos and photos (with the platform badge) on a phone", () => {
+  test("Home QuickBar: logos and photos (with the platform badge) on a phone", () => {
     const s = src("components/calendar/QuickBar.tsx");
     expect(s).toContain("const ROW = FIT_ROW;");
     expect(s).toContain('<div ref={row} role="group" aria-label="Accounts" className={fill ? cn(ROW, "gap-1 sm:gap-2") : ROW}>');
@@ -68,7 +68,7 @@ describe("R1611 every account and platform picker is a FitRow", () => {
     const t = src("components/calendar/CalendarToolbar.tsx");
     expect(t).toContain('.filter((p) => !pickInBar || (p.key !== "platform" && p.key !== "account"));');
     expect(t).toContain("const lit = pickInBar ? filterCount({ ...filters, platform: null, account: null }) : n;");
-    expect(src("components/calendar/CalendarView.tsx")).toContain("pickInBar={selectable(accounts).length > 1}");
+    expect(src("components/calendar/CalendarView.tsx")).toContain("pickInBar={pickInBar}");
     expect(s).toContain('!on && pick.accounts.length > 0 && "opacity-55 [@media(hover:hover)]:hover:opacity-100"');
   });
 
@@ -78,14 +78,11 @@ describe("R1611 every account and platform picker is a FitRow", () => {
     expect(s).toContain('<span aria-hidden="true" className={FIT_LABEL}>{label}</span>');
   });
 
-  test("Analytics: By account is one line of photos on a phone; the platform page switcher too; Compare and Standouts", () => {
-    const d = src("components/analytics/AccountDrill.tsx");
-    // R1618: the same one line of photos on every screen; the desktop grid of account cards is gone.
-    expect(d).toContain('<ul ref={row} aria-label="Accounts" className={FIT_ROW} data-testid="account-drill">');
-    expect(d).not.toContain("sm:grid-cols-2 lg:grid-cols-4");
-    expect(d).toContain('<PlatformOrb platform={a.platform as Platform} size={16} ring className="absolute -bottom-0.5 -right-1" />');
-    const e = src("components/analytics/ProfileExtras.tsx");
-    expect(e).toContain("const row = useFitRow<HTMLDivElement>(active");
+  test("Analytics and the platform page: one line of photos in the shared bar (R1624); Compare and Standouts", () => {
+    const d = src("components/accounts/ProfilesBar.tsx");
+    expect(d).toContain("const row = useFitRow<HTMLDivElement>(picked,");
+    expect(d).toContain("<div ref={row} role=\"group\" aria-label={label} className={cn(FIT_ROW,");
+    for (const p of ["components/analytics/AnalyticsView.tsx", "components/analytics/PlatformDashboardView.tsx"]) expect(src(p)).toContain("<ProfilesBar");
     const c = src("components/analytics/Compare.tsx");
     expect(c).toContain('<div ref={row} role="group" aria-label="Accounts to compare" className={FIT_ROW}>');
     const st = src("components/analytics/Standouts.tsx");
@@ -100,10 +97,9 @@ describe("R1611 every account and platform picker is a FitRow", () => {
     expect(h).toContain('<div ref={platRow} role="group" aria-label="Filter by platform" className={cn(FIT_ROW, "max-w-full shrink-0 lg:max-w-[45%]")}>');
   });
 
-  test("Content vault, Inbox chips and Inbox messages filters", () => {
-    expect(src("components/content/vault/AccountSwitcher.tsx")).toContain("const ROW = FIT_ROW;");
-    expect(src("components/inbox/InboxList.tsx")).toContain('<div ref={row} role="group" aria-label="Platform" className={cn(FIT_ROW, "flex-1 gap-1.5")}>');
-    expect(src("components/inbox/messages/ThreadFilters.tsx")).toContain('<div ref={row} role="group" aria-label="Platform" className={cn(FIT_ROW, "gap-1.5")}>');
+  // R1624: the Inbox platform rows are gone; its profiles are picked in the shared profile bar.
+  test("Content vault", () => {
+    expect(src("components/content/vault/AccountSwitcher.tsx")).toContain("<ProfilesBar");
   });
 
   test("Content toolbar: one line of search, Select and Sync on a phone; the tools swipe instead of stacking", () => {

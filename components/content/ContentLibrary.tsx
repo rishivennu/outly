@@ -14,11 +14,11 @@ import { ContentCard } from "@/components/content/ContentCard";
 import { ContentTable } from "@/components/content/ContentTable";
 import { ContentToolbar, FilterPills } from "@/components/content/ContentToolbar";
 import {
-  batchLabel, bulkConfirmCopy, bulkPlan, bulkResultLine, cardTitle, CARD_MIN, COMPACT_VIEW_MIN, DEFAULT_PREFS, defaultSort, fitsTall, prefsKey, readPrefs, runPool, sortPosts,
+  batchLabel, bulkConfirmCopy, bulkPlan, bulkResultLine, cardTitle, CARD_MIN, COMPACT_VIEW_MIN, contentUrl, DEFAULT_PREFS, defaultSort, fitsTall, prefsKey, readPrefs, runPool, sortPosts,
   type BulkAction, type LibraryBatch, type LibrarySort, type ViewPrefs,
 } from "@/components/content/content-view";
 import { onPostsChanged } from "@/lib/client/posts-changed";
-import { PLATFORM_META, PLATFORMS, type Platform } from "@/lib/domain";
+import { ProfilesBar } from "@/components/accounts/ProfilesBar";
 import { ContentHeader } from "@/components/content/ContentTabs";
 import { PostSheet } from "@/components/posts/PostSheet";
 import { ReelAnalytics } from "@/components/content/ReelAnalytics";
@@ -28,8 +28,11 @@ import { DOCK_BAR_LIFT } from "@/lib/nav-config";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { useToast } from "@/components/shared/Toast";
 import { useUndoDelete } from "@/components/shared/useUndoDelete";
+import { ALL_PROFILES, orderProfiles, pickParam, reconnectItems, toBarProfile, type ProfilePick, type ProfileRow } from "@/lib/accounts-bar-core";
 import { api, ApiError } from "@/lib/client/api";
+import { latest } from "@/lib/client/latest";
 import { mergeFresh } from "@/lib/client/preload";
+import { useProfilePick } from "@/lib/client/profile-pick";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { isFailedPost } from "@/lib/client/failed-posts";
 import { keepaliveDelete, reinsert } from "@/lib/client/deferred-delete";
@@ -37,6 +40,7 @@ import { bulkDeleteCopy, matchesQuery, selectRange } from "@/lib/client/library-
 import type { PostView } from "@/lib/services";
 import type { LibraryCounts, LibraryPage } from "@/lib/posts/library";
 import { lifecycleOf, type Lifecycle } from "@/lib/posts/lifecycle";
+import { postInPick } from "@/lib/posts/pick-where";
 import type { ReconcileSummary } from "@/lib/posts/reconcile";
 import { T } from "@/lib/motion/tokens";
 import { flipCapture, flipPlay, loadFlip, type FlipSnapshot } from "@/lib/motion/flip";
@@ -75,6 +79,9 @@ const match = (p: PostView, f: F) => {
   return f === "all" || (f === "failed" ? ["failed", "partial"].includes(p.status) : f === "published" ? p.status === "published" : p.status === f);
 };
 
+/** Is there a pick kept for this tab at all? Only then does it win over the profile picked on Home. */
+const keptPick = (v: unknown) => (Array.isArray(v) ? true : null);
+
 const countIn = (list: Iterable<PostView>, f: F) => {
   let n = 0;
   for (const p of list) if (match(p, f)) n++;
@@ -92,12 +99,23 @@ export function ContentLibrary({
   counts: serverCounts,
   nextCursor: firstCursor = null,
   batches: firstBatches = [],
+  accounts = [],
+  pick: servedPick = [],
+  asked = false,
+  homePicked = false,
 }: {
   initial: PostView[];
   views: Record<string, number>;
   counts?: LibraryCounts;
   nextCursor?: string | null;
   batches?: LibraryBatch[];
+  /** R1624: the connected profiles, oldest first, and the pick this render was made for. */
+  accounts?: ProfileRow[];
+  pick?: ProfilePick;
+  /** The address asked for that pick (it wins over the one kept for this tab). */
+  asked?: boolean;
+  /** A profile is picked on Home, so "every profile" has to be said out loud in the address. */
+  homePicked?: boolean;
 }) {
   const { timezone: tz } = useUser();
   // R1558: Gallery, List or Compact, and the Gallery's density, kept on this device for this person.
@@ -124,6 +142,20 @@ export function ContentLibrary({
       return v;
     });
   };
+  // R1624: the profiles picked in the bar. `held` is the pick the loaded posts, cursors and counts belong to.
+  const bar = useMemo(() => orderProfiles(accounts).map(toBarProfile), [accounts]);
+  const problems = useMemo(() => reconnectItems(accounts, "/content", "Sign in again so posts can go out and their numbers stay current."), [accounts]);
+  const remembered = useTabMemory("pick:content", keptPick).saved;
+  const { pick, setPick } = useProfilePick("content", bar, asked || !remembered ? servedPick : undefined);
+  const account = pickParam(pick) ?? ALL_PROFILES;
+  const served = pickParam(servedPick) ?? ALL_PROFILES;
+  const [held, setHeld] = useState(served);
+  const switching = held !== account;
+  const [totals, setTotals] = useState(serverCounts);
+  const [pickErr, setPickErr] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [turn] = useState(latest);
+  const urlFor = (f: F, p: ProfilePick = pick) => contentUrl(f, pickParam(p) ?? (homePicked ? ALL_PROFILES : null));
   const [batches, setBatches] = useState(firstBatches);
   const [posts, setPosts] = useState(initial);
   const [views, setViews] = useState(initialViews);
@@ -142,7 +174,8 @@ export function ContentLibrary({
   const { save: saveFilter } = kept;
   useEffect(() => saveFilter(filter), [filter, saveFilter]);
   useEffect(() => {
-    if (restored) window.history.replaceState(null, "", `/content?filter=${restored}`);
+    // A link to one post (?open=) keeps its address until that post is closed.
+    if ((restored || switching) && !params?.get("open")) window.history.replaceState(null, "", urlFor(filter));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // 1114: a newer server render (bringing a preloaded copy up to date) refreshes the first page and keeps the rest.
@@ -150,10 +183,48 @@ export function ContentLibrary({
   useEffect(() => {
     if (initial === firstPage.current) return;
     firstPage.current = initial;
+    // R1624: drawn for another pick than the one on screen: this view asks for itself instead.
+    if (served !== held) return void refresh.current();
+    setTotals(serverCounts);
     for (const p of initial) baseline.current.set(p.id, p);
     setPosts((ps) => mergeFresh(initial, ps));
     setViews((v) => ({ ...v, ...initialViews }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, initialViews]);
+  /*
+   * R1624: another pick is another library. Its posts already here show at once; its own first page, counts and batches
+   * replace them when they land. The request for the pick before is cancelled, and `epoch` drops any page of it still on
+   * its way, so one profile's posts never join another's.
+   */
+  const epoch = useRef(0);
+  useEffect(() => {
+    epoch.current++;
+    setLoadingMore(false);
+    setMoreErr(null);
+    setPickErr(false);
+    if (!switching) return turn.stop();
+    const t = turn.next();
+    const who = `account=${encodeURIComponent(account)}`;
+    void Promise.all([
+      api<LibraryPage & { counts?: LibraryCounts }>(`/api/posts?library=1&counts=1&${who}`, { signal: t.signal }),
+      api<{ batches: LibraryBatch[] }>(`/api/posts?batches=1&${who}`, { signal: t.signal }).catch(() => null),
+    ])
+      .then(([r, b]) => {
+        if (!t.live()) return;
+        baseline.current = new Map(r.posts.map((p) => [p.id, p] as const));
+        mountedAt.current = Date.now();
+        snapGrid();
+        setPosts(r.posts.filter((p) => !pendingGone.current.has(p.id)));
+        setViews((v) => ({ ...v, ...r.views }));
+        setCursors({ all: r.nextCursor });
+        setTotals(r.counts);
+        if (b) setBatches(b.batches);
+        setHeld(account);
+      })
+      .catch(() => t.live() && setPickErr(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account, held, retry]);
+  useEffect(() => () => turn.stop(), [turn]);
   const [open, setOpen] = useState<PostView | null>(null);
   // R1558: the card's quick-edit button opens the sheet on its edit view (drafts and scheduled posts).
   const [editFirst, setEditFirst] = useState(false);
@@ -190,27 +261,27 @@ export function ContentLibrary({
       if (t) clearTimeout(t);
     };
   }, [want, wantStats]);
+  const mine = useMemo(() => posts.filter((p) => postInPick(p.targets, pick, accounts)), [posts, pick, accounts]);
   const counts = useMemo(() => {
-    const local = Object.fromEntries(FILTERS.map((f) => [f.id, countIn(posts, f.id)])) as Record<F, number>;
-    if (!serverCounts) return local;
+    const local = Object.fromEntries(FILTERS.map((f) => [f.id, countIn(mine, f.id)])) as Record<F, number>;
+    if (!totals || switching) return local;
     const base = baseline.current.values();
     const list = [...base];
-    return Object.fromEntries(FILTERS.map((f) => [f.id, Math.max(local[f.id], serverCounts[f.id] - countIn(list, f.id) + local[f.id])])) as Record<F, number>;
-  }, [posts, serverCounts]);
-  // R1558: sort, platform and batch. A sort nobody picked follows the tab: Scheduled by publish time, Published newest first.
+    return Object.fromEntries(FILTERS.map((f) => [f.id, Math.max(local[f.id], totals[f.id] - countIn(list, f.id) + local[f.id])])) as Record<F, number>;
+  }, [mine, totals, switching]);
+  // R1558: sort and batch. A sort nobody picked follows the tab: Scheduled by publish time, Published newest first.
   const [sortPick, setSortPick] = useState<LibrarySort | null>(null);
   const sort = sortPick ?? defaultSort(filter);
-  const [platform, setPlatform] = useState<Platform | null>(null);
   const [batch, setBatch] = useState<string | null>(null);
-  const narrowed = (p: PostView) => (!platform || p.targets.some((t) => t.platform === platform)) && (!batch || p.batchId === batch);
-  const serverOrder = sort !== "updated" || !!platform || !!batch;
-  const shown = posts.filter((p) => match(p, filter) && narrowed(p));
+  const narrowed = (p: PostView) => (!batch || p.batchId === batch) && postInPick(p.targets, pick, accounts);
+  const serverOrder = sort !== "updated" || !!batch;
+  const shown = mine.filter((p) => match(p, filter) && narrowed(p));
   // What "Show more" would fetch on this tab: a cursor, "start" (first page of the tab), or null (all here).
   const nextFor = (f: F): string | null => {
-    if (cursors.all === null) return null;
+    if (switching || cursors.all === null) return null;
     if (f === "all") return cursors.all ?? null;
     if (f in cursors) return cursors[f] ?? null;
-    return countIn(posts, f) < counts[f] ? "start" : null;
+    return countIn(mine, f) < counts[f] ? "start" : null;
   };
   const next = nextFor(filter);
   const loadMore = async (f: F = filter) => {
@@ -218,11 +289,13 @@ export function ContentLibrary({
     if (!c || loadingMore) return;
     setLoadingMore(true);
     setMoreErr(null);
+    const at = epoch.current;
     try {
-      const q = new URLSearchParams({ library: "1" });
+      const q = new URLSearchParams({ library: "1", account });
       if (f !== "all") q.set("status", f);
       if (c !== "start") q.set("cursor", c);
       const r = await api<LibraryPage>(`/api/posts?${q}`);
+      if (at !== epoch.current) return;
       for (const p of r.posts) if (!baseline.current.has(p.id)) baseline.current.set(p.id, p);
       setPosts((ps) => {
         const have = new Set(ps.map((x) => x.id));
@@ -231,9 +304,9 @@ export function ContentLibrary({
       setViews((v) => ({ ...v, ...r.views }));
       setCursors((cs) => ({ ...cs, [f]: r.nextCursor }));
     } catch {
-      setMoreErr("We couldn't load more just now. Try again in a moment.");
+      if (at === epoch.current) setMoreErr("We couldn't load more just now. Try again in a moment.");
     } finally {
-      setLoadingMore(false);
+      if (at === epoch.current) setLoadingMore(false);
     }
   };
   // Opening a tab whose posts are not loaded yet fetches its first page instead of showing "nothing here".
@@ -241,7 +314,7 @@ export function ContentLibrary({
   useEffect(() => {
     if (filter !== "all" && !serverOrder && nextFor(filter) === "start") void loadMore(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, serverOrder]);
+  }, [filter, serverOrder, account, held]);
   const toast = useToast();
   const later = useUndoDelete();
 
@@ -258,15 +331,14 @@ export function ContentLibrary({
   const allLoaded = cursors.all === null;
   type Found = { key: string; posts: PostView[]; next: string | null; loading: boolean; err: string | null };
   const [found, setFound] = useState<Found | null>(null);
-  // R1558: the server answers a search, a sort other than the default, or a platform or batch filter, while the library is not all here.
-  const remoteOn = (!!q || serverOrder) && !allLoaded;
-  const searchKey = `${filter}|${q}|${sort}|${platform ?? ""}|${batch ?? ""}`;
+  // R1558: the server answers a search, a sort other than the default, or a batch filter, while the library is not all here.
+  const remoteOn = (!!q || serverOrder) && !allLoaded && !switching;
+  const searchKey = `${filter}|${q}|${sort}|${account}|${batch ?? ""}`;
   const viewParams = () => {
-    const p = new URLSearchParams({ library: "1" });
+    const p = new URLSearchParams({ library: "1", account });
     if (q) p.set("q", q);
     if (filter !== "all") p.set("status", filter);
     if (sort !== "updated") p.set("sort", sort);
-    if (platform) p.set("platform", platform);
     if (batch) p.set("batch", batch);
     return p;
   };
@@ -291,13 +363,13 @@ export function ContentLibrary({
     if (!remoteOn) return setFound(null);
     void searchPage(searchKey, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchKey, allLoaded]);
+  }, [searchKey, remoteOn]);
   const remote = remoteOn && found?.key === searchKey ? found : null;
   // Local matches show at once; the server's answer replaces them when it lands.
   const searched = (p: PostView) => matchesQuery(p, q) || (!!p.batchName && p.batchName.toLowerCase().includes(q.toLowerCase()));
   const local = sortPosts(q ? shown.filter(searched) : shown, sort);
   const list = !remoteOn ? local : remote && (remote.posts.length || !remote.loading) ? remote.posts.filter((p) => match(p, filter) && narrowed(p)) : local;
-  const narrowing = !!platform || !!batch;
+  const narrowing = pick.length > 0 || !!batch;
   const clearSearch = () => {
     snapGrid();
     setQuery("");
@@ -339,14 +411,14 @@ export function ContentLibrary({
     setSelecting(false);
     anchor.current = null;
   };
-  useEffect(clearSelection, [filter, platform, batch]);
+  useEffect(clearSelection, [filter, account, batch]);
   const visibleIds = list.map((p) => p.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
   // Deleting from Outlly: one card's trash button (failed posts), every failed one, or the selection. The cards go at
   // once; the request waits for the Undo toast. Studio only: anything live on a platform stays up there.
   const [del, setDel] = useState<PostView[] | null>(null);
-  const failedPosts = posts.filter(isFailedPost);
+  const failedPosts = mine.filter(isFailedPost);
   // R1558: posts waiting on the Undo toast; a background refresh must not bring them back meanwhile.
   const pendingGone = useRef(new Set<string>());
   const deleteLater = (ps: PostView[]) => {
@@ -419,11 +491,14 @@ export function ContentLibrary({
   const mountedAt = useRef(Date.now());
   const refresh = useRef<() => Promise<void>>(async () => {});
   refresh.current = async () => {
+    if (switching) return;
     freshAt.current = Date.now();
     stale.current = false;
+    const at = epoch.current;
     const key = searchKey;
-    const p = remoteOn ? viewParams() : new URLSearchParams({ library: "1", ...(filter !== "all" && !serverOrder ? { status: filter } : {}) });
-    const [r, b] = await Promise.all([api<LibraryPage>(`/api/posts?${p}`).catch(() => null), api<{ batches: LibraryBatch[] }>("/api/posts?batches=1").catch(() => null)]);
+    const p = remoteOn ? viewParams() : new URLSearchParams({ library: "1", account, ...(filter !== "all" && !serverOrder ? { status: filter } : {}) });
+    const [r, b] = await Promise.all([api<LibraryPage>(`/api/posts?${p}`).catch(() => null), api<{ batches: LibraryBatch[] }>(`/api/posts?batches=1&account=${encodeURIComponent(account)}`).catch(() => null)]);
+    if (at !== epoch.current) return;
     if (b) setBatches(b.batches);
     if (!r) return;
     const fresh = r.posts.filter((x) => !pendingGone.current.has(x.id));
@@ -521,16 +596,18 @@ export function ContentLibrary({
     ) : (
       <RecoveringThumb media={p.media} src={p.coverUrl} video={at === "card" && p.media && p.media?.kind !== "image" ? p.media?.url : null} contain={!fitsTall(p.media)} />
     );
-  // The platforms offered: every one this library posts to, and the one picked even when nothing loaded uses it.
-  const platformsHere = PLATFORMS.filter((x) => x === platform || posts.some((p) => p.targets.some((t) => t.platform === x)));
+  const pickProfiles = (next: string[]) => {
+    snapGrid();
+    setPick(next);
+    window.history.replaceState(null, "", urlFor(filter, next));
+  };
   const clearFilters = () => {
     snapGrid();
-    setPlatform(null);
     setBatch(null);
+    if (pick.length) pickProfiles([]);
   };
   const pickedBatch = batch ? batches.find((b) => b.id === batch) : null;
   const pills = [
-    ...(platform ? [{ key: "platform", label: PLATFORM_META[platform].name, remove: () => (snapGrid(), setPlatform(null)) }] : []),
     ...(batch ? [{ key: "batch", label: pickedBatch ? batchLabel(pickedBatch) : "One batch", remove: () => (snapGrid(), setBatch(null)) }] : []),
   ];
 
@@ -571,12 +648,13 @@ export function ContentLibrary({
         }
       />
 
-      <div ref={tabsRow} role="tablist" aria-label="Filter by status" className="edge-fade scrollbar-none -mx-1 mt-5 flex gap-2 overflow-x-auto px-1 pb-1">
+      <ProfilesBar accounts={bar} pick={pick} onPick={pickProfiles} label="Profiles in Content" problems={problems} className="mt-5" />
+      <div ref={tabsRow} role="tablist" aria-label="Filter by status" className="edge-fade scrollbar-none -mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1">
         {FILTERS.filter((f) => f.id === "all" || f.id === filter || counts[f.id] > 0).map((f) => (
           <button key={f.id} role="tab" aria-selected={filter === f.id} onClick={() => {
               if (f.id !== filter) snapGrid();
               setFilter(f.id);
-              window.history.replaceState(null, "", f.id === "all" ? "/content" : `/content?filter=${f.id}`);
+              window.history.replaceState(null, "", urlFor(f.id));
             }} className={cn("relative h-11 shrink-0 rounded-full px-4 text-sm font-medium transition", filter === f.id ? "text-background" : "text-muted-foreground hairline hover:text-foreground")}>
             {filter === f.id && <motion.span layoutId="content-filter" className="bg-foreground absolute inset-0 rounded-full" transition={T.glide} />}
             <span className="relative">
@@ -623,9 +701,6 @@ export function ContentLibrary({
       <ContentToolbar
         sort={sort}
         onSort={(s) => (snapGrid(), setSortPick(s))}
-        platform={platform}
-        platforms={platformsHere}
-        onPlatform={(v) => (snapGrid(), setPlatform(v))}
         batch={batch}
         batches={batches}
         onBatch={(v) => (snapGrid(), setBatch(v))}
@@ -637,7 +712,7 @@ export function ContentLibrary({
       <FilterPills pills={pills} onClear={clearFilters} />
       </div>
       <p className="sr-only" role="status">
-        {q || narrowing ? (remote?.loading ? "Searching…" : `${list.length} ${list.length === 1 ? "result" : "results"}${q ? ` for ${q}` : ""}`) : ""}
+        {q || narrowing ? (remote?.loading || (switching && !pickErr) ? "Searching…" : `${list.length} ${list.length === 1 ? "result" : "results"}${q ? ` for ${q}` : ""}`) : ""}
       </p>
       {bulkResult && (
         <div role="status" className="glass mt-3 flex items-start gap-3 rounded-2xl px-4 py-3 text-sm">
@@ -669,7 +744,16 @@ export function ContentLibrary({
         </div>
       )}
 
-      {list.length === 0 && (loadingMore || remote?.loading) ? (
+      {pickErr && (
+        <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+          <p>These posts didn&apos;t load. Check your connection and try again.</p>
+          <Button variant="subtle" className="min-h-[44px]" onClick={() => setRetry((n) => n + 1)}>
+            Try again
+          </Button>
+        </div>
+      )}
+
+      {list.length === 0 && pickErr ? null : list.length === 0 && (loadingMore || switching || remote?.loading) ? (
         <p className="mt-10 flex items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {q ? "Searching…" : "Loading…"}
         </p>
@@ -689,7 +773,7 @@ export function ContentLibrary({
       ) : list.length === 0 && narrowing ? (
         <div className="mt-16 flex flex-col items-center text-center">
           <p className="text-2xl font-semibold tracking-tight">No posts match these filters.</p>
-          <p className="mt-2 text-muted-foreground">{filter === "all" ? "Try another platform or batch." : "Try another platform or batch, or look in All."}</p>
+          <p className="mt-2 text-muted-foreground">{`Try another ${batch ? (pick.length ? "profile or batch" : "batch") : "profile"}${filter === "all" ? "." : ", or look in All."}`}</p>
           {remote?.err && (
             <p role="alert" className="mt-2 text-sm text-destructive">
               {remote.err}
@@ -853,7 +937,7 @@ export function ContentLibrary({
         onClose={() => {
           setOpen(null);
           setEditFirst(false);
-          if (want) window.history.replaceState(null, "", filter === "all" ? "/content" : `/content?filter=${filter}`);
+          if (want) window.history.replaceState(null, "", urlFor(filter));
         }}
         onChange={(np) => {
           setPosts((ps) => ps.map((x) => (x.id === np.id ? np : x)));

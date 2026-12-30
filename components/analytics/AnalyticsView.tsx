@@ -1,17 +1,18 @@
 "use client";
 import { fmtHandle } from "@/lib/handle";
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { T } from "@/lib/motion/tokens";
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Clapperboard, Clock, Layers, LayoutDashboard, Plus, RefreshCw, SlidersHorizontal, TrendingUp, Users } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarRange, CircleAlert, Clapperboard, Clock, Layers, LayoutDashboard, Plus, RefreshCw, SlidersHorizontal, TrendingUp, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoNote } from "@/components/ui/InfoNote";
 import { Icon3D } from "@/components/brand/Icon3D";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
 import { cachedApi, lastWriteAt, peekCached } from "@/lib/client/api";
+import { latest } from "@/lib/client/latest";
 import { isStale } from "@/lib/client/preload";
 import { useTabMemory } from "@/lib/client/tab-state";
 import { warmApi, whenIdle } from "@/lib/client/warm";
@@ -25,7 +26,7 @@ import { chartMotion, formatOf, riseIndex } from "@/lib/motion/numbers";
 import { StatCard, StatGrid } from "@/components/ui/easy/StatCard";
 import { signed } from "@/components/ui/stacks/core";
 import { LiveStrip } from "./LiveStrip";
-import { AccountDrill, ReportButtons } from "./AccountDrill";
+import { ReportButtons } from "./ReportButtons";
 import { Standouts } from "./Standouts";
 import { Compare } from "./Compare";
 import { GrowthSince, InteractionsFlow, useStacks, ViewsByAccount } from "./StacksPanels";
@@ -37,19 +38,19 @@ import { platformTabs, viewOf, withView, type ViewId } from "@/lib/analytics/nav
 import { metaNote } from "@/lib/analytics/read-core";
 import { nextSteps, type NextStep } from "@/lib/analytics/next-steps";
 import { hourLabel } from "@/lib/schedule/best-time";
-import { useEdgeFade } from "@/lib/client/edge-fade";
-import { ScopePicker } from "@/components/shared/ScopePicker";
-import { ALL_SCOPE, scopeGroups, scopeKind, scopePlatform } from "@/lib/scope-core";
+import { ProfilesBar } from "@/components/accounts/ProfilesBar";
+import { PopMenu } from "@/components/shared/PopMenu";
+import { ALL_PROFILES, cleanPick, pickParam, picks, pickText, readPick, reconnectItems, samePick, toBarProfile, type ProfileRow } from "@/lib/accounts-bar-core";
 
 // 1154: the sentence words come from rangePhrase(window), never from here, so a 30-day range is never called a calendar month.
 const RANGES = [
-  { d: 7, label: "7 days", short: "7D" },
-  { d: 30, label: "30 days", short: "30D" },
-  { d: 90, label: "90 days", short: "90D" },
+  { d: 7, label: "7 days" },
+  { d: 30, label: "30 days" },
+  { d: 90, label: "90 days" },
   // 1096: longer history on the plans that include it (Creator 1 year, Agency 2 years).
-  { d: 180, label: "6 months", short: "6M" },
-  { d: 365, label: "1 year", short: "1Y" },
-  { d: 730, label: "2 years", short: "2Y" },
+  { d: 180, label: "6 months" },
+  { d: 365, label: "1 year" },
+  { d: 730, label: "2 years" },
 ];
 
 /** Page frame: one readable width, so a 1760px screen doesn't stretch every row edge to edge. The top padding
@@ -76,7 +77,7 @@ function CustomRange({ value, maxDays, onApply, onClear }: { value: Custom | nul
   const field = "mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
   return (
     <form
-      className="glass mt-4 w-full flex-wrap items-end gap-3 rounded-[22px] p-4 flex"
+      className="glass mt-1 flex w-full flex-wrap items-end gap-3 rounded-[22px] p-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (!bad) onApply({ from, to });
@@ -91,7 +92,7 @@ function CustomRange({ value, maxDays, onApply, onClear }: { value: Custom | nul
         <input type="date" value={to} min={earliest} max={today} onChange={(e) => setTo(e.target.value)} className={field} />
       </label>
       <Button type="submit" variant="lime" disabled={bad}>Apply</Button>
-      {value && <Button type="button" variant="outline" onClick={onClear}>Clear</Button>}
+      <Button type="button" variant="outline" onClick={onClear}>{value ? "Clear" : "Cancel"}</Button>
       <p className="w-full text-sm text-muted-foreground">
         {bad ? "Pick a start date on or before the end date." : `Your plan keeps ${maxDays} days of history, so dates before ${earliest} are not available.`}
       </p>
@@ -99,34 +100,25 @@ function CustomRange({ value, maxDays, onApply, onClear }: { value: Custom | nul
   );
 }
 
-function RangePicker({ value, onPick, maxDays, custom, onCustom }: { value: number; onPick: (d: number) => void; maxDays: number; custom: boolean; onCustom: () => void }) {
-  const shown = RANGES.filter((r) => r.d <= maxDays);
-  const rail = useEdgeFade<HTMLDivElement>(custom ? -1 : value);
-  // 1154: on a phone the options stay on one row (short labels, the row scrolls with its edges fading),
-  // instead of wrapping into a second line that pushes the numbers down.
-  const opt = "relative h-11 pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-[''] shrink-0 whitespace-nowrap rounded-full px-3 text-sm font-medium tabular-nums transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] motion-reduce:transition-none sm:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+/** R1624: the range as one pill that says what is chosen and opens the whole list, so the room the seven options took is the profiles'. */
+function RangePicker({ value, onPick, maxDays, custom, onCustom, className }: { value: number; onPick: (d: number) => void; maxDays: number; custom: boolean; onCustom: () => void; className?: string }) {
+  const router = useRouter();
+  const now = custom ? "Custom range" : (RANGES.find((r) => r.d === value)?.label ?? `${value} days`);
   return (
-    <div ref={rail} role="radiogroup" aria-label="Time range" className="gseg edge-fade scrollbar-none flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full bg-secondary/60 p-1 hairline pwa:flex-1 pwa:p-0.5">
-      {shown.map((r) => (
-        <button key={r.d} type="button" role="radio" aria-checked={!custom && value === r.d} aria-label={r.label} onClick={() => onPick(r.d)} className={cn(opt, !custom && value === r.d ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
-          {!custom && value === r.d && <motion.span layoutId="range" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-          <span className="relative sm:hidden" aria-hidden="true">{r.short}</span>
-          <span className="relative hidden sm:inline" aria-hidden="true">{r.label}</span>
-        </button>
-      ))}
-      {/* 1140: your own two dates, inside the same plan window as the presets. */}
-      <button type="button" role="radio" aria-checked={custom} onClick={onCustom} className={cn(opt, custom ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}>
-        {custom && <motion.span layoutId="range" className="gseg-pane absolute inset-0 rounded-full bg-background shadow-sm" transition={T.glide} />}
-        <span className="relative">Custom</span>
-      </button>
-      {maxDays < 365 && (
-        <Link href="/billing" aria-label="More history" className="inline-flex h-11 pwa:relative pwa:h-10 pwa:before:absolute pwa:before:inset-x-0 pwa:before:-inset-y-0.5 pwa:before:content-[''] shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4">
-          {/* 1099: the short label keeps the four options on one row on a 360px phone */}
-          <span className="sm:hidden">More</span>
-          <span className="hidden sm:inline">More history</span>
-        </Link>
-      )}
-    </div>
+    <PopMenu
+      label={`Time range, ${now}`}
+      testId="range-picker"
+      className={cn("bg-secondary/60 hairline", className)}
+      items={[
+        ...RANGES.filter((r) => r.d <= maxDays).map((r) => ({ id: String(r.d), label: r.label, checked: !custom && value === r.d, onSelect: () => onPick(r.d) })),
+        // 1140: your own two dates, inside the same plan window as the presets.
+        { id: "custom", label: "Custom range", checked: custom, onSelect: onCustom },
+        ...(maxDays < 365 ? [{ id: "more", label: "More history", icon: ArrowUpRight, onSelect: () => router.push("/billing") }] : []),
+      ]}
+    >
+      <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="tabular-nums">{now}</span>
+    </PopMenu>
   );
 }
 
@@ -357,16 +349,39 @@ function Frequency({ rows, days, phrase }: { rows: AnalyticsSummary["byPlatform"
 }
 
 /** renderedAt: when the server built this page; a copy prefetched from the nav (1039) can be a while old. */
-export function AnalyticsView({ initial, connected, focusAccount = null, renderedAt, maxDays = 90, reports = { csv: true, pdf: true }, historyScope = null }: { initial: AnalyticsSummary; connected: Partial<Record<Platform, boolean>>; focusAccount?: string | null; renderedAt?: number; maxDays?: number; reports?: { csv: boolean; pdf: boolean }; historyScope?: string | null }) {
-  const url = (d: number, acct: string | null, c: Custom | null = null) => `/api/analytics?days=${d}${c ? `&from=${c.from}&to=${c.to}` : ""}${acct ? `&account=${encodeURIComponent(acct)}` : ""}`;
-  // 1114: the range and account you left Analytics on come back with you from another tab (a ?account= link wins).
+/** What the page shows or was asked for: a range, your own dates when it is not a preset, and whose numbers (`?account=`). */
+type Ask = { d: number; acct: string | null; c: Custom | null };
+const askUrl = ({ d, acct, c }: Ask) => `/api/analytics?days=${d}${c ? `&from=${c.from}&to=${c.to}` : ""}${acct ? `&account=${encodeURIComponent(acct)}` : ""}`;
+
+export function AnalyticsView({ initial, connected, profiles, focusAccount = null, renderedAt, maxDays = 90, reports = { csv: true, pdf: true }, historyScope = null }: { initial: AnalyticsSummary; connected: Partial<Record<Platform, boolean>>; profiles: ProfileRow[]; focusAccount?: string | null; renderedAt?: number; maxDays?: number; reports?: { csv: boolean; pdf: boolean }; historyScope?: string | null }) {
+  // R1624: whose numbers these are. Null is the page's own start: every profile, or the one picked on Home (`home`).
+  // "all" is every profile said out loud while one is picked on Home; anything else is a list of account ids.
+  const bar = useMemo(() => profiles.map(toBarProfile), [profiles]);
+  const home = useMemo(() => cleanPick(initial.accountIds ?? [], bar), [initial.accountIds, bar]);
+  const pickOf = (acct: string | null) => (acct === null ? home : cleanPick(readPick(acct), bar));
+  const askFor = (pick: readonly string[]) => (samePick(pick, home) ? null : (pickParam(pick) ?? ALL_PROFILES));
+
+  // 1114: the range and profiles you left Analytics on come back with you from another tab (a ?account= link wins).
   // A kept range paints in the first frame when its numbers are still remembered, else it loads like a click.
   const kept = useTabMemory<{ d: number; acct: string | null }>("analytics", (v) => {
     const o = v as { d?: unknown; acct?: unknown } | null;
-    return o && typeof o.d === "number" && RANGES.some((r) => r.d === o.d) && o.d <= maxDays && (o.acct === null || (typeof o.acct === "string" && o.acct.length <= 64)) ? (o as { d: number; acct: string | null }) : null;
+    return o && typeof o.d === "number" && RANGES.some((r) => r.d === o.d) && o.d <= maxDays && (o.acct === null || (typeof o.acct === "string" && o.acct.length <= 6500)) ? (o as { d: number; acct: string | null }) : null;
   });
-  const start = focusAccount ? null : kept.saved;
-  const [data, setData] = useState(() => (start && !start.acct && start.d !== initial.rangeDays ? (peekCached<AnalyticsSummary>(url(start.d, null)) ?? initial) : initial));
+  const [open] = useState(() => {
+    const linked = focusAccount ? cleanPick(readPick(focusAccount), bar) : [];
+    const page: Ask = { d: initial.rangeDays, acct: null, c: null };
+    const was = kept.saved;
+    const want: Ask = linked.length ? { ...page, acct: askFor(linked) } : was ? { ...page, d: was.d, acct: was.acct === null ? null : askFor(pickOf(was.acct)) } : page;
+    const there = want.d === page.d && want.acct === page.acct;
+    const hit = there ? initial : peekCached<AnalyticsSummary>(askUrl(want));
+    return { want, data: hit ?? initial, at: hit ? want : page };
+  });
+  const [data, setData] = useState(open.data);
+  /** What the numbers on screen belong to, and what was asked for last. They differ only while the page is loading. */
+  const [at, setAt] = useState<Ask>(open.at);
+  const [ask, setAsk] = useState<Ask>(open.want);
+  const [turns] = useState(latest);
+  const [failed, setFailed] = useState<Ask | null>(null);
   const reduce = useReducedMotion();
   const live = useLivePlatforms();
   const [loading, setLoading] = useState(false);
@@ -375,84 +390,76 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
   // 1154: the sentence follows the window the numbers really cover ("in the last 30 days", or the exact dates).
   const range = { ...preset, label: data.window.custom ? rangeLabel(data.window) : preset.label, phrase: rangePhrase(data.window) };
 
-  // 1037 drilldown: the combined list is remembered so picking one account never hides the others.
-  const [drill, setDrill] = useState<string | null>(null);
-  // History can drill even if the account has not published through Outlly yet.
-  const [historyAccount, setHistoryAccount] = useState<string | null>(() => focusAccount ?? start?.acct ?? null);
-  const [accounts, setAccounts] = useState(data.byAccount);
   // 1140: your own dates, and which metric the chart draws. Both only re-cut numbers that are already here.
-  const [custom, setCustom] = useState<Custom | null>(null);
   const [openCustom, setOpenCustom] = useState(false);
   const [metric, setMetric] = useState<ChartMetric>("views");
   const { save } = kept;
-  useEffect(() => save({ d: data.rangeDays, acct: drill }), [data.rangeDays, drill, save]);
-  const load = async (d: number, acct: string | null, quiet = false, c: Custom | null = null) => {
+  useEffect(() => save({ d: at.d, acct: at.acct }), [at.d, at.acct, save]);
+  /**
+   * The one loader. The bar and the range pill show what was asked for at once; the numbers follow, dimmed until then.
+   * A newer ask cancels the one before it, and an answer that is no longer the last one asked for is dropped, so the
+   * numbers of one profile never land under another's name. A failed ask goes back to what the numbers belong to.
+   */
+  const load = async (want: Ask, quiet = false) => {
+    const turn = turns.next();
+    setFailed(null);
+    setAsk(want);
     if (!quiet) setLoading(true);
     try {
       // Ranges are warmed once the page is idle (below), so switching is usually instant.
-      const next = await cachedApi<AnalyticsSummary>(url(d, acct, c), quiet ? 0 : 60_000);
+      const next = await cachedApi<AnalyticsSummary>(askUrl(want), quiet ? 0 : 60_000, turn.signal);
+      if (!turn.live()) return;
+      // The server only keeps the dates your plan covers and the profiles you may see; the answer says which.
+      const got: Ask = { d: next.window.custom ? want.d : next.rangeDays, acct: askFor(cleanPick(next.accountIds ?? [], bar)), c: next.window.custom ? want.c : null };
       setData(next);
-      // Only keep the custom dates when the server actually honoured them (it clamps to the plan window).
-      setCustom(next.window.custom ? c : null);
-      // The API ignores an id this person can't see, so only show the drill when it actually applied.
-      setDrill(acct && next.byAccount.some((a) => a.accountId === acct) ? acct : null);
-      if (!acct) setAccounts(next.byAccount);
+      setAt(got);
+      setAsk(got);
+    } catch (e) {
+      if (!turn.live()) return;
+      setAsk(at);
+      if (!quiet) setFailed(want);
+      else throw e;
     } finally {
-      setLoading(false);
+      if (turn.live()) setLoading(false);
     }
   };
-  // A spike alert links here with ?account=; open on that account (the API re-checks it belongs to you).
   useEffect(() => {
-    // Not limited to the current list: the link may be for another profile than the one picked on Home.
-    if (focusAccount) void load(initial.rangeDays, focusAccount).catch(() => {});
-    // 1114: a kept range or account that the first frame couldn't show yet.
-    else if (start && (start.acct || start.d !== data.rangeDays)) {
-      void load(start.d, start.acct).catch(() => {});
-      // The account list beside a drill is the whole range's.
-      if (start.acct && start.d !== initial.rangeDays) void cachedApi<AnalyticsSummary>(url(start.d, null)).then((n) => setAccounts(n.byAccount)).catch(() => {});
-    }
+    const was = focusAccount ? null : kept.late();
+    const back: Ask | null = was && { ...at, d: was.d, acct: was.acct === null ? null : askFor(pickOf(was.acct)) };
+    // A spike alert links here with ?account=, or 1114: a kept range or pick that the first frame couldn't show yet.
+    if (open.want !== open.at) void load(open.want);
+    // R1624: a full reload draws the page's own start first (the server does not know this tab), then what the tab held.
+    else if (back && (back.d !== at.d || back.acct !== at.acct)) void load(back);
     // A copy from the background preload may be a minute or two old, or from before a change made in this tab:
     // update it quietly (1039, 1114: judged on the server's clock).
-    else if (isStale(renderedAt, 30_000, lastWriteAt())) void load(data.rangeDays, null, true).catch(() => {});
+    else if (isStale(renderedAt, 30_000, lastWriteAt())) void load(at, true).catch(() => {});
     // The other ranges, so a switch doesn't wait on the server. 1114: not with nothing connected (no numbers to switch).
-    if (!Object.values(connected).some(Boolean)) return;
-    return whenIdle(() => RANGES.forEach((r) => r.d !== initial.rangeDays && r.d <= Math.min(maxDays, 90) && warmApi(url(r.d, null))), 1200);
+    const idle = Object.values(connected).some(Boolean) ? whenIdle(() => RANGES.forEach((r) => r.d !== initial.rangeDays && r.d <= Math.min(maxDays, 90) && warmApi(askUrl({ d: r.d, acct: null, c: null }))), 1200) : undefined;
+    return () => {
+      idle?.();
+      turns.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const pick = (d: number) => (d === data.rangeDays && !custom ? undefined : load(d, drill));
-  const pickAccount = (id: string | null) => {
-    if (id === drill && id === historyAccount) return;
-    setHistoryAccount(id);
-    void load(data.rangeDays, id, false, custom).catch(() => {
-      setHistoryAccount((current) => current === id ? drill : current);
-    });
+  const pick = useMemo(() => pickOf(ask.acct), [ask.acct, home, bar]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickedFaces = useMemo(() => (pick.length ? bar.filter((a) => pick.includes(a.id)).map((a) => ({ id: a.id, platform: a.platform })) : undefined), [pick, bar]);
+  const setPick = (next: readonly string[]) => {
+    const acct = askFor(next);
+    if (acct !== ask.acct) void load({ ...ask, acct });
   };
-  const applyCustom = (c: Custom) => load(data.rangeDays, drill, false, c);
-  // R1551: the shared account context. All accounts and one profile re-cut this page; one platform opens that
-  // platform's own dashboard, which is the platform view of the same numbers.
-  const router = useRouter();
-  const scopes = scopeGroups(
-    accounts.map((a) => ({ id: a.accountId, platform: a.platform, label: fmtHandle(a.username), sub: PLATFORM_META[a.platform as Platform]?.name ?? a.platform, avatar: a.avatar })),
-    Object.fromEntries(PLATFORMS.map((p) => [p, PLATFORM_META[p].name])),
-  );
-  const pickScope = (id: string) => {
-    const kind = scopeKind(id);
-    if (kind === "platform") return router.push(`/analytics/${scopePlatform(id)}`);
-    pickAccount(kind === "all" ? null : id);
+  const setRange = (d: number) => {
+    setOpenCustom(false);
+    if (d !== ask.d || ask.c) void load({ ...ask, d, c: null });
   };
   const [refreshing, setRefreshing] = useState(false);
   const [freshAt, setFreshAt] = useState<number | null>(null);
   const refresh = () => {
-    if (refreshing) return;
+    if (refreshing || loading) return;
     setRefreshing(true);
-    void load(data.rangeDays, drill, true, custom)
+    void load(at, true)
       .then(() => setFreshAt(Date.now()))
-      .catch(() => {})
+      .catch(() => setFailed(at))
       .finally(() => setRefreshing(false));
-  };
-  const clearCustom = () => {
-    setOpenCustom(false);
-    return load(data.rangeDays, drill);
   };
 
   // R1514: which view of the page is open (?view=, Overview by default). The tab bar changes it in place
@@ -500,28 +507,6 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     );
   }
 
-  if (!data.hasData) {
-    return (
-      <div className={FRAME}>
-        {/* Still the page's h1, but a slim card: the live numbers below are the real content here. */}
-        <section aria-labelledby="insight" className="glass mt-8 flex flex-col gap-5 rounded-[28px] p-6 sm:flex-row sm:items-center sm:p-8">
-          <Icon3D name="analytics" size={72} className="shrink-0" />
-          <div className="min-w-0 flex-1">
-            <h1 id="insight" className="display text-[clamp(1.8rem,3.2vw,2.5rem)]">Nothing published through Outlly yet.</h1>
-            <p className="mt-2 max-w-xl text-[15px] text-muted-foreground">Your accounts&apos; own numbers are live below. Once you publish from here, this page compares how each post did everywhere it went.</p>
-          </div>
-          <Button asChild variant="lime" size="lg" className="shrink-0">
-            <Link href="/create">
-              <Plus className="h-5 w-5" aria-hidden="true" /> Make your first one
-            </Link>
-          </Button>
-        </section>
-        <LiveStrip connected={connected} />
-        {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} />}
-      </div>
-    );
-  }
-
   // 1154: a comparison is only drawn when the period before was tracked too (lib/analytics/trend.ts).
   const viewsTrend = trend(data.totals.views, data.previous.views, data.periods, data.coverage);
   const change = viewsTrend.kind === "change" ? viewsTrend.pct : null;
@@ -532,9 +517,6 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
   // 1140: a platform you have not linked is listed as not connected, with the way to fix it, never as a zero.
   const offline = data.byPlatform.filter((b) => !b.connected && b.views <= 0);
   const maxP = Math.max(...shownP.map((b) => b.views), 1);
-  // The chart draws what the data holds, plus whatever is live, so a platform switched on mid-range is never
-  // left out of a total it is already part of.
-  const drawn = PLATFORMS.filter((p) => live.includes(p) || data.byPlatform.some((b) => b.platform === p && b.views > 0));
   const names = (xs: { platform: Platform }[]) => {
     const n = xs.map((x) => PLATFORM_META[x.platform].name);
     return n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}` : n[0];
@@ -574,7 +556,13 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
   };
   const spanText = data.window.custom ? rangeLabel(data.window) : `Last ${preset.label}`;
 
-  const drilled = drill ? (accounts.find((a) => a.accountId === drill) ?? null) : null;
+  // Named from the profiles these numbers belong to (`at`), never from a pick that is still loading.
+  const shownPick = pickOf(at.acct);
+  const inView = bar.filter((a) => picks(shownPick, a.id));
+  const drilled = shownPick.length === 1 ? (inView[0] ?? null) : null;
+  // The chart draws what the data holds, plus whatever is live, so a platform switched on mid-range is never
+  // left out of a total it is already part of. R1624: with profiles picked, a platform none of them is on stays out.
+  const drawn = PLATFORMS.filter((p) => (live.includes(p) && (!shownPick.length || inView.some((a) => a.platform === p))) || data.byPlatform.some((b) => b.platform === p && b.views > 0));
   // The headline is chosen from the numbers themselves (lib/analytics/core headline), so it never claims
   // growth that the snapshots do not hold.
   const head = buildHeadline({
@@ -585,15 +573,19 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
         .filter((h) => h.points.length >= 2)
         .map((h) => ({ h, gain: h.points[h.points.length - 1].value - h.points[0].value }))
         .sort((a, b) => b.gain - a.gain)[0];
-      return best2 && best2.gain > 0 ? { platform: best2.h.platform, name: PLATFORM_META[best2.h.platform].name, metric: best2.h.metric, gain: best2.gain } : null;
+      if (!best2 || best2.gain <= 0) return null;
+      // "Your Instagram profile" is only clear when there is one; with several in view, or one picked, it is named.
+      const who = drilled || inView.filter((a) => a.platform === best2.h.platform).length > 1 ? fmtHandle(best2.h.username) : null;
+      return { platform: best2.h.platform, name: PLATFORM_META[best2.h.platform].name, metric: best2.h.metric, gain: best2.gain, who };
     })(),
     bestPlatform: lead ? { platform: lead.row.platform, name: PLATFORM_META[lead.row.platform].name, share: lead.share } : null,
     bestDay: data.bestDay,
     bestDayLift: data.bestDayLift,
     viewsTrend,
     posts: data.byPlatform.reduce((n, b) => n + b.posts, 0),
-    rangePhrase: range.phrase,
-    accountName: drilled ? fmtHandle(drilled.username) : null,
+    // R1624: the dates have their own line under the headline.
+    rangePhrase: "",
+    accountName: drilled ? fmtHandle(drilled.name) : shownPick.length ? pickText(shownPick, bar) : null,
   });
 
   // Follower history, one line per account: never one summed line, because each platform counts its own way.
@@ -629,7 +621,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     quiet: quiet.filter((b) => b.reader).map((b) => ({ platform: b.platform, name: PLATFORM_META[b.platform].name })),
     posts: totalPosts,
   });
-  const showCompare = !drill && accounts.length >= 2;
+  const showCompare = data.byAccount.length >= 2;
   // Up or down, said on the chart itself (the same fair-comparison rule as the cards).
   const pts = (n: number) => `${Math.abs(n) >= 10 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)} points`;
   const trendNote =
@@ -866,60 +858,112 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
     </Link>
   );
 
-  return (
-    <div className={cn(FRAME, "transition-opacity", loading && "opacity-60")} aria-busy={loading}>
-      {/* The human headline comes first and is the page's h1 on every view. The range picker sits with it because it
-          changes exactly these numbers. R1514: compact, so the numbers that answer "how am I doing" are on the first screen. */}
-      {/* R1530: in the Home Screen app the header is the headline and one row of controls: the eyebrow, the notes and the
-          "Covering" line are left out there (the range pill already says the window). */}
-      {/* R1618: the headline has the full width, so it is one line on a wide screen and never more than two anywhere (it
-          used to share its row with the controls and broke into three). On a phone it scales with the screen (21px at
-          390, 19px at 360, 15px under 360), measured with the longest headlines. The notes, the window and "Published through
-          Outlly" are one small line under it; the controls and the account photos share the next row. */}
-      <header className="mt-5 lg:mt-6 pwa:mt-4">
-        <section aria-labelledby="insight" className="min-w-0">
-          <h1 id="insight" className="display text-balance text-[clamp(1.0625rem,5.3vw,1.3125rem)] leading-[1.15] max-[359px]:text-[0.9375rem] sm:text-[clamp(1.4rem,2.35vw,2.35rem)] sm:leading-[1.12] pwa:sm:text-[1.6rem] pwa:leading-tight">
-            {head.variant === "views" ? (
-              <>
-                {head.before}<span className="energy-text"><AnimatedNumber value={data.totals.views} tier="main" id="analytics:reach" /></span> views {range.phrase}.
-              </>
-            ) : (
-              <>
-                {head.before}
-                {head.value !== null && <span className="energy-text"><AnimatedNumber value={head.value} tier="main" id="analytics:headline" /></span>}
-                {head.after}
-              </>
-            )}
-          </h1>
-          <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-muted-foreground pwa:hidden" data-testid="analytics-meta">
-            {head.notes.map((n, i) => (
-              <li key={n} className="flex items-center gap-1.5">
-                {i === 0 && change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-4 w-4 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-4 w-4 text-warning" aria-hidden="true" />)}
-                {n}
-              </li>
-            ))}
-            <li>
-              Covering {rangeLabel(data.window)}, published through Outlly.{data.window.clamped ? ` Your plan keeps ${maxDays} days of history, so the range was trimmed to fit.` : ""}
-            </li>
-          </ul>
-        </section>
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-3 pwa:mt-3">
-          {/* The account pick filters every view, so it stays above the sections and never folds away. R1618: it takes the room
-              the controls leave (it swipes when the photos are wider), so a laptop keeps one row instead of two. */}
-          <AccountDrill accounts={accounts} active={drill} onPick={pickAccount} busy={loading} className="min-w-[9rem] flex-[1_1_0%]" />
-          <div className="ml-auto flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-wrap sm:gap-3">
-            {accounts.length > 0 && <ScopePicker groups={scopes} value={drill ?? ALL_SCOPE} onChange={pickScope} disabled={loading} className="max-sm:hidden" />}
-            <RangePicker value={data.rangeDays} onPick={pick} maxDays={maxDays} custom={!!custom} onCustom={() => setOpenCustom((v) => !v)} />
-            <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn("inline-grid h-11 w-11 shrink-0 place-items-center rounded-full hairline transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70 pwa:hidden", ring)}>
-              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
-            </button>
-            <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
-            <ReportButtons days={data.rangeDays} from={custom?.from ?? null} to={custom?.to ?? null} account={drill} csv={reports.csv} pdf={reports.pdf} />
-          </div>
+  const ringBtn = cn("inline-grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors duration-150 [@media(hover:hover)]:hover:bg-secondary/70", ring);
+  const dim = cn("transition-opacity duration-200 motion-reduce:transition-none", loading && "opacity-50");
+  const barShown = bar.length > 1 || bar.some((a) => a.issue);
+  /* R1624: the headline is the page's h1 on every view, with the range beside it because it changes exactly these
+     numbers; the dates and the comparison are one line under it. The profiles take the whole next row, with refresh and
+     download at its end. On a phone: headline, dates, range and download, then the profiles across the full width.
+     R1530: the Home Screen app leaves out the extra notes and the refresh button (it reloads by pulling down). */
+  const header = (
+    <header className="-mb-2 mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 sm:mb-0 sm:mt-3 sm:gap-y-2" data-testid="analytics-header">
+      <section aria-labelledby="insight" className={cn("col-span-2 min-w-0 sm:col-span-1", dim)}>
+        {/* R1618: never more than two lines. On a phone it scales with the screen (21px at 390, 19px at 360, 15px under 360). */}
+        <h1 id="insight" className="display text-balance text-[clamp(1.0625rem,5.3vw,1.3125rem)] leading-[1.15] max-[359px]:text-[0.9375rem] sm:text-[clamp(1.35rem,2vw,1.9rem)] sm:leading-[1.12] pwa:sm:text-[1.5rem] pwa:leading-tight">
+          {head.before}
+          {head.value !== null && <span className="energy-text"><AnimatedNumber value={head.value} tier="main" id={head.variant === "views" ? "analytics:reach" : "analytics:headline"} /></span>}
+          {head.after}
+        </h1>
+        <ul className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[13.5px] text-muted-foreground" data-testid="analytics-meta">
+          {/* The dot sits in the space before the comparison, so it is cut off when the comparison starts its own line. */}
+          <li className="min-w-0 overflow-hidden">
+            <span className="-ml-3.5 flex flex-wrap items-center">
+              <span className="pl-3.5 font-medium text-foreground">{rangeLabel(data.window)}</span>
+              {head.compare && (
+                <span className="relative flex items-center gap-1.5 pl-3.5">
+                  <span aria-hidden="true" className="absolute left-1">
+                    ·
+                  </span>
+                  {change !== null && Math.abs(change) >= 1 && (change >= 0 ? <ArrowUpRight className="h-4 w-4 text-success" aria-hidden="true" /> : <ArrowDownRight className="h-4 w-4 text-warning" aria-hidden="true" />)}
+                  {head.compare}
+                </span>
+              )}
+            </span>
+          </li>
+          {data.window.clamped && <li>Your plan keeps {maxDays} days of history, so the range was trimmed to fit.</li>}
+          {head.notes.filter((n) => n !== head.compare).map((n) => (
+            <li key={n} className="pwa:hidden [&:nth-child(n+3)]:hidden">{n}</li>
+          ))}
+        </ul>
+      </section>
+      {/* One profile connected, so no row of them: the range and the buttons share one place. */}
+      <div className={barShown ? "contents" : "col-span-2 flex items-center justify-between gap-1 sm:col-span-1 sm:justify-end"}>
+      <RangePicker value={ask.d} onPick={setRange} maxDays={maxDays} custom={!!ask.c} onCustom={() => setOpenCustom(true)} className={barShown ? "col-start-1 row-start-2 justify-self-start sm:col-start-2 sm:row-start-1 sm:justify-self-end" : undefined} />
+      <ProfilesBar accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics" problems={reconnectItems(profiles, view === "overview" ? "/analytics" : `/analytics?view=${view}`, "Sign in again so its numbers keep updating.")} className="col-span-2 row-start-3 sm:col-span-1 sm:col-start-1 sm:row-start-2" />
+      <div className={cn("flex items-center sm:gap-1", barShown && "col-start-2 row-start-2 justify-self-end")}>
+        <button type="button" onClick={refresh} aria-label="Refresh numbers" aria-busy={refreshing} title="Refresh numbers" className={cn(ringBtn, "text-muted-foreground [@media(hover:hover)]:hover:text-foreground pwa:hidden")}>
+          <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+        </button>
+        <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
+        <ReportButtons days={at.d} from={at.c?.from ?? null} to={at.c?.to ?? null} account={at.acct} csv={reports.csv} pdf={reports.pdf} />
+      </div>
+      </div>
+      {failed && (
+        <p role="alert" className="col-span-2 flex flex-wrap items-center gap-x-2 text-sm text-warning-ink">
+          <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+          Those numbers did not load, so you still see the last ones.
+          <button type="button" onClick={() => void load(failed)} className={cn("inline-flex min-h-11 items-center px-1 font-semibold underline underline-offset-4", ring)}>Try again</button>
+        </p>
+      )}
+      {openCustom && (
+        <div className="col-span-2">
+          <CustomRange
+            value={ask.c}
+            maxDays={maxDays}
+            onApply={(c) => {
+              setOpenCustom(false);
+              void load({ ...ask, c });
+            }}
+            onClear={() => setRange(ask.d)}
+          />
         </div>
-        {(openCustom || custom) && <CustomRange value={custom} maxDays={maxDays} onApply={applyCustom} onClear={clearCustom} />}
-      </header>
+      )}
+    </header>
+  );
 
+  // Nothing from these profiles in this range. Not an error, and not a zero to compare: the live numbers of the accounts
+  // are below, and the profiles and the range stay in reach above.
+  if (!data.hasData) {
+    return (
+      <div className={FRAME} aria-busy={loading}>
+        {header}
+        <div className={dim}>
+          <section aria-labelledby="nothing-yet" className="glass mt-4 flex flex-col gap-4 rounded-[24px] p-5 sm:flex-row sm:items-center sm:p-6">
+            <Icon3D name="analytics" size={56} className="shrink-0" />
+            <div className="min-w-0 flex-1">
+              <h2 id="nothing-yet" className="text-lg font-semibold tracking-tight">{shownPick.length ? `No posts from ${pickText(shownPick, bar)} in this range` : "No posts through Outlly in this range"}</h2>
+              <p className="mt-1 max-w-xl text-sm text-muted-foreground">{shownPick.length === 1 ? "Its" : "Your accounts'"} own numbers are live below. Posts you publish from Outlly are compared here.</p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              {shownPick.length > 0 && <Button type="button" variant="outline" onClick={() => setPick([])}>Show all profiles</Button>}
+              <Button asChild variant="lime">
+                <Link href="/create">
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Create a post
+                </Link>
+              </Button>
+            </div>
+          </section>
+          <LiveStrip connected={connected} picked={pickedFaces} />
+          {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={ask.acct} />}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={FRAME} aria-busy={loading}>
+      {header}
+      <div className={dim} data-testid="analytics-body">
       {/* R1514: Overview first. Key numbers, the trend, what to do next and what changed since your last visit. */}
       <FoldGroup id="ov" title="Overview" description="Key numbers, the trend and what to do next" icon={GROUP_ICON.ov} collapsible={!focus} hidden={!show("ov")}>
         {view !== "performance" && kpis}
@@ -965,7 +1009,7 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
 
       <FoldGroup id="content" title="Content performance" description="Your best posts and how each one did" icon={GROUP_ICON.content} collapsible={!focus} hidden={!show("content")}>
         <Standouts posts={data.standouts} avgViews={data.avgViews} />
-        {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={historyAccount} className="mt-3" />}
+        {historyScope && <AccountHistory key={historyScope} scope={historyScope} account={ask.acct} className="mt-3" />}
         {linked.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="text-sm text-muted-foreground">Reels, videos and carousels compared, per platform:</p>
@@ -982,16 +1026,17 @@ export function AnalyticsView({ initial, connected, focusAccount = null, rendere
         </div>
       </FoldGroup>
 
-      {/* R1383: the accounts' own live numbers, one card per account, following the pick in "By account". */}
+      {/* R1383: the accounts' own live numbers, one card per account, following the profiles picked above. */}
       <FoldGroup id="plat" title="Platform insights" description="Live numbers straight from each connected account" icon={GROUP_ICON.plat} collapsible={!focus} hidden={!show("plat")}>
-        <LiveStrip connected={connected} focus={drill} focusPlatform={drilled?.platform ?? null} inGroup />
+        <LiveStrip connected={connected} picked={pickedFaces} inGroup />
       </FoldGroup>
 
       {showCompare && (
         <FoldGroup id="adv" title="Advanced analytics" description="Compare accounts side by side" icon={GROUP_ICON.adv} collapsible={!focus} hidden={!show("adv")}>
-          <Compare accounts={accounts} />
+          <Compare key={data.byAccount.map((a) => a.accountId).sort().join()} accounts={data.byAccount} />
         </FoldGroup>
       )}
+      </div>
     </div>
   );
 }

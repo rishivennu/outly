@@ -1,16 +1,17 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { postFilter } from "@/lib/profiles";
+import type { SessionUser } from "@/lib/auth";
+import { pickedPosts } from "@/lib/posts/pick-server";
 import { inScope, type Scope } from "@/lib/profiles-core";
 import { postView, type PostView } from "@/lib/services";
 import type { AccountState } from "@/lib/posts/attention";
 import { dayKey } from "@/lib/client/tz";
 import { DRAFTS_PAGE, UPCOMING_PAGE, rangeOf, visibleDays } from "./range";
-import { BATCHES_MAX, SEARCH_PAGE, type CalBatch, type CalFilters, type CalSummary } from "./filters";
+import { BATCHES_MAX, SEARCH_PAGE, accountIdsOf, type CalBatch, type CalFilters, type CalSummary } from "./filters";
 import { ATTENTION_WHERE, filterWhere } from "./where";
 
-type U = Parameters<typeof postFilter>[0];
+type U = Pick<SessionUser, "id" | "scope">;
 
 /** A post as the calendar holds it: the shared view plus what "Requires attention" needs and PostView leaves out. */
 export type CalendarPost = PostView & { accountIds: Record<string, string | null>; slideCount: number };
@@ -29,9 +30,10 @@ async function view(rows: Row[]): Promise<CalendarPost[]> {
 }
 
 async function scoped(user: U, extra: Prisma.PostWhereInput, f?: CalFilters | null): Promise<Prisma.PostWhereInput> {
-  const { where } = await postFilter(user);
+  // R1624: the profiles picked on the page, with the posts not tied to a profile yet (lib/posts/pick-where.ts).
+  const where = await pickedPosts(user, accountIdsOf(f?.account), !!f?.every || !!f?.platform);
   // R1219: an archived post is out of the active views; the calendar is one. R1558: search and filters narrow it further.
-  return { AND: [{ userId: user.id, archivedAt: null }, where, extra, ...filterWhere(f)] };
+  return { AND: [{ userId: user.id, archivedAt: null }, where, extra, ...filterWhere(f && { ...f, account: null })] };
 }
 
 /** R1558: the account filter names them. */
@@ -118,10 +120,10 @@ export async function loadSearch(user: U, f: CalFilters | null, cursor: string |
 }
 
 /** R1558: the batches this studio booked (Create > Batch), newest first, for the Batch filter. */
-export async function loadBatches(user: U): Promise<CalBatch[]> {
+export async function loadBatches(user: U, f?: CalFilters | null): Promise<CalBatch[]> {
   const rows = await db.post.groupBy({
     by: ["batchId", "batchName"],
-    where: await scoped(user, { batchId: { not: null } }),
+    where: await scoped(user, { batchId: { not: null } }, f),
     _count: { _all: true },
     _min: { scheduledAt: true },
     _max: { scheduledAt: true, createdAt: true },
@@ -155,12 +157,12 @@ export async function loadBatches(user: U): Promise<CalBatch[]> {
 }
 
 /** R1558: the summary chips, one round trip: booked from now on, out or going out today and this week (in `tz`), and needing attention. */
-export async function loadSummary(user: U, tz: string, now = new Date()): Promise<CalSummary> {
+export async function loadSummary(user: U, tz: string, now = new Date(), f?: CalFilters | null): Promise<CalSummary> {
   const today = dayKey(now, tz);
   const d = rangeOf(visibleDays("day", today), tz);
   const w = rangeOf(visibleDays("week", today), tz);
   const booked: Prisma.PostWhereInput = { status: { not: "draft" } };
-  const base = await scoped(user, {});
+  const base = await scoped(user, {}, f);
   const count = (extra: Prisma.PostWhereInput) => db.post.count({ where: { AND: [base, extra] } });
   const [upcoming, inDay, inWeek, attention] = await Promise.all([
     count({ status: "scheduled", scheduledAt: { gte: now } }),

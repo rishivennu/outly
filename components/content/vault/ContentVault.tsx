@@ -145,7 +145,7 @@ export function ContentVault({ initial, accounts: firstAccounts, start }: { init
         lede={<p className="mt-2 max-w-2xl text-sm text-muted-foreground pwa:hidden">Posts made through Outlly, past posts imported from your accounts, drafts and unused uploads. Download an original or turn it into a new draft for other accounts.</p>}
       />
 
-      {/* R1502: the accounts as pills, platforms on top and their profiles under them. */}
+      {/* R1502: which accounts. R1624: the profiles bar, as on every page. */}
       <div className="mt-5">
         <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />
       </div>

@@ -21,9 +21,10 @@ describe("R1200 reconnect badge uses the real account status", () => {
     expect(s).toContain('{picked && picked.status !== "connected" ? (');
     expect(s).not.toContain('picked.status !== "active"');
   });
-  test("the account switcher flags only accounts that are not connected", () => {
-    const s = src("components/analytics/ProfileExtras.tsx");
-    expect(s).toContain('{a.status !== "connected" && <span');
-    expect(s).not.toContain('a.status !== "active"');
+  test("the account switcher flags only accounts that need a sign-in (R1624: the shared Connected Profiles Bar)", () => {
+    const s = src("lib/accounts-bar-core.ts");
+    expect(s).toContain('issue: p.status === "needs_reconnect" ? "Reconnect needed" : null');
+    expect(s).not.toContain('"active"');
+    expect(src("components/accounts/ProfilesBar.tsx")).toContain("{a.issue && (");
   });
 });

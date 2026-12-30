@@ -43,23 +43,23 @@ const card = (id: string, over: Partial<AccountCard> = {}): AccountCard => ({
 const slot = (platform: PlatformSlot["platform"], over: Partial<PlatformSlot> = {}): PlatformSlot => ({ platform, status: "not_connected", message: null, connect: null, ...over });
 
 describe("page order", () => {
-  test("main view (R1514 groups): By account, overview, performance, standouts, the live cards, then compare", () => {
+  test("main view (R1514 groups): the profiles, overview, performance, standouts, the live cards, then compare", () => {
     expect(view).toContain('titleId="trend"');
     expect(view).toContain('titleId="where"');
-    const main = view.slice(view.indexOf("<AccountDrill accounts="));
+    const main = view.slice(view.lastIndexOf("{header}"));
     const at = (s: string) => {
       const i = main.indexOf(s);
       expect(i).toBeGreaterThan(-1);
       return i;
     };
-    const order = [at("<AccountDrill"), at('<FoldGroup id="ov"'), at('<FoldGroup id="perf"'), at("<Standouts"), at("<LiveStrip connected={connected} focus={drill}"), at("<Compare")];
+    const order = [at("{header}"), at('<FoldGroup id="ov"'), at('<FoldGroup id="perf"'), at("<Standouts"), at("<LiveStrip connected={connected} picked={pickedFaces}"), at("<Compare")];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(main.match(/<LiveStrip/g)?.length).toBe(1);
   });
 
   test("the no-posts view still shows the live cards", () => {
-    const empty = view.slice(view.indexOf("if (!data.hasData) {"), view.indexOf("const viewsTrend"));
-    expect(empty).toContain("<LiveStrip connected={connected} />");
+    const empty = view.slice(view.indexOf("// Nothing from these profiles in this range."), view.lastIndexOf("{header}"));
+    expect(empty).toContain("<LiveStrip connected={connected} picked={pickedFaces} />");
   });
 });
 
@@ -122,19 +122,19 @@ describe("tiles", () => {
     expect(r.off.map((t) => t.platform)).toEqual(["instagram", "x"]);
   });
 
-  test("an account picked in By account shows only its card; an unknown pick shows them all", () => {
+  test("the picked profiles show only their own cards; a picked one with no card shows none, never everyone's (R1624)", () => {
     const base = { cards: [card("a"), card("b")], slots: [slot("x")], live: [...liveP], connected: { instagram: true } };
-    const one = splitTiles({ ...base, focus: "b" });
+    const one = splitTiles({ ...base, picked: [{ id: "b", platform: "instagram" }] });
     expect(one.on.map((t) => t.key)).toEqual(["b"]);
     expect(one.off).toEqual([]);
-    expect(splitTiles({ ...base, focus: "nope" }).on.length).toBe(2);
+    expect(splitTiles({ ...base, picked: [{ id: "a", platform: "instagram" }, { id: "b", platform: "instagram" }] }).on.map((t) => t.key)).toEqual(["a", "b"]);
+    expect(splitTiles({ ...base, picked: [{ id: "nope", platform: "instagram" }] }).on).toEqual([]);
   });
 
-  test("loading with an account picked shows one skeleton, so the section never shrinks after", () => {
-    const r = splitTiles({ cards: null, slots: [], live: [...liveP], connected: { instagram: true, youtube: true }, focus: "acc1", focusPlatform: "youtube" });
+  test("loading with profiles picked shows a skeleton each, so the section never shrinks after", () => {
+    const r = splitTiles({ cards: null, slots: [], live: [...liveP], connected: { instagram: true, youtube: true }, picked: [{ id: "acc1", platform: "youtube" }] });
     expect(r.on).toEqual([{ key: "wait:acc1", platform: "youtube" }]);
     expect(r.off).toEqual([]);
-    expect(view).toContain("focusPlatform={drilled?.platform ?? null}");
   });
 
   test("a platform the server cannot connect gets no Connect action", () => {

@@ -176,7 +176,7 @@ describe("editor seats: the UI never invites a reply or a retry it will refuse",
     const v = src("components/inbox/InboxView.tsx");
     expect(v).toContain("readOnly={readOnly}");
     expect(v).toContain("Editors can read comments. The workspace owner or a manager answers them.");
-    expect(v).toContain("if (readOnly || !text.trim() || busy || sending.current) return;"); // the form sends nothing (R1505: nor twice)
+    expect(v).toContain("if (readOnly || !text.trim() || readSend(draftKey).busy) return;"); // the form sends nothing (R1505: nor twice, R1624: nor after coming back)
     expect(v).toContain('placeholder={readOnly ? "Editors can\'t reply" : `Reply to ${first}…`}');
     expect(v).toContain("disabled={busy || readOnly || !text.trim() || over}"); // send (R1505: nor over the platform's limit)
     expect(v).toContain("disabled={thinking || readOnly}"); // reply ideas

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { inboxReplySchema } from "@/lib/validation";
 import { replyToComment } from "@/lib/inbox";
@@ -10,14 +11,17 @@ import { realUserId } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
+/** R1624: the account the reply was written for. Older clients do not send it. */
+const bodySchema = inboxReplySchema.extend({ accountId: z.string().min(1).max(64).optional() });
+
 export const POST = route(
   async (req, { user }) => {
-    const body = inboxReplySchema.parse(await req.json());
+    const body = bodySchema.parse(await req.json());
     // The slot is held before sending (so two replies at once can't both take the last one) and given back on failure.
     const slot = await reserveReply(user.id, `${body.commentId}:${randomUUID()}`);
     let reply: Awaited<ReturnType<typeof replyToComment>>;
     try {
-      reply = await replyToComment(user.id, body.targetId, body.commentId, body.text, user.scope, body.rootId ?? null);
+      reply = await replyToComment(user.id, body.targetId, body.commentId, body.text, user.scope, body.rootId ?? null, body.accountId ?? null);
     } catch (err) {
       await slot.release();
       // 1258: the creator sees a plain sentence; the platform's own words go to the log so a refusal can be traced.

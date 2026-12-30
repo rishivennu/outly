@@ -78,9 +78,9 @@ function useEntrance(grid: HTMLDivElement | null) {
  * never hidden behind the first. Every account is one LiveCard, one grid cell of one size (lv-grid in globals.css):
  * 1 to 4 equal columns by the section's width, an odd last row left short. Platforms with nothing linked are slim
  * pills in their own list under the grid (lv-pills: 1, 2 or 3 columns), so an empty card never sits beside real ones.
- * With an account picked in "By account" (focus), only that account's card shows, one cell wide.
+ * With profiles picked above (R1624: `picked`, one or several), only their cards show, one cell each.
  */
-export function LiveStrip({ connected, focus = null, focusPlatform = null, inGroup = false }: { connected: Partial<Record<Platform, boolean>>; focus?: string | null; focusPlatform?: Platform | null; inGroup?: boolean }) {
+export function LiveStrip({ connected, picked, inGroup = false }: { connected: Partial<Record<Platform, boolean>>; picked?: readonly { id: string; platform: Platform }[]; inGroup?: boolean }) {
   const who = useUserKey();
   const [cards, setCards] = useState<AccountCard[] | null>(() => keptAnswer(who)?.accounts ?? null);
   const [slots, setSlots] = useState<AccountsAnswer["slots"]>(() => keptAnswer(who)?.slots ?? []);
@@ -125,17 +125,19 @@ export function LiveStrip({ connected, focus = null, focusPlatform = null, inGro
   }, [who]);
 
   /* Order from what is connected, never from what has loaded, so no card jumps when the numbers land. */
-  const { on, off } = useMemo(() => splitTiles({ cards, slots, live, connected, focus, focusPlatform }), [cards, slots, live, connected, focus, focusPlatform]);
+  const { on, off } = useMemo(() => splitTiles({ cards, slots, live, connected, picked }), [cards, slots, live, connected, picked]);
   const anyConnected = Object.values(connected).some(Boolean);
-  if (!on.length && !off.length && !failed) return null;
+  if (!on.length && !off.length && !failed) return picked?.length ? <p className={cn("text-sm text-muted-foreground", !inGroup && "mt-6")}>No live numbers for {picked.length === 1 ? "this profile" : "these profiles"} yet.</p> : null;
 
   const loading = cards === null;
   const nudge = !failed && !on.length && !anyConnected;
-  const showing = focus && on.length === 1 && on[0].card ? on[0].card : null;
+  const one = picked?.length === 1 && on.length === 1 && on[0].card ? on[0].card : null;
   const desc = failed || nudge
     ? null
-    : showing
-      ? `Showing ${fmtHandle(showing.username)} only. Pick All accounts above for every account.`
+    : one
+      ? `Showing ${fmtHandle(one.username)} only. Pick All above for every profile.`
+      : picked?.length
+        ? `Showing ${picked.length} profiles. Pick All above for every one.`
       : "Followers and views straight from each platform. Open an account for its full dashboard.";
   return (
     <section aria-labelledby="live-strip" className={cn("ai-type lv-wrap", !inGroup && "mb-6 mt-8")}>

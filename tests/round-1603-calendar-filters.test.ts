@@ -88,10 +88,10 @@ describe("remembered pick", () => {
     as(other.user);
     expect(await (await prefsRoute.GET(req("/api/calendar/prefs"), { params: {} } as never)).json()).toEqual({ pick: null });
   });
-  test("no platform keeps no profiles", async () => {
+  test("R1624: profiles are kept without a platform, since the bar picks over any of them", async () => {
     const { user, ig1 } = await studio();
     as(user);
     await prefsRoute.PUT(req("/api/calendar/prefs", { method: "PUT", body: JSON.stringify({ platform: null, accounts: [ig1.id] }) }), { params: {} } as never);
-    expect(await (await prefsRoute.GET(req("/api/calendar/prefs"), { params: {} } as never)).json()).toEqual({ pick: { platform: null, accounts: [] } });
+    expect(await (await prefsRoute.GET(req("/api/calendar/prefs"), { params: {} } as never)).json()).toEqual({ pick: { platform: null, accounts: [ig1.id] } });
   });
 });

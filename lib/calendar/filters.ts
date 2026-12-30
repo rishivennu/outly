@@ -6,6 +6,7 @@
 import { PLATFORMS, PLATFORM_META, type Platform } from "@/lib/domain";
 import { MEDIA_Q_MAX } from "@/lib/media/library-core";
 import { fromTzParts, partsInTz } from "@/lib/client/tz";
+import { ALL_PROFILES, PICK_MAX } from "@/lib/accounts-bar-core";
 import { isView, placedAt, type CalView } from "./range";
 
 export const CAL_Q_MAX = MEDIA_Q_MAX;
@@ -13,9 +14,9 @@ export const SEARCH_PAGE = 50;
 export const BATCHES_MAX = 50;
 export const BATCH_ID = /^[A-Za-z0-9_-]{8,40}$/;
 export const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
-/** R1603: the quick bar picks several profiles: `account` may carry up to ACCOUNTS_MAX ids, comma separated (one id stays valid). */
-export const ACCOUNTS_MAX = 20;
-export const ACCOUNT_LIST = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,19}$/;
+/** R1603: `account` may carry up to ACCOUNTS_MAX ids, comma separated (one id stays valid). R1624: as many as the profiles bar can pick. */
+export const ACCOUNTS_MAX = PICK_MAX;
+export const ACCOUNT_LIST = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,99}$/;
 export const accountIdsOf = (account: string | null | undefined): string[] => (account ? [...new Set(account.split(",").filter((s) => ACCOUNT_ID.test(s)))].slice(0, ACCOUNTS_MAX) : []);
 export const accountParam = (ids: readonly string[]): string | null => {
   const clean = [...new Set(ids.filter((s) => ACCOUNT_ID.test(s)))].slice(0, ACCOUNTS_MAX);
@@ -37,7 +38,8 @@ export const CAL_STATUS_LABEL: Record<CalStatus, string> = {
 export const isCalStatus = (v: unknown): v is CalStatus => typeof v === "string" && (CAL_STATUSES as readonly string[]).includes(v);
 const isPlatform = (v: unknown): v is Platform => typeof v === "string" && (PLATFORMS as readonly string[]).includes(v);
 
-export type CalFilters = { q: string; platform: Platform | null; account: string | null; batch: string | null; status: CalStatus | null };
+/** `every` (R1624, ?account=all): every profile was asked for, so the one picked on Home does not narrow the answer. */
+export type CalFilters = { q: string; platform: Platform | null; account: string | null; batch: string | null; status: CalStatus | null; every?: true };
 export const FILTER_KEYS = ["q", "platform", "account", "batch", "status"] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 export const NO_FILTERS: CalFilters = { q: "", platform: null, account: null, batch: null, status: null };
@@ -58,9 +60,10 @@ export function parseFilters(s: Source): CalFilters {
   return {
     q: cleanQ(one(s, "q")),
     platform: isPlatform(platform) ? platform : null,
-    account: account && ACCOUNT_LIST.test(account) ? accountParam(accountIdsOf(account)) : null,
+    account: account && account !== ALL_PROFILES && ACCOUNT_LIST.test(account) ? accountParam(accountIdsOf(account)) : null,
     batch: batch && BATCH_ID.test(batch) ? batch : null,
     status: isCalStatus(status) ? status : null,
+    ...(account === ALL_PROFILES ? { every: true as const } : {}),
   };
 }
 
@@ -78,6 +81,14 @@ export const withFilters = (url: string, f: CalFilters) => {
   const p = filterParams(f);
   return p ? `${url}${url.includes("?") ? "&" : "?"}${p}` : url;
 };
+
+/** R1624: how the Calendar page asks: its bar decides alone, so no pick is said as "all". */
+export const askUrl = (url: string, f: CalFilters) => {
+  const u = withFilters(url, f);
+  return f.platform || f.account ? u : `${u}${u.includes("?") ? "&" : "?"}account=${ALL_PROFILES}`;
+};
+/** Only the profiles: what the summary counts and the batch list follow. */
+export const pickOnly = (f: CalFilters): CalFilters => ({ ...NO_FILTERS, platform: f.platform, account: f.account, ...(f.every ? { every: true as const } : {}) });
 
 export type FilterPill = { key: FilterKey; label: string };
 export function filterPills(f: CalFilters, names: { account?: (id: string) => string | undefined; batch?: (id: string) => string | undefined } = {}): FilterPill[] {

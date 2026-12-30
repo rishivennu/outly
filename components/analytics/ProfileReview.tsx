@@ -1,17 +1,21 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pollable } from "@/lib/client/idle";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, CircleAlert, Clock, LayoutGrid, RefreshCw, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { ProfilesBar } from "@/components/accounts/ProfilesBar";
 import { Pip } from "@/components/brand/Pip";
 import { PlatformOrb, PLATFORM_HALO } from "@/components/shared/PlatformIcon";
 import { useToast } from "@/components/shared/Toast";
 import { InfoNote } from "@/components/ui/InfoNote";
-import { api, ApiError, swrApi } from "@/lib/client/api";
-import { PLATFORM_META } from "@/lib/domain";
+import { api, ApiError, forgetCached, swrApi } from "@/lib/client/api";
+import { latest } from "@/lib/client/latest";
+import { useProfilePick } from "@/lib/client/profile-pick";
+import { cleanPick, orderProfiles, pickParam, pickText, profileLabel, reconnectItems, toBarProfile, type ProfilePick, type ProfileRow } from "@/lib/accounts-bar-core";
+import { PLATFORM_META, isCorePlatform } from "@/lib/domain";
 import { cn, compact } from "@/lib/utils";
-import { pillarMethod, type ProfileReview as Review, type ReviewStat } from "@/lib/live/review-core";
+import { pillarMethod, placeName, type ProfileReview as Review, type ReviewStat } from "@/lib/live/review-core";
 import type { LiveTotals } from "@/lib/live/review";
 import { AnimatedNumber } from "@/components/shared/AnimatedNumber";
 import { cssTiming } from "@/lib/motion/numbers";
@@ -143,7 +147,8 @@ function Shimmer({ lines = 3 }: { lines?: number }) {
 /* Live views                                                           */
 /* ------------------------------------------------------------------ */
 
-function LiveViews({ delay, className }: { delay: number; className?: string }) {
+/** `query` (R1624) says whose views these are. The page gives another pick another counter, so none carries over. */
+function LiveViews({ delay, query, className }: { delay: number; query: string; className?: string }) {
   const [data, setData] = useState<LiveTotals | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -161,12 +166,12 @@ function LiveViews({ delay, className }: { delay: number; className?: string }) 
       // First paint may use the copy the nav warmed (1039); every poll after that asks the server.
       if (first.current === null && !shown.current) {
         shown.current = true;
-        await swrApi<LiveTotals>("/api/analytics/live", show, { fresh: 20_000, keep: 2 * 60_000 });
-      } else show(await api<LiveTotals>("/api/analytics/live"));
+        await swrApi<LiveTotals>(`/api/analytics/live${query}`, show, { fresh: 20_000, keep: 2 * 60_000 });
+      } else show(await api<LiveTotals>(`/api/analytics/live${query}`));
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [query]);
 
   useEffect(() => {
     let alive = true;
@@ -225,9 +230,9 @@ function LiveViews({ delay, className }: { delay: number; className?: string }) 
       {!!data?.platforms.length && (
         <ul className="mt-4 flex flex-col gap-2.5">
           {data.platforms.map((p) => (
-            <li key={p.platform} className="flex items-center gap-3 text-[15px]">
+            <li key={p.accountId ?? p.platform} className="flex items-center gap-3 text-[15px]">
               <PlatformOrb platform={p.platform} size={22} />
-              <span className="w-24 shrink-0 truncate">{PLATFORM_META[p.platform].name}</span>
+              <span className="w-24 shrink-0 truncate">{placeName(p, data.platforms)}</span>
               <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
                 <motion.span className="absolute inset-y-0 left-0 rounded-full" style={{ background: PLATFORM_HALO[p.platform] }} initial={false} animate={{ width: `${((p.views ?? 0) / max) * 100}%` }} transition={{ duration: 0.9, ease: EASE }} />
               </span>
@@ -298,34 +303,67 @@ function Method({ sample }: { sample: number }) {
  * R1382: two independent column stacks on xl (the numbers, then what they mean), one stack below that, in the
  * same DOM order, so every card is only as tall as its own content and no row stretches a card to its neighbour.
  *
- * The scope line says what the numbers cover. The review is worked out server side over every connected
- * account and the last 30 days (lib/live/review collectFacts); the page never pretends to filter what the
+ * The scope line says what the numbers cover. The review is worked out server side over the picked accounts and the
+ * last 30 days (lib/live/review collectFacts); the page never pretends to filter what the
  * server has not filtered.
+ *
+ * R1624: the profiles bar. All of them by default, one or several picked: the score, the live counter and the written
+ * review are then of those alone. Another pick clears the page to its loading look and an answer that comes late for
+ * the old one is dropped, so one profile's score never shows under another's photo. Only platforms the review can
+ * score are in the bar; the rest are named beside it.
  */
-export function ProfileReview() {
+export function ProfileReview({ accounts, asked }: { accounts: readonly ProfileRow[]; asked?: ProfilePick }) {
   const toast = useToast();
+  const rows = useMemo(() => orderProfiles(accounts.filter((a) => isCorePlatform(a.platform))), [accounts]);
+  const bar = useMemo(() => rows.map(toBarProfile), [rows]);
+  const problems = useMemo(() => reconnectItems(rows, "/profile-review", "Its sign-in ended, so its live numbers are left out of the review."), [rows]);
+  const elsewhere = useMemo(() => orderProfiles(accounts.filter((a) => !isCorePlatform(a.platform))).map((a) => ({ id: a.id, platform: a.platform, name: profileLabel(toBarProfile(a)), avatar: a.avatar ?? null, what: "The review scores Instagram, YouTube and X. Its numbers are in Analytics." })), [accounts]);
+  const { pick, setPick } = useProfilePick("review", bar, asked);
+  const param = pickParam(pick);
+  const query = param ? `?account=${param}` : "";
+  const onPick = (next: string[]) => {
+    setPick(next);
+    // The address follows, or a reload of a link that named a profile would go back to it.
+    const p = pickParam(cleanPick(next, bar));
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${p ? `?account=${p}` : ""}${window.location.hash}`);
+  };
   const [state, setState] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reduce = useReducedMotion();
 
+  const [turn] = useState(latest);
+  const [deepTurn] = useState(latest);
   const load = useCallback(() => {
+    const { live } = turn.next();
     setError(null);
-    swrApi<Loaded>("/api/analytics/review", setState).catch((e) => setError(e instanceof ApiError ? e.message : "The review couldn't load."));
-  }, []);
-  useEffect(load, [load]);
+    setState(null);
+    swrApi<Loaded>(`/api/analytics/review${query}`, (d) => live() && setState(d)).catch((e) => live() && setError(e instanceof ApiError ? e.message : "The review couldn't load."));
+  }, [query, turn]);
+  useEffect(() => {
+    load();
+    return () => {
+      turn.stop();
+      // A review being written for the last pick finishes and is saved on the server; it just no longer lands here.
+      deepTurn.stop();
+      setBusy(false);
+    };
+  }, [load, turn, deepTurn]);
 
   const deep = async () => {
     if (busy) return;
+    const { live } = deepTurn.next();
     setBusy(true);
     try {
-      const r = await api<Loaded>("/api/analytics/review", { method: "POST" });
+      const r = await api<Loaded>(`/api/analytics/review${query}`, { method: "POST" });
+      forgetCached("/api/analytics/review");
+      if (!live()) return;
       setState(r);
       toast("Your Pip AI review is ready.", "ok");
     } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Pip AI didn't answer just now. Try again in a minute.", "error");
+      if (live()) toast(e instanceof ApiError ? e.message : "Pip AI didn't answer just now. Try again in a minute.", "error");
     } finally {
-      setBusy(false);
+      if (live()) setBusy(false);
     }
   };
 
@@ -336,6 +374,7 @@ export function ProfileReview() {
   const stats = (r?.stats ?? []).filter((s) => s.key !== "views");
   const hasAudience = !!r && (!!r.audience || !!r.bestTimes || !!r.contentMix || r.source === "rules");
   const scopeNames = r?.platforms.map((p) => PLATFORM_META[p].name) ?? [];
+  const picked = pick.length ? pickText(pick, bar).replace(/^all\b/, "All") : null;
 
   const action = (
     <button
@@ -352,6 +391,7 @@ export function ProfileReview() {
   );
 
   const head = (
+    <>
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0 max-w-2xl">
         <h1 id="pr-title" className="display text-[clamp(1.8rem,3.2vw,2.5rem)]">Profile Review</h1>
@@ -361,7 +401,7 @@ export function ProfileReview() {
         <dl className="mt-4 flex flex-wrap gap-2 text-[13px]" aria-label="What this review covers" data-testid="review-scope">
           <div className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/70 px-3 hairline">
             <dt className="text-muted-foreground">Accounts</dt>
-            <dd className="font-semibold">{r ? (scopeNames.length ? `All connected: ${scopeNames.join(", ")}` : "Posts published through Outlly") : "Loading"}</dd>
+            <dd className="font-semibold">{picked ? picked : r ? (scopeNames.length ? `All connected: ${scopeNames.join(", ")}` : "Posts published through Outlly") : "Loading"}</dd>
           </div>
           <div className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-secondary/70 px-3 hairline">
             <dt className="text-muted-foreground">Period</dt>
@@ -374,6 +414,8 @@ export function ProfileReview() {
         {!error && action}
       </div>
     </header>
+    <ProfilesBar accounts={bar} pick={pick} onPick={onPick} label="Profiles in Profile Review" problems={problems} elsewhere={elsewhere} elsewhereTitle="Not in Profile Review" className="mt-4" />
+    </>
   );
 
   if (error)
@@ -422,7 +464,7 @@ export function ProfileReview() {
             {r && !busy && r.sample > 0 && <p className="mt-4 text-sm text-muted-foreground">Based on {r.sample} posts{r.platforms.length ? ` across ${r.platforms.map((p) => PLATFORM_META[p].name).join(", ")}` : ""}.</p>}
           </Tile>
 
-          <LiveViews delay={0.05} />
+          <LiveViews delay={0.05} key={query} query={query} />
 
           {(stats.length > 0 || !r) && (
             <Tile label="Followers and engagement" delay={0.08}>
@@ -478,11 +520,11 @@ export function ProfileReview() {
               <p className="mt-1 text-sm text-muted-foreground">Each platform is scored on its own numbers. They are never added together.</p>
               <ul className="mt-3 flex flex-col gap-2">
                 {r.perPlatform.map((p) => (
-                  <li key={p.platform} className="flex gap-3 rounded-2xl bg-secondary/50 p-3">
+                  <li key={p.accountId ?? p.platform} className="flex gap-3 rounded-2xl bg-secondary/50 p-3">
                     <PlatformOrb platform={p.platform} size={36} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2 text-[15px]">
-                        <span className="font-semibold">{PLATFORM_META[p.platform].name}</span>
+                        <span className="min-w-0 truncate font-semibold">{placeName(p, r.perPlatform)}</span>
                         {p.score !== null && <span className="tabular font-semibold">{p.score}<span className="font-normal text-muted-foreground">/100</span></span>}
                       </div>
                       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{busy ? <span className="pr-shimmer inline-block h-3 w-40 rounded-full" /> : p.verdict}</p>

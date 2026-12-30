@@ -5,12 +5,12 @@ import { InfoNote } from "@/components/ui/InfoNote";
 import { SelectMenu, type SelectOption } from "@/components/shared/SelectMenu";
 import { api, ApiError } from "@/lib/client/api";
 import { objectiveOptions } from "@/lib/intelligence/brand-core";
-import { accountParam, type IntelScope } from "@/lib/intelligence/scope-core";
+import { latest } from "@/lib/client/latest";
+import { sameScope, scopeParams, type IntelScope } from "@/lib/intelligence/scope-core";
 import { scrollPageTo } from "@/lib/motion/smooth";
 import { reduced } from "@/lib/motion/prefs";
 import { DUR, cssEase } from "@/lib/motion/tokens";
 import { cn } from "@/lib/utils";
-import { useUser } from "@/components/shell/UserContext";
 import { BestPerformingContent } from "./BestPerformingContent";
 import { ClientSwitcher } from "./ClientSwitcher";
 import { FormatPerformance } from "./FormatPerformance";
@@ -32,7 +32,7 @@ import { WeeklyReport } from "./WeeklyReport";
 import { DAY_OPTIONS, emptyStateText, hasEnoughPosts, hasOutcomeLine, overviewUrl, type ClientProfile } from "./view-core";
 import { FoldProvider } from "./Fold";
 import { defaultFolds, foldOpen, setAllFolds, toggleFold, type Folds } from "./fold-core";
-import { DEFAULT_TAB, SECTIONS, agoText, learningChip, pageQuery, requestGate, rovingIndex, sameChoice, sectionOfTab, tabForHash, type PlatformPredictions, type ReadChoice, type ScopeProfile, type SectionId, type TabKey } from "./hub-core";
+import { DEFAULT_TAB, PERSONAL_ALL_ACCOUNTS_NOTE, SECTIONS, agoText, learningChip, pageQuery, requestGate, rovingIndex, sameChoice, sectionOfTab, tabForHash, type PlatformPredictions, type ReadChoice, type ScopeProfile, type SectionId, type TabKey } from "./hub-core";
 import { useLearningStatus, useNow } from "./useLearningStatus";
 import type { Objective, Overview, StoredOutcome } from "./types";
 
@@ -45,8 +45,10 @@ import type { Objective, Overview, StoredOutcome } from "./types";
  * R1618 (user, 12-29): the five sections are tabs (?tab=, Overview left out), one panel on screen; every panel stays
  * mounted, so the baselines still feed Content patterns and a card keeps its state across tabs. A #card link opens
  * its tab, then the card. The header is one compact block: title, subtitle, then scope, objective and window.
- * On a phone the last analysis, the model state, Refresh and settings share one band, scope and objective share
- * a row and the window spans the next, so the tabs start in the first screen instead of after seven rows.
+ * On a phone the last analysis, the model state, Refresh and settings share one band, then the profiles, the
+ * objective and the window, so the tabs start in the first screen instead of after seven rows.
+ * R1624: the profiles bar picks whose posts are read. Another pick cancels the read before it, and until its own
+ * numbers land the cards make room for a quiet placeholder: one profile's numbers never sit under another's photo.
  */
 const OBJECTIVES = objectiveOptions();
 const OBJECTIVE_OPTIONS: SelectOption<Objective>[] = OBJECTIVES.map((o) => ({ value: o.id, label: o.label, sub: o.proxy ? "Measured by a proxy" : undefined }));
@@ -106,6 +108,10 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
   const adopted = useRef(false);
   // R1553: only the newest request may land, so a slow older read never sits under a newer choice.
   const gate = useRef(requestGate());
+  const [turn] = useState(latest);
+  useEffect(() => () => turn.stop(), [turn]);
+  // R1624: the scope the numbers on screen were read for.
+  const [readFor, setReadFor] = useState<IntelScope>(initialScope);
   const objectiveRef = useRef(objective);
   objectiveRef.current = objective;
   // The choice whose read is on screen; a failed switch goes back to it instead of leaving the old numbers under a new label.
@@ -123,12 +129,15 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
 
   const load = useCallback(async (d: number, o: Objective | null, c: string, s: IntelScope) => {
     const my = gate.current.next();
+    const { signal } = turn.next();
+    const who = scopeParams(s);
     setLoading(true);
     setError(null);
     try {
-      const r = await api<Overview>(overviewUrl(d, o, s.kind === "account" ? accountParam(s.id) : null, c || null, s.kind === "platform" ? s.platform : null));
+      const r = await api<Overview>(overviewUrl(d, o, who.account ?? null, c || null, who.platform ?? null), { signal });
       if (!gate.current.isLatest(my)) return;
       setData(r);
+      setReadFor(s);
       good.current = { days: d, objective: r.objective, client: c, scope: s };
       if (r.objective !== objectiveRef.current) {
         adopted.current = true;
@@ -148,7 +157,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
     } finally {
       if (gate.current.isLatest(my)) setLoading(false);
     }
-  }, []);
+  }, [turn]);
 
   useEffect(() => {
     if (first.current) {
@@ -252,11 +261,11 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
   const chip = learningChip(learning.status, personal.enabled);
   const enough = !!data && hasEnoughPosts(data.posts);
   // R1553: the baselines read every account, so anything narrower than every account says so on those cards.
-  const { view } = useUser();
-  const narrowed = scope.kind !== "all" || (!!view && scopeProfiles.some((p) => p.id === view));
+  const narrowed = scope.kind !== "all";
+  const switching = !!data && !sameScope(scope, readFor);
 
   return (
-    <div className={cn("page-frame pb-20", loading && "opacity-60")} aria-busy={loading}>
+    <div className={cn("page-frame pb-20", loading && !switching && "opacity-60")} aria-busy={loading}>
       <header className="mt-6 grid gap-3 lg:mt-10">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0">
@@ -285,7 +294,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
         <div data-testid="intel-controls" className="flex min-w-0 flex-wrap items-center gap-2">
           <ScopePicker value={scope} onChange={setScope} profiles={scopeProfiles} />
           {/* R1618: the objective is a picker (four choices crowded the row on a phone); it still only changes this view.
-              On a phone it drops "Judged by" for its mark so it shares the scope's row. */}
+              On a phone it drops "Judged by" for its mark. */}
           <SelectMenu
             value={objectiveId}
             options={OBJECTIVE_OPTIONS}
@@ -332,9 +341,19 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
         </p>
       )}
 
+      {switching && (
+        <div role="status" className="mt-6 grid gap-3">
+          <span className="sr-only">Reading the posts of the profiles you picked...</span>
+          <div aria-hidden="true" className="h-40 animate-pulse rounded-[28px] bg-secondary/50 motion-reduce:animate-none" />
+          <div aria-hidden="true" className="h-28 animate-pulse rounded-[28px] bg-secondary/50 motion-reduce:animate-none" />
+        </div>
+      )}
+
       {data && (
         <TabOn.Provider value={tab}>
         <FoldProvider value={folds}>
+        {/* Hidden, not unmounted: the cards that read every account keep what they already loaded. */}
+        <div className={switching ? "hidden" : undefined}>
           <div role="group" aria-label="All sections" className="mt-4 flex flex-wrap items-center justify-end gap-1">
             <button type="button" className={fold} onClick={() => setChoice((c) => setAllFolds(c, true))}>
               <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
@@ -361,6 +380,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
 
             <Section id="intel-sec-recs">
               {enough && <NextContentRecommendations recommendations={data.recommendations} reason={data.recommendationsReason} outcomes={outcomes} />}
+              {personal.enabled && narrowed && <p className="px-1 text-[13px] font-medium text-muted-foreground">{PERSONAL_ALL_ACCOUNTS_NOTE}</p>}
               {personal.enabled && <PersonalRecommendations client={client || null} />}
               {!enough && !personal.enabled && <p className="px-1 text-sm text-muted-foreground">Recommendations appear once there are enough posts in this window to compare.</p>}
             </Section>
@@ -389,6 +409,7 @@ export function IntelligenceView({ initial, initialProfiles = null, initialScope
               <WeeklyReport data={data} savedObjective={savedObjective} client={client || null} />
             </Section>
           </div>
+        </div>
         </FoldProvider>
         </TabOn.Provider>
       )}

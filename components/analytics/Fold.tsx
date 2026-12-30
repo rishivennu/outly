@@ -200,7 +200,7 @@ export function FoldGroup({ id, title, description, icon, collapsible = true, ch
   const did = description ? `${tid}-d` : undefined;
   const head = "text-[17px] font-semibold leading-tight tracking-tight sm:text-lg";
   return (
-    <section aria-labelledby={tid} data-group={id} hidden={hidden} className={cn("an-group mt-7 first:mt-5", className)}>
+    <section aria-labelledby={tid} data-group={id} hidden={hidden} className={cn("an-group mt-7 first:mt-4", className)}>
       {/* R1530: a view shown on its own (Performance, Audience...) already has its name in the view menu above, so in the
           Home Screen app this heading is for screen readers only. */}
       <div className={cn("group relative flex min-h-11 items-center gap-3 rounded-2xl py-1", !collapsible && "pwa:sr-only")}>

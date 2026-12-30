@@ -1,8 +1,9 @@
 import { getCurrentUser, realUserId } from "@/lib/auth";
 import { accountStates, loadRangePage, loadSummary, loadUnscheduled } from "@/lib/calendar/load";
-import { hasFilters, parseFilters } from "@/lib/calendar/filters";
-import { cleanPick, withPick } from "@/lib/calendar/quick-bar-core";
-import { isPlatform } from "@/lib/domain";
+import { parseFilters, pickOnly } from "@/lib/calendar/filters";
+import { selectable } from "@/lib/calendar/quick-bar-core";
+import { barPick, savedPick, withBarPick } from "@/lib/calendar/page-pick";
+import { activeProfile } from "@/lib/profiles";
 import { readUiPrefs } from "@/lib/ui-prefs";
 import { isDayKey, rangeOf, visibleDays } from "@/lib/calendar/range";
 import { dayKey } from "@/lib/client/tz";
@@ -22,18 +23,21 @@ export default async function CalendarPage(props: { searchParams: Promise<Record
   const sp = await props.searchParams;
   const asked = sp.day;
   // R1558: search and filters live in the address, so a reload or a shared link opens the same narrowed Calendar.
-  // R1603: with no platform or account in it, the quick bar's last pick for this workspace (stale accounts dropped),
-  // so the first paint is already narrowed.
+  // R1603: with no profiles in it, this page's last pick for this workspace (stale accounts dropped), so the first
+  // paint is already narrowed. R1624: with none kept either, the profile picked on Home, shown as picked in the bar.
   const [accounts, prefs] = await Promise.all([accountStates(user.id, user.scope), readUiPrefs(realUserId(user)).catch(() => null)]);
   const fromAddress = parseFilters(sp);
-  const saved = !fromAddress.platform && !fromAddress.account ? prefs?.calPick?.find((p) => p.owner === user.id) : undefined;
-  const parsed = saved ? withPick(fromAddress, cleanPick({ platform: saved.platform && isPlatform(saved.platform) ? saved.platform : null, accounts: saved.accounts }, accounts)) : fromAddress;
-  const filters = hasFilters(parsed) ? parsed : null;
+  const asks = !!fromAddress.platform || !!fromAddress.account || !!fromAddress.every;
+  const live = selectable(accounts);
+  const saved = asks ? undefined : prefs?.calPick?.find((p) => p.owner === user.id);
+  const home = asks || saved ? null : await activeProfile(user);
+  const parsed = saved ? withBarPick(fromAddress, savedPick(saved, live)) : home ? withBarPick(fromAddress, barPick({ platform: null, account: home.id }, live)) : fromAddress;
+  const filters = { ...parsed, every: true as const };
   const start = isDayKey(asked) ? asked : null;
   const today = dayKey(new Date(), user.timezone);
   const days = start ? visibleDays("day", start) : visibleDays("week", today);
   const { from, to } = rangeOf(days, user.timezone);
-  const [{ posts, truncated }, drafts, summary] = await Promise.all([loadRangePage(user, from, to, filters), loadUnscheduled(user, null, undefined, filters), loadSummary(user, user.timezone)]);
+  const [{ posts, truncated }, drafts, summary] = await Promise.all([loadRangePage(user, from, to, filters), loadUnscheduled(user, null, undefined, filters), loadSummary(user, user.timezone, new Date(), pickOnly(filters))]);
   // 1114: may open from the background preload; brings itself up to date when that copy is 2 minutes old.
   return (
     <>

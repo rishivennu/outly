@@ -5,8 +5,9 @@ import { useUserKey } from "@/components/shell/UserContext";
 /**
  * 1114: a tab's own choices (a range, a filter, a week) kept while you visit other tabs, so coming back finds it as
  * you left it. Per browser tab (sessionStorage), per account (keyed by a hash of who is signed in), and for half an
- * hour: a tab left alone longer opens on its defaults. Restored only when the page is created in the browser (a
- * tab switch); a full load renders the server's defaults, so the HTML and hydration always agree.
+ * hour: a tab left alone longer opens on its defaults. Restored at once when the page is created in the browser (a
+ * tab switch); a full load renders the server's defaults, so the HTML and hydration always agree. R1624: a page that
+ * should survive a reload asks for it after that, with `late()`.
  */
 const KEEP = 30 * 60_000;
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -64,7 +65,10 @@ export function changeGate(restored = false) {
   };
 }
 
-/** `saved`: what this tab held last time (validated by `valid`), read once when the page is created. `save` keeps it. */
+/**
+ * `saved`: what this tab held last time (validated by `valid`), read once when the page is created. `save` keeps it.
+ * `late`: the same after a full load, where `saved` is always null; for an effect that runs once on mount.
+ */
 export function useTabMemory<T>(section: string, valid: (v: unknown) => T | null) {
   const who = useUserKey();
   const client = useClientRender();
@@ -82,5 +86,6 @@ export function useTabMemory<T>(section: string, valid: (v: unknown) => T | null
     },
     [key, gates, saved],
   );
-  return { saved, save };
+  const late = (): T | null => (saved === null && key ? valid(readTab(key)) : null);
+  return { saved, save, late };
 }

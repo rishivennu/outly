@@ -8,6 +8,7 @@ import { DEFAULT_RANGE_DAYS } from "../live/ranges";
 import { entitlements } from "../billing/entitlements";
 import { analyticsWindow } from "../billing/plan-rules";
 import { analyticsScope, listProfiles } from "../profiles";
+import { ALL_PROFILES, readPick } from "../accounts-bar-core";
 import { buildAccountHistory, HISTORY_MAX_ACCOUNTS, historyDays, isHistoryPlatform, type HistoryAnswer, type HistoryPlatform } from "./history-core";
 
 /**
@@ -21,7 +22,8 @@ export function historyScopeKey(ownerId: string, ids: readonly string[] | null) 
 type Read = (ownerId: string, platform: HistoryPlatform, opts: { accountId: string; days: number }) => Promise<PlatformDashboard>;
 
 /**
- * The connected Instagram and YouTube accounts this person may see (one when `account` is given), each with its
+ * The connected Instagram and YouTube accounts this person may see (those in `account` when it is given: one id,
+ * several with commas, or "all" for every one whatever is picked on Home, R1624), each with its
  * recent posts from the same cached live dashboard the rest of Analytics reads. Nothing is written and no new
  * platform scope is used. An `account` outside this person's accounts is a 404, the same as one that never existed.
  */
@@ -33,8 +35,10 @@ export async function accountHistory(user: Pick<SessionUser, "id" | "scope">, ac
   const scope = historyScopeKey(user.id, inScope);
   // The page was drawn for another pick, workspace or person (changed in another tab): refuse rather than answer for this one.
   if (opts.scope && opts.scope !== scope) throw new HttpError(409, "Your view changed since this page opened. Refresh to see it.", "SCOPE_CHANGED");
-  if (account && !profiles.some((p) => p.id === account)) throw new HttpError(404, "We couldn't find that account.");
-  const ids = account ? [account] : inScope;
+  const every = account === ALL_PROFILES;
+  const asked = account && !every ? readPick(account) : [];
+  if (account && !every && (!asked.length || asked.some((id) => !profiles.some((p) => p.id === id)))) throw new HttpError(404, "We couldn't find that account.");
+  const ids = every ? user.scope : asked.length ? asked : inScope;
   const wanted = profiles.filter((p) => (!ids || ids.includes(p.id)) && !p.mock && isHistoryPlatform(p.platform));
   const picked = wanted.slice(0, HISTORY_MAX_ACCOUNTS);
   const { maxDays } = analyticsWindow(await entitlements(user.id), DEFAULT_RANGE_DAYS);

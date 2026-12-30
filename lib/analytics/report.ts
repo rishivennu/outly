@@ -8,6 +8,7 @@ import { platformName, type ClientReport } from "../reports/client-report";
 import { rangeLabel, type RangeWindow } from "./core";
 import { dailyViews, readTotal } from "./read-core";
 import type { SessionUser } from "../auth";
+import { HttpError } from "../http";
 
 /** Most rows a report lists: the standouts a client deck needs, not every post in a long window. */
 const POST_ROWS = 200;
@@ -22,6 +23,8 @@ const POST_ROWS = 200;
  */
 export async function buildRangeReport(user: Pick<SessionUser, "id" | "scope" | "name" | "timezone">, w: RangeWindow, account: string | null): Promise<ClientReport> {
   const ids = await analyticsScope(user, account);
+  // R1624: a report asked for profiles that are gone is refused, never made about other profiles.
+  if (account && ids && !ids.length) throw new HttpError(404, "Those profiles are not connected here any more. Pick another one and download the report again.");
   const [a, profiles] = await Promise.all([getAnalytics(user.id, w.days, ids, { from: w.from, to: w.to, maxDays: w.days }), listProfiles(user.id, user.scope)]);
   const since = new Date(w.from);
   const until = new Date(w.to);

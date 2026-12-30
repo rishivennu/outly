@@ -411,8 +411,10 @@ describe("audit: the analytics page says what it measures", () => {
   const src = () => read("components/analytics/AnalyticsView.tsx");
   test("views are called views, not people reached", () => {
     const s = src();
+    // R1624: the sentence comes from lib/analytics/core headline(), which only ever says views and followers.
     expect(s).not.toContain("people {range.phrase}");
-    expect(s).toContain("views {range.phrase}");
+    expect(s).toContain("{head.after}");
+    expect(read("lib/analytics/core.ts")).toContain("after: ` views${when}`");
   });
 
   test("the chart draws the platforms in the data, not only the ones switched on", () => {
@@ -421,6 +423,6 @@ describe("audit: the analytics page says what it measures", () => {
     const chart = s.slice(s.indexOf('titleId="trend"'), s.indexOf("</AreaChart>"));
     expect(chart).not.toContain("live.map(");
     expect(chart).toContain("drawn.map(");
-    expect(s).toContain("const drawn = PLATFORMS.filter((p) => live.includes(p) || data.byPlatform.some((b) => b.platform === p && b.views > 0));");
+    expect(s).toContain("|| data.byPlatform.some((b) => b.platform === p && b.views > 0));");
   });
 });

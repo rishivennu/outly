@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Search, SlidersHorizontal, X } from "lucide-react";
-import { PLATFORMS, PLATFORM_META } from "@/lib/domain";
+import { PLATFORM_META } from "@/lib/domain";
 import { CAL_Q_MAX, CAL_STATUSES, CAL_STATUS_LABEL, NO_FILTERS, cleanQ, filterCount, filterPills, isCalStatus, type CalBatch, type CalFilters, type FilterKey } from "@/lib/calendar/filters";
 import { cn } from "@/lib/utils";
 import { Popover } from "./Popover";
@@ -51,9 +51,10 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
     const t = setTimeout(() => onFilters({ ...latest.current, q }), 250);
     return () => clearTimeout(t);
   }, [text, onFilters]);
-  const set = (k: FilterKey, v: string | null) => onFilters({ ...latest.current, [k]: v || null, ...(k === "platform" && v ? { account: null } : {}) });
+  const set = (k: FilterKey, v: string | null) => onFilters({ ...latest.current, [k]: v || null });
+  /** R1624: clearing the filters leaves the profiles picked in the bar: they are cleared there, with All. */
+  const cleared = (q: string): CalFilters => ({ ...NO_FILTERS, q, ...(pickInBar ? { platform: latest.current.platform, account: latest.current.account } : {}) });
   const pills = filterPills(filters, { account: (id) => { const a = accounts.find((x) => x.id === id); return a ? (a.name ?? accountLabel(a)) : undefined; }, batch: batchName }).filter((p) => !pickInBar || (p.key !== "platform" && p.key !== "account"));
-  const shownAccounts = filters.platform ? accounts.filter((a) => a.platform === filters.platform) : accounts;
   const n = filterCount(filters);
   // The Filters button counts only what the bar below does not already show.
   const lit = pickInBar ? filterCount({ ...filters, platform: null, account: null }) : n;
@@ -127,28 +128,6 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
             {(close) => (
               <div className="grid gap-3">
                 <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                  Platform
-                  <select className={FIELD} value={filters.platform ?? ""} onChange={(e) => set("platform", e.target.value)}>
-                    <option value="">All platforms</option>
-                    {PLATFORMS.map((p) => (
-                      <option key={p} value={p}>
-                        {PLATFORM_META[p]?.name ?? p}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
-                  Account
-                  <select className={FIELD} value={filters.account ?? ""} onChange={(e) => set("account", e.target.value)}>
-                    <option value="">All accounts</option>
-                    {shownAccounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {accountLabel(a)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
                   Batch
                   <select className={FIELD} value={filters.batch ?? ""} onChange={(e) => set("batch", e.target.value)}>
                     <option value="">All batches</option>
@@ -176,7 +155,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
                   </select>
                 </label>
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <button type="button" disabled={!n} onClick={() => onFilters({ ...NO_FILTERS, q: latest.current.q })} className={cn("min-h-11 rounded-full px-3 text-sm font-medium text-muted-foreground disabled:opacity-50 [@media(hover:hover)]:hover:text-foreground", RING)}>
+                  <button type="button" disabled={!lit} onClick={() => onFilters(cleared(latest.current.q))} className={cn("min-h-11 rounded-full px-3 text-sm font-medium text-muted-foreground disabled:opacity-50 [@media(hover:hover)]:hover:text-foreground", RING)}>
                     Clear filters
                   </button>
                   <button type="button" onClick={close} className={cn("min-h-11 rounded-full bg-[#B5FF00] px-4 text-sm font-semibold text-[#173A24]", RING)}>
@@ -209,7 +188,7 @@ export function CalendarToolbar({ title, count, nav, views, actions, filters, on
             </li>
           ))}
           <li>
-            <button type="button" onClick={() => (setText(""), onFilters(NO_FILTERS))} className={cn("min-h-11 rounded-full px-3 text-sm font-medium underline-offset-4 [@media(hover:hover)]:hover:underline", RING)}>
+            <button type="button" onClick={() => (setText(""), onFilters(cleared("")))} className={cn("min-h-11 rounded-full px-3 text-sm font-medium underline-offset-4 [@media(hover:hover)]:hover:underline", RING)}>
               Clear all
             </button>
           </li>

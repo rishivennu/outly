@@ -7,6 +7,7 @@ import { dailyViews, readTotal } from "../analytics/read-core";
 import { analyticsScope, listProfiles } from "../profiles";
 import { platformName, type ClientReport } from "./client-report";
 import type { SessionUser } from "../auth";
+import { HttpError } from "../http";
 
 /** Most rows a report lists. A client deck needs the standouts, not every post in a 90-day window. */
 const POST_ROWS = 200;
@@ -17,6 +18,8 @@ const POST_ROWS = 200;
  */
 export async function buildClientReport(user: Pick<SessionUser, "id" | "scope" | "name" | "timezone">, days: number, account: string | null): Promise<ClientReport> {
   const ids = await analyticsScope(user, account);
+  // R1624: a report asked for profiles that are gone is refused, never made about other profiles.
+  if (account && ids && !ids.length) throw new HttpError(404, "Those profiles are not connected here any more. Pick another one and download the report again.");
   const [a, profiles] = await Promise.all([getAnalytics(user.id, days, ids), listProfiles(user.id, user.scope)]);
   const now = new Date();
   const since = new Date(now.getTime() - days * 864e5);

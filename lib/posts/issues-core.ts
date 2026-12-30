@@ -61,6 +61,8 @@ export type Issue = {
   retryAt: string | null;
   at: string;
   actions: IssueAction[];
+  /** R1624: this exact trouble (issueMark). Server only: visibleIssues takes it off before the list is sent. */
+  mark?: string;
 };
 
 export type IssueInput = {
@@ -185,6 +187,41 @@ export function buildIssues(input: IssueInput): Issue[] {
     if (i) out.push(i);
   }
   return out.sort((x, y) => ms(y.at) - ms(x.at) || x.key.localeCompare(y.key)).slice(0, ISSUE_MAX);
+}
+
+/* ---------- R1624: putting an item away on Home ---------- */
+
+/**
+ * Names the exact trouble an item is in, so an item that was put away comes back only when something new happens:
+ * a destination that failed again (another time), an account that was reconnected and then signed out again (another
+ * sign-in, `signIn`: a short hash, never a token), a platform that stopped answering on another day.
+ */
+export function issueMark(i: Pick<Issue, "kind" | "state" | "at">, signIn?: string): string {
+  if (i.kind === "destination") return i.state === "retry_scheduled" ? i.state : `${i.state}:${ms(i.at)}`;
+  if (i.state === "reconnect_required") return `${i.state}:${signIn || "none"}`;
+  return i.state === "temporarily_unavailable" ? `${i.state}:${i.at.slice(0, 10)}` : i.state;
+}
+
+type Put = { owner: string; key: string; mark: string };
+/** The list as this person sees it: what they put away is left out, unless it is in new trouble since. */
+export function visibleIssues(issues: readonly Issue[], hush: readonly Put[] | undefined, owner: string): Issue[] {
+  const away = new Map((hush ?? []).filter((h) => h.owner === owner).map((h) => [h.key, h.mark]));
+  return issues.filter((i) => !i.mark || away.get(i.key) !== i.mark).map(({ mark: _mark, ...i }) => i);
+}
+/**
+ * Forget an account that was put away once it is no longer on the list: it was fixed, so the same trouble later is new
+ * trouble. A lost permission has nothing else to tell two times apart (issueMark). The same array when nothing changes.
+ */
+export function stillAway<T extends readonly Put[] | undefined>(hush: T, issues: readonly Issue[], owner: string): T | Put[] {
+  const now = new Set(issues.map((i) => i.key));
+  const gone = (h: Put) => h.owner === owner && h.key.startsWith("a:") && !now.has(h.key);
+  return hush?.some(gone) ? hush.filter((h) => !gone(h)) : hush;
+}
+/** Put items away (or bring them back with `undo`). Only items that are on the list now, each once, newest last. */
+export function putAway(hush: readonly Put[] | undefined, issues: readonly Issue[], keys: readonly string[], owner: string, undo = false): Put[] {
+  const want = new Set(keys);
+  const rest = (hush ?? []).filter((h) => h.owner !== owner || !want.has(h.key));
+  return undo ? rest : [...rest, ...issues.filter((i) => want.has(i.key) && i.mark).map((i) => ({ owner, key: i.key, mark: i.mark! }))];
 }
 
 /* ---------- spec 20: one bar for everything sending right now ---------- */

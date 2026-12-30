@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { postFilter } from "../profiles";
 import { postView, type PostView } from "../services";
@@ -62,8 +63,8 @@ export const searchWhere = (q?: string | null) => {
   return [{ OR: [{ title: c }, { hook: c }, { story: c }, { batchName: c }, { media: { originalFilename: c } }, { targets: { some: { OR: [{ title: c }, { caption: c }, { description: c }, { hashtags: c }] } } }] }];
 };
 
-/** `filter` is postFilter(user).where (the active profile); the page and API compute it, tests pass {}. */
-type Filter = Awaited<ReturnType<typeof postFilter>>["where"];
+/** Which profiles: the page's own pick (R1624, ./pick-server.ts), else postFilter(user).where (the profile picked on Home). Tests pass {}. */
+type Filter = Prisma.PostWhereInput;
 const filterFor = async (user: U, filter?: Filter) => filter ?? (await postFilter(user)).where;
 
 export { LIBRARY_SORTS };

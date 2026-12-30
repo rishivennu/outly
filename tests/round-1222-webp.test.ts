@@ -62,8 +62,6 @@ describe("R1222 WebP brand art", () => {
       ["components/home/SendingNow.tsx", 1],
       ["components/home/ProfileSwitcher.tsx", 1],
       ["components/inbox/InboxList.tsx", 1],
-      ["components/analytics/AccountDrill.tsx", 1],
-      ["components/analytics/ProfileExtras.tsx", 1],
       ["components/analytics/AnalyticsView.tsx", 1],
       ["components/create/DeviceDrafts.tsx", 1],
       ["components/create/BulkPlanner.tsx", 1],

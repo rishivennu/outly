@@ -225,9 +225,9 @@ describe("1099 phone top bar and touch targets", () => {
     expect(src("components/home/DashboardSwitch.tsx")).toContain('"seg-hit relative grid h-9 w-11');
     expect(src("components/dashboard/PulseHome.tsx")).toContain('"seg-hit relative z-[1] h-[30px] min-w-[46px]');
     expect(src("app/globals.css")).toContain('.seg-hit::before { content: ""; position: absolute; inset: -4px 0; }');
-    const a = src("components/analytics/AnalyticsView.tsx");
-    expect(a).toContain('<span className="sm:hidden">More</span>');
-    expect(a).toContain('aria-label="More history"');
+    // R1624: the analytics range is one 44px pill that opens the whole list, so nothing has to fit a 360px phone.
+    expect(src("components/analytics/AnalyticsView.tsx")).toContain('label: "More history"');
+    expect(src("components/shared/PopMenu.tsx")).toContain("inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4");
     // P2: "Plan a batch" moved from the calendar header into the quick actions bar (components/calendar/QuickActions.tsx, min-h-11), so Today is the one left here.
     // R1603: plus the Select / Done toggle and the selection bar's "Move to a day", both 44px on phones too.
     expect(src("components/calendar/CalendarView.tsx").match(/max-lg:h-11/g)?.length).toBe(3);

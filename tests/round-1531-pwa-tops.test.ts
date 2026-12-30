@@ -19,8 +19,10 @@ describe("R1531 the platform dashboard hydrates with one clock", () => {
     expect(src("app/(studio)/analytics/[platform]/page.tsx")).toContain("renderedAt={Date.now()}");
   });
   test("its eyebrow goes and its subtitle stays for screen readers in the app", () => {
-    expect(f).toContain('<p className="eyebrow mb-1 pwa:hidden">{name} dashboard</p>');
-    expect(f).toContain('<p className="text-sm text-muted-foreground pwa:sr-only">');
+    // R1624: no eyebrow anywhere; the heading still says which platform's dashboard it is, for screen readers.
+    expect(f).not.toContain("eyebrow mb-1");
+    expect(f).toContain('<span className="sr-only">, {name} dashboard</span>');
+    expect(f).toContain('<p className={cn("col-span-2 text-[13px] text-muted-foreground pwa:sr-only", dim)}>');
   });
 });
 

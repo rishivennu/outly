@@ -39,18 +39,36 @@ function planLimit(status: number, data: { error?: string; code?: string; featur
  * Any change sent through api() (POST, PATCH, DELETE: a profile switch, a disconnect, a new review)
  * forgets everything, so a cached answer never outlives the thing that changed it.
  */
-const memo = new Map<string, { at: number; p: Promise<unknown>; v?: unknown; done?: boolean }>();
+type Memo = { at: number; p: Promise<unknown>; v?: unknown; done?: boolean; asks: number; stop: () => void };
+const memo = new Map<string, Memo>();
 
-/** The same GET as api(), shared with anyone who asked for it in the last `maxAge` ms (in flight included). */
-export function cachedApi<T>(url: string, maxAge = 60_000): Promise<T> {
+/** R1624: one ask of `entry` is over. The last one leaving a request still in flight cancels it and forgets it. */
+function letGo(url: string, entry: Memo) {
+  if (entry.done || --entry.asks > 0) return;
+  if (memo.get(url) === entry) memo.delete(url);
+  entry.stop();
+}
+
+/**
+ * The same GET as api(), shared with anyone who asked for it in the last `maxAge` ms (in flight included).
+ * R1624: a page that asks again when a filter changes passes `signal` (lib/client/latest.ts). Its old ask is then
+ * withdrawn, and the request is cancelled unless somebody else is still waiting for the same answer.
+ */
+export function cachedApi<T>(url: string, maxAge = 60_000, signal?: AbortSignal): Promise<T> {
   const hit = memo.get(url);
   // R1224: a request still in flight is shared whatever `maxAge` says, maxAge 0 included. A quiet refresh that
   // lands while a warm-up for the same URL is still out used to send the identical request a second time
   // (measured: two GET /api/analytics?days=7 on opening Analytics); the answer on its way is the freshest there is.
-  if (hit && (Date.now() - hit.at < maxAge || !hit.done)) return hit.p as Promise<T>;
-  const p = api<T>(url);
-  const entry: { at: number; p: Promise<unknown>; v?: unknown; done?: boolean } = { at: Date.now(), p };
+  if (hit && (Date.now() - hit.at < maxAge || !hit.done)) {
+    hit.asks++;
+    signal?.addEventListener("abort", () => letGo(url, hit), { once: true });
+    return hit.p as Promise<T>;
+  }
+  const c = new AbortController();
+  const p = api<T>(url, { signal: c.signal });
+  const entry: Memo = { at: Date.now(), p, asks: 1, stop: () => c.abort() };
   memo.set(url, entry);
+  signal?.addEventListener("abort", () => letGo(url, entry), { once: true });
   // 1114: the answer itself too, so a tab opening on a remembered range can paint it in its first frame (peekCached).
   p.then((v) => ((entry.v = v), (entry.done = true))).catch(() => {});
   // A failure is never remembered: the next ask tries again.

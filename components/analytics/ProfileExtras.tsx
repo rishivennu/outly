@@ -1,15 +1,10 @@
 "use client";
-import { fmtHandle } from "@/lib/handle";
 import { motion, useReducedMotion } from "framer-motion";
 import { T } from "@/lib/motion/tokens";
-import { PlatformOrb } from "@/components/shared/PlatformIcon";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
-import { cn, compact } from "@/lib/utils";
-import { freshness } from "@/lib/analytics/core";
+import { compact } from "@/lib/utils";
 import { bestBucket, type Bucket } from "@/lib/analytics/profile-core";
 import type { PlatformDashboard } from "@/lib/live/types";
 import { FoldCard } from "./Fold";
-import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 /** 1140: what /api/analytics/profile adds on top of the platform dashboard. */
 export interface ProfileExtras extends PlatformDashboard {
@@ -22,64 +17,6 @@ export interface ProfileExtras extends PlatformDashboard {
   lastSyncAt: string | null;
   /** R1388: days of history the plan keeps; the range picker hides longer windows. */
   maxDays?: number;
-}
-
-/**
- * The account switcher for a platform someone manages several accounts on. One account is one dashboard:
- * nothing is ever merged, because two profiles on the same platform are two different audiences.
- */
-// 1172: lastSyncAt is optional; the dashboard header already says when Outlly last synced, so it leaves it out.
-export function ProfileAccounts({ platform, accounts, active, onPick, busy, lastSyncAt }: { platform: Platform; accounts: ProfileExtras["accounts"]; active: string | null; onPick: (id: string) => void; busy: boolean; lastSyncAt?: string | null }) {
-  const row = useFitRow<HTMLDivElement>(active, accounts.map((a) => a.accountId).join());
-  if (accounts.length < 2) return null;
-  const fresh = lastSyncAt === undefined ? null : freshness(lastSyncAt);
-  return (
-    <section aria-labelledby="accts" className="mt-6">
-      <h2 id="accts" className="sr-only">
-        Accounts on {PLATFORM_META[platform].name}
-      </h2>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {/* R1611: one line (FitRow auto layout): handles while they fit, then the photos with the platform badge. */}
-        <div ref={row} role="radiogroup" aria-label={`Which ${PLATFORM_META[platform].name} account`} className={cn(FIT_ROW, "max-w-full")}>
-          {accounts.map((a) => (
-            <button
-              key={a.accountId}
-              type="button"
-              role="radio"
-              aria-checked={a.accountId === active}
-              aria-label={`${fmtHandle(a.username)}${a.status !== "connected" ? ", needs reconnect" : ""}${a.practice ? ", practice" : ""}`}
-              title={fmtHandle(a.username)}
-              disabled={busy}
-              onClick={() => onPick(a.accountId)}
-              className={cn(
-                "relative flex min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full py-1 pl-1.5 pr-4 text-sm font-medium hairline transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                FIT_ICON,
-                a.accountId === active ? "font-semibold text-[#173A24]" : "bg-secondary/60 text-foreground [@media(hover:hover)]:hover:bg-secondary",
-              )}
-            >
-              {a.accountId === active && <motion.span layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[hsl(var(--pick))]" transition={T.glide} />}
-              <span className="relative flex min-w-0 items-center gap-2" aria-hidden="true">
-                <span className="relative shrink-0">
-                  {a.avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={a.avatar} alt="" width={32} height={32} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-8 w-8 rounded-full object-cover" />
-                  ) : (
-                    <PlatformOrb platform={platform} size={32} />
-                  )}
-                  {a.avatar && <PlatformOrb platform={platform} size={14} ring className="absolute -bottom-0.5 -right-1" />}
-                  {a.status !== "connected" && <span className="absolute -right-0.5 -top-0.5 hidden h-2.5 w-2.5 rounded-full bg-warning ring-2 ring-background group-data-[fit=compact]/fit:block" />}
-                </span>
-                <span className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>
-                {a.status !== "connected" && <span className={cn("shrink-0 text-xs font-semibold", FIT_LABEL, a.accountId === active ? "text-[#173A24]" : "text-warning-ink")}>needs reconnect</span>}
-                {a.practice && <span className={cn("shrink-0 text-xs", FIT_LABEL, a.accountId === active ? "text-[#173A24]/80" : "text-muted-foreground")}>practice</span>}
-              </span>
-            </button>
-          ))}
-        </div>
-        {fresh && <p className="text-sm text-muted-foreground">{fresh.label}</p>}
-      </div>
-    </section>
-  );
 }
 
 // 1172: format labels from the platform already read "Reels", "Carousels"; never add a second s.

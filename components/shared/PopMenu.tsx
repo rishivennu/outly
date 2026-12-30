@@ -1,7 +1,7 @@
 "use client";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { Check, MoreHorizontal, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, MoreHorizontal, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
  * its colour, and callers still confirm before acting.
  * R1578: items with `checked` are one choice among them (menuitemradio, a tick on the chosen one); `icon`, `side` and
  * `testId` dress the trigger for a menu that is not "more options" (the Editor's safe-area guides).
+ * R1624: `children` is the trigger's own content (a pill that says what is chosen: a date range, a sort order), with
+ * a chevron after it; `label` then names what it changes.
  */
 export type PopMenuItem = { id: string; label: string; icon?: LucideIcon; danger?: boolean; disabled?: boolean; checked?: boolean; onSelect: () => void };
 
@@ -17,7 +19,7 @@ const RING = "focus-visible:outline focus-visible:outline-2 focus-visible:-outli
 export const POP_PANEL = "z-[65] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain rounded-[20px] border border-border/60 bg-card p-1.5 shadow-xl outline-none";
 const ROW = cn("flex min-h-11 w-full items-center gap-2.5 rounded-2xl px-3 text-left text-[13.5px] font-medium transition-colors duration-hover disabled:cursor-not-allowed disabled:opacity-50 [@media(hover:hover)]:hover:bg-secondary/70", RING);
 
-export function PopMenu({ label, items, className, align = "end", side = "bottom", icon: Icon = MoreHorizontal, testId }: { label: string; items: PopMenuItem[]; className?: string; align?: "start" | "end"; side?: "top" | "bottom"; icon?: LucideIcon; testId?: string }) {
+export function PopMenu({ label, items, className, align = "end", side = "bottom", icon: Icon = MoreHorizontal, testId, children }: { label: string; items: PopMenuItem[]; className?: string; align?: "start" | "end"; side?: "top" | "bottom"; icon?: LucideIcon; testId?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const rows = () => Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]:not([disabled])") ?? []);
@@ -33,8 +35,15 @@ export function PopMenu({ label, items, className, align = "end", side = "bottom
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" aria-label={label} aria-haspopup="menu" data-testid={testId} className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-secondary/70 [@media(hover:hover)]:hover:text-foreground", RING, className)}>
-          <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+        <button type="button" aria-label={label} aria-haspopup="menu" data-testid={testId} className={cn(children ? "group/pm inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors duration-200 [@media(hover:hover)]:hover:bg-secondary/70" : "grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-secondary/70 [@media(hover:hover)]:hover:text-foreground", RING, className)}>
+          {children ? (
+            <>
+              {children}
+              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]/pm:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
+            </>
+          ) : (
+            <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -47,7 +56,7 @@ export function PopMenu({ label, items, className, align = "end", side = "bottom
           className={cn(POP_PANEL, "w-[min(88vw,15rem)]")}
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            rows()[0]?.focus();
+            (panel.current?.querySelector<HTMLElement>("[aria-checked=true]") ?? rows()[0])?.focus();
           }}
         >
           <div ref={panel} role="menu" aria-label={label} onKeyDown={onKey}>

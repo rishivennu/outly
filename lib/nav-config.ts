@@ -50,6 +50,22 @@ export interface UiPrefs {
   dockIntro?: DockIntro;
   /** R1623: the answer to "Never miss a milestone." for one NOTIFY_INTRO_VERSION, so no device shows it again. */
   notifyIntro?: { v: number; state: NotifyIntroState; at: string };
+  /** R1624: Home's Needs attention items this person put away, per workspace, newest last, at most HUSH_MAX. */
+  hush?: Hush[];
+}
+/**
+ * R1624: one item put away on Home. `key` is the item (a destination or an account), `mark` the exact trouble it was
+ * in then (lib/posts/issues-core issueMark), so the same item comes back when it breaks again in a new way.
+ */
+export type Hush = { owner: string; key: string; mark: string };
+export const HUSH_MAX = 80;
+const HUSH_KEY = /^[at]:[A-Za-z0-9_-]{1,64}$/;
+const HUSH_MARK = /^[A-Za-z0-9_:.-]{1,80}$/;
+export function hushOf(v: unknown): Hush | null {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || typeof o.owner !== "string" || !PICK_ID.test(o.owner)) return null;
+  if (typeof o.key !== "string" || !HUSH_KEY.test(o.key) || typeof o.mark !== "string" || !HUSH_MARK.test(o.mark)) return null;
+  return { owner: o.owner, key: o.key, mark: o.mark };
 }
 /** Bump when the notifications change enough to deserve a fresh introduction. */
 export const NOTIFY_INTRO_VERSION = 1;
@@ -64,7 +80,7 @@ export function calPickOf(v: unknown): CalPick | null {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o !== "object" || typeof o.owner !== "string" || !PICK_ID.test(o.owner)) return null;
   const platform = typeof o.platform === "string" && /^[a-z]{1,20}$/.test(o.platform) ? o.platform : null;
-  const accounts = Array.isArray(o.accounts) ? [...new Set(o.accounts.filter((x): x is string => typeof x === "string" && PICK_ID.test(x)))].slice(0, 20) : [];
+  const accounts = Array.isArray(o.accounts) ? [...new Set(o.accounts.filter((x): x is string => typeof x === "string" && PICK_ID.test(x)))].slice(0, 100) : [];
   return { owner: o.owner, platform, accounts };
 }
 export const UI_PREFS_EMPTY: UiPrefs = { v: 1 };
@@ -98,6 +114,10 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
     const ni = o.notifyIntro as Record<string, unknown> | undefined;
     if (ni && typeof ni === "object" && typeof ni.v === "number" && (NOTIFY_INTRO_STATES as readonly unknown[]).includes(ni.state))
       out.notifyIntro = { v: ni.v, state: ni.state as NotifyIntroState, at: typeof ni.at === "string" ? ni.at : "" };
+    if (Array.isArray(o.hush)) {
+      const hush = o.hush.map(hushOf).filter((x): x is Hush => !!x).slice(-HUSH_MAX);
+      if (hush.length) out.hush = hush;
+    }
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

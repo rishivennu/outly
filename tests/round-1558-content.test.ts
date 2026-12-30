@@ -231,7 +231,7 @@ describe("R1558 on screen", () => {
     const table = read("components/content/ContentTable.tsx");
     for (const s of ['<caption className="sr-only">Your posts</caption>', 'scope="col"', "max-sm:grid"]) expect(table).toContain(s);
     const route = read("app/api/posts/route.ts");
-    expect(route).toContain('if (req.nextUrl.searchParams.get("batches") === "1") return json({ batches: await libraryBatches(user) });');
+    expect(route).toContain('if (req.nextUrl.searchParams.get("batches") === "1") return json({ batches: await libraryBatches(user, await picked()) });');
     expect(route).toContain("isLibrarySort(sort) ? sort : null");
     expect(read("components/content/content-view.ts")).not.toMatch(/"use client"|from "react"/);
   });

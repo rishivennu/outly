@@ -1,13 +1,12 @@
 "use client";
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown, Link2, Users } from "lucide-react";
+import { ChevronDown, Link2 } from "lucide-react";
 import { POP_PANEL } from "@/components/shared/PopMenu";
-import { SelectMenu } from "@/components/shared/SelectMenu";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
 import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
+import type { TabScope } from "@/lib/inbox-core";
 
 /**
  * 1093: the pieces both inbox tabs share. A mail-client layout: a dense list on the left, the open item on the right,
@@ -16,15 +15,18 @@ import { FIT_ICON, FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 
 export type InboxTab = "comments" | "messages";
 
-/** What every pane gets from the page shell: the tab switch, the search text and the header's Refresh. */
+/** What every pane gets from the page shell: the search text, the header's Refresh and the picked profiles. */
 export type PaneProps = {
-  tabs: ReactNode;
+  /** R1624: the picked account ids this tab can show; empty = every one. */
+  pick: readonly string[];
+  onPick: (ids: string[]) => void;
+  /** R1624: what this tab gives the profile bar: its accounts, what is wrong with them and the replies waiting. */
+  onScope: (scope: TabScope) => void;
   query: string;
   refreshTick: number;
   /** 1114: this tick is the page bringing itself up to date (not the Refresh button): skip it after a fresh load. */
   refreshQuiet?: boolean;
   onBusy: (busy: boolean) => void;
-  onWaiting: (n: number) => void;
 };
 
 /** On a phone the open item covers the page; the page underneath must not scroll behind it. */
@@ -58,6 +60,35 @@ export function ago(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
+/** An open menu or picker (Radix): its Escape must not also close the item under it. */
+export const popOpen = () => !!document.querySelector('[data-radix-popper-content-wrapper] [role="dialog"]');
+
+/** The one thing to do from an empty list. */
+export function EmptyAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="mx-auto mt-2 block min-h-[44px] rounded-full px-4 text-sm font-medium underline [@media(hover:hover)]:hover:bg-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+      {children}
+    </button>
+  );
+}
+
+/** R1624: a profile whose items are not here yet: quiet rows instead of an empty message that may be wrong. */
+export function ListSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label}>
+      {[70, 55, 80, 62].map((w) => (
+        <div key={w} aria-hidden="true" className="flex items-start gap-3 border-b border-border/70 px-[var(--frame-gutter)] py-3 lg:px-4">
+          <span className="h-10 w-10 shrink-0 animate-pulse rounded-full bg-secondary motion-reduce:animate-none" />
+          <span className="min-w-0 flex-1 space-y-2 pt-1">
+            <span className="block h-3 w-1/3 animate-pulse rounded-full bg-secondary motion-reduce:animate-none" />
+            <span className="block h-3 animate-pulse rounded-full bg-secondary motion-reduce:animate-none" style={{ width: `${w}%` }} />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Typing in a field must never trigger list shortcuts. */
 export function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null;
@@ -84,7 +115,7 @@ export function initials(name: string) {
 /** Tinted initials (ink on its own 16% tint, so contrast holds for every hue), or the real picture when there is one. */
 export function PersonAvatar({ name, src, platform, size = 40, onBroken }: { name: string; src?: string | null; platform?: Platform; size?: number; onBroken?: () => void }) {
   return (
-    <span className="relative shrink-0" style={{ width: size, height: size }}>
+    <span className="relative block shrink-0" style={{ width: size, height: size }}>
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" onError={onBroken} referrerPolicy="no-referrer" className="rounded-full object-cover" style={{ width: size, height: size }} />
@@ -105,7 +136,7 @@ export function Kbd({ children }: { children: ReactNode }) {
 /** Comments / Messages. Real tabs: arrow keys move between them, the panel below is labelled by the selected one. */
 export function InboxTabs({ tab, onPick, counts }: { tab: InboxTab; onPick: (t: InboxTab) => void; counts: Record<InboxTab, number> }) {
   return (
-    <div role="tablist" aria-label="Inbox" className="gseg grid grid-cols-2 rounded-xl bg-secondary p-[3px]">
+    <div role="tablist" aria-label="Inbox" className="gseg grid w-full grid-cols-2 rounded-xl bg-secondary p-0.5">
       {(["comments", "messages"] as const).map((t) => (
         <button
           key={t}
@@ -139,180 +170,6 @@ export function InboxTabs({ tab, onPick, counts }: { tab: InboxTab; onPick: (t: 
         </button>
       ))}
     </div>
-  );
-}
-
-/** Phase 2: one entry in the filter row ("Needs reply", "Unread", "All", "Archived"). The count is spoken, never colour only. */
-export type ScopeView = { id: string; label: string; count?: number };
-
-const seg =
-  "relative inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-
-/**
- * The one filter row both tabs share: which items (a segmented control) and, under it, which platform.
- * `views` + `chips` is the Phase 2 form; `needsOnly` (Needs reply / All with a platform menu) stays for callers that use it.
- * The hit area is 44px even where the pill looks smaller.
- */
-export function ScopeBar({
-  needsOnly,
-  onNeedsOnly,
-  views,
-  view,
-  onView,
-  platforms,
-  platform,
-  onPlatform,
-  chips = false,
-  chipCounts,
-  extra,
-}: {
-  needsOnly?: boolean;
-  onNeedsOnly?: (v: boolean) => void;
-  views?: readonly ScopeView[];
-  view?: string;
-  onView?: (id: string) => void;
-  platforms: readonly Platform[];
-  platform: Platform | "all";
-  onPlatform: (p: Platform | "all") => void;
-  chips?: boolean;
-  /** R1505: how many wait on each platform (and "all"), next to its chip. */
-  chipCounts?: Partial<Record<Platform | "all", number>>;
-  /** R1505: the account picker, at the end of the platform row. */
-  extra?: ReactNode;
-}) {
-  const list: readonly ScopeView[] = views ?? [
-    { id: "needs", label: "Needs reply" },
-    { id: "all", label: "All" },
-  ];
-  const current = views ? view : needsOnly ? "needs" : "all";
-  const pick = (id: string) => (views ? onView?.(id) : onNeedsOnly?.(id === "needs"));
-  const segmented = (
-    <div role="group" aria-label="Which to show" className={cn("gseg rounded-full bg-secondary p-0.5", views ? "flex min-w-0" : "flex shrink-0")}>
-      {list.map((v) => (
-        <button
-          key={v.id}
-          type="button"
-          aria-pressed={current === v.id}
-          aria-label={v.count ? `${v.label}, ${v.count}` : undefined}
-          onClick={() => pick(v.id)}
-          // R1505: natural widths that share the spare room, so "Needs reply 56" is never cut to "Nee..."
-          className={cn(seg, "min-w-0", views ? "flex-auto" : "px-3.5", current === v.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground")}
-        >
-          <span className="truncate">{v.label}</span>
-          {!!v.count && (
-            <span aria-hidden="true" className={cn("ml-1 hidden rounded-full px-1.5 text-xs font-bold tabular-nums leading-[17px] min-[400px]:inline", current === v.id ? "bg-lime text-lime-foreground" : "bg-foreground/10 text-foreground/80")}>
-              {v.count}
-            </span>
-          )}
-        </button>
-      ))}
-    </div>
-  );
-  if (chips) {
-    const on = list.find((v) => v.id === current) ?? list[0];
-    const row = platforms.length > 1 || !!extra;
-    return (
-      <div className="mt-2.5 flex flex-col gap-2">
-        {/* R1530: in the Home Screen app the four views become one menu pill at the start of the platform row, so the
-            filters are a single row (views, All, platform logos, account) instead of two stacked pill bars. */}
-        <div className="flex min-w-0 pwa:hidden">{segmented}</div>
-        <div className={cn("flex min-w-0 items-center gap-1.5", !row && "hidden pwa:flex")}>
-          {views && on && (
-            // R1618: a menu that opens with the app's motion, not a native list. The count already shows on the Comments
-            // or Messages tab above, so the pill names the view only.
-            <span className="hidden shrink-0 pwa:flex">
-              <SelectMenu label="Which to show" value={on.id} onChange={pick} options={list.map((v) => ({ value: v.id, label: v.count ? `${v.label} (${v.count})` : v.label }))} face={<span className="whitespace-nowrap">{on.label}</span>} className="shrink-0 pr-2" />
-            </span>
-          )}
-          {platforms.length > 1 && <PlatformChips platforms={platforms} platform={platform} onPlatform={onPlatform} counts={chipCounts} />}
-          {extra}
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="mt-2.5 flex items-center gap-2">
-      {segmented}
-      <span className="flex-1" />
-      {platforms.length > 1 && (
-        <SelectMenu
-          label="Platform"
-          value={platform}
-          onChange={(v) => onPlatform(v as Platform | "all")}
-          align="end"
-          className="max-w-[11rem]"
-          options={[{ value: "all", label: "All platforms" }, ...platforms.map((p) => ({ value: p, label: PLATFORM_META[p].name, icon: <PlatformOrb platform={p} size={16} /> }))]}
-        />
-      )}
-    </div>
-  );
-}
-
-/**
- * Phase 2: "All" plus one chip per platform. R1611: one line (FitRow auto layout): names while they fit, the
- * platform's mark only on a phone or when they would not, still named for a screen reader.
- */
-export function PlatformChips({ platforms, platform, onPlatform, counts }: { platforms: readonly Platform[]; platform: Platform | "all"; onPlatform: (p: Platform | "all") => void; counts?: Partial<Record<Platform | "all", number>> }) {
-  const row = useFitRow<HTMLDivElement>(platform, platforms.join());
-  const chip = (on: boolean) =>
-    cn(
-      "gchip relative inline-flex min-h-11 min-w-11 shrink-0 snap-start items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-      on ? "bg-foreground text-background" : "bg-card text-foreground hairline [@media(hover:hover)]:hover:bg-secondary",
-    );
-  const count = (k: Platform | "all") => counts?.[k] ?? 0;
-  const badge = (k: Platform | "all", on: boolean) =>
-    count(k) > 0 ? (
-      <span aria-hidden="true" className={cn("rounded-full px-1.5 text-xs font-bold tabular-nums leading-[17px] pwa:hidden", on ? "bg-background/15" : "bg-foreground/10 text-foreground/80")}>
-        {count(k)}
-      </span>
-    ) : null;
-  return (
-    <div ref={row} role="group" aria-label="Platform" className={cn(FIT_ROW, "flex-1 gap-1.5")}>
-      <button type="button" aria-pressed={platform === "all"} aria-label={count("all") ? `All platforms, ${count("all")} waiting` : "All platforms"} onClick={() => onPlatform("all")} className={chip(platform === "all")}>
-        {/* R1530: "All" in the Home Screen app, and every platform chip is its logo only there. */}
-        <span aria-hidden="true" className={cn("whitespace-nowrap pwa:hidden", FIT_LABEL)}>All platforms</span>
-        <span aria-hidden="true" className="hidden pwa:inline group-data-[fit=compact]/fit:inline">All</span>
-        {badge("all", platform === "all")}
-      </button>
-      {platforms.map((p) => (
-        <button key={p} type="button" aria-pressed={platform === p} aria-label={count(p) ? `${PLATFORM_META[p].name}, ${count(p)} waiting` : PLATFORM_META[p].name} title={PLATFORM_META[p].name} onClick={() => onPlatform(p)} className={cn(chip(platform === p), "pwa:px-0", FIT_ICON)}>
-          <PlatformOrb platform={p} size={16} surface={platform === p ? "inverse" : undefined} />
-          <span aria-hidden="true" className={cn("whitespace-nowrap pwa:hidden", FIT_LABEL)}>
-            {PLATFORM_META[p].name}
-          </span>
-          {badge(p, platform === p)}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** R1505: one connected account, as the Inbox names it. */
-export type AccountOption = { id: string; platform: Platform; handle: string; name: string };
-
-/**
- * R1505: which account's items to show, when there is more than one. A compact face, so the platform chips keep the
- * row: "All" is a people mark, one account is its handle. R1618: the list opens as the app's animated menu (each
- * account with its platform mark) instead of a native select.
- */
-export function AccountPicker({ accounts, value, onChange }: { accounts: readonly AccountOption[]; value: string; onChange: (id: string) => void }) {
-  const on = accounts.find((a) => a.id === value);
-  return (
-    <SelectMenu
-      label="Account"
-      value={on ? value : "all"}
-      onChange={onChange}
-      align="end"
-      title={on ? `${on.handle} on ${PLATFORM_META[on.platform].name}` : "All accounts"}
-      options={[{ value: "all", label: "All accounts", icon: <Users className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> }, ...accounts.map((a) => ({ value: a.id, label: a.handle, sub: PLATFORM_META[a.platform].name, icon: <PlatformOrb platform={a.platform} size={18} className="shrink-0" /> }))]}
-      face={
-        <>
-          {on ? <PlatformOrb platform={on.platform} size={16} surface="inverse" className="shrink-0" /> : <Users className="h-4 w-4 shrink-0" aria-hidden="true" />}
-          {on && <span className="min-w-0 truncate">{on.handle}</span>}
-        </>
-      }
-      className={cn("shrink-0 gap-1.5 pl-3 pr-2", on && "max-w-[9.5rem] bg-foreground text-background [@media(hover:hover)]:hover:bg-foreground/90 [&>svg:last-child]:text-background/70")}
-    />
   );
 }
 

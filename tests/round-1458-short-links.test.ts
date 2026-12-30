@@ -422,7 +422,7 @@ describe("R1458 middleware", () => {
 
 describe("R1458 wiring", () => {
   test("Analytics has a Links tab; Create offers Track links under the caption (not where links can't be tapped)", async () => {
-    expect(src("components/analytics/PlatformTabs.tsx")).toContain('{ href: "/analytics/links", label: "Links"');
+    expect(src("components/analytics/PlatformTabs.tsx")).toContain('href: "/analytics/links", label: "Links"');
     const deck = src("components/create/PlatformDeck.tsx");
     expect(deck).toContain("<TrackLinks text={d[f.body.key]} platform={pl} onDone={(t) => editBody(t)} />");
     const { NO_LINKS } = await import("../components/create/TrackLinks");

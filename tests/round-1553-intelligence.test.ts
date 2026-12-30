@@ -13,8 +13,8 @@ import type { Evidence, FormatGroup, Signal, TopicInsight } from "../lib/intelli
 import { NO_ACCOUNT, parseScope, platformAccountIds, sameScope, scopeParams } from "../lib/intelligence/scope-core";
 import { weeklyIntelligence } from "../lib/intelligence/report-core";
 import {
-  ALL_ACCOUNTS_NOTE, ALL_VALUE, SECTIONS, TRAITS_ALL_ACCOUNTS_NOTE, agoText, baselineCards, coverageText, differenceText, formatBars, hiddenDimensions, learningChip, learningRows, pageQuery,
-  pickerGroups, requestGate, rovingIndex, sameChoice, scopeAvailable, scopeFromValue, scopeGroups, scopeLabel, scopeValue, sectionHref, unavailableText, summaryCards, topicBars, traitBars, weeklyEditorial, type LearningStatus, type PlatformPredictions, type ScopeProfile,
+  ALL_ACCOUNTS_NOTE, SECTIONS, TRAITS_ALL_ACCOUNTS_NOTE, agoText, baselineCards, coverageText, differenceText, formatBars, hiddenDimensions, learningChip, learningRows, pageQuery,
+  requestGate, rovingIndex, sameChoice, scopeAvailable, scopeOfPick, scopePick, sectionHref, unavailableText, summaryCards, topicBars, traitBars, weeklyEditorial, type LearningStatus, type PlatformPredictions, type ScopeProfile,
 } from "../components/intelligence/hub-core";
 import { overviewUrl } from "../components/intelligence/view-core";
 import { FOLD_IDS, defaultFolds } from "../components/intelligence/fold-core";
@@ -65,9 +65,9 @@ const overview = (o: Partial<Overview> = {}): Overview =>
     ...o,
   }) as Overview;
 const profiles: ScopeProfile[] = [
-  { id: "ig1", platform: "instagram", name: "Cafe" },
-  { id: "ig2", platform: "instagram", name: "Cafe two" },
-  { id: "yt1", platform: "youtube", name: "Cafe TV" },
+  { id: "ig1", platform: "instagram", username: "cafe", status: "connected" },
+  { id: "ig2", platform: "instagram", username: "cafe_two", status: "connected" },
+  { id: "yt1", platform: "youtube", username: "Cafe TV", status: "connected" },
 ];
 const DASH = /[\u2013\u2014]/;
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -90,29 +90,23 @@ describe("R1553 scopes", () => {
     expect(pageQuery(28, bad)).toBe(`?${new URLSearchParams({ account: NO_ACCOUNT })}`);
     expect(parseScope({ account: new URLSearchParams(pageQuery(28, bad)).get("account") })).toEqual(bad);
     expect(scopeAvailable(bad, profiles)).toBe(false);
-    expect(scopeFromValue(scopeValue(bad), profiles)).toEqual({ kind: "all" });
+    expect(scopePick(bad, profiles)).toEqual([]);
     const view = read("components/intelligence/IntelligenceView.tsx");
-    expect(view).toContain('s.kind === "account" ? accountParam(s.id) : null');
+    expect(view).toContain("const who = scopeParams(s)");
   });
-  test("a scope this person cannot see keeps its own label, as a disabled choice over the empty read", () => {
+  test("a scope this person cannot see says so over the empty read, and picks nothing in the bar", () => {
     const stranger = parseScope({ account: "stranger" });
     expect(scopeAvailable(stranger, profiles)).toBe(false);
     expect(scopeAvailable({ kind: "account", id: "ig1" }, profiles)).toBe(true);
     expect(scopeAvailable({ kind: "platform", platform: "tiktok" }, profiles)).toBe(false);
     expect(scopeAvailable({ kind: "all" }, [])).toBe(true);
-    expect(scopeLabel(stranger, profiles)).toBe("Account not available");
-    expect(scopeLabel({ kind: "platform", platform: "tiktok" }, profiles)).toBe("No TikTok account available");
-    const g = pickerGroups(stranger, profiles)!;
-    const opts = g.flatMap((x) => x.options);
-    const picked = opts.find((o) => o.value === scopeValue(stranger))!;
-    expect(picked).toEqual({ value: "account:stranger", label: "Account not available", disabled: true });
-    expect(opts.filter((o) => o.value === scopeValue(stranger))).toHaveLength(1);
-    expect(pickerGroups({ kind: "account", id: "ig1" }, profiles)).toEqual(scopeGroups(profiles));
+    expect(scopePick(stranger, profiles)).toEqual([]);
+    expect(scopePick({ kind: "platform", platform: "tiktok" }, profiles)).toEqual([]);
     expect(unavailableText(stranger)).toContain("not one you can see");
     for (const s of [unavailableText(stranger), unavailableText({ kind: "platform", platform: "tiktok" })]) expect(s).not.toMatch(DASH);
     const picker = read("components/intelligence/ScopePicker.tsx");
-    expect(picker).toContain("scopePickerGroups(value, profiles)");
-    expect(picker).toContain('from "@/components/shared/ScopePicker"');
+    expect(picker).toContain("const missing = !scopeAvailable(value, profiles);");
+    expect(picker).toContain("unavailableText(value)");
   });
   test("a platform scope is exactly that platform's visible accounts, and none is an empty read", () => {
     expect(platformAccountIds(profiles, "instagram")).toEqual(["ig1", "ig2"]);
@@ -120,18 +114,16 @@ describe("R1553 scopes", () => {
     expect(scopeParams({ kind: "platform", platform: "youtube" })).toEqual({ platform: "youtube" });
     expect(sameScope({ kind: "all" }, parseScope({ platform: "nope" }))).toBe(true);
   });
-  test("the picker groups, values and labels; a value for an account not listed reads as all", () => {
-    const g = scopeGroups(profiles)!;
-    expect(g.map((x) => x.label)).toEqual(["Everything", "One platform", "One account"]);
-    expect(g[0].options[0]).toEqual({ value: ALL_VALUE, label: "All accounts" });
-    expect(g[1].options.map((o) => o.value)).toEqual(["platform:instagram", "platform:youtube"]);
-    expect(scopeGroups(profiles.slice(0, 1))).toBeNull();
-    expect(scopeFromValue("account:yt1", profiles)).toEqual({ kind: "account", id: "yt1" });
-    expect(scopeFromValue("account:stranger", profiles)).toEqual({ kind: "all" });
-    expect(scopeFromValue("platform:tiktok", profiles)).toEqual({ kind: "all" });
-    expect(scopeValue({ kind: "platform", platform: "instagram" })).toBe("platform:instagram");
-    expect(scopeLabel({ kind: "platform", platform: "instagram" }, profiles)).toBe("All Instagram accounts");
-    expect(scopeLabel({ kind: "account", id: "yt1" }, profiles)).toBe("Cafe TV (YouTube)");
+  test("R1624: the bar's pick and the scope: one, a whole platform, several, and All said out loud", () => {
+    expect(scopeOfPick(["yt1"], profiles)).toEqual({ kind: "account", id: "yt1" });
+    expect(scopeOfPick(["ig2", "ig1"], profiles)).toEqual({ kind: "platform", platform: "instagram" });
+    expect(scopeOfPick(["yt1", "ig1"], profiles)).toEqual({ kind: "accounts", ids: ["ig1", "yt1"] });
+    expect(scopeOfPick([], profiles)).toEqual({ kind: "all", every: true });
+    expect(scopeOfPick(["stranger"], profiles)).toEqual({ kind: "all", every: true });
+    expect(scopePick({ kind: "platform", platform: "instagram" }, profiles)).toEqual(["ig1", "ig2"]);
+    expect(scopePick({ kind: "all" }, profiles)).toEqual([]);
+    // Through the address and back.
+    for (const ids of [["yt1"], ["ig1", "ig2"], ["ig1", "yt1"], []]) expect(scopePick(parseScope(scopeParams(scopeOfPick(ids, profiles))), profiles)).toEqual(ids);
   });
   test("the page query and the API url carry the scope and the window", () => {
     expect(pageQuery(28, { kind: "all" })).toBe("");
@@ -381,7 +373,7 @@ describe("R1553 fixes: stale reads, failed switches, all-accounts notes, keys, h
     expect(view).toContain("went back to the last read that loaded");
   });
   test("baselines and trait bars say they use all accounts whenever the pick is narrower", () => {
-    expect(view).toContain('const narrowed = scope.kind !== "all" ||');
+    expect(view).toContain('const narrowed = scope.kind !== "all";');
     expect(view).toContain("allAccountsNote={narrowed}");
     expect(read("components/intelligence/PersonalBaselines.tsx")).toContain("{allAccountsNote && <p");
     const p: PlatformPredictions = { platform: "instagram", level: "personal", measured: 12, byFormat: [], accuracy: null, accuracyWords: "", lifts: [{ trait: "hasHook", label: "a hook", metric: "views", withMedian: 900, withoutMedian: 600, nWith: 8, nWithout: 9, liftPct: 50 }] };

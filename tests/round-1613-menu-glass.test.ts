@@ -64,13 +64,14 @@ describe("R1613 softer picked lime", () => {
   test("every profile picker uses it; brand lime buttons stay as they were", () => {
     // The batch AccountPicker ships with R1608; it takes the same fill once it is there.
     for (const f of ["components/calendar/QuickBar.tsx", "components/schedule/AccountPicker.tsx"].filter((f) => existsSync(f))) expect(read(f)).toContain('const ON = "bg-[hsl(var(--pick))] font-semibold text-[#173A24]";');
-    expect(read("components/analytics/ProfileExtras.tsx")).toContain("rounded-full bg-[hsl(var(--pick))]");
+    // R1624: photos in the shared bar get the soft tint and the ring, never a solid fill.
+    expect(read("components/accounts/ProfilesBar.tsx")).toContain('const ON = "bg-[hsl(var(--pick)/0.18)] ring-2 ring-inset ring-[hsl(var(--pick))]";');
     expect(read("components/calendar/QuickBar.tsx")).toContain('const ON_INITIAL = "[&_.lime-bg]:bg-none [&_.lime-bg]:bg-[#173A24]/[0.16] group-data-[fit=compact]/fit:[&_.lime-bg]:bg-[hsl(var(--lime))]";');
     expect(read("components/calendar/QuickBar.tsx")).toContain("on ? cn(ON, ON_INITIAL, ON_ICON) : IN");
     // R1614: a picked logo or photo on its own is ringed, not filled.
     expect(read("components/calendar/QuickBar.tsx")).toContain("whole ? cn(ON, ON_ICON)");
     expect(read("components/calendar/QuickBar.tsx")).toContain("group-data-[fit=compact]/fit:ring-[hsl(var(--pick))]");
-    for (const f of ["components/analytics/AccountDrill.tsx", "components/analytics/Compare.tsx", "components/home/ProfileSwitcher.tsx"]) {
+    for (const f of ["components/analytics/Compare.tsx", "components/home/ProfileSwitcher.tsx"]) {
       expect(read(f)).toContain("ring-2 ring-[hsl(var(--pick))]");
       expect(read(f)).not.toContain("ring-2 ring-[hsl(var(--lime))]");
     }

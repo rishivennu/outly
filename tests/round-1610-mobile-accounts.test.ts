@@ -9,8 +9,7 @@ import { readFileSync } from "node:fs";
 import { filterPills } from "../lib/calendar/filters";
 
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
-const extras = src("components/analytics/ProfileExtras.tsx");
-const accounts = extras.slice(extras.indexOf("export function ProfileAccounts"), extras.indexOf("// 1172: format labels"));
+const accounts = src("components/accounts/ProfilesBar.tsx"); // R1624: the one profile picker
 const bar = src("components/calendar/QuickBar.tsx");
 const card = src("components/calendar/PostCard.tsx");
 const row = card.slice(card.indexOf('if (variant === "row")'), card.indexOf("const text = p.format"));
@@ -18,13 +17,13 @@ const stack = src("components/calendar/StackView.tsx");
 const toolbar = src("components/calendar/CalendarToolbar.tsx");
 
 describe("R1610 account pickers on a phone", () => {
-  test("Analytics: each account is its own pill, never one pill around them all (R1611: on one FitRow line)", () => {
-    expect(accounts).toContain('role="radiogroup"');
-    expect(accounts).toContain("className={cn(FIT_ROW, \"max-w-full\")}>");
+  test("Analytics: each account is its own photo, never one pill around them all (R1611: on one FitRow line)", () => {
+    expect(accounts).toContain('role="group" aria-label={label} className={cn(FIT_ROW,');
     expect(accounts).not.toContain("rounded-full bg-secondary/60 p-1 hairline");
-    expect(accounts).toContain("min-h-11 max-w-[16rem] shrink-0 items-center gap-2 rounded-full");
-    expect(accounts).toContain('<span className={cn("min-w-0 truncate", FIT_LABEL)}>{fmtHandle(a.username)}</span>');
-    expect(accounts).toContain('layoutId="acct-pick" className="absolute inset-0 rounded-full bg-[hsl(var(--pick))]"');
+    expect(accounts).toContain("inline-flex h-11 min-w-11 shrink-0 select-none items-center");
+    // The name only for the one picked profile, and only from a tablet up; everywhere else it is the label and the tooltip.
+    expect(accounts).toContain('className="hidden max-w-[11rem] truncate pr-2.5 text-[13.5px] font-semibold sm:inline"');
+    expect(accounts).toContain('const ON = "bg-[hsl(var(--pick)/0.18)] ring-2 ring-inset ring-[hsl(var(--pick))]";');
   });
 
   test("QuickBar: no pill is cut at the edge with no hint (R1611: one FitRow line that swipes and fades)", () => {

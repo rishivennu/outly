@@ -46,15 +46,19 @@ function Shape({ shape, tabs, longTitle }: { shape: SkeletonShape; tabs?: React.
     case "analytics":
       return (
         <>
-          <div className="mt-10 flex flex-wrap items-end justify-between gap-6">
-            <div className="w-full max-w-4xl space-y-3">
-              <Bar className="h-4 w-44" />
-              <Bar className="h-14 w-[90%] rounded-2xl" />
-              <Bar className="h-14 w-[60%] rounded-2xl" />
+          {/* R1624: the header as it is now: the headline with the range beside it, its dates, then the row of profiles. */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="w-full space-y-2 sm:w-auto sm:flex-1">
+              <Bar className="h-7 w-[34rem] max-w-[92%] rounded-xl sm:h-8" />
+              <Bar className="h-4 w-72 max-w-[80%]" />
             </div>
-            <Bar className="h-[52px] w-72 rounded-full" />
+            <Bar className="h-11 w-32 rounded-full" />
           </div>
-          <div className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <Stat key={i} />)}</div>
+          <div className="mt-2 flex h-[52px] items-center gap-2 overflow-hidden">
+            <Bar className="h-11 w-16 shrink-0 rounded-full" />
+            {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="skeleton h-9 w-9 shrink-0 rounded-full" />)}
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <Stat key={i} />)}</div>
           <div className="mt-3 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
             <Panel className="h-[380px]" />
             <Panel className="h-[380px]" />

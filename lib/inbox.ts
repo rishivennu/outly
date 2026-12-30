@@ -14,8 +14,10 @@ import { mediaView } from "./services";
 import { youtubeEmbed, type CommentMedia } from "./inbox-media";
 import { commentCapable, loadCommentStates, loadModeration, NO_STATE, stateKey, type ModerationMark, type ReadMark } from "./inbox-state";
 import { canModerate, moderateOnPlatform, moderationFailure, moderationFor, moderationUnavailable, type ModAction } from "./inbox-moderate";
+import { reconnectHref, type HealthItem } from "./accounts-bar-core";
 import type { Media, SocialAccount } from "@prisma/client";
 import { meterXReads } from "./costs/x-reads";
+import { WRONG_ACCOUNT } from "./inbox-core";
 import { forgetHeld } from "./social/youtube";
 import { threadsConversationRead } from "./social/threads";
 
@@ -99,6 +101,17 @@ export interface InboxAccount {
   handle: string;
   avatar: string | null;
   connected: boolean;
+  /** R1624: the username as stored, and the sign-in state, for the profile bar. */
+  username: string;
+  status: string;
+}
+
+/** R1624: the accounts a request reads: the ones it asked for, never past what this person may see. */
+const within = (scope: Scope, only: readonly string[] | null): Scope => (only ? only.filter((id) => inScope(scope, id)) : scope);
+
+/** R1624: a reply names the account it was written for; another one behind the item is refused before anything is sent. */
+export function assertAccount(asked: string | null | undefined, actual: string, scope: Scope) {
+  if (asked && (asked !== actual || !inScope(scope, asked))) throw new HttpError(409, WRONG_ACCOUNT, "WRONG_ACCOUNT");
 }
 
 /** Per-target cache so flipping filters or re-opening the page doesn't burn the platform's rate limit. */
@@ -159,11 +172,13 @@ export async function connectedStandIn(acct: SocialAccount | null, platform: str
 }
 
 /** Every published destination that still has a connected account behind it (R1483: or a stand-in for it). */
-async function publishedTargets(userId: string, platform?: Platform, scope: Scope = null) {
+async function publishedTargets(userId: string, platform?: Platform, scope: Scope = null, only: string[] | null = null) {
   const rows = await db.postTarget.findMany({
     // A post deleted from the platform has no comments left to read; a hidden (private) YouTube video still does.
     // 1037: a member limited to some accounts only sees destinations tied to one of theirs.
-    where: { post: { userId }, platformStatus: "published", platformPostId: { not: null }, OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }], ...(platform ? { platform } : {}), ...(scope ? { socialAccountId: { in: scope } } : {}) },
+    where: { post: { userId }, platformStatus: "published", platformPostId: { not: null }, OR: [{ removeMode: null }, { removeMode: { not: "deleted" } }], ...(platform ? { platform } : {}), ...(scope ? { socialAccountId: { in: scope } } : {}),
+      // R1624: a post left on a disconnected row may be read through one of the asked accounts (connectedStandIn).
+      ...(only ? { AND: [{ OR: [{ socialAccountId: { in: only } }, { socialAccount: { status: { not: "connected" } } }] }] } : {}) },
     include: { socialAccount: true, post: { select: { id: true, title: true, hook: true, media: true } } },
     orderBy: { publishedAt: "desc" },
     take: 60,
@@ -171,10 +186,14 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
   const out: LoadedTarget[] = [];
   const problems: InboxProblem[] = [];
   const standIns = new Map<string, SocialAccount | null>();
+  /** R1624: disconnected accounts that still have published posts and nothing connected in their place. */
+  const lost = new Set<string>();
   for (const t of rows) {
     if (!isPlatform(t.platform) || !t.platformPostId) continue;
     const title = t.post.title ?? t.post.hook?.split("\n")[0] ?? null;
     const acct = await connectedStandIn(t.socialAccount, t.platform, scope, standIns);
+    if (!acct && t.socialAccount?.status === "disconnected") lost.add(t.socialAccount.id);
+    if (only && !only.includes(acct?.id ?? t.socialAccountId ?? "")) continue;
     if (!acct) {
       problems.push({ targetId: t.id, platform: t.platform, postTitle: title, code: "NOT_CONNECTED", accountId: t.socialAccountId ?? undefined });
       continue;
@@ -207,7 +226,7 @@ async function publishedTargets(userId: string, platform?: Platform, scope: Scop
       },
     });
   }
-  return { targets: out, problems };
+  return { targets: out, problems, lost };
 }
 
 /**
@@ -256,9 +275,10 @@ function flatten(l: LoadedTarget, comments: PlatformComment[], media: CommentMed
 /**
  * One inbox across every published destination. A platform that refuses is reported as a problem,
  * never as an empty thread: a real account must never be shown invented comments.
+ * R1624: `only` reads just those accounts. The account lists still cover everything this person may see.
  */
-export async function inbox(userId: string, platform?: Platform, scope: Scope = null) {
-  const [{ targets, problems }, mod, fbOk] = await Promise.all([publishedTargets(userId, platform, scope), loadModeration(userId), fbCommentsUsable(userId)]);
+export async function inbox(userId: string, platform?: Platform, scope: Scope = null, only: string[] | null = null) {
+  const [{ targets, problems, lost }, mod, fbOk] = await Promise.all([publishedTargets(userId, platform, scope, only && within(scope, only)), loadModeration(userId), fbCommentsUsable(userId)]);
   const comments: InboxComment[] = [];
   const errors = [...problems];
   // Fetch every destination at once; results are folded back in the original order.
@@ -292,7 +312,7 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   });
   // Then everything else on the creator's own accounts: comments on posts made outside Outlly.
   const skip = new Set(targets.map((l) => l.target.platformPostId));
-  const own = await accountComments(userId, skip, platform, scope, mod.hiddenOn, fbOk);
+  const own = await accountComments(userId, skip, platform, within(scope, only), mod.hiddenOn, fbOk);
   // R1462: a post can come back under another id than the one Outlly stored (a Facebook Reel's Page post vs its
   // video), so a comment already shown under its Outlly post is not shown again under "a post on your Page".
   const shown = new Set(comments.map((c) => stateKey(c.accountId, c.id)));
@@ -302,30 +322,41 @@ export async function inbox(userId: string, platform?: Platform, scope: Scope = 
   const [states, platforms] = await Promise.all([loadCommentStates(userId, comments.map((c) => c.accountId)), commentPlatforms(userId, scope, fbOk)]);
   for (const c of comments) Object.assign(c, states.get(stateKey(c.accountId, c.id)) ?? NO_STATE);
   for (const c of comments) if (!platforms.includes(c.platform)) platforms.push(c.platform);
-  const accounts = await inboxAccounts(userId, scope, comments, errors, platforms);
-  return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms, accounts };
+  const { accounts, elsewhere } = await inboxAccounts(userId, scope, comments, errors, platforms, lost, fbOk);
+  return { comments: applyModeration(comments, mod.marks), errors, targets: targets.length + own.threads, platforms, accounts, elsewhere };
 }
 
 /**
  * R1505: every account an item or a problem names, plus the connected ones on a comment platform (so the filter lists
  * an account that has no comments yet). Names and pictures only: never a token.
+ * R1624: an account whose sign-in ended stays listed. `elsewhere` holds the rest, each with the reason it is not here.
  */
-async function inboxAccounts(userId: string, scope: Scope, comments: InboxComment[], errors: InboxProblem[], platforms: Platform[]): Promise<InboxAccount[]> {
+async function inboxAccounts(userId: string, scope: Scope, comments: InboxComment[], errors: InboxProblem[], platforms: Platform[], lost: Set<string>, fbOk: boolean): Promise<{ accounts: InboxAccount[]; elsewhere: HealthItem[] }> {
   const ids = new Set<string>(comments.map((c) => c.accountId));
   for (const e of errors) if (e.accountId) ids.add(e.accountId);
   const rows = await db.socialAccount.findMany({
-    where: { userId, OR: [{ id: { in: Array.from(ids) } }, { status: "connected", platform: { in: platforms } }], ...(scope ? { AND: [{ id: { in: scope } }] } : {}) },
+    where: { userId, OR: [{ id: { in: [...ids, ...lost] } }, { status: { in: ["connected", "needs_reconnect"] } }], ...(scope ? { AND: [{ id: { in: scope } }] } : {}) },
     select: { id: true, platform: true, username: true, displayName: true, avatar: true, status: true },
     orderBy: { createdAt: "asc" },
-    take: 100,
+    take: 200,
   });
   const out: InboxAccount[] = [];
+  const elsewhere: HealthItem[] = [];
   for (const a of rows) {
     if (!isPlatform(a.platform)) continue;
+    const avatar = a.avatar && /^https:\/\//i.test(a.avatar) ? a.avatar : null;
+    const reads = platforms.includes(a.platform) || commentCapable(a.platform) || (a.platform === "facebook" && fbOk);
+    const gone = a.status === "disconnected";
+    if (gone || (!reads && !ids.has(a.id))) {
+      const name = PLATFORM_META[a.platform].name;
+      if (gone && lost.has(a.id)) elsewhere.push({ id: a.id, platform: a.platform, name: fmtHandle(a.username) || a.displayName?.trim() || name, avatar, what: "Disconnected, so its comments are not loaded.", fix: { label: "Connect again", href: reconnectHref(a.platform, "/inbox", a.id) } });
+      if (!gone) elsewhere.push({ id: a.id, platform: a.platform, name: fmtHandle(a.username) || a.displayName?.trim() || name, avatar, what: a.platform === "facebook" ? "Facebook comments are not open in Outlly yet." : `${name} does not give Outlly comments.` });
+      if (!ids.has(a.id)) continue;
+    }
     const handle = a.platform === "youtube" ? a.displayName?.trim() || a.username : fmtHandle(a.username) || a.username;
-    out.push({ id: a.id, platform: a.platform, name: a.displayName?.trim() || handle, handle, avatar: a.avatar && /^https:\/\//i.test(a.avatar) ? a.avatar : null, connected: a.status === "connected" });
+    out.push({ id: a.id, platform: a.platform, name: a.displayName?.trim() || handle, handle, avatar, connected: a.status === "connected", username: a.username, status: a.status });
   }
-  return out;
+  return { accounts: out, elsewhere };
 }
 
 /** R1423: deleted from Outlly never shows again, even while the platform's copy catches up; hidden says so. */
@@ -439,11 +470,12 @@ export function assertReplyFits(platform: Platform, text: string) {
   if (n > max) throw new HttpError(400, `${PLATFORM_META[platform].name} takes up to ${max.toLocaleString("en-US")} characters in a reply. This one is ${n.toLocaleString("en-US")}.`, "VALIDATION");
 }
 
-export async function replyToComment(userId: string, targetId: string, commentId: string, text: string, scope: Scope = null, rootId: string | null = null) {
+export async function replyToComment(userId: string, targetId: string, commentId: string, text: string, scope: Scope = null, rootId: string | null = null, accountId: string | null = null) {
   const own = parseAccountTarget(targetId);
   if (own) {
     const acct = await db.socialAccount.findFirst({ where: { id: own.accountId, userId } });
     if (!acct || !isPlatform(acct.platform) || !inScope(scope, acct.id)) throw new HttpError(404, "We couldn't find that account.");
+    assertAccount(accountId, acct.id, scope);
     if (acct.status !== "connected") throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
     assertReplyFits(acct.platform, text);
     await fbOpen(userId, acct.platform, acct);
@@ -459,6 +491,7 @@ export async function replyToComment(userId: string, targetId: string, commentId
   if (!t || !isPlatform(t.platform) || !inScope(scope, t.socialAccountId)) throw new HttpError(404, "We couldn't find that post.");
   const acct = await connectedStandIn(t.socialAccount, t.platform, scope, undefined, true);
   if (!acct) throw new HttpError(409, "Reconnect the account first.", "NOT_CONNECTED");
+  assertAccount(accountId, acct.id, scope);
   assertReplyFits(t.platform, text);
   await fbOpen(userId, t.platform, acct);
   const publisher = publisherForAccount(t.platform, acct);

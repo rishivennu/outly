@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 const src = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const review = src("components/analytics/ProfileReview.tsx");
 const page = src("app/(studio)/profile-review/page.tsx");
-const body = review.slice(review.indexOf("export function ProfileReview()"));
+const body = review.slice(review.indexOf("export function ProfileReview("));
 const tile = review.slice(review.indexOf("function Tile("), review.indexOf("function Shimmer("));
 
 /** Index just past the `</div>` that closes the `<div` opened at `start`. */

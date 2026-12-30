@@ -1,26 +1,21 @@
 "use client";
 import { LayoutGrid, List, Rows3, X } from "lucide-react";
-import { PLATFORM_META, type Platform } from "@/lib/domain";
 import { batchLabel, CONTENT_VIEWS, DENSITIES, DENSITY_LABEL, LIBRARY_SORTS, SORT_LABEL, VIEW_LABEL, type ContentView, type Density, type LibraryBatch, type LibrarySort } from "@/components/content/content-view";
 import { cn } from "@/lib/utils";
 import { useFitRow } from "@/lib/client/fit-row";
 import { SelectMenu } from "@/components/shared/SelectMenu";
-import { PlatformOrb } from "@/components/shared/PlatformIcon";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
 const SELECT = cn("h-11 min-w-0 max-w-[14rem] shrink-0 rounded-full max-sm:max-w-[11rem] bg-secondary/60 pl-3.5 pr-2.5 text-sm text-foreground hairline", FOCUS);
 const VIEW_ICON = { gallery: LayoutGrid, list: List, compact: Rows3 } as const;
 
 /**
- * R1558: the Content toolbar's second row: sort, platform, batch, view and density. Sorting and filtering happen on
+ * R1558: the Content toolbar's second row: sort, batch, view and density (R1624: profiles are picked in the bar above the tabs). Sorting and filtering happen on
  * the server (lib/posts/library.ts), so they hold for the whole library, not only the posts loaded so far.
  */
 export function ContentToolbar({
   sort,
   onSort,
-  platform,
-  platforms,
-  onPlatform,
   batch,
   batches,
   onBatch,
@@ -31,9 +26,6 @@ export function ContentToolbar({
 }: {
   sort: LibrarySort;
   onSort: (s: LibrarySort) => void;
-  platform: Platform | null;
-  platforms: readonly Platform[];
-  onPlatform: (p: Platform | null) => void;
   batch: string | null;
   batches: readonly LibraryBatch[];
   onBatch: (b: string | null) => void;
@@ -49,13 +41,6 @@ export function ContentToolbar({
     <div ref={row} data-content-toolbar className="edge-fade scrollbar-none -m-1 flex items-center gap-2 overflow-x-auto p-1 sm:m-0 sm:flex-wrap sm:overflow-visible sm:p-0">
       {/* R1618: the app's animated menus instead of native selects (they open with the same motion as every popover). */}
       <SelectMenu label="Sort" value={sort} onChange={onSort} options={LIBRARY_SORTS.map((s) => ({ value: s, label: SORT_LABEL[s] }))} className={SELECT} />
-      <SelectMenu
-        label="Platform"
-        value={platform ?? ""}
-        onChange={(v) => onPlatform((v || null) as Platform | null)}
-        options={[{ value: "", label: "All platforms" }, ...platforms.map((p) => ({ value: p, label: PLATFORM_META[p].name, icon: <PlatformOrb platform={p} size={16} /> }))]}
-        className={SELECT}
-      />
       {(batches.length > 0 || batch) && (
         <SelectMenu
           label="Batch"

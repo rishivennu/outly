@@ -1,11 +1,12 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { postFilter } from "@/lib/profiles";
 import { inScope } from "@/lib/profiles-core";
 import { failureCopy } from "@/lib/retention/publishing-push";
 import { switchedOffFor } from "@/lib/social/switch";
 import { dayKey } from "@/lib/client/tz";
-import { ISSUE_DAYS, ISSUE_MAX, buildIssues, type Issue } from "./issues-core";
+import { ISSUE_DAYS, ISSUE_MAX, buildIssues, issueMark, type Issue } from "./issues-core";
 
 /**
  * R1619: the Needs attention list for the signed-in studio (spec 19). Same scoping as Home and the calendar
@@ -43,11 +44,14 @@ export async function listIssues(user: { id: string; scope: string[] | null; tim
     }),
     db.socialAccount.findMany({
       where: { userId: user.id, status: { not: "disconnected" } },
-      select: { id: true, platform: true, username: true, status: true, refreshError: true, refreshErrorAt: true, updatedAt: true, syncState: { select: { lastError: true, cooldownUntil: true } } },
+      select: { id: true, platform: true, username: true, status: true, refreshError: true, refreshErrorAt: true, updatedAt: true, accessToken: true, syncState: { select: { lastError: true, cooldownUntil: true } } },
       orderBy: { createdAt: "asc" },
     }),
     switchedOffFor(user.id).catch(() => [] as string[]),
   ]);
+  // R1624: which sign-in an account is on, as a short one-way hash: a reconnect changes it, so an item put away before
+  // comes back if that new sign-in ends too. The token itself never leaves this function.
+  const signIn = new Map(accounts.map((a) => [a.id, createHash("sha256").update(a.accessToken).digest("hex").slice(0, 12)]));
   return buildIssues({
     now: now.getTime(),
     restricted: off,
@@ -68,6 +72,6 @@ export async function listIssues(user: { id: string; scope: string[] | null; tim
       postDay: t.post.scheduledAt ? dayKey(t.post.scheduledAt, tz) : null,
       postWentLive: t.post.targets.length > 0,
     })),
-    accounts: accounts.filter((a) => inScope(accountIds, a.id)).map((a) => ({ ...a, sync: a.syncState })),
-  });
+    accounts: accounts.filter((a) => inScope(accountIds, a.id)).map(({ accessToken: _token, ...a }) => ({ ...a, sync: a.syncState })),
+  }).map((i) => ({ ...i, mark: issueMark(i, i.accountId ? signIn.get(i.accountId) : undefined) }));
 }

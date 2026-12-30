@@ -258,21 +258,19 @@ describe("phone layout", () => {
   const main = read("components/content/vault/ContentVault.tsx");
   const det = read("components/content/vault/VaultDetail.tsx");
 
-  test("the switcher is one line of pills (R1611 FitRow: names while they fit, else logos and photos); one tap back to every account", () => {
+  test("the switcher is the studio's one profiles bar (R1624): one line of photos, no menu or sheet of its own", () => {
     expect(sw).not.toContain("Popover");
     expect(sw).not.toContain("<Sheet");
-    expect(sw).toContain("const ROW = FIT_ROW;");
-    expect(sw).toContain(">\n            Show all accounts\n");
+    expect(sw).toContain("<ProfilesBar accounts={bar} pick={pick ?? []}");
   });
 
   test("two columns on a phone; the detail opens in the centred post window; touch targets are 44px", () => {
     expect(main).toContain("grid grid-cols-2 gap-3 sm:grid-cols-3");
     expect(det).toContain("<PostModal\n      open={!!itemKey}");
-    for (const src of [sw, main, det]) {
+    for (const src of [main, det]) {
       const buttons = src.match(/<button[^>]*className=\{cn\("[^"]*"/g) ?? [];
       for (const b of buttons) expect(b).toMatch(/min-h-11|h-11/);
     }
-    expect(sw).toMatch(/const PILL = cn\("inline-flex min-h-11/);
   });
 
   test("the cover is a real picture or a placeholder that says why: no skeleton, no other post's picture", () => {

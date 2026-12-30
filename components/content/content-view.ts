@@ -29,6 +29,12 @@ export const cleanBatchId = (v: string | null | undefined) => {
 export type LibraryBatch = { id: string; name: string | null; posts: number; at: string };
 export const batchLabel = (b: Pick<LibraryBatch, "name" | "at">) => b.name?.trim() || `Batch from ${b.at.slice(0, 10)}`;
 
+/** R1624: this page's address. The status tab and the profile pick both stay in it, so a reload or a shared link opens the same view. */
+export const contentUrl = (filter: string, account: string | null) => {
+  const q = [filter === "all" ? "" : `filter=${filter}`, account ? `account=${account}` : ""].filter(Boolean).join("&");
+  return q ? `/content?${q}` : "/content";
+};
+
 export const CONTENT_VIEWS = ["gallery", "list", "compact"] as const;
 export type ContentView = (typeof CONTENT_VIEWS)[number];
 export const VIEW_LABEL: Record<ContentView, string> = { gallery: "Gallery", list: "List", compact: "Compact" };

@@ -137,7 +137,8 @@ export function rangePhrase(w: Pick<RangeWindow, "from" | "to" | "days" | "custo
 export interface HeadlineFacts {
   views: number;
   previousViews: number;
-  followerGain: { platform: string; name: string; metric: string; gain: number } | null;
+  /** R1624: `who` names the account when the platform has several in view, so the gain is never pinned on the wrong one. */
+  followerGain: { platform: string; name: string; metric: string; gain: number; who?: string | null } | null;
   /** 1154: only from leadPlatform (lib/analytics/trend.ts); `share` is its percent of the views. */
   bestPlatform: { platform: string; name: string; share?: number } | null;
   /** 1154: only from bestWeekday; `bestDayLift` is how many times a usual day's views it gets. */
@@ -146,7 +147,9 @@ export interface HeadlineFacts {
   /** 1154: the fair-comparison verdict for views. When given it replaces the plain previousViews comparison. */
   viewsTrend?: Trend;
   posts: number;
+  /** Said inside the sentence; "" when the page shows the range on its own line (R1624). */
   rangePhrase: string;
+  /** Who the numbers are from when it is not everyone: "@handle", or "3 profiles" (R1624). */
   accountName: string | null;
 }
 
@@ -159,6 +162,8 @@ export interface HeadlineOut {
   after: string;
   /** One extra line, only when the numbers support it. */
   notes: string[];
+  /** R1624: the comparison with the period before, or why there is none (also in `notes` when it says something new). */
+  compare: string | null;
 }
 
 /**
@@ -167,7 +172,7 @@ export interface HeadlineOut {
  * Nothing here says anything the facts do not contain.
  */
 export function headline(f: HeadlineFacts): HeadlineOut {
-  const who = f.accountName ? `${f.accountName} ` : "";
+  const when = f.rangePhrase ? ` ${f.rangePhrase}.` : ".";
   const notes: string[] = [];
   const c = f.viewsTrend ? (f.viewsTrend.kind === "change" ? f.viewsTrend.pct : null) : changePct(f.views, f.previousViews);
   if (c !== null) notes.push(Math.abs(c) < 1 ? "About the same views as the period before." : `${Math.round(Math.abs(c))}% ${c >= 0 ? "more" : "fewer"} views than the period before.`);
@@ -175,15 +180,17 @@ export function headline(f: HeadlineFacts): HeadlineOut {
   else if (f.viewsTrend?.kind === "history" && f.views > 0) notes.push("No comparison yet: Outlly started counting recently.");
   else if (f.viewsTrend?.kind === "pending") notes.push("No numbers have synced for this range yet.");
   else if (f.viewsTrend?.kind === "stale") notes.push("The last sync was over a day ago, so this range is not complete yet.");
+  const compare = notes[0] ?? (f.viewsTrend?.kind === "new" ? "No earlier period to compare with." : null);
   // 1154: every insight names its metric and its size, so it can be checked against the cards below it.
   if (f.bestPlatform && f.views > 0) notes.push(f.bestPlatform.share !== undefined ? `${f.bestPlatform.name} brought ${f.bestPlatform.share}% of your views.` : `${f.bestPlatform.name} brought the most views.`);
   if (f.bestDay) notes.push(f.bestDayLift ? `${f.bestDay}s bring you the most views, ${f.bestDayLift.toFixed(1)} times a usual day.` : `${f.bestDay}s bring you the most views.`);
   if (f.followerGain && f.followerGain.gain > 0) {
-    return { variant: "followers", before: `Your ${f.followerGain.name} ${f.followerGain.metric === "subscribers" ? "channel" : "profile"} gained `, value: f.followerGain.gain, after: ` ${f.followerGain.metric} ${f.rangePhrase}.`, notes };
+    const by = f.followerGain.who ?? `Your ${f.followerGain.name} ${f.followerGain.metric === "subscribers" ? "channel" : "profile"}`;
+    return { variant: "followers", before: `${by} gained `, value: f.followerGain.gain, after: ` ${f.followerGain.metric}${when}`, notes, compare };
   }
-  if (f.views > 0) return { variant: "views", before: `${who ? `${who}content got ` : "Your content got "}`, value: f.views, after: ` views ${f.rangePhrase}.`, notes };
-  if (f.posts > 0) return { variant: "posts", before: "You published ", value: f.posts, after: ` ${f.posts === 1 ? "post" : "posts"} ${f.rangePhrase}.`, notes: ["No view counts have come back from the platforms for them yet."] };
-  return { variant: "none", before: "Nothing published through Outlly ", value: null, after: `${f.rangePhrase}.`, notes: [] };
+  if (f.views > 0) return { variant: "views", before: `${f.accountName ?? "Your content"} got `, value: f.views, after: ` views${when}`, notes, compare };
+  if (f.posts > 0) return { variant: "posts", before: "You published ", value: f.posts, after: ` ${f.posts === 1 ? "post" : "posts"}${when}`, notes: ["No view counts have come back from the platforms for them yet."], compare };
+  return { variant: "none", before: "Nothing published through Outlly", value: null, after: f.rangePhrase ? ` ${f.rangePhrase}.` : " in this range.", notes: [], compare: null };
 }
 
 /* ------------------------------------------------------------------ standouts */

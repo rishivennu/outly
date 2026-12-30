@@ -36,11 +36,11 @@ describe("one container, one grid", () => {
     expect(sw).toContain('className={cn("pulse-seg gseg inline-flex shrink-0 items-center", className)}');
     expect(sw).not.toContain("0_6px_16px_-8px_hsl(var(--lime)/0.75)");
   });
-  test("the account bar is the Calendar's QuickBar, labelled All platforms; calendar keeps its label", () => {
+  test("the account bar is QuickBar, labelled All platforms; the Calendar page has the profiles bar (R1624)", () => {
     expect(home).toContain('<QuickBar accounts={accounts} pick={want.pick} onPick={onPick} allLabel="All platforms" fill />');
     const qb = src("components/calendar/QuickBar.tsx");
     expect(qb).toContain('allLabel = "All accounts"');
-    expect(src("components/calendar/CalendarView.tsx")).toContain("<QuickBar accounts={accounts} pick={pick} onPick={onPick} />");
+    expect(src("components/calendar/CalendarView.tsx")).toContain("<ProfilesBar accounts={bar} pick={pick} onPick={onPick}");
   });
   test("a profile pick fetches only its slot; a platform pick reads what is loaded", () => {
     expect(home).toContain("const urlOf = (r: number, ids: readonly string[]) => (ids.length ? `${rangeUrl(r)}&accounts=${accountsParam(ids)}` : rangeUrl(r));");

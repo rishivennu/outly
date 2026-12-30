@@ -1,4 +1,5 @@
 import type { Platform } from "../domain";
+import { fmtHandle } from "../handle";
 import type { Headline, LivePost } from "./types";
 
 /**
@@ -10,6 +11,8 @@ export type PillarKey = "reach" | "engagement" | "consistency" | "growth" | "con
 
 export interface PlatformFacts {
   platform: Platform;
+  /** R1624: the connected account these numbers are of, so two on one platform stay apart. */
+  accountId?: string;
   handle: string | null;
   followers: number | null;
   followersDelta: number | null;
@@ -95,7 +98,7 @@ export interface ProfileReview {
   contentMix: string | null;
   bestTimes: string | null;
   actions: ReviewAction[];
-  perPlatform: { platform: Platform; verdict: string; score: number | null }[];
+  perPlatform: { platform: Platform; accountId?: string; handle?: string | null; verdict: string; score: number | null }[];
   platforms: Platform[];
   /** How many posts the numbers came from, so the review never reads as a guess. */
   sample: number;
@@ -105,6 +108,14 @@ export interface ProfileReview {
 const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", x: "X", tiktok: "TikTok", threads: "Threads", facebook: "Facebook", linkedin: "LinkedIn", bluesky: "Bluesky", telegram: "Telegram" };
 const FOLLOWER_KEY: Partial<Record<Platform, string>> = { instagram: "followers", youtube: "subscribers", x: "followers" };
 const DAY = 864e5;
+
+type Place = { platform: Platform; handle?: string | null };
+const names = (ps: readonly Place[]) => [...new Set(ps.map((p) => NAME[p.platform]))].join(", ");
+/** R1624: a platform's name, or the account's own once two of them share the platform. `platformToo` keeps both. */
+export function placeName(p: Place, all: readonly Place[], platformToo = false): string {
+  const own = all.filter((x) => x.platform === p.platform).length > 1 ? fmtHandle(p.handle) : "";
+  return own ? (platformToo ? `${NAME[p.platform]} ${own}` : own) : NAME[p.platform];
+}
 
 export const clamp = (n: number, lo = 0, hi = 100) => Math.min(hi, Math.max(lo, n));
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -122,6 +133,7 @@ function median(xs: number[]) {
 /** Turns one live dashboard into the handful of numbers the review reasons about. */
 export function platformFacts(input: {
   platform: Platform;
+  accountId?: string;
   handle?: string | null;
   headline: Headline[];
   posts: LivePost[];
@@ -146,6 +158,7 @@ export function platformFacts(input: {
   const capLen = recent.map((p) => p.captionLength).filter((n) => typeof n === "number");
   return {
     platform,
+    ...(input.accountId ? { accountId: input.accountId } : {}),
     handle: input.handle ?? null,
     followers: fol?.value ?? null,
     followersDelta: fol?.delta ?? null,
@@ -273,7 +286,7 @@ export function stats(f: ReviewFacts): ReviewStat[] {
   const liveDays = f.platforms[0]?.rangeDays ?? 30;
   const days = f.platforms.length ? liveDays : 30;
   const out: ReviewStat[] = [];
-  if (c.followers !== null) out.push({ key: "followers", label: "Followers", value: c.followers, delta: c.followersDelta, format: "int", hint: `Across ${f.platforms.map((p) => NAME[p.platform]).join(", ")}` });
+  if (c.followers !== null) out.push({ key: "followers", label: "Followers", value: c.followers, delta: c.followersDelta, format: "int", hint: `Across ${names(f.platforms)}` });
   if (c.views !== null) out.push({ key: "views", label: "Views", value: c.views, delta: c.viewsDelta, format: "int", hint: `Last ${days} days` });
   if (c.engagement !== null) out.push({ key: "engagement", label: "Engagement rate", value: c.engagement, delta: c.engagementDelta, format: "pct", hint: "Likes, comments and shares per view" });
   out.push({ key: "posts", label: "Posts a week", value: c.perWeek, delta: null, format: "rate", hint: `Goal: ${f.goalPerWeek > 0 ? f.goalPerWeek : 3}` });
@@ -340,12 +353,13 @@ export function rulesReview(f: ReviewFacts, now = new Date()): ProfileReview {
     weaknesses: ps.filter((p) => p.score < 45).map((p) => p.note),
     audience: null,
     contentMix: f.platforms.some((p) => p.avgCaption !== null)
-      ? f.platforms.filter((p) => p.avgCaption !== null).map((p) => `${NAME[p.platform]}: captions average ${p.avgCaption} characters with ${p.avgHashtags ?? 0} hashtags.`).join(" ")
+      ? f.platforms.filter((p) => p.avgCaption !== null).map((p) => `${placeName(p, f.platforms, true)}: captions average ${p.avgCaption} characters with ${p.avgHashtags ?? 0} hashtags.`).join(" ")
       : null,
     bestTimes,
     actions,
     perPlatform: f.platforms.map((p) => ({
       platform: p.platform,
+      ...(p.accountId ? { accountId: p.accountId, handle: p.handle } : {}),
       score: platformScore(p, goal),
       verdict: [
         p.avgViews !== null ? `${fmtN(p.avgViews)} average views` : null,
@@ -353,7 +367,7 @@ export function rulesReview(f: ReviewFacts, now = new Date()): ProfileReview {
         p.followers !== null ? `${fmtN(p.followers)} followers${p.followersDelta ? ` (${p.followersDelta >= 0 ? "+" : "-"}${pct(p.followersDelta)})` : ""}` : null,
       ].filter(Boolean).join(", ") || "Not enough posts to judge yet.",
     })),
-    platforms: f.platforms.map((p) => p.platform),
+    platforms: [...new Set(f.platforms.map((p) => p.platform))],
     sample,
     empty,
   };
@@ -389,6 +403,25 @@ const HREF: [RegExp, string][] = [
   [/recycl|repost|old post|archive/i, "/content"],
 ];
 
+/**
+ * R1624: a saved review keeps its words; its numbers, and the accounts it lists, are always today's. An account keeps
+ * the saved line about itself. A line saved before accounts had ids counts only where the platform has one account.
+ */
+export function withToday(saved: ProfileReview, today: ProfileReview): ProfileReview {
+  const alone = (p: Platform) => today.perPlatform.filter((x) => x.platform === p).length === 1;
+  const line = (p: ProfileReview["perPlatform"][number]) => saved.perPlatform?.find((s) => (s.accountId ? s.accountId === p.accountId : s.platform === p.platform && alone(p.platform)))?.verdict;
+  return {
+    ...saved,
+    score: today.score,
+    grade: today.grade,
+    pillars: today.pillars,
+    stats: today.stats,
+    sample: today.sample,
+    platforms: today.platforms,
+    perPlatform: today.perPlatform.map((p) => ({ ...p, verdict: line(p) || p.verdict })),
+  };
+}
+
 /** Lays the model's words over the maths. Anything missing or malformed falls back to the rules text. */
 export function mergeAi(base: ProfileReview, ai: AiReviewOut | null, now = new Date()): ProfileReview {
   if (!ai) return base;
@@ -401,6 +434,8 @@ export function mergeAi(base: ProfileReview, ai: AiReviewOut | null, now = new D
         .map((a) => ({ ...a, href: HREF.find(([re]) => re.test(`${a.title} ${a.body}`))?.[1] ?? "/create" }))
     : [];
   const verdicts = new Map((Array.isArray(ai.perPlatform) ? ai.perPlatform : []).map((p) => [String(p?.platform ?? "").toLowerCase(), clean(p?.verdict, 220)]));
+  // The model names a line by its platform, so with two accounts there each keeps the line made from its own numbers.
+  const alone = (p: Platform) => base.perPlatform.filter((x) => x.platform === p).length === 1;
   const strengths = list(ai.strengths, 4, 200);
   const weaknesses = list(ai.weaknesses, 4, 200);
   return {
@@ -415,6 +450,6 @@ export function mergeAi(base: ProfileReview, ai: AiReviewOut | null, now = new D
     contentMix: clean(ai.contentMix, 300) || base.contentMix,
     bestTimes: clean(ai.bestTimes, 160) || base.bestTimes,
     actions: actions.length ? actions : base.actions,
-    perPlatform: base.perPlatform.map((p) => ({ ...p, verdict: verdicts.get(p.platform) || p.verdict })),
+    perPlatform: base.perPlatform.map((p) => ({ ...p, verdict: (alone(p.platform) && verdicts.get(p.platform)) || p.verdict })),
   };
 }

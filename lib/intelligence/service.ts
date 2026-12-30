@@ -24,7 +24,7 @@ import {
 } from "./core";
 import { getBrandProfile } from "./memory";
 import { persistRecommendations, storedFor, type StoredRecommendation } from "./reco";
-import { ACTIVE_STATUSES } from "./reco-core";
+import { ACTIVE_STATUSES, withOwnNumbers } from "./reco-core";
 
 /**
  * R1236: the Prisma-backed half of Outlly Intelligence. It reads the published posts of one workspace and hands them
@@ -215,6 +215,8 @@ export interface OverviewOpts {
   scopeKey?: string;
   /** R1244: for Pip. Matches drafts to rows already stored and writes nothing (no new rows, events, expiry or wording). */
   readOnly?: boolean;
+  /** R1624: this read covers only some of the accounts (profiles picked), so its cards must say those accounts' numbers. */
+  narrowed?: boolean;
 }
 
 /**
@@ -238,9 +240,12 @@ export async function overview(user: Scoped, opts: OverviewOpts): Promise<Overvi
   const me = await db.user.findUnique({ where: { id: user.id }, select: { name: true, niche: true } });
   const drafts = recommendationsFrom(working, { name: brand?.name ?? me?.name ?? null, niche: me?.niche ?? null });
   // R1239: stored idempotently, so the dashboard can link /create?rec=<id>. Rejected, done and expired rows are not shown.
-  const stored = opts.readOnly
+  // R1624: a narrowed read is not reworded by AI (the wording would be one pick's, the row is everyone's).
+  const rows = opts.readOnly
     ? await storedFor(user.id, scopeKey, drafts.recommendations, period)
-    : await persistRecommendations(user.id, scopeKey, drafts.recommendations, period);
+    : await persistRecommendations(user.id, scopeKey, drafts.recommendations, period, opts.narrowed ? { picked: true, ask: null } : {});
+  // Both answer in the drafts' order. A row first drafted from other accounts than this read's gets this read's numbers.
+  const stored = rows.map((r, i) => (opts.narrowed || r.picked ? withOwnNumbers(r, drafts.recommendations[i], period) : r));
   const recommendations = stored.filter((r) => ACTIVE_STATUSES.includes(r.status));
   const reason = recommendations.length ? null : (drafts.reason ?? "Nothing new to suggest yet: you have already closed the recommendations these numbers support.");
   const curFrom = Date.parse(period.from);

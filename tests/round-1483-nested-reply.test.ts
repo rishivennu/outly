@@ -122,7 +122,7 @@ describe("the server only answers a reply in that post's own conversation", () =
   });
   test("the reply route passes the root through and marks the top-level comment read", () => {
     const route = src("app/api/inbox/reply/route.ts");
-    expect(route).toContain("body.text, user.scope, body.rootId ?? null)");
+    expect(route).toContain("body.text, user.scope, body.rootId ?? null, body.accountId ?? null)");
     expect(route).toContain("itemId: body.rootId ?? body.commentId");
     const ok = { targetId: "c" + "a".repeat(24), commentId: "N1", text: "hi" };
     expect(validation.inboxReplySchema.parse({ ...ok, rootId: "T1" }).rootId).toBe("T1");
@@ -226,6 +226,6 @@ describe("the reply box", () => {
     expect(v).toContain("Replying to <span className=\"font-medium\">{to.authorName}</span>");
     expect(v).toContain("aria-label={`Cancel, reply to ${comment.authorName}'s comment instead`} className=\"grid h-11 w-11");
     expect(v).toContain("aria-label={`Reply to ${(to ?? comment).authorName}`}");
-    expect(v).toContain("json: replyBody(comment, to, text.trim())");
+    expect(v).toContain("json: { ...replyBody(comment, to, text.trim()), accountId: comment.accountId }");
   });
 });

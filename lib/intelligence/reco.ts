@@ -36,6 +36,8 @@ export interface StoredRecommendation extends Omit<Recommendation, "id" | "confi
   feedback: string | null;
   contentItemId: string | null;
   createdAt: string;
+  /** R1624: first drafted from some of the accounts only (profiles picked), so its text is about those. */
+  picked?: true;
 }
 
 /** Asks a model for a JSON answer. Injected in tests; in the app it is the shared gemini helper (lib/ai/creative.ts). */
@@ -53,8 +55,8 @@ const isStatus = (s: unknown): s is RecoStatus => typeof s === "string" && (RECO
 const CONFIDENCES: readonly Confidence[] = ["low", "medium", "high"];
 
 function view(r: RecoRow): StoredRecommendation {
-  const ev = parse<Evidence & { rule?: string }>(r.evidence, {} as Evidence & { rule?: string });
-  const { rule = "", ...evidence } = ev;
+  const ev = parse<Evidence & { rule?: string; picked?: true }>(r.evidence, {} as Evidence & { rule?: string; picked?: true });
+  const { rule = "", picked, ...evidence } = ev;
   const fallbackAction: Recommendation["nextAction"] = { kind: "create", label: "Draft it in Content Studio", prefill: { platform: r.platform ?? "", format: r.format ?? "", topic: null, basedOn: [] } };
   return {
     id: r.id,
@@ -79,6 +81,7 @@ function view(r: RecoRow): StoredRecommendation {
     feedback: r.feedback,
     contentItemId: r.contentItemId,
     createdAt: r.createdAt.toISOString(),
+    ...(picked ? { picked: true as const } : {}),
   };
 }
 
@@ -107,7 +110,7 @@ export async function persistRecommendations(
   scopeKey: string,
   drafts: Recommendation[],
   period: Pick<Period, "from" | "to">,
-  opts: { now?: number; ask?: AskJson | null } = {},
+  opts: { now?: number; ask?: AskJson | null; picked?: boolean } = {},
 ): Promise<StoredRecommendation[]> {
   const now = opts.now ?? Date.now();
   await expireStale(ownerId, scopeKey, now);
@@ -140,7 +143,7 @@ export async function persistRecommendations(
           platform: d.platform || null,
           concept: d.concept,
           why: d.why,
-          evidence: JSON.stringify({ ...d.evidence, rule }),
+          evidence: JSON.stringify({ ...d.evidence, rule, ...(opts.picked ? { picked: true } : {}) }),
           postsAnalyzed: d.postsAnalyzed,
           periodFrom: period.from,
           periodTo: period.to,

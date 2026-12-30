@@ -1,10 +1,11 @@
 /**
  * R1603 spec 5: the Calendar quick bar (pure). Disconnected accounts are never offered; one tap on a profile shows
- * only it, more taps add or take away; every profile picked one by one is the whole platform; the pick rides on the
- * existing platform + account filters (a comma list).
+ * only it, more taps add or take away; every profile picked one by one is the whole platform. R1624: Home's bar only;
+ * the Calendar's pick rides on the account filter (a comma list, page-pick.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { barGroups, cleanPick, NO_PICK, pickLine, pickOf, samePick, tapPlatform, tapProfile, withPick, type BarAccount } from "../lib/calendar/quick-bar-core";
+import { barGroups, cleanPick, NO_PICK, pickLine, samePick, tapPlatform, tapProfile, type BarAccount } from "../lib/calendar/quick-bar-core";
+import { barPick, withBarPick } from "../lib/calendar/page-pick";
 import { ACCOUNTS_MAX, accountIdsOf, accountParam, parseFilters } from "../lib/calendar/filters";
 
 const acc = (id: string, platform: string, status = "connected"): BarAccount => ({ id, platform, status, name: `me_${platform}_${id}` });
@@ -64,12 +65,12 @@ describe("clean pick", () => {
 });
 
 describe("filters carry the pick", () => {
-  test("withPick writes platform + a comma account list; pickOf reads it back", () => {
-    const f = withPick(parseFilters(new URLSearchParams()), { platform: "instagram", accounts: ["ig1", "ig2"] });
-    expect(f.platform).toBe("instagram");
-    expect(f.account).toBe("ig1,ig2");
-    expect(pickOf(f, [...ACCOUNTS, acc("ig4", "instagram")])).toEqual({ platform: "instagram", accounts: ["ig1", "ig2"] });
-    const none = withPick(f, NO_PICK);
+  test("withBarPick writes a comma account list over any platforms; barPick reads it back", () => {
+    const f = withBarPick(parseFilters(new URLSearchParams("platform=instagram")), ["ig1", "yt1"]);
+    expect(f.platform).toBeNull();
+    expect(f.account).toBe("ig1,yt1");
+    expect(barPick(f, ACCOUNTS)).toEqual(["ig1", "yt1"]);
+    const none = withBarPick(f, []);
     expect(none.platform).toBeNull();
     expect(none.account).toBeNull();
   });

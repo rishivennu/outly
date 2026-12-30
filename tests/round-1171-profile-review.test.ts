@@ -59,7 +59,7 @@ describe("route", () => {
   test("the page is dynamic with a title and renders the one review component", () => {
     expect(page).toContain('export const dynamic = "force-dynamic"');
     expect(page).toContain('title: "Profile Review"');
-    expect(page).toContain("<ProfileReview />");
+    expect(page).toContain("<ProfileReview accounts={accounts}");
   });
 });
 
@@ -88,7 +88,7 @@ describe("analytics cleanup", () => {
   test("Analytics no longer renders or imports the review, and leaves no placeholder", () => {
     expect(view).not.toContain("ProfileReview");
     expect(view).not.toContain("pr-title");
-    expect(view).toContain("<LiveStrip connected={connected} />");
+    expect(view).toContain("<LiveStrip connected={connected} picked={pickedFaces} />");
   });
 
   test("the review request is warmed for Profile Review, not for Analytics, so no page asks twice", () => {

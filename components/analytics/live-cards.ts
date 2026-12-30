@@ -84,22 +84,21 @@ export function dashboardHref(t: LiveTile): string {
 /**
  * Connected accounts first (one card each, so two Instagram profiles are two cards), then platforms with
  * nothing linked. While the answer loads, the platforms the server already knows are connected hold the
- * connected places, so the section keeps its size. With an account picked above (focus), only that account.
+ * connected places, so the section keeps its size. With profiles picked above (R1624: one or several), only those.
  */
 export function splitTiles(opts: {
   cards: AccountCard[] | null;
   slots: PlatformSlot[];
   live: readonly Platform[];
   connected: Partial<Record<Platform, boolean>>;
-  focus?: string | null;
-  /** The picked account's platform, so loading with a pick shows its one card instead of every platform. */
-  focusPlatform?: Platform | null;
+  /** The picked profiles, each with its platform, so loading with a pick holds exactly their places. */
+  picked?: readonly { id: string; platform: Platform }[];
 }): { on: LiveTile[]; off: LiveTile[] } {
-  const { cards, slots, live, connected, focus, focusPlatform } = opts;
+  const { cards, slots, live, connected, picked } = opts;
   /* An account on a platform the studio no longer offers still gets its card, after the offered ones (never first). */
   const order = (p: Platform) => { const i = live.indexOf(p); return i < 0 ? live.length + PLATFORMS.indexOf(p) : i; };
   if (cards === null) {
-    if (focus && focusPlatform) return { on: [{ key: `wait:${focus}`, platform: focusPlatform }], off: [] };
+    if (picked?.length) return { on: [...picked].sort((a, b) => order(a.platform) - order(b.platform)).map((a) => ({ key: `wait:${a.id}`, platform: a.platform })), off: [] };
     return {
       on: live.filter((p) => connected[p]).map((p) => ({ key: `wait:${p}`, platform: p })),
       off: live.filter((p) => !connected[p]).map((p) => ({ key: `slot:${p}`, platform: p })),
@@ -113,8 +112,8 @@ export function splitTiles(opts: {
     .filter((s) => live.includes(s.platform))
     .sort((a, b) => order(a.platform) - order(b.platform))
     .map((s) => ({ key: `slot:${s.platform}`, platform: s.platform, slot: s }));
-  const picked = focus ? on.filter((t) => t.card?.accountId === focus) : [];
-  return picked.length ? { on: picked, off: [] } : { on, off };
+  // Never someone else's card in place of one that is missing: a picked profile with no live card shows none.
+  return picked?.length ? { on: on.filter((t) => picked.some((a) => a.id === t.card?.accountId)), off: [] } : { on, off };
 }
 
 /**

@@ -359,10 +359,11 @@ describe("wiring", () => {
     const view = readFileSync(join(ROOT, "components/analytics/AnalyticsView.tsx"), "utf8");
     // Remounted on a new scope key, so nothing from the last pick, workspace or person survives a server refresh.
     // R1514: the published view's copy sits in the Content group (with a className), same key, scope and account.
-    const scopedHistory = "<AccountHistory key={historyScope} scope={historyScope} account={historyAccount}";
+    const scopedHistory = "<AccountHistory key={historyScope} scope={historyScope} account={ask.acct}";
     expect(view.split(scopedHistory)).toHaveLength(3); // Both the day-one and published views.
-    expect(view).toContain("focusAccount ?? start?.acct ?? null");
-    expect(view).toContain("setHistoryAccount(id)");
+    // R1624: the same ask as the numbers, so the two can never be about different profiles.
+    expect(view).toContain("const linked = focusAccount ? cleanPick(readPick(focusAccount), bar) : [];");
+    expect(view).toContain("setAsk(want);");
     const page = readFileSync(join(ROOT, "app/(studio)/analytics/page.tsx"), "utf8");
     expect(page).toContain("historyScopeKey(user.id, ids)");
     expect(page).toContain("historyScope={historyScope}");

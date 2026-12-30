@@ -80,7 +80,7 @@ describe("tile order", () => {
     expect(wait.on.map((t) => t.key)).toEqual(["wait:instagram"]);
     expect(isWait(wait.on[0])).toBe(true);
     expect(isWait(wait.off[0])).toBe(false);
-    const f = splitTiles({ cards: [card("a", "instagram"), card("b", "youtube")], slots: [slot("x")], live: ["instagram", "youtube", "x"], connected: {}, focus: "b" });
+    const f = splitTiles({ cards: [card("a", "instagram"), card("b", "youtube")], slots: [slot("x")], live: ["instagram", "youtube", "x"], connected: {}, picked: [{ id: "b", platform: "youtube" }] });
     expect([...f.on, ...f.off].map((t) => t.key)).toEqual(["b"]);
   });
 });
@@ -187,7 +187,7 @@ describe("the card", () => {
   test("section copy", () => {
     expect(strip).toContain("Live from your accounts");
     expect(strip).toContain("Followers and views straight from each platform. Open an account for its full dashboard.");
-    expect(strip).toContain("Showing ${fmtHandle(showing.username)} only.");
+    expect(strip).toContain("Showing ${fmtHandle(one.username)} only.");
     expect(strip).toContain('<span className="live-dot" aria-hidden="true" />');
   });
 });

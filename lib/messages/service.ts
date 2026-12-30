@@ -15,6 +15,7 @@ import { dmFailure } from "./errors";
 import { clampTake, decodeCursor, encodeCursor, MESSAGE_PAGE, olderThan, THREAD_PAGE, THREAD_PAGE_MAX } from "./paging";
 import { noticeNewMessage } from "../notify-events";
 import { viewingNow } from "../view-as-guard";
+import { threadNeedsReply, WRONG_ACCOUNT } from "../inbox-core";
 
 /**
  * Direct messages (1031): storage and the rules around it.
@@ -330,6 +331,50 @@ export interface ListOptions {
   view?: ThreadListView;
   cursor?: string | null;
   take?: number;
+  /** R1624: only these accounts' conversations. Null = every account this person may see. */
+  accounts?: string[] | null;
+}
+
+/** R1624: an account of the person, for the profile bar. `why` says why it has no messages here. Never a token. */
+export interface DmProfile {
+  id: string;
+  platform: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
+  status: string;
+  why?: "unsupported" | "off";
+}
+/** R1624: per account id, over everything this person may see, whatever the list is narrowed to. */
+export interface DmCounts {
+  needs: Record<string, number>;
+  unread: Record<string, number>;
+  archived: Record<string, number>;
+}
+
+const LISTED = { in: ["connected", "needs_reconnect"] };
+const narrow = (scope: Scope, only?: string[] | null) => (only ? only.filter((id) => inScope(scope, id)) : scope);
+
+async function dmCounts(userId: string, scope: Scope): Promise<DmCounts> {
+  const base = { userId, account: { status: LISTED }, ...(scope ? { accountId: { in: scope } } : {}) };
+  const [open, gone] = await Promise.all([
+    // Unread, or still inside the reply window: the only ones that can be waiting (threadNeedsReply).
+    db.dmThread.findMany({
+      where: { ...base, archivedAt: null, OR: [{ unread: { gt: 0 } }, { lastInboundAt: { gt: new Date(Date.now() - REPLY_WINDOW_MS) } }] },
+      select: { accountId: true, unread: true, snippet: true, lastInboundAt: true },
+      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+      take: 1000,
+    }),
+    db.dmThread.groupBy({ by: ["accountId"], where: { ...base, archivedAt: { not: null } }, _count: { _all: true } }),
+  ]);
+  const out: DmCounts = { needs: {}, unread: {}, archived: {} };
+  const add = (to: Record<string, number>, id: string) => (to[id] = (to[id] ?? 0) + 1);
+  for (const t of open) {
+    if (t.unread > 0) add(out.unread, t.accountId);
+    if (threadNeedsReply({ unread: t.unread, snippet: t.unread > 0 ? "" : safeDecrypt(t.snippet), canReply: windowState(t).canReply })) add(out.needs, t.accountId);
+  }
+  for (const r of gone) out.archived[r.accountId] = r._count._all;
+  return out;
 }
 
 /** scope (1037): a member limited to some accounts only sees conversations on theirs. */
@@ -338,29 +383,43 @@ export async function listThreads(userId: string, platform?: DmPlatform, scope: 
   const view = opts.view ?? "inbox";
   const take = clampTake(opts.take, THREAD_PAGE, THREAD_PAGE_MAX);
   const after = decodeCursor(opts.cursor);
-  const base = { userId, account: { status: "connected" }, ...(platform ? { platform } : {}), ...(scope ? { accountId: { in: scope } } : {}) };
+  const ids = narrow(scope, opts.accounts);
+  // R1624: a conversation stays readable after its sign-in ended; the composer says to reconnect (replyBlockFor).
+  const base = { userId, account: { status: LISTED }, ...(platform ? { platform } : {}), ...(ids ? { accountId: { in: ids } } : {}) };
   const where = {
     ...base,
     ...(view === "archived" ? { archivedAt: { not: null } } : { archivedAt: null }),
     ...(view === "unread" ? { unread: { gt: 0 } } : {}),
     ...(after ? olderThan("lastMessageAt", after) : {}),
   };
-  const [rows, accts, archived] = await Promise.all([
+  const [rows, all, archived, counts] = await Promise.all([
     db.dmThread.findMany({
       where,
       include: { account: { select: { username: true, displayName: true, status: true } } },
       orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
       take: take + 1,
     }),
-    db.socialAccount.findMany({ where: { userId, status: "connected", platform: { in: DM_PLATFORMS }, ...(scope ? { id: { in: scope } } : {}) }, select: { platform: true } }),
+    db.socialAccount.findMany({
+      where: { userId, status: LISTED, ...(scope ? { id: { in: scope } } : {}) },
+      select: { id: true, platform: true, platformUserId: true, username: true, displayName: true, avatar: true, status: true },
+      orderBy: { createdAt: "asc" },
+      take: 200,
+    }),
     db.dmThread.count({ where: { ...base, archivedAt: { not: null } } }),
+    dmCounts(userId, scope),
   ]);
+  const accts = all.filter((a) => a.status === "connected" && isDmPlatform(a.platform));
+  const profiles: DmProfile[] = all.map(({ platformUserId, avatar, ...a }) => ({
+    ...a,
+    avatar: avatar && /^https:\/\//i.test(avatar) ? avatar : null,
+    ...(!isDmPlatform(a.platform) ? { why: "unsupported" as const } : !isPracticeAccount({ platformUserId }) && !dmsOn(a.platform) ? { why: "off" as const } : {}),
+  }));
   const page = rows.slice(0, take);
   const last = page[page.length - 1];
   // Filter chips only for platforms that are connected and can hold conversations.
   const platforms = DM_PLATFORMS.filter((p) => accts.some((a) => a.platform === p));
   const accounts = platform ? accts.filter((a) => a.platform === platform).length : accts.length;
-  return { threads: page.map((t) => toView(t)), accounts, platforms, archived, nextCursor: rows.length > take && last ? encodeCursor(last.lastMessageAt, last.id) : null };
+  return { threads: page.map((t) => toView(t)), accounts, platforms, archived, profiles, counts, nextCursor: rows.length > take && last ? encodeCursor(last.lastMessageAt, last.id) : null };
 }
 
 /**
@@ -446,13 +505,14 @@ export function sendOnce<T>(key: string, fn: () => Promise<T>, now = Date.now())
 }
 
 /** Send a reply. The caller holds the weekly reply slot (see app/api/messages/[id]/route.ts). */
-export async function replyToThread(userId: string, actorId: string, threadId: string, rawText: string, scope: Scope = null) {
+export async function replyToThread(userId: string, actorId: string, threadId: string, rawText: string, scope: Scope = null, accountId: string | null = null) {
   const text = rawText.trim();
   if (!text) throw new HttpError(400, "Write something first.", "VALIDATION");
   if (text.length > DM_MAX_CHARS) throw new HttpError(400, `Keep it under ${DM_MAX_CHARS} characters.`, "VALIDATION");
   const t = await db.dmThread.findFirst({ where: { id: threadId, userId }, include: { account: true } });
   if (!t || !isDmPlatform(t.platform) || !inScope(scope, t.accountId)) throw new HttpError(404, "We couldn't find that conversation.");
   const platform = t.platform;
+  if (accountId && accountId !== t.accountId) throw new HttpError(409, WRONG_ACCOUNT, "WRONG_ACCOUNT");
   if (t.account.status !== "connected") throw new HttpError(409, `Reconnect ${PLATFORM_META[platform].name} first.`, "NOT_CONNECTED");
   if (!windowState(t).canReply) throw new HttpError(409, closedCopy(platform), "WINDOW_CLOSED");
 
@@ -489,10 +549,11 @@ export async function replyToThread(userId: string, actorId: string, threadId: s
   return { message, practice };
 }
 
-/** Refresh every connected Instagram / Facebook account of the workspace. Problems are reported, never thrown. */
-export async function syncAll(userId: string, platform?: DmPlatform, scope: Scope = null) {
-  const accts = await db.socialAccount.findMany({ where: { userId, status: "connected", platform: { in: platform ? [platform] : ["instagram", "facebook"] }, ...(scope ? { id: { in: scope } } : {}) } });
-  const problems: { platform: DmPlatform; code: string; message: string; detail?: string; retryAt?: string | null }[] = [];
+/** Refresh every connected Instagram / Facebook account of the workspace, or only `accounts` (R1624). Problems are reported, never thrown. */
+export async function syncAll(userId: string, platform?: DmPlatform, scope: Scope = null, accounts: string[] | null = null) {
+  const ids = narrow(scope, accounts);
+  const accts = await db.socialAccount.findMany({ where: { userId, status: "connected", platform: { in: platform ? [platform] : ["instagram", "facebook"] }, ...(ids ? { id: { in: ids } } : {}) } });
+  const problems: { accountId: string; platform: DmPlatform; code: string; message: string; detail?: string; retryAt?: string | null }[] = [];
   for (const a of accts) {
     // DMs switched off (1031f): the token has no messaging permission, so asking Meta would only fail.
     if (!isDmPlatform(a.platform) || isPracticeAccount(a) || !dmsOn(a.platform)) continue;
@@ -503,7 +564,7 @@ export async function syncAll(userId: string, platform?: DmPlatform, scope: Scop
       const f = dmFailure(a.platform, pe, "sync");
       // The platform's raw error body stays in the server log; the browser gets the code only.
       console.warn("[messages] sync failed", { accountId: a.id, platform: a.platform, code: pe.code, detail: pe.technical ?? pe.message });
-      problems.push({ platform: a.platform, code: pe.code, message: f.message, detail: `Error code: ${pe.code}`, ...(f.retryAt ? { retryAt: f.retryAt } : {}) });
+      problems.push({ accountId: a.id, platform: a.platform, code: pe.code, message: f.message, detail: `Error code: ${pe.code}`, ...(f.retryAt ? { retryAt: f.retryAt } : {}) });
     }
   }
   return problems;

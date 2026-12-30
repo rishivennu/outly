@@ -1,7 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
-import { listProfiles } from "@/lib/profiles";
+import { activeProfile, listProfiles } from "@/lib/profiles";
 import { intelligenceAccounts } from "@/lib/intelligence/scope";
-import { parseScope } from "@/lib/intelligence/scope-core";
+import { parseScope, type IntelScope } from "@/lib/intelligence/scope-core";
 import { intelligenceAccess } from "@/lib/intelligence/entitlements";
 import { overview } from "@/lib/intelligence/service";
 import { outcomesFor } from "@/lib/intelligence/outcome";
@@ -24,11 +24,15 @@ export function generateMetadata() {
  * fetches it itself, so one slow query never costs the whole page. R1553: ?account= (one account), ?platform= (every
  * account of one platform this person may see) and ?days= open the same read the hub's picker and nav link to.
  * R1618: ?tab= opens one of the five tabs, so the server paints the tab a link asked for.
+ * R1624: ?account= takes several ids, and "all". An address that asks for nothing opens on the profile picked on Home,
+ * shown as the picked photo in the bar.
  */
 export default async function IntelligencePage(props: { searchParams: Promise<{ account?: string; platform?: string; days?: string; tab?: string }> }) {
   const search = await props.searchParams;
   const user = (await getCurrentUser())!;
-  const scope = parseScope({ account: search.account, platform: search.platform });
+  const linked = parseScope({ account: search.account, platform: search.platform });
+  const home = linked.kind === "all" && !linked.every ? await activeProfile(user) : null;
+  const scope: IntelScope = home ? { kind: "account", id: home.id } : linked;
   // R1373: inside a workspace the owner's view follows it: that workspace's objective and recommendations, with the
   // numbers already narrowed to its accounts by the session. A member keeps the studio's objective (only the owner
   // reads client profiles) and still sees only the accounts they may work on.
@@ -44,10 +48,10 @@ export default async function IntelligencePage(props: { searchParams: Promise<{ 
   const asked = Number(search.days);
   const days = (DAY_OPTIONS as readonly number[]).includes(asked) && asked <= maxDays ? asked : fitWindow(DAY_OPTIONS, 28, maxDays);
   const scopeProfilesP = listProfiles(user.id, user.scope)
-    .then((ps) => ps.map((p) => ({ id: p.id, platform: p.platform, name: p.displayName || p.username, avatar: p.avatar ?? null })))
+    .then((ps) => ps.map((p) => ({ id: p.id, platform: p.platform, username: p.username, displayName: p.displayName ?? null, avatar: p.avatar ?? null, status: p.status })))
     .catch(() => []);
   const initial = await intelligenceAccounts(user, scope)
-    .then((accountIds) => overview(user, client ? { days, accountIds, objective: preset!.objective, scopeKey: client } : { days, accountIds }))
+    .then((accountIds) => overview(user, { days, accountIds, narrowed: scope.kind !== "all", ...(client ? { objective: preset!.objective, scopeKey: client } : {}) }))
     .catch(() => null);
   // R1248: the accepted cards' outcomes come with the first paint (one server read, no client round trip).
   const accepted = initial?.recommendations.filter((r) => hasOutcomeLine(r.status)).map((r) => r.id) ?? [];

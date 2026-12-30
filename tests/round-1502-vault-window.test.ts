@@ -1,8 +1,7 @@
 /**
  * R1502: three Content Vault and rail fixes.
- * 1. The account switcher is pills, all on screen at once: platforms on top (All accounts, then one per platform),
- *    that platform's profiles under them. A platform pill shows its accounts; a profile pill narrows to that one and
- *    more taps add or take one away; the last one off goes back to the whole platform.
+ * 1. The account switcher keeps every account on screen. R1624: it is the studio's one profiles bar, whose rules are
+ *    lib/accounts-bar-core.ts; the vault's pick stays null for every account.
  * 2. A vault item opens in the centred post window (PostModal, wide), not the side panel.
  * 3. The rail's logo sits on a solid black disc with the lime rocket in both themes.
  */
@@ -10,100 +9,46 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Platform } from "../lib/domain";
-import { pickLabel, scopeIds, scopeOf, tapPlatform, tapProfile, tickerWord, wholeScope, type PickAccount } from "../lib/vault/view";
+import { tapAdd, tapOnly, tapPlatform } from "../lib/accounts-bar-core";
+import { pickLabel, type PickAccount } from "../lib/vault/view";
 
 const root = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8").replace(/\r\n/g, "\n");
 const acct = (id: string, platform: Platform, over: Partial<PickAccount> = {}): PickAccount => ({ id, platform, username: id, displayName: null, state: "connected", mock: false, importable: true, note: "", sync: null, ...over });
 const ACCTS = [acct("ig1", "instagram", { displayName: "Studio" }), acct("ig2", "instagram"), acct("yt", "youtube"), acct("li", "linkedin")];
 
-describe("ticker rules", () => {
-  test("a platform pill shows every account on it; All shows every account", () => {
-    expect(scopeIds("instagram", ACCTS)).toEqual(["ig1", "ig2"]);
-    expect(scopeIds(null, ACCTS)).toEqual(["ig1", "ig2", "yt", "li"]);
-    expect(tapPlatform("instagram", ACCTS)).toEqual(["ig1", "ig2"]);
-    expect(tapPlatform("youtube", ACCTS)).toEqual(["yt"]);
-    expect(tapPlatform(null, ACCTS)).toBeNull();
-    // One platform only: its pill is every account, so the pick stays "all".
-    const solo = [acct("a", "instagram"), acct("b", "instagram")];
-    expect(tapPlatform("instagram", solo)).toBeNull();
+describe("the vault's accounts in the profiles bar", () => {
+  test("a platform is every account on it; one platform only is every account", () => {
+    expect(tapPlatform([], "instagram", ACCTS)).toEqual(["ig1", "ig2"]);
+    expect(tapPlatform(["ig1", "ig2"], "instagram", ACCTS)).toEqual([]);
+    expect(tapPlatform([], "instagram", ACCTS.slice(0, 2))).toEqual([]);
   });
 
-  test("from the whole view a profile pill shows only that one; more taps add or take one away", () => {
-    let p = tapProfile(null, null, "yt", ACCTS);
-    expect(p).toEqual(["yt"]);
-    p = tapProfile(p, null, "ig1", ACCTS);
-    expect(p).toEqual(["ig1", "yt"]);
-    p = tapProfile(p, null, "yt", ACCTS);
-    expect(p).toEqual(["ig1"]);
-    // The last one off goes back to every account.
-    expect(tapProfile(p, null, "ig1", ACCTS)).toBeNull();
-    // Picking every profile one by one is All again.
-    expect(tapProfile(["ig1", "ig2", "yt"], null, "li", ACCTS)).toBeNull();
-  });
-
-  test("inside a platform pill: one profile, then back to the whole platform", () => {
-    const ig = tapPlatform("instagram", ACCTS);
-    expect(wholeScope(ig, "instagram", ACCTS)).toBe(true);
-    const one = tapProfile(ig, "instagram", "ig2", ACCTS);
-    expect(one).toEqual(["ig2"]);
-    expect(wholeScope(one, "instagram", ACCTS)).toBe(false);
-    expect(tapProfile(one, "instagram", "ig2", ACCTS)).toEqual(["ig1", "ig2"]);
-    // Picking both by hand is the whole platform again: no profile pill pressed.
-    const both = tapProfile(one, "instagram", "ig1", ACCTS);
-    expect(both).toEqual(["ig1", "ig2"]);
-    expect(wholeScope(both, "instagram", ACCTS)).toBe(true);
-  });
-
-  test("a link's pick opens on the right platform pill", () => {
-    expect(scopeOf(null, ACCTS)).toBeNull();
-    expect(scopeOf([], ACCTS)).toBeNull();
-    expect(scopeOf(["ig1", "ig2"], ACCTS)).toBe("instagram");
-    expect(scopeOf(["ig2"], ACCTS)).toBe("instagram");
-    expect(scopeOf(["ig1", "yt"], ACCTS)).toBeNull();
-    expect(scopeOf(["a"], [acct("a", "instagram"), acct("b", "instagram")])).toBeNull();
-  });
-
-  test("the status line says how many accounts are showing", () => {
-    expect(tickerWord(null, null, ACCTS)).toBe("Showing all 4 accounts");
-    expect(tickerWord(["ig1", "ig2"], "instagram", ACCTS)).toBe("Showing all 2 Instagram accounts");
-    expect(tickerWord(["yt"], "youtube", ACCTS)).toBe("Showing your YouTube account");
-    expect(tickerWord(["ig2"], "instagram", ACCTS)).toBe("Showing 1 of 2 Instagram accounts");
-    expect(tickerWord(["ig1", "yt"], null, ACCTS)).toBe("Showing 2 of 4 accounts");
+  test("a tap shows only that account and again shows every one; adding every account is every one too", () => {
+    expect(tapOnly([], "yt", ACCTS)).toEqual(["yt"]);
+    expect(tapOnly(["yt"], "yt", ACCTS)).toEqual([]);
+    expect(tapAdd(["yt"], "ig1", ACCTS)).toEqual(["ig1", "yt"]);
+    expect(tapAdd(["ig1", "yt"], "yt", ACCTS)).toEqual(["ig1"]);
+    expect(tapAdd(["ig1", "ig2", "yt"], "li", ACCTS)).toEqual([]);
     // The page's own count line still names the pick.
     expect(pickLabel(["ig1"], ACCTS)).toBe("Studio");
   });
 });
 
-describe("the switcher is pills", () => {
+describe("the switcher is the profiles bar", () => {
   const sw = read("components/content/vault/AccountSwitcher.tsx");
   const main = read("components/content/vault/ContentVault.tsx");
 
-  test("no dropdown, no sheet, no checkboxes: buttons that say when they are on", () => {
-    expect(sw).not.toContain("@radix-ui/react-popover");
-    expect(sw).not.toContain("Sheet");
-    expect(sw).not.toContain('type="checkbox"');
-    expect(sw.match(/aria-pressed=\{/g)?.length).toBe(3);
-    expect(sw).toContain('const PILL = cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full text-sm transition-colors", FOCUS);');
+  test("no picker of its own, and no pick is null, the vault's word for every account", () => {
+    for (const s of ["@radix-ui/react-popover", "Sheet", 'type="checkbox"', "<button"]) expect(sw).not.toContain(s);
+    expect(sw).toContain('import { ProfilesBar } from "@/components/accounts/ProfilesBar";');
+    expect(sw).toContain("onPick={(next) => onPick(next.length ? next : null)}");
+    expect(sw).toContain('label="Profiles in the vault"');
   });
 
-  test("platforms on top, that platform's profiles under them; one platform is a single row", () => {
-    expect(sw).toContain('<div ref={tops} role="group" aria-label="Platforms" className={ROW}>'); // R1611: FitRow
-    expect(sw).toContain('const shown = sc ? accounts.filter((a) => a.platform === sc) : groups.flatMap((g) => g.accounts);');
-    expect(sw).toContain("{groups.length < 2 && allPill}");
-    expect(sw).toContain("if (accounts.length < 2) return null;");
-    expect(sw).toContain("onClick={() => onPick(tapProfile(pick, sc, a.id, accounts))}");
-    // Each profile pill is named in full for a screen reader, with its platform and any state word.
-    expect(sw).toContain("aria-label={`${nm}, ${handleOf(a)} on ${PLATFORM_META[a.platform].name}${word ? `, ${word}` : \"\"}`}");
-    expect(sw).toMatch(/<p role="status" aria-live="polite"[^>]*>\n\s+\{tickerWord\(pick, sc, accounts\)\}/);
-  });
-
-  test("a pick from outside that leaves the platform that is on moves the pills with it", () => {
-    expect(sw).toContain("(fits(scope) ? scope : scopeOf(pick, accounts))");
-  });
-
-  test("Clear filters from the page resets the pills to All", () => {
-    expect(sw).toContain("if (!pick || !pick.length) setScope(null);");
+  test("accounts that were disconnected or removed stay and say so; an ended sign-in has its Reconnect", () => {
+    expect(sw).toContain("issue: b.issue ?? (a.mock ? null : stateWord(a))");
+    expect(sw).toContain('reconnectItems(rows, "/content/vault",');
     expect(main).toContain('<div className="mt-5">\n        <AccountSwitcher accounts={accounts} pick={pick} onPick={setPick} />\n      </div>');
     expect(main).not.toContain("Show all accounts");
   });

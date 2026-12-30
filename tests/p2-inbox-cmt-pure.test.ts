@@ -31,10 +31,12 @@ describe("views", () => {
     expect(inView("archived", c(null, false), false)).toBe(false);
   });
   test("a filter kept before Phase 2 maps onto the new views; junk is dropped", () => {
-    expect(keptView({ platform: "all", needsOnly: true })).toEqual({ platform: "all", view: "reply" });
-    expect(keptView({ platform: "youtube", needsOnly: false })).toEqual({ platform: "youtube", view: "all" });
-    expect(keptView({ platform: "x", view: "archived" })).toEqual({ platform: "x", view: "archived" });
-    expect(keptView({ platform: "myspace", view: "all" })).toBeNull();
+    // R1624: the profile bar picks whose comments show, so a kept platform is dropped and the order is kept instead.
+    expect(keptView({ platform: "all", needsOnly: true })).toEqual({ view: "reply", sort: "recent" });
+    expect(keptView({ platform: "youtube", needsOnly: false })).toEqual({ view: "all", sort: "recent" });
+    expect(keptView({ platform: "x", view: "archived" })).toEqual({ view: "archived", sort: "recent" });
+    expect(keptView({ view: "all", sort: "oldest" })).toEqual({ view: "all", sort: "oldest" });
+    expect(keptView({ view: "all", sort: "loudest" })).toEqual({ view: "all", sort: "recent" });
     expect(keptView({ platform: "all", view: "spam" })).toBeNull();
     expect(keptView(null)).toBeNull();
   });
@@ -95,10 +97,10 @@ describe("house rules in the Phase 2 inbox files", () => {
   test("a comment link opens on Comments even when Messages was the kept tab", () => {
     expect(src("components/inbox/InboxView.tsx")).toContain('!params?.get("comment") && keptTab.saved === "messages"');
   });
-  test("the filter row: four views and platform chips", () => {
+  test("the filter row: four views and the order; profiles are picked in the page's one bar", () => {
     const v = src("components/inbox/InboxView.tsx");
-    expect(v).toContain("<ScopeBar views={views} view={view}");
-    expect(v).toContain("chips platforms={chipPlatforms}");
-    expect(src("components/inbox/InboxList.tsx")).toContain('role="group" aria-label="Platform"');
+    expect(v).toContain("<ViewBar views={views} view={view}");
+    expect(v.match(/<ProfilesBar/g)?.length).toBe(1);
+    expect(src("components/inbox/InboxList.tsx")).not.toContain('aria-label="Platform"');
   });
 });

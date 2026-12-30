@@ -157,19 +157,21 @@ describe("page structure", () => {
   });
 
   test("filters and warnings never fold away", () => {
-    const main = view.slice(view.indexOf("return (\n    <div className={cn(FRAME"));
-    // The account pick and the range picker sit above every group.
-    expect(main.indexOf("<RangePicker")).toBeLessThan(main.indexOf("<FoldGroup"));
-    expect(main.indexOf("<AccountDrill")).toBeLessThan(main.indexOf("<FoldGroup"));
+    // R1624: the range, the profiles and account health are one header, above every group and on the "nothing here" screen too.
+    const header = view.slice(view.indexOf("const header = ("), view.indexOf("// Nothing from these profiles in this range."));
+    for (const s of ["<RangePicker ", "<ProfilesBar ", "problems={reconnectItems(", "{failed && ("]) expect(header).toContain(s);
+    expect(header).not.toContain("<FoldGroup");
+    expect(view.split("{header}").length).toBe(3);
+    expect(view.lastIndexOf("{header}")).toBeLessThan(view.indexOf('<FoldGroup id="ov"'));
     // "Not connected" rows and "No views yet" are the card's footnote, outside its folding body.
     expect(view).toContain("footnote={");
     expect(fold).toContain("{footnote}\n    </section>");
     expect(fold.indexOf("{notice}")).toBeLessThan(fold.indexOf("<FoldBody fold={f} grow"));
-    // The reconnect strip sits outside the tab bar (the empty screen hides the bar) and outside every section, and
-    // it names lost accounts even when another account on that platform still works.
-    expect(layout).toContain("<AnalyticsAlerts links={links} lost={lost} />");
-    expect(layout).toContain("reconnectCounts(user.id)");
-    expect(tabs.slice(tabs.indexOf("export function AnalyticsTabsBar"))).not.toContain("<AnalyticsAlerts");
+    // Lost sign-ins are the account-health button beside the profiles (R1624), on the platform pages as well, and it
+    // names a lost account even when another account on that platform still works.
+    expect(layout).not.toMatch(/AnalyticsAlerts|reconnectCounts/);
+    expect(tabs).not.toContain("AnalyticsAlerts");
+    expect(dash).toContain("problems={reconnectItems(rows, `/analytics/${platform}`");
     // A card with no data does not fold, so its message always shows; a closed group still says what is not connected.
     expect(fold).toContain("{empty ? (");
     expect(fold).toContain("{collapsible && !f.open && notice}");
@@ -214,12 +216,12 @@ describe("page structure", () => {
     expect(src("lib/analytics/fold-core.ts")).not.toContain("use client");
   });
 
-  test("the tab bar: views, then linked platforms, compact on phones, swapped in place", () => {
+  test("the tab bar: views, then linked platforms, one swipeable row on every screen (R1624), swapped in place", () => {
     expect(tabs).toContain("{tabs.map(item)}");
     expect(tabs.indexOf("{tabs.map(item)}")).toBeLessThan(tabs.indexOf("{plats.map(item)}"));
     expect(tabs).toContain("window.history.pushState(null, \"\", withView(window.location.search, t.view))");
-    expect(tabs).toContain('className="relative sm:hidden"');
-    expect(tabs).toContain('<div className="hidden sm:block">');
+    expect(tabs).not.toContain("sm:hidden");
+    expect(tabs).not.toContain("AnalyticsMenu");
     expect(tabs).toContain("platformTabs(live, links, current)");
   });
 

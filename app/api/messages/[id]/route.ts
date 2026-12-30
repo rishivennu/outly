@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { json, route } from "@/lib/http";
 import { realUserId } from "@/lib/auth";
 import { dmReplySchema } from "@/lib/validation";
@@ -9,6 +10,9 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: { id: string } };
 
+/** R1624: the account the reply was written for. Older clients do not send it. */
+const bodySchema = dmReplySchema.extend({ accountId: z.string().min(1).max(64).optional() });
+
 /** One conversation with its newest messages. Opening it marks it read; ?before=<cursor> pages back through the history. */
 export const GET = route<Ctx>(async (req, { user, params }) => json(await getThread(user.id, params.id, user.scope, { before: req.nextUrl.searchParams.get("before") })), { limit: [120, 60_000] });
 
@@ -18,12 +22,12 @@ export const GET = route<Ctx>(async (req, { user, params }) => json(await getThr
  */
 export const POST = route<Ctx>(
   async (req, { user, params }) => {
-    const body = dmReplySchema.parse(await req.json());
+    const body = bodySchema.parse(await req.json());
     const run = async () => {
       const slot = await reserveReply(user.id, `dm:${params.id}:${randomUUID()}`);
       let sent: Awaited<ReturnType<typeof replyToThread>>;
       try {
-        sent = await replyToThread(user.id, realUserId(user), params.id, body.text, user.scope);
+        sent = await replyToThread(user.id, realUserId(user), params.id, body.text, user.scope, body.accountId ?? null);
       } catch (err) {
         await slot.release();
         throw err;

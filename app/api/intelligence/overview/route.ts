@@ -19,6 +19,7 @@ const DAYS = [7, 28, 90];
  * read against another objective without saving it. Member scope is respected through analyticsScope, so a member
  * only ever sees the accounts they may work on.
  * R1553: ?platform= reads every account of one platform this person may see (?account= wins when both are sent).
+ * R1624: ?account= takes several ids, and "all" for every one of them whatever Home has picked.
  */
 export const GET = route(
   async (req, { user }) => {
@@ -48,10 +49,11 @@ export const GET = route(
     if (platform !== null && !isPlatform(platform)) throw new HttpError(400, "That platform is not one Outlly reads.", "BAD_PLATFORM");
     const scoped = await intelligenceAccounts(user, parseScope({ account: q.get("account"), platform }));
     // Picking an account the client does not own leaves nothing, and the dashboard shows that as an empty read.
+    // `scoped` is user.scope itself only when nothing narrows this read, on this page or on Home.
     const own = clientIds?.length ? new Set(clientIds) : null;
     const accountIds = own ? (scoped ? scoped.filter((id) => own.has(id)) : [...own]) : scoped;
     // R1249: a client read stores and reads its recommendations under the client's scopeKey, never the workspace's "".
-    const data = await overview(user, { days: span, objective: objective ?? clientObjective, accountIds, scopeKey: client ?? "" });
+    const data = await overview(user, { days: span, objective: objective ?? clientObjective, accountIds, scopeKey: client ?? "", narrowed: scoped !== user.scope });
     const body = clientIds ? { ...data, maxDays, clientAccounts: clientIds.length } : { ...data, maxDays };
     return json(body, { headers: { "cache-control": "private, no-store" } });
   },

@@ -11,6 +11,7 @@ import { inScope, pickAccount, postAccountWhere, postInScope, profileOnline, typ
 import { baseScopeOf } from "./workspaces-core";
 import { apiPrincipal } from "./api-principal";
 import { viewingNow } from "./view-as-guard";
+import { ALL_PROFILES, readPick } from "./accounts-bar-core";
 
 /**
  * Pro Multi-Account Manager (1037). A "profile" is one connected account. The one picked on Home lives in
@@ -198,14 +199,21 @@ export async function composerAccounts(user: Pick<SessionUser, "id" | "scope"> &
 }
 
 /**
- * Accounts the analytics should cover. `drill` (one account id from the drilldown) wins when this person may
- * see it; then the profile picked on Home; then a member's own accounts; null = the whole workspace.
+ * Accounts the analytics should cover. `drill` (?account=: one id, or several with commas since R1624) wins, limited to
+ * the accounts this person may see; "all" is every one of those, whatever is picked on Home; then the profile picked on
+ * Home; then a member's own accounts; null = the whole workspace. The answer carries the ids it covers, so a page never
+ * shows numbers under a profile they are not from. Asked only for accounts this person can't see, or that are gone: none
+ * ([]), never everyone's.
  */
 export async function analyticsScope(user: Pick<SessionUser, "id" | "scope">, drill?: string | null): Promise<string[] | null> {
-  if (drill) {
-    const p = (await listProfiles(user.id, user.scope)).find((x) => x.id === drill);
-    if (p) return [p.id];
+  if (drill === ALL_PROFILES) return user.scope;
+  const asked = readPick(drill);
+  if (asked.length) {
+    const mine = new Set((await listProfiles(user.id, user.scope)).map((p) => p.id));
+    return asked.filter((id) => mine.has(id));
   }
+  // Something that is no account id at all is not "no choice".
+  if (drill && !asked.length) return [];
   return (await postFilter(user)).accountIds;
 }
 
