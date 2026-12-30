@@ -92,6 +92,8 @@ export async function createSession(userId: string, { persist = true, sid, hando
   });
   // R1308: one "login" event per fresh sign-in. Re-issues and renewals carry a sid, hand-offs finish elsewhere, signup writes "signup".
   if (!sid && !handoff && !silent) void import("./analytics/activity").then((m) => m.track("login", userId, undefined, { key: id ?? null })).catch(() => {});
+  // R1623: a kind of device this person never used says so in the bell and on their phone. After the answer, never fatal.
+  if (!sid && !handoff && !silent && id) void import("./notify-moments").then((m) => m.newDevice(userId, id)).catch(() => {});
 }
 
 export async function destroySession() {

@@ -246,7 +246,9 @@ class FetchFail extends Error {
   }
 }
 
-async function jobEvent(jobId: string, ownerId: string, type: string, data: unknown) {
+async function jobEvent(jobId: string, ownerId: string, type: string, data: unknown, why?: string) {
+  // R1623: a fetch that gave up for good is told to its owner, who has usually left this tab by now.
+  if (type === "fetch_failed") await import("../notify-moments").then((m) => m.clipFetchFailed(jobId, ownerId, why ?? "Open the Clipper to see why, or upload the file instead.")).catch(() => {});
   await db.clipEvent.create({ data: { jobId, ownerId, type, data: JSON.stringify(data).slice(0, 4000) } }).catch(() => {});
 }
 
@@ -487,7 +489,7 @@ export async function fetchNow(jobId: string): Promise<FetchResult> {
     console.warn(`[clip-fetch] ${j.id} failed: ${fail.reason}`, detail);
     const n = await db.clipJob.updateMany({ where: mine, data: { status: "failed", error: fail.reason.slice(0, 300), progress: 0 } }).catch(() => ({ count: 0 }));
     if (!n.count) return { ok: false, reason: fail.reason, gone: true };
-    await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail });
+    await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail }, fail.reason);
     return { ok: false, reason: fail.reason };
   } finally {
     clearInterval(timer);

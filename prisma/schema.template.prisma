@@ -519,6 +519,7 @@ model PostTarget {
   // 3 rows). Rows not tied to an account yet (NULL) never collide; savePost keeps at most one per platform.
   @@unique([postId, socialAccountId])
   @@index([postId, platform])
+  @@index([socialAccountId, publishedAt]) // R1623: an account's own recent posts (what is usual for it)
   @@index([platformStatus])
   @@index([verifyState])
 }
@@ -1119,6 +1120,10 @@ model AdminUser {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  // R1623: this admin's own alert choices (JSON, lib/admin/notify-core.ts) and how far they have read the bell.
+  notifyPrefs   String?
+  eventsSeenAt  DateTime?
+
   pushSubs AdminPushSub[] // R1195: alert devices
 }
 
@@ -1130,8 +1135,13 @@ model AdminEvent {
   body      String?
   href      String?
   createdAt DateTime @default(now())
+  // R1623: the same problem again inside its window raises count and lastAt here instead of adding a row.
+  groupKey  String?
+  count     Int       @default(1)
+  lastAt    DateTime?
 
   @@index([createdAt])
+  @@index([groupKey, createdAt])
 }
 
 /// One saved Gemini read of user behaviour. Every run is kept so admins can compare versions over time.
@@ -1273,6 +1283,10 @@ model Notice {
   key       String    @unique
   readAt    DateTime?
   hiddenAt  DateTime? // cleared from history (1118). Kept, not deleted, so its key still stops a repeat
+  // R1623: what the notice is about, for its thumbnail, platform icon and per-account switches. Plain ids, no relation.
+  platform  String?
+  accountId String?
+  postId    String?
   createdAt DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1455,11 +1469,67 @@ model PushOutbox {
   attempts  Int      @default(1)
   nextAt    DateTime
   createdAt DateTime @default(now())
+  deliveryId String? // R1623: its PushDelivery row
 
   sub WebPushSub @relation(fields: [subId], references: [id], onDelete: Cascade)
 
   @@unique([subId, tag])
   @@index([nextAt])
+}
+
+/// R1623: one push to one device, for members and admins alike: what the push service answered, and whether the
+/// device said it showed the alert or was tapped. For admins it is also the queue (status pending, nextAt due).
+/// Rows older than 30 days are pruned. No relation, so the record outlives the device it went to.
+model PushDelivery {
+  id         String    @id @default(cuid())
+  scope      String // member | admin
+  ownerId    String // User.id or AdminUser.id
+  subId      String // WebPushSub.id, AdminPushSub.id or PushDevice.id
+  channel    String    @default("web") // web | fcm
+  device     String?
+  kind       String
+  tag        String
+  noticeId   String?
+  eventId    String?
+  status     String // pending | accepted | retrying | failed | gone
+  httpStatus Int?
+  error      String?
+  payload    String? // kept only while the push can still be sent
+  ttl        Int       @default(86400)
+  urgency    String    @default("normal")
+  attempts   Int       @default(0)
+  nextAt     DateTime?
+  createdAt  DateTime  @default(now())
+  sentAt     DateTime?
+  shownAt    DateTime?
+  clickedAt  DateTime?
+
+  @@unique([subId, tag])
+  @@index([scope, status, nextAt])
+  @@index([ownerId, createdAt])
+  @@index([createdAt])
+}
+
+/// R1623: a milestone a post or an account reached. The unique key is what stops a repeat after a restart or a second sync.
+/// confirmedAt is set only when two reads close together bracket the crossing; otherwise all we know is detectedAt.
+model Milestone {
+  id          String    @id @default(cuid())
+  userId      String
+  accountId   String
+  targetId    String? // PostTarget.id; null for an account milestone
+  key         String    @unique
+  metric      String // views | likes | comments | shares | saves | followers | pace | record
+  threshold   Int
+  value       Int // what the platform reported when we saw it
+  elapsedMs   BigInt? // from the platform's publish time to the read that saw it: an upper bound
+  detectedAt  DateTime  @default(now())
+  confirmedAt DateTime?
+  outcome     String // notified | folded | baseline | muted
+  noticeId    String?
+
+  @@index([userId, detectedAt])
+  @@index([targetId, metric])
+  @@index([accountId, metric])
 }
 
 /// A direct-message conversation on a connected Instagram professional account or Facebook Page (1031).
@@ -2531,6 +2601,12 @@ model AdminPushSub {
   createdAt    DateTime  @default(now())
   lastSeenAt   DateTime  @default(now())
   lastPushAt   DateTime?
+  // R1623: diagnostics. lastShownAt is the device itself saying the alert was displayed.
+  installed    Boolean   @default(false)
+  muted        Boolean   @default(false)
+  lastError    String?
+  lastErrorAt  DateTime?
+  lastShownAt  DateTime?
 
   admin AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
 

@@ -10,6 +10,17 @@ import { issueBetaCodeOnSignup } from "./beta";
 import { markEmailVerified, onSignupFounding } from "./founding";
 import { claimUnproven } from "./auth-claim";
 
+/** R1623: every new account reaches the admins (bell and, by their choice, push). Never holds up or breaks a signup. */
+async function tellAdminsSignup(userId: string) {
+  try {
+    const [u, total] = await Promise.all([db.user.findUnique({ where: { id: userId }, select: { name: true } }), db.user.count()]);
+    const { adminEvent } = await import("./admin/route");
+    await adminEvent("signup", "New creator registered", `${u?.name || "A new creator"} joined Outlly. ${total.toLocaleString("en-IN")} creators so far.`, `/admin/users/${encodeURIComponent(userId)}`);
+  } catch (e) {
+    console.error("[signup] admin alert", e instanceof Error ? e.name : "error");
+  }
+}
+
 /**
  * Every new account: the first members get a beta code, and a founding seat once the inbox is proven
  * (`verified` = Google already checked it). Neither ever blocks the signup.
@@ -17,6 +28,7 @@ import { claimUnproven } from "./auth-claim";
 async function joined<T extends { id: string }>(u: T, verified = false): Promise<T> {
   await issueBetaCodeOnSignup(u.id);
   await onSignupFounding(u.id, verified);
+  await tellAdminsSignup(u.id);
   return u;
 }
 
@@ -132,6 +144,7 @@ export async function setPassword(userId: string, password: string) {
     await db.user.update({ where: { id: u.id }, data: { passwordHash: await hashPassword(password) } });
   }
   await revokeAllSessions(u.id);
+  void import("./notify-moments").then((m) => m.securityChanged(u.id, "password")).catch(() => {}); // R1623
 }
 
 /**

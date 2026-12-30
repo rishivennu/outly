@@ -194,7 +194,7 @@ describe("the phone alert", () => {
     expect(console_).toContain("togglePush");
     expect(readFileSync("components/admin/health/SystemHealth.tsx", "utf8")).toContain('from "@/lib/client/admin-push"');
     // Expired and rejected devices are dropped, and a temporary failure is retried.
-    const push = readFileSync("lib/health/admin-push.ts", "utf8");
+    const push = readFileSync("lib/admin/notify.ts", "utf8");
     expect(push).toContain("adminPushSub.deleteMany");
     expect(push).toContain('outcome === "retry"');
   });

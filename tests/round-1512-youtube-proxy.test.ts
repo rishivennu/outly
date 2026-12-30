@@ -185,7 +185,7 @@ describe("wiring", () => {
   });
   test("failures are logged through the proxy scrub, and each fetch logs its size and route", () => {
     expect(yt).toContain("const detail = scrubTail(hideProxy(fail.detail, env.YTDLP_PROXY).slice(-1500));");
-    expect(yt).toContain('await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail });');
+    expect(yt).toContain('await jobEvent(j.id, ownerId, "fetch_failed", { error: fail.reason, detail }, fail.reason);');
     expect(yt).toContain('via the proxy (${round + 1} ${round ? "addresses" : "address"})');
   });
 });

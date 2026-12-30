@@ -13,7 +13,7 @@ import { UiStyleProvider } from "@/components/glass/UiStyleProvider";
 import { GlassIntro } from "@/components/glass/GlassIntro";
 import { uiFor } from "@/lib/ui-style-server";
 import { navFor } from "@/lib/nav-style";
-import { DOCK_MAIN_PAD, parseUiPrefs } from "@/lib/nav-config";
+import { DOCK_MAIN_PAD, notifyIntroDue, parseUiPrefs } from "@/lib/nav-config";
 import { Tour } from "@/components/onboarding/Tour";
 import { PageGuide } from "@/components/onboarding/PageGuide";
 import { CommandPalette } from "@/components/shell/CommandPalette";
@@ -33,6 +33,8 @@ import { joinedBeforeMaintenance } from "@/lib/maintenance";
 import { Countdown } from "@/components/maintenance/Countdown";
 import { WhatsNew } from "@/components/shell/WhatsNew";
 import { DockIntro } from "@/components/shell/DockIntro";
+import { NotifyIntro } from "@/components/shell/NotifyIntro";
+import { vapidKeys } from "@/lib/push/vapid";
 import { dockIntroDue, parseDock } from "@/lib/client/dock-core";
 import { FeedbackPrompt } from "@/components/shell/FeedbackPrompt";
 import { shouldAsk } from "@/lib/feedback-core";
@@ -103,6 +105,9 @@ export default async function StudioLayout({ children }: { children: React.React
   const spaces = await spacesP;
   // R1620: the phone dock as the account has it, so the first paint has the right order (no swap after hydration).
   const prefs = parseUiPrefs(user.uiPrefs);
+  // R1623: the owner's own alerts, so never inside someone else's studio. The key is held in memory after the first read.
+  const notifyDue = !viewing && !user.actor && notifyIntroDue(prefs, user.joinedAt);
+  const pushKey = notifyDue ? await vapidKeys().then((v) => v.publicKey).catch(() => null) : null;
   const liveTab = await liveTabP;
   const editorTab = await editorTabP;
   const tCfg = performance.now();
@@ -164,6 +169,8 @@ export default async function StudioLayout({ children }: { children: React.React
       <MobileNav who={user.actor?.id ?? user.id} dock={parseDock(prefs.dock)} />
       {/* R1620: "Your navigation. Your way.", once per release per person; phones, tab pages, calm moments only. */}
       {!viewing && <DockIntro due={dockIntroDue(prefs.dockIntro)} />}
+      {/* R1623: "Never miss a milestone.", once per person; after the dock's card, never on the same visit. */}
+      {notifyDue && <NotifyIntro due={notifyDue} publicKey={pushKey} />}
       <AppTabBar />
       <AppMoreSheet />
       <AppEffects />

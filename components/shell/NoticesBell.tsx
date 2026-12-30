@@ -3,27 +3,18 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertTriangle, Bell, CircleAlert, Info, X } from "lucide-react";
+import { Bell, Settings2, X } from "lucide-react";
 import { api } from "@/lib/client/api";
 import { setBadge } from "@/lib/client/push";
+import { applyClear, applyRead, inTab, type Notice, type NoticeList } from "@/lib/client/notice-list";
+import type { CentreTab } from "@/lib/notify-core";
+import { NoticeFilters, NoticeGroups } from "./NoticeRows";
 import { NOTICES_EVENT } from "./PushBridge";
+import { useMaybeUser } from "./UserContext";
 import { cn } from "@/lib/utils";
 import { PANEL } from "@/lib/motion/fluid";
 import { usePanelPresence } from "@/lib/motion/useFluid";
 import { BadgeCount, BellShake, useArrivalShake } from "@/components/ui/easy/NotificationBell";
-
-type Notice = { id: string; kind: string; tone: "danger" | "warn" | "info"; title: string; body: string; href: string | null; action: string | null; read: boolean; createdAt: string };
-const ICON = { danger: AlertTriangle, warn: CircleAlert, info: Info } as const;
-const TONE = { danger: "text-destructive", warn: "text-warning-ink", info: "text-muted-foreground" } as const;
-
-const when = (iso: string) => {
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(iso));
-};
 
 /**
  * Notices bell: failed posts, accounts that need a reconnect, tokens about to end, goal nudges.
@@ -31,7 +22,6 @@ const when = (iso: string) => {
  * outside closes it and focus goes back to the bell.
  */
 /* The sidebar and the mobile top bar each mount a bell (one is hidden by CSS). Share one request between them. */
-type NoticeList = { notices: Notice[]; unread: number };
 let inflight: { at: number; p: Promise<NoticeList> } | null = null;
 /**
  * R1297: the bell loads on every navigation; within SHARE_MS of the last answer it reuses it instead of asking again,
@@ -59,6 +49,16 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notice[] | null>(null);
   const [unread, setUnread] = useState(0);
+  // Inside somebody else's studio the list is the owner's: a teammate reads it, only the owner clears it.
+  const mine = !useMaybeUser()?.workspace;
+  // What is on screen right now: a second tap must build on the first, not on what the last render knew.
+  const cur = useRef<NoticeList>({ notices: [], unread: 0 });
+  const show = useCallback((l: NoticeList) => {
+    cur.current = l;
+    setItems(l.notices);
+    setUnread(l.unread);
+  }, []);
+  const [tab, setTab] = useState<CentreTab>("all");
   const [pos, setPos] = useState<React.CSSProperties>({});
   // R1255: rises from the rail bell (bottom left) or drops from the top bar bell (top right); leaves in half the time.
   // R1290: "above" rises from the desktop dock's bell (bottom centre).
@@ -66,12 +66,9 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
 
   const load = useCallback((fresh?: boolean) => {
     fetchNotices(fresh === true)
-      .then((r) => {
-        setItems(r.notices);
-        setUnread(r.unread);
-      })
+      .then(show)
       .catch(() => setItems((x) => x ?? []));
-  }, []);
+  }, [show]);
 
   useEffect(() => {
     load();
@@ -95,7 +92,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
   const place = useCallback(() => {
     const r = btn.current?.getBoundingClientRect();
     if (!r) return;
-    const w = Math.min(360, window.innerWidth - 24);
+    const w = Math.min(384, window.innerWidth - 24);
     // R1464: beside the rail, not beside the bell: in the open rail the bell sits in a row of icons, so its own right
     // edge would put the panel over the rail.
     if (placement === "side") setPos({ left: Math.min((btn.current?.closest(".rail")?.getBoundingClientRect().right ?? r.right) + 12, window.innerWidth - w - 12), bottom: Math.max(12, window.innerHeight - r.bottom), width: w });
@@ -104,7 +101,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
       const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12));
       const dock = btn.current?.closest(".dock")?.getBoundingClientRect();
       const top = dock && dock.height > 0 ? dock.top : r.top;
-      setPos({ left, bottom: window.innerHeight - top + 12, width: w, maxHeight: Math.max(200, Math.min(520, top - 24)) });
+      setPos({ left, bottom: window.innerHeight - top + 12, width: w, maxHeight: Math.max(200, Math.min(560, top - 24)) });
     } else {
       // Under the phone top bar (1105): stops 8px above the floating tab bar (or the screen edge), so a short phone
       // never stacks the two and the list scrolls inside the panel instead.
@@ -143,13 +140,28 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
 
   useEffect(() => setOpen(false), [path]);
 
-  async function markRead(ids: string[] | "all") {
-    setItems((x) => x?.map((n) => (ids === "all" || ids.includes(n.id) ? { ...n, read: true } : n)) ?? null);
-    setUnread((u) => (ids === "all" ? 0 : Math.max(0, u - ids.length)));
-    await api("/api/notices", { method: "PATCH", json: ids === "all" ? { all: true } : { ids } }).catch(() => load(true));
-  }
+  // The row changes the moment it is tapped; a save that fails puts back what the server has.
+  const act = (method: "PATCH" | "DELETE", ids: string[] | "all") => {
+    const before = cur.current;
+    show((method === "PATCH" ? applyRead : applyClear)(before, ids));
+    inflight = null;
+    void api("/api/notices", { method, json: ids === "all" ? { all: true } : { ids } })
+      .catch(() => {
+        show(before);
+        load(true);
+      })
+      // An answer asked for before the save landed still has the old state: the next page load asks again.
+      .finally(() => (inflight = null));
+  };
+  const read = (id: string) => act("PATCH", [id]);
+  // The row that had focus is gone: the list keeps it, so a keyboard never falls back to the top of the page.
+  const clear = (id: string) => {
+    act("DELETE", [id]);
+    panel.current?.focus({ preventScroll: true });
+  };
+  const seen = (items ?? []).filter((n) => inTab(n, tab));
 
-  const label = unread ? `Notices, ${unread} unread` : "Notices";
+  const label = unread ? `Notifications, ${unread} unread` : "Notifications";
   // R1288: a rising count (a push, or a reload that found more) rocks the bell; the first load never does.
   const shake = useArrivalShake(unread, items !== null);
   const trigger = (
@@ -157,7 +169,7 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
       ref={btn}
       type="button"
       aria-label={label}
-      title={wrap ? undefined : "Notices"}
+      title={wrap ? undefined : "Notifications"}
       aria-expanded={open}
       aria-controls={open ? `${id}-panel` : undefined}
       onClick={() => setOpen((v) => !v)}
@@ -186,60 +198,39 @@ export function NoticesBell({ placement = "side", className, wrap }: { placement
             data-lenis-prevent
             className="notice-panel glass-strong fixed z-[70] flex max-h-[min(520px,calc(100dvh-24px))] flex-col overflow-hidden rounded-[24px] shadow-2xl outline-none"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
-              <h2 id={`${id}-h`} className="text-[15px] font-semibold">Notices</h2>
-              <div className="flex items-center">
+            <div className="flex items-center justify-between gap-1 pl-4 pr-2 pt-2">
+              <h2 id={`${id}-h`} className="min-w-0 truncate text-[16px] font-semibold tracking-tight">Notifications</h2>
+              <div className="flex shrink-0 items-center">
                 {unread > 0 && (
-                  <button type="button" onClick={() => markRead("all")} className="h-11 rounded-full px-3 text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">
-                    Mark all read
+                  <button type="button" onClick={() => act("PATCH", "all")} className="h-11 whitespace-nowrap rounded-full px-2.5 text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">
+                    <span className="max-[359px]:hidden">Mark all read</span><span className="hidden max-[359px]:inline">Read all</span>
                   </button>
                 )}
-                <button type="button" aria-label="Close notices" onClick={() => { setOpen(false); btn.current?.focus(); }} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
+                <Link href="/settings/notifications" aria-label="Notification settings" title="Settings" onClick={() => setOpen(false)} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
+                  <Settings2 className="h-4 w-4" aria-hidden="true" />
+                </Link>
+                <button type="button" aria-label="Close notifications" onClick={() => { setOpen(false); btn.current?.focus(); }} className="grid h-11 w-11 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground">
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
-            <div className="min-h-0 overflow-y-auto overscroll-contain p-2">
+            <NoticeFilters tab={tab} onTab={setTab} className="shrink-0 border-b border-border/60 px-2 pb-1" />
+            <div className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-1.5 pb-2 [scrollbar-color:hsl(var(--foreground)/0.3)_transparent] [scrollbar-width:thin]">
               {items === null ? (
                 <p className="p-4 text-sm text-muted-foreground">Loading</p>
-              ) : items.length === 0 ? (
-                <p className="p-4 text-sm text-muted-foreground">Nothing needs you right now. If a post fails or an account signs out, you'll see it here first.</p>
               ) : (
-                <ul className="flex flex-col gap-1">
-                  {items.map((n) => {
-                    const Icon = ICON[n.tone] ?? Info;
-                    const inner = (
-                      <>
-                        <Icon className={cn("mt-0.5 h-[18px] w-[18px] shrink-0", TONE[n.tone])} aria-hidden="true" />
-                        <span className="min-w-0 flex-1">
-                          <span className={cn("block text-[14px] leading-snug", n.read ? "font-medium text-muted-foreground" : "font-semibold")}>
-                            {!n.read && <span className="sr-only">Unread. </span>}
-                            {n.title}
-                          </span>
-                          <span className="mt-0.5 block text-[13px] text-muted-foreground">{n.body}</span>
-                          <span className="mt-1 flex items-center gap-2 text-[12px] text-muted-foreground">
-                            {n.action && n.href && <span className="font-medium text-foreground underline-offset-2 group-hover:underline">{n.action}</span>}
-                            <span>{when(n.createdAt)}</span>
-                          </span>
-                        </span>
-                        {!n.read && <span aria-hidden="true" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-destructive" />}
-                      </>
-                    );
-                    return (
-                      <li key={n.id}>
-                        {n.href ? (
-                          <Link href={n.href} onClick={() => !n.read && markRead([n.id])} className="group flex min-h-[44px] gap-3 rounded-2xl p-3 hover:bg-secondary">
-                            {inner}
-                          </Link>
-                        ) : (
-                          <button type="button" onClick={() => !n.read && markRead([n.id])} className="group flex min-h-[44px] w-full gap-3 rounded-2xl p-3 text-left hover:bg-secondary">
-                            {inner}
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <NoticeGroups
+                  items={seen}
+                  onRead={read}
+                  onClear={mine ? clear : undefined}
+                  onOpen={() => setOpen(false)}
+                  empty={<p className="p-4 text-sm leading-relaxed text-muted-foreground">{tab === "all" ? "Nothing needs you right now. Milestones, problems and replies show up here first." : "Nothing here right now."}</p>}
+                />
+              )}
+              {items !== null && items.length > 0 && (
+                <Link href="/settings/notifications#nf-history" onClick={() => setOpen(false)} className="mx-1.5 mt-1 flex h-11 items-center justify-center rounded-2xl text-[13px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground">
+                  See everything
+                </Link>
               )}
             </div>
           </div>,

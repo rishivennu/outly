@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { json, route } from "@/lib/http";
+import { HttpError, json, route } from "@/lib/http";
 import { listNotices } from "@/lib/retention/notices";
 import { unreadCount } from "@/lib/notify";
 
@@ -27,6 +27,8 @@ export const PATCH = route(async (req, { user }) => {
  * as new. Cleared notices count as read.
  */
 export const DELETE = route(async (req, { user }) => {
+  // R1623: the list belongs to the owner. A teammate may read it, but not empty it for them.
+  if (user.actor) throw new HttpError(403, "Only the owner can clear these.", "NOT_OWNER");
   const b = Body.parse(await req.json());
   const now = new Date();
   const r = await db.notice.updateMany({ where: { userId: user.id, hiddenAt: null, ...("ids" in b ? { id: { in: b.ids } } : {}) }, data: { hiddenAt: now } });

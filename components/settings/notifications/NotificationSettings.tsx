@@ -2,27 +2,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Bell, BellOff, Handshake, BellRing, CalendarClock, Check, CircleAlert, CreditCard, Laptop, Mail, MessageCircle, Moon, MonitorSmartphone,
-  Plus, Send, Share, Smartphone, SquarePlus, Trash2, Rocket, UserRoundCheck, Inbox, Sparkles, X,
+  ArrowLeft, AtSign, Bell, BellOff, Bot, Gift, Handshake, BellRing, CalendarClock, Check, CircleAlert, CreditCard, Laptop, Mail, MessageCircle, Moon, MonitorSmartphone,
+  Plus, Scissors, Send, Share, ShieldCheck, Smartphone, SquarePlus, Store, Trash2, TrendingUp, Rocket, UserRoundCheck, Inbox, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/shared/Toast";
 import { api, ApiError } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
-import { CATEGORIES, CENTRE_TABS, EVENT_INFO, GREET_LABEL, GREET_SLOTS, LEADS, centreTabOf, type CategoryId, type CentreTab, type EventKey, type NotifyPatch, type NotifyPrefs } from "@/lib/notify-core";
+import { CATEGORIES, CENTRE_TABS, EVENT_INFO, GATHERABLE, GREET_LABEL, GREET_SLOTS, LEADS, applyPatch, type CategoryId, type CentreTab, type EventKey, type NotifyPatch, type NotifyPrefs } from "@/lib/notify-core";
 import {
-  currentSub, deniedHelp, disablePushHere, dismiss, dismissed, enablePush, permission, pushSupport, setBadge, stateOf, syncHere,
+  currentSub, deniedHelp, disablePushHere, dropBrowserSub, dismiss, dismissed, enablePush, memberSub, permission, pushSupport, setBadge, stateOf, syncHere,
   type Device, type PushState, type PushSupport,
 } from "@/lib/client/push";
+import { applyClear, applyRead, inTab, type Notice, type NoticeList } from "@/lib/client/notice-list";
+import { useEdgeFade } from "@/lib/client/edge-fade";
+import { NoticeGroups } from "@/components/shell/NoticeRows";
+import { HowOften, MilestonePicks, MuteCard, Sources, freqText, type SourceAccount } from "./Extras";
 import { Choice, Expand, Switch, SwitchRow, ago } from "./parts";
 
-type Initial = { prefs: NotifyPrefs; tz: string; publicKey: string; devices: Device[] };
-type Notice = { id: string; kind: string; tone: "danger" | "warn" | "info"; title: string; body: string; href: string | null; action: string | null; read: boolean; createdAt: string };
+type Initial = { prefs: NotifyPrefs; tz: string; publicKey: string; devices: Device[]; accounts: SourceAccount[] };
 
-const CAT_ICON: Record<CategoryId, typeof Bell> = { publishing: Rocket, schedule: CalendarClock, account: UserRoundCheck, engagement: MessageCircle, billing: CreditCard, partnerships: Handshake, agent: Sparkles };
+const CAT_ICON: Record<CategoryId, typeof Bell> = {
+  performance: TrendingUp, intelligence: Sparkles, publishing: Rocket, schedule: CalendarClock, engagement: MessageCircle, account: UserRoundCheck, clipper: Scissors,
+  storefront: Store, billing: CreditCard, security: ShieldCheck, partnerships: Handshake, agent: Bot, product: Gift,
+};
 const SECTIONS = [
   { id: "nf-device", label: "This device", icon: BellRing },
   { id: "nf-types", label: "What to notify", icon: Bell },
+  { id: "nf-sources", label: "Accounts", icon: AtSign },
   { id: "nf-assist", label: "Assistant", icon: Sparkles },
   { id: "nf-delivery", label: "Delivery", icon: Mail },
   { id: "nf-devices", label: "Connected devices", icon: MonitorSmartphone },
@@ -114,7 +121,7 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
     setPerm(permission());
     setLater(dismissed());
     if (s !== "supported") return setSubscribed(false);
-    const sub = await currentSub().catch(() => null);
+    const sub = await memberSub().catch(() => null);
     if (!sub) return setSubscribed(false);
     const d = await syncHere(initial.publicKey);
     if (d) setDevices(d);
@@ -132,7 +139,7 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
 
   const save = async (patch: NotifyPatch, done?: string) => {
     const before = prefs;
-    setPrefs((p) => optimistic(p, patch));
+    setPrefs((p) => applyPatch(p, patch));
     setSaving(true);
     try {
       const r = await api<{ prefs: NotifyPrefs }>("/api/settings/notifications", { method: "PATCH", json: patch });
@@ -166,11 +173,16 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
 
   const disableHere = async () => {
     setBusy("disable");
-    const d = await disablePushHere().catch(() => null);
-    if (d) setDevices(d);
-    setSubscribed(false);
-    setBusy(null);
-    toast("This device won't get notifications any more.", "ok");
+    try {
+      const d = await disablePushHere();
+      if (d) setDevices(d);
+      setSubscribed(false);
+      toast("This device won't get notifications any more.", "ok");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Couldn't turn it off. Check your connection and try again.", "error");
+    } finally {
+      setBusy(null);
+    }
   };
 
   const test = async (id?: string) => {
@@ -195,7 +207,7 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
       setDevices(r.devices);
       if (d === "all" || d.current) {
         const sub = await currentSub().catch(() => null);
-        await sub?.unsubscribe().catch(() => {});
+        await dropBrowserSub(sub);
         setSubscribed(false);
       }
       toast(d === "all" ? "All devices removed." : `${d.device} removed.`, "ok");
@@ -226,11 +238,14 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
               </div>
             </div>
             <div className="mt-4 flex flex-col gap-4">
+              <MuteCard prefs={prefs} saving={saving} onSave={save} />
               {CATEGORIES.map((c, i) => (
                 <CategoryCard key={c.id} id={c.id} i={i} prefs={prefs} saving={saving} spikeAllowed={spikeAllowed} onSave={save} />
               ))}
             </div>
           </section>
+
+          <Sources accounts={initial.accounts} prefs={prefs} saving={saving} onSave={save} />
 
           <Assistant prefs={prefs} saving={saving} onSave={save} />
 
@@ -253,17 +268,6 @@ export function NotificationSettings({ initial, spikeAllowed }: { initial: Initi
       </div>
     </div>
   );
-}
-
-/** What the switches show while the save is on its way (the server's answer replaces it). */
-function optimistic(p: NotifyPrefs, patch: NotifyPatch): NotifyPrefs {
-  const n: NotifyPrefs = { ...p, ev: { ...p.ev }, ch: { ...p.ch, ...patch.ch }, quiet: { ...p.quiet, ...patch.quiet }, assist: { ...p.assist, ...patch.assist, greet: { ...p.assist.greet, ...patch.assist?.greet } } };
-  const set = (e: EventKey, v: boolean) => (n.ev[e] = EVENT_INFO[e].essential ? true : v);
-  if (typeof patch.all === "boolean") (Object.keys(n.ev) as EventKey[]).forEach((e) => set(e, patch.all!));
-  if (patch.category) CATEGORIES.find((c) => c.id === patch.category!.id)?.events.forEach((e) => set(e, patch.category!.on));
-  for (const [k, v] of Object.entries(patch.ev ?? {})) set(k as EventKey, !!v);
-  if (patch.lead) n.lead = patch.lead;
-  return n;
 }
 
 function SideNav() {
@@ -390,6 +394,7 @@ function CategoryCard({ id, i, prefs, saving, spikeAllowed, onSave }: { id: Cate
   const optional = c.events.filter((e) => !EVENT_INFO[e].essential);
   const anyOn = optional.some((e) => prefs.ev[e]) || optional.length === 0;
   const [open, setOpen] = useState(false);
+  const every = prefs.freq[id] ?? "instant";
   const count = c.events.filter((e) => prefs.ev[e] || EVENT_INFO[e].essential).length;
   return (
     <div className="nf-card" style={{ "--i": i + 1 } as React.CSSProperties}>
@@ -397,9 +402,9 @@ function CategoryCard({ id, i, prefs, saving, spikeAllowed, onSave }: { id: Cate
         <span className="nf-icon" aria-hidden="true"><Icon className="h-5 w-5" /></span>
         <button type="button" aria-expanded={open} aria-controls={`nf-c-${id}`} onClick={() => setOpen((o) => !o)} className="nf-cat-btn min-w-0 flex-1 text-left">
           <span className="block text-[16px] font-semibold">{c.title}</span>
-          <span className="block text-[13px] text-muted-foreground">{c.blurb} <span className="whitespace-nowrap">{count} of {c.events.length} on.</span></span>
+          <span className="block text-[13px] text-muted-foreground">{c.blurb} <span className="whitespace-nowrap">{count} of {c.events.length} on.</span>{every !== "instant" && <span className="whitespace-nowrap"> {freqText(every)}.</span>}</span>
         </button>
-        <Switch on={anyOn} label={`All ${c.title.toLowerCase()}`} disabled={saving || optional.length === 0} onChange={(v) => onSave({ category: { id, on: v } }, `${c.title} ${v ? "on" : "off"}.`)} />
+        <Switch on={anyOn} label={`All ${c.title}`} disabled={saving || optional.length === 0} onChange={(v) => onSave({ category: { id, on: v } }, `${c.title} ${v ? "on" : "off"}.`)} />
       </div>
       <Expand open={open} id={`nf-c-${id}`}>
         <div className="nf-rows border-t px-5 sm:px-6">
@@ -409,6 +414,7 @@ function CategoryCard({ id, i, prefs, saving, spikeAllowed, onSave }: { id: Cate
             return (
               <div key={e}>
                 <SwitchRow id={`nf-${e}`} label={info.label} hint={planOff ? "Not on your plan. Upgrade in Billing to get spike alerts." : info.hint} on={!planOff && (prefs.ev[e] || !!info.essential)} locked={info.essential} disabled={saving || planOff} onChange={(v) => onSave({ ev: { [e]: v } }, `${info.label}: ${v ? "on" : "off"}.`)} />
+                {e === "milestone" && prefs.ev.milestone && <MilestonePicks prefs={prefs} saving={saving} onSave={onSave} />}
                 {e === "remind" && prefs.ev.remind && (
                   <div className="-mt-1 flex flex-wrap items-center gap-3 pb-3">
                     <span className="text-[14px] text-muted-foreground">Remind me</span>
@@ -418,6 +424,7 @@ function CategoryCard({ id, i, prefs, saving, spikeAllowed, onSave }: { id: Cate
               </div>
             );
           })}
+          {GATHERABLE.includes(id) && anyOn && <HowOften id={id} prefs={prefs} saving={saving} onSave={onSave} />}
           {c.notYet?.map((n) => (
             <div key={n.label} className="py-3">
               <p className="text-[15px] font-medium text-muted-foreground">
@@ -533,8 +540,8 @@ function Devices({ devices, busy, onTest, onRemove }: { devices: Device[]; busy:
 }
 
 const PREVIEWS = [
+  { label: "Milestone", title: "Your Reel passed 1K views", body: "It got there in its first 42 minutes." },
   { label: "Publishing", title: "Post Published", body: "Your Instagram post is live now." },
-  { label: "Schedule", title: "Upcoming Post", body: "Your YouTube post goes live in 15 minutes." },
   { label: "Account", title: "Account Disconnected", body: "Your Instagram account needs reconnection." },
 ];
 
@@ -589,7 +596,7 @@ function Assistant({ prefs, saving, onSave }: { prefs: NotifyPrefs; saving: bool
         <SwitchRow
           id="nf-idle"
           label="Nudge me when I have been away"
-          hint="After 30 minutes, a day, 3 days and a week away. One nudge each."
+          hint="After a day, 3 days and a week away. One nudge each."
           on={a.inactivity}
           onChange={(v) => onSave({ assist: { inactivity: v } }, said("Away nudges", v))}
           disabled={saving}
@@ -628,39 +635,45 @@ function History() {
   const toast = useToast();
   const [items, setItems] = useState<Notice[] | null>(null);
   const [unread, setUnread] = useState(0);
+  // What is on screen right now: a second tap must build on the first, not on what the last render knew.
+  const cur = useRef<NoticeList>({ notices: [], unread: 0 });
+  const show = useCallback((l: NoticeList) => {
+    cur.current = l;
+    setItems(l.notices);
+    setUnread(l.unread);
+  }, []);
   const [tab, setTab] = useState<CentreTab>("all");
   const head = useRef<HTMLHeadingElement>(null);
+  const tabs = useEdgeFade<HTMLDivElement>(tab);
   const load = useCallback(() => {
     api<{ notices: Notice[]; unread: number }>("/api/notices?history=1")
       .then((r) => {
-        setItems(r.notices);
-        setUnread(r.unread);
+        show(r);
         setBadge(r.unread);
       })
       .catch(() => setItems((x) => x ?? []));
-  }, []);
+  }, [show]);
   useEffect(() => {
     load();
     window.addEventListener("outlly:notices", load);
     return () => window.removeEventListener("outlly:notices", load);
   }, [load]);
   const act = async (method: "PATCH" | "DELETE", ids: string[] | "all") => {
-    const before = items;
-    const hit = (n: Notice) => ids === "all" || ids.includes(n.id);
-    setItems((xs) => xs && (method === "DELETE" ? xs.filter((n) => !hit(n)) : xs.map((n) => (hit(n) ? { ...n, read: true } : n))));
-    setUnread((u) => (ids === "all" ? 0 : Math.max(0, u - (before ?? []).filter((n) => hit(n) && !n.read).length)));
+    const before = cur.current;
+    show((method === "DELETE" ? applyClear : applyRead)(before, ids));
     if (method === "DELETE") head.current?.focus();
     try {
       await api("/api/notices", { method, json: ids === "all" ? { all: true } : { ids } });
       window.dispatchEvent(new Event("outlly:notices"));
     } catch (err) {
-      setItems(before);
+      show(before);
+      load();
       toast(err instanceof ApiError ? err.message : "Something got in the way.", "error");
     }
   };
   // 1141: the notification centre's groups. The filter is here and not in the request: the history is one
   // short list already, and a tab that answers instantly is worth more than a round trip.
-  const shown = useMemo(() => (items ?? []).filter((n) => tab === "all" || centreTabOf(n.kind) === tab), [items, tab]);
+  const shown = useMemo(() => (items ?? []).filter((n) => inTab(n, tab)), [items, tab]);
   return (
     <section id="nf-history" aria-labelledby="nf-history-h" className="nf-section">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -676,9 +689,9 @@ function History() {
         )}
       </div>
       {items && items.length > 0 && (
-        <div role="tablist" aria-label="Filter notifications" className="nf-tabs mt-4">
+        <div ref={tabs} role="tablist" aria-label="Filter notifications" className="nf-tabs edge-fade mt-4">
           {CENTRE_TABS.map((t) => {
-            const n = items.filter((x) => t.id === "all" || centreTabOf(x.kind) === t.id).length;
+            const n = items.filter((x) => inTab(x, t.id)).length;
             if (!n && t.id !== "all") return null;
             return (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={cn("nf-tab", tab === t.id && "is-on")}>
@@ -695,42 +708,13 @@ function History() {
         ) : shown.length === 0 ? (
           <p className="p-6 text-[15px] text-muted-foreground">{items.length === 0 ? "Nothing here yet. Alerts you get will be listed here." : "Nothing in this group."}</p>
         ) : (
-          <ul className="nf-rows">
-            {shown.map((n) => (
-              <li key={n.id} className="flex items-start gap-3 px-5 py-4 sm:px-6">
-                <span aria-hidden="true" className={cn("mt-2 h-2 w-2 shrink-0 rounded-full", n.read ? "bg-transparent" : "bg-lime")} />
-                <div className="min-w-0 flex-1">
-                  {n.href ? (
-                    <Link href={n.href} onClick={() => !n.read && act("PATCH", [n.id])} className="nf-hist-link">
-                      {!n.read && <span className="sr-only">Unread. </span>}
-                      <span className={cn("text-[15px] leading-snug", n.read ? "font-medium" : "font-semibold")}>{n.title}</span>
-                    </Link>
-                  ) : (
-                    <p className={cn("text-[15px] leading-snug", n.read ? "font-medium" : "font-semibold")}>
-                      {!n.read && <span className="sr-only">Unread. </span>}
-                      {n.title}
-                    </p>
-                  )}
-                  <p className="mt-0.5 text-[14px] text-muted-foreground">{n.body}</p>
-                  <p className="mt-1 text-[12px] text-muted-foreground">{ago(n.createdAt)}</p>
-                </div>
-                <div className="flex shrink-0">
-                  {!n.read && (
-                    <button type="button" className="gbtn-icon ripple-host nf-icon-btn" aria-label={`Mark "${n.title}" read`} onClick={() => act("PATCH", [n.id])}>
-                      <Check className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  )}
-                  <button type="button" className="gbtn-icon ripple-host nf-icon-btn" aria-label={`Clear "${n.title}"`} onClick={() => act("DELETE", [n.id])}>
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <div className="px-1.5 pb-2 sm:px-3">
+            <NoticeGroups items={shown} onRead={(id) => void act("PATCH", [id])} onClear={(id) => void act("DELETE", [id])} empty={null} />
+          </div>
         )}
       </div>
       <p className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground">
-        <Moon className="h-3.5 w-3.5" aria-hidden="true" /> Alerts held back by quiet hours are still listed here.
+        <Moon className="h-3.5 w-3.5" aria-hidden="true" /> Alerts held back by quiet hours, muting or a daily note are still listed here.
       </p>
     </section>
   );

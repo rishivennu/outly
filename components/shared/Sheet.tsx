@@ -9,12 +9,13 @@ import { T, FX } from "@/lib/motion/tokens";
 /**
  * One floating surface: bottom sheet on mobile, floating side panel on desktop.
  * Radix handles focus trap, Escape, and aria-modal. `onCloseAutoFocus` (optional, R1380) lets a caller keep
- * the focus where it moved it on close, instead of back on the trigger.
+ * the focus where it moved it on close, instead of back on the trigger. `onOpenAutoFocus` (optional, R1623) is the same for
+ * opening: a sheet nobody tapped for takes the focus itself, so no button wears a ring.
  * R1574: kb-sheet (app/keyboard.css) sits it on an open phone keyboard and fits it to what is visible; the body
  * scrolls, and the keyboard watcher brings a covered field into view inside it.
  * R1575: `footer` (optional) is a bar under the scrolling body, outside it, so it never sits on top of the last rows.
  */
-export function Sheet({ open, onOpenChange, title, description, children, footer, side = "right", className, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; footer?: React.ReactNode; side?: "right" | "center"; className?: string; onCloseAutoFocus?: (e: Event) => void }) {
+export function Sheet({ open, onOpenChange, title, description, children, footer, side = "right", className, onOpenAutoFocus, onCloseAutoFocus }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; footer?: React.ReactNode; side?: "right" | "center"; className?: string; onOpenAutoFocus?: (e: Event) => void; onCloseAutoFocus?: (e: Event) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -23,7 +24,7 @@ export function Sheet({ open, onOpenChange, title, description, children, footer
             <Dialog.Overlay asChild forceMount>
               <motion.div className="fixed inset-0 z-[60] bg-foreground/40 backdrop-blur-[3px] data-[state=closed]:pointer-events-none" {...FX.scrim} />
             </Dialog.Overlay>
-            <Dialog.Content asChild forceMount aria-describedby={description ? undefined : undefined} onCloseAutoFocus={onCloseAutoFocus}>
+            <Dialog.Content asChild forceMount aria-describedby={description ? undefined : undefined} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
               <motion.div
                 initial={{ opacity: 0, y: 40 }}
                 animate={{ opacity: 1, y: 0 }}

@@ -43,8 +43,10 @@ export async function sweepRenders(now = new Date()) {
     });
     if (!won.count) continue;
     await db.clipEvent.create({ data: { jobId: c.jobId, clipId: c.id, ownerId: c.ownerId, type: give ? "render_failed" : "render_requeued", data: JSON.stringify({ reason: "no heartbeat", attempts: c.renderAttempts }) } }).catch(() => {});
-    if (give) failed++;
-    else {
+    if (give) {
+      failed++;
+      await import("../notify-moments").then((m) => m.clipSettled(c.jobId, c.ownerId)).catch(() => {}); // R1623
+    } else {
       await dispatchRender(c.id);
       requeued++;
     }

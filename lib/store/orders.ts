@@ -221,7 +221,7 @@ const intOr = (v: unknown, d: number | null = null) => (Number.isInteger(v) ? (v
 
 async function alert(title: string, body: string, ref?: string) {
   console.warn("[store]", title, body);
-  await adminEvent("store_alert", title, body, ref ? `/admin/store/orders?q=${encodeURIComponent(ref)}` : "/admin/store/orders");
+  await adminEvent("store_alert", title, body, ref ? `/admin/store/orders?q=${encodeURIComponent(ref)}` : "/admin/store/orders", { groupKey: `${title}:${ref ?? body}` }); // R1623: two orders with the same problem are two alerts
 }
 
 /**

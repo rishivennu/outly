@@ -37,13 +37,15 @@ export async function deliverySummary(days = WINDOW_DAYS): Promise<ChannelStat[]
  * The screen used to show 170 accepted attempts, 124 held-back attempts and "Growth: 286" (every attempt in
  * that group, whatever happened to it) side by side as if they were the same unit. They never were.
  */
+/** R1623: Growth folded into Performance and System; rows logged before that still carry the old name. */
+const OLD_TITLES: Record<string, string> = { growth: "Growth" };
 export async function notificationCounts(days = WINDOW_DAYS): Promise<NotificationCounts & { titles: Record<string, string> }> {
   const rows = await db.notifyDelivery.findMany({
     where: { createdAt: { gte: since(days) } },
     select: { userId: true, kind: true, category: true, channel: true, status: true, eventId: true, noticeId: true, createdAt: true },
   });
   const counts = countNotifications(rows);
-  const titles = Object.fromEntries(counts.byCategory.map((c) => [c.id, CENTRE_TABS.find((t) => t.id === c.id)?.title ?? (c.id || "Other")]));
+  const titles = Object.fromEntries(counts.byCategory.map((c) => [c.id, CENTRE_TABS.find((t) => t.id === c.id)?.title ?? OLD_TITLES[c.id] ?? (c.id || "Other")]));
   return { ...counts, titles };
 }
 

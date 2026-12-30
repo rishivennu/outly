@@ -123,8 +123,8 @@ describe("1141 assistant switches", () => {
 });
 
 describe("1141 notification centre categories", () => {
-  test("the six tabs the spec asks for, in order", () => {
-    expect(CENTRE_TABS.map((t) => t.title)).toEqual(["All", "Comments and Messages", "Publishing", "Performance", "Growth", "Account Alerts"]);
+  test("the five tabs, in order (R1623)", () => {
+    expect(CENTRE_TABS.map((t) => t.title)).toEqual(["All", "Performance", "Publishing", "Engagement", "System"]);
   });
 
   test("no kind lands in two tabs, and the ones creators see every day have a home", () => {
@@ -399,7 +399,8 @@ describe("1141 inactivity steps", () => {
 
   test("only the furthest step that applies, so somebody back after a month hears one thing", () => {
     expect(dueIdleTier(10, idle)).toBeNull();
-    expect(dueIdleTier(31, idle)).toBe("m30");
+    expect(dueIdleTier(31, idle)).toBeNull(); // R1623: the half-hour nudge is off unless an admin turns it on
+    expect(dueIdleTier(31, { ...idle, m30: { ...idle.m30, on: true } })).toBe("m30");
     expect(dueIdleTier(60 * 25, idle)).toBe("h24");
     expect(dueIdleTier(60 * 24 * 30, idle)).toBe("d7");
   });
@@ -426,14 +427,14 @@ describe("1141 inactivity steps", () => {
     const seen = new Date("2026-11-05T09:00:00Z");
     const u = await mkUser({ timezone: "UTC", lastActiveAt: seen });
     const only = [{ id: u.id, name: u.name, timezone: "UTC", notifyPrefs: u.notifyPrefs, lastActiveAt: seen, lastSeenAt: null }];
-    const at = new Date("2026-11-05T09:40:00Z");
-    expect((await sweepInactivity(new Date("2026-11-05T09:10:00Z"), only)).sent).toBe(0);
+    const at = new Date("2026-11-06T10:00:00Z");
+    expect((await sweepInactivity(new Date("2026-11-05T10:00:00Z"), only)).sent).toBe(0);
     expect((await sweepInactivity(at, only)).sent).toBe(1);
     expect((await sweepInactivity(at, only)).sent).toBe(0);
     await drainEvents(at);
-    const notice = await db.notice.findUniqueOrThrow({ where: { key: assistKey.idle(u.id, "m30", seen) } });
+    const notice = await db.notice.findUniqueOrThrow({ where: { key: assistKey.idle(u.id, "h24", seen) } });
     expect(notice.kind).toBe("inactivity");
-    expect(notice.href).toBe("/create");
+    expect(notice.href).toBe("/home");
   });
 
   test("somebody gone for good is left alone", async () => {
@@ -444,7 +445,7 @@ describe("1141 inactivity steps", () => {
   });
 
   test("a creator who switched the nudges off is left alone", async () => {
-    const seen = new Date(Date.now() - 40 * 60_000);
+    const seen = new Date(Date.now() - 25 * 3_600_000);
     const u = await mkUser({ timezone: "UTC", lastActiveAt: seen, notifyPrefs: serializeNotifyPrefs(applyPatch(NOTIFY_DEFAULTS, { assist: { inactivity: false } })) });
     const only = [{ id: u.id, name: u.name, timezone: "UTC", notifyPrefs: u.notifyPrefs, lastActiveAt: seen, lastSeenAt: null }];
     expect((await sweepInactivity(new Date(), only)).sent).toBe(0);

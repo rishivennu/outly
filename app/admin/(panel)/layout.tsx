@@ -21,6 +21,7 @@ import { THEME_COOKIE } from "@/lib/theme/colors";
 import { ADMIN_VIEWPORT } from "@/lib/zoom-lock";
 import { cookies, headers } from "next/headers";
 import { AdminArea, WarmChunks } from "@/components/admin/AdminBoot";
+import { AdminPushBridge } from "@/components/admin/AdminPushBridge";
 import { ADMIN_AREA_SCRIPT } from "@/lib/admin/area";
 import { AdminLoading } from "@/components/admin/AdminLoading";
 import { waitingCount } from "@/lib/support/live";
@@ -73,6 +74,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: ADMIN_AREA_SCRIPT }} />
       <AdminArea />
       <WarmChunks />
+      {/* R1623: keeps this admin's alert device registered on every page, not only on System Health and Live Support. */}
+      <AdminPushBridge adminId={admin.id} />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground">
         Skip to main content
       </a>

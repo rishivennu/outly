@@ -4587,6 +4587,14 @@ html.theme-anim *::after {
   .nf, .nf *, .nf-menu { animation: none !important; transition-duration: .01ms !important; }
 }
 
+/* R1623: the three example alerts in "Never miss a milestone." They land one after the other, once. */
+.ni-stack { display: grid; gap: 8px; }
+.ni-card { display: flex; min-width: 0; align-items: center; gap: .7rem; border-radius: 18px; padding: .65rem .8rem; background: hsl(var(--secondary) / .6); box-shadow: inset 0 0 0 1px hsl(var(--border) / .7); }
+@media (prefers-reduced-motion: no-preference) {
+  .ni-card { animation: ni-in .5s var(--ease-liquid) calc(220ms + var(--i, 0) * 130ms) both; }
+}
+@keyframes ni-in { from { opacity: 0; transform: translate3d(0, -10px, 0) scale(.98); } }
+
 /* 1118: saved payment card */
 .spc { container-type: inline-size; box-shadow: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 18px 40px -18px rgb(0 0 0 / 0.55); transition: box-shadow 300ms var(--m-ease-out); }
 .spc:hover { box-shadow: 0 0 0 1px rgb(181 255 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 18px 40px -18px rgb(0 0 0 / 0.55); }
@@ -5189,7 +5197,16 @@ html:not(.dark) .la-themed:not(.dark *) .la-thumb { box-shadow: inset 0 0 0 1px 
 /* ---------- NOTIFY round 1141: notification centre groups ----------
    The tabs over the notification history. Each is a real button at 44px with a count beside it, so the
    group is never told by colour alone, and the selected one is marked with aria-selected as well as ink. */
-.nf-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* R1623: one row on every screen; on a phone it slides sideways (edge-fade) instead of wrapping. */
+.nf-tabs { display: flex; gap: .5rem; overflow-x: auto; padding: 3px; margin-inline: -3px; scrollbar-width: none; }
+.nf-tabs::-webkit-scrollbar { display: none; }
+.nf-tab { flex-shrink: 0; }
+.nf-pick { display: inline-flex; min-height: 44px; min-width: 0; align-items: center; justify-content: center; gap: .3rem; border-radius: 14px;
+  font-size: 13.5px; font-weight: 600; color: hsl(var(--muted-foreground)); background: hsl(var(--nf-soft)); box-shadow: inset 0 0 0 1px hsl(var(--nf-line));
+  transition: background-color .18s var(--ease-liquid), color .18s var(--ease-liquid); }
+.nf-pick:hover { color: hsl(var(--foreground)); }
+.nf-pick:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.nf-pick.is-on { background: hsl(var(--lime)); color: hsl(var(--lime-foreground)); box-shadow: none; }
 .nf-tab { display: inline-flex; min-height: 44px; align-items: center; gap: .5rem; border-radius: 999px; padding: 0 .9rem;
   font-size: 13.5px; font-weight: 600; color: hsl(var(--muted-foreground)); background: hsl(var(--nf-soft));
   box-shadow: inset 0 0 0 1px hsl(var(--border)); transition: color .18s ease, background .18s ease, box-shadow .18s ease; }

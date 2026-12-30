@@ -116,6 +116,9 @@ async function clipEvent(c: Pick<GeneratedClip, "id" | "jobId" | "ownerId">, typ
   await db.clipEvent.create({ data: { jobId: c.jobId, clipId: c.id, ownerId: c.ownerId, type, data: JSON.stringify(scrubbed(data)).slice(0, 4000) } }).catch(() => {});
 }
 
+/** R1623: the creator hears once the last clip in line is settled, never once per clip. Not awaited for its answer, never fatal. */
+const tellClips = (c: Pick<GeneratedClip, "jobId" | "ownerId">) => import("../notify-moments").then((m) => m.clipSettled(c.jobId, c.ownerId)).catch(() => null);
+
 /**
  * A render nobody needs any more (superseded by a new one, made stale by an edit, or of a rejected clip) is deleted
  * for good at once, file and row, so it stops counting against storage. A file a post uses stays where it is.
@@ -375,6 +378,7 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     }
     if (c.mediaId && c.mediaId !== media.id) await binMedia(c.ownerId, c.mediaId);
     await clipEvent(c, "render_rendered", { mediaId: media.id, executor: "server", ms: run.ms, width: r.width, height: r.height, duration: r.duration, size, shots: shots.length, note, mem: mem.view(long), encoder: r.encoder, stages });
+    await tellClips(c);
     return { ok: true, mediaId: media.id };
   } catch (e) {
     const fail = e instanceof RenderFail ? e : new RenderFail(/enospc|no space/i.test(String((e as Error)?.message)) ? "The server ran out of disk space while rendering." : "The render failed.", String((e as Error)?.stack ?? e));
@@ -392,6 +396,7 @@ export async function renderClipNow(clipId: string): Promise<RenderOutcome> {
     }
     await db.generatedClip.updateMany({ where: { id: c.id, renderStatus: "rendering" }, data: { renderStatus: "failed", renderPhase: null, renderError: fail.reason.slice(0, 300) } }).catch(() => {});
     await clipEvent(c, fail.oom ? "render_oom" : "render_failed", { error: fail.reason, executor: "server", stderr: fail.detail.slice(-2500), ...(fail.oom ? { next: next ?? long, attempt } : {}), mem: mem.view(long) });
+    await tellClips(c);
     return { ok: false, reason: fail.reason };
   } finally {
     clearInterval(alive);

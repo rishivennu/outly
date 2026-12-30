@@ -193,6 +193,7 @@ export async function completeSignIn(input: string, via: "app" | "whatsapp" = "a
 async function securityMail(userId: string, change: "on" | "off" | "codes") {
   const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, name: true } });
   if (!u) return;
+  void import("../notify-moments").then((m) => m.securityChanged(userId, change)).catch(() => {}); // R1623
   await sendEmail({
     to: u.email,
     subject: templates.securitySubject(change),

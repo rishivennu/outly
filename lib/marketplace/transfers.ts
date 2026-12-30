@@ -26,7 +26,7 @@ type TRow = Awaited<ReturnType<typeof db.marketplaceTransfer.findUniqueOrThrow>>
 
 export async function mpAlert(title: string, body: string, ref?: string) {
   console.warn("[marketplace]", title, body);
-  await adminEvent("store_alert", title, body, ref ? `/admin/marketplace/orders?q=${encodeURIComponent(ref)}` : "/admin/marketplace");
+  await adminEvent("store_alert", title, body, ref ? `/admin/marketplace/orders?q=${encodeURIComponent(ref)}` : "/admin/marketplace", { groupKey: `${title}:${ref ?? body}` }); // R1623: two orders with the same problem are two alerts
 }
 
 /** One ledger line, once: (kind, ref) is unique, so a retried step writes nothing new. */

@@ -76,14 +76,14 @@ describe("R1466 the rail bell has a hover label", () => {
   test("NoticesBell can wrap its button, and a wrapped bell drops its own title", () => {
     const bell = src("components/shell/NoticesBell.tsx");
     expect(bell).toContain("wrap?: (trigger: React.ReactElement) => React.ReactNode");
-    expect(bell).toContain('title={wrap ? undefined : "Notices"}');
+    expect(bell).toContain('title={wrap ? undefined : "Notifications"}');
     expect(bell).toContain("{wrap ? wrap(trigger) : trigger}");
     expect(bell).toContain("ref={btn}"); // Tip's trigger merges refs, so the panel still places itself from the button
   });
 
   test("the rail wraps it in the same Tip as the footer's other icons", () => {
     const rail = src("components/shell/PulseRail.tsx");
-    expect(rail).toContain('<NoticesBell placement="side" className="rail-bell" wrap={(b) => <Tip label="Notices" always>{b}</Tip>} />');
+    expect(rail).toContain('<NoticesBell placement="side" className="rail-bell" wrap={(b) => <Tip label="Notifications" always>{b}</Tip>} />');
     // the bar and the admin shell keep the plain bell with its title
     for (const f of ["components/shell/Nav.tsx", "components/shell/StudioDock.tsx", "components/admin/AdminShell.tsx"]) expect(src(f)).not.toContain("<NoticesBell placement=\"side\" className=\"rail-bell\" wrap=");
   });

@@ -78,7 +78,7 @@ describe("1164 database-backed counts reconcile with the attempt table", () => {
     expect(c.attempts).toBeGreaterThanOrEqual(3);
     expect(c.notifications).toBeLessThan(c.attempts);
     expect(c.reached + c.held + c.failed + c.waiting).toBe(c.notifications);
-    expect(c.titles.growth).toBe("Growth");
+    expect(c.titles.publishing).toBe("Publishing"); // R1623: the goal nudge sits with publishing now
     const channels = await deliverySummary(1);
     expect(channels.reduce((s, x) => s + x.total, 0)).toBe(c.attempts);
     expect(channels.find((x) => x.channel === "inapp")!.lastSentAt).not.toBeNull();

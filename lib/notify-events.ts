@@ -6,7 +6,6 @@ import { PLATFORM_META, isPlatform } from "./domain";
 import { isPracticeAccount } from "./social/registry";
 import { formatMoney, type Currency } from "./billing/money";
 import { notify } from "./retention/notices";
-import { crossed, milestoneLabel } from "./notify-core";
 import { dayStamp } from "./alerts-core";
 import { commentCapable } from "./inbox-state";
 import { fbCommentsUsable } from "./social/keys";
@@ -105,6 +104,8 @@ export function noticeAccountConnected(acct: { id: string; userId: string; platf
       href: "/accounts",
       action: "See accounts",
       key: `connected:${acct.id}:${dayStamp(new Date(), tz)}`,
+      platform: acct.platform,
+      accountId: acct.id,
     }),
   );
 }
@@ -121,7 +122,7 @@ export function noticeScheduleChange(post: { id: string; userId: string; title: 
     }
   }
   return quiet(
-    notify(post.userId, { kind: "schedule_change", tone: "info", title: "Schedule changed", body: `${by} ${when === "unscheduled" ? "took" : "moved"} "${title}" ${when === "unscheduled" ? "off the schedule" : when.replace("moved ", "")}.`, href: `/create?post=${post.id}`, action: "Review it", key: `moved:${post.id}:${at?.getTime() ?? "none"}` }),
+    notify(post.userId, { kind: "schedule_change", tone: "info", title: "Schedule changed", body: `${by} ${when === "unscheduled" ? "took" : "moved"} "${title}" ${when === "unscheduled" ? "off the schedule" : when.replace("moved ", "")}.`, href: `/create?post=${post.id}`, action: "Review it", key: `moved:${post.id}:${at?.getTime() ?? "none"}`, postId: post.id }),
   );
 }
 
@@ -181,7 +182,7 @@ export function noticeNewComment(
       const href = `/inbox?comment=${encodeURIComponent(c.replyTo)}&target=${encodeURIComponent(c.targetId)}`;
       await notify(
         userId,
-        { kind: "new_comment", tone: "info", ...commentNotice(c), href, action: "Reply", key: base + c.commentId },
+        { kind: "new_comment", tone: "info", ...commentNotice(c), href, action: "Reply", key: base + c.commentId, platform: c.platform, accountId: c.accountId },
         { push: { icon: platformIcon(c.platform), platform: p, reply: { kind: "comment", targetId: c.targetId, commentId: c.replyTo }, who: senderOf(c.from), tag: `cm:${c.accountId}:${c.mediaId}` } },
       );
     })(),
@@ -189,7 +190,7 @@ export function noticeNewComment(
 }
 
 /** A new DM came in. At most one alert per conversation per hour, so a chat doesn't buzz on every line. */
-export function noticeNewMessage(userId: string, threadId: string, platform: string, from: string, text: string, now = new Date(), avatar: string | null = null) {
+export function noticeNewMessage(userId: string, threadId: string, platform: string, from: string, text: string, now = new Date(), avatar: string | null = null, accountId: string | null = null) {
   return quiet(
     (async () => {
       // At most one an hour per thread, counted from the LAST notice for it, not from the clock hour
@@ -204,24 +205,9 @@ export function noticeNewMessage(userId: string, threadId: string, platform: str
       const p = name(platform);
       await notify(
         userId,
-        { kind: "new_message", tone: "info", ...messageNotice(platform, from, text), href: `/inbox?tab=messages&thread=${encodeURIComponent(threadId)}`, action: "Reply", key: `dm:${threadId}:${now.getTime()}` },
+        { kind: "new_message", tone: "info", ...messageNotice(platform, from, text), href: `/inbox?tab=messages&thread=${encodeURIComponent(threadId)}`, action: "Reply", key: `dm:${threadId}:${now.getTime()}`, platform, accountId },
         { push: { icon: avatar && /^https:\/\//.test(avatar) ? avatar : platformIcon(platform), platform: p, reply: { kind: "dm", threadId }, who: senderOf(from), tag: `dm:${threadId}` } },
       );
-    })(),
-  );
-}
-
-/** A post passed a view milestone on one platform (1K, 10K, 100K, 1M). Each milestone once. */
-export async function noticeMilestones(targetId: string, before: number, after: number) {
-  const hit = crossed(before, after);
-  if (!hit.length) return;
-  const top = hit[hit.length - 1];
-  await quiet(
-    (async () => {
-      const t = await db.postTarget.findUnique({ where: { id: targetId }, select: { platform: true, practice: true, postId: true, post: { select: { userId: true, title: true, hook: true } } } });
-      if (!t || t.practice) return;
-      const title = (t.post.title || t.post.hook || "Your post").split("\n")[0].slice(0, 60);
-      await notify(t.post.userId, { kind: "milestone", tone: "info", title: `${milestoneLabel(top)} views on ${name(t.platform)}`, body: `"${title}" just passed ${milestoneLabel(top)} views.`, href: `/analytics`, action: "See analytics", key: `ms:${targetId}:${top}` });
     })(),
   );
 }

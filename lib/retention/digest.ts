@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "../db";
 import { notifyConfig } from "../notify-config";
-import { CENTRE_TABS, type CentreTab } from "../notify-core";
+import type { CentreTab } from "../notify-core";
 import { recordEvent } from "../notify-engine";
 
 /**
@@ -18,7 +18,9 @@ export const DIGEST_REASON = "cooldown";
 /** The window this instant falls in. Two sweeps inside one window produce the same key, so one summary. */
 export const digestSlot = (now: Date, windowMin: number) => Math.floor(now.getTime() / (windowMin * 60_000));
 
-const label = (tab: CentreTab) => CENTRE_TABS.find((t) => t.id === tab)?.title ?? "updates";
+/** What the updates were about, in words that finish "Mostly ...". */
+const ABOUT: Partial<Record<CentreTab, string>> = { messages: "comments and messages", performance: "how your posts are doing", publishing: "your posts going out", account: "your account" };
+const label = (tab: CentreTab) => ABOUT[tab] ?? "small updates";
 
 export async function sweepDigests(now = new Date()) {
   const cfg = await notifyConfig();
@@ -42,7 +44,7 @@ export async function sweepDigests(now = new Date()) {
       idemKey: key,
       payload: {
         title: `${n} updates you have not seen`,
-        body: `Mostly ${label(top).toLowerCase()}. Open your notifications to catch up.`,
+        body: `Mostly ${label(top)}. Open your notifications to catch up.`,
         href: "/settings/notifications#nf-history",
         action: "Open notifications",
         tone: "info",

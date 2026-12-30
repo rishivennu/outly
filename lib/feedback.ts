@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "./db";
+import { adminEvent } from "./admin/route";
 import { HttpError } from "./http";
 import { entitlements } from "./billing/entitlements";
 import { readUiPrefs, patchUiPrefs } from "./ui-prefs";
@@ -33,10 +34,13 @@ export async function submitFeedback(u: FeedbackUser, input: FeedbackInput): Pro
     where: { userId_kind: { userId: u.id, kind: FEEDBACK_KIND } },
     create: { userId: u.id, kind: FEEDBACK_KIND, ...data },
     update: data,
-    select: { id: true },
+    select: { id: true, createdAt: true, user: { select: { name: true } } },
   });
   await markFeedback(u.id, "done");
-  return row;
+  // R1623: the first answer reaches the admins; a retry or an edit of the same answer does not buzz again.
+  if (Date.now() - row.createdAt.getTime() < 60_000)
+    await adminEvent("feedback_new", `New feedback: ${input.rating} out of 5`, `${row.user.name}${input.comment ? `: ${input.comment.slice(0, 160)}` : " left a rating."}`, "/admin/feedback");
+  return { id: row.id };
 }
 
 /** "Not now": remembered on the account so no device asks again. An earlier answer is never turned into a close. */

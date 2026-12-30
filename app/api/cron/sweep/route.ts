@@ -68,6 +68,11 @@ async function sweep(req: NextRequest) {
   // Notifications (1118): upcoming-post reminders, pushes a push service asked us to retry, lapsed devices.
   const reminders = await sweepReminders(now).catch((e) => (console.error("[sweep] reminders", e), null));
   const push = await drainOutbox(now).catch((e) => (console.error("[sweep] push", e), null));
+  // R1623 admin pushes: whatever the request that raised them did not get to send, and retries that are due (never fatal).
+  const adminPush = await import("@/lib/admin/notify").then((m) => m.drainAdminPushes(now)).catch((e) => (console.error("[sweep] admin push", e), null));
+  if (plan.housekeeping) await import("@/lib/admin/notify").then((m) => m.pruneDeliveries(now)).catch((e) => console.error("[sweep] push log", e));
+  // R1623 operational alerts Watchdog does not raise: failure spikes, rate limits, refused sign-ins, storage (never fatal).
+  if (plan.housekeeping && !shed) await import("@/lib/admin/ops-sweep").then((m) => m.sweepOps(now)).catch((e) => console.error("[sweep] ops alerts", e));
   // 1141 event queue every minute (a failed post must not wait); greetings, inactivity, digests, partner deadlines on the slot.
   const assist = await import("@/lib/retention/sweep-notify").then((m) => m.sweepNotify(now, plan.housekeeping)).catch((e) => (console.error("[sweep] notify", e), null));
   // R1594 store: purchase emails due a retry, and pending orders whose webhook is late or lost (checked with Dodo). Never fatal.
@@ -155,7 +160,7 @@ async function sweep(req: NextRequest) {
   const after = readHeap();
   // R1513: the send gate (slots, sends running and waiting), so a queue of uploads shows in the cron log line too.
   const sends = sendGateState();
-  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats, queue: inprocState(), rehydrated, stuckMedia }, { headers: { "cache-control": "no-store" } });
+  return NextResponse.json({ mem: mem ? { ...mem, after: after?.heap ?? null } : null, sends, shed, ok: true, plan, requeued, cleaned, thumbs, avatars, files, reminders, push, adminPush, assist, store, campaign, outcomes, backfill, subs, health, autoReplies, autoHide, rollup, personal, running, shared, clipper, crashes, clipRenders, editorExports, clipFetches, webhooks, threadParts, vaultImports, agents, repeats, queue: inprocState(), rehydrated, stuckMedia }, { headers: { "cache-control": "no-store" } });
 }
 
 /** 1147: trials every 5 minutes (expiry + reminders); signal pruning and the ledger/month sweep once an hour. */

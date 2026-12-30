@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "../db";
 import { storedTotals } from "./stored";
 import { cached } from "../cache";
-import { noticeMilestones } from "../notify-events";
+import { onPostRead } from "../milestones/engine";
 import { isPlatform, PLATFORM_META, type Platform } from "../domain";
 import { liveAccount } from "../live/account";
 import { asPublisherError, httpFailure, PublisherError } from "../social/types";
@@ -22,7 +22,11 @@ import { X_CAN, xNumbersConfig, xTargetInsights } from "./x-numbers";
 
 export const INSIGHTS_TTL_MS = 120_000; // one platform round trip per post per 2 minutes, per server instance
 export const REFRESH_MIN_AGE_MS = 30_000; // a manual refresh younger than this gets the numbers we just fetched
-const SNAPSHOT_EVERY_MS = 30 * 60_000;
+/**
+ * R1623: a stored row about every 10 minutes at most (was 30), so a fast post's reads are kept as often as they are made
+ * (lib/analytics/read-core.ts staleAfter). A read that found nothing new still writes nothing.
+ */
+export const SNAPSHOT_EVERY_MS = 9 * 60_000;
 const T = () => AbortSignal.timeout(10_000);
 
 // R1432: X only while the admin switch "X post numbers" is on (lib/insights/x-numbers.ts).
@@ -372,7 +376,7 @@ export async function targetInsights(t: Row, opts: { refresh?: boolean; quiet?: 
 /**
  * Keep the stored history in step with what the platform says, without double counting: TargetMetric rows
  * are increments (analytics sums them), so the new row is "live total minus what is already stored".
- * At most one row per destination per 30 minutes, so refreshes don't write on every click.
+ * At most one row per destination per SNAPSHOT_EVERY_MS, so refreshes don't write on every click.
  * Exported since 1140: the background sync writes history the same way, so there is one definition of
  * "what a stored delta means" whether the numbers came from a popup or from the sweeper.
  */
@@ -382,7 +386,7 @@ export async function snapshotTarget(r: TargetInsights, opts: { always?: boolean
   const keys = ["views", "likes", "comments", "shares", "saves"] as const;
   if (!keys.some((k) => r.metrics[k] !== undefined)) return;
   const last = await db.targetMetric.findFirst({ where: { targetId: r.targetId }, orderBy: { capturedAt: "desc" }, select: { capturedAt: true } });
-  // R1432: `always` for a billed X read: numbers that were just paid for are never dropped by the 30 minute rule.
+  // R1432: `always` for a billed X read: numbers that were just paid for are never dropped by that rule.
   if (last && !opts.always && Date.now() - last.capturedAt.getTime() < SNAPSHOT_EVERY_MS) return;
   const sum = { _sum: await storedTotals(r.targetId) };
   const delta = Object.fromEntries(keys.map((k) => [k, Math.round((r.metrics[k] ?? 0) - (sum._sum[k] ?? 0))])) as Record<(typeof keys)[number], number>;
@@ -394,8 +398,9 @@ export async function snapshotTarget(r: TargetInsights, opts: { always?: boolean
   for (const k of keys) delta[k] = Math.max(0, delta[k]);
   if (last && !keys.some((k) => delta[k] !== 0)) return;
   await db.targetMetric.create({ data: { targetId: r.targetId, ...delta } });
-  // 1118: passed 1K / 10K / 100K / 1M views on this platform since the last snapshot (each one notified once).
-  if (r.metrics.views !== undefined) await noticeMilestones(r.targetId, sum._sum.views ?? 0, r.metrics.views);
+  // R1623: milestones, records and pace, judged from what was stored before and what the platform says now. It writes
+  // an event and returns; nothing is sent from here, and nothing it does can fail the read.
+  await onPostRead(r.targetId, sum._sum, r.metrics, last?.capturedAt ?? null);
 }
 
 const key = (userId: string, postId: string) => `insights:${userId}:${postId}`;

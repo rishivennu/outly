@@ -253,6 +253,8 @@ export async function deleteAccount(user: Pick<SessionUser, "id" | "actor">, con
     db.supportAttachment.deleteMany({ where: { userId: me.id, storageKey: { in: supportPhotos.map((p) => p.storageKey) } } }),
     db.signupSignal.deleteMany({ where: { userId: me.id } }),
     db.uploadTelemetry.deleteMany({ where: { userId: me.id } }), // R1596: no User relation, so no cascade
+    db.milestone.deleteMany({ where: { userId: me.id } }), // R1623: no User relation either, nor has the push log
+    db.pushDelivery.deleteMany({ where: { scope: "member", ownerId: me.id } }),
     db.trial.deleteMany({ where: { userId: me.id } }),
     db.offerLedger.updateMany({ where: { userId: me.id }, data: { userId: null } }),
     db.riskFlag.updateMany({ where: { userId: me.id }, data: { userId: null } }),

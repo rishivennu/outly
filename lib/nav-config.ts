@@ -48,7 +48,15 @@ export interface UiPrefs {
   dock?: DockPrefs;
   /** R1620: the dock announcement's answer for one DOCK_INTRO_VERSION, so no device shows it again. */
   dockIntro?: DockIntro;
+  /** R1623: the answer to "Never miss a milestone." for one NOTIFY_INTRO_VERSION, so no device shows it again. */
+  notifyIntro?: { v: number; state: NotifyIntroState; at: string };
 }
+/** Bump when the notifications change enough to deserve a fresh introduction. */
+export const NOTIFY_INTRO_VERSION = 1;
+export const NOTIFY_INTRO_STATES = ["dismissed", "enabled", "customized"] as const;
+export type NotifyIntroState = (typeof NOTIFY_INTRO_STATES)[number];
+/** Due a day after joining: on the first visit the tour and the setup steps already ask about notifications. */
+export const notifyIntroDue = (p: UiPrefs, joinedAt: Date | string, now = new Date()) => (p.notifyIntro?.v ?? 0) < NOTIFY_INTRO_VERSION && now.getTime() - new Date(joinedAt).getTime() > 864e5;
 export type CalPick = { owner: string; platform: string | null; accounts: string[] };
 export const CAL_PICKS_MAX = 5;
 const PICK_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -87,6 +95,9 @@ export function parseUiPrefs(raw: string | null | undefined): UiPrefs {
     if (o.dock && typeof o.dock === "object" && !Array.isArray(o.dock)) out.dock = parseDock(o.dock);
     const di = parseDockIntro(o.dockIntro);
     if (di) out.dockIntro = di;
+    const ni = o.notifyIntro as Record<string, unknown> | undefined;
+    if (ni && typeof ni === "object" && typeof ni.v === "number" && (NOTIFY_INTRO_STATES as readonly unknown[]).includes(ni.state))
+      out.notifyIntro = { v: ni.v, state: ni.state as NotifyIntroState, at: typeof ni.at === "string" ? ni.at : "" };
     return out;
   } catch {
     return { ...UI_PREFS_EMPTY };

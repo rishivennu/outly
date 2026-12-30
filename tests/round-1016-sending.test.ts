@@ -88,7 +88,7 @@ describe("post live notice (db)", () => {
     await noticePostLive(post.id);
     const ns = await db.notice.findMany({ where: { userId: u.id } });
     expect(ns.length).toBe(1);
-    expect(ns[0]).toMatchObject({ kind: "post_live", tone: "info", title: '"Morning run" is live on YouTube', href: `/create?post=${post.id}` });
+    expect(ns[0]).toMatchObject({ kind: "post_live", tone: "warn", title: '"Morning run" is live on YouTube', href: `/create?post=${post.id}` });
     expect(ns[0].body).toContain("X still needs a hand");
   });
   test("nothing live, or practice only: no notice", async () => {

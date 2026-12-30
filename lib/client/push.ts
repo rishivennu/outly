@@ -113,6 +113,7 @@ export async function enablePush(publicKey: string): Promise<Device[]> {
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(publicKey) });
   try {
     clearDismissed();
+    setMemberOff(false);
     return (await register(sub, publicKey)).devices;
   } catch (e) {
     // The server's key changed since the page loaded: subscribe again with the one it names.
@@ -124,12 +125,55 @@ export async function enablePush(publicKey: string): Promise<Device[]> {
   }
 }
 
+/**
+ * R1623: the browser has one subscription for both sides. When this browser is also an admin's alert device, turning
+ * member notifications off only forgets the member device: ending the subscription would silence the admin alerts too.
+ */
+export const adminAlertsHere = () => {
+  try {
+    return localStorage.getItem("outlly:watchdog-push") === "1";
+  } catch {
+    return false;
+  }
+};
+export async function dropBrowserSub(sub: PushSubscription | null | undefined) {
+  if (!sub) return;
+  if (adminAlertsHere()) return setMemberOff(true);
+  await sub.unsubscribe().catch(() => {});
+}
+
+/**
+ * The person turned member notifications off here while the subscription stays for the admin alerts. Every quiet re-save
+ * (the daily one, opening Settings) has to respect that, or the kept subscription would turn them back on by itself.
+ */
+const MEMBER_OFF = "outlly:push-member-off";
+const setMemberOff = (off: boolean) => {
+  try {
+    if (off) localStorage.setItem(MEMBER_OFF, "1");
+    else localStorage.removeItem(MEMBER_OFF);
+  } catch {}
+};
+export const memberOff = () => {
+  try {
+    return localStorage.getItem(MEMBER_OFF) === "1";
+  } catch {
+    return false;
+  }
+};
+/** The subscription as the member side sees it: none when they turned it off, even if the browser holds one for the admin. */
+export const memberSub = async (): Promise<PushSubscription | null> => (memberOff() ? null : currentSub());
+
 /** "Turn off on this device": forget it on the server, then drop the browser's subscription. */
 export async function disablePushHere(): Promise<Device[] | null> {
   const sub = await currentSub();
   if (!sub) return null;
-  const r = await api<{ devices: Device[] }>(DEVICES, { method: "DELETE", json: { endpoint: sub.endpoint } }).catch(() => null);
-  await sub.unsubscribe().catch(() => {});
+  const r = await api<{ devices: Device[] }>(DEVICES, { method: "DELETE", json: { endpoint: sub.endpoint } }).catch((e) => {
+    // Without the server knowing, only ending the subscription stops the alerts. When it has to live on for the admin
+    // alerts, "off" would not be true: say so instead (R1623).
+    if (adminAlertsHere()) throw e;
+    return null;
+  });
+  await dropBrowserSub(sub);
   return r?.devices ?? null;
 }
 
@@ -164,7 +208,7 @@ export async function resubscribe(publicKey: string): Promise<Device[] | null> {
  * with a key the server no longer uses: subscribed again with the current one (R1350), never just dropped.
  */
 export async function syncHere(publicKey: string): Promise<Device[] | null> {
-  const sub = await currentSub();
+  const sub = await memberSub();
   if (!sub || permission() !== "granted") return null;
   if (!sameKey(sub, publicKey)) return resubscribe(publicKey);
   try {

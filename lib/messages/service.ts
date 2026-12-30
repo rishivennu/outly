@@ -166,7 +166,7 @@ export async function ingestEvents(events: DmEvent[], opts: { profileLookups?: n
         stored++;
         // 1118: a new message from someone (not our own reply, not a late or practice one) is worth a heads-up.
         if (m.direction === "in" && !thread.practice && Date.now() - m.sentAt.getTime() < 3600_000)
-          await noticeNewMessage(acct.userId, thread.id, ev.platform, thread.participantHandle || thread.participantName || "Someone", m.text, new Date(), thread.participantAvatar);
+          await noticeNewMessage(acct.userId, thread.id, ev.platform, thread.participantHandle || thread.participantName || "Someone", m.text, new Date(), thread.participantAvatar, acct.id);
       }
     }
   }

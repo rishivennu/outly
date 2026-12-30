@@ -97,6 +97,8 @@ async function sweepPage(accts: Acct[], now: Date, dayAgo: Date, weekBefore: Dat
         href: `/analytics?account=${encodeURIComponent(a.id)}`,
         action: "See the numbers",
         key: noticeKey.spike(a.id, dayStamp(now, a.user.timezone)),
+        platform: a.platform,
+        accountId: a.id,
       },
       { email: prefs.email },
     );

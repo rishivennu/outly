@@ -251,7 +251,7 @@ describe("1114 review fixes", () => {
   test("a refresh never reopens the post sheet; the quiet inbox pass never repeats a load", () => {
     const c = src("components/content/ContentLibrary.tsx");
     expect(c).toContain("const p = initialNow.current.find((x) => x.id === want);");
-    expect(c).toMatch(/clearTimeout\(t\);\s*\};\s*\}, \[want\]\);/);
+    expect(c).toMatch(/clearTimeout\(t\);\s*\};\s*\}, \[want, wantStats\]\);/);
     const i = src("components/inbox/InboxView.tsx");
     expect(i).toContain("useFresh(renderedAt, 60_000, () => setTick((t) => ({ n: t.n + 1, quiet: true })));");
     expect(i).toContain("if (refreshQuiet && (l.out || Date.now() - l.at < 5_000)) return;");

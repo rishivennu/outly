@@ -1,7 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { SEEN_KEY, currentSub, installedNow, permission, resubscribe } from "@/lib/client/push";
+import { SEEN_KEY, installedNow, memberSub, permission, resubscribe } from "@/lib/client/push";
 
 export const NOTICES_EVENT = "outlly:notices";
 
@@ -31,7 +31,7 @@ export function PushBridge({ owner }: { owner: boolean }) {
       if (Date.now() - Number(localStorage.getItem(SEEN_KEY) || 0) < 864e5) return;
     } catch {}
     const t = setTimeout(async () => {
-      const sub = await currentSub().catch(() => null);
+      const sub = await memberSub().catch(() => null);
       const key = sub?.options?.applicationServerKey;
       if (!sub || !key) return;
       // Plain fetch, not api(): a background refresh must not drop the tabs' remembered answers.

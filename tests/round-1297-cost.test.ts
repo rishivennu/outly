@@ -201,7 +201,7 @@ describe("client heartbeats only while someone is there", () => {
     expect(s).toContain("if (!fresh && inflight && Date.now() - inflight.at < SHARE_MS) return inflight.p;");
     expect(s).toContain('const onFocus = () => document.visibilityState === "visible" && load(true);');
     expect(s).toContain("const onPush = () => load(true);");
-    expect(s).toContain(".catch(() => load(true));");
+    expect(s).toMatch(/\.catch\(\(\) => \{\s*show\(before\);\s*load\(true\);/);
   });
 });
 

@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { env } from "@/lib/env";
 import { sendEmail, templates } from "@/lib/email";
 import { db } from "@/lib/db";
+import { adminEvent } from "@/lib/admin/route";
 import { CANCEL_REASONS } from "@/lib/billing/experiments-core";
 
 const Body = z.object({
@@ -35,6 +36,7 @@ export const POST = route(async (req, { user }) => {
       await db.cancelFeedback
         .create({ data: { userId: user.id, planSlug: s.plan.slug, reason, detail: detail?.trim() ?? "", interview: !!interview, contact: interview ? contact?.trim() || user.email : null } })
         .catch((e) => console.error("[cancel-feedback]", e));
+    await adminEvent("subscription_canceled", `${user.name} cancelled ${s.plan.name}`, `Ends ${format(s.currentPeriodEnd, "d MMM yyyy")}${reason ? `. Reason: ${String(reason).replace(/_/g, " ")}` : ""}`, "/admin/subscriptions");
     await sendEmail({ to: user.email, kind: "subscription", subject: `${s.plan.name} won't renew`, html: templates.canceled({ name: user.name, plan: s.plan.name, until: format(s.currentPeriodEnd, "d MMM yyyy"), url: `${env.APP_URL}/billing` }) });
   }
   else await resumeSubscription(user.id);

@@ -10,18 +10,21 @@ import { api } from "@/lib/client/api";
 import { TAB_PAGES } from "@/lib/client/tab-bar";
 import { DOCK_INTRO_VERSION, type DockIntroState } from "@/lib/client/dock-core";
 import { useDockPrefs } from "@/lib/client/dock-prefs";
+import { NOTIFY_INTRO_VERSION } from "@/lib/nav-config";
 import { DockCustomizer, DockPreview } from "./DockPanel";
 
 const SESSION_KEY = `outlly:dock-intro:v${DOCK_INTRO_VERSION}`;
+// R1623: the notification card (NotifyIntro.tsx). Whichever came first has this visit to itself.
+const NOTIFY_KEY = `outlly:notify-intro:v${NOTIFY_INTRO_VERSION}`;
 const FIRST_WAIT = 8000;
 const RETRY_EVERY = 3000;
 const GIVE_UP_AFTER = 90_000;
 // the page has been still this long: a calm moment, not mid-read
 const CALM_MS = 2500;
 // Real dialogs, the cookie choice and the other cards always come first.
-const OTHERS = '[role="dialog"],[role="alertdialog"],[aria-labelledby="cc-title"],[aria-label="Meet your new Outlly dock"],[aria-label="Meet Liquid Glass"],[aria-label="Install Outlly"],[aria-labelledby="fb-title"]';
+export const OTHERS = '[role="dialog"],[role="alertdialog"],[aria-labelledby="cc-title"],[aria-label="Meet your new Outlly dock"],[aria-label="Meet Liquid Glass"],[aria-label="Install Outlly"],[aria-labelledby="fb-title"]';
 const onTabPage = (path: string) => TAB_PAGES.some((p) => path === p || path.startsWith(p + "/"));
-const tabPage = (path: string) => onTabPage(path) && !/^\/(create|editor)(\/|$)/.test(path);
+export const tabPage = (path: string) => onTabPage(path) && !/^\/(create|editor)(\/|$)/.test(path);
 // Meters that simply sit on a page (storage and plan limits are aria-labelledby their row, the setup steps, founding
 // seats, a deal's deliverables) are not work under way; Home always has two of them.
 const METERS = '[aria-labelledby],[aria-label="Setup progress"],[aria-label="Founding seats taken"],[aria-label="Deliverables completed"]';
@@ -31,7 +34,7 @@ const running = (b: Element) => {
   const now = b.getAttribute("aria-valuenow");
   return now === null || Number(now) < Number(b.getAttribute("aria-valuemax") ?? 100);
 };
-const busy = () => !!document.querySelector("[data-status-slot] > *") || [...document.querySelectorAll(`[role="progressbar"]:not(${METERS})`)].some(running);
+export const busy = () => !!document.querySelector("[data-status-slot] > *") || [...document.querySelectorAll(`[role="progressbar"]:not(${METERS})`)].some(running);
 
 /**
  * R1620: "Your navigation. Your way.", once per DOCK_INTRO_VERSION per person (the answer is saved on the account, so
@@ -68,6 +71,11 @@ export function DockIntro({ due }: { due: boolean }) {
     window.addEventListener("outly:guide", onTour);
     const attempt = () => {
       if (other) return;
+      try {
+        if (sessionStorage.getItem(NOTIFY_KEY) || sessionStorage.getItem(SESSION_KEY)) return;
+      } catch {
+        return;
+      }
       const root = document.documentElement;
       const wait = !phone.matches || document.hidden || !!root.dataset.onboarding || root.dataset.kb === "open" || !!document.querySelector(OTHERS) || !tabPage(location.pathname) || busy() || Date.now() - movedAt < CALM_MS;
       if (wait) {

@@ -5,54 +5,28 @@ import { getConfig } from "../settings";
 import { sendEmail, templates } from "../email";
 import { pushToUser } from "../push/fcm";
 import { webPushToUser, type WebPushMessage } from "../push/webpush";
-import { bucketOf, cooldownFor, decide, kindsInBucket, ttlFor, urgencyFor, type CategoryId } from "../notify-core";
+import { bucketOf, cooldownFor, decide, kindsInBucket, ttlFor, urgencyFor, type AssistKey, type CategoryId, type EventKey } from "../notify-core";
 import { notifyConfig } from "../notify-config";
 import { logDeliveries, plannedRows, type DeliveryRow } from "../notify-log";
 import { loadNotifyPrefs, unreadCount } from "../notify";
 import { PLATFORM_META, isPlatform } from "../domain";
 import { isPracticeAccount } from "../social/registry";
+import { coverPreviewUrl, fromApp, previewUrl } from "../media/preview";
 import { noticeKey, parseKey, weekStamp } from "./core";
 
 export interface NoticeInput {
-  kind:
-    | "post_failed"
-    | "post_live"
-    | "reconnect"
-    | "token_expiring"
-    | "goal_nudge"
-    | "engagement_spike"
-    | "remind"
-    | "schedule_change"
-    | "account_connected"
-    | "new_message"
-    | "new_comment"
-    | "milestone"
-    | "payment_ok"
-    | "payment_failed"
-    | "renewal"
-    | "usage_limit"
-    | "plan_update"
-    | "greet"
-    | "inactivity"
-    | "growth"
-    | "summary"
-    | "partner_update"
-    | "partner_offer"
-    | "partner_deadline"
-    | "agent_approval"
-    | "agent_done"
-    | "agent_failed"
-    | "agent_escalation"
-    | "agent_stopped"
-    | "agent_needs_info"
-    | "editor_export" // R1564: an Editor export finished or failed
-    | "recycle"; // R1447: a repeat could not be booked and its rule paused
+  /** Every event a creator can switch, the assistant's own nudges, and three that answer to no switch (R1447 repeats, goals, R1623 gathered notes they asked for). */
+  kind: EventKey | AssistKey | "goal_nudge" | "recycle" | "gathered";
   tone: "danger" | "warn" | "info";
   title: string;
   body: string;
   href?: string | null;
   action?: string | null;
   key: string;
+  /** R1623: what it is about: its platform icon, its thumbnail, and the per-platform and per-account switches. */
+  platform?: string | null;
+  accountId?: string | null;
+  postId?: string | null;
 }
 
 const platformName = (p: string) => (isPlatform(p) ? PLATFORM_META[p].name : p);
@@ -90,7 +64,7 @@ export async function notify(userId: string, n: NoticeInput, opts: { email?: boo
   const bucket = bucketOf(n.kind);
   const cooldownMin = cooldownFor(n.kind, cfg.cooldown);
   const lastInBucketAt = bucket && cooldownMin > 0 ? await lastBucketNotice(userId, bucket, now) : null;
-  const d = decide(prefs, n.kind, now, prefs.tz, { paused: cfg.paused, cooldownMin, lastInBucketAt });
+  const d = decide(prefs, n.kind, now, prefs.tz, { paused: cfg.paused, cooldownMin, lastInBucketAt, platform: n.platform, accountId: n.accountId });
   const log = (rows: DeliveryRow[], noticeId?: string | null) => logDeliveries(userId, n.kind, rows, { eventId: opts.eventId ?? null, noticeId: noticeId ?? null });
   if (!d.wanted) {
     await log(plannedRows(d));
@@ -102,7 +76,7 @@ export async function notify(userId: string, n: NoticeInput, opts: { email?: boo
     return { created: false, id: existing.id };
   }
   const created = await db.notice
-    .create({ data: { userId, kind: n.kind, tone: n.tone, title: n.title, body: n.body, href: n.href ?? null, action: n.action ?? null, key: n.key, readAt: d.bell ? null : now } })
+    .create({ data: { userId, kind: n.kind, tone: n.tone, title: n.title, body: n.body, href: n.href ?? null, action: n.action ?? null, key: n.key, readAt: d.bell ? null : now, platform: n.platform ?? null, accountId: n.accountId ?? null, postId: n.postId ?? null } })
     .catch((e) => {
       // Two workers racing on the same key: the other one won, and that is quiet. Anything else is a real failure: it
       // is logged by name, and the caller carries on (the sweeps notify in loops; one bad row must not stop the rest).
@@ -124,7 +98,7 @@ export async function notify(userId: string, n: NoticeInput, opts: { email?: boo
         kind: n.kind,
         id: created.id,
         badge: await unreadCount(userId).catch(() => 0),
-        icon: opts.push?.icon,
+        icon: opts.push?.icon ?? (n.platform && isPlatform(n.platform) ? `/brand/platforms/${n.platform}-192.png` : undefined),
         platform: opts.push?.platform,
         reply: opts.push?.reply,
         who: opts.push?.who,
@@ -187,9 +161,13 @@ export async function noticeFailedTarget(targetId: string, code: string) {
             : code === "TOO_LONG"
               ? `The words couldn't be shortened to fit ${name}'s limit, so the post wasn't sent there. Edit it and retry.`
               : `${name} turned the post down. Open it to see why and retry.`,
-      href: "/content?filter=failed",
-      action: "See what happened",
+      // R1623: the posting screen of that very post, where Retry is, instead of the list of failed posts.
+      href: `/create?post=${t.postId}`,
+      action: code === "AUTH_EXPIRED" || code === "PLATFORM_OFF" ? "See what happened" : "Retry publishing",
       key: noticeKey.failed(t.postId, t.id),
+      platform: t.platform,
+      accountId: t.socialAccount?.id ?? null,
+      postId: t.postId,
     },
     { email: sibling === 0 },
   );
@@ -201,7 +179,7 @@ export async function noticeReconnect(userId: string, accountId: string, platfor
   const name = platformName(platform);
   return notify(
     userId,
-    { kind: "reconnect", tone: "danger", title: `Reconnect ${name}`, body: `${name} signed Outlly out. Posts to it will fail until you reconnect, which takes about a minute.`, href: "/accounts", action: `Reconnect ${name}`, key: noticeKey.reconnect(accountId, weekStamp(now, u?.timezone ?? "UTC")) },
+    { kind: "reconnect", tone: "danger", title: `Reconnect ${name}`, body: `${name} signed Outlly out. Posts to it will fail until you reconnect, which takes about a minute.`, href: "/accounts", action: `Reconnect ${name}`, key: noticeKey.reconnect(accountId, weekStamp(now, u?.timezone ?? "UTC")), platform, accountId },
     { email: true },
   );
 }
@@ -229,7 +207,7 @@ export async function sweepAccountHealth(now = new Date()) {
     const name = platformName(a.platform);
     const r = await notify(
       a.userId,
-      { kind: "token_expiring", tone: "warn", title: `${name} access ends ${days <= 1 ? "tomorrow" : `in ${days} days`}`, body: `${name} only lets Outlly post for a limited time. Reconnect before then so nothing you scheduled fails.`, href: "/accounts", action: `Reconnect ${name}`, key: noticeKey.expiring(a.id, week) },
+      { kind: "token_expiring", tone: "warn", title: `${name} access ends ${days <= 1 ? "tomorrow" : `in ${days} days`}`, body: `${name} only lets Outlly post for a limited time. Reconnect before then so nothing you scheduled fails.`, href: "/accounts", action: `Reconnect ${name}`, key: noticeKey.expiring(a.id, week), platform: a.platform, accountId: a.id },
       { email: true },
     );
     if (r.created) sent++;
@@ -263,15 +241,42 @@ export async function resolveStale(userId: string, now = new Date()) {
   return done.length;
 }
 
+/** R1623: the pictures of the posts a page of notices is about. Only the owner's own posts, one query. */
+async function thumbsOf(userId: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const posts = await db.post.findMany({ where: { id: { in: [...new Set(ids)] }, userId }, select: { id: true, coverKey: true, media: { select: { id: true, storageKey: true, thumbnailKey: true, mimeType: true } } } });
+  const app = await fromApp();
+  const out = new Map<string, string>();
+  for (const p of posts) {
+    const url = (await coverPreviewUrl(p.id, p.coverKey, { app })) ?? (p.media ? await previewUrl(p.media, "thumb", { app }) : null);
+    if (url) out.set(p.id, url);
+  }
+  return out;
+}
+
 /** The bell: unread first. History (Settings > Notifications): newest first, up to 60. Cleared ones never show. */
 export async function listNotices(userId: string, opts: { history?: boolean } = {}) {
   await resolveStale(userId).catch(() => 0);
   const rows = await db.notice.findMany({
     where: { userId, hiddenAt: null },
     orderBy: opts.history ? [{ createdAt: "desc" }] : [{ readAt: { sort: "asc", nulls: "first" } }, { createdAt: "desc" }],
-    take: opts.history ? 60 : 20,
+    take: opts.history ? 60 : 30,
   });
-  return rows.map((n) => ({ id: n.id, kind: n.kind, tone: n.tone, title: n.title, body: n.body, href: n.href, action: n.action, read: !!n.readAt, createdAt: n.createdAt.toISOString() }));
+  const thumbs = await thumbsOf(userId, rows.flatMap((n) => n.postId ?? [])).catch(() => new Map<string, string>());
+  return rows.map((n) => ({
+    id: n.id,
+    kind: n.kind,
+    tone: n.tone,
+    title: n.title,
+    body: n.body,
+    href: n.href,
+    action: n.action,
+    read: !!n.readAt,
+    createdAt: n.createdAt.toISOString(),
+    platform: n.platform,
+    postId: n.postId,
+    thumb: n.postId ? (thumbs.get(n.postId) ?? null) : null,
+  }));
 }
 
 /**
@@ -296,11 +301,14 @@ export async function noticePostLive(postId: string) {
   const title = (p.title || p.hook || "Your post").split("\n")[0].slice(0, 60);
   await notify(p.userId, {
     kind: "post_live",
-    tone: "info",
+    tone: rest.length ? "warn" : "info",
     title: `"${title}" is live on ${names(live)}`,
     body: rest.length ? `${names(rest)} still ${rest.length === 1 ? "needs" : "need"} a hand. Open it to see what happened.` : "Everything went out. Open it for the links to each post.",
     href: `/create?post=${postId}`,
-    action: "See what happened",
+    action: rest.length ? "See what happened" : "View post",
     key: noticeKey.live(postId),
+    postId,
+    platform: live.length === 1 && !rest.length ? live[0].platform : null,
+    accountId: live.length === 1 && !rest.length ? (live[0].socialAccount?.id ?? null) : null,
   });
 }

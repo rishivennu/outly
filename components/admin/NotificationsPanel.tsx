@@ -24,6 +24,8 @@ const REASON: Record<string, string> = { event_off: "that event is switched off 
  * greeting is read from the creator's own calendar at send time.
  */
 const BUCKETS: { id: CategoryId | "assist"; label: string; hint: string }[] = [
+  { id: "performance", label: "Milestones", hint: "Views, likes, followers and records. Posts that pass one together buzz once." },
+  { id: "intelligence", label: "Outlly Intelligence", hint: "Posts taking off and fast growth." },
   { id: "publishing", label: "Publishing", hint: "A post going live or failing. Normally no wait at all." },
   { id: "schedule", label: "Schedule", hint: "Reminders and schedule changes." },
   { id: "account", label: "Account", hint: "Sign-outs and tokens about to end." },

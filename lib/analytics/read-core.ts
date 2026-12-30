@@ -20,6 +20,23 @@ export const HOT_STALE_MS = 30 * 60_000;
 export const HOT_FOR_MS = 48 * 3600_000;
 export const TARGET_STALE_MS = 6 * 3600_000;
 export const staleAfter = (publishedAt: number, now: number) => (now - publishedAt < HOT_FOR_MS ? HOT_STALE_MS : TARGET_STALE_MS);
+/**
+ * R1623: when the background sync reads a post again. A post in its first three hours, or one that is running right
+ * now, is read every 10 minutes, so a milestone is told while it is news; an old post whose numbers have not moved for
+ * three days is read once a day. Everything between keeps the two steps above. The platforms' own limits still win:
+ * an account they slow down cools off as a whole (lib/analytics/sync.ts).
+ */
+export const FAST_MS = 10 * 60_000;
+export const FAST_FOR_MS = 3 * 3600_000;
+/** Views in the last three hours that make a post of up to two weeks count as running. */
+export const RUNNING_VIEWS = 300;
+export const IDLE_MS = 24 * 3600_000;
+export function nextReadAfter(publishedAt: number, now: number, moved: { /** the last read that found something new */ lastRowAt: number; /** views gained in the last three hours */ recentViews: number }): number {
+  const age = now - publishedAt;
+  if (age < FAST_FOR_MS || (moved.recentViews >= RUNNING_VIEWS && age < 14 * 24 * 3600_000)) return FAST_MS;
+  if (age > 7 * 24 * 3600_000 && moved.lastRowAt > 0 && now - moved.lastRowAt > 3 * 24 * 3600_000) return IDLE_MS;
+  return staleAfter(publishedAt, now);
+}
 /** An account whose last good sync is older than this, while it is failing or cooling, shows "stale". */
 export const ACCOUNT_STALE_MS = 6 * 3600_000;
 /** With no failure recorded, numbers older than this still mean the sync is not reaching the account. */

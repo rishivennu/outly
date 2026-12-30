@@ -249,7 +249,7 @@ export async function changeStatus(
   // In-app notice, keyed by this status event. A quiet move (an offer taken back) stays quiet, except going live.
   if (meta.notify !== false || to === "active") await partnerNotice(updated, to, { stamp: eventId, message });
   if (kind === "admin") {
-    await adminEvent("partner", `${updated.fullName}: ${PARTNER_STATUS_LABEL[to as PartnerStatus]}`, `${PARTNER_STATUS_LABEL[from as PartnerStatus] ?? from} to ${PARTNER_STATUS_LABEL[to as PartnerStatus]} by ${admin.login}`, `/admin/partners/${id}`);
+    await adminEvent("partner", `${updated.fullName}: ${PARTNER_STATUS_LABEL[to as PartnerStatus]}`, `${PARTNER_STATUS_LABEL[from as PartnerStatus] ?? from} to ${PARTNER_STATUS_LABEL[to as PartnerStatus]} by ${admin.login}`, `/admin/partners/${id}`, { push: false }); // R1623: an admin's own click needs no push
   }
   return updated;
 }

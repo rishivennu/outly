@@ -168,6 +168,8 @@ export function ContentLibrary({
   // ?open=<id> (from the command palette) opens that post. One beat after arriving: the palette hands
   // focus back as it closes, and a sheet opened in that same moment would read it as "clicked outside".
   const want = params?.get("open") ?? null;
+  // R1623: a milestone's notification asks for the numbers (&stats=1), not the post's details.
+  const wantStats = params?.get("stats") === "1";
   // 1114: read through a ref, so a newer server render (PageFresh) never reopens the sheet over your edits.
   const initialNow = useRef(initial);
   initialNow.current = initial;
@@ -176,17 +178,18 @@ export function ContentLibrary({
     let gone = false;
     let t: ReturnType<typeof setTimeout> | undefined;
     const p = initialNow.current.find((x) => x.id === want);
-    if (p) t = setTimeout(() => setOpen(p), 80);
+    const show = (x: PostView) => (wantStats && hasLive(x) ? setStats(x) : setOpen(x));
+    if (p) t = setTimeout(() => show(p), 80);
     // Not on the first page: fetch just that one (the server checks it is ours).
     else
       void api<{ post: PostView }>(`/api/posts/${want}`)
-        .then((r) => !gone && setOpen(r.post))
+        .then((r) => !gone && show(r.post))
         .catch(() => {});
     return () => {
       gone = true;
       if (t) clearTimeout(t);
     };
-  }, [want]);
+  }, [want, wantStats]);
   const counts = useMemo(() => {
     const local = Object.fromEntries(FILTERS.map((f) => [f.id, countIn(posts, f.id)])) as Record<F, number>;
     if (!serverCounts) return local;

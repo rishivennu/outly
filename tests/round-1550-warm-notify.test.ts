@@ -172,7 +172,7 @@ describe("R1550 the warm voice", () => {
 
 describe("R1550 the admin's config moves to the warm lines", () => {
   test("lines nobody ever edited move to the new defaults; anything typed stays", () => {
-    const old = mergeNotifyConfig({ greet: Object.fromEntries(GREET_SLOTS.map((s) => [s, { on: true, lines: LEGACY_GREET[s] }])), idle: Object.fromEntries(IDLE_TIERS.map((t) => [t, { ...LEGACY_IDLE[t], on: true, minutes: NOTIFY_CONFIG_DEFAULT.idle[t].minutes }])) });
+    const old = mergeNotifyConfig({ greet: Object.fromEntries(GREET_SLOTS.map((s) => [s, { on: true, lines: LEGACY_GREET[s] }])), idle: Object.fromEntries(IDLE_TIERS.map((t) => [t, { ...LEGACY_IDLE[t], on: NOTIFY_CONFIG_DEFAULT.idle[t].on, minutes: NOTIFY_CONFIG_DEFAULT.idle[t].minutes }])) });
     expect(old.greet).toEqual(NOTIFY_CONFIG_DEFAULT.greet);
     expect(old.idle).toEqual(NOTIFY_CONFIG_DEFAULT.idle);
     const mine = mergeNotifyConfig({ greet: { morning: { lines: ["Hi {name}."] } }, idle: { d7: { title: "Come back?" } } });

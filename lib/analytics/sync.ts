@@ -7,7 +7,8 @@ import { snapshotTarget, targetInsights } from "../insights/post";
 import { applyVerify, noteMissing } from "../posts/reconcile";
 import { platformDashboard } from "../live";
 import { dayKey } from "./core";
-import { HOT_STALE_MS, staleAfter } from "./read-core";
+import { FAST_FOR_MS, HOT_STALE_MS, nextReadAfter, staleAfter } from "./read-core";
+import { onFollowerRead } from "../milestones/engine";
 import { syncXNumbers, X_PASS_BUDGET_MS, type XSyncReport } from "../insights/x-numbers";
 import { markAccountAuth } from "../live/account";
 import { reliabilityOn } from "../reliability";
@@ -37,7 +38,8 @@ export function syncablePlatforms(): Platform[] {
 }
 /**
  * 1151: a post in its first two days moves fast, so its numbers are read every 30 minutes (the cadence the app
- * promises); after that every 6 hours. One row per post per 30 minutes is also snapshotTarget's own limit.
+ * promises); after that every 6 hours. R1623: faster for a new or running post, slower for one that stopped moving
+ * (read-core.ts nextReadAfter).
  * R1619: defined in ./read-core.ts, so the read model judges "stale" by the same cadence.
  */
 export { HOT_FOR_MS, HOT_STALE_MS, TARGET_STALE_MS, staleAfter } from "./read-core";
@@ -48,7 +50,10 @@ export const SYNC_FRESH_MS = 30 * 60_000;
  * Is this post due a read? `checked` is the newest of its last stored row and its last read (a read that found
  * nothing new writes no row, and without remembering it the same unchanged post was asked again every minute).
  */
-export const isDue = (checked: number, publishedAt: number, now: number, force = false) => now - checked >= (force ? HOT_STALE_MS : staleAfter(publishedAt, now));
+export const isDue = (checked: number, publishedAt: number, now: number, force = false, moved?: { lastRowAt: number; recentViews: number }) => {
+  const wait = moved ? nextReadAfter(publishedAt, now, moved) : staleAfter(publishedAt, now);
+  return now - checked >= (force ? Math.min(HOT_STALE_MS, wait) : wait);
+};
 /** Posts older than this stop being synced: their counts barely move and the quota is better spent. */
 export const RECENT_DAYS = 45;
 export const TARGETS_PER_ACCOUNT = 6;
@@ -149,10 +154,15 @@ async function dueTargets(accountId: string, now: Date, force = false) {
     take: 40,
   });
   if (!rows.length) return [];
-  const last = await db.targetMetric.groupBy({ by: ["targetId"], where: { targetId: { in: rows.map((r) => r.id) } }, _max: { capturedAt: true } });
+  const ids = rows.map((r) => r.id);
+  const [last, lately] = await Promise.all([
+    db.targetMetric.groupBy({ by: ["targetId"], where: { targetId: { in: ids } }, _max: { capturedAt: true } }),
+    db.targetMetric.groupBy({ by: ["targetId"], where: { targetId: { in: ids }, capturedAt: { gte: new Date(now.getTime() - FAST_FOR_MS) }, views: { gt: 0 } }, _sum: { views: true } }),
+  ]);
+  const run = new Map(lately.map((l) => [l.targetId, l._sum.views ?? 0]));
   const seen = new Map(last.map((l) => [l.targetId, l._max.capturedAt?.getTime() ?? 0]));
   const checked = (r: (typeof rows)[number]) => Math.max(seen.get(r.id) ?? 0, r.metricsCheckedAt?.getTime() ?? 0);
-  return rows.filter((r) => r.socialAccountId === accountId && r.socialAccount).filter((r) => isDue(checked(r), (r.publishedAt ?? now).getTime(), now.getTime(), force)).slice(0, TARGETS_PER_ACCOUNT);
+  return rows.filter((r) => r.socialAccountId === accountId && r.socialAccount).filter((r) => isDue(checked(r), (r.publishedAt ?? now).getTime(), now.getTime(), force, { lastRowAt: seen.get(r.id) ?? 0, recentViews: run.get(r.id) ?? 0 })).slice(0, TARGETS_PER_ACCOUNT);
 }
 
 type SyncNote = {
@@ -184,6 +194,7 @@ async function writeDaySnapshot(a: Pick_, now: Date): Promise<boolean> {
   const t = d.totals;
   if (t.followers === null && t.posts === null && t.views === null) return false;
   await db.accountSnapshot.create({ data: { accountId: a.id, day, followers: t.followers, posts: t.posts, views: t.views, viewsScope: t.viewsScope ?? null } }).catch(() => {});
+  await onFollowerRead(a.id, day, t.followers, now); // R1623: follower milestones and a fast week; never throws
   return true;
 }
 

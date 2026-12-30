@@ -217,6 +217,7 @@ export async function applyMpPayment(orderId: string, pay: RzpPayment | null, vi
   await adminEvent("store_sale", `Marketplace sale: ${o.product.title}`, `${money(o.amountMinor, o.currency)} · ${o.ref} · @${seller.handle}${o.mode === "test" ? " · test mode" : ""}`, `/admin/marketplace/orders?q=${o.ref}`);
   await deliver(deliveryId).catch((e) => console.warn("[marketplace] deliver", (e as Error).message));
   await sendTransfer(o.id).catch((e) => console.warn("[marketplace] transfer", (e as Error).message));
+  await import("../notify-moments").then((m) => m.saleMade(seller.userId, { id: o.id, title: o.product.title, amount: money(o.amountMinor, o.currency), test: o.mode === "test" })).catch(() => {}); // R1623
   return { state: "paid", note: `paid via ${via}`, orderId: o.id };
 }
 

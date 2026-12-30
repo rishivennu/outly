@@ -632,7 +632,7 @@ describe("R1564 the wiring", () => {
     expect(src("lib/editor/projects.ts")).not.toContain("doc: JSON.stringify(doc)");
     expect(src("lib/queue/sweeper.ts")).toContain("sweepExports");
     expect(src("app/api/cron/sweep/route.ts")).toContain("sweepExports");
-    expect(src("lib/retention/notices.ts")).toContain("editor_export");
+    expect(src("lib/notify-core.ts")).toContain("editor_export");
   });
 });
 

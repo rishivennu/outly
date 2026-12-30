@@ -5,7 +5,9 @@ import { backgroundAlerts, idleFor, pollable } from "@/lib/client/idle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, BellRing, Bell as BellIcon, CreditCard, Headset, LifeBuoy, Plug, Tag, Sparkles, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, BellRing, Bell as BellIcon, CreditCard, Gauge, HardDrive, Handshake, Headset, KeyRound, LifeBuoy, MessageSquareHeart, Newspaper, Plug, Send, Settings2, ShieldAlert, ShoppingBag, Tag, Sparkles, Undo2, UserPlus, Volume2, VolumeX, X } from "lucide-react";
+import { levelOf, ruleOf } from "@/lib/admin/notify-core";
+import { ADMIN_EVENTS } from "./AdminPushBridge";
 import { useToast } from "@/components/shared/Toast";
 import { can, type AdminRole } from "@/lib/admin/perms";
 import { cn } from "@/lib/utils";
@@ -15,12 +17,19 @@ import { Tooltip } from "./ui";
 import { chime, setSound, soundOn, SOUND_EVENT } from "@/lib/client/live-sound";
 import { BadgeCount, BellShake, useArrivalShake } from "@/components/ui/easy/NotificationBell";
 
-type Ev = { id: string; kind: string; title: string; body?: string | null; href?: string | null; createdAt: string };
+type Ev = { id: string; kind: string; title: string; body?: string | null; href?: string | null; createdAt: string; /** R1623: when it last happened, and how often (a grouped problem). */ at?: string; count?: number };
+const when = (e: Ev) => e.at ?? e.createdAt;
 const SEEN = "outly-admin-seen";
 const BELL_LAST = "outly-bell-last";
-const ICON: Record<string, typeof Tag> = { payment_failed: AlertTriangle, subscription_new: CreditCard, ticket_new: LifeBuoy, ticket_urgent: LifeBuoy, live_request: Headset, live_urgent: Headset, plan_changed: Tag, integration: Plug, behavior_analysis: Sparkles };
-const LOUD = new Set(["payment_failed", "ticket_urgent", "ticket_new", "subscription_new", "live_request", "live_urgent"]);
-const BAD = new Set(["payment_failed", "ticket_urgent", "live_urgent"]);
+const ICON: Record<string, typeof Tag> = {
+  payment_failed: AlertTriangle, subscription_new: CreditCard, subscription_canceled: Undo2, refund: Undo2, store_refund: Undo2, store_sale: ShoppingBag, ticket_new: LifeBuoy, ticket_urgent: LifeBuoy, live_request: Headset, live_urgent: Headset,
+  plan_changed: Tag, integration: Plug, behavior_analysis: Sparkles, signup: UserPlus, waitlist: UserPlus, feedback_new: MessageSquareHeart, partner: Handshake, partner_application: Handshake, security: ShieldAlert,
+  ops_publish_failures: Send, ops_rate_limit: Gauge, ops_oauth: KeyRound, ops_storage: HardDrive, storage: HardDrive, ai_outage: Sparkles,
+};
+const iconOf = (kind: string) => ICON[kind] ?? (kind.startsWith("blog.") ? Newspaper : kind.startsWith("watchdog_") ? ShieldAlert : BellIcon);
+/** R1623: what is worth a push is worth a toast (lib/admin/notify-core.ts), so a new kind never needs a second list here. */
+const loud = (kind: string) => !!ruleOf(kind).push;
+const bad = (kind: string) => kind !== "watchdog_recovery" && (levelOf(kind) === "critical" || kind === "payment_failed");
 /** Touch screens focus a tapped button, which would leave its focus-within tooltip standing; there the label is aria only. */
 const TOUCH_TIP = "[@media(hover:none)]:[&>.admin-tip]:!hidden";
 
@@ -80,13 +89,15 @@ export function Bell({ role }: { role: AdminRole }) {
     try {
       const r = await fetch(`/api/admin/events${since.current ? `?since=${encodeURIComponent(since.current)}` : ""}`, { cache: "no-store" });
       if (!r.ok) return;
-      const j: { events: Ev[]; now: string } = await r.json();
+      const j: { events: Ev[]; now: string; seenAt?: string | null } = await r.json();
       const first = since.current === null;
       since.current = j.now;
       if (first) setLoaded(true);
+      // R1623: read on another device counts as read here. Only ever moves forward.
+      if (j.seenAt) setSeen((s) => (j.seenAt! > s ? j.seenAt! : s));
       if (!j.events.length) return;
       setEvents((x) => [...j.events, ...x.filter((e) => !j.events.some((n) => n.id === e.id))].slice(0, 30));
-      if (!first) for (const e of j.events.filter((e) => LOUD.has(e.kind)).slice(0, 2)) toast(e.title, BAD.has(e.kind) ? "error" : "info");
+      if (!first) for (const e of j.events.filter((e) => loud(e.kind)).slice(0, 2)) toast(e.title, bad(e.kind) ? "error" : "info");
       // R1184: a new Live Support request also chimes (when sound is on), wherever in the admin panel the specialist is.
       const live = first ? [] : j.events.filter((e) => e.kind === "live_request" || e.kind === "live_urgent");
       if (live.length) {
@@ -136,8 +147,12 @@ export function Bell({ role }: { role: AdminRole }) {
     // Coming back to the tab checks at once, unless this tab checked in the last 10 s (quick tab flipping).
     const v = () => document.visibilityState === "visible" && Date.now() - at > 10_000 && run();
     document.addEventListener("visibilitychange", v);
+    // R1623: a push reached this browser, so there is something new: show it now instead of up to 30 s later.
+    const p = () => Date.now() - at > 2_000 && run();
+    window.addEventListener(ADMIN_EVENTS, p);
     return () => {
       clearInterval(t);
+      window.removeEventListener(ADMIN_EVENTS, p);
       document.removeEventListener("visibilitychange", v);
     };
   }, [poll, role]);
@@ -190,13 +205,16 @@ export function Bell({ role }: { role: AdminRole }) {
 
   useEffect(() => setOpen(false), [path]);
 
-  const unread = events.filter((e) => e.createdAt > seen).length;
+  const unread = events.filter((e) => when(e) > seen).length;
   // R1288: the bell rocks when the unread count rises after the first check (never for what was already waiting).
   const shake = useArrivalShake(unread, loaded);
   const markSeen = () => {
-    const top = events[0]?.createdAt ?? new Date().toISOString();
-    localStorage.setItem(SEEN, top);
+    const top = events.map(when).sort().at(-1) ?? new Date().toISOString();
+    try {
+      localStorage.setItem(SEEN, top);
+    } catch {}
     setSeen(top);
+    void fetch("/api/admin/events", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ seenAt: top }) }).catch(() => {});
   };
 
   return (
@@ -240,7 +258,7 @@ export function Bell({ role }: { role: AdminRole }) {
                 <div className="flex items-center justify-between gap-2 border-b border-border/60 py-1.5 pl-4 pr-1.5">
                   <div className="min-w-0">
                     <h2 id={`${id}-h`} className="font-display text-[15px] font-semibold">Alerts</h2>
-                    <p className="text-[11.5px] text-muted-foreground">Live · checks every 15 s</p>
+                    <p className="text-[11.5px] text-muted-foreground">Checked every 30 seconds</p>
                   </div>
                   {can(role, "live") && (
                     <Tooltip text={sound ? "Sound on" : "Sound off"} side="bottom" className={cn("ml-auto flex shrink-0", TOUCH_TIP)}>
@@ -249,6 +267,13 @@ export function Bell({ role }: { role: AdminRole }) {
                       </Button>
                     </Tooltip>
                   )}
+                  <Tooltip text="Alert settings" side="bottom" className={cn("flex shrink-0", !can(role, "live") && "ml-auto", TOUCH_TIP)}>
+                    <Button asChild variant="ghost" size="icon">
+                      <Link href="/admin/alerts" aria-label="Alert settings and devices" onClick={() => setOpen(false)}>
+                        <Settings2 className="h-4 w-4" aria-hidden />
+                      </Link>
+                    </Button>
+                  </Tooltip>
                   <Tooltip text="Close" side="bottom" className={cn("flex shrink-0", TOUCH_TIP)}>
                     <Button type="button" variant="ghost" size="icon" aria-label="Close notifications" onClick={() => { setOpen(false); btn.current?.focus(); }}>
                       <X className="h-4 w-4" aria-hidden />
@@ -256,20 +281,23 @@ export function Bell({ role }: { role: AdminRole }) {
                   </Tooltip>
                 </div>
                 <ul data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-                  {events.length === 0 && <li className="px-3 py-8 text-center text-[13px] text-muted-foreground">Nothing yet. Failed payments, new subscriptions, tickets and live chat requests show up here{role === "support" ? " (tickets for your role)" : ""}.</li>}
+                  {events.length === 0 && <li className="px-3 py-8 text-center text-[13px] text-muted-foreground">Nothing yet. New creators, payments, tickets and problems show up here{role === "support" ? " (tickets for your role)" : ""}.</li>}
                   {events.map((e) => {
-                    const Icon = ICON[e.kind] ?? BellIcon;
-                    const bad = BAD.has(e.kind);
+                    const Icon = iconOf(e.kind);
+                    const alarm = bad(e.kind);
                     const inner = (
-                      <span className={cn("flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-foreground/[0.05]", e.createdAt > seen && "bg-lime/[0.07]")}>
-                        <span className={cn("mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full", bad ? "bg-destructive/15 text-destructive" : "bg-lime/15 text-lime-ink")}>
+                      <span className={cn("flex gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-foreground/[0.05]", when(e) > seen && "bg-lime/[0.07]")}>
+                        <span className={cn("mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full", alarm ? "bg-destructive/15 text-destructive" : "bg-lime/15 text-lime-ink")}>
                           <Icon className="h-4 w-4" aria-hidden />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[13.5px] font-medium leading-snug">{e.title}</span>
+                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13.5px] font-medium leading-snug">
+                            {e.title}
+                            {(e.count ?? 1) > 1 && <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11.5px] font-semibold text-muted-foreground tabular">{e.count} times</span>}
+                          </span>
                           {e.body && <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{e.body}</span>}
                         </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground">{ago(e.createdAt)}</span>
+                        <span className="shrink-0 text-[11px] text-muted-foreground">{ago(when(e))}</span>
                       </span>
                     );
                     return <li key={e.id}>{e.href ? <Link href={e.href} onClick={() => setOpen(false)}>{inner}</Link> : inner}</li>;

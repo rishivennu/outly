@@ -218,12 +218,16 @@ self.addEventListener("fetch", (e) => {
    1136: c picture (the sender's photo, else the platform's mark), p platform name, r what a typed reply
    answers ({k:"dm",t} or {k:"cm",t,c}), w who that reply goes to.
    1141: q = 1 keeps the notification on screen until it is acted on, a = [{action,title,href}] buttons whose
-   tap opens href inside Outlly. */
+   tap opens href inside Outlly.
+   R1623: d = this device's delivery id, sent back once the alert is on screen and once it is tapped. */
 const ICON = "/brand/app/icon-192.png";
 const BADGE = "/brand/app/badge-96.png";
 const safePath = (h) => (typeof h === "string" && /^\/(?![/\\])/.test(h) ? h : "/home");
 /* Our own files, or a profile photo on https. Anything else falls back to the app icon. */
 const safePic = (u) => (typeof u === "string" && u.length <= 600 && (/^\/brand\/[\w./-]+$/.test(u) || /^https:\/\/[^\s"<>]+$/.test(u)) ? u : ICON);
+/* R1623: tells the server this device showed or opened the alert (d = its delivery id). Best effort, never blocks. */
+const receipt = (d, e) =>
+  typeof d === "string" && d ? fetch("/api/push/seen", { method: "POST", credentials: "omit", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ d, e }) }).then(() => {}, () => {}) : Promise.resolve();
 const tell = (msg) => self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => cs.forEach((c) => c.postMessage(msg)));
 function badge(n) {
   if (typeof n !== "number" || !("setAppBadge" in self.navigator)) return Promise.resolve();
@@ -267,7 +271,7 @@ self.addEventListener("push", (e) => {
     icon: safePic(d.c),
     badge: BADGE,
     timestamp: d.s || Date.now(),
-    data: { h: safePath(d.h), i: d.i || "", r: d.r || null, p: d.p || "", links: links(d) },
+    data: { h: safePath(d.h), i: d.i || "", d: d.d || "", r: d.r || null, p: d.p || "", links: links(d) },
     lang: "en",
   };
   if (d.g) (opts.tag = d.g), (opts.renotify = true);
@@ -275,7 +279,7 @@ self.addEventListener("push", (e) => {
   if (d.q === 1) opts.requireInteraction = true;
   const acts = buttons(d);
   if (acts.length) opts.actions = acts;
-  e.waitUntil(Promise.all([self.registration.showNotification(d.t || "Outlly", opts), badge(d.n), tell({ type: "outlly:notice" })]));
+  e.waitUntil(Promise.all([self.registration.showNotification(d.t || "Outlly", opts), badge(d.n), tell({ type: "outlly:notice" })]).then(() => receipt(d.d, "shown")));
 });
 
 /* A tap opens the page the notice is about: an Outlly window already open is reused (focused, then sent
@@ -319,6 +323,7 @@ self.addEventListener("notificationclick", (e) => {
   const url = new URL(path, self.location.origin).href;
   e.waitUntil(
     (async () => {
+      receipt(d.d, "clicked");
       if (d.i)
         fetch("/api/notices", { method: "PATCH", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [d.i] }) })
           .then(() => tell({ type: "outlly:notice" }))

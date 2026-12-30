@@ -54,6 +54,7 @@ export async function sweepReminders(now = new Date()) {
         href: `/create?post=${p.id}`,
         action: "Review it",
         key,
+        postId: p.id,
       },
       { now, minutesLeft: left },
     );

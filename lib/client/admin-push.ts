@@ -30,6 +30,22 @@ export const setAdminPushFlag = (on: boolean) => {
   } catch {}
 };
 
+/** R1623: which row of the device list is this browser, so the list can say "This device". */
+const HERE_KEY = "outlly:admin-push-id";
+export const adminDeviceHere = () => {
+  try {
+    return localStorage.getItem(HERE_KEY);
+  } catch {
+    return null;
+  }
+};
+const setHere = (id: string | undefined) => {
+  try {
+    if (id) localStorage.setItem(HERE_KEY, id);
+    else localStorage.removeItem(HERE_KEY);
+  } catch {}
+};
+
 async function registration() {
   const have = await navigator.serviceWorker.getRegistration("/");
   if (have) return have;
@@ -48,6 +64,7 @@ async function post(body: unknown, method = "POST") {
   const r = await fetch(ADMIN_DEVICES_URL, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
   const j = (await r.json().catch(() => null)) as { error?: string; code?: string; publicKey?: string; id?: string; devices?: AdminDevice[] } | null;
   if (!r.ok) throw new AdminPushError(r.status, j?.error || "That didn't work.", j?.code, typeof j?.publicKey === "string" ? j.publicKey : undefined);
+  if (method === "POST" && j?.id) setHere(j.id);
   return j as { id?: string; devices: AdminDevice[] };
 }
 
@@ -79,6 +96,7 @@ export async function disableAdminPush(): Promise<AdminDevice[] | null> {
   const reg = await navigator.serviceWorker.getRegistration("/");
   const sub = await reg?.pushManager.getSubscription();
   setAdminPushFlag(false);
+  setHere(undefined);
   if (!sub) return null;
   return (await post({ endpoint: sub.endpoint }, "DELETE")).devices;
 }
@@ -95,12 +113,13 @@ const differentKey = (sub: PushSubscription, publicKey: string) => {
  * Re-save a still-valid subscription on load, when this browser opted in before. Never asks for permission.
  * R1350: made for a key the server no longer has (the browser's key differs, or the server answers 409
  * vapid_changed naming its current key): subscribe again with that key, permission being granted already.
+ * True only when the server has the device: a caller that remembers "saved" must not do so after a failed save.
  */
 export async function syncAdminPush(publicKey: string | null | undefined): Promise<boolean> {
   if (!publicKey || !adminPushFlag() || permission() !== "granted") return false;
   const reg = await navigator.serviceWorker.getRegistration("/");
   const sub = await reg?.pushManager.getSubscription();
-  if (!sub || !reg) return false;
+  if (!reg) return false;
   // Under the shared lock (push.ts withPushLock), re-reading the subscription: PushBridge may have replaced it already.
   const again = (key: string) =>
     withPushLock(async () => {
@@ -110,19 +129,19 @@ export async function syncAdminPush(publicKey: string | null | undefined): Promi
         cur = null;
       }
       cur ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(key) });
-      await post({ sub: cur.toJSON(), installed: installedNow(), touchMac: false, key }).catch(() => null);
+      const saved = await post({ sub: cur.toJSON(), installed: installedNow(), touchMac: false, key }).then(() => true, () => false);
       // The user-side row still names the old endpoint: have PushBridge save it again on the next load.
       forgetDailySeen();
+      return saved;
     });
-  if (differentKey(sub, publicKey)) {
-    await again(publicKey).catch(() => null);
-    return true;
-  }
+  // R1623: the browser lost its subscription (a reinstall, cleared data, or member notifications turned off on this same
+  // browser) although this admin wants alerts here and permission still stands. It used to stay silent for good.
+  if (!sub || differentKey(sub, publicKey)) return again(publicKey).catch(() => false);
   try {
     await post({ sub: sub.toJSON(), installed: installedNow(), touchMac: false, key: publicKey });
   } catch (e) {
     const fresh = e instanceof AdminPushError && e.code === "vapid_changed" ? e.publicKey : undefined;
-    if (fresh) await again(fresh).catch(() => null);
+    return fresh ? again(fresh).catch(() => false) : false;
   }
   return true;
 }

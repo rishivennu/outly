@@ -130,7 +130,7 @@ describe("R1350 user devices: lib/client/push.ts", () => {
 describe("R1350 the daily refresh (PushBridge) and the admin devices", () => {
   test("PushBridge: a 409 vapid_changed from the daily save re-subscribes with the named key and only then marks the day done", () => {
     const s = read("components/shell/PushBridge.tsx");
-    expect(s).toContain('import { SEEN_KEY, currentSub, installedNow, permission, resubscribe } from "@/lib/client/push";');
+    expect(s).toContain('import { SEEN_KEY, installedNow, memberSub, permission, resubscribe } from "@/lib/client/push";');
     expect(s).toContain("if (r?.status === 409) {");
     expect(s).toContain('if (j?.code === "vapid_changed" && typeof j.publicKey === "string") ok = !!(await resubscribe(j.publicKey).catch(() => null));');
     expect(s).toContain("if (ok) try { localStorage.setItem(SEEN_KEY, String(Date.now())); } catch {}");

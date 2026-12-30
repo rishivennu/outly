@@ -239,6 +239,7 @@ async function applyAccountState(s: Row, o: { account?: RzpAccount | null; produ
       ? [db.sellerKycEvent.create({ data: { sellerId: s.id, source: o.source, event: o.event.slice(0, 80), fromStatus: s.routeStatus, toStatus: routeStatus, requirements, rzpEventId: o.rzpEventId ?? null } })]
       : []),
   ]);
+  if (routeStatus !== s.routeStatus && routeStatus) await import("../notify-moments").then((m) => m.payoutMoved(s.userId, s.id, routeStatus)).catch(() => {}); // R1623
   if (moved && routeStatus === "suspended") await adminEvent("payment_review", `Razorpay suspended a seller's payouts: @${s.handle}`, "New sales are refused. Check the seller in Admin > Marketplace.", "/admin/marketplace");
   return row;
 }

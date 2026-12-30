@@ -37,6 +37,8 @@ export interface WebPushMessage {
   keepOpen?: boolean;
   /** 1141: buttons under the notification; a tap opens `href` inside Outlly (payload key a). At most two. */
   actions?: PushAction[] | null;
+  /** R1623: this device's PushDelivery id (payload key d), so the device can say the alert was shown or tapped. */
+  deliveryId?: string | null;
 }
 
 /** A button on the notification. `action` is the worker's own id for it, `href` a path inside Outlly. */
@@ -91,6 +93,7 @@ export function payloadOf(m: WebPushMessage) {
   if (r) base.r = r;
   if (r && m.who) base.w = m.who.slice(0, 60);
   if (m.keepOpen) base.q = 1;
+  if (m.deliveryId) base.d = m.deliveryId;
   const a = actionsOf(m.actions);
   if (a) base.a = a;
   let s = JSON.stringify(base);
@@ -146,7 +149,7 @@ async function post(sub: Sub, payload: string, ttl: number, urgency: string, tag
 }
 
 /** Applies one answer to the device. Returns what happened, for counts. */
-async function settle(sub: Sub, outcome: SendOutcome, retry: { tag: string; payload: string; ttl: number; urgency: string; attempts: number } | null, now = new Date()) {
+async function settle(sub: Sub, outcome: SendOutcome, retry: { tag: string; payload: string; ttl: number; urgency: string; attempts: number; deliveryId?: string | null } | null, now = new Date()) {
   if (outcome === "sent") {
     await db.webPushSub.update({ where: { id: sub.id }, data: { failures: 0, lastPushAt: now } }).catch(() => null);
     return "sent" as const;
@@ -167,9 +170,24 @@ async function settle(sub: Sub, outcome: SendOutcome, retry: { tag: string; payl
   // retry
   const delay = retry ? retryDelayMs(retry.attempts) : undefined;
   if (!retry || delay === undefined) return "failed" as const;
-  const data = { payload: retry.payload, ttl: retry.ttl, urgency: retry.urgency, attempts: retry.attempts, nextAt: new Date(now.getTime() + delay) };
+  const data = { payload: retry.payload, ttl: retry.ttl, urgency: retry.urgency, attempts: retry.attempts, nextAt: new Date(now.getTime() + delay), deliveryId: retry.deliveryId ?? null };
   await db.pushOutbox.upsert({ where: { subId_tag: { subId: sub.id, tag: retry.tag } }, create: { subId: sub.id, tag: retry.tag, ...data }, update: data }).catch(() => null);
   return "queued" as const;
+}
+
+/**
+ * R1623: one row per device per notice saying what the push service answered (Admin > Notifications, and the receipts
+ * the device sends back). Bookkeeping only: a failed write never stops the push.
+ */
+async function openDelivery(userId: string, sub: { id: string; device?: string; client?: string }, m: WebPushMessage, ttl: number, urgency: string, now: Date) {
+  const data = { scope: "member", ownerId: userId, device: sub.device ? `${sub.device}, ${sub.client}` : null, kind: m.kind ?? "", noticeId: m.id ?? null, status: "pending", ttl, urgency, attempts: 1, createdAt: now };
+  const row = await db.pushDelivery.upsert({ where: { subId_tag: { subId: sub.id, tag: m.tag } }, create: { subId: sub.id, tag: m.tag, ...data }, update: { ...data, sentAt: null, shownAt: null, clickedAt: null, error: null, httpStatus: null }, select: { id: true } }).catch(() => null);
+  return row?.id ?? null;
+}
+async function closeDelivery(id: string | null | undefined, r: "sent" | "queued" | "failed" | "dropped", http: number | null, now: Date, attempts?: number) {
+  if (!id) return;
+  const status = r === "sent" ? "accepted" : r === "queued" ? "retrying" : r === "dropped" ? "gone" : "failed";
+  await db.pushDelivery.updateMany({ where: { id }, data: { status, httpStatus: http, ...(attempts ? { attempts } : {}), ...(r === "sent" ? { sentAt: now, error: null } : { error: http === null ? "The push service did not answer" : `The push service answered ${http}` }) } }).catch(() => null);
 }
 
 const SUB_SELECT = { id: true, endpoint: true, p256dh: true, auth: true, vapidKey: true, failures: true } as const;
@@ -186,16 +204,19 @@ export interface PushResult {
 export async function webPushToUser(userId: string, m: WebPushMessage, opts: { ttl?: number; urgency?: "very-low" | "low" | "normal" | "high"; only?: string } = {}): Promise<PushResult> {
   const res: PushResult = { sent: 0, queued: 0, failed: 0, dropped: 0, devices: 0 };
   try {
-    const subs = await db.webPushSub.findMany({ where: { userId, ...(opts.only ? { id: opts.only } : {}) }, select: SUB_SELECT, take: 20, orderBy: { lastSeenAt: "desc" } });
+    const subs = await db.webPushSub.findMany({ where: { userId, ...(opts.only ? { id: opts.only } : {}) }, select: { ...SUB_SELECT, device: true, client: true }, take: 20, orderBy: { lastSeenAt: "desc" } });
     res.devices = subs.length;
     if (!subs.length) return res;
-    const payload = payloadOf(m);
     const ttl = opts.ttl ?? 86_400;
     const urgency = opts.urgency ?? "normal";
+    const now = new Date();
     await Promise.all(
       subs.map(async (s) => {
-        const { outcome } = await post(s, payload, ttl, urgency, m.tag);
-        const r = await settle(s, outcome, { tag: m.tag, payload, ttl, urgency, attempts: 1 });
+        const deliveryId = await openDelivery(userId, s, m, ttl, urgency, now);
+        const payload = payloadOf({ ...m, deliveryId });
+        const { outcome, status } = await post(s, payload, ttl, urgency, m.tag);
+        const r = await settle(s, outcome, { tag: m.tag, payload, ttl, urgency, attempts: 1, deliveryId });
+        await closeDelivery(deliveryId, r, status, now);
         res[r]++;
       }),
     );
@@ -214,12 +235,14 @@ export async function drainOutbox(now = new Date()) {
     const left = row.ttl - Math.floor((now.getTime() - row.createdAt.getTime()) / 1000);
     if (left <= 0) {
       await db.pushOutbox.deleteMany({ where: { id: row.id } });
+      await closeDelivery(row.deliveryId, "failed", null, now);
       expired++;
       continue;
     }
-    const { outcome } = await post(row.sub, row.payload, left, row.urgency, row.tag);
+    const { outcome, status } = await post(row.sub, row.payload, left, row.urgency, row.tag);
     if (outcome !== "retry") await db.pushOutbox.deleteMany({ where: { id: row.id } });
-    const r = await settle(row.sub, outcome, outcome === "retry" ? { tag: row.tag, payload: row.payload, ttl: row.ttl, urgency: row.urgency, attempts: row.attempts + 1 } : null, now);
+    const r = await settle(row.sub, outcome, outcome === "retry" ? { tag: row.tag, payload: row.payload, ttl: row.ttl, urgency: row.urgency, attempts: row.attempts + 1, deliveryId: row.deliveryId } : null, now);
+    await closeDelivery(row.deliveryId, r, status, now, row.attempts + 1);
     if (outcome === "retry" && r === "failed") await db.pushOutbox.deleteMany({ where: { id: row.id } }); // out of retries
     if (r === "sent") sent++;
   }

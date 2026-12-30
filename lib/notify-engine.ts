@@ -56,7 +56,7 @@ export const noticeHandler: EventHandler = async (ev, payload) => {
   const body = stale ? (payload.later as string) : n.body;
   const r = await notify(
     ev.userId,
-    { kind: ev.kind as NoticeInput["kind"], tone: n.tone ?? "info", title: n.title, body, href: n.href ?? null, action: n.action ?? null, key: n.key },
+    { kind: ev.kind as NoticeInput["kind"], tone: n.tone ?? "info", title: n.title, body, href: n.href ?? null, action: n.action ?? null, key: n.key, platform: n.platform ?? null, accountId: n.accountId ?? null, postId: n.postId ?? null },
     { email: payload.email === true, push: payload.push as any, eventId: ev.id },
   );
   return { ok: true, reason: r.created ? undefined : "already recorded" };

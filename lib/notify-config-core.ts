@@ -48,7 +48,8 @@ export const NOTIFY_CONFIG_DEFAULT: NotifyConfig = {
   paused: false,
   cooldown: { ...COOLDOWN_MIN },
   idle: {
-    m30: { on: true, minutes: IDLE_MINUTES.m30, title: "Left something behind, {name}?", body: "Your next post is one tap away. Come finish while the idea is fresh." },
+    // R1623: off. Half an hour away is lunch, and it was the most sent notification of all; an admin can still switch it on.
+    m30: { on: false, minutes: IDLE_MINUTES.m30, title: "Left something behind, {name}?", body: "Your next post is one tap away. Come finish while the idea is fresh." },
     h24: { on: true, minutes: IDLE_MINUTES.h24, title: "Did you eat today, {name}?", body: "Take care of you first. Tomorrow's post takes five minutes when you are ready." },
     d3: { on: true, minutes: IDLE_MINUTES.d3, title: "Hey {name}, everything okay?", body: "It has been a few days. No rush, we are here when you are." },
     d7: { on: true, minutes: IDLE_MINUTES.d7, title: "We miss you, {name}.", body: "It has been a week. No guilt, one small post when you are ready." },

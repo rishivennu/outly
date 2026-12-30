@@ -33,7 +33,8 @@ export function adminRoute<C = { params: Record<string, string> }>(area: AdminAr
   };
 }
 
-export async function adminEvent(kind: string, title: string, body?: string, href?: string) {
-  const { db } = await import("../db");
-  await db.adminEvent.create({ data: { kind, title, body, href } }).catch(() => {});
+/** Tells the admins: the bell, and (R1623) a push to each admin's own devices when the kind and their choices call for one. */
+export async function adminEvent(kind: string, title: string, body?: string, href?: string, opts: { groupKey?: string; push?: boolean; refresh?: boolean } = {}) {
+  const { raiseAdminEvent } = await import("./notify");
+  await raiseAdminEvent(kind, title, body, href, opts);
 }
