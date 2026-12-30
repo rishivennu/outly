@@ -12,7 +12,7 @@ import { badgeCount, cleanPick, hiddenItems, orderProfiles, pickText, platformNa
 import type { Platform } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { AccountHealth } from "./AccountHealth";
-import { PlatformRow } from "./PlatformRow";
+import { PlatformRow, type PlatformPages } from "./PlatformRow";
 import { ProfileFace } from "./ProfileFace";
 
 /**
@@ -32,6 +32,7 @@ import { ProfileFace } from "./ProfileFace";
  * R1625 (user, 12-30): `wide` (every page but Profile Review), from 640px up, is Home's bar (PlatformRow: platforms by name,
  * the picked one opening to its photos, across the whole width). `menu` (the Inbox), below 1280px (phones and tablets), is one menu button that names the pick, the
  * same shape as the Analytics view menu: a tap in it switches and closes, the tick beside a name adds that profile.
+ * R1626 (user, 12-30): `phone` (Analytics) has Home's bar below 640px as well, in place of the photos.
  */
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 const EASE = "transition-[color,background-color,box-shadow,opacity] duration-200 motion-reduce:transition-none";
@@ -60,12 +61,17 @@ export type ProfilesBarProps = {
   wide?: boolean;
   /** Below 1280px (phones and tablets): one menu button instead of the row. */
   menu?: boolean;
+  /**
+   * Below 640px too: the platforms, like Home, instead of the row of photos. A platform's own page, which lists only its
+   * own profiles from 640px up, hands over every profile here and where each platform's page is.
+   */
+  phone?: true | ({ accounts: readonly BarProfile[] } & PlatformPages);
   /** The accounts are still loading: quiet placeholders, so the page below does not move when they arrive. */
   loading?: boolean;
   className?: string;
 };
 
-export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts, countWord = "waiting for a reply", problems = [], elsewhere = [], elsewhereTitle, single = false, wide = false, menu = false, loading = false, className }: ProfilesBarProps) {
+export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts, countWord = "waiting for a reply", problems = [], elsewhere = [], elsewhereTitle, single = false, wide = false, menu = false, phone, loading = false, className }: ProfilesBarProps) {
   const list = useMemo(() => orderProfiles(accounts), [accounts]);
   const now = cleanPick(pick, list);
   const shown = single ? pick.slice(0, 1) : now;
@@ -105,18 +111,26 @@ export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts
       </div>
     );
   const health = <AccountHealth problems={problems} elsewhere={elsewhere} elsewhereTitle={elsewhereTitle} />;
-  if (list.length < 2) return problems.length || elsewhere.length ? <div className={cn("flex min-w-0 items-center justify-end", className)}>{health}</div> : null;
+  const away = typeof phone === "object" && phone.accounts.length > 1 ? phone : null;
+  const few = list.length < 2;
+  const issues = problems.length + elsewhere.length > 0;
+  if (few && !away) return issues ? <div className={cn("flex min-w-0 items-center justify-end", className)}>{health}</div> : null;
 
   return (
     <Tooltip.Provider delayDuration={250} skipDelayDuration={300}>
-      <div data-profiles-bar="" className={cn("flex min-w-0 items-center gap-1 max-sm:gap-0.5 max-[359px]:gap-0", single && (wide ? "max-sm:-ml-1" : "-ml-1"), menu && "max-sm:gap-2 sm:max-xl:gap-2", className)}>
-        {wide && (
-          <div className={cn("min-w-0 flex-1", menu ? "max-xl:hidden" : "max-sm:hidden")}>
-            <PlatformRow list={list} pick={shown} onPick={onPick} label={label} single={single} counts={counts} countWord={countWord} />
+      <div data-profiles-bar="" className={cn("flex min-w-0 items-center gap-1 max-sm:gap-0.5 max-[359px]:gap-0", single && !phone && (wide ? "max-sm:-ml-1" : "-ml-1"), few && (issues ? "sm:justify-end" : "sm:hidden"), menu && "max-sm:gap-2 sm:max-xl:gap-2", className)}>
+        {wide && !few && (
+          <div className={cn("min-w-0 flex-1", menu ? "max-xl:hidden" : phone !== true && "max-sm:hidden")}>
+            <PlatformRow list={list} pick={shown} onPick={onPick} label={label} single={single} counts={counts} countWord={countWord} phone={phone === true} />
+          </div>
+        )}
+        {away && (
+          <div className="min-w-0 flex-1 sm:hidden">
+            <PlatformRow list={away.accounts} pick={shown} onPick={onPick} label={label} single countWord={countWord} phone pages={away} />
           </div>
         )}
         {menu && <AllProfiles look="menu" list={list} pick={shown} single={single} hidden={0} counts={counts} countWord={countWord} onPick={onPick} className="xl:hidden" />}
-        {!single && !menu && (
+        {!single && !menu && !phone && (
           <button type="button" aria-pressed={all} aria-label={`All profiles, ${list.length}`} onClick={() => go([])} className={cn("inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 max-sm:px-1.5 text-sm font-semibold", EASE, FOCUS, all ? ON : cn(OFF, "text-muted-foreground"), wide && "sm:hidden")}>
             <span aria-hidden="true">All</span>
             <span aria-hidden="true" className="tabular-nums text-[13px] font-medium text-muted-foreground max-sm:hidden">
@@ -124,18 +138,22 @@ export function ProfilesBar({ accounts, pick, onPick, label = "Profiles", counts
             </span>
           </button>
         )}
-        <div className={cn("min-w-0", menu ? "hidden" : wide && "sm:hidden")}>
-          <div ref={row} role="group" aria-label={label} className={cn(FIT_ROW, "m-0 gap-1 px-1 py-1 [overscroll-behavior-x:contain]", WHOLE)}>
-            {list.map((a) => (
-              <Face key={a.id} a={a} on={shown.includes(a.id)} dim={!all && !shown.includes(a.id)} named={only === a.id} count={counts?.[a.id]} countWord={countWord} onOnly={() => go(single ? [a.id] : tapOnly(now, a.id, list))} onAdd={() => go(single ? [a.id] : tapAdd(now, a.id, list))} />
-            ))}
+        {!phone && (
+          <div className={cn("min-w-0", menu ? "hidden" : wide && "sm:hidden")}>
+            <div ref={row} role="group" aria-label={label} className={cn(FIT_ROW, "m-0 gap-1 px-1 py-1 [overscroll-behavior-x:contain]", WHOLE)}>
+              {list.map((a) => (
+                <Face key={a.id} a={a} on={shown.includes(a.id)} dim={!all && !shown.includes(a.id)} named={only === a.id} count={counts?.[a.id]} countWord={countWord} onOnly={() => go(single ? [a.id] : tapOnly(now, a.id, list))} onAdd={() => go(single ? [a.id] : tapAdd(now, a.id, list))} />
+              ))}
+            </div>
           </div>
-        </div>
-        <AllProfiles list={list} pick={shown} single={single} hidden={hidden} counts={counts} countWord={countWord} onPick={go} className={cn(menu && "max-xl:hidden", wide && list.length < 6 && "sm:hidden")} />
+        )}
+        {(!phone || list.length > 5) && <AllProfiles list={list} pick={shown} single={single} hidden={hidden} counts={counts} countWord={countWord} onPick={go} className={cn(menu && "max-xl:hidden", phone ? "max-sm:hidden" : wide && list.length < 6 && "sm:hidden")} />}
         {health}
-        <p role="status" aria-live="polite" className="sr-only">
-          Showing {pickText(shown, list)}
-        </p>
+        {list.length > 0 && (
+          <p role="status" aria-live="polite" className="sr-only">
+            Showing {pickText(shown, list)}
+          </p>
+        )}
       </div>
     </Tooltip.Provider>
   );

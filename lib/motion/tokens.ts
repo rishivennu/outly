@@ -172,11 +172,6 @@ export const FX = {
 } as const;
 
 /** Pure checks used by the tests (and handy in review): a curve or spring that would overshoot. */
-/**
- * R1290: the dock's magnification (motion-primitives' Dock, components/ui/motion/Dock.tsx). A spring follows the pointer, so
- * the icons grow and shrink with it rather than on a clock; damping ratio 1.55 (overdamped), so nothing overshoots.
- */
-export const SPRING_DOCK = { mass: 0.1, stiffness: 150, damping: 12 } as const;
 /** R1293: Magnetic's pull toward the pointer (components/ui/motion/Magnetic.tsx). Damping ratio 1.67, overdamped:
  * the pull settles with no bounce. */
 export const SPRING_MAGNET = { mass: 0.2, stiffness: 180, damping: 20 } as const;

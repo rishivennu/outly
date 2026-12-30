@@ -1,5 +1,11 @@
+import net from "node:net";
 import { startSweeper } from "./lib/queue/sweeper";
 import { installErrorCapture } from "./lib/errors/server";
+
+// R1626: when a host has an IPv4 and an IPv6 address, Node gives the first 250 ms to connect and then tries the other.
+// A server without IPv6 has no other, so a host about 250 ms away failed at random (Telegram on half of the tries, some
+// push services too) and looked like an outage. Two seconds is far under every caller's own time limit.
+net.setDefaultAutoSelectFamilyAttemptTimeout?.(2_000);
 
 // R1460: tagged console.error lines are also saved for Admin, Errors (not under tests; ERRORS_CAPTURE=0 turns it off).
 if (process.env.NODE_ENV !== "test") installErrorCapture();

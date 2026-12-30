@@ -25,6 +25,7 @@ export default async function PlatformAnalyticsPage(props: { params: Promise<{ p
   const [initial, connected, e, all] = await Promise.all([dashboardAccount(user, params.platform).then((accountId) => platformDashboard(user.id, params.platform as never, { accountId })), connectedPlatforms(user.id), entitlements(user.id), listProfiles(user.id, user.scope)]);
   // R1388: the range picker only offers windows the plan's history covers.
   const { maxDays } = analyticsWindow(e, DEFAULT_RANGE_DAYS);
-  const profiles = all.filter((p) => p.platform === params.platform).map((p) => ({ id: p.id, platform: p.platform, username: p.username, displayName: p.displayName, avatar: p.avatar, status: p.status }));
+  // R1626: every profile, because the phone's row has all the platforms in it; the view picks this platform's own.
+  const profiles = all.map((p) => ({ id: p.id, platform: p.platform, username: p.username, displayName: p.displayName, avatar: p.avatar, status: p.status }));
   return <PlatformDashboardView key={params.platform} platform={params.platform} initial={initial} connected={connected} profiles={profiles} renderedAt={Date.now()} focusAccount={asked} maxDays={maxDays} />;
 }

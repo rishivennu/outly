@@ -906,7 +906,7 @@ export function AnalyticsView({ initial, connected, profiles, focusAccount = nul
         <span className="sr-only" aria-live="polite">{refreshing ? "Refreshing numbers" : freshAt ? "Numbers updated" : ""}</span>
         <ReportButtons days={at.d} from={at.c?.from ?? null} to={at.c?.to ?? null} account={at.acct} csv={reports.csv} pdf={reports.pdf} />
       </div>
-      <ProfilesBar wide accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics" problems={reconnectItems(profiles, view === "overview" ? "/analytics" : `/analytics?view=${view}`, "Sign in again so its numbers keep updating.")} className="col-span-full row-start-3 lg:row-start-2" />
+      <ProfilesBar wide accounts={bar} pick={pick} onPick={setPick} label="Profiles in Analytics" problems={reconnectItems(profiles, view === "overview" ? "/analytics" : `/analytics?view=${view}`, "Sign in again so its numbers keep updating.")} phone className="col-span-full row-start-3 lg:row-start-2" />
       </div>
       {failed && (
         <p role="alert" className="col-span-full flex flex-wrap items-center gap-x-2 text-sm text-warning-ink">

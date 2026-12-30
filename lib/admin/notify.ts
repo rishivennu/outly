@@ -39,9 +39,9 @@ export async function raiseAdminEvent(kind: string, title: string, body?: string
     const groupKey = groupKeyOf(kind, title, opts.groupKey);
     const write = async () => {
       if (groupKey) {
-        const since = new Date(now.getTime() - ruleOf(kind).group! * 60_000);
-        const open = await db.adminEvent.findFirst({ where: { groupKey, createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, select: { id: true } });
-        if (open) return { repeated: true, row: await db.adminEvent.update({ where: { id: open.id }, data: { ...(opts.refresh ? {} : { count: { increment: 1 } }), lastAt: now, title, ...(body ? { body } : {}), ...(href ? { href } : {}) } }) };
+        const minutes = ruleOf(kind).group!;
+        const open = await db.adminEvent.findFirst({ where: { groupKey, ...(Number.isFinite(minutes) ? { createdAt: { gte: new Date(now.getTime() - minutes * 60_000) } } : {}) }, orderBy: { createdAt: "desc" }, select: { id: true } });
+        if (open) return { repeated: true, row: await db.adminEvent.update({ where: { id: open.id }, data: { ...(opts.refresh ? {} : { count: { increment: 1 } }), lastAt: now, kind, title, ...(body ? { body } : {}), ...(href ? { href } : {}) } }) };
       }
       return { repeated: false, row: await db.adminEvent.create({ data: { kind, title, body, href, groupKey } }) };
     };

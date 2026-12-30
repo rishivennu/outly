@@ -81,7 +81,7 @@ describe("R1293 wiring", () => {
   test("DockItem takes `magnetic` and moves its outer box with the magnet", () => {
     expect(dock).toContain("magnetic?: boolean;");
     expect(dock).toContain("const magnet = useMagnet(ref, { off: !magnetic || still });");
-    expect(dock).toContain("style={{ width, height: REST, x: magnet.x, y: magnet.y }} {...magnet.handlers}");
+    expect(dock).toContain("style={{ width: REST, height: REST, x: magnet.x, y: magnet.y }} {...magnet.handlers}");
   });
   test("only the studio dock's Create is magnetic", () => {
     expect(studio).toContain("magnetic={create}");

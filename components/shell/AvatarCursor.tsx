@@ -13,6 +13,10 @@ import { CursorFx } from "@/components/shared/CursorFx";
  * (saved per device). 1070: while it is on, a lime ring trails the avatar (CursorFx variant="ring").
  * 1081: on clickable things it turns into an arrow with a small avatar badge, and the ring steps aside, so
  * neither ever covers the label you are about to click.
+ * R1626: the drawing lives at a short blob: address, and the picture in it is cut down to 96px first. Every element
+ * on the page takes its cursor from the one variable below, so with the picture written into the variable itself the
+ * browser read those tens of thousands of characters again for every element of every style change: a hover anywhere
+ * in the studio cost four times what it should.
  */
 const KEY = "outly-avatar-cursor";
 const EVT = "outly-avatar-cursor";
@@ -52,13 +56,35 @@ const wrapHot = (inner: string) =>
   `<circle cx="${BADGE}" cy="${BADGE}" r="8.6" fill="#fff" stroke="rgba(21,19,26,.35)" stroke-width="1"/>` +
   inner +
   `<circle cx="${BADGE}" cy="${BADGE}" r="7.9" fill="none" stroke="#c6f432" stroke-width="1.6"/></svg>`;
-const css = (svg: string, hx = C, hy = C) => `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}") ${hx} ${hy}, ${hx === C ? "auto" : "pointer"}`;
+const css = (url: string, hx = C, hy = C) => `url("${url}") ${hx} ${hy}, ${hx === C ? "auto" : "pointer"}`;
+const drawing = (svg: string) => URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+
+const PICTURE = 96; // px: the 23px avatar on the sharpest screens
+/** The picture at cursor size, square, cropped to its middle. Null when the browser cannot draw this kind (an SVG). */
+async function small(b: Blob): Promise<string | null> {
+  try {
+    const img = await createImageBitmap(b);
+    const side = Math.min(img.width, img.height);
+    const c = document.createElement("canvas");
+    c.width = c.height = Math.min(PICTURE, side);
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, c.width, c.height);
+    img.close();
+    return c.toDataURL("image/png");
+  } catch {
+    return null;
+  }
+}
 
 async function photoData(src: string): Promise<string | null> {
   try {
     const r = await fetch(src, { mode: "cors", referrerPolicy: "no-referrer" });
     if (!r.ok) return null;
     const b = await r.blob();
+    const cut = await small(b);
+    if (cut) return cut;
     if (b.size > 400_000) return null;
     return await new Promise((ok) => {
       const fr = new FileReader();
@@ -95,10 +121,13 @@ export function AvatarCursor() {
 
   useEffect(() => {
     const root = document.documentElement;
+    let urls: string[] = [];
     const clear = () => {
       root.removeAttribute("data-avatar-cursor");
       root.style.removeProperty("--avatar-cursor");
       root.style.removeProperty("--avatar-cursor-hover");
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls = [];
     };
     if (!on || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return clear;
     let dead = false;
@@ -122,8 +151,10 @@ export function AvatarCursor() {
     };
     const apply = (normal: string, hover: string) => {
       if (dead || !normal) return;
-      root.style.setProperty("--avatar-cursor", css(wrap(normal)));
-      root.style.setProperty("--avatar-cursor-hover", css(wrapHot(hover), HOT_HX, HOT_HY));
+      clear();
+      urls = [drawing(wrap(normal)), drawing(wrapHot(hover))];
+      root.style.setProperty("--avatar-cursor", css(urls[0]!));
+      root.style.setProperty("--avatar-cursor-hover", css(urls[1]!, HOT_HX, HOT_HY));
       root.setAttribute("data-avatar-cursor", "");
     };
 

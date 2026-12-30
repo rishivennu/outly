@@ -42,5 +42,5 @@ export const PATCH = adminRoute("overview", async (req, { admin }) => {
     { title: "Test alert", body: `Alerts are working on this device, ${admin.name}.`, href: "/admin/alerts", tag: `test:${admin.id}`, kind: "test" },
     { adminIds: [admin.id], only: b.id, urgency: "high", ttl: 600, once: true },
   );
-  return json({ test: { devices: r.devices, accepted: r.sent, failed: r.failed + r.dropped }, ...(await adminAlertState(admin)) });
+  return json({ test: { devices: r.devices, accepted: r.sent, retrying: r.retrying, failed: r.failed + r.dropped }, ...(await adminAlertState(admin)) });
 }, [30, 60_000]);

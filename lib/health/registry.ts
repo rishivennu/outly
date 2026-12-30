@@ -49,6 +49,8 @@ export type MonitoredService = {
   monitored: true;
   /** What the probe really looks at, so the page never implies more than it checks. */
   covers: string;
+  /** R1626: the same probe as this other service. Checked and shown like any other; only that one sends alerts. */
+  follows?: string;
 };
 export type UnmonitoredService = { id: string; name: string; group: ServiceGroup; monitored: false; why: string };
 export type ServiceDef = MonitoredService | UnmonitoredService;
@@ -94,12 +96,12 @@ export const SERVICES: ServiceDef[] = [
   // AI
   m("ai-text", "AI text models", "AI", "high", 300, "ai-text", "Provider keys present (NVIDIA / Gemini / Kimi) and the rolling in-memory model health: failures, benched models, response times"),
   m("ai-transcribe", "AI transcription", "AI", "high", 300, "ai-transcribe", "Groq Whisper / Gemini audio keys present, Whisper bench state"),
-  m("pip", "Pip assistant", "AI", "normal", 300, "ai-text", "Same models as AI text; Pip conversations that got no answer are not recorded separately"),
+  { ...m("pip", "Pip assistant", "AI", "normal", 300, "ai-text", "Same models as AI text, so one alert speaks for both; Pip conversations that got no answer are not recorded separately"), follows: "ai-text" },
   m("blog", "Daily blog generation", "AI", "normal", 600, "blog", "Today's scheduled job ran / is running / failed, posts waiting for approval, publish-after-approval backlog"),
   n("video-analysis", "Video analysis", "AI", "Runs inside caption jobs through the same models; no separate job record exists to measure."),
   // Publishing
   ...PLATFORMS.map((p) => m(`publish:${p}`, `${PLATFORM_NAME[p]} publishing`, "Publishing", "high", 300, "publish", "Published vs failed targets in the last 24 h, queued targets waiting over 10 minutes, accounts needing reconnect or with tokens expiring within 24 h, API credit refusals (HTTP 402)", p)),
-  m("platform-api", "Platform APIs reachable", "Publishing", "normal", 300, "platform-api", "Network reachability of each platform's public API host from this deployment (any HTTP answer counts; no user calls)"),
+  m("platform-api", "Platform APIs", "Publishing", "normal", 300, "platform-api", "Network reachability of each platform's public API host from this deployment (any HTTP answer counts; no user calls). A host counts as down after two tries, and only for a platform somebody has connected"),
   n("webhooks", "Platform webhooks", "Publishing", "Outlly polls the platforms for comments and metrics; no inbound platform webhook exists to monitor."),
   n("rate-limits", "Platform rate limits", "Publishing", "Rate-limit answers are recorded on the failed target (errorCode) and count in each platform's failure rate; there is no separate quota feed."),
   // Creator
@@ -112,7 +114,7 @@ export const SERVICES: ServiceDef[] = [
   // Admin
   m("admin-auth", "Admin sign in", "Admin", "critical", 60, "admin-auth", "At least one active super admin exists, admin sign-in page answers"),
   m("backup", "Database backup", "Admin", "high", 3600, "backup", "R1349: nightly pg_dump to R2 on Render; age and size of the last backup (warning past 36 h, critical past 72 h)"),
-  m("watchdog", "Watchdog itself", "Admin", "critical", 60, "watchdog", "Last successful health cycle, cycle duration, checks that threw, alert deliveries that failed"),
+  m("watchdog", "Watchdog itself", "Admin", "critical", 60, "watchdog", "Last successful health cycle, cycle duration, checks that threw, alerts that reached no device and no inbox"),
   n("waitlist", "Waitlist & grants", "Admin", "Plain database writes; covered by the Database check."),
 ];
 

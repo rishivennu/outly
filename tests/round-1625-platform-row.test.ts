@@ -133,7 +133,7 @@ describe("where each selector shows", () => {
     expect(h).not.toContain("data-platform-row");
     expect(h).not.toContain("data-profiles-menu");
   });
-  test("the Inbox has both, Analytics keeps the photos on a phone under its own menu", () => {
+  test("the Inbox has both; Analytics has the row on every screen, on a phone under its own menu", () => {
     expect(src("components/inbox/InboxView.tsx")).toMatch(/<ProfilesBar\s+wide\s+menu\s/);
     expect(src("components/analytics/AnalyticsView.tsx")).toContain("<ProfilesBar wide accounts=");
     expect(src("components/analytics/PlatformDashboardView.tsx")).toMatch(/<ProfilesBar\s+single\s+wide\s/);

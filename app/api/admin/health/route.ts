@@ -60,10 +60,10 @@ export const POST = adminRoute(
       { title: "Outlly Watchdog, Test", body: `Test alert for ${admin.name}\nAction: Open System Health`, href: "/admin/health", tag: `watchdog:test:${admin.id}`, kind: "watchdog_test" },
       { adminIds: [admin.id], urgency: "high" },
     );
-    const status = push.devices === 0 ? "skipped" : push.sent > 0 ? "sent" : "failed";
+    const status = push.devices === 0 ? "skipped" : push.sent > 0 ? "sent" : push.retrying > 0 ? "retrying" : "failed";
     const detail = push.devices === 0 ? "no alert device on this admin" : `${push.sent} of ${push.devices} device(s) accepted by the push service`;
     await db.healthAlertDelivery.create({ data: { kind: "test", channel: "push", status, detail, adminId: admin.id } }).catch(() => null);
-    return json({ ok: status === "sent", status, devices: push.devices, sent: push.sent, failed: push.failed + push.dropped, detail });
+    return json({ ok: status === "sent", status, devices: push.devices, sent: push.sent, retrying: push.retrying, failed: push.failed + push.dropped, detail });
   },
   [30, 60_000],
 );

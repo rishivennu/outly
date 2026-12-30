@@ -8,7 +8,7 @@ import { whisperBenched } from "../ai/transcribe";
 import { transcriptionAvailable } from "../captions/availability";
 import { renderModeOf } from "../clipper/render-core";
 import { creditsOut } from "../social/credits";
-import { redact, type CheckResult } from "./core";
+import { CYCLE_STALE_SEC, redact, type CheckResult } from "./core";
 import { journalStats } from "../queue/journal";
 import { getHeapStatistics } from "node:v8";
 import { PLATFORM_NAME, PLATFORM_PROBE, PLATFORMS, type CheckKind, type PlatformId } from "./registry";
@@ -58,14 +58,16 @@ async function timed<T>(fn: () => Promise<T>): Promise<{ v: T; ms: number }> {
 }
 
 /** A GET to one of our own routes (or a platform host). Resolves to the status, or null when nothing answered. */
-async function probe(ctx: CheckCtx, url: string, init: RequestInit = {}) {
+async function probe(ctx: CheckCtx, url: string, init: RequestInit = {}, capMs = 8_000) {
   const t = Date.now();
   try {
-    const r = await ctx.fetch(url, { ...init, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(Math.min(ctx.deadlineMs - 500, 8_000)), headers: { "user-agent": "Outlly-Watchdog/1", ...(init.headers ?? {}) } });
+    const r = await ctx.fetch(url, { ...init, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(Math.min(ctx.deadlineMs - 500, capMs)), headers: { "user-agent": "Outlly-Watchdog/1", ...(init.headers ?? {}) } });
     await r.arrayBuffer().catch(() => null);
     return { status: r.status, ms: Date.now() - t, error: "" };
   } catch (e) {
-    return { status: null, ms: Date.now() - t, error: redact(e, 120) };
+    // "fetch failed" alone explains nothing; the code under it (ETIMEDOUT, ENOTFOUND) does.
+    const code = (e as { cause?: { code?: unknown } } | null)?.cause?.code;
+    return { status: null, ms: Date.now() - t, error: typeof code === "string" ? code : redact(e, 120) };
   }
 }
 
@@ -295,11 +297,16 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     const models = Object.entries(stats);
     const benched = models.filter(([, s]) => s.benchedUntil > now);
     const slow = models.filter(([, s]) => s.samples > 0 && s.ewmaMs > 20_000);
+    // R1626: a spare that is out or slow keeps nobody waiting (the same rule as the AI text check).
+    const lead = env.NVIDIA_API_KEY ? stats[`nvidia:${env.NVIDIA_MODEL}`] : undefined;
+    const out = benched.length > 0 && !aiSparesOnly(stats, now);
+    const dragging = lead?.samples ? lead.ewmaMs > 20_000 : slow.length > 0 && slow.length === models.length;
     const metrics = { models: models.length, benched: benched.length, slowModels: slow.length, whisperBenched: whisperBenched(now) ? 1 : 0, avgModelMs: models.length ? Math.round(models.reduce((a, [, s]) => a + s.ewmaMs, 0) / models.length) : 0 };
     if (!configured) return { level: "warning", detail: "No transcription provider configured (Groq, Gemini or FunASR): captions cannot run", metrics, cause: "Keys missing from the environment (estimated)" };
     if (models.length && benched.length === models.length) return { level: "critical", detail: `Every caption model is benched (${benched.map(([k]) => k).join(", ")})`, metrics, cause: "Provider outage, exhausted credits or revoked keys (estimated)" };
-    if (whisperBenched(now) || benched.length || slow.length) return { level: "warning", detail: `${whisperBenched(now) ? "Whisper benched; " : ""}${benched.length} model(s) benched, ${slow.length} slow (avg ${metrics.avgModelMs} ms)`, metrics, cause: "Provider timeouts or rate limits (estimated)" };
-    return { level: "ok", detail: models.length ? `Providers configured; ${models.length} models healthy, avg ${metrics.avgModelMs} ms` : "Providers configured; no caption model used since this instance started", metrics };
+    const wrong = [whisperBenched(now) && "Groq Whisper is resting after errors and Gemini stands in", out && `${benched.length} of ${models.length} caption models not answering`, dragging && `captions take ${Math.round((lead?.samples ? lead.ewmaMs : metrics.avgModelMs) / 1000)} s to write`].filter(Boolean);
+    if (wrong.length) return { level: "warning", detail: wrong.join("; "), metrics, cause: "Provider timeouts or rate limits (estimated)" };
+    return { level: "ok", detail: models.length ? `Providers configured; ${benched.length ? `main writer answering, ${benched.length} of ${models.length} models resting` : `${models.length} models healthy`}, avg ${metrics.avgModelMs} ms` : "Providers configured; no caption model used since this instance started", metrics };
   },
 
   async "ai-text"(ctx) {
@@ -315,7 +322,8 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     if (!keys.length) return { level: "critical", detail: "No AI provider key is set (NVIDIA_API_KEY, GEMINI_API_KEY, KIMI_API_KEY): captions, hooks, Pip and the blog cannot answer", metrics, cause: "Environment variables missing on this deployment (estimated)" };
     if (models.length && benched.length === models.length) return { level: "critical", detail: `All ${models.length} models benched: ${benched.map(([k]) => k).join(", ")}`, metrics, cause: "Provider outage, exhausted credits (OpenRouter balance) or revoked keys (estimated)" };
     if (avg <= 20_000 && aiSparesOnly(stats, now)) return { level: "ok", detail: `Main writer and at least one more answering; spare(s) out: ${[...new Set([...benched, ...failing].map(([k]) => k))].join(", ")}`, metrics };
-    if (benched.length || failing.length || avg > 20_000) return { level: "warning", detail: `${benched.length} benched, ${failing.length} failing, avg ${avg} ms across ${models.length} models`, metrics, cause: "Provider timeouts, rate limits or a low credit balance (estimated)" };
+    const out = [...new Set([...benched, ...failing].map(([k]) => k))];
+    if (out.length || avg > 20_000) return { level: "warning", detail: `${out.length ? `${out.length} of ${models.length} AI models not answering (${out.join(", ")}); ` : ""}answers take ${(avg / 1000).toFixed(1)} s on average`, metrics, cause: "Provider timeouts, rate limits or a low credit balance (estimated)" };
     return { level: "ok", detail: `${keys.join(", ")} configured; ${models.length ? `${models.length} models healthy, avg ${avg} ms` : "no model called since this instance started"}`, metrics };
   },
 
@@ -341,7 +349,7 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     const runningMin = job?.status === "running" ? Math.round((ctx.now.getTime() - job.updatedAt.getTime()) / 60_000) : 0;
     const metrics = { pendingApproval: pending, overduePublish: overdue, failedJobs24h: failedToday, runningStaleMin: runningMin, todayJob: job ? 1 : 0 };
     if (overdue) return { level: "warning", detail: `${overdue} approved article(s) past their publish time by over 15 min`, metrics, affected: overdue, cause: "Blog tick not reaching /api/cron/blog, or publishing failing (estimated)" };
-    if (job?.status === "failed") return { level: "warning", detail: `Today's scheduled generation failed at stage "${job.stage}": ${redact(job.error, 100)}`, metrics, cause: "AI provider error or a research source timing out (estimated)" };
+    if (job?.status === "failed") return { level: "warning", detail: `Today's blog was not written${job.stage && job.stage !== "failed" ? ` (it stopped at ${job.stage})` : ""}: ${redact(job.error, 140)}`, metrics, cause: "AI provider error or a research source timing out (estimated)" };
     if (runningMin >= 30) return { level: "warning", detail: `Today's generation has been silent for ${runningMin} min at stage "${job?.stage}"`, metrics, cause: "A stage hung or its invocation was cut off (estimated)" };
     if (!job && due) return { level: "warning", detail: "Blog work is due but no scheduled job has started", metrics, cause: "The sweep is not kicking /api/cron/blog, or CRON_SECRET is unset (estimated)" };
     return { level: "ok", detail: job ? `Today's job ${job.status} (${job.stage}); ${pending} waiting for approval` : `Nothing due; ${pending} waiting for approval`, metrics };
@@ -383,17 +391,28 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
 
   async "platform-api"(ctx) {
     const hosts = [...new Set(PLATFORMS.map((p) => PLATFORM_PROBE[p]))];
-    const results = await Promise.all(hosts.map(async (h) => ({ h, ...(await probe(ctx, h, { method: "HEAD" })) })));
+    // One lost connection is not an outage: a host that did not answer is asked once more. Both tries fit the deadline.
+    const ask = (h: string) => probe(ctx, h, { method: "HEAD" }, 4_000);
+    const [results, connected] = await Promise.all([
+      Promise.all(hosts.map(async (h) => { const a = await ask(h); return { h, ...(a.status === null ? await ask(h) : a) }; })),
+      db.socialAccount.findMany({ where: { status: "connected" }, distinct: ["platform"], select: { platform: true } }).catch(() => []),
+    ]);
+    const used = new Set(connected.map((c) => c.platform));
     const metrics: Record<string, number> = {};
     const down: string[] = [];
+    const idle: string[] = [];
     for (const r of results) {
       const host = new URL(r.h).hostname;
       metrics[`ms:${host}`] = r.ms;
-      if (r.status === null) down.push(host);
+      if (r.status !== null) continue;
+      const here = PLATFORMS.filter((p) => PLATFORM_PROBE[p] === r.h);
+      const line = `${here.map((p) => PLATFORM_NAME[p]).join(" and ")} (${host}, ${r.error || "no answer"})`;
+      (!used.size || here.some((p) => used.has(p)) ? down : idle).push(line);
     }
-    metrics.unreachable = down.length;
-    if (down.length === hosts.length) return { level: "critical", detail: "No platform API host answered: outbound network from this deployment looks down", metrics, cause: "Egress / DNS failure on the host (estimated)" };
-    if (down.length) return { level: "warning", detail: `Unreachable: ${down.join(", ")}`, metrics, affected: down.length, cause: "Platform outage or a network path problem (estimated)" };
+    metrics.unreachable = down.length + idle.length;
+    if (metrics.unreachable === hosts.length) return { level: "critical", detail: "No platform API host answered: outbound network from this deployment looks down", metrics, cause: "Egress / DNS failure on the host (estimated)" };
+    if (down.length) return { level: "warning", detail: `No answer from ${down.join(", ")}`, metrics, affected: down.length, cause: "Platform outage or a network path problem (estimated)" };
+    if (idle.length) return { level: "ok", detail: `${hosts.length - idle.length} of ${hosts.length} platform hosts reachable; no answer from ${idle.join(", ")}, which nobody has connected`, metrics };
     return { level: "ok", detail: `All ${hosts.length} platform hosts reachable`, metrics };
   },
 
@@ -461,13 +480,23 @@ const checks: Record<CheckKind, (ctx: CheckCtx) => Promise<CheckResult>> = {
     const { lastCycle } = await import("./engine");
     const c = await lastCycle();
     const hour = ago(ctx, HOUR);
-    const failedAlerts = await db.healthAlertDelivery.count({ where: { status: "failed", createdAt: { gte: hour } } });
+    // R1626: an alert is lost when nothing took it. One device out of two not answering is not that, and an alert about
+    // the Watchdog itself never counts: it used to open an incident about its own failed push.
+    const tried = await db.healthAlertDelivery.findMany({ where: { channel: { in: ["push", "email"] }, status: { in: ["sent", "retrying", "failed"] }, createdAt: { gte: hour }, incident: { service: { not: "watchdog" } } }, select: { incidentId: true, kind: true, status: true }, take: 500 });
+    const one = (d: (typeof tried)[number]) => `${d.incidentId}:${d.kind}`;
+    // "retrying" was true when it was written. The device's own record says how that ended.
+    const tagOf = (d: (typeof tried)[number]) => `watchdog:${d.incidentId}`;
+    const waiting = tried.filter((d) => d.status === "retrying").map(tagOf);
+    const alive = new Set(waiting.length ? (await db.pushDelivery.findMany({ where: { scope: "admin", tag: { in: waiting }, status: { notIn: ["failed", "gone"] } }, select: { tag: true } })).map((r) => r.tag) : []);
+    const reached = new Set(tried.filter((d) => d.status === "sent" || (d.status === "retrying" && alive.has(tagOf(d)))).map(one));
+    const failedAlerts = new Set(tried.map(one).filter((k) => !reached.has(k))).size;
     const ageSec = c ? Math.round((ctx.now.getTime() - c.at) / 1000) : -1;
     const metrics = { lastCycleAgeSec: ageSec, lastCycleMs: c?.ms ?? 0, checksRan: c?.ran ?? 0, checksThrew: c?.threw ?? 0, failedAlertsLastHour: failedAlerts };
     if (!c) return { level: "unknown", detail: "No health cycle recorded yet", metrics };
-    if (ageSec > 180) return { level: "critical", detail: `Last health cycle ${Math.round(ageSec / 60)} min ago: the watchdog is not running`, metrics, cause: "The minute pinger stopped, or every sweep is failing before the health step (estimated)" };
+    // R1297: cycles are 2 minutes apart, so one slow sweep makes 4. Stalled is the same 5 minutes everywhere.
+    if (ageSec > CYCLE_STALE_SEC) return { level: "critical", detail: `Last health cycle ${Math.round(ageSec / 60)} min ago: the watchdog is not running`, metrics, cause: "The minute pinger stopped, or every sweep is failing before the health step (estimated)" };
     if (c.threw) return { level: "warning", detail: `${c.threw} of ${c.ran} checks threw in the last cycle (${c.ms} ms)`, metrics, affected: c.threw };
-    if (failedAlerts) return { level: "warning", detail: `${failedAlerts} alert deliveries failed in the last hour`, metrics, affected: failedAlerts };
+    if (failedAlerts) return { level: "warning", detail: `${failedAlerts} alert${failedAlerts === 1 ? "" : "s"} in the last hour reached no device and no inbox`, metrics, affected: failedAlerts };
     return { level: "ok", detail: `Last cycle ${ageSec} s ago, ${c.ran} checks in ${c.ms} ms`, metrics };
   },
 };

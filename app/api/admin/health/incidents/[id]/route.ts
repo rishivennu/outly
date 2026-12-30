@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { HttpError, json } from "@/lib/http";
 import { adminRoute } from "@/lib/admin/route";
+import { bellByHand } from "@/lib/health/alerts";
 import { note } from "@/lib/health/engine";
 import { incidentRow } from "@/lib/health/overview";
 
@@ -73,10 +74,12 @@ export const PATCH = adminRoute<Ctx>(
       if (inc.status === "resolved") throw new HttpError(409, "This incident is already resolved.", "RESOLVED");
       await db.healthIncident.update({ where: { id: inc.id }, data: { status: "resolved", resolvedAt: now, resolvedBy: admin.login, recoveryNotifiedAt: inc.recoveryNotifiedAt ?? now } });
       await note(inc.id, "status", `${admin.name} resolved the incident${b.text ? `: ${b.text}` : ""}`, who);
+      await bellByHand("resolved", inc, admin.name, now);
     } else {
       if (inc.status !== "resolved") throw new HttpError(409, "This incident is still open.", "OPEN");
-      await db.healthIncident.update({ where: { id: inc.id }, data: { status: "open", resolvedAt: null, resolvedBy: null, okStreak: 0, recoveryNotifiedAt: null, lastObservedAt: now } });
+      await db.healthIncident.update({ where: { id: inc.id }, data: { status: "open", resolvedAt: null, resolvedBy: null, okStreak: 0, recoveryNotifiedAt: null, lastObservedAt: now, ackAt: null, ackById: null, lastReminderAt: null, notifiedAt: inc.notifiedAt ? now : null } });
       await note(inc.id, "status", `${admin.name} reopened the incident${b.text ? `: ${b.text}` : ""}`, who);
+      await bellByHand("reopened", inc, admin.name, now);
     }
     return json({ ok: true, ...(await detail(inc.id)) });
   },

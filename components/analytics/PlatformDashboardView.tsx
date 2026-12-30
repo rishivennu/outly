@@ -207,9 +207,12 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
   const stale = live && fetchedAge > STALE_MS;
 
   // The profiles on this platform: the server's list first, then the ones the numbers came with.
-  const rows = useMemo<ProfileRow[]>(() => (x ? x.accounts.map((a) => ({ id: a.accountId, platform, username: a.username, displayName: a.displayName, avatar: a.avatar, status: a.status })) : profiles), [x, profiles, platform]);
+  const rows = useMemo<ProfileRow[]>(() => (x ? x.accounts.map((a) => ({ id: a.accountId, platform, username: a.username, displayName: a.displayName, avatar: a.avatar, status: a.status })) : profiles.filter((p) => p.platform === platform)), [x, profiles, platform]);
   const bar = useMemo(() => rows.map(toBarProfile), [rows]);
   const barShown = bar.length > 1 || bar.some((a) => a.issue);
+  // R1626: a phone has Home's row, every platform in it, so it is there even when this platform has one profile.
+  const every = useMemo(() => [...profiles.filter((p) => p.platform !== platform).map(toBarProfile), ...bar], [profiles, platform, bar]);
+  const phoneBar = !barShown && every.length > 1;
   const shownId = ask ? ask.acct : acct;
   const shownDays = ask ? ask.days : days;
   const dim = cn("transition-opacity duration-200 motion-reduce:transition-none", ask && "opacity-50");
@@ -218,10 +221,12 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
     // The tab bar (and the top padding) live in analytics/layout.tsx since 1065, so a tab switch only moves this.
     <div className="page-frame pb-16" aria-busy={busy}>
       {/* R1624, R1625: the same header as the Overview: who this is with the range and how fresh the numbers are beside
-          it, then the platform's profiles across the whole next row. Under 1024px the range and the freshness have a row. */}
+          it, then the platform's profiles across the whole next row. Under 1024px the range and the freshness have a row.
+          R1626: on a phone that row is Home's, with every platform in it. */}
       <header className={cn("mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2", live && barShown && "lg:grid-cols-[minmax(0,1fr)_auto_auto]")}>
         <div className={cn("col-span-2 flex min-w-0 items-center gap-3", live && barShown ? "lg:col-span-1" : "sm:col-span-1", dim)}>
-          <div className="relative shrink-0">
+          {/* A fixed box: the logos differ in shape, and the row below must not move from one platform to the next. */}
+          <div className="relative grid min-h-12 shrink-0 place-items-center">
             {data.profile?.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={data.profile.avatar} alt="" width={56} height={56} decoding="async" referrerPolicy="no-referrer" className="h-12 w-12 rounded-full object-cover hairline sm:h-14 sm:w-14" />
@@ -247,12 +252,12 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
             )}
           </div>
         </div>
-        <div className={barShown ? "contents" : "col-span-2 flex items-center justify-between gap-3 sm:col-span-1 sm:justify-end"}>
+        <div className={barShown ? "contents" : cn("col-span-2 flex items-center justify-between gap-3 sm:col-span-1 sm:justify-end", phoneBar && "max-sm:contents")}>
           {live && (
             <PopMenu
               label={`Reporting period, ${shownDays} days`}
               testId="range-picker"
-              className={cn("bg-secondary/60 hairline", barShown && "col-start-1 row-start-2 justify-self-start lg:col-start-2 lg:row-start-1")}
+              className={cn("bg-secondary/60 hairline", barShown && "col-start-1 row-start-2 justify-self-start lg:col-start-2 lg:row-start-1", phoneBar && "max-sm:col-start-1 max-sm:row-start-2 max-sm:justify-self-start")}
               items={options.map((d) => ({ id: String(d), label: `${d} days`, checked: d === shownDays, onSelect: () => d !== shownDays && void loadProfile(shownId, { days: d, picked: true }) }))}
             >
               <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -260,7 +265,7 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
             </PopMenu>
           )}
           {live && (
-            <div className={cn("flex items-center gap-x-3", barShown && "col-start-2 row-start-2 justify-self-end lg:col-start-3 lg:row-start-1")}>
+            <div className={cn("flex items-center gap-x-3", barShown && "col-start-2 row-start-2 justify-self-end lg:col-start-3 lg:row-start-1", phoneBar && "max-sm:col-start-2 max-sm:row-start-2 max-sm:justify-self-end")}>
               <dl className="flex items-center gap-x-3 text-[13px] text-muted-foreground" aria-live="polite">
                 <div className="flex items-center gap-2">
                   <dt className="sr-only">Connection</dt>
@@ -302,6 +307,7 @@ export function PlatformDashboardView({ platform, initial, connected, profiles =
             onPick={([id]) => id && id !== shownId && void loadProfile(id, { days: shownDays, picked: true })}
             label={`${name} profiles`}
             problems={reconnectItems(rows, `/analytics/${platform}`, "Sign in again so its numbers keep updating.")}
+            phone={{ accounts: every, here: platform, href: (p) => (p ? `/analytics/${p}` : "/analytics") }}
             className={cn("col-span-full", live ? "row-start-3 lg:row-start-2" : "row-start-2")}
           />
         </div>

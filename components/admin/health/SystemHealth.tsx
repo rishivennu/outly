@@ -16,6 +16,7 @@ import type { WatchdogConfig } from "@/lib/health/config";
 import type { XNumbersStatus } from "@/lib/insights/x-numbers";
 import { XNumbersLines } from "@/components/admin/XNumbersCard";
 import { CYCLE_STALE_SEC } from "@/lib/health/core";
+import { MONITORED, serviceById } from "@/lib/health/registry";
 import { cn } from "@/lib/utils";
 
 /**
@@ -59,7 +60,13 @@ const LEVEL: Record<Level, { label: string; tone: Tone; dot: string }> = {
 };
 const SEVERITY: Record<string, { label: string; tone: Tone }> = { critical: { label: "Critical", tone: "bad" }, warning: { label: "Warning", tone: "warn" }, info: { label: "Info", tone: "info" } };
 const INC_STATUS: Record<string, { label: string; tone: Tone }> = { open: { label: "Open", tone: "bad" }, acknowledged: { label: "Acknowledged", tone: "warn" }, investigating: { label: "Investigating", tone: "info" }, resolved: { label: "Resolved", tone: "ok" } };
-const DELIVERY: Record<string, Tone> = { sent: "ok", failed: "bad", skipped: "muted" };
+const DELIVERY: Record<string, Tone> = { sent: "ok", retrying: "warn", failed: "bad", skipped: "muted" };
+
+/** R1626: the service whose alerts speak for this one, by name. */
+const followed = (id: string) => {
+  const f = MONITORED.find((s) => s.id === id)?.follows;
+  return f ? (serviceById(f)?.name ?? f) : null;
+};
 
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--ring))]";
 // R1271: colour and press come from the shared Button variant; this keeps the 44px, 13px console shape.
@@ -224,7 +231,7 @@ export function SystemHealth({ me, role }: { me: { id: string; name: string }; r
     setBusy("test");
     try {
       const r = await call<{ status: string; devices: number; sent: number; detail: string }>("/api/admin/health", { action: "test-alert" });
-      toast(r.status === "sent" ? `Push accepted for ${r.sent} of ${r.devices} device(s). It should appear in a moment.` : r.status === "skipped" ? "No alert device for you yet. Turn on alert pushes on this device first." : `The push service refused it: ${r.detail}`, r.status === "sent" ? "ok" : "error");
+      toast(r.status === "sent" ? `Push accepted for ${r.sent} of ${r.devices} device(s). It should appear in a moment.` : r.status === "skipped" ? "No alert device for you yet. Turn on alert pushes on this device first." : r.status === "retrying" ? "The push service did not answer. It is tried again within a minute." : `The push service refused it: ${r.detail}`, r.status === "sent" ? "ok" : r.status === "retrying" ? "info" : "error");
     } catch (e) {
       toast(e instanceof Error ? e.message : "Test alert not sent.", "error");
     } finally {
@@ -453,7 +460,7 @@ function ServicesSection({ services, onOpen }: { services: ServiceRow[]; onOpen:
 
 function IncidentsSection({ incidents, onOpen }: { incidents: Incident[]; onOpen: (id: string) => void }) {
   return (
-    <Section id="inc" title="B. Active incidents" hint="Open, acknowledged or investigating. Acknowledging never resolves; an incident closes after two passing checks in a row or when someone resolves it.">
+    <Section id="inc" title="B. Active incidents" hint="Open, acknowledged or investigating. Acknowledging stops the reminders and never resolves; an incident closes after two passing checks in a row or when someone resolves it.">
       <Card className="min-w-0">
         {incidents.length ? (
           <Table head={["Incident", "Severity", "Service", "First detected", "Duration", "Status", "Assignee"]} label="Active incidents" minWidth={880}>
@@ -877,10 +884,14 @@ function SettingsPanel({ data, isSuper, support, pushHere, busy, onClose, onTogg
                       <Input type="number" min={60} max={3600} step={30} className={cn(input, "h-9 w-[90px] px-2 touch:h-11")} value={intervals[s.id] ?? data.intervalsDefault[s.id] ?? 60} onChange={(e) => setIntervals({ ...intervals, [s.id]: Math.max(60, Math.min(3600, Number(e.target.value) || 60)) })} aria-label={`${s.name} check interval in seconds`} />
                       s
                     </label>
-                    <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-                      <Switch on={muted.includes(s.id)} onChange={(v) => setMuted(v ? [...muted, s.id] : muted.filter((x) => x !== s.id))} label={`Mute ${s.name}`} />
-                      <span aria-hidden>mute</span>
-                    </span>
+                    {followed(s.id) ? (
+                      <span className="text-[12.5px] text-muted-foreground">alerts with {followed(s.id)}</span>
+                    ) : (
+                      <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
+                        <Switch on={muted.includes(s.id)} onChange={(v) => setMuted(v ? [...muted, s.id] : muted.filter((x) => x !== s.id))} label={`Mute ${s.name}`} />
+                        <span aria-hidden>mute</span>
+                      </span>
+                    )}
                   </span>
                 </li>
               ))}

@@ -27,7 +27,7 @@ describe("R1292 DockItem active fill", () => {
     expect(dock).toMatch(/type Ctx = \{[^}]*fillId: string \}/);
   });
   test("active ink is dark, idle is the quiet grey, colours swap on the nav timing", () => {
-    expect(dock).toContain('"dock-btn relative grid h-full w-full place-items-center rounded-[16px] text-foreground/60 outline-none transition-colors duration-nav ease-out motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"');
+    expect(dock).toContain('"dock-btn relative grid h-full w-full origin-bottom place-items-center rounded-[16px] text-foreground/60 outline-none transition-colors duration-nav ease-out motion-reduce:transition-none hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"');
     expect(dock).toContain('active && "text-lime-foreground hover:bg-transparent hover:text-lime-foreground"');
     expect(dock).not.toContain("text-foreground/80");
   });

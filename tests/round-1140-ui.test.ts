@@ -103,7 +103,7 @@ describe("per-profile dashboards", () => {
     expect(dash).toContain("/api/analytics/profile?");
     // R1624: the shared bar, in its one-at-a-time form.
     expect(dash).toMatch(/<ProfilesBar\s+single\s/);
-    expect(src("components/accounts/ProfilesBar.tsx")).toContain("if (list.length < 2) return");
+    expect(src("components/accounts/ProfilesBar.tsx")).toContain("if (few && !away) return");
     expect(dash).toContain("focusAccount");
   });
 

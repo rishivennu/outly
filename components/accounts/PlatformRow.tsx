@@ -3,9 +3,11 @@ import { useLayoutEffect, useMemo, useRef, type ComponentProps } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { F_IN, F_OFF, F_ON, F_PILL } from "@/components/calendar/QuickBar";
 import { PlatformOrb } from "@/components/shared/PlatformIcon";
+import { HoverLink } from "@/components/shell/HoverLink";
 import { addPlatform, badgeCount, countFor, groupProfiles, platformName, profileLabel, tapAdd, tapInPlatform, tapPlatform, type BarProfile, type ProfilePick } from "@/lib/accounts-bar-core";
 import { FIT_LABEL, FIT_ROW, useFitRow } from "@/lib/client/fit-row";
 import { usePickPress } from "@/lib/client/pick-press";
+import type { Platform } from "@/lib/domain";
 import { glideCapture, glidePlay, type GlideSnap } from "@/lib/motion/row-glide";
 import { cn } from "@/lib/utils";
 import { ProfileFace } from "./ProfileFace";
@@ -22,6 +24,10 @@ import { ProfileFace } from "./ProfileFace";
  *
  * The open platform names its profiles while there is room (useFitRow), then only the one picked (`mid1`), then none
  * (`mid`); after that the platforms are their logos (`compact`), and the row swipes if even that is too wide.
+ *
+ * R1626 (user, 12-30: "in the analytics social profile pages ... give them the same selection that was present on the
+ * home screen"): `phone` shows it below 640px too, always as logos there, with Home's own spacing. `pages` is a
+ * platform's own page: its photos switch the profile, and All and the other platforms are links to their own pages.
  */
 const STEPS = ["mid1", "mid"] as const;
 /** A profile's handle: only with room for all of them. */
@@ -30,7 +36,12 @@ const NAME = "group-data-[fit=compact]/fit:hidden group-data-[fit=mid]/fit:hidde
 const NAME_ONE = "group-data-[fit=compact]/fit:hidden group-data-[fit=mid]/fit:hidden";
 /** The picked pane has a ring already, so its keyboard focus is an outline inside it. */
 const PICKED = cn(F_ON, "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-foreground forced-colors:outline forced-colors:outline-2");
+/** The open platform of `pages`: a heading for its photos, nothing to tap. */
+const HERE = "text-foreground/85";
 const BADGE = "grid h-[18px] min-w-[18px] place-items-center rounded-full bg-foreground px-1 text-[10.5px] font-bold leading-none tabular-nums text-background ring-2 ring-background";
+
+/** Each platform is a page of its own: the one that is open, and where the others (null: all of them) are. */
+export type PlatformPages = { here: Platform; href: (platform: Platform | null) => string };
 
 export type PlatformRowProps = {
   list: readonly BarProfile[];
@@ -41,15 +52,18 @@ export type PlatformRowProps = {
   single?: boolean;
   counts?: Readonly<Record<string, number>>;
   countWord: string;
+  /** Shown on phones as well: always as logos there. */
+  phone?: boolean;
+  pages?: PlatformPages;
   className?: string;
 };
 
-export function PlatformRow({ list, pick, onPick, label, single = false, counts, countWord, className }: PlatformRowProps) {
+export function PlatformRow({ list, pick, onPick, label, single = false, counts, countWord, phone = false, pages, className }: PlatformRowProps) {
   const groups = useMemo(() => groupProfiles(list), [list]);
   const all = !pick.length;
   const only = pick.length === 1 ? pick[0]! : null;
   const picked = pick.join();
-  const row = useFitRow<HTMLDivElement>(picked, `${groups.map((g) => `${g.platform}:${g.accounts.map((a) => `${a.id}${counts?.[a.id] ? "+" : ""}`).join()}`).join("|")}#${picked}`, false, true, STEPS);
+  const row = useFitRow<HTMLDivElement>(picked, `${groups.map((g) => `${g.platform}:${g.accounts.map((a) => `${a.id}${counts?.[a.id] ? "+" : ""}`).join()}`).join("|")}#${picked}`, phone, true, STEPS);
   const snap = useRef<GlideSnap>(null);
   // A platform that opens or closes is a new element, so the focus it had is given back to it once the row is drawn.
   const had = useRef<string | null>(null);
@@ -74,40 +88,38 @@ export function PlatformRow({ list, pick, onPick, label, single = false, counts,
     snap.current = null;
   }, [picked, row]);
   /** One platform only: its profiles straight away, without its name (All, or the page's title, says the same). */
-  const alone = groups.length === 1;
+  const alone = groups.length === 1 && (!pages || groups[0]!.platform === pages.here);
+  const allLook = {
+    "data-glide": "all",
+    "aria-label": `All profiles, ${list.length}`,
+    className: cn(F_PILL, "px-2.5 sm:px-4", all && !pages ? PICKED : F_OFF),
+    children: (
+      <>
+        <span aria-hidden="true" className="whitespace-nowrap">
+          <span className={FIT_LABEL}>All profiles</span>
+          <span className="hidden group-data-[fit=compact]/fit:inline">All</span>
+        </span>
+        <span aria-hidden="true" className={cn("tabular-nums text-[13px]", all && !pages ? "text-foreground/70" : "text-muted-foreground")}>
+          {list.length}
+        </span>
+      </>
+    ),
+  };
 
   return (
-    <div ref={row} data-platform-row="" role="group" aria-label={label} className={cn(FIT_ROW, "gap-1.5 xl:gap-2", className)}>
-      {!single && (
-        <button type="button" data-glide="all" aria-pressed={all} aria-label={`All profiles, ${list.length}`} onClick={() => go([])} className={cn(F_PILL, "px-3 sm:px-4", all ? PICKED : F_OFF)}>
-          <span aria-hidden="true" className="whitespace-nowrap">
-            <span className={FIT_LABEL}>All profiles</span>
-            <span className="hidden group-data-[fit=compact]/fit:inline">All</span>
-          </span>
-          <span aria-hidden="true" className={cn("tabular-nums text-[13px]", all ? "text-foreground/70" : "text-muted-foreground")}>
-            {list.length}
-          </span>
-        </button>
-      )}
+    <div ref={row} data-platform-row="" role="group" aria-label={label} className={cn(FIT_ROW, "gap-1 sm:gap-1.5 xl:gap-2", className)}>
+      {pages ? <HoverLink href={pages.href(null)} prefetch={false} {...allLook} /> : !single && <button type="button" aria-pressed={all} onClick={() => go([])} {...allLook} />}
       {groups.map((g) => {
         const name = platformName(g.platform);
         // Every profile of it picked: its name wears the ring for all of them.
-        const on = !alone && g.accounts.every((a) => pick.includes(a.id));
-        const open = alone || g.accounts.some((a) => pick.includes(a.id));
+        const on = !alone && !pages && g.accounts.every((a) => pick.includes(a.id));
+        const open = alone || (pages ? g.platform === pages.here : g.accounts.some((a) => pick.includes(a.id)));
         const waiting = counts ? countFor(g.accounts.map((a) => a.id), counts) : 0;
         const n = open ? null : badgeCount(waiting);
-        const logo = (
-          <PlatformButton
-            key={g.platform}
-            platform={g.platform}
-            data-glide={open ? undefined : `p:${g.platform}`}
-            aria-pressed={on}
-            aria-label={[`${name}, ${g.accounts.length}`, waiting ? `${waiting} ${countWord}` : null].filter(Boolean).join(", ")}
-            title={name}
-            onOnly={() => go(tapPlatform(pick, g.platform, list))}
-            onAdd={() => go(addPlatform(pick, g.platform, list))}
-            className={cn(F_PILL, "select-none px-2.5 sm:px-3 [-webkit-touch-callout:none]", on ? PICKED : open ? F_IN : F_OFF)}
-          >
+        const says = [`${name}, ${g.accounts.length}`, waiting ? `${waiting} ${countWord}` : null].filter(Boolean).join(", ");
+        const pill = cn(F_PILL, "select-none px-2 sm:px-3 [-webkit-touch-callout:none]", on ? PICKED : !open ? F_OFF : pages ? HERE : F_IN);
+        const face = (
+          <>
             <span className="relative shrink-0">
               <PlatformOrb platform={g.platform} size={24} />
               {/* It grows away from the logo, towards the name, which makes room for it. */}
@@ -123,7 +135,20 @@ export function PlatformRow({ list, pick, onPick, label, single = false, counts,
             <span aria-hidden="true" className={cn("tabular-nums text-[13px]", on ? "text-foreground/70" : "text-muted-foreground", n && "group-data-[fit=compact]/fit:pl-2")}>
               {g.accounts.length}
             </span>
+          </>
+        );
+        const logo = !pages ? (
+          <PlatformButton key={g.platform} platform={g.platform} data-glide={open ? undefined : `p:${g.platform}`} aria-pressed={on} aria-label={says} title={name} onOnly={() => go(tapPlatform(pick, g.platform, list))} onAdd={() => go(addPlatform(pick, g.platform, list))} className={pill}>
+            {face}
           </PlatformButton>
+        ) : open ? (
+          <span key={g.platform} data-platform={g.platform} title={name} className={pill}>
+            {face}
+          </span>
+        ) : (
+          <HoverLink key={g.platform} href={pages.href(g.platform)} prefetch={false} data-platform={g.platform} data-glide={`p:${g.platform}`} aria-label={says} title={name} className={pill}>
+            {face}
+          </HoverLink>
         );
         if (!open) return logo;
         return (
@@ -172,7 +197,7 @@ function Profile({ a, picked, on, dim, only, count, countWord, onOnly, onAdd }: 
           aria-pressed={picked}
           aria-label={[`${who} on ${platformName(a.platform)}`, waiting, a.issue].filter(Boolean).join(", ")}
           {...press}
-          className={cn(F_PILL, "max-w-[18rem] select-none px-2 [-webkit-touch-callout:none]", on ? PICKED : F_IN, dim && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
+          className={cn(F_PILL, "max-w-[18rem] select-none px-1.5 sm:px-2 [-webkit-touch-callout:none]", on ? PICKED : F_IN, dim && "opacity-55 [@media(hover:hover)]:hover:opacity-100")}
         >
           <span className="relative shrink-0">
             <ProfileFace avatar={a.avatar} name={who} platform={a.platform} size={32} className="block" />

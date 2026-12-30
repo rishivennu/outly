@@ -196,7 +196,7 @@ describe("pure rules", () => {
     expect(core.isDue(svc, now - (svc.intervalSec + 1) * 1000, now)).toBe(true);
     expect(core.isDue(svc, now - 100_000, now, 300)).toBe(false);
   });
-  test("warnings escalate after 30 min or 10 repeats; criticals get reminders every 30 min after the first alert", () => {
+  test("on a critical service warnings escalate after 30 min or 10 repeats; criticals get a reminder 30 min after the first alert", () => {
     const base = { severity: "warning", firstDetectedAt: T0, occurrences: 1, status: "open" };
     expect(core.shouldEscalate(base, at(29).getTime())).toBe(false);
     expect(core.shouldEscalate(base, at(30).getTime())).toBe(true);
@@ -209,18 +209,19 @@ describe("pure rules", () => {
     expect(core.reminderDue({ ...crit, lastReminderAt: at(30) }, at(59).getTime())).toBe(false);
     expect(core.reminderDue({ ...crit, notifiedAt: null }, at(60).getTime())).toBe(false);
   });
-  test("alertText uses the brief's wording and links to the incident", () => {
+  test("alertText names the service and the problem, and links to the incident; the email keeps the brief's wording", () => {
     const inc = { id: "inc1", service: "db", severity: "critical", title: "Database connectivity has failed", description: "Database did not answer", firstDetectedAt: T0, occurrences: 3 };
     const t = core.alertText("critical", inc, "Database");
-    expect(t.title).toBe("Outlly Watchdog, Critical");
-    expect(t.body.split("\n")).toEqual(["Database connectivity has failed", "Affected service: Database", "Detected: 2026-11-18 10:00 UTC (3 failed checks grouped)", "Database did not answer", "Action: Open System Health"]);
+    expect(t.title).toBe("Critical: Database");
+    expect(t.body.split("\n")[0]).toBe("Database did not answer.");
+    expect(t.email.title).toBe("Outlly Watchdog, Critical");
+    expect(t.email.body.split("\n")).toEqual(["Database connectivity has failed", "Affected service: Database", "Detected: 2026-11-18 10:00 UTC (3 failed checks grouped)", "Database did not answer", "Action: Open System Health"]);
     expect(t.href).toBe("/admin/health?incident=inc1");
     expect(t.tag).toBe("watchdog:inc1");
-    expect(core.alertText("warning", { ...inc, severity: "warning" }, "Database").title).toBe("Outlly Watchdog, Warning");
+    expect(core.alertText("warning", { ...inc, severity: "warning" }, "Database").title).toBe("Warning: Database");
     const r = core.alertText("recovery", { ...inc, resolvedAt: at(12) }, "Database");
-    expect(r.title).toBe("Outlly Watchdog, Recovered");
-    expect(r.body).toContain("has recovered");
-    expect(r.body).toContain("after 12 min");
+    expect(r.title).toBe("Recovered: Database");
+    expect(r.body).toBe("Working again after 12 min.\nIt was: Database did not answer.");
   });
   test("summarize: critical beats warning beats ok; nothing checked is unknown", () => {
     expect(core.summarize([], 0, 0).overall).toBe("unknown");
@@ -301,14 +302,13 @@ describe("engine: dashboard API down", () => {
     expect(d.find((x) => x.channel === "push")?.adminId).toBe(sup.id);
     expect(pushScript.calls).toHaveLength(1);
     const p = pushScript.calls[0];
-    expect(p.payload.t).toBe("Outlly Watchdog, Critical");
+    expect(p.payload.t).toBe("Critical: App & API");
     expect(p.payload.h).toBe(`/admin/health?incident=${inc.id}`);
     expect(p.payload.g).toBe(`watchdog:${inc.id}`);
     expect(p.payload.q).toBe(1);
     expect(p.urgency).toBe("high");
-    expect(String(p.payload.b)).toContain("App & API has failed");
-    expect(String(p.payload.b)).toContain("Affected service: App & API");
-    expect(String(p.payload.b)).toContain("Action: Open System Health");
+    expect(String(p.payload.b)).toContain("/api/health answered 500.");
+    expect(String(p.payload.b)).toMatch(/\nSince .*\d{1,2}:\d\d [ap]m\.$/);
     expect(emailScript.calls).toHaveLength(0);
     const bell = await db.adminEvent.findFirst({ where: { kind: "watchdog_critical" }, orderBy: { createdAt: "desc" } });
     expect(bell?.href).toBe(`/admin/health?incident=${inc.id}`);
@@ -330,7 +330,7 @@ describe("engine: dashboard API down", () => {
     const inc = (await openFor("app"))!;
     expect(inc.lastReminderAt?.getTime()).toBe(N(31).getTime());
     expect(sig(await deliveries(incId)).filter((x) => x.startsWith("reminder"))).toEqual(["reminder/bell/sent", "reminder/push/sent"]);
-    expect(pushScript.calls.at(-1)?.payload.t).toBe("Outlly Watchdog, Still critical");
+    expect(pushScript.calls.at(-1)?.payload.t).toBe("Still critical: App & API");
     await run(apiDown, ["app"], N(32));
     expect((await deliveries(incId)).filter((x) => x.kind === "reminder")).toHaveLength(2);
     expect((await openFor("app"))!.occurrences).toBe(4);
@@ -341,7 +341,7 @@ describe("engine: dashboard API down", () => {
     const inc = (await openFor("app"))!;
     expect(inc.status).toBe("open");
     expect(inc.okStreak).toBe(1);
-    expect(pushScript.calls.filter((c) => c.payload.t === "Outlly Watchdog, Recovered")).toHaveLength(0);
+    expect(pushScript.calls.filter((c) => c.payload.t === "Recovered: App & API")).toHaveLength(0);
   });
   test("the second passing check resolves it as the watchdog and sends exactly one recovery notification", async () => {
     const s = await run(okFetch, ["app"], N(34));
@@ -354,8 +354,9 @@ describe("engine: dashboard API down", () => {
     expect(inc.recoveryNotifiedAt).not.toBeNull();
     expect(sig(await deliveries(incId)).filter((x) => x.startsWith("recovery"))).toEqual(["recovery/bell/sent", "recovery/push/sent"]);
     const p = pushScript.calls.at(-1)!;
-    expect(p.payload.t).toBe("Outlly Watchdog, Recovered");
-    expect(String(p.payload.b)).toContain("App & API has failed has recovered");
+    expect(p.payload.t).toBe("Recovered: App & API");
+    expect(String(p.payload.b)).toContain("Working again after 34 min.");
+    expect(await db.adminEvent.count({ where: { href: `/admin/health?incident=${incId}` } })).toBe(1); // one row, first alert to recovery
     expect(p.payload.h).toBe(`/admin/health?incident=${incId}`);
     const notes = await db.healthIncidentNote.findMany({ where: { incidentId: incId } });
     expect(notes.some((n) => n.kind === "system" && n.text.startsWith("Recovered: 2 passing checks"))).toBe(true);
@@ -390,7 +391,7 @@ describe("engine: a warning that persists escalates once", () => {
     expect(inc.title).toBe("Upload is degraded");
     expect(sig(await deliveries(inc.id))).toEqual(["warning/bell/sent", "warning/push/sent"]);
     const p = pushScript.calls.at(-1)!;
-    expect(p.payload.t).toBe("Outlly Watchdog, Warning");
+    expect(p.payload.t).toBe("Warning: Upload");
     expect(p.urgency).toBe("normal");
     expect(p.payload.q).toBeUndefined();
   });
@@ -399,9 +400,9 @@ describe("engine: a warning that persists escalates once", () => {
     expect(s.escalated).toEqual(["upload"]);
     const inc = (await openFor("upload"))!;
     expect(inc.severity).toBe("critical");
-    expect(inc.title).toBe("Upload has failed");
+    expect(inc.title).toBe("Upload is still degraded");
     expect(inc.escalatedAt?.getTime()).toBe(N(31).getTime());
-    expect(pushScript.calls.at(-1)?.payload.t).toBe("Outlly Watchdog, Escalated to critical");
+    expect(pushScript.calls.at(-1)?.payload.t).toBe("Now critical: Upload");
     const s2 = await run(okFetch, ["upload"], N(32));
     expect(s2.escalated).toEqual([]);
     const d = await deliveries(inc.id);
@@ -756,6 +757,7 @@ describe("admin API: System Health, incidents, alert devices", () => {
     const d = await (await GET(incidentRoute.GET as Handler, path)).json();
     expect(d.incident.status).toBe("open");
     expect(d.incident.resolvedAt).toBeNull();
+    expect(d.incident.ackAt).toBeNull(); // R1626: reopened means nobody is on it yet
     expect(d.notes.length).toBeGreaterThanOrEqual(7);
     expect(d.checks.length).toBeGreaterThanOrEqual(1);
     expect(Array.isArray(d.deliveries)).toBe(true);

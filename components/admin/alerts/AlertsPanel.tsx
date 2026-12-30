@@ -117,11 +117,12 @@ export function AlertsPanel({ initial, name }: { initial: AlertsState; name: str
     });
   const test = (id?: string) =>
     run(id ? `test-${id}` : "test", async () => {
-      const r = await patch<{ test: { devices: number; accepted: number; failed: number } }>({ action: "test", ...(id ? { id } : {}) });
+      const r = await patch<{ test: { devices: number; accepted: number; retrying: number; failed: number } }>({ action: "test", ...(id ? { id } : {}) });
       setS((x) => ({ ...x, ...r }));
       const t = r.test;
       if (!t.devices) toast("No device to send to. Turn alerts on here first, or unmute one.", "error");
       else if (t.accepted === t.devices) toast(t.devices === 1 ? "Sent. It should appear in a few seconds." : `Sent to ${t.devices} devices. They should appear in a few seconds.`);
+      else if (!t.failed) toast(`${t.accepted} of ${t.devices} devices accepted it. The rest did not answer and are tried again within a minute.`);
       else toast(`${t.accepted} of ${t.devices} devices accepted it. The record below says why.`, "error");
       // The device reports back when the alert is on screen: look again shortly.
       window.setTimeout(() => void reload(), 5000);
@@ -244,7 +245,7 @@ export function AlertsPanel({ initial, name }: { initial: AlertsState; name: str
         </Card>
         <Card data-enter>
           <CardTitle action={s.quietNow ? <Pill tone="info">Quiet now</Pill> : undefined}>Quiet hours</CardTitle>
-          <SwitchRow label="Hold ordinary alerts" hint="Critical ones still come through: failed publishing, urgent tickets, security." on={s.prefs.quiet.on} disabled={!!busy} onChange={(v) => prefs({ quiet: { on: v } }, "quiet")} />
+          <SwitchRow label="Hold ordinary alerts" hint="Critical ones still come through: outages, failed publishing, urgent tickets, security." on={s.prefs.quiet.on} disabled={!!busy} onChange={(v) => prefs({ quiet: { on: v } }, "quiet")} />
           <div className={cn("mt-2 grid grid-cols-2 gap-3 max-[359px]:grid-cols-1", !s.prefs.quiet.on && "opacity-60")}>
             {(["start", "end"] as const).map((k) => (
               <div key={k} className="min-w-0">

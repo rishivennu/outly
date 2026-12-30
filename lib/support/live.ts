@@ -156,12 +156,12 @@ async function alertTeam(sessionId: string, m: WebPushMessage, o: { first?: bool
   }
   await later(async () => {
     const r = await webPushToAdmins(m, { roles: LIVE_ROLES, urgency: "high", ttl: 24 * 3600, retries: 1 });
-    handoffLog(o.first ? "alerted" : "alerted_followup", { sessionId, devices: r.devices, sent: r.sent, failed: r.failed, dropped: r.dropped });
+    handoffLog(o.first ? "alerted" : "alerted_followup", { sessionId, devices: r.devices, sent: r.sent, retrying: r.retrying, failed: r.failed, dropped: r.dropped });
     if (o.first)
       await db.supportAssignment
         .updateMany({
           where: { sessionId, action: "alerted" },
-          data: { note: r.devices ? `${r.sent} of ${r.devices} device${r.devices === 1 ? "" : "s"} reached${r.failed ? `, ${r.failed} failed` : ""}` : "No team device has phone alerts on" },
+          data: { note: r.devices ? `${r.sent} of ${r.devices} device${r.devices === 1 ? "" : "s"} reached${r.retrying ? `, ${r.retrying} will be tried again` : ""}${r.failed ? `, ${r.failed} failed` : ""}` : "No team device has phone alerts on" },
         })
         .catch(() => {});
   });

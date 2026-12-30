@@ -25,6 +25,7 @@ const STRENGTH = 25; // px, the plugin's "strength" (refractionStrength)
 const CA = 5; // px, the plugin's "ca" (chromatic aberration)
 const SELECTOR = ".lg-glass, html[data-app] .liquid, [data-lens]";
 const MAX_FILTERS = 48;
+const MOVING = 120; // ms: resizes closer together than this are one surface on the move
 
 function chromium(): boolean {
   const brands = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands;
@@ -214,6 +215,9 @@ export function LiquidGlass() {
 
     const filters = new Map<string, SVGFilterElement>(); // key -> filter, oldest first
     const keyOf = new Map<HTMLElement, string>();
+    const drawn = new Map<HTMLElement, { size: string; at: number }>(); // the size a node's lens was made for, and when
+    const moving = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+    const sizeOf = (node: HTMLElement) => `${Math.round(node.offsetWidth)}x${Math.round(node.offsetHeight)}`;
 
     const prune = () => {
       if (filters.size <= MAX_FILTERS) return;
@@ -240,6 +244,7 @@ export function LiquidGlass() {
         filters.set(key, f);
       }
       keyOf.set(node, key);
+      drawn.set(node, { size: `${w}x${h}`, at: performance.now() });
       node.style.setProperty("--lg-url", `url(#lg-${key})`);
       node.setAttribute("data-lg-ready", "");
       prune();
@@ -252,7 +257,18 @@ export function LiquidGlass() {
       pending.add(node);
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; pending.forEach(apply); pending.clear(); });
     };
-    const ro = new ResizeObserver((entries) => entries.forEach((e) => queue(e.target as HTMLElement)));
+    // R1626: a lens is an image drawn for one exact size, a few ms each. A surface that keeps changing size (a menu
+    // growing, the rail opening) had a new one drawn every frame. The first new size still gets its lens at once; if
+    // more follow, the plain frosted glass from the stylesheet carries the surface until it has stopped.
+    const resized = (node: HTMLElement) => {
+      const was = drawn.get(node);
+      const t = moving.get(node);
+      if (!t && (!was || was.size === sizeOf(node) || performance.now() - was.at > MOVING)) return queue(node);
+      if (t) clearTimeout(t);
+      else node.removeAttribute("data-lg-ready");
+      moving.set(node, setTimeout(() => { moving.delete(node); queue(node); }, MOVING));
+    };
+    const ro = new ResizeObserver((entries) => entries.forEach((e) => resized(e.target as HTMLElement)));
     const watch = (node: HTMLElement) => { if (!keyOf.has(node)) { keyOf.set(node, ""); ro.observe(node); queue(node); } };
     const scan = (scope: ParentNode) => {
       if (scope instanceof HTMLElement && scope.matches(SELECTOR)) watch(scope);
@@ -260,8 +276,8 @@ export function LiquidGlass() {
     };
     const forget = (node: Node) => {
       if (!(node instanceof HTMLElement)) return;
-      const gone = [node, ...node.querySelectorAll<HTMLElement>("[data-lg-ready]")];
-      gone.forEach((n) => { if (keyOf.has(n)) { ro.unobserve(n); keyOf.delete(n); } });
+      // Asked of the list, not of the page: a surface that is changing size carries no mark to find it by.
+      for (const n of [...keyOf.keys()]) if (node.contains(n)) { ro.unobserve(n); keyOf.delete(n); drawn.delete(n); clearTimeout(moving.get(n)); moving.delete(n); }
     };
 
     scan(document);
@@ -278,6 +294,7 @@ export function LiquidGlass() {
     return () => {
       mo.disconnect();
       ro.disconnect();
+      moving.forEach((t) => clearTimeout(t));
       if (raf) cancelAnimationFrame(raf);
       keyOf.forEach((_, n) => { n.removeAttribute("data-lg-ready"); n.style.removeProperty("--lg-url"); });
       svg.remove();

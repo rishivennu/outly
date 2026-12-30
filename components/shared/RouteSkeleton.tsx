@@ -68,13 +68,19 @@ function Shape({ shape, tabs, longTitle }: { shape: SkeletonShape; tabs?: React.
     case "platform":
       return (
         <>
-          <div className="mt-8 flex items-center gap-4">
-            <div className="skeleton h-16 w-16 shrink-0 rounded-full" />
-            <div className="w-full space-y-2.5">
-              <Bar className="h-3 w-32" />
-              <Bar className="h-10 w-72 max-w-[80%] rounded-xl" />
+          {/* R1626: the header as it is now, so a phone's row of platforms stays in its place from one platform to the next. */}
+          <div className="mt-3 flex items-center gap-3">
+            <div className="skeleton h-12 w-12 shrink-0 rounded-full sm:h-14 sm:w-14" />
+            <div className="w-full space-y-2">
+              <Bar className="h-6 w-56 max-w-[70%] rounded-xl sm:h-7" />
+              <Bar className="h-3.5 w-32" />
             </div>
           </div>
+          <div className="mt-2 flex h-11 items-center justify-between">
+            <Bar className="h-11 w-28 rounded-full" />
+            <Bar className="mr-14 h-6 w-14 rounded-full" />
+          </div>
+          <div className="mt-2 flex h-11 gap-1 overflow-hidden sm:gap-1.5">{[0, 1, 2, 3, 4, 5].map((i) => <Bar key={i} className="h-11 min-w-11 flex-1 rounded-[14px]" />)}</div>
           <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Stat key={i} />)}</div>
           <Panel className="mt-3 h-80" />
         </>

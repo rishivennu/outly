@@ -5,7 +5,7 @@ import { backgroundAlerts, idleFor, pollable } from "@/lib/client/idle";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, BellRing, Bell as BellIcon, CreditCard, Gauge, HardDrive, Handshake, Headset, KeyRound, LifeBuoy, MessageSquareHeart, Newspaper, Plug, Send, Settings2, ShieldAlert, ShoppingBag, Tag, Sparkles, Undo2, UserPlus, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, BellRing, Bell as BellIcon, CreditCard, Gauge, HardDrive, Handshake, Headset, KeyRound, LifeBuoy, MessageSquareHeart, Newspaper, Plug, Send, Settings2, ShieldAlert, ShieldCheck, ShoppingBag, Tag, Sparkles, Undo2, UserPlus, Volume2, VolumeX, X } from "lucide-react";
 import { levelOf, ruleOf } from "@/lib/admin/notify-core";
 import { ADMIN_EVENTS } from "./AdminPushBridge";
 import { useToast } from "@/components/shared/Toast";
@@ -24,12 +24,12 @@ const BELL_LAST = "outly-bell-last";
 const ICON: Record<string, typeof Tag> = {
   payment_failed: AlertTriangle, subscription_new: CreditCard, subscription_canceled: Undo2, refund: Undo2, store_refund: Undo2, store_sale: ShoppingBag, ticket_new: LifeBuoy, ticket_urgent: LifeBuoy, live_request: Headset, live_urgent: Headset,
   plan_changed: Tag, integration: Plug, behavior_analysis: Sparkles, signup: UserPlus, waitlist: UserPlus, feedback_new: MessageSquareHeart, partner: Handshake, partner_application: Handshake, security: ShieldAlert,
-  ops_publish_failures: Send, ops_rate_limit: Gauge, ops_oauth: KeyRound, ops_storage: HardDrive, storage: HardDrive, ai_outage: Sparkles,
+  ops_publish_failures: Send, ops_rate_limit: Gauge, ops_oauth: KeyRound, ops_storage: HardDrive, storage: HardDrive, ai_outage: Sparkles, watchdog_recovery: ShieldCheck,
 };
 const iconOf = (kind: string) => ICON[kind] ?? (kind.startsWith("blog.") ? Newspaper : kind.startsWith("watchdog_") ? ShieldAlert : BellIcon);
 /** R1623: what is worth a push is worth a toast (lib/admin/notify-core.ts), so a new kind never needs a second list here. */
 const loud = (kind: string) => !!ruleOf(kind).push;
-const bad = (kind: string) => kind !== "watchdog_recovery" && (levelOf(kind) === "critical" || kind === "payment_failed");
+const bad = (kind: string) => levelOf(kind) === "critical" || kind === "payment_failed";
 /** Touch screens focus a tapped button, which would leave its focus-within tooltip standing; there the label is aria only. */
 const TOUCH_TIP = "[@media(hover:none)]:[&>.admin-tip]:!hidden";
 
@@ -295,7 +295,7 @@ export function Bell({ role }: { role: AdminRole }) {
                             {e.title}
                             {(e.count ?? 1) > 1 && <span className="inline-flex h-5 items-center rounded-full bg-secondary px-2 text-[11.5px] font-semibold text-muted-foreground tabular">{e.count} times</span>}
                           </span>
-                          {e.body && <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{e.body}</span>}
+                          {e.body && <span className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">{e.body}</span>}
                         </span>
                         <span className="shrink-0 text-[11px] text-muted-foreground">{ago(when(e))}</span>
                       </span>

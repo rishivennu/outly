@@ -15,9 +15,9 @@ import { notifyIncident } from "./alerts";
  *
  * Per service: run the probe when due, keep the result (HealthCheck), then move the incident state machine:
  * warning / critical open or extend ONE incident per service (repeats grouped), passing checks build an
- * okStreak and after RECOVERY_OK_STREAK the incident resolves itself and admins hear exactly once. Warnings that
- * persist or repeat escalate to critical. Unresolved criticals get a reminder. Admin actions (acknowledge,
- * investigate, assign) never change this: a resolve by hand is the only other way out.
+ * okStreak and after RECOVERY_OK_STREAK the incident resolves itself and admins hear exactly once. On a critical
+ * service a warning that persists or repeats escalates. Criticals nobody has picked up get reminders, further and
+ * further apart (R1626). Admin actions never close an incident: a resolve by hand is the only other way out.
  */
 
 export const LAST_CYCLE_KEY = "health:last-cycle";
@@ -101,7 +101,7 @@ export async function runHealthCycle(opts: CycleOpts): Promise<CycleSummary> {
       const r = await runCheck(svc.check, { ...ctxBase, arg: svc.arg });
       if (r.threw) sum.threw++;
       sum.ran.push(svc.id);
-      await settle(svc, r, now, sum, cfg.muted.includes(svc.id) || !!opts.quiet).catch((e) => console.error("[watchdog] settle", svc.id, e));
+      await settle(svc, r, now, sum, cfg.muted.includes(svc.id) || !!svc.follows || !!opts.quiet).catch((e) => console.error("[watchdog] settle", svc.id, e));
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pool.length) }, worker));
@@ -167,8 +167,11 @@ async function settle(svc: MonitoredService, r: CheckResult, now: Date, sum: Cyc
   const data: Record<string, unknown> = { occurrences: { increment: 1 }, lastObservedAt: now, okStreak: 0, description: r.detail.slice(0, 500), errorDetail: r.detail.slice(0, 500), affectedCount: Math.max(open.affectedCount, r.affected ?? 0) };
   if (r.cause && !open.likelyCause) data.likelyCause = r.cause;
   const bumped = { ...open, occurrences: open.occurrences + 1 };
-  const escalate = open.severity === "warning" && (severity === "critical" || shouldEscalate(bumped, now.getTime()));
-  if (escalate) Object.assign(data, { severity: "critical", escalatedAt: now, title: titleFor(svc, "critical") });
+  const escalate = open.severity === "warning" && (severity === "critical" || shouldEscalate(bumped, now.getTime(), svc.criticality));
+  // R1626: a warning that only lasted long did not fail, so the headline does not say it did.
+  if (escalate) Object.assign(data, { severity: "critical", escalatedAt: now, title: severity === "critical" ? titleFor(svc, "critical") : `${svc.name} is still degraded` });
+  // Somebody acknowledged the warning, not this: the critical asks again. An admin who is already on it stays on it.
+  if (escalate && open.status === "acknowledged") Object.assign(data, { status: "open", ackAt: null, ackById: null });
   const inc = await db.healthIncident.update({ where: { id: open.id }, data });
   sum.updated.push(svc.id);
   if (escalate) {

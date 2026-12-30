@@ -16,7 +16,7 @@ export const ADMIN_CATEGORY_INFO: Record<AdminCategory, { title: string; hint: s
   money: { title: "Payments and plans", hint: "New subscriptions, sales, failed payments, cancellations and refunds.", push: true },
   support: { title: "Support and feedback", hint: "New tickets and feedback from creators. Live chat requests always reach the live team.", push: true },
   partners: { title: "Partner program", hint: "Applications, answers and deliverables.", push: true },
-  operations: { title: "Operations", hint: "Failure spikes, rate limits, app crashes, AI outages and storage. Watchdog incidents always reach super admins.", push: true },
+  operations: { title: "Operations", hint: "Failure spikes, rate limits, app crashes, AI outages and storage. Critical Watchdog incidents always reach super admins.", push: true },
   security: { title: "Security", hint: "Two-step sign-in changes and locked sign-ins on admin accounts.", push: true },
   content: { title: "Blog", hint: "Drafts ready for review, articles that went live or failed.", push: false },
   team: { title: "Team activity", hint: "Settings and records changed by an admin.", push: false },
@@ -100,7 +100,8 @@ export function ruleOf(kind: string): Rule {
   const r = RULES[kind];
   if (r) return r;
   if (kind.startsWith("blog.")) return { area: "content", cat: "content", push: LOUD_BLOG.has(kind), level: /failed/.test(kind) ? "warning" : "info", group: /failed/.test(kind) ? 180 : undefined };
-  if (kind.startsWith("watchdog_")) return { area: "health", cat: "operations", push: "own", level: kind === "watchdog_recovery" ? "info" : "critical" };
+  // Its key is one incident, so the row is found however long that incident stays open.
+  if (kind.startsWith("watchdog_")) return { area: "health", cat: "operations", push: "own", level: kind === "watchdog_recovery" ? "info" : kind === "watchdog_warning" ? "warning" : "critical", group: Infinity };
   return { area: "team", cat: "team", push: false };
 }
 export const areaOf = (kind: string): AdminArea => ruleOf(kind).area;
@@ -109,6 +110,8 @@ export const levelOf = (kind: string): AdminLevel => ruleOf(kind).level ?? "info
 /** The key two events share when they are the same problem, or null when each one stands alone (a payment, a signup). */
 export function groupKeyOf(kind: string, title: string, given?: string) {
   if (!ruleOf(kind).group) return null;
+  // R1626: one Watchdog incident is one row from its first alert to its recovery, whatever each message is called.
+  if (kind.startsWith("watchdog_")) return given ? `watchdog:${given}` : null;
   // Counts and ids in a title change from one repeat to the next; the problem does not.
   return `${kind}:${given ?? title.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim()}`.slice(0, 180);
 }

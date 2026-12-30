@@ -196,7 +196,7 @@ describe("R1623 admin delivery", () => {
     await admin();
     answers = [500];
     const r = await webPushToAdmins({ title: "Database", body: "down", tag: "watchdog:db", kind: "watchdog_critical" }, { roles: ["super"] });
-    expect([r.sent, r.failed]).toEqual([0, 1]);
+    expect([r.sent, r.retrying, r.failed]).toEqual([0, 1, 0]);
     const row = (await db.pushDelivery.findFirst())!;
     expect(row.status).toBe("retrying");
     await drainAdminPushes(row.nextAt!);
