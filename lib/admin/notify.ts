@@ -19,20 +19,37 @@ import type { AdminRole } from "./perms";
 const SUB = { id: true, adminId: true, device: true, client: true, endpoint: true, p256dh: true, auth: true, vapidKey: true, failures: true, admin: { select: { active: true } } } as const;
 export type AdminEventOpts = { /** Names the problem when the title changes from one repeat to the next. */ groupKey?: string; /** false: bell only, whatever the catalogue says. */ push?: boolean; /** A check that runs every few minutes found the same thing still going on: the open row gets the newest words, and nothing is counted or pushed again. */ refresh?: boolean };
 
+/*
+ * Reports of one problem take turns. Looking for the open row and then writing is two steps, so two reports in the
+ * same moment both found nothing and both wrote a row (and rang twice). The site is one process, so a line kept in
+ * memory is enough; while a deploy swaps processes two can still overlap for a moment.
+ */
+const lines = new Map<string, Promise<void>>();
+function inTurn<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const mine = (lines.get(key) ?? Promise.resolve()).then(job);
+  const tail = mine.then(() => {}, () => {});
+  lines.set(key, tail);
+  void tail.then(() => void (lines.get(key) === tail && lines.delete(key)));
+  return mine;
+}
+
 /** Records the event (or raises the count of the row it repeats) and queues the pushes. Never throws. */
 export async function raiseAdminEvent(kind: string, title: string, body?: string, href?: string, opts: AdminEventOpts = {}, now = new Date()) {
   try {
     const groupKey = groupKeyOf(kind, title, opts.groupKey);
-    if (groupKey) {
-      const since = new Date(now.getTime() - ruleOf(kind).group! * 60_000);
-      const open = await db.adminEvent.findFirst({ where: { groupKey, createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, select: { id: true } });
-      if (open) {
-        const row = await db.adminEvent.update({ where: { id: open.id }, data: { ...(opts.refresh ? {} : { count: { increment: 1 } }), lastAt: now, title, ...(body ? { body } : {}), ...(href ? { href } : {}) } });
-        if (opts.push !== false && !opts.refresh && speaksAgain(row.count)) await enqueue({ id: row.id, kind, title: `${title} (${row.count} times)`, body, href }, `${row.id}:${row.count}`, now);
-        return { id: row.id, repeated: true };
+    const write = async () => {
+      if (groupKey) {
+        const since = new Date(now.getTime() - ruleOf(kind).group! * 60_000);
+        const open = await db.adminEvent.findFirst({ where: { groupKey, createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, select: { id: true } });
+        if (open) return { repeated: true, row: await db.adminEvent.update({ where: { id: open.id }, data: { ...(opts.refresh ? {} : { count: { increment: 1 } }), lastAt: now, title, ...(body ? { body } : {}), ...(href ? { href } : {}) } }) };
       }
+      return { repeated: false, row: await db.adminEvent.create({ data: { kind, title, body, href, groupKey } }) };
+    };
+    const { row, repeated } = groupKey ? await inTurn(groupKey, write) : await write();
+    if (repeated) {
+      if (opts.push !== false && !opts.refresh && speaksAgain(row.count)) await enqueue({ id: row.id, kind, title: `${title} (${row.count} times)`, body, href }, `${row.id}:${row.count}`, now);
+      return { id: row.id, repeated: true };
     }
-    const row = await db.adminEvent.create({ data: { kind, title, body, href, groupKey } });
     if (opts.push !== false) await enqueue({ id: row.id, kind, title, body, href }, row.id, now);
     return { id: row.id, repeated: false };
   } catch (e) {

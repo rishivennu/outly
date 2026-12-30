@@ -150,6 +150,26 @@ describe("R1623 admin delivery", () => {
     expect(rows[0].count).toBe(5);
     expect(await db.pushDelivery.count()).toBe(1);
   });
+  test("the same problem reported several times in the same moment is still one row, and the last words are the last report's", async () => {
+    await admin();
+    await Promise.all([1, 2, 3, 4, 5, 6].map((i) => raiseAdminEvent("ops_rate_limit", "YouTube is limiting our requests", `${i} requests`, "/admin/health", { groupKey: "youtube" })));
+    const rows = await db.adminEvent.findMany({ where: { kind: "ops_rate_limit" } });
+    expect(rows.length).toBe(1);
+    expect(rows[0].count).toBe(6);
+    expect(rows[0].body).toBe("6 requests");
+    // A report that fails does not hold up the ones behind it.
+    const real = db.adminEvent.findFirst;
+    let once = true;
+    (db.adminEvent as unknown as { findFirst: unknown }).findFirst = ((...a: Parameters<typeof real>) => (once ? ((once = false), Promise.reject(new Error("db away"))) : real.apply(db.adminEvent, a))) as unknown;
+    try {
+      const [a, b] = await Promise.all([raiseAdminEvent("ops_rate_limit", "YouTube is limiting our requests", "7", "/admin/health", { groupKey: "youtube" }), raiseAdminEvent("ops_rate_limit", "YouTube is limiting our requests", "8", "/admin/health", { groupKey: "youtube" })]);
+      expect(a).toBeNull();
+      expect(b?.repeated).toBe(true);
+    } finally {
+      (db.adminEvent as unknown as { findFirst: unknown }).findFirst = real;
+    }
+    expect((await db.adminEvent.findMany({ where: { kind: "ops_rate_limit" } })).map((r) => [r.count, r.body])).toEqual([[7, "8"]]);
+  });
   test("a check that keeps finding the same thing refreshes the row without counting it up or ringing again", async () => {
     await admin();
     for (let i = 1; i <= 12; i++) await raiseAdminEvent("ops_rate_limit", "YouTube is limiting our requests", `${i} requests`, "/admin/health", { groupKey: "youtube", refresh: true });
