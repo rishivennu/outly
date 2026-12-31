@@ -196,7 +196,7 @@ describe("R1378 page scripts fetched ahead", () => {
     expect(route).toMatch(/\.catch\(\(\): string\[\] => \{\s*kept = null;\s*return \[\];\s*\}\)/); // a failed read is tried again
     const boot = read("components/admin/AdminBoot.tsx");
     expect(boot).toContain("c?.saveData");
-    expect(boot).toContain("sessionStorage.getItem(WARM_KEY)");
+    expect(boot).toContain("sessionStorage.getItem(WARM_KEY) === BUILD"); // R1632: per build
     expect(boot).toContain('l.rel = "prefetch";');
     expect(layout).toContain("<WarmChunks />");
   });

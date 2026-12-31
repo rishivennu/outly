@@ -53,7 +53,7 @@ export function AdminMenu({ open, onClose, design, admin, path, groups, isOn, co
       byPointer={byPointer}
       head={{
         lead: (
-          <Link href="/admin/account" data-mi="" onClick={onClose} aria-current={path === "/admin/account" ? "page" : undefined} className="group flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 outline-none transition-colors duration-nav ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-foreground/[0.09] aria-[current=page]:bg-foreground/[0.06] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-foreground/[0.06]">
+          <Link prefetch={false} href="/admin/account" data-mi="" onClick={onClose} aria-current={path === "/admin/account" ? "page" : undefined} className="group flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 outline-none transition-colors duration-nav ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-foreground/[0.09] aria-[current=page]:bg-foreground/[0.06] motion-reduce:transition-none [@media(hover:hover)]:hover:bg-foreground/[0.06]">
             <OrbAvatar seed={admin.name} size={44} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] font-semibold">{admin.name}</span>
@@ -82,7 +82,7 @@ export function AdminMenu({ open, onClose, design, admin, path, groups, isOn, co
               const on = isOn(path, href);
               const n = count(area);
               return (
-                <Link key={href} href={href} data-mi="" onClick={onClose} aria-current={on ? "page" : undefined} aria-label={n > 0 ? `${label}, ${n} open` : undefined} className={cn(GLASS_ROW, on ? GLASS_ON : GLASS_IDLE)}>
+                <Link prefetch={false} key={href} href={href} data-mi="" onClick={onClose} aria-current={on ? "page" : undefined} aria-label={n > 0 ? `${label}, ${n} open` : undefined} className={cn(GLASS_ROW, on ? GLASS_ON : GLASS_IDLE)}>
                   <Icon className={GLASS_ICON} strokeWidth={1.9} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{label}</span>
                   {n > 0 && (
@@ -99,7 +99,7 @@ export function AdminMenu({ open, onClose, design, admin, path, groups, isOn, co
       <Section title="Display">
         <ContrastToggle className={cn(GLASS_CONTROL, "aria-[checked=false]:text-foreground/85")} />
         {extra}
-        <Link href="/" data-mi="" onClick={onClose} className={cn(GLASS_ROW, GLASS_IDLE)}>
+        <Link prefetch={false} href="/" data-mi="" onClick={onClose} className={cn(GLASS_ROW, GLASS_IDLE)}>
           <Globe className={GLASS_ICON} strokeWidth={1.9} aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">View the site</span>
         </Link>

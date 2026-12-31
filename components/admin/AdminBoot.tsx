@@ -22,6 +22,8 @@ export function AdminArea() {
 }
 
 const WARM_KEY = "outlly:admin:warm";
+// R1632: remembered per build. A tab left open across a release kept the old mark and never fetched the new files.
+const BUILD = process.env.NEXT_PUBLIC_BUILD || "dev";
 type Conn = { saveData?: boolean; effectiveType?: string };
 
 /** Fetch a few at a time, only while the browser is idle, into the HTTP cache. Returns a stop. */
@@ -61,7 +63,7 @@ export function warmFiles(files: string[], per = 6, gap = 250): () => void {
 /**
  * R1378: the first visit to each admin page after a release used to wait a second round trip, for that page's own
  * script files, after the server had already answered. A few seconds after the console has settled, once per app
- * session, this asks which files the other pages need (/api/admin/warm, read from the build's own manifest) and
+ * session and build, this asks which files the other pages need (/api/admin/warm, read from the build's own manifest) and
  * fetches them at idle priority, so a tap finds them on the device. Skipped on Save-Data and on 2G.
  */
 export function WarmChunks() {
@@ -69,7 +71,7 @@ export function WarmChunks() {
     const c = (navigator as Navigator & { connection?: Conn }).connection;
     if (c?.saveData || /(^|-)2g$/.test(c?.effectiveType ?? "")) return;
     try {
-      if (sessionStorage.getItem(WARM_KEY)) return;
+      if (sessionStorage.getItem(WARM_KEY) === BUILD) return;
     } catch {
       return; // storage blocked: do not repeat this on every page
     }
@@ -82,7 +84,7 @@ export function WarmChunks() {
           if (!res.ok || off) return;
           const { files } = (await res.json()) as { files?: string[] };
           if (off || !Array.isArray(files)) return;
-          sessionStorage.setItem(WARM_KEY, "1");
+          sessionStorage.setItem(WARM_KEY, BUILD);
           stop = warmFiles(files);
         } catch {
           /* best effort: the files are fetched on demand as before */

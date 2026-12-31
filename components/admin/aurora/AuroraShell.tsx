@@ -11,11 +11,12 @@ import { ContrastToggle } from "@/components/shared/ContrastToggle";
 import { Button } from "@/components/ui/button";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
 import type { AdminArea, AdminRole } from "@/lib/admin/perms";
-import { NAV } from "@/components/admin/AdminShell";
+import { NAV, warmPages } from "@/components/admin/AdminShell";
 import { AdminCommand } from "@/components/admin/AdminCommand";
 import { Bell } from "@/components/admin/Bell";
 import { Tooltip } from "@/components/admin/ui";
 import { MoveNudge, useNavIntent } from "@/components/admin/nav-intent";
+import { useWarmNav } from "@/components/admin/warm-nav";
 import { DesignSwitch } from "./DesignSwitch";
 import { AuroraDrawer } from "./AuroraDrawer";
 import { ACCOUNT_HREF, AuroraPills, AuroraTabs, isAccount, locate, visibleGroups } from "./AuroraNav";
@@ -43,13 +44,16 @@ export function AuroraShell({ admin, badges, children }: { admin: { name: string
   useEffect(() => setOpen(false), [path]);
   // R1378: same as the classic shell: the page is flagged while the next one loads (globals.css dims it).
   const { pending, onClickCapture } = useNavIntent(path);
+  // R1632: same as the classic shell: a menu page is asked for before its click.
+  const { pages, keep } = useMemo(() => warmPages(admin.role), [admin.role]);
+  const warm = useWarmNav(path, pages, keep);
 
   return (
-    <div className="admin-root aurora sky-host relative isolate flex min-h-dvh flex-col" data-admin-design="aurora" onClickCapture={onClickCapture}>
+    <div className="admin-root aurora sky-host relative isolate flex min-h-dvh flex-col" data-admin-design="aurora" onClickCapture={onClickCapture} {...warm}>
       <MoveNudge on={pending} />
       <header ref={top} data-lifted={lifted ? "" : undefined} className="au-header sticky top-0 z-[var(--admin-z-header)] pt-[var(--sa-t)]">
         <div className="mx-auto flex h-[60px] w-full max-w-[1480px] items-center gap-3 pl-[max(1rem,var(--sa-l))] pr-[max(0.75rem,calc(var(--sa-r)+0.5rem))] sm:px-6 lg:h-16 lg:px-8">
-          <Link href="/admin" aria-label="Admin overview" className={cn("au-brand flex min-h-11 shrink-0 items-center gap-2 rounded-full pr-1", RING)}>
+          <Link prefetch={false} href="/admin" aria-label="Admin overview" className={cn("au-brand flex min-h-11 shrink-0 items-center gap-2 rounded-full pr-1", RING)}>
             <OutllyBrand variant="icon" size={26} label={false} />
             <span className="au-brand-pill rounded-full px-2.5 py-1 text-[13px] font-semibold leading-none tracking-[-0.01em]">Admin</span>
           </Link>
@@ -63,7 +67,7 @@ export function AuroraShell({ admin, badges, children }: { admin: { name: string
             <ContrastToggle label={false} className={cn("hidden h-11 w-11 justify-center px-0 lg:inline-flex", RING)} />
             <DesignSwitch current="aurora" />
             <Tooltip text="My account" side="bottom" className={cn("hidden sm:flex", TOUCH_TIP)}>
-              <Link href={ACCOUNT_HREF} aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("au-avatar grid h-11 w-11 place-items-center rounded-full", RING)}>
+              <Link prefetch={false} href={ACCOUNT_HREF} aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("au-avatar grid h-11 w-11 place-items-center rounded-full", RING)}>
                 <OrbAvatar seed={admin.name} size={30} />
               </Link>
             </Tooltip>

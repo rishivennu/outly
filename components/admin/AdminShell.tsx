@@ -18,11 +18,12 @@ import { Button } from "@/components/ui/button";
 import { T } from "@/lib/motion/tokens";
 import { usePressFx } from "@/lib/motion/useFluid";
 import { useHeaderScroll } from "@/lib/client/header-scroll";
-import { AdminTabBar } from "./AdminTabBar";
+import { adminTabs, AdminTabBar } from "./AdminTabBar";
 import { AdminCommand } from "./AdminCommand";
 import { AdminDock } from "./AdminDock";
 import { AdminMenu } from "./AdminMenu";
 import { MoveNudge, useNavIntent } from "./nav-intent";
+import { useWarmNav } from "./warm-nav";
 
 /** 1163: five groups. Run is the daily console, Insights is read-only analysis, Setup is configuration, Administration is who may do what. */
 export type NavGroup = "Run" | "Insights" | "Content Studio" | "Support" | "Setup" | "Administration";
@@ -104,6 +105,9 @@ export const active = (path: string, href: string) => {
   return !NAV.some((n) => n.href !== href && n.href.length > href.length && (path === n.href || path.startsWith(n.href + "/")));
 };
 
+/** R1632: what useWarmNav may ask for ahead of a click (every menu page this role opens) and what it keeps ready (the phone bar's). */
+export const warmPages = (role: AdminRole) => ({ pages: NAV.filter((n) => can(role, n.area)).map((n) => n.href), keep: adminTabs(NAV, role, "", active).tabs.map((t) => t.href) });
+
 /**
  * Slim-mode tooltips. The nav sits in a scroller, which would clip a CSS tooltip popping out to its right, so the
  * hovered or focused item reports where it is and one fixed-position tooltip is drawn outside the scroller.
@@ -141,7 +145,7 @@ function NavItem({ href, label, icon: Icon, on, n, slim, layoutId, tip }: { href
   const text = n > 0 ? `${label} (${n} open)` : label;
   const hover = slim && tip ? { onPointerEnter: (e: React.PointerEvent<HTMLElement>) => tip.show(e.currentTarget, text), onPointerLeave: tip.hide, onFocus: (e: React.FocusEvent<HTMLElement>) => tip.show(e.currentTarget, text), onBlur: tip.hide } : {};
   return (
-    <Link
+    <Link prefetch={false}
       href={href}
       aria-current={on ? "page" : undefined}
       aria-label={slim && n > 0 ? `${label}, ${n} open` : undefined}
@@ -210,7 +214,7 @@ function Footer({ admin, path, slim = false, onDock }: { admin: { name: string; 
     return (
       <div className="flex flex-col items-center gap-1 border-t border-border/60 px-3 pb-3 pt-3">
         <Tooltip text="My account" side="right" className="flex">
-          <Link href="/admin/account" aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("grid h-11 w-11 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-10 lg:w-10", mine && "bg-lime")}>
+          <Link prefetch={false} href="/admin/account" aria-current={mine ? "page" : undefined} aria-label={`My account, ${admin.name}`} className={cn("grid h-11 w-11 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-10 lg:w-10", mine && "bg-lime")}>
             <OrbAvatar seed={admin.name} size={28} />
           </Link>
         </Tooltip>
@@ -227,14 +231,14 @@ function Footer({ admin, path, slim = false, onDock }: { admin: { name: string; 
         <ThemeToggle compact plain />
         {dockBtn}
         <Tooltip text="View the site" side="top" className="ml-auto flex">
-          <Link href="/" aria-label="View the site" className="inline-flex h-9 w-9 shrink-0 touch:h-11 touch:w-11 items-center justify-center rounded-full text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground">
+          <Link prefetch={false} href="/" aria-label="View the site" className="inline-flex h-9 w-9 shrink-0 touch:h-11 touch:w-11 items-center justify-center rounded-full text-muted-foreground [@media(hover:hover)]:hover:bg-secondary [@media(hover:hover)]:hover:text-foreground">
             <Globe className="h-4 w-4" aria-hidden />
           </Link>
         </Tooltip>
       </div>
       <ContrastToggle className="min-h-11 w-full justify-start" />
       <div className="flex items-center gap-1 rounded-2xl bg-secondary/40 p-1.5">
-        <Link href="/admin/account" aria-current={mine ? "page" : undefined} className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary")}>
+        <Link prefetch={false} href="/admin/account" aria-current={mine ? "page" : undefined} className={cn("group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary")}>
           <OrbAvatar seed={admin.name} size={34} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-semibold">{admin.name}</span>
@@ -274,6 +278,9 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   const { lifted, hidden } = useHeaderScroll(path, top);
   // R1378: the entry that was just tapped is marked at once, and the page is flagged while the next one loads.
   const { navPath, pending, onClickCapture } = useNavIntent(path);
+  // R1632: a menu page is asked for before its click (hover, press, focus), and the phone bar's four are kept ready.
+  const { pages, keep } = useMemo(() => warmPages(admin.role), [admin.role]);
+  const warm = useWarmNav(path, pages, keep);
   const wide = useWide();
   useEffect(() => setOpen(false), [path]);
   useEffect(() => {
@@ -312,14 +319,14 @@ export function AdminShell({ admin, badges, children }: { admin: { name: string;
   };
 
   return (
-    <div className="admin-root sky-host relative isolate flex min-h-dvh" data-nav={slim ? "slim" : "full"} data-admin-nav={navStyle} onClickCapture={onClickCapture}>
+    <div className="admin-root sky-host relative isolate flex min-h-dvh" data-nav={slim ? "slim" : "full"} data-admin-nav={navStyle} onClickCapture={onClickCapture} {...warm}>
       <MoveNudge on={pending} />
       {!quiet && <StarField nebula />}
       {!dock && (
         <div className="sticky top-0 z-[var(--admin-z-sidebar)] hidden h-dvh shrink-0 p-3 pt-[max(0.75rem,var(--sa-t))] lg:block">
           <aside data-route-order="" className={cn("glass flex h-full flex-col overflow-hidden rounded-[28px] transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none", slim ? "w-[72px]" : "w-[248px]")} aria-label="Admin sidebar">
             <div className={cn("flex items-center gap-2 pb-4 pt-5", slim ? "flex-col px-3" : "justify-between px-5")}>
-              <Link href="/admin" aria-label="Admin overview" className="flex h-10 items-center">
+              <Link prefetch={false} href="/admin" aria-label="Admin overview" className="flex h-10 items-center">
                 <OutllyBrand variant={slim ? "icon" : "full"} size={slim ? 26 : undefined} label={false} />
               </Link>
               {!slim && <span className="rounded-full bg-lime/15 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-lime-ink">Admin</span>}

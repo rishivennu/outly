@@ -160,7 +160,7 @@ export function CustomerHead({ recent, summary, body, actions }: { recent: Recen
           <ul className="flex items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 max-sm:scrollbar-none sm:flex-wrap">
             {recent.map((p) => (
               <li key={p.id} className="shrink-0">
-                <Link
+                <Link prefetch={false}
                   href={`/admin/users/${p.id}`}
                   className="cx-chip inline-flex min-h-11 items-center gap-2.5 rounded-full py-1 pl-1 pr-4"
                 >

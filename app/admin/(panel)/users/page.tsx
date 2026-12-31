@@ -169,7 +169,7 @@ export default async function Users(props: { searchParams: Promise<Params> }) {
                 <tr key={u.id}>
                   <td>
                     <span className="block font-medium">
-                      <Link href={`/admin/users/${u.id}`} className="rounded-sm underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:underline">{u.name || u.email.split("@")[0]}</Link>
+                      <Link prefetch={false} href={`/admin/users/${u.id}`} className="rounded-sm underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:hover:underline">{u.name || u.email.split("@")[0]}</Link>
                       {u.email.endsWith(SAMPLE_DOMAIN) && <Pill className="ml-2" tone="info">sample</Pill>}
                       {u.foundingNo && <Pill className="ml-2" tone="lime">founding #{u.foundingNo}</Pill>}
                       {u.totpEnabledAt && <Pill className="ml-2">2-step</Pill>}

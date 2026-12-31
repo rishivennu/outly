@@ -172,7 +172,7 @@ export function AdminDock({ nav, groups, role, admin, path, badges, active, onSi
       const on = active(path, href);
       const n = badges[area] ?? 0;
       return (
-        <Link key={href} href={href} role="menuitem" tabIndex={-1} aria-current={on ? "page" : undefined} onClick={() => setMenu(null)} className={cn(ROW, on ? "bg-lime text-lime-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}>
+        <Link prefetch={false} key={href} href={href} role="menuitem" tabIndex={-1} aria-current={on ? "page" : undefined} onClick={() => setMenu(null)} className={cn(ROW, on ? "bg-lime text-lime-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}>
           <Icon className="h-[17px] w-[17px] shrink-0" strokeWidth={on ? 2.2 : 1.8} aria-hidden />
           <span className="min-w-0 flex-1 truncate">{label}</span>
           {n > 0 && (
@@ -188,7 +188,7 @@ export function AdminDock({ nav, groups, role, admin, path, badges, active, onSi
     const mine = path === "/admin/account";
     body = (
       <>
-        <Link href="/admin/account" role="menuitem" tabIndex={-1} aria-current={mine ? "page" : undefined} onClick={() => setMenu(null)} className={cn(ROW, "min-h-14", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary/60")}>
+        <Link prefetch={false} href="/admin/account" role="menuitem" tabIndex={-1} aria-current={mine ? "page" : undefined} onClick={() => setMenu(null)} className={cn(ROW, "min-h-14", mine ? "bg-lime text-lime-foreground" : "[@media(hover:hover)]:hover:bg-secondary/60")}>
           <OrbAvatar seed={admin.name} size={34} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-semibold">{admin.name}</span>
@@ -196,7 +196,7 @@ export function AdminDock({ nav, groups, role, admin, path, badges, active, onSi
           </span>
           <ChevronRight className={cn("h-3.5 w-3.5 shrink-0", mine ? "text-lime-foreground/70" : "text-muted-foreground")} aria-hidden />
         </Link>
-        <Link href="/" role="menuitem" tabIndex={-1} onClick={() => setMenu(null)} className={cn(ROW, "text-muted-foreground [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}>
+        <Link prefetch={false} href="/" role="menuitem" tabIndex={-1} onClick={() => setMenu(null)} className={cn(ROW, "text-muted-foreground [@media(hover:hover)]:hover:bg-secondary/60 [@media(hover:hover)]:hover:text-foreground")}>
           <Globe className="h-[17px] w-[17px] shrink-0" aria-hidden />
           View the site
         </Link>

@@ -101,7 +101,7 @@ export function AuroraOverview({ admin, o, live, blog, denied }: { admin: { name
               {links.length > 0 && (
                 <nav aria-label="Quick links" className="flex flex-wrap gap-2">
                   {links.map(({ href, label, icon: Icon }) => (
-                    <Link key={href} href={href} className={chip} aria-label={`Open ${label}`}>
+                    <Link prefetch={false} key={href} href={href} className={chip} aria-label={`Open ${label}`}>
                       <Icon className="h-4 w-4" aria-hidden />
                       {label}
                     </Link>

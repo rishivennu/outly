@@ -53,7 +53,7 @@ export function Highlights({ k, role, sample }: { k: Kpi; role: AdminRole; sampl
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="break-words text-[13.5px] leading-snug">{text}</p>
                 {href && cta && (
-                  <Link href={href} className="au-chip inline-flex min-h-[44px] w-fit items-center gap-1 rounded-full px-3 text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Link prefetch={false} href={href} className="au-chip inline-flex min-h-[44px] w-fit items-center gap-1 rounded-full px-3 text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     {cta}
                     <ChevronRight className="h-3.5 w-3.5" aria-hidden />
                   </Link>

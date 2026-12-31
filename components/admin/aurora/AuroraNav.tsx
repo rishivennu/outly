@@ -57,7 +57,7 @@ export function AuroraPills({ groups, current, badges, className }: { groups: Vi
           const n = groupCount(g, badges);
           return (
             <li key={g.group}>
-              <Link
+              <Link prefetch={false}
                 href={g.items[0].href}
                 aria-current={on ? "location" : undefined}
                 aria-label={n > 0 ? `${g.group}, ${n} open` : g.group === PILL_LABEL[g.group] ? undefined : g.group}
@@ -157,7 +157,7 @@ export function AuroraTabs({ groups, path, badges }: { groups: VisibleGroup[]; p
           const on = href === activeHref;
           const n = area ? countFor(area, badges) : 0;
           return (
-            <Link
+            <Link prefetch={false}
               key={href}
               href={href}
               data-aurora="tab"
